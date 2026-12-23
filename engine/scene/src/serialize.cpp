@@ -1416,6 +1416,30 @@ Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity pare
     return e;
 }
 
+namespace {
+void collect_node_ids(const Json& node, std::set<std::string>& ids) {
+    if (node.contains("id") && node["id"].is_string()) ids.insert(node["id"].get<std::string>());
+    if (node.contains("children") && node["children"].is_array())
+        for (const Json& c : node["children"]) collect_node_ids(c, ids);
+}
+
+// Joint3D.reference is a pose relative to the connected body. To the world, or to a body outside the prefab, it would be
+// wrong in an instance placed or turned elsewhere, so the prefab leaves it out and the instance takes its own pose.
+void drop_outside_joint_references(Json& node, const std::set<std::string>& ids) {
+    if (node.contains("components") && node["components"].contains("Joint3D")) {
+        Json& joint = node["components"]["Joint3D"];
+        const bool inside = joint.contains("connected") && joint["connected"].is_string() &&
+                            ids.count(joint["connected"].get<std::string>()) != 0;
+        if (!inside) {
+            joint.erase("reference");
+            joint.erase("referenceBody");
+        }
+    }
+    if (node.contains("children") && node["children"].is_array())
+        for (Json& c : node["children"]) drop_outside_joint_references(c, ids);
+}
+}  // namespace
+
 Json make_prefab(const World& world, Entity root) {
     Json p = Json::object();
     p["format"] = kPrefabFormat;
@@ -1423,6 +1447,9 @@ Json make_prefab(const World& world, Entity root) {
     EntityJsonOptions eo;
     if (!pose.empty()) eo.poseRest = &pose;
     p["entity"] = entity_to_json(world, root, eo);
+    std::set<std::string> ids;
+    collect_node_ids(p["entity"], ids);
+    drop_outside_joint_references(p["entity"], ids);
     return p;
 }
 

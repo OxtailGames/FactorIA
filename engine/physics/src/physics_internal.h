@@ -32,6 +32,8 @@ constexpr Vec3 kIdentityAxes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 // Basis <-> world: v.x * ax0 + v.y * ax1 + v.z * ax2, and its transpose.
 inline Vec3 frame_to_world(const Vec3* ax, Vec3 v) { return ax[0] * v.x + ax[1] * v.y + ax[2] * v.z; }
 inline Vec3 world_to_frame(const Vec3* ax, Vec3 v) { return {dot(v, ax[0]), dot(v, ax[1]), dot(v, ax[2])}; }
+// The unit quaternion of an orthonormal basis (its columns).
+Quat quat_of(const Vec3* ax);
 inline bool live(const World& world, Entity e) { return world.alive(e) && !world.pending_destroy(e); }
 
 // World-space pose helpers (position, rotation about Z in degrees, scale) from World::world_matrix.
@@ -363,6 +365,7 @@ public:
     std::optional<CharacterMoveResult> move_character(World& world, Entity e, Vec3 delta);
     // Why the entity's Collider3D / Joint3D / CharacterController3D cannot be used ("" = fine); see Physics::problems3d.
     std::vector<std::string> problems() const;
+    std::vector<std::string> joint_problems() const;  // the joints' part of problems(), in solve order (after sync)
     // Dynamic bodies that overlap a static collider now (syncs first). With `onlyNew` the bodies not checked before.
     std::vector<StartOverlap> start_overlaps(World& world, bool onlyNew);
     // ---- navigation (nav3d.cpp): NavMesh3D components <-> baked grids
@@ -830,12 +833,35 @@ private:
         float damping = 0.0f;    // Joint3D.damping (1/s)
         float stallTime = 0.0f;  // seconds the motor has been unable to turn the joint
         bool live = false;       // solved this step (an awake dynamic body is involved)
-        float angle = 0.0f;      // radians, this body relative to the connected one about the axis
+        float angle = 0.0f;      // radians: the hinge angle, or the twist of a ball
+        // Ball limits (radians; pi = free) and the distance joint's length and spring, as read from the component.
+        float swing1 = kPi, swing2 = kPi, twistLower = -kPi, twistUpper = kPi;
+        float wantedLength = 0.0f, hertz = 0.0f, ratio = 0.0f;
+        bool spring = false;
+        Vec3 sigSwingAxis;
+        // The reference pose: A's rotation in B's frame, a distance joint's rest length, and Joint3D.reference as the
+        // state holds it (`record`) and as the component was last seen holding it (`seenRecord`, `seenBody`).
+        Quat rest;
+        float restLength = 0.0f;
+        float slideScale = 1.0f, lengthScale = 1.0f;  // what the owner's scale does to a slide and to a length
+        std::vector<float> record;
+        ArrayF32 seenRecord;
+        Entity seenBody;
+        bool built = false;
+        float translation = 0.0f;  // slider position / distance length (m)
+        Vec3 swingB;               // ball: the elliptical cone's first direction, in B's frame
+        float swingImp = 0.0f, twistLowImp = 0.0f, twistUpImp = 0.0f, rodImp = 0.0f, springImp = 0.0f;
         // Per sub-step cache (prepare_joints).
         Vec3 rA, rB, pBias, kinv[3], aw, t1, t2, fixBias;
         float k1 = 1.0f, k2 = 1.0f, kAxis = 1.0f;
+        Vec3 n, s;  // slider / distance: the row's direction and B's lever arm
+        float kp11 = 1.0f, kp12 = 0.0f, kp22 = 1.0f, kLin = 1.0f, lengthError = 0.0f;
+        Soft soft{};
+        Vec3 swingJ, twistU;
+        float swingGap = 0.0f, swingK = 1.0f, twistCos = 1.0f, twistK = 1.0f;
+        bool swingOn = false, twistOn = false;
         bool hasB = false;
-        std::string problem;  // why the joint is inactive ("" = none)
+        std::string problem;  // why the joint is inactive or what in it cannot work ("" = none)
         std::uint64_t seen = 0;
     };
     std::map<std::uint64_t, JointState> joints_;  // by owner entity bits (lookup only: never iterate it to solve)
@@ -848,6 +874,14 @@ private:
     void solve_joints(float h, int iteration);
     void finish_joints(World& world, float dt);
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
+    static void apply_reference(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
+    static void write_record(JointState& j, const Joint3D& jt);
+    static void prepare_ball(JointState& j, const Body& A, const Body* B);
+    static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
+    static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
+    void solve_slider(JointState& j, Body& A, Body* B, float h);
+    void solve_length_limits(JointState& j, Body& A, Body* B, float h);
+    void solve_distance(JointState& j, Body& A, Body* B, float h);
     static void push_at(Body& b, Vec3 r, Vec3 impulse);  // impulse at offset r from the centre
     static void push_ang(Body& b, Vec3 L);               // pure angular impulse
 

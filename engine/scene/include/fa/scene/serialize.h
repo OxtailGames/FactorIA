@@ -228,6 +228,10 @@ struct PrefabDiffOptions {
     PrefabBaseCache* cache = nullptr;    // the loaded prefabs (null = this call loads its own)
     // How the children added under the root are written (skipSpawned, prefabs, ...); null = the defaults.
     const EntityJsonOptions* childOptions = nullptr;
+    // What the simulation wrote into a component (Joint3D.reference and referenceBody) is not a difference: for
+    // prefab.overrides, revert and apply, which would otherwise take one instance's pose into the prefab file. Off for
+    // a saved scene or game, which has to keep it.
+    bool skipSimulationState = false;
 };
 // One thing that differs, in the list form of PrefabDiff::entry (what an editor shows and reverts one by one).
 struct PrefabChange {

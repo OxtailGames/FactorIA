@@ -116,24 +116,6 @@ void axes_of(Quat q, Vec3* ax) {
     ax[1] = {2 * (xy - wz), 1 - 2 * (xx + zz), 2 * (yz + wx)};
     ax[2] = {2 * (xz + wy), 2 * (yz - wx), 1 - 2 * (xx + yy)};
 }
-Quat quat_of(const Vec3* ax) {
-    const float m00 = ax[0].x, m11 = ax[1].y, m22 = ax[2].z, tr = m00 + m11 + m22;
-    Quat q;
-    if (tr > 0.0f) {
-        const float s = std::sqrt(tr + 1.0f) * 2.0f;
-        q = {(ax[1].z - ax[2].y) / s, (ax[2].x - ax[0].z) / s, (ax[0].y - ax[1].x) / s, 0.25f * s};
-    } else if (m00 >= m11 && m00 >= m22) {
-        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
-        q = {0.25f * s, (ax[1].x + ax[0].y) / s, (ax[2].x + ax[0].z) / s, (ax[1].z - ax[2].y) / s};
-    } else if (m11 >= m22) {
-        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
-        q = {(ax[1].x + ax[0].y) / s, 0.25f * s, (ax[2].y + ax[1].z) / s, (ax[2].x - ax[0].z) / s};
-    } else {
-        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
-        q = {(ax[2].x + ax[0].z) / s, (ax[2].y + ax[1].z) / s, 0.25f * s, (ax[0].y - ax[1].x) / s};
-    }
-    return normalize(q);
-}
 
 // Transform.rotation (local euler degrees) that gives the entity the world basis `ax`.
 Vec3 local_euler(const World& world, Entity e, const Vec3* ax) {
@@ -180,6 +162,25 @@ Quat turned(Quat q, Vec3 w, float seconds) {
 }
 
 }  // namespace
+
+Quat quat_of(const Vec3* ax) {
+    const float m00 = ax[0].x, m11 = ax[1].y, m22 = ax[2].z, tr = m00 + m11 + m22;
+    Quat q;
+    if (tr > 0.0f) {
+        const float s = std::sqrt(tr + 1.0f) * 2.0f;
+        q = {(ax[1].z - ax[2].y) / s, (ax[2].x - ax[0].z) / s, (ax[0].y - ax[1].x) / s, 0.25f * s};
+    } else if (m00 >= m11 && m00 >= m22) {
+        const float s = std::sqrt(1.0f + m00 - m11 - m22) * 2.0f;
+        q = {0.25f * s, (ax[1].x + ax[0].y) / s, (ax[2].x + ax[0].z) / s, (ax[1].z - ax[2].y) / s};
+    } else if (m11 >= m22) {
+        const float s = std::sqrt(1.0f + m11 - m00 - m22) * 2.0f;
+        q = {(ax[1].x + ax[0].y) / s, 0.25f * s, (ax[2].y + ax[1].z) / s, (ax[2].x - ax[0].z) / s};
+    } else {
+        const float s = std::sqrt(1.0f + m22 - m00 - m11) * 2.0f;
+        q = {(ax[2].x + ax[0].z) / s, (ax[2].y + ax[1].z) / s, 0.25f * s, (ax[0].y - ax[1].x) / s};
+    }
+    return normalize(q);
+}
 
 void Physics3D::reset() {
     bodies_.clear();
@@ -1561,7 +1562,7 @@ void Physics3D::step(World& world, float dt) {
             if (it == index_.end()) continue;
             ib = it->second;
         }
-        jlinks.push_back({ia->second, ib, jp->useMotor});
+        jlinks.push_back({ia->second, ib, jp->useMotor && jp->type != JointType3D::Distance});  // (no motor there)
     }
     if (!jlinks.empty() || chainsMarked_) {  // a chain of three or more jointed dynamic bodies gets more solver
                                              // iterations (a rope bridge settles); without joints nothing to reset

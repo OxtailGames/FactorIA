@@ -396,3 +396,40 @@ TEST_CASE("prefab instances: PrefabDiff::list names every difference one by one,
     CHECK_FALSE(gone.listable);
     CHECK(gone.list.empty());
 }
+
+TEST_CASE("prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff") {
+    TempProject p;
+    REQUIRE(fs::write_text("prefabs/door.prefab.json",
+                           R"({"format":"factoria.prefab/1","entity":{"id":"door","components":{"Joint3D":{}},
+            "children":[{"id":"knob"}]}})")
+                .ok());
+    World w;
+    load(w, R"({"format":"factoria.scene/1","entities":[{"id":"door","prefab":"prefabs/door.prefab.json"}]})");
+    const Entity door = w.find_by_id("door");
+    const Entity knob = w.find_by_id("knob");
+    REQUIRE_FALSE(knob.is_null());
+    const float record[] = {1.0f, 2.0f};
+    w.get<Joint3D>(door)->reference.assign(record, 2);
+    w.add<Joint3D>(knob).reference.assign(record, 2);  // a component the prefab does not have
+    w.get<Joint3D>(knob)->referenceBody = door;
+
+    const Json saved = save_scene(w, [] {
+        SaveSceneOptions o;
+        o.prefabs = PrefabSave::Keep;
+        return o;
+    }())["entities"][0];
+    CHECK(saved["components"]["Joint3D"]["reference"] == Json::array({1.0, 2.0}));
+    CHECK(saved["overrides"]["knob"]["components"]["Joint3D"]["reference"] == Json::array({1.0, 2.0}));
+    CHECK(saved["overrides"]["knob"]["components"]["Joint3D"].contains("referenceBody"));
+
+    PrefabDiffOptions o;
+    o.useMarks = true;
+    o.skipSimulationState = true;
+    const PrefabDiff d = diff_entity_with_prefab(w, door, "prefabs/door.prefab.json", o);
+    REQUIRE(d.listable);
+    REQUIRE(d.list.size() == 1);  // the added component, and not the reference of the one the prefab has
+    CHECK(d.list[0].component == "Joint3D");
+    CHECK_FALSE(d.list[0].value.contains("reference"));
+    CHECK_FALSE(d.list[0].fileValue.contains("reference"));
+    CHECK_FALSE(d.list[0].fileValue.contains("referenceBody"));
+}
