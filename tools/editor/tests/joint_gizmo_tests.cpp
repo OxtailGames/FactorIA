@@ -131,7 +131,7 @@ TEST_CASE("joint gizmo: a sixDof draws a rail or an arc for each degree of freed
     f.axes = {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}};
     for (int i = 0; i < 6; ++i) CHECK(joint_sixdof_line(f, i, 1.0f).empty());  // all locked
 
-    f.motion = {JointMotion3D::Limited, JointMotion3D::Free,    JointMotion3D::Locked,
+    f.motion = {JointMotion3D::Limited, JointMotion3D::Free,   JointMotion3D::Locked,
                 JointMotion3D::Limited, JointMotion3D::Locked, JointMotion3D::Free};
     f.dofLower = {-1.0f, 0.0f, 0.0f, -30.0f, 0.0f, 0.0f};
     f.dofUpper = {2.0f, 0.0f, 0.0f, 90.0f, 0.0f, 0.0f};

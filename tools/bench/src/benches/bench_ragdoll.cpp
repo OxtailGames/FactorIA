@@ -97,24 +97,24 @@ struct RagdollHost {
         cfg.hotReload = false;
         if (!engine.init(cfg, nullptr, &error)) return false;
         register_asset_commands(assets, cfg.projectDir);
-        asset("rig.create",
+        asset(
+            "rig.create",
             {{"path", "assets/models/c.rig.json"}, {"model", "assets/models/c.model.json"}, {"template", "humanoid"}});
         asset("anim3d.generate",
-            {{"rig", "assets/models/c.rig.json"}, {"kind", "idle"}, {"out", "assets/anim/idle.anim.json"}});
-        run("scene.spawn", {{"name", "floor"},
-                            {"components",
-                             {{"Transform", {{"position", {0, -5, 0}}}}, {"Collider3D", {{"size", {60, 10, 60}}}}}}});
+              {{"rig", "assets/models/c.rig.json"}, {"kind", "idle"}, {"out", "assets/anim/idle.anim.json"}});
+        run("scene.spawn",
+            {{"name", "floor"},
+             {"components", {{"Transform", {{"position", {0, -5, 0}}}}, {"Collider3D", {{"size", {60, 10, 60}}}}}}});
         for (int i = 0; i < count && error.empty(); ++i) {
             const std::string name = std::format("d{}", i);
             const float x = 2.0f * float(i % 10) - 9.0f, z = 2.0f * float(i / 10) - 4.0f;
-            run("scene.spawn",
-                {{"name", name},
-                 {"components",
-                  {{"Transform", {{"position", {x, 0.0f, z}}}},
-                   {"Animator",
-                    {{"model", "assets/models/c.rig.glb"},
-                     {"clips", {{"idle", "assets/anim/idle.anim.json"}}},
-                     {"clip", "idle"}}}}}});
+            run("scene.spawn", {{"name", name},
+                                {"components",
+                                 {{"Transform", {{"position", {x, 0.0f, z}}}},
+                                  {"Animator",
+                                   {{"model", "assets/models/c.rig.glb"},
+                                    {"clips", {{"idle", "assets/anim/idle.anim.json"}}},
+                                    {"clip", "idle"}}}}}});
             run("ragdoll.create", {{"entity", name}});
             names.push_back(name);
         }
@@ -162,9 +162,9 @@ struct RagdollHost {
 Bench ragdolls(int count, bool limp) {
     Bench b;
     b.name = std::format("ragdoll.{}_{}", limp ? "limp" : "powered", count);
-    b.summary = limp ? std::format("Engine::step x60: {} limp ragdoll(s) falling onto a floor", count)
-                     : std::format("Engine::step x60: {} powered ragdoll(s) holding an idle clip, every body physical",
-                                   count);
+    b.summary =
+        limp ? std::format("Engine::step x60: {} limp ragdoll(s) falling onto a floor", count)
+             : std::format("Engine::step x60: {} powered ragdoll(s) holding an idle clip, every body physical", count);
     b.make = [count, limp] {
         auto host = std::make_shared<RagdollHost>();
         Prepared p;

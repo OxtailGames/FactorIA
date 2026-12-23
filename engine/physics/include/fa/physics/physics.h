@@ -476,7 +476,7 @@ public:
         std::array<JointMotion3D, 6> motion{};
         std::array<float, 6> dofLower{}, dofUpper{};
         int twistAxis = 2;
-        std::string problem;                               // "" = none; the joint_problems3d() message of the joint
+        std::string problem;  // "" = none; the joint_problems3d() message of the joint
     };
     // Nothing when the entity has no Joint3D or the build has no 3D physics. Poses are the Transforms of now; the
     // problem is as of the last sync() or step(), so sync first after editing a scene that is not being stepped.
