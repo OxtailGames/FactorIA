@@ -94,6 +94,9 @@ struct AnimClip {
     std::vector<AnimClipEvent> events;  // ascending in time
     int loop = -1;  // -1 = the Animator's `loop` decides, 0 = plays once, 1 = repeats (a clip file's `loop`)
     std::vector<AnimMarker> markers;  // ascending in time (a clip file's `markers`, else its contacts)
+    // Its channels are the rest pose plus differences (a clip file marked `additive`): an additive layer takes the rest pose
+    // as its reference instead of the first frame.
+    bool additive = false;
 };
 
 // Local transform of every node of a SkeletonAsset (same indices as SkeletonAsset::nodes), plus the morph target weights the

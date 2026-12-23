@@ -1468,6 +1468,14 @@ void remove_root_motion(const SkeletonAsset& sk, const AnimatorRuntime& rt, Root
     pose.rotation[node] = normalize(parentRot.conjugate() * yawBack * parentRot * pose.rotation[node]);
 }
 
+// True when `s` plays a clip marked additive (of a blend: any of the clips that weigh something).
+bool plays_additive(const AnimatorRuntime& rt, const AnimSource& s) {
+    if (!s.blend.def) return s.clip >= 0 && clip_ref(rt, s.clip).additive;
+    return std::any_of(s.blend.voices.begin(), s.blend.voices.end(), [&](const AnimBlendVoice& v) {
+        return v.weight > 0.0f && v.clip >= 0 && clip_ref(rt, v.clip).additive;
+    });
+}
+
 // The mix of the sources into `pose`; `layer` and `voice` are scratch. Each source starts from `under` (null: the rest
 // pose; its morph weights are not taken), `atStart` takes every clip at time 0 (the reference of an additive layer) and
 // `only` leaves the channels nobody will read as they start.
@@ -1492,12 +1500,17 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
         const AnimSource& s = rt.sources[i];
         Pose& out = i == 0 ? pose : layer;
         if (i > 0) start(layer);
+        // `atStart` asks for the reference of an additive layer. That of a clip marked additive is the rest pose, which
+        // `out` already is: its keys are differences, applied as they are. A pose frozen mid-fade is its own reference,
+        // unless the fade goes into such a clip.
         if (s.frozen && rt.frozenPose.translation.size() == sk.nodes.size()) {
-            out = rt.frozenPose;
+            if (!(atStart && plays_additive(rt, rt.sources.back()))) out = rt.frozenPose;
         } else if (!s.blend.def) {
             // Also a frozen source a save left without its pose: its clip, held.
-            sample_filtered(sk, clip_ref(rt, s.clip), atStart ? 0.0f : s.time, out, only);
-            if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            if (const AnimClip& clip = clip_ref(rt, s.clip); !(atStart && clip.additive)) {
+                sample_filtered(sk, clip, atStart ? 0.0f : s.time, out, only);
+                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
+            }
         } else {
             // The clips that weigh something, each mixed in by its share of the weight taken so far.
             float taken = 0.0f;
@@ -1505,8 +1518,10 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Po
                 if (!(v.weight > 0.0f) || v.clip < 0) continue;
                 Pose& into = taken > 0.0f ? voice : out;
                 if (taken > 0.0f) start(voice);
-                sample_filtered(sk, clip_ref(rt, v.clip), atStart ? 0.0f : v.time, into, only);
-                if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                if (const AnimClip& clip = clip_ref(rt, v.clip); !(atStart && clip.additive)) {
+                    sample_filtered(sk, clip, atStart ? 0.0f : v.time, into, only);
+                    if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
+                }
                 taken += v.weight;
                 if (&into == &voice) blend_into(out, voice, v.weight / taken);
             }
