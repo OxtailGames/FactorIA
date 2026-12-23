@@ -1002,6 +1002,7 @@ Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fl
 | `interpolate` | bool | `true` | Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next. |
 | `castShadows` | bool | `true` | Cast shadows from shadow-casting lights. |
 | `receiveShadows` | bool | `true` | Receive shadows from shadow-casting lights. |
+| `playback` | enum: auto \| stream \| gpu | `"auto"` | Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why. |
 
 ## Physics
 
@@ -4632,7 +4633,7 @@ Capabilities: read
 
 A PNG made by a FactorIA bake, synthesis or sprite command carries its recipe (the `provenance.recipe` of assets.json: {command, args, inputs}) in a PNG text chunk, so it says how it was made even when copied to another project. Returns `recipe`, `command`, `args` and `matchesAssetsJson`, and writes nothing. A PNG with no chunk is not an error. For a .fageo geometry cache it returns `geometryCache` (frames, bounds, tracks). Example: {"path":"assets/fx/boom.png"}
 
-The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes), and `memory` what a GeometryCache that plays it takes: gpuBytesPerEntity (its vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the entities that show it).
+The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes, playback), and `memory` what a GeometryCache that streams it takes: gpuBytesPerEntity (its vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the entities that show it). A track's `playback` says where its frames are while it plays with GeometryCache.playback "auto" (`auto`: "gpu" or "stream"), whether "gpu" can hold it (`gpuAllowed`), what its frames take there, once for every entity that plays it (`gpuFrameBytes`, half as much again with a material or a normal map), and `reason` for a "stream". An entity still streams it when its material is in mode "full" or has buffers, or it has Shells.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -10014,6 +10015,31 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 | `dryRun` | boolean | no | List what would be baked and why, and write nothing. Default false. |
 | `overwrite` | boolean | no | Replace a file at the output that no model document baked. Default false. |
 | `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. Left out: the values the last bake recorded; {} bakes the defaults. model.info lists the knobs with their ranges. |
+
+### `model.bake_cache` (modifies state)
+
+Not released yet (on main after 0.74.0).
+
+Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry cache.
+
+Capabilities: read, state, writeProject
+
+Simulates a copy of the scene (the open one is not touched) and writes the vertices each MeshRenderer of the entity's subtree draws, frame by frame, with its motion relative to where the entity started. A GeometryCache component plays the result; `component` in the answer holds the fields that make it look the same. Example: {"entity": "Flag", "duration": 2, "fps": 30}
+
+Not recordable (the command says so): voxel meshes, GPU instances, materials that move vertices in the shader, the vertex wind of a plant. Sprites, text and particles under the entity are left out with a warning. The same scene gives the same bytes. It can be cancelled, and writes the file only when it is complete. docs/assets/ASSETS_GEOMETRY_CACHE.md, "Recording a cache".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity to record. |
+| `duration` | number | yes | Seconds to record. The cache has floor(duration * fps) + 1 frames: the first and the last instant included. |
+| `start` | number | no | Seconds the copy runs before the first frame (a cloth that has to settle, a walk that has to get going). Default 0. |
+| `fps` | integer | no | Frames a second, at most the game's fixed rate. Default: 30 (or the fixed rate when that is lower). Playback interpolates between frames. |
+| `scene` | string | no | A scene file to record from instead of a copy of the open scene. |
+| `children` | boolean | no | Record the entity and everything under it (one track per entity that draws a mesh); false = the entity alone. Default true. |
+| `path` | string | no | The cache to write, inside the project, ending in .fageo. Default: assets/<entity name>.fageo. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `precision` | number | no | Metres: the step positions are rounded to. Larger makes a smaller file. Default 0.0001. |
+| `overwrite` | boolean | no | Replace the file when it exists. Default false. |
+| `replace` | boolean | no | Also put an entity with a GeometryCache of the result where the recorded one is, and deactivate the recorded one (it is not destroyed). Not with `scene`. Default false. |
 
 ### `model.bake_impostor` (modifies state)
 
@@ -28781,6 +28807,11 @@ declare module "factoria" {
      * @since unreleased
      */
     receiveShadows: boolean;
+    /**
+     * Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why.
+     * @since unreleased
+     */
+    playback: "auto" | "stream" | "gpu";
   }
   /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
@@ -35048,7 +35079,7 @@ declare module "factoria" {
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
-    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean };
+    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean; playback?: "auto" | "stream" | "gpu" };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };

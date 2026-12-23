@@ -11190,6 +11190,11 @@ declare module "factoria" {
      * @since unreleased
      */
     receiveShadows: boolean;
+    /**
+     * Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why.
+     * @since unreleased
+     */
+    playback: "auto" | "stream" | "gpu";
   }
   /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
@@ -17457,7 +17462,7 @@ declare module "factoria" {
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
-    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean };
+    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean; playback?: "auto" | "stream" | "gpu" };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };

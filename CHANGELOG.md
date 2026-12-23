@@ -33,6 +33,16 @@ Older versions, one file per minor version with its patch releases: [0.73](chang
   the Hierarchy, makes the entity.
   `assets.inspect` reports what a cache takes in memory, `game.render_stats` and the profiler what the caches on screen
   take, and `factoria validate` checks the component and warns about caches too heavy for phones.
+- **Geometry caches play from the GPU, and you can record them.** With `GeometryCache.playback` `auto` (the default), the
+  tracks of constant topology an entity plays, when their frames take 32 MB or less together, are kept whole in textures
+  and sampled by the vertex shader, with no CPU work per frame, and the entities that share them are drawn instanced,
+  each at its own time (`gpu` up to 256 MB per track, `stream` to read frames as they play; all tracks share 512 MB,
+  128 MB on phones and the web). A running game streams a track while its frames are read on the workers, then changes
+  over without stopping a frame. `assets.inspect` says which each track gets and why. The new command
+  `model.bake_cache` records what an entity or a subtree draws while a copy of its scene is simulated (skinned meshes,
+  morph targets, spring bones, moving transforms, procedural meshes that change) into a `.fageo`: the same scene gives
+  the same bytes, it can be cancelled, and it says why when a mesh moves only on the GPU. `replace` swaps the entity
+  for a `GeometryCache` one.
 - **USD files.** `assets.import` reads USD files (`.usd`, `.usda`, `.usdc`, `.usdz`) with its own readers, no other
   program: composition (sublayers, references, payloads, inherits, specializes, variant sets, with `variants` to pick
   them), meshes, preview-surface materials and textures, skeletons, skins, blend shapes, animation, cameras, lights

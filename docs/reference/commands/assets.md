@@ -764,7 +764,7 @@ Capabilities: read
 
 A PNG made by a FactorIA bake, synthesis or sprite command carries its recipe (the `provenance.recipe` of assets.json: {command, args, inputs}) in a PNG text chunk, so it says how it was made even when copied to another project. Returns `recipe`, `command`, `args` and `matchesAssetsJson`, and writes nothing. A PNG with no chunk is not an error. For a .fageo geometry cache it returns `geometryCache` (frames, bounds, tracks). Example: {"path":"assets/fx/boom.png"}
 
-The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes), and `memory` what a GeometryCache that plays it takes: gpuBytesPerEntity (its vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the entities that show it).
+The commands that write the chunk ("factoria.recipe"): assets.bake_sheet, assets.slice_sheet, assets.pack_atlas, assets.animate_svg, assets.rasterize_svg, assets.generate_texture, assets.draw_icon, assets.draw_capsules, assets.bake_directions, assets.bake_stack, image.bake, image.tileset.extract, image.make_seamless, image.synthesize, sprite.generate, kit.compose and vector.to_rig. `matchesAssetsJson` is true when assets.json records the same recipe, false when it differs (or the picture has no chunk), null when assets.json has no recipe for the file. `recipeSource` says where `recipe` came from: "png" (the chunk), "assets.json" (the picture has no chunk, so the entry's recipe is shown) or null (neither). It also returns the picture's size in pixels and, from the assets.json `sheet` entry, the grid (`sheet`), `frames` and the clip names. assets.regenerate uses the chunk when assets.json has no recipe for a file. For a .fageo geometry cache `geometryCache` holds frames, durationSeconds, precision, bounds and one entry per mesh in `tracks` (name, material slots, constantTopology, vertex and triangle counts, attributes, playback), and `memory` what a GeometryCache that streams it takes: gpuBytesPerEntity (its vertex and index buffers with their staging copies) and decodedBytesPerFrame (a frame waiting in memory, shared by the entities that show it). A track's `playback` says where its frames are while it plays with GeometryCache.playback "auto" (`auto`: "gpu" or "stream"), whether "gpu" can hold it (`gpuAllowed`), what its frames take there, once for every entity that plays it (`gpuFrameBytes`, half as much again with a material or a normal map), and `reason` for a "stream". An entity still streams it when its material is in mode "full" or has buffers, or it has Shells.
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
@@ -2958,6 +2958,31 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 | `dryRun` | boolean | no | List what would be baked and why, and write nothing. Default false. |
 | `overwrite` | boolean | no | Replace a file at the output that no model document baked. Default false. |
 | `knobs` | object | no | Needs `path`. Values for the document's knobs, {name: value}, replacing their defaults for this bake and recorded in the recipe. Left out: the values the last bake recorded; {} bakes the defaults. model.info lists the knobs with their ranges. |
+
+## `model.bake_cache` (modifies state)
+
+Not released yet (on main after 0.74.0).
+
+Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry cache.
+
+Capabilities: read, state, writeProject
+
+Simulates a copy of the scene (the open one is not touched) and writes the vertices each MeshRenderer of the entity's subtree draws, frame by frame, with its motion relative to where the entity started. A GeometryCache component plays the result; `component` in the answer holds the fields that make it look the same. Example: {"entity": "Flag", "duration": 2, "fps": 30}
+
+Not recordable (the command says so): voxel meshes, GPU instances, materials that move vertices in the shader, the vertex wind of a plant. Sprites, text and particles under the entity are left out with a warning. The same scene gives the same bytes. It can be cancelled, and writes the file only when it is complete. docs/assets/ASSETS_GEOMETRY_CACHE.md, "Recording a cache".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Id or name of the entity to record. |
+| `duration` | number | yes | Seconds to record. The cache has floor(duration * fps) + 1 frames: the first and the last instant included. |
+| `start` | number | no | Seconds the copy runs before the first frame (a cloth that has to settle, a walk that has to get going). Default 0. |
+| `fps` | integer | no | Frames a second, at most the game's fixed rate. Default: 30 (or the fixed rate when that is lower). Playback interpolates between frames. |
+| `scene` | string | no | A scene file to record from instead of a copy of the open scene. |
+| `children` | boolean | no | Record the entity and everything under it (one track per entity that draws a mesh); false = the entity alone. Default true. |
+| `path` | string | no | The cache to write, inside the project, ending in .fageo. Default: assets/<entity name>.fageo. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `precision` | number | no | Metres: the step positions are rounded to. Larger makes a smaller file. Default 0.0001. |
+| `overwrite` | boolean | no | Replace the file when it exists. Default false. |
+| `replace` | boolean | no | Also put an entity with a GeometryCache of the result where the recorded one is, and deactivate the recorded one (it is not destroyed). Not with `scene`. Default false. |
 
 ## `model.bake_impostor` (modifies state)
 
