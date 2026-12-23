@@ -113,6 +113,7 @@ and may hold more machines, 8 levels in all. A combat set over a locomotion one:
 
 - `state` is the path of the state that plays: `move/run`, `combo/slash2`. `set("state", path)`, `play(path)` (when no
   clip has that name) and assigning `state` from a script take paths too. A machine's path enters it.
+  `play` of the state that plays, or of a machine it is in, changes nothing until its clip has ended.
 - `entry` says where a machine starts: a state of it, or a list of `{ "when", "to" }` tried in order whose last one has no
   `when`. With `"history": true` the machine starts in the state of it that was last left, once it has been in one.
 - `to` names a state of the same level, or a path from the outermost level with a leading `/` (`/move/run`). `from` names

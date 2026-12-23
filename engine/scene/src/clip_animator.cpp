@@ -824,6 +824,17 @@ bool jump_to_state(World& w, Entity e, Animator& a, ClipRuntime& rt, const std::
     return enter_state(w, e, a, rt, how);
 }
 
+// Whether `path` is the state that plays, or a machine around it, and its clip has not ended: like the clip that already
+// plays, `play` leaves it alone.
+bool still_plays(const Animator& a, const ClipRuntime& rt, std::string_view path) {
+    const Json& states = *anim_machine(a).states;
+    const Json* state = anim_path_inside(states, a.state, path) ? anim_find_state(states, a.state) : nullptr;
+    if (!state) return false;
+    const AnimStateDef def = anim_state_def(*state, false);
+    if (!def.clip || def.clip->empty()) return true;
+    return a.playing && !rt.main.finished && *def.clip == rt.main.name;
+}
+
 // Whether a state takes no time: it has no clip, or one without length.
 bool state_without_length(const ClipRuntime& rt, const Json& states, const std::string& path) {
     const Json* state = anim_find_state(states, path);
@@ -1131,6 +1142,7 @@ bool restore_main(World& w, Entity e, Animator& a, ClipRuntime& rt, const Json& 
     p.time = p.lastTime = p.prevTime = a.time;
     p.finished = jbool(saved, "finished", false);
     load_fade(w, e, a, rt, p, saved_object(saved, "fade"));
+    refresh_speed(a, rt);  // which way the state plays, before a transition fades it out
     return true;
 }
 
@@ -1166,7 +1178,7 @@ void publish_machines(Animator& a, const ClipRuntime& rt) {
         const bool special = is_fading(p) && (p.fadeCurve != 0 || p.frozen || p.fromReverse);
         return anim_machine_saved(m, exitTime, is_fading(p)) || special;
     };
-    Json out = Json::object();
+    Json out;  // null until something needs it: most animators save nothing here
     const AnimMachine main = anim_machine(a);
     bool exitTime = false;
     if (needed(a.rt.machine, rt.main, *main.states, *main.transitions, a.state, exitTime)) {
@@ -1193,6 +1205,7 @@ void publish_machines(Animator& a, const ClipRuntime& rt) {
     const bool had =
         a.blendState.is_object() && (a.blendState.contains("machine") || a.blendState.contains("layerMachines"));
     if (!out.empty() || had) {
+        if (out.is_null()) out = Json::object();
         if (a.blendState != out) a.blendState = std::move(out);
     }
 }
@@ -1325,7 +1338,7 @@ Result<void> play(World& w, Entity e, Animator& a, std::string_view clip, float 
     if (!isClip && states.is_object() && anim_find_state(states, name)) {
         if (!a.rt.started)
             a.state = name;  // the first step starts there
-        else
+        else if (!still_plays(a, rt, name))
             jump_to_state(w, e, a, rt, name, fade);
         return {};
     }

@@ -186,6 +186,16 @@ int shared_levels(const AnimPathLevel* from, int fromCount, const AnimPathLevel*
     return k;
 }
 
+// The levels of `path` that `states` still has: a file that changed may have lost the innermost ones.
+int known_levels(const Json& states, std::string_view path, AnimPathLevel (&out)[kAnimMaxDepth]) {
+    for (;;) {
+        if (const int n = anim_path_levels(states, path, out); n > 0) return n;
+        const std::size_t cut = path.rfind('/');
+        if (cut == std::string_view::npos) return 0;
+        path = path.substr(0, cut);
+    }
+}
+
 }  // namespace
 
 // ================================================================================================= paths ===============
@@ -239,6 +249,14 @@ std::vector<std::string> anim_state_paths(const Json& states) {
     };
     walk(walk, states, "", 0);
     return out;
+}
+
+bool anim_path_inside(const Json& states, std::string_view path, std::string_view outer) {
+    AnimPathLevel levels[kAnimMaxDepth];
+    const int n = path.starts_with(outer) ? anim_path_levels(states, path, levels) : 0;
+    for (int k = 0; k < n; ++k)
+        if (levels[k].end == outer.size()) return true;
+    return false;
 }
 
 std::string anim_start_state(const Json& states, const std::string& state) {
@@ -303,8 +321,7 @@ bool anim_pick_transition(const World& w, Entity e, Animator& a, const AnimMachi
                     if (!u.is_object()) continue;
                     const std::string* left = text_at(u, "onExit");
                     const std::string* target = text_at(u, "to");
-                    if (!left || *left != side.name(above) || !target || target->empty() ||
-                        !holds(u, ofSource, false))
+                    if (!left || *left != side.name(above) || !target || target->empty() || !holds(u, ofSource, false))
                         continue;
                     taken = &u;
                     break;
@@ -395,8 +412,8 @@ void anim_record_history(const Json& states, const std::string& path, AnimMachin
     for (int k = 0; k + 1 < side.n; ++k) {
         if (!flag_at(*side.levels[k].state, "history")) continue;
         const std::string_view machine = std::string_view(path).substr(0, side.levels[k].end);
-        const auto at = std::find_if(m.history.begin(), m.history.end(),
-                                     [&](const auto& entry) { return entry.first == machine; });
+        const auto at =
+            std::find_if(m.history.begin(), m.history.end(), [&](const auto& entry) { return entry.first == machine; });
         if (at == m.history.end())
             m.history.emplace_back(std::string(machine), std::string(side.name(k + 1)));
         else
@@ -407,7 +424,7 @@ void anim_record_history(const Json& states, const std::string& path, AnimMachin
 void anim_emit_exits(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
                      const std::string* layer) {
     AnimPathLevel before[kAnimMaxDepth], after[kAnimMaxDepth];
-    const int n = anim_path_levels(states, from, before), m = anim_path_levels(states, to, after);
+    const int n = known_levels(states, from, before), m = anim_path_levels(states, to, after);
     for (int k = n - 1, same = shared_levels(before, n, after, m, kept); k >= same; --k)
         if (const std::string* event = text_at(*before[k].state, "onExit"); event && !event->empty())
             emit_state_event(w, e, *event, from.substr(0, before[k].end), "to", to, layer);
@@ -416,7 +433,7 @@ void anim_emit_exits(World& w, Entity e, const Json& states, const std::string& 
 void anim_emit_enters(World& w, Entity e, const Json& states, const std::string& from, const std::string& to, int kept,
                       const std::string* layer) {
     AnimPathLevel before[kAnimMaxDepth], after[kAnimMaxDepth];
-    const int n = anim_path_levels(states, from, before), m = anim_path_levels(states, to, after);
+    const int n = known_levels(states, from, before), m = anim_path_levels(states, to, after);
     for (int k = m - 1, same = shared_levels(before, n, after, m, kept); k >= same; --k)
         if (const std::string* event = text_at(*after[k].state, "onEnter"); event && !event->empty())
             emit_state_event(w, e, *event, to.substr(0, after[k].end), "from", from, layer);

@@ -836,6 +836,17 @@ bool jump_to_state(World& w, Entity e, Animator& a, const std::string& state, fl
     return enter_state(w, e, a, how);
 }
 
+// Whether `path` is the state that plays, or a machine around it, and what it plays has not ended: like the clip that
+// already plays, `play` leaves it alone.
+bool still_plays(const Animator& a, std::string_view path) {
+    const Json& states = *anim_machine(a).states;
+    const Json* state = anim_path_inside(states, a.state, path) ? anim_find_state(states, a.state) : nullptr;
+    if (!state) return false;
+    const AnimStateDef def = anim_state_def(*state, true);
+    if (!def.blend && (!def.clip || def.clip->empty())) return true;
+    return a.playing && !a.rt.finished && plays_state(a, def);
+}
+
 // Whether the state that plays takes no time: it has nothing to play, or a clip without length.
 bool state_without_length(const Animator& a) {
     const Json* state = anim_find_state(*anim_machine(a).states, a.state);
@@ -1709,6 +1720,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
         if (a.values.empty() && m.params->is_object()) a.values = *m.params;
         if (restore_blend(w, e, a)) {
             // a.blendState was written back after a save: the machine goes on from there, with no onEnter
+            refresh_speed(a);  // which way the state plays, before a transition fades it out
         } else if (m.states->is_object() && !m.states->empty()) {
             jump_to_state(w, e, a, anim_start_state(*m.states, a.state), 0.0f, -1);
         } else if (!a.clip.empty()) {
@@ -1997,7 +2009,7 @@ Result<void> animator_play(World& w, Entity e, std::string_view clip, float fade
         anim_find_state(states, clip)) {
         if (!an.rt.started)
             an.state = std::string(clip);  // the first step starts there
-        else if (jump_to_state(w, e, an, std::string(clip), std::max(0.0f, fade)))
+        else if (!still_plays(an, clip) && jump_to_state(w, e, an, std::string(clip), std::max(0.0f, fade)))
             publish_blend(an);
         return {};
     }

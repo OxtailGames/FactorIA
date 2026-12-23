@@ -209,7 +209,8 @@ TEST_CASE("anim machine: history re-enters where the machine was left") {
         Json machine = Json::parse(kLocomotion);
         machine["states"]["ground"]["history"] = history;
         machine["states"]["ground"]["entry"] = "stand";
-        machine["states"]["ground"]["transitions"] = Json::parse(R"([{"from":"stand","to":"walk","when":"go","fade":0}])");
+        machine["states"]["ground"]["transitions"] =
+            Json::parse(R"([{"from":"stand","to":"walk","when":"go","fade":0}])");
         Run r(machine.dump());
         r.step();
         r.trigger("go");
@@ -578,6 +579,33 @@ TEST_CASE("anim machine: a load in the middle of a frozen fade holds the clip it
     CHECK(second.height() == doctest::Approx(1.0f));
 }
 
+TEST_CASE("anim machine: a load knows which way the state played when its first step leaves it") {
+    TempProject project;
+    for (const bool flat : {false, true}) {
+        CAPTURE(flat);
+        const char* machine = R"j({"states":{"a":{"clip":"ramp","speed":-1},"b":{"clip":"one"}},
+            "transitions":[{"from":"a","to":"b","exitTime":0.35,"fade":1}]})j";
+        Run first(machine, flat), second(machine, flat);
+        first.step();
+        while (first.state() == "a") {
+            const Json save = save_of(first.a());
+            first.step();
+            if (first.state() == "b") {
+                patch(second.a(), save);
+                second.step();
+            }
+        }
+        REQUIRE(second.state() == "b");
+        for (int i = 0; i < 8; ++i) {
+            CAPTURE(i);
+            CHECK((flat ? first.x() : first.height()) ==
+                  doctest::Approx(flat ? second.x() : second.height()).epsilon(1e-4));
+            first.step();
+            second.step();
+        }
+    }
+}
+
 TEST_CASE("anim machine: the same state hashes with 0, 1 and 3 job threads") {
     TempProject project;
     auto run = [](int threads) {
@@ -645,21 +673,52 @@ TEST_CASE("anim machine: a graph file that loses the open substate") {
                            ground);
     };
     TempProject::write("hero.animgraph.json", graph(R"j(,"ground":{"entry":"stand",
-        "states":{"stand":{"clip":"one"},"walk":{"clip":"two"}}})j"));
+        "onEnter":"in.ground","onExit":"out.ground",
+        "states":{"stand":{"clip":"one","onEnter":"in.stand"},"walk":{"clip":"two"}}})j"));
     Run r(R"j({"graph":"hero.animgraph.json","state":"ground/walk"})j");
     r.step();
     REQUIRE(r.state() == "ground/walk");
     const std::uint64_t before = log_last_seq();
-    TempProject::write("hero.animgraph.json", graph(R"j(,"ground":{"entry":"stand",
-        "states":{"stand":{"clip":"one"}}})j"));
+    r.taken();
+    TempProject::write("hero.animgraph.json", graph(R"j(,"ground":{"entry":"stand","onEnter":"in.ground",
+        "onExit":"out.ground","states":{"stand":{"clip":"one","onEnter":"in.stand"}}})j"));
     r.step(kDt, 60);
     CHECK(r.state() == "ground/stand");
     CHECK(r.a().clip == "one");
+    CHECK(r.taken() == Names{"in.stand"});  // still in `ground`: it was not entered again
     CHECK(warnings_since(before, "state 'ground/walk' is gone") == 1);
     TempProject::write("hero.animgraph.json", graph(""));
     r.step(kDt, 60);
     CHECK(r.state() == "air");
     CHECK(r.a().clip == "three");
+}
+
+TEST_CASE("anim machine: play of the state that plays leaves it alone") {
+    TempProject project;
+    for (const bool flat : {false, true}) {
+        CAPTURE(flat);
+        Run r(R"j({"states":{"low":{"entry":"x","onEnter":"in.low","states":{"x":{"clip":"two","onEnter":"in.x"}}},
+                             "end":{"clip":"blink"}}})j",
+              flat);
+        r.step(kDt, 3);
+        CHECK(r.taken().size() == 2);
+        for (const char* path : {"low", "low/x"}) {
+            REQUIRE(animator_play(r.w, r.e, path, 0.0f).ok());
+            r.step();
+        }
+        CHECK(r.a().time == doctest::Approx(0.5f).epsilon(1e-4));
+        CHECK(r.a().rt.machine.cycles == doctest::Approx(0.5).epsilon(1e-4));
+        CHECK(r.events.empty());
+        // one that has ended starts again
+        r.a().loop = false;
+        REQUIRE(animator_play(r.w, r.e, "end", 0.0f).ok());
+        r.a().loop = false;
+        r.step(kDt, 5);
+        REQUIRE_FALSE(r.a().playing);
+        REQUIRE(animator_play(r.w, r.e, "end", 0.0f).ok());
+        CHECK(r.a().playing);
+        CHECK(r.a().time == 0.0f);
+    }
 }
 
 namespace {
@@ -694,7 +753,8 @@ TEST_CASE("anim machine: what validation says") {
     const auto entry = check_of(R"j({"states":{"a":{"entry":[{"when":"x","to":"b"}],"states":{"b":{"clip":"one"}}}},
         "params":{"x":false}})j");
     CHECK(has_issue(entry, "/states/a/entry/0/when", "when", false));
-    const auto shut = check_of(R"j({"states":{"a":{"clip":"one","speed":0},"m":{"entry":"b","states":{"b":{"clip":"one"}}}},
+    const auto shut =
+        check_of(R"j({"states":{"a":{"clip":"one","speed":0},"m":{"entry":"b","states":{"b":{"clip":"one"}}}},
         "transitions":[{"from":"a","to":"m","exitTime":0.5},{"from":"a","to":"m"}]})j");
     CHECK(has_issue(shut, "/states/a/speed", "loop", true) == false);
     CHECK(has_issue(shut, "/transitions/0/exitTime", "exitTime", false));

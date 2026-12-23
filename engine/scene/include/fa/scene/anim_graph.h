@@ -196,6 +196,8 @@ int anim_path_levels(const Json& states, std::string_view path, AnimPathLevel (&
 const Json* anim_find_state(const Json& states, std::string_view path);
 // The paths of every state, machines included, in declared order.
 std::vector<std::string> anim_state_paths(const Json& states);
+// Whether `outer` is the state `path` or a machine around it.
+bool anim_path_inside(const Json& states, std::string_view path, std::string_view outer);
 
 // The state a machine starts in: `state` when it names one, else the first one declared. `states` not empty.
 std::string anim_start_state(const Json& states, const std::string& state);
