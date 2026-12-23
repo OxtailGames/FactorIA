@@ -24,6 +24,7 @@ void register_authoring_commands(Engine& engine) {
     register_anim_commands(engine, impl);       // anim.create_clip, anim.set_keys, anim.list, anim.check, ...
     register_bones_commands(engine, impl);      // bones.create, skin.bind, skin.auto_weights, skin.set_weights
     register_soft_body_commands(engine, impl);  // softbody.outline_from_sprite
+    register_ragdoll_commands(engine, impl);    // ragdoll.create
     register_timeline_authoring_commands(
         engine,
         impl);  // timeline.create, timeline.add_track, timeline.set_keys, timeline.check, ...
