@@ -16,6 +16,7 @@
 #include "fa/scene/animation.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/gltf_validate.h"
+#include "fa/scene/skeleton.h"
 
 using namespace fa;
 
@@ -430,42 +431,98 @@ TEST_CASE("gltf scene: non-indexed geometry, large indices and more than four jo
     CHECK(data->meshes[0].primitives[0].indices->component_type == cgltf_component_type_r_32u);
 
     GltfScene rig = rig_scene();
-    GltfSceneMesh& body = rig.meshes[0];
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 8; ++i) {
         GltfSceneNode bone;
         bone.parent = 1;
         rig.nodes.push_back(bone);
         rig.skins[0].joints.push_back(8 + i);
         rig.skins[0].inverseBind.push_back(Mat4{});
     }
-    body.influences = 6;
-    body.joints.assign(36, 0);
-    body.weights.assign(36, 0.0f);
-    for (std::size_t v = 1; v < 6; ++v) body.weights[v * 6] = 1.0f;
-    const float six[6] = {0.3f, 0.25f, 0.2f, 0.15f, 0.06f, 0.04f};  // vertex 0 loses a tenth
-    for (std::size_t k = 0; k < 6; ++k) {
-        body.joints[k] = std::uint32_t(5 - k);
-        body.weights[k] = six[k];
-    }
-    body.weights[6] = 0.0f;  // vertex 1 has none
-    const GltfSceneFile file = write(rig);
-    CHECK(file.reducedVertices == 1);
+    // Vertex 0 follows `count` joints (the last one first in the file), vertex 1 none, the others one.
+    auto bind = [&](std::initializer_list<float> first) {
+        GltfSceneMesh& body = rig.meshes[0];
+        const std::size_t count = first.size();
+        body.influences = int(count);
+        body.joints.assign(6 * count, 0);
+        body.weights.assign(6 * count, 0.0f);
+        for (std::size_t v = 2; v < 6; ++v) body.weights[v * count] = 1.0f;
+        std::size_t k = 0;
+        for (float w : first) {
+            body.joints[k] = std::uint32_t(count - 1 - k);
+            body.weights[k] = w;
+            ++k;
+        }
+    };
+    auto set_of = [](const cgltf_primitive& prim, cgltf_attribute_type type, int index) {
+        for (std::size_t a = 0; a < prim.attributes_count; ++a)
+            if (prim.attributes[a].type == type && prim.attributes[a].index == index)
+                return unpack(prim.attributes[a].data);
+        return std::vector<float>{};
+    };
+
+    // Six joints: two sets, nothing is lost.
+    bind({0.3f, 0.25f, 0.2f, 0.15f, 0.06f, 0.04f});
+    GltfSceneFile file = write(rig);
+    CHECK(file.reducedVertices == 0);
     CHECK(file.unweightedVertices == 1);
-    CHECK(file.maxLostWeight == doctest::Approx(0.1f));
-    CHECK(file.meanLostWeight == doctest::Approx(0.1f));
+    CHECK(file.warnings.size() == 1);
+    data = parse(file.bytes);
+    {
+        const cgltf_primitive& prim = data->meshes[0].primitives[0];
+        const std::vector<float> j1 = set_of(prim, cgltf_attribute_type_joints, 1),
+                                 w1 = set_of(prim, cgltf_attribute_type_weights, 1);
+        REQUIRE(j1.size() == 16);  // the first primitive uses four of the six vertices
+        REQUIRE(w1.size() == 16);
+        CHECK(j1[0] == 1);
+        CHECK(j1[1] == 0);
+        CHECK(w1[0] == doctest::Approx(0.06f));
+        CHECK(w1[1] == doctest::Approx(0.04f));
+        CHECK(w1[2] == 0.0f);
+        CHECK(w1[4] == 0.0f);  // a vertex of one joint has nothing in the second set
+    }
+    const auto report = validate_gltf(file.bytes, "assets/models/eight.glb", {});
+    for (const GltfFinding& f : report.findings) {
+        CHECK(f.code != "weights_not_normalized");
+        CHECK(f.code != "too_many_influences");
+        CHECK(f.code != "joint_out_of_range");
+    }
+    auto skeleton = parse_skeleton(file.bytes, "assets/models/eight.glb");
+    REQUIRE(skeleton.ok());
+    REQUIRE(!skeleton->skinVertices.empty());
+    CHECK(skeleton->skinVertices[0].wide());
+    CHECK(skeleton->skinVertices[0].joint(0, 4) == 1);
+    CHECK(skeleton->skinVertices[0].weight(0, 5) == doctest::Approx(0.04f));
+
+    // Ten joints: the eight heaviest are written; the two of 0.03 are dropped.
+    bind({0.2f, 0.15f, 0.14f, 0.12f, 0.11f, 0.1f, 0.05f, 0.03f, 0.07f, 0.03f});
+    file = write(rig);
+    CHECK(file.reducedVertices == 1);
+    CHECK(file.maxLostWeight == doctest::Approx(0.06f));
+    CHECK(file.meanLostWeight == doctest::Approx(0.06f));
     CHECK(file.warnings.size() == 2);
     data = parse(file.bytes);
-    const cgltf_primitive& prim = data->meshes[0].primitives[0];
-    std::vector<float> joints, weights;
-    for (std::size_t a = 0; a < prim.attributes_count; ++a) {
-        if (prim.attributes[a].type == cgltf_attribute_type_joints) joints = unpack(prim.attributes[a].data);
-        if (prim.attributes[a].type == cgltf_attribute_type_weights) weights = unpack(prim.attributes[a].data);
+    {
+        const cgltf_primitive& prim = data->meshes[0].primitives[0];
+        const std::vector<float> j0 = set_of(prim, cgltf_attribute_type_joints, 0),
+                                 w0 = set_of(prim, cgltf_attribute_type_weights, 0),
+                                 j1 = set_of(prim, cgltf_attribute_type_joints, 1),
+                                 w1 = set_of(prim, cgltf_attribute_type_weights, 1);
+        REQUIRE(j1.size() == 16);
+        CHECK(j0[0] == 9);
+        CHECK(j0[3] == 6);
+        CHECK(j1[0] == 5);
+        CHECK(j1[2] == 1);  // 0.07 is heavier than the 0.05 before it in the file
+        CHECK(j1[3] == 3);
+        CHECK(w0[0] == doctest::Approx(0.2f / 0.94f));
+        float sum = 0;
+        for (int k = 0; k < 4; ++k) sum += w0[std::size_t(k)] + w1[std::size_t(k)];
+        CHECK(sum == doctest::Approx(1.0f));
     }
-    CHECK(joints[0] == 5);
-    CHECK(joints[3] == 2);
-    CHECK(weights[0] == doctest::Approx(0.3f / 0.9f));
-    CHECK(weights[0] + weights[1] + weights[2] + weights[3] == doctest::Approx(1.0f));
-    CHECK(weights[4] == 1.0f);
+
+    // Four joints a vertex: one set, whatever the description declares.
+    bind({0.5f, 0.5f, 0.0f, 0.0f, 0.0f, 0.0f});
+    data = parse(write(rig).bytes);
+    CHECK(set_of(data->meshes[0].primitives[0], cgltf_attribute_type_joints, 1).empty());
 }
 
 TEST_CASE("gltf scene: over what the renderer draws is written and warned about") {

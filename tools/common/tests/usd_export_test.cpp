@@ -315,6 +315,72 @@ TEST_CASE("scene.export_usd: a skeleton, its clip and its blend shape come back"
     CHECK(grown);
 }
 
+TEST_CASE("scene.export_usd: six joints a vertex are written and read back, not cut to four") {
+    ExportProject p;
+    GltfScene s;
+    s.nodes.resize(8);
+    s.nodes[0].name = "rig";
+    GltfSceneSkin skin;
+    skin.name = "fan";
+    for (int j = 1; j <= 6; ++j) {
+        s.nodes[std::size_t(j)].name = "bone" + std::to_string(j);
+        s.nodes[std::size_t(j)].parent = 0;
+        skin.joints.push_back(j);
+    }
+    skin.inverseBind.assign(6, Mat4{});
+    s.skins.push_back(skin);
+    s.nodes[7].name = "body";
+    s.nodes[7].mesh = 0;
+    s.nodes[7].skin = 0;
+    GltfSceneMesh mesh;
+    mesh.name = "body";
+    mesh.data.positions = {0, 0, 0, 1, 0, 0, 0, 2, 0};
+    mesh.data.normals = {0, 0, 1, 0, 0, 1, 0, 0, 1};
+    mesh.data.indices = {0, 1, 2};
+    mesh.influences = 6;
+    for (int v = 0; v < 3; ++v)
+        for (int k = 0; k < 6; ++k) {
+            mesh.joints.push_back(std::uint32_t(k));
+            mesh.weights.push_back(float(6 - k) / 21.0f);
+        }
+    s.meshes.push_back(mesh);
+    AnimClip clip;
+    clip.name = "wave";
+    clip.duration = 1;
+    AnimChannel slide;
+    slide.node = 6;
+    slide.path = AnimPath::Translation;
+    slide.times = {0, 1};
+    slide.values = {0, 0, 0, 1, 0, 0};
+    clip.channels = {slide};
+    s.clips.push_back(clip);
+    auto file = write_gltf_scene(s);
+    REQUIRE(file.ok());
+    write_all(p.file("assets/models/arm.glb"), std::string(file->bytes.begin(), file->bytes.end()));
+
+    p.ok({{"path", "scenes/show.scene.json"}, {"out", "exports/fan.usda"}});
+    const usd::Built b = p.read("exports/fan.usda");
+    const GltfSceneMesh* body = nullptr;
+    for (const GltfSceneNode& n : b.scene.nodes)
+        if (n.skin >= 0) body = &b.scene.meshes[std::size_t(n.mesh)];
+    REQUIRE(body);
+    const std::size_t per = std::size_t(body->influences);
+    REQUIRE(per >= 6);
+    REQUIRE(body->weights.size() == 3 * per);
+    for (std::size_t v = 0; v < 3; ++v) {
+        float sum = 0;
+        int used = 0;
+        for (std::size_t k = 0; k < per; ++k) {
+            const float w = body->weights[v * per + k];
+            sum += w;
+            used += w > 0 ? 1 : 0;
+            if (w > 0) CHECK(w == doctest::Approx(float(6 - body->joints[v * per + k]) / 21.0f).epsilon(1e-3));
+        }
+        CHECK(used == 6);
+        CHECK(sum == doctest::Approx(1.0f));
+    }
+}
+
 TEST_CASE("scene.export_usd: a model's material comes back with its maps") {
     ExportProject p;
     p.ok({{"path", "scenes/show.scene.json"}, {"out", "exports/show.usda"}});
