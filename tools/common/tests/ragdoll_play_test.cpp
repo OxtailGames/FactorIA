@@ -465,7 +465,7 @@ TEST_CASE("a ragdoll at rest is not drawn again and again under bone constraints
            {"component", "BoneConstraints"},
            {"fields",
             {{"constraints",
-              Json::array({{{"type", "rotation"}, {"bone", "head"}, {"source", "chest"}, {"weight", 0.5}}})}}}});
+              Json::array({{{"type", "rotation"}, {"bone", "head"}, {"source", "spine_2"}, {"weight", 0.5}}})}}}});
     r.engine.step(2);
     r.run("ragdoll.activate", {{"entity", "hero"}});
     for (int i = 0; i < 1200 && sleepers(r, e) < int(bodies_of(r, e).size()); ++i) r.engine.step(1);
