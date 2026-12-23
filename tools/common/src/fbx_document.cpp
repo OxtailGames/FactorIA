@@ -12,6 +12,7 @@
 #include <format>
 
 #include "fa/core/compress.h"
+#include "fa/core/number_format.h"
 
 namespace fa::fbx {
 
@@ -348,10 +349,11 @@ struct Ascii {
                 return true;
             }
         }
-        const double d = std::strtod(buffer, &end);
-        if (end == buffer) return false;
+        double d = 0;  // not strtod: the locale must not matter
+        // "1.#INF" and "1.#QNAN" read as 1; nothing valid writes them
+        if (!parse_decimal(w.substr(0, w.find_first_not_of("0123456789+-.eE")), d)) return false;
         v.kind = Value::Kind::Real;
-        v.d = d;  // "1.#INF" and "1.#QNAN" read as 1; nothing valid writes them
+        v.d = d;
         return true;
     }
 

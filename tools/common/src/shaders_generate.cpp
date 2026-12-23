@@ -686,8 +686,8 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     if (!material.outline.empty()) {
         g.defines.push_back("FA_OUTLINE");
         if (material.outline == "screen") g.defines.push_back("FA_OUTLINE_SCREEN");
-        for (const MaterialTexture& t : material.textures)
-            if (t.name == kMaterialOutlineMask) g.defines.push_back("FA_OUTLINE_MASK");
+        for (const MaterialTexture& texture : material.textures)
+            if (texture.name == kMaterialOutlineMask) g.defines.push_back("FA_OUTLINE_MASK");
     }
     // The instance data and the declared mesh channels (the template declares the matching vertex attributes after the
     // instance matrix, see mesh_common.glsl): flags, since a #define inside fa_user would come after the declarations.

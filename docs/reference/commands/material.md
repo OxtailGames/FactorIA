@@ -237,7 +237,7 @@ Renames the texture `name` to `newName` in "textures" of the material file and p
 
 ## `material.toon` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader.
 

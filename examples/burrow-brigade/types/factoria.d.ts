@@ -9984,7 +9984,7 @@ declare module "factoria" {
     materialColors: any;
     /**
      * Materials per part of a glTF model, an object keyed by glTF material name: {"Hair": "materials/hair.material.json"}. The sub-meshes of a named material are drawn with that *.material.json, the others with `material`. Each distinct file is a draw of its own, and `materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a "sprite", "sky", "post" or "compute" material, or a material with buffers is drawn with the engine's shader. `factoria validate` checks the names and the files. Ignored by built-in shapes. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.77.0
      */
     materials: any;
     /**
@@ -11096,108 +11096,108 @@ declare module "factoria" {
    * Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.77.0
    */
   export interface GeometryCacheComponent {
     /**
      * Project-relative path of the .fageo (assets.import makes one from an Alembic file). (asset path: geometryCache)
-     * @since unreleased
+     * @since 0.77.0
      */
     cache: string;
     /**
      * Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.
-     * @since unreleased
+     * @since 0.77.0
      */
     track: string;
     /**
      * A *.material.json used by every material slot `materials` does not name. Empty = the standard material with `color`, `texture`, `metallic`, `roughness` and `normalMap`. (asset path: material)
-     * @since unreleased
+     * @since 0.77.0
      */
     material: string;
     /**
      * Materials by slot name of the cache: {"cloth": "materials/cloth.material.json"}. assets.inspect lists the slot names of each track. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.77.0
      */
     materials: any;
     /**
      * Base color texture. Empty = none. (asset path: texture)
-     * @since unreleased
+     * @since 0.77.0
      */
     texture: string;
     /**
      * Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs. (asset path: texture)
-     * @since unreleased
+     * @since 0.77.0
      */
     normalMap: string;
     /**
      * Base color, multiplied with the texture and the cache's vertex colors.
-     * @since unreleased
+     * @since 0.77.0
      */
     get color(): Color;
     set color(value: ColorLike);
     /**
      * 0 = dielectric, 1 = metal.
-     * @since unreleased
+     * @since 0.77.0
      */
     metallic: number;
     /**
      * 0 = mirror, 1 = matte.
-     * @since unreleased
+     * @since 0.77.0
      */
     roughness: number;
     /**
      * Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to seek or scrub (a timeline or an animation clip can drive it, with `playing` false).
-     * @since unreleased
+     * @since 0.77.0
      */
     time: number;
     /**
      * Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.
-     * @since unreleased
+     * @since 0.77.0
      */
     speed: number;
     /**
      * false = `time` stays where it is.
-     * @since unreleased
+     * @since 0.77.0
      */
     playing: boolean;
     /**
      * At the end of the range: once = stop there, set `playing` false and send `geocache.finished` (set `time` back to play it again); loop = start over; pingpong = play back and forth.
-     * @since unreleased
+     * @since 0.77.0
      */
     loop: "once" | "loop" | "pingpong";
     /**
      * Set by the clock: a pingpong is on its returning half. Leave it alone.
-     * @since unreleased
+     * @since 0.77.0
      */
     backwards: boolean;
     /**
      * First second of the range that plays.
-     * @since unreleased
+     * @since 0.77.0
      */
     startTime: number;
     /**
      * Last second of the range that plays. 0 = the last frame.
-     * @since unreleased
+     * @since 0.77.0
      */
     endTime: number;
     /**
      * Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next.
-     * @since unreleased
+     * @since 0.77.0
      */
     interpolate: boolean;
     /**
      * Cast shadows from shadow-casting lights.
-     * @since unreleased
+     * @since 0.77.0
      */
     castShadows: boolean;
     /**
      * Receive shadows from shadow-casting lights.
-     * @since unreleased
+     * @since 0.77.0
      */
     receiveShadows: boolean;
     /**
      * Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why.
-     * @since unreleased
+     * @since 0.77.0
      */
     playback: "auto" | "stream" | "gpu";
   }

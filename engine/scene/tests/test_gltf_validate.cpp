@@ -252,12 +252,12 @@ TEST_CASE("gltf validate: skins, weights, joints and UVs") {
             Model plain;
             const auto big = plain.bytes([count](Json& j) {
                 j["nodes"][0]["skin"] = 0;
-                Json joints = Json::array();
+                Json list = Json::array();
                 for (int i = 0; i < count; ++i) {
                     j["nodes"].push_back(Json::object({{"name", "j"}}));
-                    joints.push_back(i + 1);
+                    list.push_back(i + 1);
                 }
-                j["skins"] = Json::array({Json::object({{"joints", joints}})});
+                j["skins"] = Json::array({Json::object({{"joints", list}})});
             });
             CHECK((find(validate(big), "skin_joints") != nullptr) == (count > 512));
         }

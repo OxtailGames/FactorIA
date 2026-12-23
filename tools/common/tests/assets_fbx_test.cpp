@@ -284,9 +284,8 @@ void animate(Fbx& f, std::int64_t layer, std::int64_t target, const std::string&
         for (const double v : k.values) values.push_back(float(v));
         const std::int64_t curve =
             f.add("AnimationCurve", "", "",
-                  {one("KeyTime", times), one("KeyValueFloat", values),
-                   one("KeyAttrFlags", std::vector<int>{k.flags}), one("KeyAttrDataFloat", k.data),
-                   one("KeyAttrRefCount", std::vector<int>{int(k.seconds.size())})});
+                  {one("KeyTime", times), one("KeyValueFloat", values), one("KeyAttrFlags", std::vector<int>{k.flags}),
+                   one("KeyAttrDataFloat", k.data), one("KeyAttrRefCount", std::vector<int>{int(k.seconds.size())})});
         f.link(curve, node, k.channel);
     }
 }

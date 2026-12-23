@@ -2965,7 +2965,7 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 
 ## `model.bake_cache` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry cache.
 

@@ -5548,8 +5548,8 @@ void Renderer::Impl::prepass_pass(DrawContext& ctx, const Target& t, bool backFa
                 const bool doubleSided = !hull && (part.doubleSided || (pd0.mat && pd0.mat->doubleSided));
                 cl.set_pipeline(gpu.prepass_pipeline(
                     pd.format, doubleSided, skinned, custom ? custom->shader : gpu::Shader{},
-                    custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f,
-                    false, morphed, wind));  // the engine's program of a fading draw: with the dither
+                    custom ? pd0.mat->extras() : MeshExtras{}, hull || backFaces, mi.lodFade != 0.0f, false, morphed,
+                    wind));  // the engine's program of a fading draw: with the dither
                 gpu::Bindings b;
                 b.vertexBuffers[0] = part.vb;
                 b.vertexBuffers[1] = ctx.mainInst;

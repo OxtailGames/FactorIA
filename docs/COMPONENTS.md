@@ -664,7 +664,7 @@ Draws a 3D mesh with a PBR material (GGX highlights, sky reflections, normal map
 | `material` | asset (material) | `""` | Project-relative path of a custom material, a *.material.json file (e.g. "materials/water.material.json"), or "" (default) for the standard PBR material. The material file names a GLSL snippet whose surface() changes what the standard material computed (albedo, alpha, normal, emission...) and whose optional vertex() moves the vertices (it can sample the material's textures), and declares its params, textures, lighting (pbr, unlit, or custom: the snippet's light() shades each light) and alphaMode (opaque, clip or blend). The `material.info` command lists a material's params and textures; `shader.compile` compiles it and reports errors with file:line. The material's alphaMode wins over color.a < 1; `unlit` true forces unlit lighting. A material that does not compile draws magenta and logs why. Guide with worked examples: docs/SHADERS.md (`factoria docs read shaders`). (since 0.2.0) |
 | `materialParams` | json | `{}` | Per-entity overrides of the material's params and textures, as an object keyed by the name declared in the material file: numbers for float params, arrays for vectors and colors ([r, g, b, a]), project-relative paths for textures (a path, or "target:<name>" for the live picture of a render-target camera). Example: {"glow": [1, 0.2, 0, 1], "mask": "textures/leaf.png"}. Unnamed params keep the material's defaults. A material that declares "buffers" takes the id of a compute buffer for each, as an integer: {"particles": 3} (see instances). An entity without overrides batches with the others that share the material. (since 0.2.0) |
 | `materialColors` | json | `{}` | Per-material colours of a glTF model, an object keyed by glTF material name: {"Body": [0.2, 0.8, 0.7, 1]}. The colour REPLACES that material's baseColorFactor on its sub-meshes (the texture still multiplies it) and `color` still multiplies the result, so `color` stays the tint of the whole model. Materials not named keep their own colour. Names come from the model (the sub-mesh keeps its material name from import); `factoria validate` checks them and suggests the right one for a typo. Ignored by built-in shapes. Entities that differ only in materialColors are drawn in separate batches. (since 0.3.0) |
-| `materials` | json | `{}` | Materials per part of a glTF model, an object keyed by glTF material name: {"Hair": "materials/hair.material.json"}. The sub-meshes of a named material are drawn with that *.material.json, the others with `material`. Each distinct file is a draw of its own, and `materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a "sprite", "sky", "post" or "compute" material, or a material with buffers is drawn with the engine's shader. `factoria validate` checks the names and the files. Ignored by built-in shapes. (not released yet, on main after 0.74.0) |
+| `materials` | json | `{}` | Materials per part of a glTF model, an object keyed by glTF material name: {"Hair": "materials/hair.material.json"}. The sub-meshes of a named material are drawn with that *.material.json, the others with `material`. Each distinct file is a draw of its own, and `materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a "sprite", "sky", "post" or "compute" material, or a material with buffers is drawn with the engine's shader. `factoria validate` checks the names and the files. Ignored by built-in shapes. (since 0.77.0) |
 | `lods` | json | `[]` | Lower-detail meshes the renderer swaps in with distance, an array ordered from the nearest: [{"mesh": "assets/models/lamp.lod1.glb", "distance": 12}, {"mesh": "assets/models/lamp.lod2.glb", "distance": 30}]. From the camera distance (metres, between the camera and the entity's origin) of an entry on, that mesh is drawn instead of `mesh`; farther entries win. `mesh` itself is the full-detail one. `model.bake` writes these files and the prefab that sets this field when a model document has gameReady.lods (docs/MODELING.md). An entry that is not an object with a `mesh` string and a `distance` number is ignored. Colliders and picking keep using `mesh`. Entities that differ only in their LOD are drawn in the batch of the mesh they show. With lodMode "screenSize" an entry takes {"mesh": ..., "screenSize": 0.25} instead of `distance`: the screen size 0..1 (see lodMode: the bounding sphere's diameter over the height of the view at that distance), below which that mesh replaces the one before it (entries ordered from the largest screenSize to the smallest). The camera of the main view chooses the level, and the shadows and the probe and GI captures draw the level it chose; a split-screen camera chooses for its own view. With lodCrossFade above 0 the switch fades (see lodCrossFade). (since 0.16.0) |
 | `instances` | int | `0` | 0 (default) = a normal draw of the mesh. N > 0 = ONE draw of N instances of the mesh, whose data the material reads from compute buffers (the material declares "buffers", and materialParams gives the id of a compute buffer for each: {"particles": 3}; docs/shaders/SHADERS_COMPUTE.md, "Drawing from a compute buffer"). The material's vertex() gets the instance number as fa_instance_index (0..N-1) and places each instance; the entity's Transform is the base every instance is placed relative to (fa_model in a full shader). Every buffer the material reads must hold at least N elements (otherwise the entity is not drawn and the log says why), and N is at most 16777216: size the buffers for it. The instances cast shadows and enter the depth prepass like the mesh does; an entity with instances is drawn on its own and never batched with others. Needs a material with buffers, on Metal, D3D11 or OpenGL 4.3 (not GLES3, WebGL2 or macOS OpenGL); with another material, or none, instances > 0 draws nothing and logs why. Range 0..16777216. (since 0.32.0) |
 | `instanceBounds` | float | `0.0` | For a material with buffers only: the half-extent, in the entity's local metres, of the box around the entity that holds every instance (the instances are placed by the GPU, so the CPU cannot know where they are). The entity is skipped, with its shadows, when that box (scaled by the Transform) is outside the camera's view. 0 (default) = never culled by the camera, always drawn: safe, but it costs GPU time for an entity that is off screen. Range 0.0..1000000.0. (since 0.32.0) |
@@ -978,7 +978,7 @@ The weights of the morph targets (blend shapes) of the 3D model on this entity: 
 
 ### GeometryCache
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
 
@@ -9992,7 +9992,7 @@ Renames the texture `name` to `newName` in "textures" of the material file and p
 
 ### `material.toon` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader.
 
@@ -10132,7 +10132,7 @@ Without `path` this bakes every *.model.json of the project whose .glb is missin
 
 ### `model.bake_cache` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry cache.
 
@@ -13338,7 +13338,7 @@ Marks live in memory in the engine, at most 8 (a new one beyond that drops the o
 
 ### `scene.export_usd` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Write the open scene, or a scene or prefab file, as USD (.usda with textures, or .usdz).
 
@@ -27779,7 +27779,7 @@ declare module "factoria" {
     materialColors: any;
     /**
      * Materials per part of a glTF model, an object keyed by glTF material name: {"Hair": "materials/hair.material.json"}. The sub-meshes of a named material are drawn with that *.material.json, the others with `material`. Each distinct file is a draw of its own, and `materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a "sprite", "sky", "post" or "compute" material, or a material with buffers is drawn with the engine's shader. `factoria validate` checks the names and the files. Ignored by built-in shapes. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.77.0
      */
     materials: any;
     /**
@@ -28891,108 +28891,108 @@ declare module "factoria" {
    * Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
    * 
    * Category: 3D
-   * @since unreleased
+   * @since 0.77.0
    */
   export interface GeometryCacheComponent {
     /**
      * Project-relative path of the .fageo (assets.import makes one from an Alembic file). (asset path: geometryCache)
-     * @since unreleased
+     * @since 0.77.0
      */
     cache: string;
     /**
      * Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.
-     * @since unreleased
+     * @since 0.77.0
      */
     track: string;
     /**
      * A *.material.json used by every material slot `materials` does not name. Empty = the standard material with `color`, `texture`, `metallic`, `roughness` and `normalMap`. (asset path: material)
-     * @since unreleased
+     * @since 0.77.0
      */
     material: string;
     /**
      * Materials by slot name of the cache: {"cloth": "materials/cloth.material.json"}. assets.inspect lists the slot names of each track. Returns a plain-object COPY; assign a new value to write.
-     * @since unreleased
+     * @since 0.77.0
      */
     materials: any;
     /**
      * Base color texture. Empty = none. (asset path: texture)
-     * @since unreleased
+     * @since 0.77.0
      */
     texture: string;
     /**
      * Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs. (asset path: texture)
-     * @since unreleased
+     * @since 0.77.0
      */
     normalMap: string;
     /**
      * Base color, multiplied with the texture and the cache's vertex colors.
-     * @since unreleased
+     * @since 0.77.0
      */
     get color(): Color;
     set color(value: ColorLike);
     /**
      * 0 = dielectric, 1 = metal.
-     * @since unreleased
+     * @since 0.77.0
      */
     metallic: number;
     /**
      * 0 = mirror, 1 = matte.
-     * @since unreleased
+     * @since 0.77.0
      */
     roughness: number;
     /**
      * Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to seek or scrub (a timeline or an animation clip can drive it, with `playing` false).
-     * @since unreleased
+     * @since 0.77.0
      */
     time: number;
     /**
      * Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.
-     * @since unreleased
+     * @since 0.77.0
      */
     speed: number;
     /**
      * false = `time` stays where it is.
-     * @since unreleased
+     * @since 0.77.0
      */
     playing: boolean;
     /**
      * At the end of the range: once = stop there, set `playing` false and send `geocache.finished` (set `time` back to play it again); loop = start over; pingpong = play back and forth.
-     * @since unreleased
+     * @since 0.77.0
      */
     loop: "once" | "loop" | "pingpong";
     /**
      * Set by the clock: a pingpong is on its returning half. Leave it alone.
-     * @since unreleased
+     * @since 0.77.0
      */
     backwards: boolean;
     /**
      * First second of the range that plays.
-     * @since unreleased
+     * @since 0.77.0
      */
     startTime: number;
     /**
      * Last second of the range that plays. 0 = the last frame.
-     * @since unreleased
+     * @since 0.77.0
      */
     endTime: number;
     /**
      * Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next.
-     * @since unreleased
+     * @since 0.77.0
      */
     interpolate: boolean;
     /**
      * Cast shadows from shadow-casting lights.
-     * @since unreleased
+     * @since 0.77.0
      */
     castShadows: boolean;
     /**
      * Receive shadows from shadow-casting lights.
-     * @since unreleased
+     * @since 0.77.0
      */
     receiveShadows: boolean;
     /**
      * Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why.
-     * @since unreleased
+     * @since 0.77.0
      */
     playback: "auto" | "stream" | "gpu";
   }

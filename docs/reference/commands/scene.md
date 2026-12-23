@@ -923,7 +923,7 @@ Marks live in memory in the engine, at most 8 (a new one beyond that drops the o
 
 ## `scene.export_usd` (modifies state)
 
-Not released yet (on main after 0.74.0).
+Since 0.77.0.
 
 Write the open scene, or a scene or prefab file, as USD (.usda with textures, or .usdz).
 

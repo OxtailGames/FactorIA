@@ -1033,7 +1033,7 @@ struct Converter {
         Vec3 low, high;
         bool any = false;
         // abc::Mesh::source -> the mesh of the .glb: instances share one (-1: it has no faces).
-        std::map<std::uint64_t, int> written;
+        std::map<std::uint64_t, int> meshOf;
         for (std::size_t m = 0; m < meshes.size(); ++m) {
             MeshPlan& plan = meshes[m];
             if (!plan.everVisible) {
@@ -1041,8 +1041,8 @@ struct Converter {
                 continue;
             }
             progress(static_cast<int>(m), static_cast<int>(meshes.size()));
-            const auto [known, first] = written.try_emplace(plan.source.mesh.source, -1);
-            if (first) {
+            const auto [known, added] = meshOf.try_emplace(plan.source.mesh.source, -1);
+            if (added) {
                 auto layout = plan.source.layout({timeline.times.front()});
                 if (!layout.ok()) return layout.error();
                 if (layout->indices.empty()) continue;

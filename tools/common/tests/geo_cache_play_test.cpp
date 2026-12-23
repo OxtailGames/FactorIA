@@ -14,6 +14,7 @@
 #include <mutex>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "asset_test_helpers.h"
@@ -598,7 +599,9 @@ TEST_CASE("geometry cache: a file removed or cut while it plays is one error and
         GeometryCache& c = *v.world.get<GeometryCache>(e);
         const Image first = stage.render(v.world);
         if (removed) {
-            REQUIRE(std::filesystem::remove(stage.dir / "assets" / "long.fageo"));
+            std::error_code
+                ec;  // waits for a worker that is reading a frame ahead (Windows refuses to delete an open file)
+            REQUIRE(fs::remove_file(stage.dir / "assets" / "long.fageo", ec));
         } else {
             const std::string_view cut = "FAGEO";
             REQUIRE(fs::write_bytes("assets/long.fageo", cut.data(), cut.size()).ok());
@@ -920,7 +923,8 @@ TEST_CASE("geometry cache on the GPU: the frames are in memory, so losing the fi
     v.world.get<GeometryCache>(e)->interpolate = false;
     stage.render(v.world);
     REQUIRE(on_screen(stage, v.world, e) == 0);
-    REQUIRE(std::filesystem::remove(stage.dir / "assets" / "long.fageo"));
+    std::error_code ec;
+    REQUIRE(fs::remove_file(stage.dir / "assets" / "long.fageo", ec));
     const std::uint64_t reads = RendererTestAccess::geo_cache_reads(stage.renderer);
     Errors errors;
     for (const int frame : {3, 7, 1}) {
