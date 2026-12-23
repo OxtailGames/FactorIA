@@ -2,6 +2,7 @@
 #include "fa/scene/anim_blend.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
+#include "fa/scene/anim_layers.h"
 #include "fa/scene/feel.h"
 
 #include <algorithm>
@@ -25,9 +26,26 @@
 #include "fa/scene/components.h"
 #include "fa/scene/spring_bones.h"
 
+#include "anim_layers_runtime.h"
 #include "clip_animator.h"
 
 namespace fa {
+
+AnimLayersBox::AnimLayersBox() = default;
+AnimLayersBox::~AnimLayersBox() = default;
+AnimLayersBox::AnimLayersBox(const AnimLayersBox& other)
+    : p_(other.p_ ? std::make_unique<AnimLayers>(*other.p_) : nullptr) {}
+AnimLayersBox& AnimLayersBox::operator=(const AnimLayersBox& other) {
+    if (this != &other) p_ = other.p_ ? std::make_unique<AnimLayers>(*other.p_) : nullptr;
+    return *this;
+}
+AnimLayersBox::AnimLayersBox(AnimLayersBox&&) noexcept = default;
+AnimLayersBox& AnimLayersBox::operator=(AnimLayersBox&&) noexcept = default;
+AnimLayers& AnimLayersBox::ensure() {
+    if (!p_) p_ = std::make_unique<AnimLayers>();
+    return *p_;
+}
+void AnimLayersBox::reset() { p_.reset(); }
 
 // ================================================================================================ sampling ======
 
@@ -178,12 +196,17 @@ void sample_weights(const AnimChannel& c, float time, std::vector<float>& scratc
         out[j] = h00 * a[j] + h10 * k.span * m0[j] + h01 * b[j] + h11 * k.span * m1[j];
 }
 
-}  // namespace
+// What a masked layer reads of its clips: the channels of the nodes marked, and the morph weights or not.
+struct SampleFilter {
+    const std::uint8_t* nodes = nullptr;  // one per node of the skeleton; null: all of them
+    bool morphs = true;
+};
 
-void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose& pose) {
+void sample_filtered(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose& pose, const SampleFilter& only) {
     time = std::clamp(time, 0.0f, clip.duration);
     for (const AnimChannel& c : clip.channels) {
         if (c.node < 0 || std::size_t(c.node) >= sk.nodes.size() || c.times.empty()) continue;
+        if (c.path == AnimPath::Weights ? !only.morphs : only.nodes && !only.nodes[std::size_t(c.node)]) continue;
         if (c.path == AnimPath::Weights) {
             // A morph target weight, written by target name; a later channel of the clip naming the same target wins.
             const std::size_t width = std::size_t(std::max(c.width, 0));
@@ -206,6 +229,12 @@ void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose
         else
             pose.rotation[n] = normalize(Quat{v[0], v[1], v[2], v[3]});
     }
+}
+
+}  // namespace
+
+void sample_clip(const SkeletonAsset& sk, const AnimClip& clip, float time, Pose& pose) {
+    sample_filtered(sk, clip, time, pose, {});
 }
 
 Pose blend_poses(const Pose& a, const Pose& b, float w) {
@@ -254,32 +283,46 @@ void emit(World& w, const std::string& name, Entity source, Json data) {
 void warn_once(World& w, Entity e, Animator& a, const std::string& msg) {
     if (a.rt.warned) return;
     a.rt.warned = true;
-    FA_WARN("animation", "entity '{}' Animator: {}", w.id_of(e), msg);
+    if (a.rt.layer.empty())
+        FA_WARN("animation", "entity '{}' Animator: {}", w.id_of(e), msg);
+    else
+        FA_WARN("animation", "entity '{}' Animator: layer '{}': {}", w.id_of(e), a.rt.layer, msg);
 }
+
+// The layer an event comes from, for anim_emit_exits and the like: null for the Animator itself.
+const std::string* layer_of(const Animator& a) { return a.rt.layer.empty() ? nullptr : &a.rt.layer; }
 
 // ---- clips: the glTF's own animations, then the 3D clip files of `clips` (rt.extraClips) ----
 
+const std::vector<AnimClip>& extra_clips(const AnimatorRuntime& rt) {
+    static const std::vector<AnimClip> none;
+    return rt.extraClips ? *rt.extraClips : none;
+}
+
 const AnimClip& clip_ref(const AnimatorRuntime& rt, int index) {
     const std::size_t own = rt.skeleton->clips.size();
-    return std::size_t(index) < own ? rt.skeleton->clips[std::size_t(index)] : rt.extraClips[std::size_t(index) - own];
+    return std::size_t(index) < own ? rt.skeleton->clips[std::size_t(index)]
+                                    : extra_clips(rt)[std::size_t(index) - own];
 }
 
 // Index of the clip called `name`: a clip file of `clips` first (it is the explicit choice), then the glTF's animations. -1 if none.
 int find_clip_index(const AnimatorRuntime& rt, std::string_view name) {
     const std::size_t own = rt.skeleton->clips.size();
-    for (std::size_t i = 0; i < rt.extraClips.size(); ++i)
-        if (rt.extraClips[i].name == name) return int(own + i);
+    const std::vector<AnimClip>& extra = extra_clips(rt);
+    for (std::size_t i = 0; i < extra.size(); ++i)
+        if (extra[i].name == name) return int(own + i);
     return rt.skeleton->find_clip(name);
 }
 
 std::vector<std::string> all_clip_names(const AnimatorRuntime& rt) {
     std::vector<std::string> names = rt.skeleton->clip_names();
-    for (const AnimClip& c : rt.extraClips) names.push_back(c.name);
+    for (const AnimClip& c : extra_clips(rt)) names.push_back(c.name);
     return names;
 }
 
 void warn_once(World& w, Entity e, Animator& a, const std::string& msg);
-void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice);
+void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Pose* under = nullptr,
+                     bool atStart = false, const SampleFilter& only = {});
 
 // How the next source comes in over what plays.
 struct Fade {
@@ -295,7 +338,8 @@ struct Fade {
 void fade_out_top(Animator& a, AnimSource& next, const Fade& fade) {
     AnimatorRuntime& rt = a.rt;
     rt.sources.back().time = a.time;
-    if (fade.frozen) {
+    // A layer has no picture of its own to keep: its frozen source is its clip (or blend), held where it was.
+    if (fade.frozen && rt.layer.empty()) {
         static thread_local Pose pose, layer, voice;
         compose_sources(a, pose, layer, voice);
         rt.frozenPose = pose;
@@ -387,21 +431,46 @@ void show_dominant(AnimSource& s) {
     s.time = v.time;
 }
 
-// Builds rt.extraClips from `clips` (name -> *.anim.json of format factoria.anim3d/1) for the skeleton in rt. Runs again when `clips`
-// changes. A file that does not load, or a 2D clip, is skipped with one warning; a track on a bone the model lacks is dropped and said.
-void sync_extra_clips(World& w, Entity e, Animator& a) {
-    AnimatorRuntime& rt = a.rt;
-    if (rt.extraClipsBuilt && rt.extraClipsFrom == a.clips) return;
+// Puts `next` in the place of the clips of `clips`: what plays keeps its clips by name (their indices change).
+void rebind_clips(AnimatorRuntime& rt, std::shared_ptr<const std::vector<AnimClip>> next) {
     const std::string playing = rt.activeClip;
     // The names of the clips fading out (the indices are about to change).
     std::vector<std::string> fading;
     for (std::size_t i = 0; i + 1 < rt.sources.size(); ++i) {
         const int clip = rt.sources[i].clip;
-        const bool valid = std::size_t(clip) < rt.skeleton->clips.size() + rt.extraClips.size();
+        const bool valid = std::size_t(clip) < rt.skeleton->clips.size() + extra_clips(rt).size();
         fading.push_back(valid ? clip_ref(rt, clip).name : std::string());
     }
     for (AnimSource& s : rt.sources) s.root = {};  // the clips behind the indices may have changed
-    rt.extraClips.clear();
+    rt.extraClips = std::move(next);
+    // The clip that plays may have a new index (or be gone, and with it the whole mix).
+    if (!playing.empty() && !rt.sources.empty()) {
+        rt.sources.back().clip = find_clip_index(rt, playing);
+        if (rt.sources.back().clip < 0) {
+            rt.activeClip.clear();
+            rt.sources.clear();
+        }
+    }
+    for (std::size_t i = fading.size(); i-- > 0 && i + 1 < rt.sources.size();) {
+        rt.sources[i].clip = find_clip_index(rt, fading[i]);
+        if (rt.sources[i].clip < 0) rt.sources.erase(rt.sources.begin() + std::ptrdiff_t(i));
+    }
+    // A blend keeps its place; one that lost a clip goes, like a clip that is gone.
+    for (std::size_t i = rt.sources.size(); i-- > 0;) {
+        AnimSource& s = rt.sources[i];
+        if (!s.blend.def || bind_blend(rt, s.blend)) continue;
+        if (i + 1 == rt.sources.size()) rt.activeClip.clear();
+        rt.sources.erase(rt.sources.begin() + std::ptrdiff_t(i));
+    }
+    if (rt.sources.size() == 1) rt.sources[0].fadeElapsed = rt.sources[0].fadeDuration = 0.0f;
+}
+
+// Builds rt.extraClips from `clips` (name -> *.anim.json of format factoria.anim3d/1) for the skeleton in rt. Runs again when `clips`
+// changes. A file that does not load, or a 2D clip, is skipped with one warning; a track on a bone the model lacks is dropped and said.
+void sync_extra_clips(World& w, Entity e, Animator& a) {
+    AnimatorRuntime& rt = a.rt;
+    if (rt.extraClipsBuilt && rt.extraClipsFrom == a.clips) return;
+    auto built = std::make_shared<std::vector<AnimClip>>();
     rt.clipWarnings.clear();
     rt.extraClipsBuilt = true;
     rt.extraClipsFrom = a.clips;
@@ -430,34 +499,16 @@ void sync_extra_clips(World& w, Entity e, Animator& a) {
                     "anim3d.retarget carries a clip over to another skeleton",
                     it.key(), path, rt.skeletonPath, list));
             }
-            rt.extraClips.push_back(anim3d_to_anim_clip(**loaded, binding, *rt.skeleton, it.key()));
+            built->push_back(anim3d_to_anim_clip(**loaded, binding, *rt.skeleton, it.key()));
         }
     }
     for (const std::string& m : rt.clipWarnings) FA_WARN("animation", "entity '{}' Animator: {}", w.id_of(e), m);
-    // The clip that plays may have a new index (or be gone, and with it the whole mix).
-    if (!playing.empty() && !rt.sources.empty()) {
-        rt.sources.back().clip = find_clip_index(rt, playing);
-        if (rt.sources.back().clip < 0) {
-            rt.activeClip.clear();
-            rt.sources.clear();
-        }
-    }
-    for (std::size_t i = fading.size(); i-- > 0 && i + 1 < rt.sources.size();) {
-        rt.sources[i].clip = find_clip_index(rt, fading[i]);
-        if (rt.sources[i].clip < 0) rt.sources.erase(rt.sources.begin() + std::ptrdiff_t(i));
-    }
-    // A blend keeps its place; one that lost a clip goes, like a clip that is gone.
-    for (std::size_t i = rt.sources.size(); i-- > 0;) {
-        AnimSource& s = rt.sources[i];
-        if (!s.blend.def || bind_blend(rt, s.blend)) continue;
-        if (i + 1 == rt.sources.size()) rt.activeClip.clear();
-        rt.sources.erase(rt.sources.begin() + std::ptrdiff_t(i));
-    }
-    if (rt.sources.size() == 1) rt.sources[0].fadeElapsed = rt.sources[0].fadeDuration = 0.0f;
+    rebind_clips(rt, std::move(built));
 }
 
 // The skeleton to play: `model`, else the mesh of the MeshRenderer on the entity. Null when there is none.
 bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullptr) {
+    if (!a.rt.layer.empty()) return a.rt.skeleton != nullptr;  // a layer plays on the skeleton of its Animator
     static const std::string none;
     const MeshRenderer* mr = a.model.empty() ? w.get<MeshRenderer>(e) : nullptr;
     const std::string& path = !a.model.empty() ? a.model : mr ? mr->mesh : none;  // no copy: this runs every step
@@ -490,7 +541,7 @@ bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullpt
     a.rt.skeletonLimitsGen = w.import_limits_generation();
     a.rt.skeleton = nullptr;
     a.rt.frozenPose = {};
-    a.rt.extraClips.clear();
+    a.rt.extraClips = nullptr;
     a.rt.extraClipsBuilt = false;
     auto r = load_skeleton(path, w.import_limits());
     if (!r) return fail(r.error().to_string());
@@ -499,7 +550,8 @@ bool resolve_skeleton(World& w, Entity e, Animator& a, std::string* why = nullpt
     return true;
 }
 
-Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, const Fade& fade) {
+// `restart`: the clip starts again even when it is the one that plays, cross-fading from itself.
+Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, const Fade& fade, bool restart = false) {
     std::string why;
     if (!resolve_skeleton(w, e, a, &why)) return make_error("cannot play '" + std::string(clip) + "': " + why);
     AnimatorRuntime& rt = a.rt;
@@ -521,13 +573,13 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, c
     }
     const int playing = current_clip(rt);
     const bool blended = !rt.sources.empty() && rt.sources.back().blend.def;  // the clip takes the blend's place
-    if (playing == idx && a.playing && !rt.finished && !blended) {
+    if (!restart && playing == idx && a.playing && !rt.finished && !blended) {
         a.clip = rt.activeClip;
         return {};
     }
     AnimSource next;
     next.clip = idx;
-    if (fade.time > 0.0f && playing >= 0 && (playing != idx || blended)) {
+    if (fade.time > 0.0f && playing >= 0 && (restart || playing != idx || blended)) {
         fade_out_top(a, next, fade);
     } else {
         rt.sources.clear();
@@ -653,7 +705,7 @@ SyncPosition sync_position(const Animator& a) {
     const AnimatorRuntime& rt = a.rt;
     SyncPosition out;
     const int clip = current_clip(rt);
-    if (clip < 0 || std::size_t(clip) >= rt.skeleton->clips.size() + rt.extraClips.size()) return out;
+    if (clip < 0 || std::size_t(clip) >= rt.skeleton->clips.size() + extra_clips(rt).size()) return out;
     const AnimClip& c = clip_ref(rt, clip);
     const AnimBlendLayer& b = rt.sources.back().blend;
     out.valid = true;
@@ -813,7 +865,7 @@ bool enter_state(World& w, Entity e, Animator& a, const AnimPick& how) {
         warn_once(w, e, a, std::format("state '{}' is not in `states`", name));
         return false;
     }
-    if (how.kept >= 0) anim_emit_exits(w, e, states, prev, name, how.kept, nullptr);
+    if (how.kept >= 0) anim_emit_exits(w, e, states, prev, name, how.kept, layer_of(a));
     a.state = mr.active = name;
     const AnimStateDef def = anim_state_def(*state, true);
     const SyncPosition from = how.sync ? sync_position(a) : SyncPosition{};
@@ -829,7 +881,7 @@ bool enter_state(World& w, Entity e, Animator& a, const AnimPick& how) {
     mr.fadeTail = false;
     mr.interrupt = how.interrupt;
     mr.fadeFrom = how.from;
-    anim_emit_enters(w, e, states, prev, name, how.kept, nullptr);
+    anim_emit_enters(w, e, states, prev, name, how.kept, layer_of(a));
     return true;
 }
 
@@ -976,13 +1028,18 @@ void fire_events(World& w, Entity e, Animator& a, int index, float from, float t
             Json data = h.own->data.is_object() ? h.own->data : Json::object();
             data["clip"] = clipName;
             data["time"] = h.time;
+            if (const std::string* layer = layer_of(a)) data["layer"] = *layer;
             if (!h.own->name.empty()) emit(w, h.own->name, e, std::move(data));
             run_feel(w, e, h.own->feel, clipName, h.time);
             continue;
         }
         const auto nit = h.ev->find("name");
         const std::string name = nit != h.ev->end() ? nit->get<std::string>() : std::string();
-        if (!name.empty()) emit(w, name, e, Json::object({{"clip", clipName}, {"time", h.time}}));
+        if (!name.empty()) {
+            Json data = Json::object({{"clip", clipName}, {"time", h.time}});
+            if (const std::string* layer = layer_of(a)) data["layer"] = *layer;
+            emit(w, name, e, std::move(data));
+        }
         run_feel(w, e, feel_event_actions(*h.ev), clipName, h.time);
     }
 }
@@ -1025,6 +1082,33 @@ void fire_blend_events(World& w, Entity e, Animator& a, const AnimBlendLayer& b,
     }
 }
 
+void emit_finished(World& w, Entity e, const Animator& a) {
+    Json data = Json::object({{"clip", a.rt.activeClip}});
+    if (const std::string* layer = layer_of(a)) data["layer"] = *layer;
+    emit(w, "anim.finished", e, std::move(data));
+}
+
+// A layer with `sync`: its blend is put at the phase it follows, and what that moved each clip is what fires events.
+// Comes back with the cycles moved. A jump of more than half a clip is a seek: it moves nothing.
+double follow_blend(Animator& a, AnimSource& top) {
+    static thread_local std::vector<float> was;
+    was.clear();
+    for (const AnimBlendVoice& v : top.blend.voices) was.push_back(v.time);
+    const double before = top.blend.phase;
+    anim_blend_place(top.blend, double(a.rt.syncPhase), a.loop);
+    for (std::size_t i = 0; i < top.blend.voices.size(); ++i) {
+        AnimBlendVoice& v = top.blend.voices[i];
+        float moved = v.time - was[i];
+        if (moved < 0.0f && a.loop) moved += v.duration;
+        const bool seek = moved < 0.0f || moved > v.duration * 0.5f;
+        v.from = seek ? v.time : was[i];
+        v.moved = seek ? 0.0f : moved;
+    }
+    double travelled = top.blend.phase - before;
+    if (travelled < 0.0) travelled += 1.0;
+    return travelled > 0.5 ? 0.0 : travelled;
+}
+
 // The blend on top, one step: its phase, its events and its end.
 void advance_blend_top(World& w, Entity e, Animator& a, float step) {
     AnimatorRuntime& rt = a.rt;
@@ -1036,9 +1120,13 @@ void advance_blend_top(World& w, Entity e, Animator& a, float step) {
         }
         return;
     }
-    const bool backwards = rt.machine.reverse;
+    const bool backwards = rt.machine.reverse && rt.syncPhase < 0.0f;
     double travelled = 0.0;
-    const bool ended = anim_blend_advance(top.blend, backwards ? -step : step, a.loop, &travelled);
+    bool ended = false;
+    if (rt.syncPhase >= 0.0f)
+        travelled = follow_blend(a, top);
+    else
+        ended = anim_blend_advance(top.blend, backwards ? -step : step, a.loop, &travelled);
     rt.machine.cycles += travelled;
     if (!a.loop) rt.machine.cycles = std::min(rt.machine.cycles, 1.0);
     if (step > 0.0f) {
@@ -1052,7 +1140,7 @@ void advance_blend_top(World& w, Entity e, Animator& a, float step) {
         rt.finished = true;
         a.playing = false;
         rt.machine.fadeTail = rt.sources.size() > 1;
-        emit(w, "anim.finished", e, Json::object({{"clip", rt.activeClip}}));
+        emit_finished(w, e, a);
     }
 }
 
@@ -1073,12 +1161,32 @@ void advance_backwards(World& w, Entity e, Animator& a, int playing, float dur, 
     if (step > 0.0f) rt.prevTime = t;
 }
 
-void advance(World& w, Entity e, Animator& a, float dt) {
+// The seconds the clip on top moves in a step of `dt`. A layer with `sync` moves to the point of the cycle it follows
+// (a jump of more than half the clip, or back in a clip that does not loop, is a seek, which this makes).
+float play_step(Animator& a, float dt) {
+    AnimatorRuntime& rt = a.rt;
+    if (rt.syncPhase < 0.0f || rt.sources.back().blend.def) return dt * std::max(0.0f, a.speed) * rt.speedScale;
+    rt.machine.reverse = false;
+    const float dur = clip_ref(rt, current_clip(rt)).duration;
+    if (!(dur > 0.0f)) return 0.0f;
+    float target = rt.syncPhase * dur;
+    if (a.loop && target >= dur) target = std::nextafter(dur, 0.0f);
+    float moved = target - a.time;
+    if (moved < 0.0f && a.loop) moved += dur;
+    if (moved >= 0.0f && moved <= dur * 0.5f) return moved;
+    a.time = rt.lastTime = rt.prevTime = target;
+    if (rt.finished && target < dur) {
+        rt.finished = false;
+        a.playing = true;
+    }
+    return 0.0f;
+}
+
+void advance(World& w, Entity e, Animator& a, float dt, float step) {
     AnimatorRuntime& rt = a.rt;
     const int playing = current_clip(rt);
     const bool blended = bool(rt.sources.back().blend.def);
     const float dur = clip_ref(rt, playing).duration;
-    const float step = dt * std::max(0.0f, a.speed);
     float t = a.time + step;
     if (blended) {
         advance_blend_top(w, e, a, step);
@@ -1086,6 +1194,12 @@ void advance(World& w, Entity e, Animator& a, float dt) {
         if (!rt.finished && step > 0.0f) fire_events(w, e, a, playing, rt.prevTime, 0.0f);
         a.time = 0.0f;
         rt.prevTime = 0.0f;
+        // A layer's clip with no length is over as soon as it has played: a one-shot gives the layer back.
+        if (!rt.layer.empty() && !a.loop && !rt.finished) {
+            rt.finished = true;
+            a.playing = false;
+            emit_finished(w, e, a);
+        }
     } else if (a.loop) {
         rt.machine.cycles += double(step) / double(dur);
         if (rt.machine.reverse) {
@@ -1110,7 +1224,7 @@ void advance(World& w, Entity e, Animator& a, float dt) {
             rt.finished = true;
             a.playing = false;
             rt.machine.fadeTail = rt.sources.size() > 1;
-            emit(w, "anim.finished", e, Json::object({{"clip", rt.activeClip}}));
+            emit_finished(w, e, a);
         } else {
             if (step > 0.0f) fire_events(w, e, a, playing, rt.prevTime, t);
             a.time = t;
@@ -1361,22 +1475,35 @@ void remove_root_motion(const SkeletonAsset& sk, const AnimatorRuntime& rt, Root
     pose.rotation[node] = normalize(parentRot.conjugate() * yawBack * parentRot * pose.rotation[node]);
 }
 
-// The mix of the sources into `pose`; `layer` and `voice` are scratch.
-void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice) {
+// The mix of the sources into `pose`; `layer` and `voice` are scratch. Each source starts from `under` (null: the rest
+// pose; its morph weights are not taken), `atStart` takes every clip at time 0 (the reference of an additive layer) and
+// `only` leaves the channels nobody will read as they start.
+void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice, const Pose* under, bool atStart,
+                     const SampleFilter& only) {
     AnimatorRuntime& rt = a.rt;
     const SkeletonAsset& sk = *rt.skeleton;
-    rest_pose_into(sk, pose);
+    auto start = [&](Pose& p) {
+        if (!under) {
+            rest_pose_into(sk, p);
+            return;
+        }
+        p.translation = under->translation;
+        p.rotation = under->rotation;
+        p.scale = under->scale;
+        p.weights.clear();
+    };
+    start(pose);
     const bool rootOn = a.rootMotion != RootMotionMode::Off && rt.rootNode >= 0;
     sync_top(a);
     for (std::size_t i = 0; i < rt.sources.size(); ++i) {
         const AnimSource& s = rt.sources[i];
         Pose& out = i == 0 ? pose : layer;
-        if (i > 0) rest_pose_into(sk, layer);
+        if (i > 0) start(layer);
         if (s.frozen && rt.frozenPose.translation.size() == sk.nodes.size()) {
             out = rt.frozenPose;
         } else if (!s.blend.def) {
             // Also a frozen source a save left without its pose: its clip, held.
-            sample_clip(sk, clip_ref(rt, s.clip), s.time, out);
+            sample_filtered(sk, clip_ref(rt, s.clip), atStart ? 0.0f : s.time, out, only);
             if (rootOn) remove_root_motion(sk, rt, a.rootMotion, s.root, out);
         } else {
             // The clips that weigh something, each mixed in by its share of the weight taken so far.
@@ -1384,8 +1511,8 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice) {
             for (const AnimBlendVoice& v : s.blend.voices) {
                 if (!(v.weight > 0.0f) || v.clip < 0) continue;
                 Pose& into = taken > 0.0f ? voice : out;
-                if (taken > 0.0f) rest_pose_into(sk, voice);
-                sample_clip(sk, clip_ref(rt, v.clip), v.time, into);
+                if (taken > 0.0f) start(voice);
+                sample_filtered(sk, clip_ref(rt, v.clip), atStart ? 0.0f : v.time, into, only);
                 if (rootOn) remove_root_motion(sk, rt, a.rootMotion, v.root, into);
                 taken += v.weight;
                 if (&into == &voice) blend_into(out, voice, v.weight / taken);
@@ -1395,11 +1522,125 @@ void compose_sources(Animator& a, Pose& pose, Pose& layer, Pose& voice) {
     }
 }
 
+// ---- layers: the pose of each over the one below, on the bones of its mask ----------------------------------------
+
+// The nodes a clip that plays turns (the others rest in the layer's own picture, model space).
+void rotation_driven(const Animator& a, std::vector<std::uint8_t>& out) {
+    const AnimatorRuntime& rt = a.rt;
+    out.assign(rt.skeleton->nodes.size(), 0);
+    auto mark = [&](int clip) {
+        if (clip < 0) return;
+        for (const AnimChannel& c : clip_ref(rt, clip).channels)
+            if (c.path == AnimPath::Rotation && !c.times.empty() && c.node >= 0 && std::size_t(c.node) < out.size())
+                out[std::size_t(c.node)] = 1;
+    };
+    for (const AnimSource& s : rt.sources) {
+        if (!s.blend.def) {
+            mark(s.clip);
+            continue;
+        }
+        for (const AnimBlendVoice& v : s.blend.voices)
+            if (v.weight > 0.0f) mark(v.clip);
+    }
+}
+
+void apply_layer(AnimLayer& l, Pose& pose) {
+    Animator& play = l.play;
+    const SkeletonAsset& sk = *play.rt.skeleton;
+    const std::size_t n = sk.nodes.size();
+    if (pose.translation.size() != n) return;
+    const float share = std::min(1.0f, l.share());
+    // One set of buffers per thread (the poses are built as jobs).
+    static thread_local Pose own, first, scratchA, scratchB;
+    static thread_local std::vector<Quat> below, above, after, start;
+    static thread_local std::vector<std::uint8_t> driven, needed;
+    const bool additive = l.def.additive, model = l.def.modelSpace;
+    // A masked layer samples the bones it writes (in model space also their ancestors) and nothing else.
+    SampleFilter only;
+    only.morphs = !l.def.masked || !l.def.mask.morphs.empty();
+    if (l.nodeWeight.size() == n) {
+        needed.assign(n, 0);
+        if (play.rootMotion != RootMotionMode::Off)  // taking it out of the root reads the chain above
+            for (const int node : play.rt.rootChain)
+                if (node >= 0 && std::size_t(node) < n) needed[std::size_t(node)] = 1;
+        for (auto it = sk.order.rbegin(); it != sk.order.rend(); ++it) {  // children first
+            const std::size_t i = std::size_t(*it);
+            if (l.nodeWeight[i] > 0.0f) needed[i] = 1;
+            const int p = sk.nodes[i].parent;
+            if (model && needed[i] && p >= 0) needed[std::size_t(p)] = 1;
+        }
+        only.nodes = needed.data();
+    }
+    compose_sources(play, own, scratchA, scratchB, additive ? nullptr : &pose, false, only);
+    if (additive) compose_sources(play, first, scratchA, scratchB, nullptr, true, only);
+    if (model) {
+        below.resize(n);
+        above.resize(n);
+        after.resize(n);
+        start.resize(n);
+        if (!additive) rotation_driven(play, driven);
+    }
+    for (const int node : sk.order) {  // parents first
+        const std::size_t i = std::size_t(node);
+        const float t = l.nodeWeight.size() == n ? share * l.nodeWeight[i] : share;
+        if (t > 0.0f) {
+            if (additive) {
+                pose.translation[i] = pose.translation[i] + (own.translation[i] - first.translation[i]) * t;
+                pose.scale[i] = pose.scale[i] + (own.scale[i] - first.scale[i]) * t;
+            } else {
+                pose.translation[i] = pose.translation[i] + (own.translation[i] - pose.translation[i]) * t;
+                pose.scale[i] = pose.scale[i] + (own.scale[i] - pose.scale[i]) * t;
+            }
+        }
+        if (!model) {
+            if (!(t > 0.0f)) continue;
+            if (additive) {
+                const Quat change = normalize(first.rotation[i].conjugate() * own.rotation[i]);
+                pose.rotation[i] = normalize(pose.rotation[i] * slerp(Quat{}, change, t));
+            } else {
+                pose.rotation[i] = t < 1.0f ? slerp(pose.rotation[i], own.rotation[i], t) : own.rotation[i];
+            }
+            continue;
+        }
+        // Model space: `below` is what there was, `after` what there is now, `above` the layer's own picture.
+        const int p = sk.nodes[i].parent;
+        const std::size_t up = p < 0 ? 0 : std::size_t(p);
+        const Quat local = pose.rotation[i];
+        below[i] = p < 0 ? local : below[up] * local;
+        const Quat mine = additive || driven[i] ? own.rotation[i] : sk.nodes[i].rotation;
+        above[i] = p < 0 ? mine : above[up] * mine;
+        if (additive) start[i] = p < 0 ? first.rotation[i] : start[up] * first.rotation[i];
+        if (!(t > 0.0f)) {
+            after[i] = p < 0 ? local : after[up] * local;
+            continue;
+        }
+        Quat target;
+        if (additive)
+            target = slerp(Quat{}, normalize(above[i] * start[i].conjugate()), t) * below[i];
+        else
+            target = t < 1.0f ? slerp(below[i], above[i], t) : above[i];
+        after[i] = normalize(target);
+        pose.rotation[i] = p < 0 ? after[i] : normalize(after[up].conjugate() * after[i]);
+    }
+    // Morph targets: a masked layer leaves them alone unless its mask names them.
+    for (const auto& [name, value] : own.weights) {
+        const bool taken = !l.def.masked || std::any_of(l.def.mask.morphs.begin(), l.def.mask.morphs.end(),
+                                                        [&](const std::string& m) { return glob_match(m, name); });
+        if (!taken) continue;
+        const float* at = pose.find_weight(name);
+        const float had = at ? *at : 0.0f;
+        const float* from = additive ? first.find_weight(name) : nullptr;
+        const float change = additive ? value - (from ? *from : 0.0f) : value - had;
+        pose.set_weight(name, had + change * share);
+    }
+}
+
 void build_palette(Animator& a) {
     AnimatorRuntime& rt = a.rt;
     // One set of buffers per thread (the poses are built as jobs), so a warm step allocates nothing.
     static thread_local Pose pose, layer, voice;
     compose_sources(a, pose, layer, voice);
+    anim_apply_layers(a, pose);
     rt.pose = pose;
     // IK3D replaces it when it solves; SpringBones starts from it. Only an entity with a SpringBones needs the copy: any other
     // reader falls back to `pose` while this is empty (clear keeps the capacity).
@@ -1541,6 +1782,15 @@ bool state_fits(const Json& state, const AnimatorRuntime& rt, bool machine) {
     return true;
 }
 
+// Replaces blendState by an empty object, keeping what it holds of the layers.
+void clear_blend_state(Animator& a) {
+    Json kept;
+    if (a.blendState.is_object())
+        if (auto it = a.blendState.find("layerMachines"); it != a.blendState.end()) kept = std::move(*it);
+    a.blendState = Json::object();
+    if (!kept.is_null()) a.blendState["layerMachines"] = std::move(kept);
+}
+
 // What a save needs of a blend (and of a fade from or into one) and of the machine (anim_machine_saved, or a fade with
 // a rule of its own), written in place while its shape stays the same. A graph that uses neither writes nothing.
 void publish_state(Animator& a) {
@@ -1553,8 +1803,11 @@ void publish_state(Animator& a) {
     const bool layered = std::any_of(rt.sources.begin(), rt.sources.end(), [](const AnimSource& s) {
         return s.blend.def || s.fadeCurve != 0 || s.frozen || s.reverse;
     });
-    if (!layered && !machine) {
-        if (!a.blendState.is_object() || !a.blendState.empty()) a.blendState = Json::object();
+    // A layer is always written: its time and state are nowhere else.
+    if (!layered && !machine && rt.layer.empty()) {
+        if (!a.blendState.is_object() ||
+            (!a.blendState.empty() && !(a.blendState.size() == 1 && a.blendState.contains("layerMachines"))))
+            clear_blend_state(a);
         return;
     }
     if (!state_fits(a.blendState, rt, machine)) {
@@ -1580,7 +1833,7 @@ void publish_state(Animator& a) {
             if (s.reverse) l["reverse"] = true;
             layers.push_back(std::move(l));
         }
-        a.blendState = Json::object();
+        clear_blend_state(a);
         a.blendState["layers"] = std::move(layers);
         a.blendState["finished"] = false;
         if (machine) a.blendState["machine"] = Json::object();
@@ -1704,6 +1957,9 @@ bool restore_blend(World& w, Entity e, Animator& a) {
     return true;
 }
 
+bool wants_layers(const Animator& a);
+bool step_layers(World& w, Entity e, Animator& a, float dt);
+
 // One animator's step; true when its pose must be built again (update_animators builds the poses afterwards, as jobs).
 bool update_one(World& w, Entity e, Animator& a, float dt) {
     AnimatorRuntime& rt = a.rt;
@@ -1712,7 +1968,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
         warn_once(w, e, a, why);
         return false;
     }
-    bool dirty = a.palette.empty();
+    bool dirty = rt.layer.empty() && a.palette.empty();
     bool seeked = false;
     a.rootDelta = {};
     a.rootYawDelta = 0.0f;
@@ -1809,7 +2065,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
         // What the root does this step, taken before advance() moves the times: the clip that plays and, while a fade runs, the
         // ones fading out (blended with the fade's weight, like the poses). A step that follows a seek moves nothing.
         const bool track = rootOn && rt.rootNode >= 0 && !seeked;
-        const float step = dt * std::max(0.0f, a.speed);
+        const float step = play_step(a, dt);
         if (track) {
             sync_top(a);
             for (std::size_t i = 0; i < rt.sources.size(); ++i) {
@@ -1825,7 +2081,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
                 s.travelYaw = travel.yaw;
             }
         }
-        advance(w, e, a, dt);
+        advance(w, e, a, dt, step);
         dirty = true;
         if (track) {
             RootDelta out;
@@ -1848,9 +2104,366 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             }
         }
     }
+    // The layers read this step's triggers and parameters; theirs are the Animator's to clear.
+    if (rt.layer.empty() && wants_layers(a) && step_layers(w, e, a, dt)) dirty = true;
     publish_blend(a);
-    rt.triggers.clear();
+    if (rt.layer.empty()) rt.triggers.clear();
     return dirty;
+}
+
+// ---- layers: each plays on a hidden Animator of its own (anim_layers_runtime.h), stepped like the base ---------------
+
+// The state of a layer that declares a clip or a blend and no `states`.
+constexpr const char* kLayerState = "layer";
+
+bool wants_layers(const Animator& a) {
+    if (a.rt.layers.get()) return true;
+    if (a.layers.is_array() && !a.layers.empty()) return true;
+    return !a.graph.empty() && a.rt.graph.file && !a.rt.graph.file->layers.is_null();
+}
+
+// A player at its beginning, from what the layer declares.
+void reset_layer(AnimLayer& l) {
+    const AnimLayerDef& def = l.def;
+    Animator& p = l.play;
+    p = Animator{};
+    p.rt.layer = def.name;
+    p.rt.speedScale = def.speed;
+    p.loop = def.hasLoop ? def.loop : true;
+    if (!def.states.empty()) {
+        p.states = def.states;
+        p.transitions = def.transitions;
+        p.state = def.state;
+    } else {
+        Json state = Json::object();
+        if (!def.blend.is_null())
+            state["blend"] = def.blend;
+        else if (!def.clip.empty())
+            state["clip"] = def.clip;
+        if (def.hasLoop) state["loop"] = def.loop;
+        p.states = Json::object();
+        p.states[kLayerState] = std::move(state);
+        p.state = kLayerState;
+    }
+    l.gain = 1.0f;
+    l.gainRate = 0.0f;
+    l.once = false;
+    l.emptied = false;
+    l.posed = false;
+}
+
+// What a save keeps of the layer called `name`: blendState.layerMachines.<name>.
+Json& layer_slot(Animator& a, const std::string& name) {
+    if (!a.blendState.is_object()) a.blendState = Json::object();
+    Json& all = a.blendState["layerMachines"];
+    if (!all.is_object()) all = Json::object();
+    Json& slot = all[name];
+    if (!slot.is_object()) slot = Json::object();
+    return slot;
+}
+
+void erase_layer_slot(Animator& a, const std::string& name) {
+    if (!a.blendState.is_object()) return;
+    const auto all = a.blendState.find("layerMachines");
+    if (all == a.blendState.end()) return;
+    if (all->is_object()) all->erase(name);
+    if (!all->is_object() || all->empty()) a.blendState.erase("layerMachines");
+}
+
+// The fields of the slot, after `blend` (which publish_blend writes) is in place.
+void write_layer_slot(const AnimLayer& l, Json& slot) {
+    const Animator& p = l.play;
+    if (!holds_string(slot, "state", p.state)) slot["state"] = p.state;
+    if (l.overrideWeight >= 0.0f)
+        slot["weight"] = double(l.overrideWeight);
+    else
+        slot["weight"] = nullptr;
+    slot["current"] = double(l.weight);
+    slot["rate"] = double(l.rate);
+    slot["gain"] = double(l.gain);
+    slot["gainRate"] = double(l.gainRate);
+    slot["once"] = l.once;
+    slot["fadeOut"] = double(l.fadeOut);
+    slot["emptied"] = l.emptied;
+    slot["loop"] = p.loop;
+    slot["speed"] = double(p.speed);
+    slot["playing"] = p.playing;
+}
+
+// Takes what a save left of the layer, before anything else happens to it.
+void restore_layer(const Animator& a, AnimLayer& l) {
+    if (l.restored) return;
+    l.restored = true;
+    if (!a.blendState.is_object()) return;
+    const auto all = a.blendState.find("layerMachines");
+    if (all == a.blendState.end() || !all->is_object()) return;
+    const auto it = all->find(l.def.name);
+    if (it == all->end() || !it->is_object()) return;
+    const Json& slot = *it;
+    auto flag = [&](const char* key, bool fallback) {
+        const auto f = slot.find(key);
+        return f != slot.end() && f->is_boolean() ? f->get<bool>() : fallback;
+    };
+    if (const auto w = slot.find("weight"); w != slot.end() && w->is_number())
+        l.overrideWeight = float(saved_number(slot, "weight", 0.0, 1.0));
+    l.weight = float(saved_number(slot, "current", 0.0, 1.0));
+    l.rate = float(saved_number(slot, "rate", 0.0, 1.0e9));
+    l.gain = float(saved_number(slot, "gain", 0.0, 1.0));
+    l.gainRate = float(saved_number(slot, "gainRate", -1.0e9, 1.0e9));
+    l.once = flag("once", false);
+    l.fadeOut = float(saved_number(slot, "fadeOut", 0.0, 1.0e9));
+    l.emptied = flag("emptied", false);
+    l.live = true;
+    Animator& p = l.play;
+    if (const auto state = slot.find("state");
+        state != slot.end() && state->is_string() && anim_find_state(p.states, state->get_ref<const std::string&>()))
+        p.state = state->get<std::string>();
+    p.loop = flag("loop", p.loop);
+    p.speed = float(saved_number(slot, "speed", 0.0, 1.0e6));
+    p.playing = flag("playing", true);
+    if (l.emptied) {  // there is nothing to restore nor to start
+        p.rt.started = true;
+        p.rt.machine.active = p.state;
+    }
+}
+
+bool same_content(const AnimLayerDef& a, const AnimLayerDef& b) {
+    return a.clip == b.clip && a.blend == b.blend && a.states == b.states && a.transitions == b.transitions &&
+           a.state == b.state && a.hasLoop == b.hasLoop && a.loop == b.loop;
+}
+
+// The layer list follows Animator.layers and the graph file: a layer that is still there with the same clips and states
+// goes on playing. True when the list was made again.
+bool sync_layers(World& w, Entity e, Animator& a) {
+    AnimatorRuntime& rt = a.rt;
+    static const std::shared_ptr<const AnimGraphAsset> noFile;
+    const std::shared_ptr<const AnimGraphAsset>& file = a.graph.empty() ? noFile : rt.graph.file;
+    AnimLayers& ls = rt.layers.ensure();
+    if (ls.built && ls.file == file && ls.from == a.layers) return false;
+    ls.built = true;
+    ls.redraw = true;
+    ls.file = file;
+    ls.from = a.layers;
+
+    static const Json none;
+    const Json& masks = file ? file->masks : none;
+    std::vector<AnimLayerDef> fileDefs, ownDefs, defs;
+    if (file) read_anim_layers(file->layers, masks, "/layers", fileDefs);  // the loader reported what is wrong there
+    for (const AnimGraphIssue& issue : read_anim_layers(a.layers, masks, "/layers", ownDefs, fileDefs))
+        FA_WARN("animation", "entity '{}' Animator: {}: {} {}", w.id_of(e), issue.pointer, issue.message, issue.hint);
+    merge_anim_layers(fileDefs, ownDefs, defs);
+
+    std::vector<AnimLayer> next;
+    next.reserve(defs.size());
+    for (AnimLayerDef& def : defs) {
+        auto named = [&](const AnimLayer& o) { return o.def.name == def.name; };
+        if (std::any_of(next.begin(), next.end(), named)) continue;
+        const auto old = std::find_if(ls.list.begin(), ls.list.end(), named);
+        if (old != ls.list.end() && same_content(old->def, def)) {
+            AnimLayer l = std::move(*old);
+            if (def.weight != l.def.weight || def.weightParam != l.def.weightParam) {
+                l.overrideWeight = -1.0f;
+                l.rate = 0.0f;
+            }
+            l.play.rt.speedScale = def.speed;
+            l.def = std::move(def);
+            l.posed = false;  // the mask may be another
+            next.push_back(std::move(l));
+            old->def.name.clear();
+            continue;
+        }
+        AnimLayer l;
+        l.def = std::move(def);
+        reset_layer(l);
+        l.weight = l.def.weightParam.empty() ? l.def.weight : 0.0f;
+        if (old != ls.list.end()) {  // other clips or states: what was saved of the old ones is not for these
+            erase_layer_slot(a, l.def.name);
+            l.restored = true;
+            old->def.name.clear();
+        }
+        next.push_back(std::move(l));
+    }
+    for (const AnimLayer& gone : ls.list)
+        if (!gone.def.name.empty() &&
+            std::none_of(next.begin(), next.end(), [&](const AnimLayer& o) { return o.def.name == gone.def.name; }))
+            erase_layer_slot(a, gone.def.name);
+    ls.list = std::move(next);
+    return true;
+}
+
+// The skeleton, the clips and the markers of the Animator, on the layer's player.
+void prepare_layer(World& w, Entity e, Animator& a, AnimLayer& l) {
+    AnimatorRuntime& rt = a.rt;
+    Animator& p = l.play;
+    if (p.rt.skeleton != rt.skeleton) {
+        if (p.rt.skeleton) reset_layer(l);  // another model: its clips are other ones
+        l.play.rt.skeleton = rt.skeleton;
+        l.posed = false;
+    }
+    if (p.rt.extraClips != rt.extraClips) rebind_clips(p.rt, rt.extraClips);
+    if (p.rt.graph.markers != rt.graph.markers) {
+        p.rt.graph.markers = rt.graph.markers;
+        for (AnimSource& s : p.rt.sources)
+            if (s.blend.def) bind_blend(p.rt, s.blend);
+    }
+    p.rootMotion = a.rootMotion;
+    p.rootBone = a.rootBone;
+    if (!l.posed) {
+        l.posed = true;
+        l.nodeWeight.clear();
+        if (l.def.masked)
+            for (const AnimGraphIssue& issue : anim_mask_weights(*rt.skeleton, l.def.mask, "/mask", l.nodeWeight))
+                FA_WARN("animation", "entity '{}' Animator: layer '{}': {}: {} {}", w.id_of(e), l.def.name,
+                        issue.pointer, issue.message, issue.hint);
+    }
+    restore_layer(a, l);
+}
+
+// Plays nothing from now on.
+void empty_layer(AnimLayer& l) {
+    l.gain = 0.0f;
+    l.gainRate = 0.0f;
+    l.once = false;
+    l.emptied = true;
+    l.play.rt.sources.clear();
+    l.play.rt.activeClip.clear();
+    l.play.clip.clear();
+}
+
+float layer_weight_param(const Json& values, const std::string& name) {
+    if (!values.is_object()) return 0.0f;
+    const auto it = values.find(name);
+    if (it == values.end()) return 0.0f;
+    if (it->is_boolean()) return it->get<bool>() ? 1.0f : 0.0f;
+    if (!it->is_number()) return 0.0f;
+    const double v = it->get<double>();
+    return std::isfinite(v) ? float(std::clamp(v, 0.0, 1.0)) : 0.0f;
+}
+
+// Where a player is in its cycle, 0..1; -1 when it plays nothing that has a length.
+float cycle_of(const Animator& a) {
+    const AnimatorRuntime& rt = a.rt;
+    if (rt.sources.empty()) return -1.0f;
+    const AnimSource& top = rt.sources.back();
+    if (top.blend.def) return float(std::clamp(top.blend.phase, 0.0, 1.0));
+    const float dur = clip_ref(rt, top.clip).duration;
+    return dur > 0.0f ? std::clamp(a.time / dur, 0.0f, 1.0f) : -1.0f;
+}
+
+// The place of the base in its cycle, for a layer with `"sync": "base"`. With a MotionMatcher it is that of the clip it
+// plays, `dt` further on: the matcher advances after the layers (a jump reaches them one step later).
+float base_cycle(const Animator& a, bool matched, float dt) {
+    if (!matched) return cycle_of(a);
+    const AnimatorRuntime& rt = a.rt;
+    const float dur = rt.matchedDuration;
+    if (!(dur > 0.0f)) return -1.0f;
+    const float t = rt.matchedTime + std::max(dt, 0.0f);
+    return (rt.matchedLoop ? std::fmod(t, dur) : std::min(t, dur)) / dur;
+}
+
+// What a layer reads of its Animator, lent for a call (and given back by the same call).
+void lend(Animator& a, Animator& p, Json& blend) {
+    std::swap(a.values, p.values);
+    std::swap(a.events, p.events);
+    std::swap(a.rt.triggers, p.rt.triggers);
+    std::swap(blend, p.blendState);
+}
+
+// One step of the layers, after the base's; true when the pose changes with it.
+bool step_layers(World& w, Entity e, Animator& a, float dt) {
+    AnimatorRuntime& rt = a.rt;
+    sync_layers(w, e, a);
+    AnimLayers& ls = *rt.layers.get();
+    bool dirty = std::exchange(ls.redraw, false);
+    const bool matched = rt.matched && w.get<MotionMatcher>(e);
+    if (ls.list.empty()) {
+        if (!(a.layers.is_array() && !a.layers.empty()) && !(ls.file && !ls.file->layers.is_null())) rt.layers.reset();
+        return dirty;
+    }
+    for (AnimLayer& l : ls.list) {
+        prepare_layer(w, e, a, l);
+        const float before = l.share();
+        const float declared =
+            l.def.weightParam.empty() ? l.def.weight : layer_weight_param(a.values, l.def.weightParam);
+        const float target = l.overrideWeight >= 0.0f ? l.overrideWeight : declared;
+        if (l.rate > 0.0f) {
+            const float most = l.rate * dt;
+            l.weight = l.weight < target ? std::min(target, l.weight + most) : std::max(target, l.weight - most);
+            if (l.weight == target) l.rate = 0.0f;
+        } else {
+            l.weight = target;
+        }
+        if (l.gainRate != 0.0f) {
+            l.gain = std::clamp(l.gain + l.gainRate * dt, 0.0f, 1.0f);
+            if (l.gainRate < 0.0f && l.gain <= 0.0f)
+                empty_layer(l);
+            else if (l.gainRate > 0.0f && l.gain >= 1.0f)
+                l.gainRate = 0.0f;
+        }
+        if (l.share() != before) dirty = true;
+        if (!(l.weight > 0.0f) && !(target > 0.0f)) {  // not playing: it starts again when the weight rises
+            if (l.live) {
+                reset_layer(l);
+                l.live = false;
+                erase_layer_slot(a, l.def.name);
+                dirty = true;
+            }
+            continue;
+        }
+        l.live = true;
+        Animator& p = l.play;
+        p.rt.syncPhase = -1.0f;  // a one-shot runs on its own time: it has to end
+        if (!l.once && l.def.sync == "base") {
+            p.rt.syncPhase = base_cycle(a, matched, dt);
+        } else if (!l.once && !l.def.sync.empty()) {
+            for (const AnimLayer& other : ls.list)
+                if (&other != &l && other.def.name == l.def.sync) p.rt.syncPhase = cycle_of(other.play);
+        }
+        Json& slot = layer_slot(a, l.def.name);
+        Json& blend = slot["blend"];
+        lend(a, p, blend);
+        if (!l.emptied && update_one(w, e, p, dt)) dirty = true;
+        if (l.once && p.rt.finished) {  // a one-shot is over: back to what the layer declares, else it fades out
+            l.once = false;
+            if (l.def.has_content()) {
+                jump_to_state(w, e, p, kLayerState, l.fadeOut);
+                publish_blend(p);
+            } else if (l.fadeOut > 0.0f) {
+                l.gainRate = -1.0f / l.fadeOut;
+            } else {
+                empty_layer(l);
+                publish_blend(p);
+            }
+            dirty = true;
+        }
+        lend(a, p, blend);
+        write_layer_slot(l, slot);
+    }
+    if (dt > 0.0f && rt.rootNode >= 0) anim_layers_root(a);
+    return dirty;
+}
+
+// animator.stop: every layer goes back to its beginning.
+void stop_layers(Animator& a) {
+    AnimLayers* ls = a.rt.layers.get();
+    if (!ls) return;
+    for (AnimLayer& l : ls->list) {
+        reset_layer(l);
+        l.live = false;
+        l.restored = true;
+        erase_layer_slot(a, l.def.name);
+    }
+}
+
+// Writes what a script just did to a layer that has started, so that a save before the next step keeps it.
+void save_layer(Animator& a, AnimLayer& l) {
+    if (!l.play.rt.started) return;
+    Json& slot = layer_slot(a, l.def.name);
+    Json& blend = slot["blend"];
+    lend(a, l.play, blend);
+    publish_blend(l.play);
+    lend(a, l.play, blend);
+    write_layer_slot(l, slot);
 }
 
 // The poses of the animators that changed this step (every channel of their clips sampled, the blend of a fade, the
@@ -1946,6 +2559,25 @@ void emit_game_event(World& w, const std::string& name, Entity source, Json data
 }
 }  // namespace animdetail
 
+void anim_apply_layers(Animator& a, Pose& pose) {
+    AnimLayers* layers = a.rt.layers.get();
+    if (!layers) return;
+    for (AnimLayer& l : layers->list)
+        if (l.share() > 0.0f && !l.play.rt.sources.empty() && l.play.rt.skeleton == a.rt.skeleton) apply_layer(l, pose);
+}
+
+void anim_layers_root(Animator& a) {
+    const AnimLayers* layers = a.rt.layers.get();
+    if (!layers || a.rootMotion == RootMotionMode::Off) return;
+    for (const AnimLayer& l : layers->list) {
+        if (!l.def.root || !(l.share() > 0.0f) || l.play.rt.sources.empty()) continue;
+        const float k = std::min(1.0f, l.share());
+        a.rootDelta = a.rootDelta + (l.play.rootDelta - a.rootDelta) * k;
+        a.rootYawDelta = a.rootYawDelta + (l.play.rootYawDelta - a.rootYawDelta) * k;
+        a.rt.rootPending = true;
+    }
+}
+
 void animator_catch_up(World& world, Entity e) {
     Animator* a = world.get<Animator>(e);
     if (!a || !a->rt.palettePending || !a->rt.skeleton) return;
@@ -1976,11 +2608,17 @@ void update_animators(World& world, float dt) {
                 resolve_skeleton(world, e, a, &why);
                 warn_once(world, e, a, why);
             }
-        } else if (rate_allows_pose(a, update_one(world, e, a, dt))) {
+        } else {
+            const bool changed = update_one(world, e, a, dt);
+            // A MotionMatcher that posed the character last step writes over this one too: its pose is not built twice.
+            const bool matched =
+                std::exchange(a.rt.matched, false) && !a.palette.empty() && world.get<MotionMatcher>(e) != nullptr;
+            if (!rate_allows_pose(a, changed)) return;
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
             // (a BoneAttachment reads the solved pose too)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
                                    ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr);
+            if (matched) return;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
         }
@@ -2049,6 +2687,7 @@ Result<void> animator_stop(World& w, Entity e) {
     a->rt.cutPending = true;
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
+    stop_layers(*a);
     publish_blend(*a);
     if (feature_on(player_features(), Feature::Mesh3D) && a->rt.skeleton) {
         build_palette(*a);
@@ -2109,7 +2748,7 @@ Result<Json> animator_clips(World& w, Entity e) {
     Json out = Json::array();
     for (const AnimClip& c : (*a)->rt.skeleton->clips)
         out.push_back(Json::object({{"name", c.name}, {"duration", c.duration}}));
-    for (const AnimClip& c : (*a)->rt.extraClips) {  // 3D clip files
+    for (const AnimClip& c : extra_clips((*a)->rt)) {  // 3D clip files
         Json o = Json::object({{"name", c.name}, {"duration", c.duration}});
         if (c.loop >= 0) o["loop"] = c.loop == 1;
         if (auto f = (*a)->clips.find(c.name); f != (*a)->clips.end()) o["file"] = *f;
@@ -2136,16 +2775,139 @@ Result<void> animator_sample(World& w, Entity e, std::string_view clip, float ti
     return clipanim::sample(w, e, **a, clip, time);
 }
 
-Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view layer, float weight) {
-    auto a = clip_animator_of(w, e, "animator.setLayerWeight");
-    if (!a) return a.error();
-    return clipanim::set_layer_weight(w, e, **a, layer, weight);
+namespace {
+
+// The layer called `name` of a glTF Animator, its list up to date.
+Result<AnimLayer*> find_layer(World& w, Entity e, Animator& a, std::string_view name) {
+    anim_graph_ensure(w, e, a);
+    std::vector<std::string> names;
+    if (wants_layers(a)) {
+        sync_layers(w, e, a);
+        for (AnimLayer& l : a.rt.layers.get()->list) {
+            if (l.def.name == name) return &l;
+            names.push_back(l.def.name);
+        }
+    }
+    std::string hint = "Declare `layers` on the Animator, or in its graph file.";
+    if (!names.empty()) {
+        std::string list;
+        for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
+        hint = did_you_mean(std::string(name), names) + " Layers: " + list + ".";
+    }
+    return make_error(std::format("the Animator has no layer '{}'", name), hint);
 }
 
-Result<void> animator_play_layer(World& w, Entity e, std::string_view layer, std::string_view clip, float fadeSeconds) {
-    auto a = clip_animator_of(w, e, "animator.playLayer");
-    if (!a) return a.error();
-    return clipanim::play_layer(w, e, **a, layer, clip, std::max(0.0f, fadeSeconds));
+}  // namespace
+
+Result<void> animator_set_layer_weight(World& w, Entity e, std::string_view layer, float weight, float fadeSeconds) {
+    auto an = animator_of(w, e, "animator.setLayerWeight");
+    if (!an) return an.error();
+    Animator& a = **an;
+    if (clipanim::uses_clip_files(w, e, a)) {
+        if (fadeSeconds > 0.0f)
+            return make_error("animator.setLayerWeight: `fade` is for the layers of a glTF Animator",
+                              "A 2D layer takes its weight at once: change it over some steps with a tween.");
+        return clipanim::set_layer_weight(w, e, a, layer, weight);
+    }
+    auto found = find_layer(w, e, a, layer);
+    if (!found) return found.error();
+    weight = std::isfinite(weight) ? std::clamp(weight, 0.0f, 1.0f) : 0.0f;
+    // An inline layer shows its weight in `layers`, like a 2D one (one that follows a parameter keeps following it
+    // there, and saves keep what was set here). The list in play takes the same change, so it is not read again.
+    AnimLayers& ls = *a.rt.layers.get();
+    if ((*found)->def.weightParam.empty() && a.layers.is_array())
+        for (std::size_t i = 0; i < a.layers.size(); ++i) {
+            Json& cfg = a.layers[i];
+            if (!cfg.is_object()) continue;
+            const auto name = cfg.find("name");
+            const bool this_one = name != cfg.end() && name->is_string() && !name->get_ref<const std::string&>().empty()
+                                      ? name->get_ref<const std::string&>() == layer
+                                      : std::format("layer{}", i) == layer;
+            if (!this_one) continue;
+            cfg["weight"] = double(weight);
+            ls.from[i]["weight"] = double(weight);
+            (*found)->def.weight = weight;
+        }
+    AnimLayer& l = **found;
+    restore_layer(a, l);
+    ls.redraw = true;  // a weight set at once is no change the step would see
+    l.overrideWeight = weight;
+    if (fadeSeconds > 0.0f && std::isfinite(fadeSeconds)) {
+        l.rate = std::abs(weight - l.weight) / fadeSeconds;
+    } else {
+        l.rate = 0.0f;
+        l.weight = weight;
+    }
+    save_layer(a, l);
+    return {};
+}
+
+Result<void> animator_play_layer(World& w, Entity e, std::string_view layer, std::string_view clip, float fadeSeconds,
+                                 const AnimLayerPlay& options) {
+    auto an = animator_of(w, e, "animator.playLayer");
+    if (!an) return an.error();
+    Animator& a = **an;
+    const float fade = std::isfinite(fadeSeconds) ? std::max(0.0f, fadeSeconds) : 0.0f;
+    if (clipanim::uses_clip_files(w, e, a)) {
+        if (options.once || options.fadeOut >= 0.0f)
+            return make_error("animator.playLayer: `once` and `fadeOut` are for the layers of a glTF Animator",
+                              "In 2D, listen to anim.finished and play the next clip.");
+        return clipanim::play_layer(w, e, a, layer, clip, fade);
+    }
+    auto found = find_layer(w, e, a, layer);
+    if (!found) return found.error();
+    AnimLayer& l = **found;
+    std::string why;
+    if (!resolve_skeleton(w, e, a, &why))
+        return make_error(std::format("cannot play '{}' on layer '{}': {}", clip, layer, why));
+    prepare_layer(w, e, a, l);
+    a.rt.layers.get()->redraw = true;  // what changes at once here is no change the step would see
+    Animator& p = l.play;
+    const float fadeOut = options.fadeOut >= 0.0f && std::isfinite(options.fadeOut) ? options.fadeOut : fade;
+    if (!l.def.states.empty()) {
+        if (clip.empty() || !anim_find_state(p.states, clip))
+            return make_error(std::format("layer '{}' is driven by `states`", layer),
+                              "Change its state with a transition, or give the layer a plain `clip`; playLayer takes "
+                              "the path of one of its states: " +
+                                  did_you_mean(std::string(clip), anim_state_paths(p.states)));
+        if (!p.rt.started) {
+            p.state = std::string(clip);
+        } else if (!still_plays(p, clip)) {
+            std::swap(a.values, p.values);
+            jump_to_state(w, e, p, std::string(clip), fade);
+            std::swap(a.values, p.values);
+        }
+        save_layer(a, l);
+        return {};
+    }
+    if (clip.empty()) {
+        l.once = false;
+        if (p.rt.sources.empty() || !(fadeOut > 0.0f))
+            empty_layer(l);
+        else
+            l.gainRate = -1.0f / fadeOut;
+        p.rt.started = true;
+        p.rt.machine.active = p.state;
+        save_layer(a, l);
+        return {};
+    }
+    const bool silent = p.rt.sources.empty() || !(l.gain > 0.0f) || l.emptied;
+    if (find_clip_index(p.rt, clip) >= 0 && silent) p.rt.sources.clear();
+    if (auto r = play_clip(w, e, p, clip, silent ? 0.0f : fade, options.once); !r) return r.error();
+    p.rt.started = true;
+    p.rt.machine.active = p.state;
+    const int file = clip_ref(p.rt, current_clip(p.rt)).loop;
+    p.loop = !options.once && (file >= 0 ? file == 1 : !l.def.hasLoop || l.def.loop);
+    p.speed = 1.0f;
+    p.rt.sources.back().loop = p.loop;
+    l.once = options.once;
+    l.fadeOut = fadeOut;
+    l.emptied = false;
+    if (silent) l.gain = fade > 0.0f ? 0.0f : 1.0f;
+    l.gainRate = fade > 0.0f && l.gain < 1.0f ? 1.0f / fade : 0.0f;
+    if (!(fade > 0.0f)) l.gain = 1.0f;
+    save_layer(a, l);
+    return {};
 }
 
 }  // namespace fa

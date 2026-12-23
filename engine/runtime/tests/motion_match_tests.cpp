@@ -1094,3 +1094,99 @@ TEST_CASE("motion matcher: load_motion_db does not read again, on every check, a
     CHECK(now.checks - start.checks == 4);
     CHECK(now.reads - start.reads == 1);
 }
+
+TEST_CASE("motion matcher: an Animator layer goes over the matched pose and leaves the rest of it alone") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    std::size_t arm = person()->sk->nodes.size();
+    for (std::size_t i = 0; i < person()->sk->nodes.size(); ++i)
+        if (person()->sk->nodes[i].role == "arm_upper" && person()->sk->nodes[i].side == "l") arm = i;
+    REQUIRE(arm < person()->sk->nodes.size());
+    const std::string hold = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[{"bone":")" +
+                             person()->sk->nodes[arm].name +
+                             R"(","channel":"rotation","keys":[{"t":0,"value":[0,0,70]}]}]})";
+    auto play = [&](bool layered) {
+        std::string text = scene();
+        if (layered) {
+            const std::string at = R"("rootMotion":"planar")";
+            text.replace(text.find(at), at.size(),
+                         at + R"(,"clips":{"hold":"assets/hold.anim.json"},"layers":[{"name":"arm","clip":"hold",)" +
+                             R"("mask":{"bones":["role:arm_upper.L"],"children":false}}])");
+        }
+        Project p(text);
+        REQUIRE(fs::write_text((p.dir / "assets/hold.anim.json").generic_string(), hold).ok());
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+        const Entity h = e.world().find("hero");
+        for (int i = 0; i < 90; ++i) {
+            e.world().get<MotionMatcher>(h)->desiredVelocity = {0.0f, 0.0f, 1.4f};
+            e.step(1);
+        }
+        const std::vector<Quat> pose = e.world().get<Animator>(h)->rt.pose.rotation;
+        const float z = e.world().world_position(h).z;
+        e.shutdown();
+        return std::pair(pose, z);
+    };
+    const auto [plain, plainZ] = play(false);
+    const auto [layered, layeredZ] = play(true);
+    REQUIRE(plain.size() == layered.size());
+    REQUIRE(arm < layered.size());
+    auto apart = [](Quat a, Quat b) {
+        const Quat d = a.conjugate() * b;
+        return 2.0f * std::atan2(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), std::abs(d.w));
+    };
+    // a clip file's keys are relative to the rest pose
+    CHECK(apart(layered[arm], person()->sk->nodes[arm].rotation * Quat::from_euler_deg({0.0f, 0.0f, 70.0f})) < 0.001f);
+    CHECK(apart(plain[arm], layered[arm]) > 0.1f);
+    for (std::size_t i = 0; i < plain.size(); ++i) {
+        if (i == arm) continue;
+        CHECK(apart(plain[i], layered[i]) < 0.001f);
+    }
+    CHECK(layeredZ == plainZ);  // the layer has no `root`: the matcher moves the entity as before
+}
+
+TEST_CASE("motion matcher: a layer with `sync` follows the matched clip, and the pose is built once a step") {
+    if (!player_features().has(Feature::Mesh3D)) return;
+    std::size_t arm = person()->sk->nodes.size();
+    for (std::size_t i = 0; i < person()->sk->nodes.size(); ++i)
+        if (person()->sk->nodes[i].role == "arm_upper" && person()->sk->nodes[i].side == "l") arm = i;
+    REQUIRE(arm < person()->sk->nodes.size());
+    // The arm turns from 0 to 90 degrees over the clip's one second: its angle says where the layer is in its cycle.
+    const std::string sweep = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[{"bone":")" +
+                              person()->sk->nodes[arm].name +
+                              R"(","channel":"rotation","keys":[{"t":0,"value":[0,0,0]},{"t":1,"value":[0,0,90]}]}]})";
+    const GenClip walk = generate("walk", "walk");
+    const float length = walk.clip->duration;
+    REQUIRE(std::abs(length - 1.0f) > 0.05f);  // else a layer on its own time would pass too
+    std::string text = scene();
+    const std::string at = R"("rootMotion":"planar")";
+    text.replace(text.find(at), at.size(),
+                 at + R"(,"clips":{"sweep":"assets/sweep.anim.json"},"layers":[{"name":"arm","clip":"sweep",)" +
+                     R"("sync":"base","mask":{"bones":["role:arm_upper.L"],"children":false}}])");
+    Project p(text, {walk});
+    REQUIRE(fs::write_text((p.dir / "assets/sweep.anim.json").generic_string(), sweep).ok());
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const Entity h = e.world().find("hero");
+    const Quat rest = person()->sk->nodes[arm].rotation;
+    int followed = 0;
+    for (int i = 0; i < 150; ++i) {
+        CAPTURE(i);
+        e.world().get<MotionMatcher>(h)->desiredVelocity = {0.0f, 0.0f, 1.4f};
+        const std::uint32_t jumps = e.world().get<MotionMatcher>(h)->rt.jumps;
+        const std::uint64_t serial = e.world().get<Animator>(h)->rt.poseSerial;
+        e.step(1);
+        const Animator& a = *e.world().get<Animator>(h);
+        const MotionMatcher& m = *e.world().get<MotionMatcher>(h);
+        if (i < 5) continue;
+        CHECK(a.rt.poseSerial == serial + 1);  // the matcher's write alone
+        if (m.rt.jumps != jumps) continue;     // the layer learns of a jump one step later
+        const Quat want = rest * Quat::from_euler_deg({0.0f, 0.0f, 90.0f * m.rt.clipTime / length});
+        const Quat d = a.rt.pose.rotation[arm].conjugate() * want;
+        CHECK(2.0f * std::atan2(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), std::abs(d.w)) < 0.03f);
+        ++followed;
+    }
+    CHECK(followed > 100);
+    e.shutdown();
+}

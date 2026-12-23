@@ -94,6 +94,7 @@
 #include "review_model.h"
 #include "feedback_share_ui.h"
 #include "gizmo_model.h"
+#include "joint_gizmo_model.h"
 #include "art_check_model.h"
 #include "image_ui.h"
 #include "vector_ui.h"
@@ -440,6 +441,21 @@ public:
     CommandResult write_group_drag(Vec3 primaryValue, Vec3 groupWorld, float turn, std::string* err);
     void gizmo_end_drag(bool cancel);
     void gizmo_toolbar_buttons();
+    // 3D joints of the viewport (viewport_joints.cpp). joints_frame runs once per viewport frame before gizmo_frame (edit
+    // and paused) while no tool owns the clicks: hover, starting / updating / ending a drag of a handle; true when the
+    // pointer is on a handle, so the gizmo and the click selection leave it alone. joints_draw paints the lines, and the
+    // handles only in a frame joints_frame ran.
+    struct JointView {
+        std::string id;
+        JointFrame frame;
+        float radius = 0;      // world length of the arcs and cones: the same size on screen
+        bool handles = false;  // the primary selection is the joint's entity or the body it connects
+        bool ownConnected = false, ownSwing2 = false;
+    };
+    std::vector<JointView> joint_views(Renderer& r, ImVec2 imgMin, ImVec2 size);
+    bool joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
+    void joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void joint_end_drag(bool cancel);
     Vec2 image_size_of(const std::string& path);
 
     // ---------------------------------------------------------------- panels
@@ -1933,6 +1949,28 @@ public:
         UndoStack redoBefore;
         bool dirtyBefore = false;
     } gizmoDrag_;
+    // 3D joints (viewport_joints.cpp)
+    bool showJoints_ = false;  // every joint of the scene, not only the selection's
+    std::string jointHover_;   // "<entity id>:<handle>" of the handle under the pointer or being dragged
+    std::array<std::uint64_t, 4> jointSynced_{};  // scene generation, revision, entity count and step of the last sync
+    std::uint64_t jointSyncs_ = 0;                // syncs run for the joints (the autotest reads it)
+    std::vector<JointView> jointViews_;           // joints_frame's views, drawn again by joints_draw
+    std::uint64_t jointViewsFrame_ = 0, jointViewsRevision_ = 0;  // the uiFrame_ and revision they were read at
+    struct JointDrag {
+        bool active = false, wrote = false;
+        bool recorded = false;  // the writes went to a clip (record mode)
+        JointHandle handle = JointHandle::Anchor;
+        std::string id, primary, key, field;  // field: the one the handle sets
+        Vec2 mouseStart{};
+        JointFrame frame;  // as it was when the drag began: the handles move on these circles, rails and planes
+        float radius = 0;
+        Joint3D start;
+        Vec3 world{}, planeStart{};       // anchors: the point dragged, and where the mouse was on its plane
+        float angle = 0, angleStart = 0;  // hinge limits and cone: the mouse's angle on the circle
+        Json startFields, lastFields;     // what the drag may change, before it and as last written
+        UndoStack redoBefore;
+        bool dirtyBefore = false;
+    } jointDrag_;
     bool showOverlay_ = true;
     float dpi_ = 1.0f;
 
@@ -2747,6 +2785,7 @@ public:
     void at_section_UW(AtScript& at);  // autotest_unsaved.cpp: unsaved work is never dropped without asking
     void at_section_UX(AtScript& at);  // autotest_unsaved_more.cpp: the quit dialog's halves, MCP, the start window
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
+    void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view

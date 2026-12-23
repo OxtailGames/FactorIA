@@ -367,6 +367,7 @@ public:
     // Why the entity's Collider3D / Joint3D / CharacterController3D cannot be used ("" = fine); see Physics::problems3d.
     std::vector<std::string> problems() const;
     std::vector<std::string> joint_problems() const;  // the joints' part of problems(), in solve order (after sync)
+    std::optional<Physics::JointFrame3D> joint_frame(const World& world, Entity e) const;  // physics3d_joints.cpp
     // Dynamic bodies that overlap a static collider now (syncs first). With `onlyNew` the bodies not checked before.
     std::vector<StartOverlap> start_overlaps(World& world, bool onlyNew);
     // ---- navigation (nav3d.cpp): NavMesh3D components <-> baked grids
@@ -864,6 +865,7 @@ private:
         ArrayF32 seenRecord;
         Entity seenBody;
         bool built = false;
+        bool stepped = false;      // solved since it was built: its anchors are the ones being simulated
         float translation = 0.0f;  // slider position / distance length (m)
         Vec3 swingB;               // ball: the elliptical cone's first direction, in B's frame
         float swingImp = 0.0f, twistLowImp = 0.0f, twistUpImp = 0.0f, rodImp = 0.0f, springImp = 0.0f;

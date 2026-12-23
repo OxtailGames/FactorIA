@@ -371,11 +371,11 @@ TEST_CASE("anim graph: a graph file is the base, the inline fields add or replac
 
 TEST_CASE("anim graph: a file with the wrong shape is reported with pointers") {
     AnimGraphAsset out;
-    const auto issues = parse_anim_graph(Json::parse(R"({"format":"factoria.animgraph/2","layers":[],
+    const auto issues = parse_anim_graph(Json::parse(R"({"format":"factoria.animgraph/2","overlays":[],
         "params":{"a":"x"},"states":{"s":{"clip":3,"loop":"no","speed":true,"blend":1}},
         "transitions":[{"to":1,"fade":"a","onFinish":1,"priority":2}, 7]})"),
                                          out);
-    for (const char* pointer : {"/format", "/layers", "/params/a", "/states/s/clip", "/states/s/loop",
+    for (const char* pointer : {"/format", "/overlays", "/params/a", "/states/s/clip", "/states/s/loop",
                                 "/states/s/speed", "/states/s/blend", "/transitions/0/to", "/transitions/0/fade",
                                 "/transitions/0/onFinish", "/transitions/0/priority", "/transitions/1"}) {
         INFO(pointer);
@@ -612,7 +612,10 @@ TEST_CASE("schemas/animgraph.schema.json lists what the loader accepts") {
         return out;
     };
     CHECK(keys(schema["properties"]) ==
-          std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers"});
+          std::set<std::string>{"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks"});
+    CHECK(keys(schema["$defs"]["layer"]["properties"]) ==
+          std::set<std::string>{"name", "weight", "mode", "space", "mask", "clip", "blend", "states", "transitions",
+                                "state", "speed", "loop", "sync", "root"});
     CHECK(keys(schema["$defs"]["state"]["properties"]) == std::set<std::string>{"clip", "loop", "speed", "onEnter",
                                                                                 "onExit", "blend", "states",
                                                                                 "transitions", "entry", "history"});

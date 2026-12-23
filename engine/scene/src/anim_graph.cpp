@@ -1,5 +1,6 @@
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/anim_graph.h"
+#include "fa/scene/anim_layers.h"
 
 #include <algorithm>
 #include <cctype>
@@ -819,6 +820,33 @@ void read_graph_markers(Issues& out, const Json& markers, Json& kept) {
     kept = markers;
 }
 
+// The `masks` and `layers` of a graph file.
+void read_graph_layers(Issues& out, const Json& json, AnimGraphAsset& asset) {
+    if (auto it = json.find("masks"); it != json.end()) {
+        if (!it->is_object()) {
+            problem(out, true, "/masks", "`masks` must be an object, name -> mask, got " + describe_json_value(*it),
+                    "Example: {\"upper\": {\"bones\": [\"spine*\"]}}.");
+        } else {
+            asset.masks = *it;
+            for (auto m = it->begin(); m != it->end(); ++m) {
+                AnimMaskDef mask;
+                for (AnimGraphIssue issue : read_anim_mask(*m, "/masks/" + pointer_key(m.key()), mask)) {
+                    issue.inFile = true;
+                    out.push_back(std::move(issue));
+                }
+            }
+        }
+    }
+    if (auto it = json.find("layers"); it != json.end()) {
+        std::vector<AnimLayerDef> layers;
+        for (AnimGraphIssue issue : read_anim_layers(*it, asset.masks, "/layers", layers)) {
+            issue.inFile = true;
+            out.push_back(std::move(issue));
+        }
+        asset.layers = *it;
+    }
+}
+
 }  // namespace
 
 bool is_anim_graph_json(const Json& json) {
@@ -838,9 +866,10 @@ std::vector<AnimGraphIssue> parse_anim_graph(const Json& json, AnimGraphAsset& o
     if (!format || *format != kAnimGraphFormat)
         problem(issues, true, "/format", std::format("`format` must be \"{}\"", kAnimGraphFormat),
                 "Add it as the first key of the file.");
-    unknown_keys(issues, true, "", json, {"$schema", "format", "params", "states", "transitions", "markers"},
-                 "the graph");
+    unknown_keys(issues, true, "", json,
+                 {"$schema", "format", "params", "states", "transitions", "markers", "layers", "masks"}, "the graph");
     if (auto it = json.find("markers"); it != json.end()) read_graph_markers(issues, *it, out.markers);
+    read_graph_layers(issues, json, out);
     auto part = [&](const char* key) -> const Json* {
         auto it = json.find(key);
         return it == json.end() ? nullptr : &*it;

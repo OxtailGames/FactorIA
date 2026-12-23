@@ -406,6 +406,8 @@ void World::bump_revision(Entity e) {
 
 bool World::pending_destroy(Entity e) const { return impl_->pending_destroy(e); }
 
+std::uint64_t World::revision() const { return impl_->revClock; }
+
 std::size_t World::entity_count() const { return impl_->aliveCount; }
 
 std::size_t World::index_bound() const { return impl_->slots.size(); }
