@@ -186,7 +186,8 @@ public:
     Anim3DEdit remove_event(int index);
     Anim3DEdit set_clip(const Json& changes);  // any of duration, loop, groundSpeed, doc
     Anim3DEdit generate(const std::string& kind, const Json& params, const std::string& out, bool overwrite = false);
-    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false);
+    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false,
+                        bool matchRest = true);
     // Any other command, with the clip's `path` (and the rig) put in; for the panel's one-off calls.
     Anim3DEdit run(const std::string& command, Json args);
 

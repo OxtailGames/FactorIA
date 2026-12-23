@@ -302,6 +302,8 @@ bent by the `IK3D` component; all of it is described in [ANIMATION.md](ANIMATION
 
 - `anim3d.generate {rig, kind}` writes a walk, run, trot, gallop, idle, swing, hit, jump, attack, crouch, death, fall, wave, climb, sit, turn or push clip from the skeleton's proportions.
 - `anim3d.retarget {path, to, out}` carries a clip to another rig by the (role, index, side) of its bones, keeping planted feet.
+  Between humanoids whose arms or legs rest in another direction (a T-pose and an A-pose) it turns the upper arms, forearms,
+  thighs and shins so they point as the source's do (`matchRest`, default true; `compensated` says which and by how much).
 - `anim3d.preview {path, rig}` draws a filmstrip of the clip on the model without a window (`yaws` for several angles).
 - The editor's Animation panel edits these clips on the posed model: pick a bone, turn it with a gizmo or drag an IK handle, and the result is
   keyed with `anim3d.set_keys` / `ik3d.key` (see [EDITOR.md](EDITOR.md), "3D bone clips"). Its Weights button is `skin3d.preview`.

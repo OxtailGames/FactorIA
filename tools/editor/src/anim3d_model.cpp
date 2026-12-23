@@ -670,7 +670,7 @@ Anim3DEdit Anim3DModel::generate(const std::string& kind, const Json& params, co
     return e;
 }
 
-Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& out, bool overwrite) {
+Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& out, bool overwrite, bool matchRest) {
     Anim3DEdit e;
     if (!open_) {
         e.ok = false;
@@ -680,6 +680,7 @@ Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& ou
     Json a = Json::object({{"path", clipRel_}, {"to", toRig}, {"out", out}});
     if (!rigRel_.empty()) a["from"] = rigRel_;
     if (overwrite) a["overwrite"] = true;
+    if (!matchRest) a["matchRest"] = false;
     const CommandResult r = call_("anim3d.retarget", a);
     if (!r.ok) {
         e.ok = false;

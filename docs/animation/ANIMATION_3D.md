@@ -380,20 +380,34 @@ a clip by hand (`anim3d.set_keys`...) removes the recipe.
 humanoid with other proportions (or a bird, or the legs of a quadruped). `from` defaults to the rig the clip says it was made for.
 
 - Bones are matched by their canonical **(role, index, side)** triple, not by name.
-- A matched bone gets the source's track: rotations are copied (every rest pose is an identity rotation, so a rotation means the
-  same on either rig), translations are scaled.
+- A matched bone gets the source's track: rotations are copied (every rest pose is an identity rotation), translations are
+  scaled.
+- **Rest poses** (`matchRest`, default true; both rigs from the `humanoid` template, which includes imported VRM and MMD
+  characters). Two rigs may rest in different poses, a T-pose and an A-pose. For `arm_upper`, `arm_lower`, `thigh` and `shin`
+  the retarget finds the shortest rotation C from the target's rest direction (the bone's head to the next bone's head) to the
+  source's, and keys `C(parent)^-1 * q * C(bone)`, so each of those bones points in the model where the source's does. The hand
+  and what hangs from it (and from any other turned bone) follow the limb; the foot, clavicle, spine, neck, head and root are
+  not turned (a sole stays flat, and their rest differs by build, not by pose). A difference under 1 degree counts as none,
+  and with equal rest poses the result is exactly the copy. A bone the clip does not move gets a constant track when it needs
+  the turn. Quaternion keys are multiplied; an Euler track is resampled at `fps` plus its key times (a step segment stays a
+  step). Additive differences become `C^-1 * d * C`, a split limb composes the turn with its total bend, and a translation
+  turns with its parent's C. A limb that rests exactly the opposite way has no shortest rotation: a fixed axis is used.
+  `compensated` lists `{bone, degrees}`; `matchRest: false` copies the rotations as they are.
 - A chain with a different number of bones (`spine_1..3` against `spine_1..2`, a longer tail) keeps its total bend: the source's
   rotations are composed and shared evenly; the keys of such a chain become linear keys at the union of the source key times
   (`resampled` lists the roles).
+- A bone without a role (fingers, twist bones of an imported model) goes to the bone of the same name, and a bone of a chain (hair,
+  a cape) to its own strand of the chain of the same name.
 - A bone with no counterpart (a tail on a rig without one, toes) is `dropped` and listed; the target's bones the clip does not move
-  rest.
+  rest (with the constant turn of rest matching where needed).
 - The root translation, the `groundSpeed` and the feet are scaled by the ratio of the leg lengths (hip to ankle), or by `scale`.
 - **Planted feet.** If the clip has `contacts` and `plantFeet` is true (the default), the legs with a contact are solved again with
   the two-bone solver: each ankle follows the source ankle's path (its offset from the rest pose, scaled), so a foot that stands still on
   the ground in the source stands still in the result whatever the proportions. The legs are sampled at `fps` keys per second (30)
-  for that. A leg that cannot reach is stretched straight and told in `notes`. Without contacts the rotations are simply copied.
+  for that. A leg that cannot reach is stretched straight and told in `notes`. Without contacts the legs keep the rotations
+  of the step above.
 
-The result has `scale`, `mapped`, `dropped`, `resampled`, `planted` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
+The result has `scale`, `mapped`, `dropped`, `resampled`, `planted`, `compensated` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
 `rig` is the target rig; a retargeted clip keeps the source's `generated`.
 
 ## Cleaning an imported clip

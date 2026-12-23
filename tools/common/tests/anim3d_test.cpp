@@ -322,6 +322,13 @@ TEST_CASE("anim3d.retarget carries a walk to a bigger rig, scales the root motio
     CHECK(r["dropped"].size() == 0);
     CHECK(r["planted"].size() >= 2);
     CHECK(r["contacts"] == walk["contacts"]);
+    CHECK(r["compensated"].is_array());  // two rig.bake humanoids of one shape rest alike
+    CHECK(r["compensated"].empty());
+    CHECK(p.ok("anim3d.retarget", {{"path", "anim/hero_walk.anim.json"},
+                                   {"to", kGiant},
+                                   {"out", "anim/giant_walk3.anim.json"},
+                                   {"matchRest", false}})["compensated"]
+              .empty());
     const Json out = p.clip("anim/giant_walk.anim.json");
     CHECK(out["rig"] == kGiant);
     CHECK(out["template"] == "humanoid");

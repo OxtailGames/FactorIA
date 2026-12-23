@@ -2458,10 +2458,16 @@ void Editor::anim3d_inspector() {
             ImGui::SetNextItemWidth(-1);
             if (ImGui::InputText("##a3_retout", &u.retargetOut)) u.retargetOutEdited = true;
             at_track("a3:retout");
+            ImGui::Checkbox("Match rest pose##a3_retrest", &u.retargetMatchRest);
+            at_track("a3:retrest");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip(
+                    "Between humanoids, turns arms and legs that rest in another direction (T-pose against "
+                    "A-pose) so they point where the source's do.\nOff: the rotations are copied.");
             ImGui::BeginDisabled(u.retargetTo.empty() || u.retargetOut.empty());
             if (ImGui::Button("Retarget")) {
                 const std::string out = u.retargetOut, to = u.retargetTo;
-                const Anim3DEdit e = m.retarget(to, out, u.replaceOutput);
+                const Anim3DEdit e = m.retarget(to, out, u.replaceOutput, u.retargetMatchRest);
                 anim3d_commit(e);
                 if (e.ok) {
                     open_anim3d_clip(out, to);
