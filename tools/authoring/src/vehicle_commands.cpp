@@ -46,6 +46,7 @@ constexpr float kSmallestWheel = 0.05f, kLargestWheel = 2.5f;  // radius in metr
 constexpr std::size_t kMaxVehicleWheels = 64;                  // what the validation of Vehicle allows
 constexpr std::size_t kMaxSourcePoints = 4u << 20;             // vertices of all the child meshes together
 constexpr std::size_t kMaxListed = 24;                         // parts listed in an error
+constexpr int kMaxFolders = 100;                               // <name>, <name>_2... tried for the split files
 
 Json parse_schema(const char* text) {
     auto r = parse_json(text, "command schema");
@@ -57,13 +58,7 @@ Json parse_schema(const char* text) {
     throw CommandError("invalid_argument", message, hint, std::move(data));
 }
 
-// Five significant digits: what a length or a mass is worth, the same on every CPU.
-double tidy(double v) {
-    if (v == 0.0 || !std::isfinite(v)) return 0.0;
-    const int digit = int(std::floor(std::log10(std::fabs(v)))) - 4;
-    const double p = std::pow(10.0, std::abs(digit));
-    return digit < 0 ? std::round(v * p) / p : std::round(v / p) * p;
-}
+double tidy(double v) { return vehicle_tidy(v); }
 // Positions: a tenth of a millimetre, so that -1e-9 and 0 read the same.
 double fine(double v) { return std::isfinite(v) ? std::round(v * 1e4) / 1e4 + 0.0 : 0.0; }
 Json numbers(Vec3 v) { return Json::array({fine(v.x), fine(v.y), fine(v.z)}); }
@@ -246,23 +241,89 @@ void undo_files(const std::vector<NewFile>& files, std::size_t written) {
     }
 }
 
-// A file that is there and differs is only written over when this command made it and `replace` was given.
-void check_files(std::vector<NewFile>& files, bool replace) {
+// The strings of a scene, but not those of the components of the entities in `mine`, in lower case.
+void shown_paths(const Json& j, const std::set<std::string>& mine, std::set<std::string>& out) {
+    if (j.is_string()) {
+        const std::string& s = j.get_ref<const std::string&>();
+        if (s.find('/') != std::string::npos) out.insert(to_lower(s));
+        return;
+    }
+    if (j.is_array()) {
+        for (const Json& v : j) shown_paths(v, mine, out);
+        return;
+    }
+    if (!j.is_object()) return;
+    const auto id = j.find("id");
+    const bool own = id != j.end() && id->is_string() && mine.count(id->get<std::string>()) != 0;
+    for (auto it = j.begin(); it != j.end(); ++it)
+        if (!(own && it.key() == "components")) shown_paths(it.value(), mine, out);
+}
+
+// Whether something other than this vehicle (the entities `mine`) names a folder or a file in it: the scene as it is
+// now, or any scene or prefab file. Read once, when first asked.
+class Users {
+public:
+    Users(Engine::Impl& engine, std::set<std::string> mine) : I(engine), mine_(std::move(mine)) {}
+
+    bool any(const std::string& folder) {
+        if (!read_) read();
+        const std::string low = to_lower(folder);
+        if (paths_.count(low)) return true;
+        const auto first = paths_.lower_bound(low + "/");
+        return first != paths_.end() && starts_with(*first, low + "/");
+    }
+
+private:
+    void read() {
+        read_ = true;
+        shown_paths(save_scene(I.world), mine_, paths_);
+        for (const std::string& file : project_scene_files())
+            if (auto text = fs::read_text(file)) shown_paths(parse_json_lenient(*text), mine_, paths_);
+    }
+
+    Engine::Impl& I;
+    std::set<std::string> mine_;
+    std::set<std::string> paths_;
+    bool read_ = false;
+};
+
+// Who the files of a folder are, as far as writing this vehicle there goes.
+struct Claim {
+    std::string other;     // a file that differs and is another vehicle's, "" = none
+    std::string foreign;   // a file that differs and this command did not make, "" = none
+    std::string differs;   // a file that differs and is this vehicle's to write again, "" = none
+    bool borrowed = false; // files are there already and somebody else shows them: the folder is not this vehicle's
+};
+
+// Reads what is there. A file that differs is this vehicle's when this command made it from the same model, and the
+// folder is the one this entity uses or nothing else shows it.
+Claim claim_files(std::vector<NewFile>& files, const std::string& folder, const std::string& source, bool own,
+                  Users& users) {
+    Claim claim;
+    bool any = false;
     for (NewFile& f : files) {
         if (!fs::exists(f.path)) continue;
         auto now = fs::read_bytes(f.path);
         if (!now) refuse(now.error().message, now.error().hint);
+        any = true;
         f.existed = true;
         f.before = std::move(now.value());
         if (f.before == f.bytes) continue;
         const Json entry = assets::entry(f.path);
-        const bool ours = entry.is_object() && entry.contains("provenance") && entry["provenance"].is_object() &&
-                          entry["provenance"].value("tool", std::string()) == "vehicle.create";
-        if (!replace || !ours)
-            refuse("'" + f.path + "' already exists and is different",
-                   ours ? "Pass \"replace\": true to write it again, or give another `dir`."
-                        : "vehicle.create only writes over files it made itself: give another `dir`.");
+        const Json made = entry.contains("provenance") && entry["provenance"].is_object() ? entry["provenance"]
+                                                                                        : Json::object();
+        auto said = [&](const char* key) {
+            return made.contains(key) && made[key].is_string() ? made[key].get<std::string>() : std::string();
+        };
+        if (said("tool") != "vehicle.create")
+            claim.foreign = f.path;
+        else if (said("source") != source || (!own && users.any(folder)))
+            claim.other = f.path;
+        else
+            claim.differs = f.path;
     }
+    claim.borrowed = any && !own && users.any(folder);
+    return claim;
 }
 
 // ---------------------------------------------------------------------------------------------------------- source
@@ -280,11 +341,14 @@ struct Request {
     Vec3 position{};
     double scale = 1.0, mass = 0.0;
     bool replace = false, dryRun = false, fromModel = false;
+    bool ownDir = false;  // `dir` was given
+    std::string keptForward;  // the front of the first vehicle.create, when `forward` is left out
 };
 
 // What the entity looks like to the planner: with `replace`, what it was before the earlier vehicle.create.
 struct View {
     Json setup = Json::object();  // Vehicle.setup of an earlier run
+    std::map<std::string, std::string> parents;  // children mode: piece that was moved -> the parent it had
     int turned = 0;               // the turn that run gave the entity
     float entityScale = 1.0f;     // the factor it put on the entity's scale
     float scale = 1.0f;           // the entity's world scale before it
@@ -332,6 +396,20 @@ float world_scale(const World& w, Entity e, const std::string& id) {
     return (a + b + c) / 3.0f;
 }
 
+// Vehicle.setup is a field anybody can write: a value of another type reads as absent.
+std::string setup_text(const Json& setup, const char* key) {
+    const auto it = setup.find(key);
+    return it != setup.end() && it->is_string() ? it->get<std::string>() : std::string();
+}
+bool setup_flag(const Json& setup, const char* key) {
+    const auto it = setup.find(key);
+    return it != setup.end() && it->is_boolean() && it->get<bool>();
+}
+double setup_number(const Json& setup, const char* key, double low, double high, double fallback) {
+    const auto it = setup.find(key);
+    return it != setup.end() && it->is_number() ? std::clamp(it->get<double>(), low, high) : fallback;
+}
+
 View view_of(Engine::Impl& I, const Request& r) {
     View v;
     v.isNew = r.entity.is_null();
@@ -359,7 +437,10 @@ View view_of(Engine::Impl& I, const Request& r) {
                    "Use vehicle.apply_preset {\"entity\": \"" + r.id +
                        "\", \"preset\": ...} to tune them, or delete them to have them made.");
     }
-    const std::string mode = v.setup.value("mode", std::string());
+    const std::string mode = setup_text(v.setup, "mode");
+    if (const auto parents = v.setup.find("parents"); parents != v.setup.end() && parents->is_object())
+        for (auto it = parents->begin(); it != parents->end(); ++it)
+            if (it.value().is_string()) v.parents.emplace(it.key(), it.value().get<std::string>());
     if (v.setup.contains("turned") && v.setup["turned"].is_number())
         v.turned = int(std::clamp(v.setup["turned"].get<double>(), -360.0, 360.0));
     if (v.setup.contains("entityScale") && v.setup["entityScale"].is_number())
@@ -369,7 +450,7 @@ View view_of(Engine::Impl& I, const Request& r) {
     if (mode == "split" || mode == "children") {
         for (Entity c : b.tagged)
             if (w.has_tag(c, kBodyTag) && w.get<MeshRenderer>(c)) {
-                if (!v.setup.value("fromModel", false)) v.renderer = writable(w, c, "MeshRenderer");
+                if (!setup_flag(v.setup, "fromModel")) v.renderer = writable(w, c, "MeshRenderer");
                 if (mode == "split" && v.setup.contains("source")) v.renderer["mesh"] = v.setup["source"];
             }
     }
@@ -433,8 +514,22 @@ void child_parts(Engine::Impl& I, const Request& r, const View& v, Source& s) {
     for (Entity c : b.all) {
         if (is_tagged(w, c)) continue;
         const MeshRenderer* mr = w.get<MeshRenderer>(c);
-        const auto parent = index.find(w.parent(c).index);
-        index[c.index] = add(c, parent == index.end() ? -1 : parent->second, mr ? mr->mesh : std::string());
+        index[c.index] = add(c, -1, mr ? mr->mesh : std::string());
+    }
+    // Under which part each one is, as it was before an earlier run moved it under a pivot or to the root.
+    for (std::size_t i = 0; i < s.entity.size(); ++i) {
+        const Entity c = s.entity[i];
+        Entity up = w.parent(c);
+        if (up == r.entity || is_tagged(w, up))
+            if (const auto had = v.parents.find(w.id_of(c)); had != v.parents.end()) up = w.find_by_id(had->second);
+        const auto parent = up.is_null() ? index.end() : index.find(up.index);
+        if (parent != index.end()) s.parts[i].parent = parent->second;
+    }
+    // A hand-written setup could close a loop, which the walks up the parts would not leave.
+    for (Part& part : s.parts) {
+        std::size_t steps = 0;
+        for (int p = part.parent; p >= 0 && steps <= s.parts.size(); p = s.parts[std::size_t(p)].parent) ++steps;
+        if (steps > s.parts.size()) part.parent = -1;
     }
     // The root's own mesh is body or a wheel, but never the parent of the others.
     const bool any = std::any_of(s.parts.begin(), s.parts.end(), [](const Part& p) { return !p.points.empty(); });
@@ -494,11 +589,45 @@ std::vector<int> named_parts(const Request& r, const std::vector<Part>& parts) {
     return top;
 }
 
+// A model shown by an entity below the one given is not split where it is: it would be left in view. With `model`, the
+// child that shows that file; without, one that shows a glTF with wheels in it.
+void refuse_child_model(Engine::Impl& I, const Request& r, const std::string& model) {
+    const World& w = I.world;
+    std::set<std::string> looked;
+    for (Entity c : below(w, r.entity).all) {
+        const MeshRenderer* mr = w.get<MeshRenderer>(c);
+        if (is_tagged(w, c) || !mr || !is_gltf(mr->mesh)) continue;
+        if (!model.empty()) {
+            if (fs::normalize(mr->mesh) != fs::normalize(model)) continue;
+        } else {
+            if (!looked.insert(mr->mesh).second) continue;
+            const auto nodes = read_gltf_nodes(mr->mesh, w.import_limits());
+            if (!nodes) continue;  // a file that cannot be read is reported where the child's mesh is measured
+            std::vector<Part> parts;
+            parts.reserve(nodes->size());
+            for (const GltfNode& n : *nodes) parts.push_back({n.name, n.parent, n.points});
+            if (vehicle_fit::detect_wheels(parts).wheels.empty()) continue;
+        }
+        const std::string child = w.id_of(c);
+        refuse(called(w, c) + " below '" + r.id + "' already shows '" + mr->mesh +
+                   "', which vehicle.create does not split from above",
+               "Pass \"entity\": \"" + child +
+                   "\" (and no `model`) to make that one the vehicle, or move its MeshRenderer to '" + r.id +
+                   "', delete it and run this again.");
+    }
+}
+
 Source find_source(Engine::Impl& I, const Request& r, const View& v) {
     Source s;
     auto detect = [&] {
-        s.found = r.wheels.empty() ? vehicle_fit::detect_wheels(s.parts)
-                                   : vehicle_fit::chosen_wheels(s.parts, named_parts(r, s.parts));
+        if (r.wheels.empty()) {
+            s.found = vehicle_fit::detect_wheels(s.parts);
+            return;
+        }
+        s.found = vehicle_fit::chosen_wheels(s.parts, named_parts(r, s.parts));
+        if (s.found.wheels.size() == 1)
+            refuse("/wheels: these names are one wheel, and a vehicle needs at least two",
+                   "Name every road wheel. It has: " + part_list(s.parts) + ".");
     };
     std::string rootMesh;
     if (v.renderer.is_object() && v.renderer.contains("mesh") && v.renderer["mesh"].is_string())
@@ -507,6 +636,7 @@ Source find_source(Engine::Impl& I, const Request& r, const View& v) {
         refuse("'" + r.id + "' already shows '" + rootMesh + "', and `model` says '" + r.model + "'",
                "Leave `model` out to use what it shows, or leave `entity` out to make a new one.");
     const std::string model = !r.model.empty() ? r.model : is_gltf(rootMesh) ? rootMesh : std::string();
+    if (!v.isNew && !is_gltf(rootMesh) && !r.model.empty()) refuse_child_model(I, r, r.model);
     if (!model.empty()) {
         s.mode = Mode::Split;
         s.path = model;
@@ -526,6 +656,7 @@ Source find_source(Engine::Impl& I, const Request& r, const View& v) {
             if (split.mode == Mode::Split) s = split;
         }
     }
+    if (!v.isNew && !is_gltf(rootMesh) && r.model.empty()) refuse_child_model(I, r, std::string());
     if (s.mode == Mode::Split || has_mesh(s.parts)) {
         std::string why;
         for (const vehicle_fit::Ignored& i : s.found.ignored) why += " '" + i.name + "': " + i.reason + ".";
@@ -538,6 +669,10 @@ Source find_source(Engine::Impl& I, const Request& r, const View& v) {
                    part_list(s.parts) + "." + why);
     }
     s.mode = Mode::Shapes;
+    if (!rootMesh.empty() && !is_gltf(rootMesh))
+        s.warnings.push_back("'" + r.id + "' shows '" + rootMesh +
+                             "', which is not split: only a glTF model (.glb, .gltf) is split into a body and wheels. "
+                             "The simple shapes are built beside it: remove its MeshRenderer, or export it as glTF");
     return s;
 }
 
@@ -557,6 +692,7 @@ struct Plan {
     std::vector<PlanWheel> wheels;
     int yaw = 0;             // the entity turns by it; the art is turned back
     int entityTurn = 0;      // what is really written to the entity's rotation
+    std::string forward;     // the side of the source its front looks to, "" for the simple shapes
     float S = 1.0f;          // metres per unit of the source
     Vec3 shift{};            // metres, added after turning
     float localUnit = 1.0f;  // metres per unit of the entity's space afterwards
@@ -720,17 +856,18 @@ void fit_chassis(const Request& r, Plan& p) {
     p.chassis.add({middle - w * 0.5f, bottom, body.lo.z});
     p.chassis.add({middle + w * 0.5f, top, body.hi.z});
 
+    // The simple shapes are the preset's size times `scale`; a model is as big as it measures.
     const bool shapes = p.source.mode == Mode::Shapes;
-    const float tall = shapes ? 1.0f : p.whole.size().y / std::max(preset.size.y, 0.05f);
+    const float tall = shapes ? float(r.scale) : p.whole.size().y / std::max(preset.size.y, 0.05f);
     p.com = {middle, std::max(g + preset.comHeight * tall, bottom + 0.05f), com_along(p.wheels, preset.frontWeight)};
 
     double mass = r.mass;
     if (!(mass > 0.0)) {
         const Vec3 d = p.whole.size(), s = preset.size;
-        const double ratio = shapes ? 1.0
-                                    : std::clamp(double(d.x) * double(d.y) * double(d.z) /
-                                                     std::max(1e-6, double(s.x) * double(s.y) * double(s.z)),
-                                                 0.1, 10.0);
+        const double volume = shapes ? r.scale * r.scale * r.scale
+                                     : double(d.x) * double(d.y) * double(d.z) /
+                                           std::max(1e-6, double(s.x) * double(s.y) * double(s.z));
+        const double ratio = std::clamp(volume, 0.1, 10.0);
         mass = std::clamp(double(preset.mass) * ratio, 1e-4, 1e6);
     }
     p.mass = float(tidy(mass));
@@ -781,21 +918,28 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
                        std::to_string(kMaxVehicleWheels) + " a vehicle holds",
                    "Name the road wheels in `wheels`.");
         vehicle_fit::Facing f = vehicle_fit::facing(s.parts, s.found, fallback);
-        if (!r.forward.empty()) {
-            f.forward = r.forward == "+x"   ? Vec3{1, 0, 0}
-                        : r.forward == "-x" ? Vec3{-1, 0, 0}
-                        : r.forward == "+z" ? Vec3{0, 0, 1}
-                                            : Vec3{0, 0, -1};
-            if ((s.found.axleAxis == 0) != (f.forward.x == 0.0f))
-                p.warnings.push_back("/forward: the wheels' axles run along " +
-                                     std::string(s.found.axleAxis == 0 ? "x" : "z") + ", so the front cannot be " +
-                                     r.forward);
+        const bool alongX = s.found.axleAxis == 0;  // the axles: the front is at right angles to them
+        auto across = [&](const std::string& side) { return side.size() == 2 && (side[1] == 'z') == alongX; };
+        if (!r.forward.empty() && !across(r.forward))
+            refuse("/forward: the wheels' axles run along " + std::string(alongX ? "x" : "z") +
+                       ", so the front cannot be " + r.forward,
+                   alongX ? "Pass \"+z\" or \"-z\", or leave it out."
+                          : "Pass \"+x\" or \"-x\", or leave it out.");
+        const std::string& given = !r.forward.empty()        ? r.forward
+                                   : across(r.keptForward) ? r.keptForward
+                                                           : r.forward;
+        if (!given.empty()) {
+            f.forward = given == "+x"   ? Vec3{1, 0, 0}
+                        : given == "-x" ? Vec3{-1, 0, 0}
+                        : given == "+z" ? Vec3{0, 0, 1}
+                                        : Vec3{0, 0, -1};
         } else {
             p.guessed.push_back(std::string("front: ") + forward_name(f.forward) + " of the model, " +
                                 (f.guessed ? std::string("assumed (") + f.reason + ")" : "from " + f.reason) +
                                 ": pass `forward` if it drives backwards");
         }
         p.yaw = yaw_of(f.forward);
+        p.forward = forward_name(f.forward);
         p.S = entity * float(r.scale);
         p.localUnit = s.mode == Mode::Split ? entity : entity * float(r.scale);
         p.entityTurn = p.grounded ? 0 : p.yaw;
@@ -873,6 +1017,7 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
 
 struct Outputs {
     std::string body;                 // the glb of the body, "" = none
+    std::string dir;                  // where they go, when the folder is this vehicle's to write again
     std::vector<std::string> wheels;  // per plan wheel
     std::vector<NewFile> files;
 };
@@ -919,16 +1064,21 @@ std::string safe_name(const std::string& name) {
     return out.empty() || device ? "vehicle" + (out.empty() ? std::string() : "_" + out) : out;
 }
 
-Outputs split_model(Engine::Impl& I, const Request& r, const Plan& p) {
+void add_once(std::vector<std::string>& list, const std::string& text) {
+    if (std::find(list.begin(), list.end(), text) == list.end()) list.push_back(text);
+}
+
+Outputs split_model(Engine::Impl& I, const std::string& into, Plan& p) {
     Outputs out;
     const Source& s = p.source;
-    const std::string dir = project_path(r.dir, "/dir", fs::ManagedFolders::Refuse);
+    const std::string dir = project_path(into, "/dir", fs::ManagedFolders::Refuse);
     const std::string folder = dir.empty() ? std::string() : dir + "/";
     std::vector<std::pair<std::vector<std::uint8_t>, std::string>> textures;  // bytes -> path, each picture once
 
     auto part = [&](const std::vector<std::uint8_t>& keep, Vec3 origin, const std::string& name) {
         auto gm = read_gltf_mesh(s.path, I.world.import_limits(), &keep);
         if (!gm) refuse(gm.error().message, gm.error().hint);
+        for (const std::string& warning : gm->warnings) add_once(p.warnings, warning);
         for (const GltfEmbeddedImage& image : gm->embedded) {
             std::string path;
             for (const auto& [bytes, at] : textures)
@@ -975,7 +1125,7 @@ Json transform(Vec3 position, Vec3 rotation = {0, 0, 0}, Vec3 scale = {1, 1, 1})
 void revert(Engine::Impl& I, Journal& j, const Request& r, const View& v) {
     if (r.entity.is_null()) return;
     World& w = I.world;
-    const std::string mode = v.setup.value("mode", std::string());
+    const std::string mode = setup_text(v.setup, "mode");
     std::vector<std::string> made;
     std::vector<std::string> art;  // what was moved under a made part
     bool body = false;
@@ -986,8 +1136,22 @@ void revert(Engine::Impl& I, Journal& j, const Request& r, const View& v) {
             if (!is_tagged(w, a) && is_tagged(w, w.parent(a))) art.push_back(w.id_of(a));
     }
     for (const std::string& id : art) j.reparent(id, r.id);
+    // Back into the groups they came from (a wheel under 'FrontAxle', a caliper under its wheel).
+    const Entity root = j.entity(r.id);
+    auto inside = [&](Entity e, Entity of) {
+        for (; !e.is_null(); e = w.parent(e))
+            if (e == of) return true;
+        return false;
+    };
+    for (const auto& [pieceId, parentId] : v.parents) {
+        const Entity piece = w.find_by_id(pieceId), parent = w.find_by_id(parentId);
+        if (piece.is_null() || parent.is_null() || w.parent(piece) != root || is_tagged(w, piece)) continue;
+        bool inMade = false;
+        for (Entity e = parent; !e.is_null() && e != root; e = w.parent(e)) inMade = inMade || is_tagged(w, e);
+        if (!inMade && inside(parent, root) && !inside(parent, piece)) j.reparent(pieceId, parentId);
+    }
     if (body) {
-        if (v.setup.value("fromModel", false)) {
+        if (setup_flag(v.setup, "fromModel")) {
             if (w.get<MeshRenderer>(j.entity(r.id))) j.remove(r.id, "MeshRenderer");
         } else if (v.renderer.is_object()) {
             j.set(r.id, "MeshRenderer", v.renderer);
@@ -1088,6 +1252,28 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
     if (p.grounded && s.mode == Mode::Split) setup["grounded"] = true;
     if (moveRoot && fromModel) setup["fromModel"] = true;
     if (s.mode == Mode::Split) setup["source"] = s.path;
+    if (!out.dir.empty()) setup["dir"] = out.dir;
+    if (!p.forward.empty()) setup["forward"] = p.forward;
+    if (r.scale != 1.0) setup["scale"] = r.scale;
+    // What the preset was applied with, for vehicle.apply_preset to tell your edits from its own values.
+    setup["mass"] = tidy(p.mass);
+    setup["radius"] = tidy(double(p.radiusRatio) * double(r.preset->wheelRadius));
+    if (s.mode == Mode::Children) {
+        Json parents = Json::object();
+        auto note = [&](Entity piece) {
+            const Entity up = w.parent(piece);
+            if (up != j.entity(id)) parents[w.id_of(piece)] = w.id_of(up);
+        };
+        for (const PlanWheel& pw : p.wheels)
+            for (int top : pw.tops) {
+                const Entity art = artParts[std::size_t(top)];
+                if (art == r.entity) continue;
+                note(art);
+                for (Entity c : below(w, art).all)
+                    if (vehicle_fit::says_caliper(w.info(c).name)) note(c);
+            }
+        if (!parents.empty()) setup["parents"] = std::move(parents);
+    }
     Json vehicle = tuning.vehicle;
     vehicle["setup"] = setup;
     j.set(id, "Vehicle", vehicle);
@@ -1284,21 +1470,70 @@ Request read_request(Engine::Impl& I, const Json& a) {
     }
     r.dir = text("dir");
     while (!r.dir.empty() && r.dir.back() == '/') r.dir.pop_back();
+    r.ownDir = !r.dir.empty();
     if (r.dir.empty()) r.dir = "assets/vehicles/" + safe_name(r.name);
     return r;
 }
 
+// The split files and the folder they go to. A folder that holds another vehicle's files is left alone: the default
+// one gives way to <name>_2, _3..., and a `dir` that was given is refused.
+Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
+    std::set<std::string> mine;
+    if (!r.entity.is_null()) {
+        mine.insert(r.id);
+        for (Entity c : below(I.world, r.entity).all) mine.insert(I.world.id_of(c));
+    }
+    Users users(I, std::move(mine));
+    const std::string own = setup_text(v.setup, "dir");
+    std::vector<std::string> folders;
+    if (r.ownDir) {
+        folders.push_back(r.dir);
+    } else {
+        if (!own.empty()) folders.push_back(own);
+        folders.push_back(r.dir);
+        for (int i = 2; i <= kMaxFolders; ++i) folders.push_back(r.dir + "_" + std::to_string(i));
+    }
+    std::string taken;
+    for (const std::string& folder : folders) {
+        Outputs out = split_model(I, folder, p);
+        const std::string at = project_path(folder, "/dir", fs::ManagedFolders::Refuse);
+        const bool isOwn = !own.empty() && to_lower(at) == to_lower(own);
+        const Claim claim = claim_files(out.files, at, p.source.path, isOwn, users);
+        // Somebody's own file is never written over; in a numbered folder, look further.
+        if (!claim.foreign.empty() && (r.ownDir || folder == r.dir))
+            refuse("'" + claim.foreign + "' already exists and is different",
+                   "vehicle.create only writes over files it made itself: give another `dir`.");
+        if (!claim.other.empty() && r.ownDir)
+            refuse("'" + claim.other + "' belongs to another vehicle",
+                   "Give another `dir`, or leave it out to have a free folder.");
+        if (!claim.foreign.empty() || !claim.other.empty()) {
+            if (folder == r.dir) taken = at;
+            continue;
+        }
+        if (!claim.differs.empty() && !r.replace)
+            refuse("'" + claim.differs + "' already exists and is different",
+                   "Pass \"replace\": true to write it again, or give another `dir`.");
+        if (!claim.borrowed) out.dir = at;
+        if (!taken.empty() && at != own)
+            p.warnings.push_back("'" + taken + "' holds another vehicle's files: these go to '" + at + "'");
+        return out;
+    }
+    refuse("'" + r.dir + "' and " + std::to_string(kMaxFolders - 1) + " folders numbered after it are taken",
+           "Give a `dir` of its own.");
+}
+
 Json vehicle_create(Engine::Impl& I, const Json& a) {
-    const Request r = read_request(I, a);
+    Request r = read_request(I, a);
     const View v = view_of(I, r);
+    // What the first run was given stays, unless this one says otherwise.
+    const bool otherModel = !r.model.empty() && r.model != setup_text(v.setup, "source");
+    if (!a.contains("scale") && !otherModel) r.scale = setup_number(v.setup, "scale", 1e-4, 1e4, r.scale);
+    if (!a.contains("forward") && !otherModel) r.keptForward = setup_text(v.setup, "forward");
     Plan p = make_plan(I, r, v);
     check_art(I.world, p, p.warnings, r.entity);
 
     Outputs out;
-    if (p.source.mode == Mode::Split) {
-        out = split_model(I, r, p);
-        check_files(out.files, r.replace);
-    }
+    if (p.source.mode == Mode::Split) out = write_plan(I, r, v, p);
 
     int front = 1 << 30;
     for (const PlanWheel& w : p.wheels) front = std::min(front, w.slot.axle);
@@ -1346,7 +1581,11 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         {"ignored", std::move(ignored)},
         {"files", std::move(files)}};
     if (!r.id.empty()) result["entity"] = r.id;
-    if (p.source.mode != Mode::Shapes) result["forward"] = forward_name(turn_yaw({0, 0, -1}, p.yaw));
+    if (!p.forward.empty()) result["forward"] = p.forward;
+    if (!out.files.empty()) {
+        const std::string& first = out.files.front().path;
+        result["dir"] = first.substr(0, first.find_last_of('/'));
+    }
     if (r.dryRun) {
         result["warnings"] = p.warnings;
         return result;
@@ -1367,7 +1606,7 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         }
         built = build(I, j, r, v, p, out);
         for (const NewFile& f : out.files) {
-            if (!ends_with(f.path, ".glb")) continue;
+            if (f.existed && f.before == f.bytes) continue;  // not written: whose it is stays as it was
             const Json provenance = {{"origin", "generated"},
                                      {"date", assets::today()},
                                      {"tool", "vehicle.create"},
@@ -1468,6 +1707,9 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     const RigidBody3D* rigid = w.get<RigidBody3D>(e);
     const float mass = rigid ? rigid->mass : preset->mass;
     const float wheelRadius = wheels.empty() ? preset->wheelRadius : float(radius / double(wheels.size()));
+    // What the preset before was applied with: a mass or a wheel you changed since makes no other field your edit.
+    const float wasMass = float(setup_number(setup, "mass", 1e-4, 1e6, mass));
+    const float wasRadius = float(setup_number(setup, "radius", 1e-3, 1e3, wheelRadius));
     const std::vector<WheelSlot> slots = wheel_layout(places, vehicle->drive);
     int front = 1 << 30;
     for (const WheelSlot& s : slots) front = std::min(front, s.axle);
@@ -1478,7 +1720,7 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     if (const VehiclePreset* p = find_vehicle_preset(text(setup, "preset"))) {
         const VehicleFeel* f = find_vehicle_feel(text(setup, "feel"));
         if (f) {
-            last = vehicle_tuning(*p, *f, mass / p->mass, wheelRadius / p->wheelRadius);
+            last = vehicle_tuning(*p, *f, wasMass / p->mass, wasRadius / p->wheelRadius);
             known = true;
         }
     }
@@ -1529,6 +1771,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     Json noted = setup;
     noted["preset"] = preset->name;
     noted["feel"] = feel->name;
+    noted["mass"] = tidy(mass);
+    noted["radius"] = tidy(wheelRadius);
     if (noted != setup) vehicleFields["setup"] = noted;
     if (!vehicleFields.empty()) sets.push_back({id, {"Vehicle", vehicleFields}});
     bool curve = false;
@@ -1576,7 +1820,9 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "
          "box Collider3D that leaves the wheels free, Vehicle, one Wheel child per wheel and the visuals. With an "
          "`entity` whose children are the parts, nothing is written to disk: the wheel parts move under pivots. With "
-         "neither, it builds a car (or lorry, motorbike...) out of simple shapes. The entity ends up facing -z. The "
+         "neither, it builds a car (or lorry, motorbike...) out of simple shapes. The entity ends up facing -z. "
+         "`replace` keeps the `scale`, `forward` and folder of before unless given; files of another vehicle are never "
+         "written over. The "
          "result says what was found, `guessed` (and which argument changes it), `ignored` and the `undo` calls (the "
          "files stay). Presets: cityCar, sportsCar, offRoad, van, lorry, motorbike, kart. Feels: arcade, balanced, "
          "simulation. Example: vehicle.create {\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
@@ -1587,12 +1833,12 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
                "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart."},
                "feel":{"type":"string","description":"arcade, balanced (default) or simulation."},
                "wheels":{"type":"array","items":{"type":"string"},"description":"Names of the parts (model nodes or child entities) that are wheels, instead of finding them."},
-               "forward":{"type":"string","enum":["+x","-x","+z","-z"],"description":"The side of the model its front looks to, instead of guessing it from names."},
-               "scale":{"type":"number","description":"Factor on the model to get metres (0.01 for one in centimetres). Default 1."},
+               "forward":{"type":"string","enum":["+x","-x","+z","-z"],"description":"The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it."},
+               "scale":{"type":"number","description":"Factor on the model (or on the simple shapes) to get metres, 0.01 for a model in centimetres. Default: 1, or with `replace` what the vehicle was made with."},
                "mass":{"type":"number","description":"Mass of the vehicle in kg. Default: the preset's, scaled by the volume of the model."},
                "name":{"type":"string","description":"Name of the new entity (not with `entity`). Default: the model's file name, else the preset."},
                "position":{"type":"array","description":"[x, y, z] of the ground under the middle of the new vehicle (not with `entity`)."},
-               "dir":{"type":"string","description":"Project folder for the split files. Default assets/vehicles/<name>."},
+               "dir":{"type":"string","description":"Project folder for the split files; refused if it holds another vehicle's. Default: the vehicle's own, else assets/vehicles/<name> (<name>_2, _3... when another vehicle has that one)."},
                "replace":{"type":"boolean","description":"Make again a vehicle this command made (or give one without wheels its wheels), and write over the files it wrote. Default false."},
                "dryRun":{"type":"boolean","description":"Only say what it would find and make; writes nothing."}}})"),
          false, "scene"},

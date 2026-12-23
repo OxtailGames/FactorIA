@@ -57,4 +57,7 @@ struct VehicleTuning {
 VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& feel, double massRatio,
                              double radiusRatio);
 
+// `v` to five significant digits, the same on every CPU: what a mass, a torque or a length of a vehicle is worth.
+double vehicle_tidy(double v);
+
 }  // namespace fa

@@ -14,6 +14,13 @@
 
 namespace fa {
 
+double vehicle_tidy(double v) {
+    if (v == 0.0 || !std::isfinite(v)) return 0.0;
+    const int digit = static_cast<int>(std::floor(det::f64::log10(std::fabs(v)))) - 4;
+    const double p = det::f64::pow(10.0, std::abs(digit));
+    return digit < 0 ? std::round(v * p) / p : std::round(v / p) * p;
+}
+
 namespace {
 
 struct Data {
@@ -65,14 +72,6 @@ const Data& data() {
     return d;
 }
 
-// Five significant digits, the same on every CPU.
-double tidy(double v) {
-    if (v == 0.0 || !std::isfinite(v)) return 0.0;
-    const int digit = static_cast<int>(std::floor(det::f64::log10(std::fabs(v)))) - 4;
-    const double p = det::f64::pow(10.0, std::abs(digit));
-    return digit < 0 ? std::round(v * p) / p : std::round(v / p) * p;
-}
-
 const FieldInfo* field_of(const TypeInfo& type, std::string_view name) {
     for (const FieldInfo& f : type.fields)
         if (f.name == name) return &f;
@@ -100,7 +99,7 @@ void set_number(const TypeInfo& type, Json& fields, const std::string& name, dou
     const FieldInfo* f = field_of(type, name);
     if (!f || !fields.contains(name)) return;
     if (f->minValue != f->maxValue) value = std::clamp(value, double(f->minValue), double(f->maxValue));
-    fields[name] = tidy(value);
+    fields[name] = vehicle_tidy(value);
 }
 
 void times(const TypeInfo& type, Json& fields, const std::string& name, double factor) {
@@ -166,7 +165,7 @@ VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& fee
         times(*vehicle, out.vehicle, name, det::f64::pow(massRatio, 2.0 / 3.0));
     if (out.vehicle.contains("torqueCurve") && out.vehicle["torqueCurve"].is_array())
         for (Json& point : out.vehicle["torqueCurve"])
-            if (point.is_array() && point.size() == 2) point[1] = tidy(point[1].get<double>() * torque);
+            if (point.is_array() && point.size() == 2) point[1] = vehicle_tidy(point[1].get<double>() * torque);
     for (const auto& [key, factor] : feel.scale.at("Vehicle").items())
         times(*vehicle, out.vehicle, key, factor.get<double>());
     if (out.vehicle.contains("highSpeedSteerAngle") && out.vehicle.contains("maxSteerAngle"))

@@ -2,6 +2,8 @@
 // by name and by shape, the split files, the entity tree and its undo, and the numbers of every preset and feel.
 #include <doctest.h>
 
+#include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -612,4 +614,311 @@ TEST_CASE("vehicle.create names the parts it is told are wheels") {
         f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"wheels", {"a", "b", "c", "d"}}, {"dryRun", true}});
     CHECK(r["wheels"].size() == 4);
     CHECK(r["wheels"][0]["from"].size() == 1);
+}
+
+namespace {
+
+// The car under a root node of its own, which is what an exporter makes of a file or a collection.
+std::vector<Node> under(const std::string& root, std::vector<Node> nodes) {
+    for (Node& n : nodes) n.parent = n.parent < 0 ? 0 : n.parent + 1;
+    nodes.insert(nodes.begin(), {root, false, {0, 0, 0}, {0, 0, 0}});
+    return nodes;
+}
+
+std::string slurp(const stdfs::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+}
+
+}  // namespace
+
+TEST_CASE("vehicle.create: a car whose own name holds a word that is not a wheel keeps its wheels") {
+    using namespace vehicle_fit;
+    for (const char* n : {"Defender", "Hitchcock", "Land_Rover_Defender", "wheel_FL_offender"})
+        CHECK_MESSAGE(!says_not_a_wheel(n), n);
+    for (const char* n : {"fender_FL", "FenderL", "frontfender", "tow_hitch", "Volante", "estepe", "SteeringColumn"})
+        CHECK_MESSAGE(says_not_a_wheel(n), n);
+
+    Fixture f;
+    int k = 0;
+    for (const char* root : {"Defender", "Volante", "DB11_Volante", "Vehicule_de_secours", "Spare_Parts_Truck"}) {
+        CAPTURE(root);
+        const std::string file = "assets/named" + std::to_string(++k) + ".gltf";
+        f.p.write(file, gltf(under(root, car())));
+        const Json r = f.ok("vehicle.create", {{"model", file}, {"dryRun", true}});
+        CHECK(r["wheels"].size() == 4);
+        CHECK(r["forward"] == "+z");
+    }
+
+    // A part that says so is still left out, with what hangs below it: a spare on the back, at the ground.
+    auto nodes = car();
+    nodes.push_back({"spare_carrier", false, {0, 0, 0}, {0, 0, 0}});
+    nodes.push_back({"Cylinder.009", true, {0, 0.3f, -2.1f}, {0.2f, 0.6f, 0.6f}, int(nodes.size()) - 1});
+    f.p.write("assets/spare.gltf", gltf(under("Volante", nodes)));
+    const Json r = f.ok("vehicle.create", {{"model", "assets/spare.gltf"}, {"dryRun", true}});
+    CHECK(r["wheels"].size() == 4);
+    bool said = false;
+    for (const Json& i : r["ignored"])
+        said = said || (i["name"] == "Cylinder.009" &&
+                        i["reason"].get<std::string>().find("not a road wheel") != std::string::npos);
+    CHECK(said);
+}
+
+TEST_CASE("vehicle.create pairs the wheels among themselves, not about the middle of the model") {
+    Fixture f;
+    auto nodes = car();
+    nodes.push_back({"ladder", false, {1.6f, 1.2f, 0}, {0.3f, 2.0f, 0.3f}});  // on one side only
+    f.p.write("assets/ladder.gltf", gltf(nodes));
+    const Json r = f.ok("vehicle.create", {{"model", "assets/ladder.gltf"}, {"dryRun", true}});
+    CHECK(r["wheels"].size() == 4);
+    CHECK(r["track"].get<double>() == doctest::Approx(1.5));
+}
+
+TEST_CASE("vehicle.create walks a hierarchy 200000 parts deep without stalling") {
+    constexpr int kParts = 200'000;
+    std::vector<vehicle_fit::Part> parts(kParts);
+    for (int i = 0; i < kParts; ++i) {
+        parts[std::size_t(i)].name = "node";
+        parts[std::size_t(i)].parent = i - 1;
+        for (int c = 0; c < 8; ++c)
+            parts[std::size_t(i)].points.push_back({(c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f,
+                                                    (c & 4) ? 0.5f : -0.5f});
+    }
+    const auto start = std::chrono::steady_clock::now();
+    const vehicle_fit::Detection found = vehicle_fit::detect_wheels(parts);
+    CHECK(found.wheels.empty());
+    // Well under a second when it grows with the parts; hours when it grows with their square.
+    CHECK(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < 30.0);
+}
+
+TEST_CASE("vehicle.create refuses a front along the axles and a list that is one wheel") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    const std::string along = f.err("vehicle.create", {{"model", "assets/car.gltf"}, {"forward", "+x"}});
+    CHECK(along.find("+z") != std::string::npos);
+    CHECK(along.find("-z") != std::string::npos);
+    CHECK(f.entities() == 0);
+    CHECK_FALSE(f.p.has("assets/vehicles"));
+
+    const std::string one =
+        f.err("vehicle.create", {{"model", "assets/car.gltf"}, {"wheels", {"wheel_FL", "wheel_FL"}}});
+    CHECK(one.find("at least two") != std::string::npos);
+    CHECK(f.entities() == 0);
+}
+
+TEST_CASE("vehicle.create says that only a glTF model is split when the entity shows something else") {
+    Fixture f;
+    f.ok("scene.spawn", {{"id", "box"}, {"components", {{"MeshRenderer", {{"mesh", "cube"}}}}}});
+    const Json r = f.ok("vehicle.create", {{"entity", "box"}, {"dryRun", true}});
+    CHECK(r["mode"] == "placeholder");
+    CHECK(r["warnings"].dump().find("only a glTF") != std::string::npos);
+}
+
+TEST_CASE("vehicle.create scales the mass and the centre of mass of the simple shapes with them") {
+    Fixture f;
+    const Json one = f.ok("vehicle.create", {{"preset", "cityCar"}, {"dryRun", true}});
+    const Json two = f.ok("vehicle.create", {{"preset", "cityCar"}, {"scale", 2}, {"dryRun", true}});
+    CHECK(two["mass"].get<double>() == doctest::Approx(8.0 * one["mass"].get<double>()));
+    CHECK(vec(two["centerOfMass"]).y == doctest::Approx(2.0f * vec(one["centerOfMass"]).y).epsilon(0.001));
+}
+
+TEST_CASE("vehicle.apply_preset does not call a field yours because the mass or a wheel changed") {
+    Fixture f;
+    const Json made = f.ok("vehicle.create", {{"preset", "cityCar"}});
+    const std::string id = made["entity"];
+    f.ok("scene.set_component", {{"id", id}, {"component", "RigidBody3D"}, {"fields", {{"mass", 2500.0}}}});
+    for (const Json& row : made["wheels"])
+        f.ok("scene.set_component",
+             {{"id", row["id"]}, {"component", "Wheel"}, {"fields", {{"radius", 0.4}}}});
+    const Json r = f.ok("vehicle.apply_preset", {{"entity", id}, {"feel", "arcade"}});
+    CHECK(r["changed"].size() > 0);
+    CHECK(r["overwritten"].empty());
+    const Json again = f.ok("vehicle.apply_preset", {{"entity", id}, {"feel", "simulation"}});
+    CHECK(again["overwritten"].empty());
+}
+
+TEST_CASE("vehicle.create passes on what the glTF reader warns about, once, also with dryRun") {
+    Fixture f;
+    Json doc = parse_json(gltf(car())).value();
+    doc["images"] = {{{"uri", "../../outside.png"}}};
+    doc["textures"] = {{{"source", 0}}};
+    doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 0}};
+    doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 0}};
+    f.p.write("assets/car.gltf", doc.dump());
+    for (const bool dryRun : {true, false}) {
+        const Json r = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"dryRun", dryRun}});
+        std::map<std::string, int> said;
+        int outside = 0;
+        for (const Json& w : r["warnings"]) {
+            CHECK(++said[w.get<std::string>()] == 1);
+            outside += w.get<std::string>().find("outside the project") != std::string::npos;
+        }
+        CHECK(outside >= 1);
+    }
+}
+
+TEST_CASE("vehicle.create leaves another vehicle's files alone and takes a numbered folder") {
+    Fixture f;
+    auto taller = car();
+    taller[0].size.y = 1.1f;
+    f.p.write("assets/a/car.gltf", gltf(car()));
+    f.p.write("assets/b/car.gltf", gltf(taller));
+    const Json a = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}});
+    CHECK(a["dir"] == "assets/vehicles/car");
+    const std::string body = slurp(f.p.dir / "assets/vehicles/car/body.glb");
+
+    // Another model of the same name, and the same model in another size, also with `replace`.
+    const Json b = f.ok("vehicle.create", {{"model", "assets/b/car.gltf"}, {"replace", true}});
+    CHECK(b["dir"] == "assets/vehicles/car_2");
+    CHECK(b["warnings"].dump().find("assets/vehicles/car_2") != std::string::npos);
+    const Json c = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}, {"scale", 1.5}, {"replace", true}});
+    CHECK(c["dir"] == "assets/vehicles/car_3");
+    CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
+
+    // The same again writes nothing and shares.
+    const Json same = f.ok("vehicle.create", {{"model", "assets/a/car.gltf"}});
+    CHECK(same["dir"] == "assets/vehicles/car");
+
+    const std::string refused = f.err(
+        "vehicle.create", {{"model", "assets/b/car.gltf"}, {"dir", "assets/vehicles/car"}, {"replace", true}});
+    CHECK(refused.find("another vehicle") != std::string::npos);
+    CHECK(refused.find("replace") == std::string::npos);
+    CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
+
+    // The one that borrowed the folder does not write over the files of the one that made them.
+    f.p.write("assets/a/car.gltf", gltf(taller));
+    const Json borrowed = f.ok("vehicle.create", {{"entity", same["entity"]}, {"replace", true}});
+    CHECK(borrowed["dir"] != "assets/vehicles/car");
+    CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") == body);
+    // Its owner does, after the model changed.
+    const Json own = f.ok("vehicle.create", {{"entity", a["entity"]}, {"replace", true}});
+    CHECK(own["dir"] == "assets/vehicles/car");
+    CHECK(slurp(f.p.dir / "assets/vehicles/car/body.glb") != body);
+    // And the one with a numbered folder keeps it.
+    const Json second = f.ok("vehicle.create", {{"entity", b["entity"]}, {"replace", true}});
+    CHECK(second["dir"] == "assets/vehicles/car_2");
+}
+
+TEST_CASE("vehicle.create reuses a folder nobody shows any more, and not one a saved scene shows") {
+    Fixture f;
+    auto taller = car();
+    taller[0].size.y = 1.1f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    const Json first = f.ok("vehicle.create", {{"model", "assets/car.gltf"}});
+    f.ok("scene.destroy", {{"id", first["entity"]}});
+    f.p.write("assets/car.gltf", gltf(taller));
+    const Json again = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}});
+    CHECK(again["dir"] == "assets/vehicles/car");
+
+    f.ok("scene.destroy", {{"id", again["entity"]}});
+    f.p.write("scenes/other.scene.json",
+              R"({"format":"factoria.scene/1","entities":[{"id":"x","components":)"
+              R"({"MeshRenderer":{"mesh":"assets/vehicles/car/body.glb"}}}]})");
+    f.p.write("assets/car.gltf", gltf(car()));
+    const Json other = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"replace", true}});
+    CHECK(other["dir"] == "assets/vehicles/car_2");
+}
+
+TEST_CASE("vehicle.create with replace writes over the textures it wrote") {
+    Fixture f;
+    auto png = [](std::uint8_t mark) {
+        return "data:image/png;base64," + base64({0x89, 'P', 'N', 'G', 13, 10, 26, 10, mark, mark});
+    };
+    Json doc = parse_json(gltf(car())).value();
+    doc["images"] = {{{"uri", png(1)}}, {{"uri", png(2)}}};
+    doc["textures"] = {{{"source", 0}}, {{"source", 1}}};
+    doc["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 0}};
+    doc["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", 1}};
+    f.p.write("assets/car.gltf", doc.dump());
+    const Json made = f.ok("vehicle.create", {{"model", "assets/car.gltf"}});
+    const stdfs::path dir = f.p.dir / "assets/vehicles/car";
+    const std::string one = slurp(dir / "tex1.png"), two = slurp(dir / "tex2.png");
+    REQUIRE(one != two);
+
+    // The two pictures change places.
+    doc["images"] = {{{"uri", png(2)}}, {{"uri", png(1)}}};
+    f.p.write("assets/car.gltf", doc.dump());
+    f.ok("vehicle.create", {{"entity", made["entity"]}, {"replace", true}});
+    CHECK(slurp(dir / "tex1.png") == two);
+    CHECK(slurp(dir / "tex2.png") == one);
+
+    // One changes.
+    doc["images"] = {{{"uri", png(3)}}, {{"uri", png(1)}}};
+    f.p.write("assets/car.gltf", doc.dump());
+    f.ok("vehicle.create", {{"entity", made["entity"]}, {"replace", true}});
+    CHECK(f.p.has("assets/vehicles/car/tex1.png"));
+    CHECK(slurp(dir / "tex2.png") != two);
+}
+
+TEST_CASE("vehicle.create with replace keeps the scale and the front it was given") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    const Json first = f.ok("vehicle.create", {{"model", "assets/car.gltf"}, {"scale", 2}, {"forward", "-z"}});
+    const Json again = f.ok("vehicle.create", {{"entity", first["entity"]}, {"replace", true}});
+    CHECK(again["forward"] == "-z");
+    CHECK(again["wheels"][0]["radius"].get<double>() == doctest::Approx(0.6));
+    const Json other = f.ok("vehicle.create", {{"entity", first["entity"]}, {"replace", true}, {"scale", 1}});
+    CHECK(other["wheels"][0]["radius"].get<double>() == doctest::Approx(0.3));
+}
+
+TEST_CASE("vehicle.create with replace puts the pieces back in their groups before fitting again") {
+    Fixture f;
+    auto spawn = [&](const std::string& id, const std::string& name, const std::string& parent, Vec3 at,
+                     const char* mesh) {
+        Json components = {{"Transform", {{"position", {at.x, at.y, at.z}}}}};
+        if (mesh) {
+            const bool wheel = std::string(mesh) == "cylinder";
+            if (wheel) components["Transform"]["rotation"] = {0, 0, 90};
+            components["Transform"]["scale"] = wheel ? Json{0.6, 0.2, 0.6} : Json{0.1, 0.2, 0.2};
+            components["MeshRenderer"] = {{"mesh", mesh}};
+        }
+        Json args = {{"id", id}, {"name", name}, {"components", components}};
+        if (!parent.empty()) args["parent"] = parent;
+        f.ok("scene.spawn", args);
+    };
+    spawn("car", "car", "", {0, 0, 0}, nullptr);
+    spawn("front", "FrontAxle", "car", {0, 0.3f, 1.3f}, nullptr);  // the front is at +z, said by the group alone
+    spawn("rear", "RearAxle", "car", {0, 0.3f, -1.3f}, nullptr);
+    spawn("a", "a", "front", {0.75f, 0, 0}, "cylinder");
+    spawn("b", "b", "front", {-0.75f, 0, 0}, "cylinder");
+    spawn("c", "c", "rear", {0.75f, 0, 0}, "cylinder");
+    spawn("d", "d", "rear", {-0.75f, 0, 0}, "cylinder");
+    spawn("cal", "caliper", "a", {0, 0, 0}, "cube");
+
+    const Json first = f.ok("vehicle.create", {{"entity", "car"}});
+    CHECK(first["forward"] == "+z");
+    const Entity car = f.find("car");
+    const float yaw = f.world().get<Transform>(car)->rotation.y;
+    Json setup = f.world().get<Vehicle>(car)->setup;
+    CHECK(setup["parents"]["a"] == "front");
+    CHECK(setup["parents"]["cal"] == "a");
+    // Without the noted front, the groups have to say it again.
+    setup.erase("forward");
+    f.ok("scene.set_component", {{"id", "car"}, {"component", "Vehicle"}, {"fields", {{"setup", setup}}}});
+
+    const Json again = f.ok("vehicle.create", {{"entity", "car"}, {"replace", true}});
+    CHECK(again["forward"] == "+z");
+    CHECK(f.world().get<Transform>(car)->rotation.y == doctest::Approx(yaw));
+    const Json noted = f.world().get<Vehicle>(car)->setup["parents"];
+    CHECK(noted["a"] == "front");
+    CHECK(noted["cal"] == "a");
+    f.undo(again);
+    CHECK(f.world().parent(f.find("a")) == f.child(car, "wheel_fl_visual"));
+    CHECK(f.world().parent(f.find("cal")) == car);
+}
+
+TEST_CASE("vehicle.create names the child that shows a model instead of leaving it in view") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));
+    f.ok("scene.spawn", {{"id", "holder"}, {"components", {{"Transform", Json::object()}}}});
+    f.ok("scene.spawn", {{"id", "art"},
+                         {"parent", "holder"},
+                         {"components", {{"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
+    for (const Json& args : {Json{{"entity", "holder"}}, Json{{"entity", "holder"}, {"model", "assets/car.gltf"}}}) {
+        const std::string error = f.err("vehicle.create", args);
+        CHECK(error.find("\\\"entity\\\": \\\"art\\\"") != std::string::npos);
+    }
+    CHECK(f.entities() == 2);
+    CHECK_FALSE(f.p.has("assets/vehicles"));
+    CHECK(f.ok("vehicle.create", {{"entity", "art"}})["wheels"].size() == 4);
 }

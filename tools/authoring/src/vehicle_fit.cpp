@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
+#include <utility>
 
 namespace fa::vehicle_fit {
 
@@ -12,7 +13,7 @@ namespace {
 constexpr float kRoundBox = 0.15f;              // how far height and length of a wheel's box may differ
 constexpr float kRoundRim = 1.12f;              // how far a point may be from the hub, in radii (a box has 1.41)
 constexpr float kRoundNamed = 0.35f;            // the same as kRoundBox for a part that is named a wheel
-constexpr std::size_t kRimBudget = 40'000'000;  // points looked at over all the candidates of one model
+constexpr std::size_t kRimBudget = 40'000'000;  // parts and points looked at over all the candidates of one model
 constexpr std::size_t kMaxCandidates = 512;     // more round parts than this are not wheels
 constexpr std::size_t kMaxReported = 32;        // ignored parts listed
 
@@ -69,14 +70,25 @@ bool contains(std::string_view text, std::initializer_list<std::string_view> wan
     return false;
 }
 
-bool says_steering(std::string_view name) { return contains(squash(name), {"steering", "volant", "lenkrad"}); }
+bool says_steering(std::string_view name) {
+    // "volant" is a whole word only: a car can be a Volante, and other words hold it.
+    return has_word(words(name), {"volant", "volants", "volante", "volanti"}) ||
+           contains(squash(name), {"steering", "lenkrad"});
+}
+
+float axis(Vec3 v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
 
 struct Tree {
     std::vector<std::vector<int>> children;
-    std::vector<Box> box;        // of each part with everything below it
-    std::vector<int> order;      // parents before children
-    std::vector<char> excluded;  // it, or something above it, is never a road wheel
+    std::vector<Box> box;           // of each part with everything below it
+    std::vector<int> order;         // parents before children
+    std::vector<char> excluded;     // it, or something above it, is never a road wheel
+    std::vector<char> caliper;      // says_caliper of its name
+    std::vector<std::size_t> cost;  // parts and points of it and everything below it, calipers left out
 };
+
+// Whether the centres in `named` lie on both sides of the middle, a quarter of the model's size away or more.
+bool both_sides(const Box& named, const Box& all, int a);
 
 Tree tree_of(const std::vector<Part>& parts) {
     const auto n = static_cast<int>(parts.size());
@@ -84,6 +96,8 @@ Tree tree_of(const std::vector<Part>& parts) {
     t.children.resize(parts.size());
     t.box.resize(parts.size());
     t.excluded.assign(parts.size(), 0);
+    t.caliper.assign(parts.size(), 0);
+    t.cost.assign(parts.size(), 0);
     t.order.reserve(parts.size());
     for (int i = 0; i < n; ++i) {
         const int p = parts[std::size_t(i)].parent;
@@ -94,30 +108,48 @@ Tree tree_of(const std::vector<Part>& parts) {
     }
     for (std::size_t k = 0; k < t.order.size(); ++k)
         for (int c : t.children[std::size_t(t.order[k])]) t.order.push_back(c);
-    for (int i : t.order) {
-        const Part& part = parts[std::size_t(i)];
-        const int p = part.parent;
-        t.excluded[std::size_t(i)] =
-            static_cast<char>(says_not_a_wheel(part.name) || (p >= 0 && p < n && t.excluded[std::size_t(p)] != 0));
-    }
+    std::vector<char> own(parts.size(), 0);
+    std::vector<Box> named(parts.size());  // the centres of the parts called wheels, with everything below each
+    Box all;
     for (auto it = t.order.rbegin(); it != t.order.rend(); ++it) {
-        const Part& part = parts[std::size_t(*it)];
-        for (const Vec3& q : part.points) t.box[std::size_t(*it)].add(q);
-        for (int c : t.children[std::size_t(*it)]) t.box[std::size_t(*it)].add(t.box[std::size_t(c)]);
+        const auto at = std::size_t(*it);
+        const Part& part = parts[at];
+        own[at] = says_not_a_wheel(part.name);
+        t.caliper[at] = says_caliper(part.name);
+        t.cost[at] = 1 + part.points.size();
+        for (const Vec3& q : part.points) t.box[at].add(q);
+        for (int c : t.children[at]) {
+            t.box[at].add(t.box[std::size_t(c)]);
+            named[at].add(named[std::size_t(c)]);
+            if (!t.caliper[std::size_t(c)]) t.cost[at] += t.cost[std::size_t(c)];
+        }
+        if (!own[at] && !t.box[at].empty && says_wheel(part.name)) named[at].add(t.box[at].centre());
+        if (part.parent < 0 || part.parent >= n) all.add(t.box[at]);
+    }
+    // A name that says "not a wheel" also leaves out what hangs below, unless that is the car itself: a car called
+    // Volante, or a body kit's root, holds the road wheels.
+    std::vector<char> passes(parts.size(), 0);
+    for (int i : t.order) {
+        const auto at = std::size_t(i);
+        const int p = parts[at].parent;
+        const bool inherited = p >= 0 && p < n && passes[std::size_t(p)] != 0;
+        const Vec3 size = t.box[at].size(), whole = all.size();
+        const bool car = (size.x > 0.5f * whole.x && size.z > 0.5f * whole.z) || both_sides(named[at], all, 0) ||
+                         both_sides(named[at], all, 2);
+        t.excluded[at] = own[at] || inherited;
+        passes[at] = inherited || (own[at] && !car);
     }
     return t;
 }
 
 // `root` and everything below it, calipers and what hangs from them left out.
-std::vector<int> subtree(const std::vector<Part>& parts, const Tree& t, int root) {
+std::vector<int> subtree(const Tree& t, int root) {
     std::vector<int> out{root};
     for (std::size_t k = 0; k < out.size(); ++k)
         for (int c : t.children[std::size_t(out[k])])
-            if (!says_caliper(parts[std::size_t(c)].name)) out.push_back(c);
+            if (!t.caliper[std::size_t(c)]) out.push_back(c);
     return out;
 }
-
-float axis(Vec3 v, int a) { return a == 0 ? v.x : a == 1 ? v.y : v.z; }
 
 struct Candidate {
     std::vector<int> roots;
@@ -154,7 +186,7 @@ Wheel wheel_of(const std::vector<Part>& parts, const Tree& t, const Candidate& c
     Wheel w;
     std::vector<char> in(parts.size(), 0);
     for (int root : c.roots)
-        for (int i : subtree(parts, t, root))
+        for (int i : subtree(t, root))
             if (!in[std::size_t(i)]) {
                 in[std::size_t(i)] = 1;
                 w.parts.push_back(i);
@@ -180,6 +212,54 @@ void ignore(Detection& out, const std::string& name, const char* reason) {
 
 std::string name_of(const std::vector<Part>& parts, const Candidate& c) {
     return parts[std::size_t(c.roots.front())].name;
+}
+
+bool both_sides(const Box& named, const Box& all, int a) {
+    if (named.empty || all.empty) return false;
+    const float middle = axis(all.centre(), a), far = 0.25f * axis(all.size(), a);
+    return far > 0.0f && axis(named.lo, a) < middle - far && axis(named.hi, a) > middle + far;
+}
+
+// Where the value most of `at` share is: each entry is (position, how far another may be). Ties: the closest to
+// `fallback`. `votes` returns how many share it.
+float most_shared(const std::vector<std::pair<float, float>>& at, float fallback, std::size_t& votes) {
+    std::vector<float> sorted;
+    sorted.reserve(at.size());
+    for (const auto& [value, slack] : at) sorted.push_back(value);
+    std::sort(sorted.begin(), sorted.end());
+    float best = fallback;
+    votes = 0;
+    for (const auto& [value, slack] : at) {
+        const auto n = std::size_t(std::upper_bound(sorted.begin(), sorted.end(), value + slack) -
+                                   std::lower_bound(sorted.begin(), sorted.end(), value - slack));
+        if (n > votes || (n == votes && std::fabs(value - fallback) < std::fabs(best - fallback))) {
+            best = value;
+            votes = n;
+        }
+    }
+    return best;
+}
+
+// The plane that mirrors the left wheels onto the right ones: the midpoint most pairs share, so that an accessory on
+// one side, which moves the model's box, changes nothing. Without pairs (a motorbike), where most wheels stand in line.
+float centre_plane(const std::vector<Candidate>& list, int across, float fallback) {
+    const int along = 2 - across;
+    std::vector<std::pair<float, float>> pairs, lines;
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Vec3 a = list[i].box.centre();
+        const float r = list[i].radius();
+        lines.push_back({axis(a, across), std::max(0.6f * list[i].width(), 0.25f * r)});
+        for (std::size_t j = i + 1; j < list.size(); ++j) {
+            const Vec3 b = list[j].box.centre();
+            if (std::fabs(a.y - b.y) <= 0.35f * r && std::fabs(axis(a, along) - axis(b, along)) <= 0.6f * r &&
+                std::fabs(list[j].radius() - r) <= 0.25f * r && std::fabs(axis(a, across) - axis(b, across)) > 0.6f * r)
+                pairs.push_back({(axis(a, across) + axis(b, across)) * 0.5f, 0.3f * r});
+        }
+    }
+    std::size_t votes = 0;
+    if (!pairs.empty()) return most_shared(pairs, fallback, votes);
+    const float line = most_shared(lines, fallback, votes);
+    return votes >= 2 ? line : fallback;
 }
 
 }  // namespace
@@ -220,10 +300,16 @@ bool says_wheel(std::string_view name) {
 
 bool says_not_a_wheel(std::string_view name) {
     if (says_steering(name)) return true;
-    if (has_word(words(name), {"arch", "arches", "well", "wells", "spare"})) return true;
-    return contains(squash(name), {"sparewheel", "sparetire", "sparetyre", "repuesto", "ersatz", "secours", "scorta",
-                                   "estepe", "wheelarch", "wheelwell", "fender", "flywheel", "fifthwheel", "wheelbase",
-                                   "mudguard", "guardabarro", "hitch"});
+    // Whole words: they occur inside others (Defender, Hitchcock).
+    if (has_word(words(name), {"arch", "arches", "well", "wells", "spare", "fender", "fenders", "hitch", "secours",
+                               "scorta", "estepe", "ersatz", "repuesto"}))
+        return true;
+    // Joined forms, which no other word holds.
+    return contains(squash(name),
+                    {"sparewheel", "sparetire", "sparetyre", "wheelarch", "wheelwell", "flywheel", "fifthwheel",
+                     "wheelbase", "mudguard", "guardabarro", "frontfender", "rearfender", "leftfender", "rightfender",
+                     "towhitch", "trailerhitch", "ruedarepuesto", "ruedaderepuesto", "ersatzrad", "ersatzreifen",
+                     "rouedesecours", "rouesecours", "ruotadiscorta", "ruotascorta"});
 }
 
 bool says_caliper(std::string_view name) {
@@ -278,20 +364,17 @@ Detection detect_wheels(const std::vector<Part>& parts) {
             ignore(out, part.name, "its name says it is not a road wheel (steering wheel, spare, arch...)");
             continue;
         }
-        const std::vector<int> under = subtree(parts, t, i);
-        if (boxRound) {
+        std::vector<int> under;
+        // The cost is known beforehand, so a hostile hierarchy (every part a candidate over all the others) runs out
+        // of budget after a few walks instead of walking once per part.
+        if (boxRound && t.cost[at] <= budget) {
+            budget -= t.cost[at];
+            under = subtree(t, i);
             const Vec3 hub = box.centre();
             const float rim = (along + s.y) * 0.25f * kRoundRim;
             bool round = true;
             for (int k : under) {
-                const std::vector<Vec3>& points = parts[std::size_t(k)].points;
-                if (points.size() > budget) {
-                    budget = 0;
-                    round = false;
-                    break;
-                }
-                budget -= points.size();
-                for (const Vec3& q : points) {
+                for (const Vec3& q : parts[std::size_t(k)].points) {
                     const float dl = c.axle == 0 ? q.z - hub.z : q.x - hub.x, dy = q.y - hub.y;
                     if (dl * dl + dy * dy > rim * rim) {
                         round = false;
@@ -303,6 +386,7 @@ Detection detect_wheels(const std::vector<Part>& parts) {
             c.round = round;
         }
         if (!c.round && !named) continue;
+        if (under.empty()) under = subtree(t, i);  // it becomes a candidate, so this part is walked no more
         c.roots = {i};
         c.named = named;
         for (int k : under) c.named = c.named || says_wheel(parts[std::size_t(k)].name);
@@ -342,7 +426,7 @@ Detection detect_wheels(const std::vector<Part>& parts) {
             return true;
         });
 
-    const float middle = axis(all.centre(), out.axleAxis);
+    const float middle = centre_plane(low, out.axleAxis, axis(all.centre(), out.axleAxis));
     const int along = 2 - out.axleAxis;
     std::vector<char> paired(low.size(), 0);
     for (std::size_t i = 0; i < low.size(); ++i) {
@@ -406,7 +490,23 @@ Facing facing(const std::vector<Part>& parts, const Detection& found, Vec3 fallb
     const float middle = hubs.empty ? axis(all.centre(), along) : axis(hubs.centre(), along);
     const float slack = std::max(1e-4f, 0.02f * axis(all.size(), along));
 
-    // 1. The wheels' own names, and the groups above them.
+    // 1. The wheels' own names, and the groups above them. What a part and its groups say is worked out once.
+    constexpr signed char kUnknown = 2;
+    std::vector<signed char> above(parts.size(), kUnknown);
+    auto group_says = [&](int i) {
+        std::vector<int> chain;
+        signed char says = 0;
+        for (; i >= 0 && says == 0; i = parts[std::size_t(i)].parent) {
+            if (above[std::size_t(i)] != kUnknown) {
+                says = above[std::size_t(i)];
+                break;
+            }
+            chain.push_back(i);
+            says = static_cast<signed char>(says_front_or_rear(parts[std::size_t(i)].name));
+        }
+        for (int k : chain) above[std::size_t(k)] = says;
+        return int(says);
+    };
     int votes = 0;
     for (const Wheel& w : found.wheels) {
         const float at = axis(w.centre, along) - middle;
@@ -414,8 +514,7 @@ Facing facing(const std::vector<Part>& parts, const Detection& found, Vec3 fallb
         int says = 0;
         for (int i : w.parts)
             if (says == 0) says = says_front_or_rear(parts[std::size_t(i)].name);
-        for (int i = parts[std::size_t(w.tops.front())].parent; i >= 0 && says == 0; i = parts[std::size_t(i)].parent)
-            says = says_front_or_rear(parts[std::size_t(i)].name);
+        if (says == 0) says = group_says(parts[std::size_t(w.tops.front())].parent);
         votes += says * (at > 0.0f ? 1 : -1);
     }
     if (votes != 0) return {forward(votes), "the wheels' names (front, rear)", false};
@@ -429,7 +528,8 @@ Facing facing(const std::vector<Part>& parts, const Detection& found, Vec3 fallb
         const float at = axis(box.centre(), along) - middle;
         if (std::fabs(at) <= slack) continue;
         const int sign = at > 0.0f ? 1 : -1;
-        if (says_steering(p.name)) steering += sign;
+        const Vec3 size = box.size(), whole = all.size();  // a car called Volante is not a steering wheel
+        if (says_steering(p.name) && (size.x < 0.5f * whole.x || size.z < 0.5f * whole.z)) steering += sign;
         const std::vector<std::string> w = words(p.name);
         const std::string name = squash(p.name);
         const bool front =
