@@ -21,6 +21,16 @@ Older versions, one file per minor version with its patch releases: [0.76](chang
 - **Cross-fades of the 3D Animator keep each side's `loop`.** The clip that fades out used to take the `loop` of the state
   entered, so a walk froze at its end under a jump that plays once. A recorded replay that fades between states of
   different `loop` can differ from the one recorded before.
+- **The full state machine of the Animator, for 3D and 2D.** A state can be a machine of its own (`states`,
+  `transitions`, `entry`, optional `history`, `"to": "exit"` with the parent's `onExit` transitions), up to 8 levels, and
+  `Animator.state` is its path (`combo/slash2`). Transitions take `exitTime`, `curve`, `offset`, `interrupt`
+  (`none`, `source`, `destination`, `any`) and a fade from the frozen pose; a state's `speed` can follow a parameter and
+  play a looping clip backwards, and states have `onExit` next to `onEnter`. `validate` reports machines without an entry
+  or that nothing leaves, exit times that never come and transitions that never win. A graph that uses none of this plays
+  as before (docs/animation/ANIMATION_GRAPH.md).
+- A script that assigns `Animator.state` now enters that state (no fade, with its events); before, the clip that played
+  went on.
+- Fixed: a fade whose incoming clip does not loop and ends before the fade froze half way.
 - Things on bones: the `BoneAttachment` component keeps an entity (a sword, a hat, a hit box) on a bone, rig role or
   socket of a skinned model, through clips, root motion, IK and spring bones, with its own offset, rotation and scale.
   Sockets are named places of a model (`rig.add_socket`, `rig.remove_socket`), stored in `.rig.json` or in the model's

@@ -63,7 +63,8 @@ double anim_blend_shared_phase(const AnimBlendLayer& layer, std::size_t i, float
 void anim_blend_place(AnimBlendLayer& layer, double phase, bool loop);
 // Animator.time was assigned: the dominant clip goes to `time`, the others follow (unsynced: every clip to `time`).
 void anim_blend_seek(AnimBlendLayer& layer, float time, bool loop);
-// Moves the blend `step` seconds. True when one that does not loop reached its end.
-bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop);
+// Moves the blend `step` seconds (negative: in reverse, which only one that loops does). True when one that does not
+// loop reached its end. `cycled`: how many cycles that was, with the sign of the direction.
+bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop, double* cycled = nullptr);
 
 }  // namespace fa

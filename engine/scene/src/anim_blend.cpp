@@ -461,19 +461,25 @@ void anim_blend_seek(AnimBlendLayer& layer, float time, bool loop) {
     }
 }
 
-bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop) {
+bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop, double* cycled) {
+    if (cycled) *cycled = 0.0;
     if (layer.voices.empty()) return false;
     const std::size_t d = std::min(std::size_t(layer.dominant), layer.voices.size() - 1);
-    step = std::max(0.0f, step);
+    const bool backwards = step < 0.0f && loop;
+    if (!backwards) step = std::max(0.0f, step);
     for (AnimBlendVoice& v : layer.voices) v.from = v.time;
     if (!layer.def->sync) {
         for (std::size_t i = 0; i < layer.voices.size(); ++i) {
             AnimBlendVoice& v = layer.voices[i];
             const float moved = step * layer.def->points[i].speed;
-            v.time = folded(v.from + moved, v.duration, loop);
+            const float at = v.from + moved;
+            v.time = backwards && at < 0.0f && v.duration > 0.0f
+                         ? folded(v.duration + std::fmod(at, v.duration), v.duration, loop)
+                         : folded(at, v.duration, loop);
             v.moved = loop ? (v.duration > 0.0f ? moved : 0.0f) : v.time - v.from;
         }
         const AnimBlendVoice& v = layer.voices[d];
+        if (cycled && v.duration > 0.0f) *cycled = double(v.moved) / double(v.duration);
         layer.phase = v.duration > 0.0f ? double(v.time / v.duration) : 0.0;
         return !loop && v.time >= v.duration;
     }
@@ -482,7 +488,7 @@ bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop) {
     double pos = std::clamp(layer.phase, 0.0, 1.0) * double(k);
     std::size_t s = std::min(k - 1, std::size_t(pos));
     double f = pos - double(s);
-    double left = double(step);
+    double left = std::fabs(double(step));
     int wraps = 0;
     // A segment lasts what its clips make of it at their weights, so the cycle lasts the weighted cycle and feet do not slide.
     for (std::size_t guard = 0; left > 0.0 && guard < 1000 * k; ++guard) {
@@ -492,27 +498,42 @@ bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop) {
             const double part = loop ? double(layer.markLen[i * k + s]) : 1.0 / double(k);
             lasts += double(v.weight) * part * double(v.duration) / double(layer.def->points[i].speed);
         }
-        const double rest = (1.0 - f) * lasts;
+        const double rest = (backwards ? f : 1.0 - f) * lasts;
         if (left < rest) {
-            f += left / lasts;
+            f += (backwards ? -left : left) / lasts;
             break;
         }
         left -= rest;
-        f = 0.0;
-        if (++s < k) continue;
-        if (!loop) {
-            s = k - 1;
+        if (backwards) {
             f = 1.0;
-            break;
+            if (s > 0) {
+                --s;
+                continue;
+            }
+            s = k - 1;
+            --wraps;
+        } else {
+            f = 0.0;
+            if (++s < k) continue;
+            if (!loop) {
+                s = k - 1;
+                f = 1.0;
+                break;
+            }
+            s = 0;
+            ++wraps;
         }
-        s = 0;
-        ++wraps;
         if (lasts <= 0.0 && k == 1) break;  // no length at all: nothing moves
     }
     layer.phase = (double(s) + f) / double(k);
-    if (loop && layer.phase >= 1.0) layer.phase = 0.0;
+    if (loop && layer.phase >= 1.0) {
+        layer.phase = 0.0;
+        if (backwards) ++wraps;  // the end of one cycle is the start of the next
+    }
     const double travelled = double(wraps) + layer.phase - before;
-    const double cycles = std::floor(std::max(0.0, travelled));
+    if (cycled) *cycled = travelled;
+    const double gone = std::max(0.0, backwards ? -travelled : travelled);
+    const double cycles = std::floor(gone);
     for (std::size_t i = 0; i < layer.voices.size(); ++i) {
         AnimBlendVoice& v = layer.voices[i];
         v.time = synced_time(layer, i, loop);
@@ -520,11 +541,12 @@ bool anim_blend_advance(AnimBlendLayer& layer, float step, bool loop) {
             v.moved = v.time - v.from;
             continue;
         }
-        float part = v.time - v.from;
+        float part = backwards ? v.from - v.time : v.time - v.from;  // how far it went within its last cycle
         if (part < 0.0f) part += v.duration;
         // A rounding error around a whole number of cycles is not one more cycle.
-        if (travelled - cycles < 0.5 && part > v.duration * 0.999f) part = 0.0f;
+        if (gone - cycles < 0.5 && part > v.duration * 0.999f) part = 0.0f;
         v.moved = float(cycles) * v.duration + part;
+        if (backwards) v.moved = -v.moved;
     }
     return !loop && layer.phase >= 1.0;
 }

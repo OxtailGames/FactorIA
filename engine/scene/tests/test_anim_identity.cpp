@@ -15,8 +15,10 @@
 #include "fa/core/fs.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/anim_clip.h"
+#include "fa/scene/anim_graph.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/state_hash.h"
 #include "fa_test_paths.h"
 
 using namespace fa;
@@ -235,7 +237,8 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
 
     Digest machine, direct, events;
     int eventCount = 0;
-    std::vector<std::uint64_t> machineAt, directAt;
+    std::vector<std::uint64_t> machineAt, directAt, hashAt;
+    Digest hashes;
     std::string states;
     std::string last;
     for (int i = 0; i < kSteps; ++i) {
@@ -283,6 +286,7 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
         digest_bones(machine, s.anim(a));
         digest_bones(machine, s.anim(b));
         digest_bones(direct, s.anim(c));
+        hashes.num(world_state_hash(s.world).hash);
         if (s.anim(a).state != last) {
             last = s.anim(a).state;
             states += std::format("{}@{} ", last, i);
@@ -290,6 +294,7 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
         if (i % kEvery == kEvery - 1) {
             machineAt.push_back(machine.h);
             directAt.push_back(direct.h);
+            hashAt.push_back(hashes.h);
         }
     }
     CHECK(states == "idle@0 walk@10 run@14 walk@40 attack@44 idle@88 walk@89 idle@130 spline@150 idle@203 walk@204 ");
@@ -301,6 +306,8 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "
                            "7f66eaf5063e1651 190eef416c014925 f904181beae155a1 1423c09365f718c1");
+    CHECK(hex(hashAt) == "b7e60d33abd2611c 71822bddfddef74b 0dabdee1ea509638 a0712cf50dc89e1e "
+                         "e71aa40b360ddb50 8f3fdd884ae6088f d00fca0f1b6153a3 c5e2218e0a2b05d6");
 }
 
 TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, layers, events)") {
@@ -326,7 +333,8 @@ TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, la
 
     Digest machine, events;
     int eventCount = 0;
-    std::vector<std::uint64_t> machineAt;
+    std::vector<std::uint64_t> machineAt, hashAt;
+    Digest hashes;
     std::string states, last;
     for (int i = 0; i < kSteps; ++i) {
         const auto set = [&](const char* name, const Json& v) { REQUIRE(animator_set(s.world, hero, name, v).ok()); };
@@ -345,15 +353,78 @@ TEST_CASE("anim identity: the 2D clips give the recorded bits (state machine, la
         s.step(step_length(i));
         s.events(events, eventCount);
         digest_flat(machine, s.world, hero);
+        hashes.num(world_state_hash(s.world).hash);
         if (s.anim(hero).state != last) {
             last = s.anim(hero).state;
             states += std::format("{}@{} ", last, i);
         }
-        if (i % kEvery == kEvery - 1) machineAt.push_back(machine.h);
+        if (i % kEvery == kEvery - 1) {
+            machineAt.push_back(machine.h);
+            hashAt.push_back(hashes.h);
+        }
     }
     CHECK(states == "rest@0 move@15 rest@18 move@60 blink@70 rest@86 move@87 ");
     CHECK(eventCount == 19);
     CHECK(hex({events.h}) == "ef2ec3565801c315");
     CHECK(hex(machineAt) == "8af82ba24bcedae6 3841965dc6a227ca cf735b749289f3af 7eac1c8f23cff7df "
                             "348cf7cd4778f480 694706635d0cbec9 69e917b5498bfd01 6e1e510d1d2d393f");
+    CHECK(hex(hashAt) == "26a259c5036efa0d 3b37031ed6fb9885 db4636d43b0ba0da e6b876be2f6c14b3 "
+                         "3e219f898a491457 573629b7ae6c5c5e 9bba11465649d705 5628f5dc91db6053");
+}
+
+// A graph file with a blend state, cross-fades from and into it, `speed` of a state and a sync transition: what the
+// blend publishes is part of the state hash.
+TEST_CASE("anim identity: a graph file with a blend gives the recorded bits") {
+    TempProject project;
+    write_rig();
+    write_bone_clips();
+    clear_anim_graph_cache();
+    TempProject::write("anim/move.animgraph.json", R"j({"format":"factoria.animgraph/1",
+        "params":{"speed":0,"jump":false},
+        "states":{"move":{"blend":{"type":"1d","x":"speed","sync":true,"points":[{"clip":"Bend","at":0},
+                                   {"clip":"nod","at":1},{"clip":"Slide","at":3,"speed":1.5}]}},
+                  "jump":{"clip":"hop","loop":false,"speed":1.5,"onEnter":"jumped"},
+                  "rest":{"clip":"Bend","speed":0.5}},
+        "transitions":[{"from":"move","to":"jump","when":"jump","fade":0.15},
+                       {"from":"jump","to":"move","onFinish":true,"fade":0.25,"sync":true},
+                       {"from":"move","to":"rest","when":"speed < 0","fade":0.2},
+                       {"from":"rest","to":"move","when":"speed >= 0"}]})j");
+    Scene s;
+    const Entity e = s.add("hero", Json::parse(R"({"clips":{"nod":"anim/nod.anim.json","hop":"anim/hop.anim.json"},
+                                                   "graph":"anim/move.animgraph.json","rootMotion":"planar"})"),
+                           "identity_rig.gltf");
+    Digest pose, hashes, events;
+    int eventCount = 0;
+    std::vector<std::uint64_t> poseAt, hashAt;
+    std::string states, last;
+    for (int i = 0; i < kSteps; ++i) {
+        const auto set = [&](const char* name, const Json& v) { REQUIRE(animator_set(s.world, e, name, v).ok()); };
+        if (i == 5) set("speed", 0.6);
+        if (i == 30) set("speed", 2.0);
+        if (i == 60) set("jump", true);
+        if (i == 62) set("jump", false);
+        if (i == 130) set("speed", -1.0);
+        if (i == 135) set("speed", 2.5);  // back while the fade to rest runs
+        if (i == 170) set("jump", true);
+        if (i == 171) set("jump", false);
+        s.step(step_length(i));
+        s.events(events, eventCount);
+        digest_bones(pose, s.anim(e));
+        hashes.num(world_state_hash(s.world).hash);
+        if (s.anim(e).state != last) {
+            last = s.anim(e).state;
+            states += std::format("{}@{} ", last, i);
+        }
+        if (i % kEvery == kEvery - 1) {
+            poseAt.push_back(pose.h);
+            hashAt.push_back(hashes.h);
+        }
+    }
+    CHECK(states == "move@0 jump@60 move@96 rest@130 move@135 jump@170 move@206 ");
+    CHECK(eventCount == 12);
+    CHECK(hex({events.h}) == "c32933a37462ef8b");
+    CHECK(hex(poseAt) == "b151aea722acbcdb 512e481f7cac950a 0cd74cbfc97ed33c a21788623434787d "
+                         "33ca3ef2e6fd3210 e8fe5ffc4005593c d1572a2cf36535d7 0df1e35c2fcacf1c");
+    CHECK(hex(hashAt) == "a7eefe517a10c7a0 8f298ef1733d59ee 3407604ba6dc3b48 13e538c4c5596621 "
+                         "f66e566bfa2332ac 8f3573f41e00f644 5b662ea3da8f7368 03bc6759c83332fd");
 }
