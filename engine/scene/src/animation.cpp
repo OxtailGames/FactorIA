@@ -1366,6 +1366,7 @@ bool restore_blend(World& w, Entity e, Animator& a) {
     const auto current = m.states->find(a.state);
     if (current == m.states->end() || !current->is_object()) return false;
     const AnimStateDef now = anim_state_def(*current, true);  // `speed` stays as the save wrote it into the Animator
+    const bool written = a.loop;  // so does `loop`: a script may have set it after the last step
     constexpr double kLong = 1.0e9;
     std::vector<AnimSource> sources;
     sources.reserve(2);
@@ -1412,7 +1413,7 @@ bool restore_blend(World& w, Entity e, Animator& a) {
         sources.push_back(std::move(s));
     }
     rt.sources = std::move(sources);
-    a.loop = rt.sources.back().loop;  // the Animator's `loop` is that of what plays on top
+    rt.sources.back().loop = a.loop = written;  // the Animator's `loop` is that of what plays on top
     const auto finished = a.blendState.find("finished");
     rt.finished = finished != a.blendState.end() && finished->is_boolean() && finished->get<bool>();
     rt.activeClip = a.clip = clip_ref(rt, rt.sources.back().clip).name;

@@ -296,7 +296,7 @@ TEST_CASE("anim identity: the skeleton runtime gives the recorded bits (fades, i
     CHECK(eventCount == 41);
     CHECK(hex({events.h}) == "63b56df150c7e064");
     // Recorded again, on purpose, when the clip that fades out began to keep its own `loop` instead of taking that of
-    // the state entered (the fades into and out of "spline", which plays once). The first two values did not move.
+    // the state entered ("hop" and "spline" play once, the states they fade with do not). The first two values did not move.
     CHECK(hex(machineAt) == "60b0d1f4dde3fb2e c407796db2e092ef 73bc036ceb6a3f19 aae6a0a70d8723d4 "
                             "fc459034df2bc8ef aa8232fd649c3017 69654648873af5d7 a3a2dc8175e88898");
     CHECK(hex(directAt) == "018774c18ba46d48 19a0933d0cbfe6c8 374c64423fac254f 2d791f60f543ba71 "

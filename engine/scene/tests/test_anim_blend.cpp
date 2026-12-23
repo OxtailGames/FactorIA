@@ -367,6 +367,7 @@ TEST_CASE("anim blend: a save in the middle of a fade and a blend goes on bit fo
         save["time"] = a.time;
         save["values"] = a.values;
         save["playing"] = a.playing;
+        save["loop"] = a.loop;
         save["blendState"] = a.blendState;
         World w2;
         const Entity e2 = add_animator(w2, "hero", fields);
@@ -644,30 +645,34 @@ TEST_CASE("anim blend: a save while states of different loop fade keeps each one
     for (const std::string& fields :
          {leaving(looping, R"({"clip":"idle","loop":false,"speed":1.5})"), leaving(looping, once),
           leaving(once, looping), leaving(R"({"clip":"walk"})", once)}) {
-        CAPTURE(fields);
-        World w1;
-        Animator& a = *w1.get<Animator>(add_animator(w1, "hero", fields));
-        for (int i = 0; i < 30; ++i) step(w1);
-        a.values["go"] = 1;
-        for (int i = 0; i < 30; ++i) step(w1);
-        a.speed = 0.5f;  // a script's, not the state's
-        step(w1);
-        REQUIRE(a.rt.sources.size() == 2);
-        const Json save = object_to_json(type, &a, true, true);  // what a script reads: runtime fields too
-        World w2;
-        const Entity e2 = add_animator(w2, "hero", fields);
-        REQUIRE(object_patch_from_json(type, w2.get<Animator>(e2), Json::parse(save.dump())).ok());
-        Animator& b = *w2.get<Animator>(e2);
-        StateHashOptions options;
-        options.onlyComponents = {"Animator"};  // the two worlds' clocks differ
-        for (int i = 0; i < 90; ++i) {
-            CAPTURE(i);
+        for (const bool flipped : {false, true}) {
+            CAPTURE(fields);
+            CAPTURE(flipped);
+            World w1;
+            Animator& a = *w1.get<Animator>(add_animator(w1, "hero", fields));
+            for (int i = 0; i < 30; ++i) step(w1);
+            a.values["go"] = 1;
+            for (int i = 0; i < 30; ++i) step(w1);
+            a.speed = 0.5f;  // a script's, not the state's
             step(w1);
-            step(w2);
-            REQUIRE(b.speed == 0.5f);
-            REQUIRE(b.loop == a.loop);
-            REQUIRE(b.blendState.dump() == a.blendState.dump());
-            REQUIRE(world_state_hash(w2, options).hash == world_state_hash(w1, options).hash);
+            REQUIRE(a.rt.sources.size() == 2);
+            if (flipped) a.loop = !a.loop;                           // set by a script between the step and the save
+            const Json save = object_to_json(type, &a, true, true);  // what a script reads: runtime fields too
+            World w2;
+            const Entity e2 = add_animator(w2, "hero", fields);
+            REQUIRE(object_patch_from_json(type, w2.get<Animator>(e2), Json::parse(save.dump())).ok());
+            Animator& b = *w2.get<Animator>(e2);
+            StateHashOptions options;
+            options.onlyComponents = {"Animator"};  // the two worlds' clocks differ
+            for (int i = 0; i < 90; ++i) {
+                CAPTURE(i);
+                step(w1);
+                step(w2);
+                REQUIRE(b.speed == 0.5f);
+                REQUIRE(b.loop == a.loop);
+                REQUIRE(b.blendState.dump() == a.blendState.dump());
+                REQUIRE(world_state_hash(w2, options).hash == world_state_hash(w1, options).hash);
+            }
         }
     }
 }

@@ -144,8 +144,8 @@ one, else at the same part of the length. It works from and to `clip` states too
 
 `blendState` holds what `clip` and `time` cannot say: the phase, the time of each clip, and the fade in progress with the
 `loop` of each side. It is a runtime field like `time`: hashed, not written to scene files, and `{}` when no blend
-plays or fades. To restore an `Animator` by hand, write back `state`, `clip`, `time`, `speed`, `values`, `playing` and `blendState` before its first
-step: the blend goes on from there, and `onEnter` is not sent.
+plays or fades. To restore an `Animator` by hand, write back `state`, `clip`, `time`, `speed`, `loop`, `values`,
+`playing` and `blendState` before its first step: the blend goes on from there, and `onEnter` is not sent.
 
 ### Limits
 
