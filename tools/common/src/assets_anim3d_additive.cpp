@@ -432,7 +432,7 @@ void register_anim3d_additive_commands(CommandRegistry& registry, const std::str
             "Along every chain of the chosen `bones` the shares add up to the whole angle, so the head (spine, neck, "
             "head) and the hands (spine, arm) both turn by it. `yaw` and `pitch` are the range of the grid, a number "
             "for both sides or [min, max] (default [-90, 90] and [-60, 60]); `poses` is [columns, rows] (default "
-            "[5, 3], at most 64 poses). dryRun: true only reports. Example: "
+            "[5, 3]; 2 to 9 on each side and at most 64 poses). dryRun: true only reports. Example: "
             "{\"rig\": \"assets/models/hero.rig.glb\"}" +
             kUndoNote;
         const Json range = Json::object({{"description", "A number (both sides) or [min, max], degrees."}});

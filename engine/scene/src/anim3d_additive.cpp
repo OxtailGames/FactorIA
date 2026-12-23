@@ -112,6 +112,31 @@ std::vector<ClipKey> reduce_weight_keys(const std::vector<ClipKey>& keys, float 
     return out;
 }
 
+// Frames of the work grid: at least `fps` a second. When the source's keys are evenly spaced (every generated, baked or
+// imported clip), the grid is a multiple of them, so that no key falls between two frames and loses its peak.
+int grid_frames(const Anim3DClip& clip, float fps) {
+    const int n = std::max(2, int(std::ceil(clip.duration * fps - 1e-4f)));
+    std::vector<double> at;
+    for (const Anim3DTrack& t : clip.tracks)
+        for (const ClipKey& k : t.keys) at.push_back(double(k.t) / double(clip.duration));
+    std::sort(at.begin(), at.end());
+    at.erase(std::unique(at.begin(), at.end()), at.end());
+    const int most = int(std::min(clip.duration * 240.0f, float(kMaxAdditiveFrames)));  // what the reduction takes
+    double work = 0;
+    for (int keys = 1; keys <= most; ++keys) {
+        const bool even = std::all_of(at.begin(), at.end(), [&](double x) {
+            ++work;
+            return std::fabs(x * keys - std::round(x * keys)) < 1e-3;
+        });
+        if (even) {
+            const int multiple = keys * ((n + keys - 1) / keys);
+            return multiple <= most ? multiple : n;
+        }
+        if (work > 4e6) break;
+    }
+    return n;
+}
+
 }  // namespace
 
 Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D& rig, const Pose& reference,
@@ -136,7 +161,7 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
 
     AdditiveResult res;
     const Anim3DBinding binding = bind_anim3d(clip, sk);
-    const int n = clip.duration > 0.0f ? std::max(2, int(std::ceil(clip.duration * options.fps - 1e-4f))) : 0;
+    const int n = clip.duration > 0.0f ? grid_frames(clip, options.fps) : 0;
     const float dt = n > 0 ? clip.duration / float(n) : 0.0f;
     auto time_of = [&](int i) { return i >= n ? clip.duration : dt * float(i); };
 
@@ -249,7 +274,7 @@ Result<AdditiveResult> make_additive_anim3d(const Anim3DClip& clip, const Rig3D&
     // Key reduction, with the reduction anim3d.clean uses (no smoothing, no contacts).
     if (n > 0 && !dense.tracks.empty()) {
         CleanOptions clean;
-        clean.fps = options.fps;
+        clean.fps = std::clamp(float(n) / clip.duration, 1.0f, 240.0f);  // the same frames
         clean.errorBudget = options.tolerance;
         clean.translationBudget = options.translationTolerance;
         Result<CleanResult> reduced = clean_anim3d(dense, rig, clean);
