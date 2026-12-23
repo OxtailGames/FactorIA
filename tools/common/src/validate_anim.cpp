@@ -392,8 +392,9 @@ void check_animator_graphs(const std::string& file, const World& world, const Js
             check.state = an->state;
             check.clips = clips;
             for (const AnimGraphIssue& issue : check_anim_graph(check)) {
-                if (issue.inFile)
-                    report_graph_issue(report, issue, an->graph, issue.pointer, "");
+                if (issue.inFile)  // one that depends on this Animator says which, so another's is not taken for it
+                    report_graph_issue(report, issue, an->graph, issue.pointer,
+                                       issue.ofEntity ? who + " (" + file + ")" : std::string());
                 else
                     report_graph_issue(report, issue, file, base.empty() ? base : base + issue.pointer, who);
             }

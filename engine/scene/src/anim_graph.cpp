@@ -443,7 +443,14 @@ using Issues = std::vector<AnimGraphIssue>;
 
 void problem(Issues& out, bool inFile, std::string pointer, std::string message, std::string hint,
              bool warning = false) {
-    out.push_back({inFile, std::move(pointer), std::move(message), std::move(hint), warning, 0});
+    out.push_back({inFile, std::move(pointer), std::move(message), std::move(hint), warning, 0, false});
+}
+
+// For a problem that another Animator of the same graph may not have.
+void entity_problem(Issues& out, bool inFile, std::string pointer, std::string message, std::string hint,
+                    bool warning = false) {
+    problem(out, inFile, std::move(pointer), std::move(message), std::move(hint), warning);
+    out.back().ofEntity = true;
 }
 
 void unknown_keys(Issues& out, bool inFile, const std::string& pointer, const Json& object,
@@ -605,6 +612,15 @@ std::vector<AnimGraphIssue> parse_anim_graph(const Json& json, AnimGraphAsset& o
         return it == json.end() ? nullptr : &*it;
     };
     check_structure(issues, true, part("params"), part("states"), part("transitions"));
+    // Stricter than the inline fields, as the schema: a section is left out rather than null, and `to` is required.
+    for (const char* key : {"params", "states", "transitions"})
+        if (const Json* p = part(key); p && p->is_null())
+            problem(issues, true, std::string("/") + key, std::format("`{}` is null", key), "Leave the key out.");
+    if (const Json* p = part("transitions"); p && p->is_array())
+        for (std::size_t i = 0; i < p->size(); ++i)
+            if ((*p)[i].is_object() && !(*p)[i].contains("to"))
+                problem(issues, true, "/transitions/" + std::to_string(i), "the transition has no `to`",
+                        "Name the state it goes to.");
     if (const Json* p = part("params"); p && p->is_object()) out.params = *p;
     if (const Json* p = part("states"); p && p->is_object()) out.states = *p;
     if (const Json* p = part("transitions"); p && p->is_array()) out.transitions = *p;
@@ -681,9 +697,9 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
         if (!state.is_object() || !in.clips) continue;
         const std::string* clip = string_at(state, "clip");
         if (clip && !clip->empty() && !contains(*in.clips, *clip))
-            problem(issues, in_file_state(name), "/states/" + pointer_key(name) + "/clip",
-                    std::format("state '{}' plays '{}', which is not a clip of this Animator", name, *clip),
-                    did_you_mean(*clip, *in.clips));
+            entity_problem(issues, in_file_state(name), "/states/" + pointer_key(name) + "/clip",
+                           std::format("state '{}' plays '{}', which is not a clip of this Animator", name, *clip),
+                           did_you_mean(*clip, *in.clips));
     }
 
     for (const MergedTransition& m : transitions) {
@@ -697,12 +713,13 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
                 problem(issues, m.inFile, at, "the transition has no `to`, so it never fires",
                         "Name the state it goes to.");
         } else if (!contains(names, *to)) {
-            problem(issues, m.inFile, at + "/to", std::format("`to` names '{}', which is not a state", *to),
-                    did_you_mean(*to, names));
+            entity_problem(issues, m.inFile, at + "/to", std::format("`to` names '{}', which is not a state", *to),
+                           did_you_mean(*to, names));
         }
         if (from && *from != "*" && !contains(names, *from))
-            problem(issues, m.inFile, at + "/from", std::format("`from` names '{}', which is not a state", *from),
-                    did_you_mean(*from, names) + " \"*\" (the default) is any state.");
+            entity_problem(issues, m.inFile, at + "/from",
+                           std::format("`from` names '{}', which is not a state", *from),
+                           did_you_mean(*from, names) + " \"*\" (the default) is any state.");
         const std::string* when = string_at(t, "when");
         if (!when || when->empty()) {
             if (!bool_at(t, "onFinish", false) && (!t.contains("when") || when))
@@ -710,7 +727,9 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
                         "Give it a `when` (\"speed > 0.1\", a trigger name) or \"onFinish\": true.");
             continue;
         }
-        for (AnimGraphIssue issue : anim_condition_issues(*compile_anim_condition(*when), known)) {
+        const std::shared_ptr<const AnimCondition> compiled = compile_anim_condition(*when);
+        for (AnimGraphIssue issue : anim_condition_issues(*compiled, known)) {
+            issue.ofEntity = compiled->valid;  // a syntax error is the text's own; a name depends on the parameters
             issue.inFile = m.inFile;
             issue.pointer = at + "/when";
             issues.push_back(std::move(issue));
@@ -739,9 +758,9 @@ std::vector<AnimGraphIssue> check_anim_graph(const AnimGraphCheck& in) {
     }
     for (const std::string& name : names)
         if (!contains(reached, name))
-            problem(issues, in_file_state(name), "/states/" + pointer_key(name),
-                    std::format("no transition leads from the start state to '{}'", name),
-                    "Add a transition with `to` naming it, or remove the state.", true);
+            entity_problem(issues, in_file_state(name), "/states/" + pointer_key(name),
+                           std::format("no transition leads from the start state to '{}'", name),
+                           "Add a transition with `to` naming it, or remove the state.", true);
     return issues;
 }
 
@@ -762,11 +781,12 @@ AnimMachine anim_machine(const Animator& a) {
     return {&a.params, &a.states, &a.transitions};
 }
 
-AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool poll) {
+namespace {
+
+// Merges again what changed, and records in `a.rt.graph` what a started machine has to do about it.
+void rebuild_graph(World& w, Entity e, Animator& a, bool poll) {
     constexpr int kPollCalls = 15;  // as the 2D clip files (clip_animator.cpp)
     AnimGraphRuntime& g = a.rt.graph;
-    AnimGraphChange change;
-    if (a.graph.empty() && !g.built) return change;
     const bool pathChanged = !g.built || g.path != a.graph;
     std::shared_ptr<const AnimGraphAsset> file = g.file;
     if (a.graph.empty()) {
@@ -788,12 +808,13 @@ AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool poll) {
     }
     const bool otherFile = pathChanged || file != g.file;
     if (!otherFile && a.params == g.fromParams && a.states == g.fromStates && a.transitions == g.fromTransitions)
-        return change;
+        return;
 
-    // A graph file (or `graph` itself) that changes under a playing machine; an edit of the inline fields alone does not.
-    change.reloaded = g.built && otherFile;
+    // A graph file (or `graph` itself) that changes under a started machine, one that had no graph included; an edit of
+    // the inline fields alone does not.
+    const bool reload = a.rt.started && otherFile;
     Json before;
-    if (change.reloaded) before = g.states;
+    if (reload) before = g.states;
     g.fromParams = a.params;
     g.fromStates = a.states;
     g.fromTransitions = a.transitions;
@@ -801,23 +822,53 @@ AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool poll) {
     g.file = std::move(file);
     g.path = a.graph;
     g.built = true;
-    if (change.reloaded && !a.state.empty() && before.is_object() && before.contains(a.state)) {
+    g.reloaded = g.reloaded || reload;
+    if (reload && !a.state.empty() && before.is_object() && before.contains(a.state)) {
         if (!g.states.contains(a.state))
-            change.stateGone = true;
-        else
-            change.stateChanged = g.states[a.state] != before[a.state];
+            g.stateGone = true;
+        else if (g.states[a.state] != before[a.state])
+            g.stateChanged = true;
     }
-    if (a.graph.empty()) g = AnimGraphRuntime{};  // back to the inline fields, which anim_machine now reads
+    if (a.graph.empty()) {  // back to the inline fields, which anim_machine now reads
+        AnimGraphRuntime none;
+        none.reloaded = g.reloaded;
+        none.stateGone = g.stateGone;
+        none.stateChanged = g.stateChanged;
+        g = std::move(none);
+    }
+}
+
+// The parameters of the machine that `values` lacks, with their start values.
+void add_new_params(Animator& a) {
+    const Json& params = *anim_machine(a).params;
+    if (!params.is_object() || !a.values.is_object()) return;
+    for (auto it = params.begin(); it != params.end(); ++it)
+        if (!a.values.contains(it.key())) a.values[it.key()] = it.value();
+}
+
+}  // namespace
+
+AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool step) {
+    if (!a.graph.empty() || a.rt.graph.built) rebuild_graph(w, e, a, step);
+    AnimGraphRuntime& g = a.rt.graph;
+    const AnimGraphChange change{g.reloaded, g.stateGone, g.stateChanged};
+    if (step) g.reloaded = g.stateGone = g.stateChanged = false;
     return change;
 }
 
 AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGraphChange& change) {
     AnimResume out;
+    add_new_params(a);
     const AnimMachine m = anim_machine(a);
-    if (m.params->is_object() && a.values.is_object())
-        for (auto it = m.params->begin(); it != m.params->end(); ++it)
-            if (!a.values.contains(it.key())) a.values[it.key()] = it.value();
-    if (!m.states->is_object() || m.states->empty()) return out;
+    if (!m.states->is_object() || m.states->empty()) {
+        if (!a.state.empty()) {
+            FA_WARN("animation",
+                    "entity '{}' Animator: the machine has no states left, so it leaves '{}' (the clip goes on)",
+                    w.id_of(e), a.state);
+            a.state.clear();
+        }
+        return out;
+    }
     auto it = m.states->find(a.state);
     if (it == m.states->end()) {
         out.enter = true;
@@ -833,7 +884,9 @@ AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGr
 }
 
 void anim_graph_ensure(World& w, Entity e, Animator& a) {
-    if (!a.rt.graph.built) anim_graph_sync(w, e, a, false);
+    const AnimGraphRuntime& g = a.rt.graph;
+    if (g.built ? g.path == a.graph : a.graph.empty()) return;
+    if (anim_graph_sync(w, e, a, false).reloaded) add_new_params(a);
 }
 
 AnimStateDef anim_state_def(const Json& state, bool boolSpeed) {
@@ -871,19 +924,24 @@ bool anim_pick_transition(const World& w, Entity e, Animator& a, const Json& sta
             bool missing = false;
             const bool holds = anim_condition_holds(*c, a.values, a.rt.triggers, &missing);
             if (!c->valid || missing) {
-                // Said once per entity and text; the list is bounded for scripts that build a new text every step.
-                constexpr std::size_t kSaid = 32;
-                std::vector<std::string>& seen = a.rt.conditionsSeen;
-                if (seen.size() < kSaid && std::find(seen.begin(), seen.end(), *when) == seen.end()) {
-                    seen.push_back(*when);
+                // Said once per entity and text; the lists are bounded for scripts that build a new text every step. A
+                // trigger that has not fired is "missing" too: it has nothing to say and takes none of the warnings.
+                constexpr std::size_t kSaid = 32, kQuiet = 256;
+                std::vector<std::string>& said = a.rt.conditionsSeen;
+                std::vector<std::string>& quiet = a.rt.conditionsQuiet;
+                if (said.size() < kSaid && !contains(said, *when) && !contains(quiet, *when)) {
                     std::vector<std::string> known = keys_of(a.values);
                     if (const Json* params = anim_machine(a).params)
                         for (const std::string& name : keys_of(*params))
                             if (!contains(known, name)) known.push_back(name);
                     const std::vector<AnimGraphIssue> issues = anim_condition_issues(*c, known);
-                    if (!issues.empty())
+                    if (!issues.empty()) {
+                        said.push_back(*when);
                         FA_WARN("animation", "entity '{}' Animator: `when` {} {}", w.id_of(e), issues.front().message,
                                 issues.front().hint);
+                    } else if (quiet.size() < kQuiet) {
+                        quiet.push_back(*when);
+                    }
                 }
             }
             if (!holds) continue;

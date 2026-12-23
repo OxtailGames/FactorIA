@@ -54,7 +54,8 @@ expected and the parameter names, and `validate` reports it as an error with the
 
 The states name clips of the entity that plays them: the glTF's animations and the keys of `Animator.clips` for a skinned
 model, the keys of `Animator.clips` for 2D clips. The file holds no clips of its own, and the layers of a 2D Animator
-keep their `states` and `transitions` inline.
+keep their `states` and `transitions` inline. In the file every transition needs a `to`, and a section with nothing in it
+is left out (`null` is refused).
 
 ### The file and the inline fields
 
@@ -74,11 +75,15 @@ A parameter that is a number in one place and a boolean in the other is a `valid
 The file is read when the Animator starts and looked at again every 15 steps: saving it changes the running machine.
 
 - The state that plays takes its new `clip`, `loop` and `speed`; `onEnter` is not sent again.
-- A state that disappears gives way to the start state, with one warning.
+- A state that disappears gives way to the start state, with one warning. A machine left with no states at all drops
+  `state`, with a warning, and the clip that plays goes on.
 - New parameters get their start value; the values the game has set are kept.
 - A file that cannot be read is warned once; the last good one stays (the inline fields alone, if there never was one).
 
-Assigning `graph` from a script (`entity.set("Animator", { graph: "..." })`) switches graphs the same way.
+Assigning `graph` from a script (`entity.set("Animator", { graph: "..." })`) switches graphs the same way, also on an
+Animator that had none: it enters the start state at the next step, while a `state` that already names one of the merged
+machine's states (an inline one, say) is kept. `animator.set` takes the new graph's parameters at once. A clip asked for
+with `animator.play` in the same frame gives way to a state the machine enters.
 
 ## What `validate` checks
 

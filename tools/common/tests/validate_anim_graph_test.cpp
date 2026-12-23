@@ -103,6 +103,35 @@ TEST_CASE("validate: a graph file that is wrong names the file and the JSON poin
     CHECK(at(r.errors, "anim/syntax.animgraph.json", ""));
 }
 
+TEST_CASE("validate: what depends on the Animator names it, for each Animator that shares the graph") {
+    testing::TempDir tmp;
+    const stdfs::path dir = make_project(tmp, R"({"graph":"anim/hero.animgraph.json"})");
+    const std::string scenePath = (dir / "scenes/main.scene.json").string();
+    auto scene = load_json_file(scenePath);
+    REQUIRE(scene.ok());
+    Json twin = (*scene)["entities"].back();
+    twin["id"] = "twin";
+    twin["name"] = "twin";
+    (*scene)["entities"].push_back(twin);
+    REQUIRE(save_scene_json_file(scenePath, *scene).ok());
+    testing::write_all(dir / "anim/hero.animgraph.json", R"({"format":"factoria.animgraph/1","params":{"speed":0},
+        "states":{"idle":{"clip":"walk"},"jump":{"clip":"jmup"}},
+        "transitions":[{"from":"idle","to":"jump","when":"armed > 0"}]})");
+    const ValidationReport r = validate_project(dir.string());
+    show(r);
+    for (const char* pointer : {"/states/jump/clip", "/transitions/0/when"}) {
+        INFO(pointer);
+        int hero = 0, other = 0;
+        for (const ValidationIssue& i : r.errors) {
+            if (i.file != "anim/hero.animgraph.json" || !i.pointer.ends_with(pointer)) continue;
+            hero += i.message.find("'hero'") != std::string::npos ? 1 : 0;
+            other += i.message.find("'twin'") != std::string::npos ? 1 : 0;
+        }
+        CHECK(hero == 1);
+        CHECK(other == 1);
+    }
+}
+
 TEST_CASE("validate: an Animator whose graph file is missing") {
     testing::TempDir tmp;
     const stdfs::path dir = make_project(tmp, R"({"graph":"anim/heor.animgraph.json"})");

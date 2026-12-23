@@ -999,8 +999,8 @@ Result<void> sample(World& w, Entity e, Animator& a, std::string_view clip, floa
         return err;
     }
     if (!a.rt.started) {
+        anim_graph_ensure(w, e, a);  // before `started`: this first build is not a switch of graph
         a.rt.started = true;
-        anim_graph_ensure(w, e, a);
         const Json& params = *anim_machine(a).params;
         if (a.values.empty() && params.is_object()) a.values = params;
     }

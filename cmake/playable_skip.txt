@@ -34,8 +34,9 @@ case: m111.2c foliage: windMask and the push fields have their defaults and are 
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
 case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
-# test_anim_graph.cpp: 1 of 11 cases
+# test_anim_graph.cpp: 2 of 15 cases
 case: anim graph: a warm step of the skeleton allocates nothing
+case: anim graph: a graph assigned to a started Animator is entered, on a skeleton
 # test_anim_identity.cpp: 1 of 2 cases (the other one plays 2D clips only)
 case: anim identity: the skeleton runtime gives the recorded bits (fades, interruptions, root motion, events)
 # test_animation.cpp: 13 of 18 cases

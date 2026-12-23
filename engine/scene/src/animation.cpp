@@ -1140,8 +1140,8 @@ Result<void> animator_set(World& w, Entity e, std::string_view name, const Json&
     if (!value.is_number() && !value.is_boolean())
         return make_error(std::format("animator.set('{}', {}): parameters are numbers or booleans", name,
                                       describe_json_value(value)));
+    anim_graph_ensure(w, e, an);
     if (!an.values.is_object() || an.values.empty()) {
-        anim_graph_ensure(w, e, an);
         const Json& params = *anim_machine(an).params;
         an.values = params.is_object() ? params : Json::object();
     }

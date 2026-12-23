@@ -23,6 +23,7 @@
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/anim_graph.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/tooling/asset_import.h"
@@ -523,6 +524,11 @@ void start_animator_clip(Engine& engine, const Source& src, const Spec& spec, st
         out.frames = int(std::max<long>(1, n));
     }
 
+    // The graph file is part of the machine: it goes too, but its parameters stay (the layers' conditions read them).
+    anim_graph_ensure(world, e, *an);
+    if (const Json* params = anim_machine(*an).params; an->values.empty() && params->is_object()) an->values = *params;
+    an->graph.clear();
+    an->rt.graph = {};
     an->states = Json::object();
     an->transitions = Json::array();
     an->state.clear();

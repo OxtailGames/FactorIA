@@ -1869,6 +1869,9 @@ struct AnimGraphRuntime {
     Json fromParams, fromStates, fromTransitions;  // the inline fields it was merged from
     Json params, states, transitions;              // the merged machine
     std::string problem;                           // the load error already said
+    // A change under a started machine that no step has acted on yet (anim_graph_ensure merges between two steps): the
+    // fields of AnimGraphChange (anim_graph.h).
+    bool reloaded = false, stateGone = false, stateChanged = false;
 };
 
 // What the animation system (animation.h) keeps per Animator at run time. Never serialized; copying an Animator copies it.
@@ -1887,9 +1890,10 @@ struct AnimatorRuntime {
         -1.0f;  // time of the previous step, the start of the window of events to fire (-1: the clip just started)
     float lastTime = 0.0f;  // value `time` had after the last update (a different value means a script seeked)
     bool finished = false;  // a non-looping clip reached its end (transitions with onFinish)
-    std::vector<std::string> triggers;        // trigger() calls, true for one update
-    std::vector<std::string> conditionsSeen;  // `when` texts already looked at for a warning (anim_graph.h)
-    AnimGraphRuntime graph;                   // Animator.graph
+    std::vector<std::string> triggers;         // trigger() calls, true for one update
+    std::vector<std::string> conditionsSeen;   // `when` texts already warned about (anim_graph.h)
+    std::vector<std::string> conditionsQuiet;  // ... and those looked at that had nothing to say (triggers)
+    AnimGraphRuntime graph;                    // Animator.graph
     ClipRuntimeBox clip;  // *.anim.json clips: bindings, driven fields, layers (empty while the Animator plays a glTF)
     // 3D clip files (anim3d.h): the `clips` of an Animator that plays a glTF model, converted to the model's bones. Their indices
     // follow the model's own animations (clip index >= skeleton->clips.size() is extraClips[index - size]).

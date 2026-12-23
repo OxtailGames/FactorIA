@@ -61,7 +61,8 @@ struct AnimGraphIssue {
     std::string message;
     std::string hint;
     bool warning = false;
-    int column = 0;  // of a `when`, 1-based (0: not about a `when`)
+    int column = 0;         // of a `when`, 1-based (0: not about a `when`)
+    bool ofEntity = false;  // it depends on the Animator that was checked (its clips, parameters or inline fields)
 };
 
 // The syntax error of `c`, or the names it compares that are no parameter (errors) and lone names that look like a
@@ -125,15 +126,16 @@ void merge_anim_graph(const AnimGraphAsset* file, const Json& params, const Json
 AnimMachine anim_machine(const Animator& a);
 
 struct AnimGraphChange {
-    bool reloaded = false;      // another file, or the same one with other contents, after a first build
+    bool reloaded = false;      // another file, or the same one with other contents, under a started machine
     bool stateGone = false;     // ... and `state` is no longer a state
     bool stateChanged = false;  // ... and the definition of `state` is another one
 };
 
-// Loads and merges `graph` for `a` (nothing to do when it is empty). `poll`: count this call towards the next look at
-// the file (every 15 calls; the first call after a path change reads it at once). A file that cannot be read is said
-// once and the last good one, or the inline fields alone, stay.
-AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool poll);
+// Loads and merges `graph` for `a` (nothing to do when it is empty). `step`: the call is the machine's step: it counts
+// towards the next look at the file (every 15 steps; the first call after a path change reads it at once) and takes the
+// change that is pending; without it the change stays for the step. A file that cannot be read is said once and the
+// last good one, or the inline fields alone, stay.
+AnimGraphChange anim_graph_sync(World& w, Entity e, Animator& a, bool step);
 
 // What a machine does after a reload (AnimGraphChange::reloaded), after giving `values` the parameters the new graph
 // adds: `enter` a state (none played yet, or the one that played is gone, which is warned: the start state), `apply` the
@@ -144,7 +146,8 @@ struct AnimResume {
 };
 AnimResume anim_graph_resume(const World& w, Entity e, Animator& a, const AnimGraphChange& change);
 
-// The first build alone, for a script call that comes before the first step: a change is left for the step to apply.
+// For a script call between two steps: merges when `graph` is not the one the machine was built for, and gives `values`
+// the parameters a started machine gains. What the machine does about it is left for the step.
 void anim_graph_ensure(World& w, Entity e, Animator& a);
 
 // What a state says. Values of the wrong type count as absent (`validate` reports them).
