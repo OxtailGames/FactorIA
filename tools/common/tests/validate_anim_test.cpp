@@ -478,9 +478,9 @@ TEST_CASE("validate: a Puppet2D entry on a bone IK2D turns points at that entry'
 TEST_CASE("validate: BoneConstraints are checked against the model's bones, circles included") {
     {  // the head copies the first bone of the spine
         testing::TempDir tmp;
-        const stdfs::path dir = make_rig_project(
-            tmp, R"({})", nullptr, nullptr, kBox, "humanoid",
-            R"({"constraints":[{"type":"rotation","bone":"head","source":"spine_1","weight":0.5}]})");
+        const stdfs::path dir =
+            make_rig_project(tmp, R"({})", nullptr, nullptr, kBox, "humanoid",
+                             R"({"constraints":[{"type":"rotation","bone":"head","source":"spine_1","weight":0.5}]})");
         const ValidationReport r = validate_project(dir.string());
         for (const auto& e : r.errors) MESSAGE(e.to_string());
         CHECK(r.ok);

@@ -26,10 +26,10 @@ model importers' (`importLimits`, [ASSETS_IMPORT_LIMITS.md](ASSETS_IMPORT_LIMITS
 | `<name>.<material>.material.json` | One per MToon material (see Toon materials below). |
 | `shaders/stock_toon.surface.glsl` | The stock toon shader, shared by every toon material. One that is already there is kept as it is, with a warning when it differs. |
 | `<name>.thumbnail.png` / `.jpg` | The character's portrait, when the file has one. |
-| `<name>.prefab.json` | `MeshRenderer` (with its `materials`), `MorphWeights`, `Face`, `Animator` and `SpringBones`. |
+| `<name>.prefab.json` | `MeshRenderer` (with its `materials`), `MorphWeights`, `Face`, `Animator`, `SpringBones` and `BoneConstraints`. |
 
 `details` lists `format`, `meshes`, `vertices`, `joints`, `humanoidBones` (VRM bone to node name), `morphTargets`,
-`expressions`, `springChains`, `colliders`, `toonMaterials`, `license`, `prefab`, `firstPerson` and `thumbnail`.
+`expressions`, `constraints`, `springChains`, `colliders`, `toonMaterials`, `license`, `prefab`, `firstPerson` and `thumbnail`.
 
 ### The rest pose
 
@@ -92,9 +92,18 @@ spheres and capsules. The two systems do not compute the same motion, so the num
 | hit radius | `radius` |
 
 A chain has one value of each, so joints that differ within one spring are averaged. A spring's `center`, the inside and
-plane colliders, and node constraints (roll, aim, rotation) have no equivalent and are warned about: constrained bones stay
-at rest unless a clip moves them, so the twist and roll bones of a model that relies on them do not turn with the arm or
-leg and the skin pinches more there. A model keeps up to 128 colliders, and every chain of the model tests all of them.
+plane colliders have no equivalent and are warned about. A model keeps up to 128 colliders, and every chain of the model tests all of them.
+
+### Node constraints
+
+The `roll`, `aim` and `rotation` constraints of the file's nodes (`VRMC_node_constraint`) become the prefab's
+`BoneConstraints` ([ANIMATION_3D_CONSTRAINTS.md](../animation/ANIMATION_3D_CONSTRAINTS.md)), and the constrained bones and
+their sources are joints of the model. Their axes are turned with the rest pose (an `axis` of the prefab is a direction of
+the model, and `sourceFrame` holds what the two rest rotations had between them), so a twist bone turns as the file's
+formulas turn it. Two differences: `weight` blends from the bone's own rotation and `aim` starts from it, where the format
+starts from the rest; they are the same while no clip moves the constrained bone. A constraint that cannot be used (not
+exactly one of the three, a source that is not a node or is the node itself, a wrong axis or weight, a circle, an `aim` at
+a bone below it) is warned about and left out. `details.constraints` counts the ones kept.
 
 ### First person
 

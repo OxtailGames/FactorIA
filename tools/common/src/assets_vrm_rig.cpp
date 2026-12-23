@@ -661,8 +661,8 @@ std::string constraint_of(const VrmFile& file, const Json& extension, int node, 
         Quat frame = normalize(rest_rotation(file, a) * rest_rotation(file, b).conjugate());
         if (frame.w < 0.0f) frame = {-frame.x, -frame.y, -frame.z, -frame.w};
         if (frame.w < 1.0f - 1e-6f)
-            entry["sourceFrame"] = Json::array(
-                {rounded(frame.x, 6), rounded(frame.y, 6), rounded(frame.z, 6), rounded(frame.w, 6)});
+            entry["sourceFrame"] =
+                Json::array({rounded(frame.x, 6), rounded(frame.y, 6), rounded(frame.z, 6), rounded(frame.w, 6)});
     }
     if (weight != 1.0f) entry["weight"] = rounded(weight, 6);
     return {};

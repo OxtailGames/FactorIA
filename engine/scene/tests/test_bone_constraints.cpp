@@ -70,7 +70,9 @@ enum { kRoot, kArm, kForearm, kTwist, kHand, kFinger, kHead, kEyeL, kEyeR, kMark
 
 Quat about(Vec3 axis, float deg) { return Quat::axis_angle_deg(axis, deg); }
 
-bool same(Quat a, Quat b, float tolerance = 1e-4f) { return std::fabs(dot(normalize(a), normalize(b))) > 1.0f - tolerance; }
+bool same(Quat a, Quat b, float tolerance = 1e-4f) {
+    return std::fabs(dot(normalize(a), normalize(b))) > 1.0f - tolerance;
+}
 
 struct Model {
     World world;
@@ -103,7 +105,7 @@ struct Model {
     }
 };
 
-#define NEEDS_3D() \
+#define NEEDS_3D()                                                                                                     \
     if (!player_features().has(Feature::Mesh3D)) return  // the playable player has no 3D skeleton
 
 }  // namespace
@@ -449,7 +451,9 @@ TEST_CASE("bone constraints: 100 models with 10 constraints each") {
             sk->nodes.push_back(n);
         }
         const std::string a = "b" + std::to_string(arm) + "_";
-        constraints.push_back({{"type", arm % 2 ? "aim" : "roll"}, {"bone", a + "2"}, {"source", a + (arm % 2 ? "0" : "4")},
+        constraints.push_back({{"type", arm % 2 ? "aim" : "roll"},
+                               {"bone", a + "2"},
+                               {"source", a + (arm % 2 ? "0" : "4")},
                                {"axis", "x"}});
     }
     SkelSkin skin;
@@ -489,7 +493,8 @@ TEST_CASE("bone constraints: 100 models with 10 constraints each") {
         solving += std::chrono::duration<double, std::milli>(t1 - t0).count();
         resting += std::chrono::duration<double, std::milli>(t2 - t1).count();
     }
-    MESSAGE("100 models x 10 constraints (60 bones): " << solving / kSteps << " ms a step when the poses changed (palettes "
+    MESSAGE("100 models x 10 constraints (60 bones): " << solving / kSteps
+                                                       << " ms a step when the poses changed (palettes "
                                                        << "included), " << resting / kSteps << " ms when they did not");
     CHECK(solving / kSteps < 250.0);  // a safety net, far above the cost
 }

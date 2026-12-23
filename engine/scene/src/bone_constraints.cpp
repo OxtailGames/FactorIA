@@ -114,9 +114,9 @@ bool parse_entry(const Json& j, const std::string& at, const SkeletonAsset* sk, 
         const auto it = j.find(key);
         if (it == j.end() || !it->is_string() || it->get<std::string>().empty()) {
             ok = err(key,
-                     it == j.end() ? std::format("missing '{}'", key)
-                                   : std::format("'{}' must be the name of a bone, got {}", key,
-                                                 describe_json_value(*it)),
+                     it == j.end()
+                         ? std::format("missing '{}'", key)
+                         : std::format("'{}' must be the name of a bone, got {}", key, describe_json_value(*it)),
                      "Write " + example + ".");
             return;
         }
@@ -127,7 +127,7 @@ bool parse_entry(const Json& j, const std::string& at, const SkeletonAsset* sk, 
         if (node < 0) {
             const std::string near_name = did_you_mean(name, names);
             ok = err(key, std::format("the model has no bone '{}'", name),
-                     near_name.empty() ? "Name a bone of the model (anim3d.bones lists them)." : near_name);
+                     near_name.empty() ? "Name a bone of the model (rig.info of the model lists them)." : near_name);
         }
     };
     bone("bone", out.bone, c.bone);
@@ -292,10 +292,10 @@ std::vector<BoneConstraintIssue> bone_constraints_check(const Json& constraints,
             return skeleton ? a.c.bone == e.c.bone : a.bone == e.bone;
         });
         if (taken != accepted.end()) {
-            issues.push_back({at + "/bone",
-                              std::format("'{}' already has a constraint (constraints/{}); a bone has one", e.bone,
-                                          taken->c.index),
-                              "Remove one of the two, or constrain a child bone with the second."});
+            issues.push_back(
+                {at + "/bone",
+                 std::format("'{}' already has a constraint (constraints/{}); a bone has one", e.bone, taken->c.index),
+                 "Remove one of the two, or constrain a child bone with the second."});
             continue;
         }
         if (!skeleton) {

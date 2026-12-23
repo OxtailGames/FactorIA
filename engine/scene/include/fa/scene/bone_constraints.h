@@ -52,16 +52,16 @@ struct BoneConstraintsRuntime {
     Json source;                                    // the `constraints` it was made from
     std::vector<BoneConstraint> layout;             // the usable entries, in the order they are solved
     bool built = false;
-    bool started = false;  // the palettes were written with the constraints
-    Pose pose;             // the pose of the step with the constraints applied
+    bool started = false;      // the palettes were written with the constraints
+    Pose pose;                 // the pose of the step with the constraints applied
     std::uint64_t serial = 0;  // AnimatorRuntime::poseSerial after this system's own write
 };
 
 // Reflected under the type name "BoneConstraints", on the entity of the Animator (one per model).
 struct BoneConstraints {
-    bool enabled = true;  // false: the pose is drawn as the clip and IK3D left it
+    bool enabled = true;               // false: the pose is drawn as the clip and IK3D left it
     Json constraints = Json::array();  // [{"type": "roll", "bone": "forearmTwist_l", "source": "hand_l", "axis": "x"}]
-    Json status = Json::array();       // runtime: one object per entry {type, bone, source, active, problem?}
+    Json status = Json::array();       // runtime: one object per entry {type, bone, source, used, problem?}
     BoneConstraintsRuntime rt;
 };
 

@@ -675,7 +675,8 @@ const Pose& solved_pose(const Animator& an) {
 
 // What the chains start from: the pose with the BoneConstraints of the entity, when it has one that applies, else the
 // solved pose. `input` names the constraint write it came from.
-const Pose& spring_input(const World& world, Entity e, const SpringBones& sb, const Animator& an, std::uint64_t& input) {
+const Pose& spring_input(const World& world, Entity e, const SpringBones& sb, const Animator& an,
+                         std::uint64_t& input) {
     input = 0;
     if (const BoneConstraints* bc = world.get<BoneConstraints>(e))
         if (const Pose* constrained = bone_constraints_pose(*bc, an, &sb)) {
@@ -770,8 +771,7 @@ std::vector<SpringColliderShape> spring_bones_world_colliders(World& world, Enti
     build_layout(skeleton.get(), Defaults{}, Json::array(), sb->colliders, nullptr, &bindings, issues);
     if (bindings.empty()) return out;
     std::uint64_t input = 0;
-    const Pose* solved =
-        an && an->rt.skeleton == skeleton ? &spring_input(world, e, *sb, *an, input) : nullptr;
+    const Pose* solved = an && an->rt.skeleton == skeleton ? &spring_input(world, e, *sb, *an, input) : nullptr;
     const Mat4 toWorld = world.world_matrix(e);
     const float scale = matrix_scale(toWorld);
     if (!(scale > 1e-6f) || !std::isfinite(scale)) return out;

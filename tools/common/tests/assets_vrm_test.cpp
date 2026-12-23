@@ -1215,14 +1215,11 @@ TEST_CASE("vrm: a node constraint that cannot be used is warned about and left o
               }));
     const Json r = p.ok("assets.import", Json::object({{"source", fs::path_to_utf8(source)}}));
     const Json& warnings = r["warnings"];
-    for (const char* part : {"(/nodes/1) was left out: `constraint` must hold one object",
-                             "(/nodes/2) was left out: `rotation.source` is not a node",
-                             "closes a circle",
-                             "hangs from 'n_leftLowerArm'",
-                             "(/nodes/8) was left out: `rotation.source` is the node itself",
-                             "(/nodes/9) was left out: `rotation.weight`",
-                             "(/nodes/11) was left out: `roll.rollAxis`",
-                             "(/nodes/12) was left out: `aim.aimAxis`"}) {
+    for (const char* part :
+         {"(/nodes/1) was left out: `constraint` must hold one object",
+          "(/nodes/2) was left out: `rotation.source` is not a node", "closes a circle", "hangs from 'n_leftLowerArm'",
+          "(/nodes/8) was left out: `rotation.source` is the node itself", "(/nodes/9) was left out: `rotation.weight`",
+          "(/nodes/11) was left out: `roll.rollAxis`", "(/nodes/12) was left out: `aim.aimAxis`"}) {
         CAPTURE(part);
         CHECK(said(warnings, part));
     }
