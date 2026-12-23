@@ -329,13 +329,16 @@ void check_same_references(const std::map<std::string, std::vector<float>>& befo
 // writes the Transform from the bone.
 void release(Rag& r, const Json& result) {
     for (const Json& b : result["bodies"]) {
-        r.run("scene.set_component", {{"id", b["id"]}, {"component", "BoneAttachment"}, {"fields", {{"enabled", false}}}});
+        r.run("scene.set_component",
+              {{"id", b["id"]}, {"component", "BoneAttachment"}, {"fields", {{"enabled", false}}}});
         const Entity e = r.world().find(b["id"].get<std::string>());
         r.run("scene.set_parent", {{"id", b["id"]}, {"parent", r.world().id_of(r.world().parent(e))}});
     }
 }
 
-float degrees_between(Vec3 a, Vec3 b) { return degrees(std::acos(clamp(dot(normalize(a), normalize(b)), -1.0f, 1.0f))); }
+float degrees_between(Vec3 a, Vec3 b) {
+    return degrees(std::acos(clamp(dot(normalize(a), normalize(b)), -1.0f, 1.0f)));
+}
 
 }  // namespace
 
@@ -534,23 +537,34 @@ TEST_CASE("ragdoll.create tells the shoulders and hips of other skeletons apart"
 
     // The names of a body model, and of a depth camera (no collar bones there).
     const std::map<std::string, std::string> collared = {
-        {"root", "Pelvis"},           {"spine_1", "Spine1"},        {"spine_2", "Spine2"},
-        {"spine_3", "Spine3"},        {"neck", "Neck"},             {"head", "Head"},
-        {"clavicle_l", "L_Collar"},   {"arm_upper_l", "L_Shoulder"}, {"arm_lower_l", "L_Elbow"},
-        {"hand_l", "L_Wrist"},        {"thigh_l", "L_Hip"},         {"shin_l", "L_Knee"},
-        {"foot_l", "L_Ankle"},        {"toe_l", "L_Foot"},          {"clavicle_r", "R_Collar"},
-        {"arm_upper_r", "R_Shoulder"}, {"arm_lower_r", "R_Elbow"},   {"hand_r", "R_Wrist"},
-        {"thigh_r", "R_Hip"},         {"shin_r", "R_Knee"},         {"foot_r", "R_Ankle"},
-        {"toe_r", "R_Foot"}};
-    const std::map<std::string, std::string> camera = {
-        {"root", "SpineBase"},          {"spine_1", "SpineMid"},     {"spine_2", "Chest"},
-        {"spine_3", "SpineShoulder"},   {"neck", "Neck"},            {"head", "Head"},
-        {"clavicle_l", "Bone_l"},       {"arm_upper_l", "ShoulderLeft"}, {"arm_lower_l", "ElbowLeft"},
-        {"hand_l", "WristLeft"},        {"thigh_l", "HipLeft"},      {"shin_l", "KneeLeft"},
-        {"foot_l", "AnkleLeft"},        {"toe_l", "FootLeft"},       {"clavicle_r", "Bone_r"},
-        {"arm_upper_r", "ShoulderRight"}, {"arm_lower_r", "ElbowRight"}, {"hand_r", "WristRight"},
-        {"thigh_r", "HipRight"},        {"shin_r", "KneeRight"},     {"foot_r", "AnkleRight"},
-        {"toe_r", "FootRight"}};
+        {"root", "Pelvis"},         {"spine_1", "Spine1"}, {"spine_2", "Spine2"},      {"spine_3", "Spine3"},
+        {"neck", "Neck"},           {"head", "Head"},      {"clavicle_l", "L_Collar"}, {"arm_upper_l", "L_Shoulder"},
+        {"arm_lower_l", "L_Elbow"}, {"hand_l", "L_Wrist"}, {"thigh_l", "L_Hip"},       {"shin_l", "L_Knee"},
+        {"foot_l", "L_Ankle"},      {"toe_l", "L_Foot"},   {"clavicle_r", "R_Collar"}, {"arm_upper_r", "R_Shoulder"},
+        {"arm_lower_r", "R_Elbow"}, {"hand_r", "R_Wrist"}, {"thigh_r", "R_Hip"},       {"shin_r", "R_Knee"},
+        {"foot_r", "R_Ankle"},      {"toe_r", "R_Foot"}};
+    const std::map<std::string, std::string> camera = {{"root", "SpineBase"},
+                                                       {"spine_1", "SpineMid"},
+                                                       {"spine_2", "Chest"},
+                                                       {"spine_3", "SpineShoulder"},
+                                                       {"neck", "Neck"},
+                                                       {"head", "Head"},
+                                                       {"clavicle_l", "Bone_l"},
+                                                       {"arm_upper_l", "ShoulderLeft"},
+                                                       {"arm_lower_l", "ElbowLeft"},
+                                                       {"hand_l", "WristLeft"},
+                                                       {"thigh_l", "HipLeft"},
+                                                       {"shin_l", "KneeLeft"},
+                                                       {"foot_l", "AnkleLeft"},
+                                                       {"toe_l", "FootLeft"},
+                                                       {"clavicle_r", "Bone_r"},
+                                                       {"arm_upper_r", "ShoulderRight"},
+                                                       {"arm_lower_r", "ElbowRight"},
+                                                       {"hand_r", "WristRight"},
+                                                       {"thigh_r", "HipRight"},
+                                                       {"shin_r", "KneeRight"},
+                                                       {"foot_r", "AnkleRight"},
+                                                       {"toe_r", "FootRight"}};
     Rag r(kPersonModel, "humanoid");
     for (const auto& names : {collared, camera}) {
         const std::string other = "assets/models/" + names.at("root") + ".glb";
@@ -587,11 +601,14 @@ TEST_CASE("ragdoll.create measures the joints from the rest pose, whatever clip 
     const std::map<std::string, std::array<int, 3>> bent = {
         {"shin_l", {90, 0, 0}}, {"shin_r", {90, 0, 0}}, {"arm_lower_l", {0, -90, 0}}, {"arm_lower_r", {0, 90, 0}}};
     for (const auto& [bone, turn] : bent)
-        r.ok("anim3d.set_keys", {{"path", clip},
-                                 {"bone", bone},
-                                 {"keys", Json::array({{{"t", 0.0}, {"value", turn}}, {{"t", 1.0}, {"value", turn}}})}});
+        r.ok("anim3d.set_keys",
+             {{"path", clip},
+              {"bone", bone},
+              {"keys", Json::array({{{"t", 0.0}, {"value", turn}}, {{"t", 1.0}, {"value", turn}}})}});
 
-    r.run("scene.spawn", {{"name", "hero"}, {"components", {{"Animator", {{"model", r.glb}, {"clips", {{"bent", clip}}}, {"clip", "bent"}}}}}});
+    r.run("scene.spawn",
+          {{"name", "hero"},
+           {"components", {{"Animator", {{"model", r.glb}, {"clips", {{"bent", clip}}}, {"clip", "bent"}}}}}});
     const Json got = r.run("ragdoll.create", {{"entity", "hero"}});
     const auto written = references(r.world(), got);
     r.engine.step(2);
@@ -670,11 +687,11 @@ TEST_CASE("ragdoll.create replace keeps what hangs from a body") {
     Rag r(kPersonModel, "humanoid");
     r.spawn(r.glb);
     r.run("ragdoll.create", {{"entity", "hero"}});
-    const Json torch = r.run("scene.spawn", {{"name", "torch"},
-                                             {"parent", "ragdoll_hand_r"},
-                                             {"components",
-                                              {{"Transform",
-                                                {{"position", {0.05, 0.1, 0.02}}, {"rotation", {10, 20, 30}}}}}}});
+    const Json torch =
+        r.run("scene.spawn",
+              {{"name", "torch"},
+               {"parent", "ragdoll_hand_r"},
+               {"components", {{"Transform", {{"position", {0.05, 0.1, 0.02}}, {"rotation", {10, 20, 30}}}}}}});
     r.engine.step(1);
     const std::string one = r.saved();
     auto pose = [&] { return r.world().world_matrix(r.world().find("torch")); };
@@ -745,8 +762,7 @@ TEST_CASE("ragdoll.create refuses bones no attachment can follow and mirrored ch
     CHECK(r.world().children(r.world().find("hero")).empty());
 
     r.run("scene.spawn", {{"name", "back"},
-                          {"components",
-                           {{"Transform", {{"scale", {-1, 1, 1}}}}, {"Animator", {{"model", r.glb}}}}}});
+                          {"components", {{"Transform", {{"scale", {-1, 1, 1}}}}, {"Animator", {{"model", r.glb}}}}}});
     CHECK(r.refusal({{"entity", "back"}}).find("mirrored") != std::string::npos);
 
     // A mirrored bone inside the model: its body is not mirrored, and stays put when the attachment places it.
