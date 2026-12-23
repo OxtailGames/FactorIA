@@ -96,6 +96,14 @@ struct Springs {
 // Also writes {chain, chainIndex, axis, length} into the node extras of the chain bones.
 Springs read_springs(VrmFile& file, std::vector<Json>& extras);
 
+struct Constraints {
+    Json component;          // a BoneConstraints component, null when there is none
+    std::vector<int> nodes;  // the constrained bones and their sources
+    int count = 0;
+};
+// VRMC_node_constraint of the nodes, with its axes turned into the normalised rest pose (every rest rotation identity).
+Constraints read_constraints(VrmFile& file);
+
 // The first-person annotations, written into the node extras ("vrmFirstPerson") and returned as [{node, type}].
 Json read_first_person(VrmFile& file, std::vector<Json>& extras);
 
