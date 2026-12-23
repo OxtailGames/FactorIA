@@ -108,7 +108,7 @@ if(FA_BUILD_TESTS)
                 # 160-220 s per entry on one runner and went past 300 s on a slower one. Splitting into more entries does not
                 # help (ctest --parallel 4 on 4 vCPUs: the work is the same). A hang is still caught: each wait of a section gives
                 # up after 60 s.
-                set_tests_properties(editor_autotest_${editor_autotest_n} PROPERTIES LABELS "gpu;window" TIMEOUT 480
+                set_tests_properties(editor_autotest_${editor_autotest_n} PROPERTIES LABELS "gpu;window" TIMEOUT 900
                     SKIP_RETURN_CODE 77)  # 77: every display of this Mac sleeps (engine/platform/src/display_watchdog.h)
                 # APPEND: add_test (cmake/FactoriaHelpers.cmake) already put the Windows-rules variable in ENVIRONMENT.
                 set_property(TEST editor_autotest_${editor_autotest_n} APPEND PROPERTY ENVIRONMENT
