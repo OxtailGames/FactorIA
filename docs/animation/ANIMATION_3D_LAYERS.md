@@ -143,7 +143,7 @@ additive `model` space layer with a [2d `grid` blend](ANIMATION_GRAPH.md#blend-s
 `head`, `arm_upper`) share the angle: along each chain they add up to all of it, so the head and the hands turn by the
 whole angle. Put the returned `animator.graph` and `animator.clips` on the entity's `Animator`.
 
-```js
+```js fragment
 update() {
   this.entity.animator.aim(world.find("target").position);   // every step: sets aimYaw and aimPitch
 }

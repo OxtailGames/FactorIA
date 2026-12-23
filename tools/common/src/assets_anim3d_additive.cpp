@@ -231,10 +231,10 @@ Json aim_offset_command(const std::string& projectDir, const Json& a) {
         pitchParam = p[1].get<std::string>();
     }
 
+    std::string graphRel;  // judged before the rig is read
+    if (a.contains("out") && !a["out"].is_null()) graphRel = graph_path_arg(kAimName, a, "out");
     const RigHold rig = rig_from_args(kAimName, projectDir, a, hasModel ? "model" : "rig");
-    const std::string graphRel = a.contains("out") && !a["out"].is_null()
-                                     ? graph_path_arg(kAimName, a, "out")
-                                     : "anim/" + stem_of(rig.path) + "_" + layerName + kGraphSuffix;
+    if (graphRel.empty()) graphRel = "anim/" + stem_of(rig.path) + "_" + layerName + kGraphSuffix;
     auto made = make_aim_offset(rig.rig, options);
     if (!made.ok()) fail("invalid_argument", std::string(kAimName) + ": " + made.error().message, made.error().hint);
 

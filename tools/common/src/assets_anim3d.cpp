@@ -1593,10 +1593,10 @@ void register_anim3d_commands(CommandRegistry& registry, const std::string& proj
             "are the kind's own (anim3d.generators lists them with ranges; an unknown name is an error with "
             "'did you mean'). A gait is solved with the rig's own proportions: each foot follows a path that "
             "stands still on the ground in stance (the clip's `contacts` say when) and the clip's "
-            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. The clip "
-            "records the kind and every parameter used in `generated`, so the same call writes the same "
-            "bits. A rig that lacks what the kind needs (legs, spine, tail) is an error that says which "
+            "`groundSpeed` is the speed to move the entity at so the planted feet do not slide. A rig that lacks what "
+            "the kind needs (legs, spine, tail) is an error that says which "
             "template has it. Refuses to replace a file unless `overwrite`." FA_COMMAND_DETAILS
+            "The clip records the kind and every parameter used in `generated`, so the same call writes the same bits. "
             "A gait with a `direction` steps that way and records it as `groundHeading`. `markers` also writes the "
             "footL and footR sync markers into the clip (anim3d.sync_markers). Example: "
             "{\"rig\":\"assets/models/"
