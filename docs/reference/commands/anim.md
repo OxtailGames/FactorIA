@@ -495,7 +495,7 @@ The clip records the kind and every parameter used in `generated`, so the same c
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `rig` | string | yes | The baked rig: a .rig.glb written by rig.bake, or the .rig.json that bakes it. Project-relative. Path the command reads. |
-| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push","breathe","flinch","recoil","lean"] | yes | What to generate. |
+| `kind` | string ["walk","run","trot","gallop","idle","swing","hit","jump","attack","crouch","death","fall","wave","climb","sit","turn","push","get_up_front","get_up_back","breathe","flinch","recoil","lean"] | yes | What to generate. |
 | `params` | object | no | The kind's parameters (anim3d.generators lists them): strideLength, cadence, bounce, armSwing, fps... |
 | `out` | string | no | Where to write the clip (ending in .anim.json). Default anim/<rig name>_<kind>.anim.json. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `markers` | boolean | no | Write the sync markers footL and footR where each foot lands (a gait), so they can be seen and edited. Default false: a clip without markers plays with those its contacts stand for anyway. |
