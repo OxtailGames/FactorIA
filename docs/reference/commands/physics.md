@@ -189,7 +189,7 @@ Like physics.raycast, but the shape has size: use it to ask whether a character 
 
 ## `ragdoll.activate` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Make a character with a Ragdoll go limp, with an optional shove.
 
@@ -205,7 +205,7 @@ Its bodies leave their bones with the pose and the speed they have, in the next 
 
 ## `ragdoll.grab` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Hold a bone of a character with a joint, to drag it, carry it or hang it.
 
@@ -223,7 +223,7 @@ A ball joint from the body of `bone` to a world point, or to another entity: a b
 
 ## `ragdoll.hit` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Hit a character with a Ragdoll: the struck part gives, then returns to the animation.
 
@@ -242,7 +242,7 @@ The struck bone and everything below it goes physical in the next fixed step, ta
 
 ## `ragdoll.recover` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Get a limp character up.
 
@@ -256,7 +256,7 @@ In the next fixed step the pose of its bodies is compared with the first pose of
 
 ## `ragdoll.release` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Let go of what ragdoll.grab holds.
 
