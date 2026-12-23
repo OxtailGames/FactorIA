@@ -311,7 +311,7 @@ struct UnionFind {
 };
 
 // Constraints sorted into groups that share no dynamic body, and the groups packed into chunks for the job threads. A
-// group's solve writes only its own dynamic bodies and constraints (the solver never writes a static or kinematic body),
+// group's solve writes only its own dynamic bodies and constraints (nothing it runs writes a static or kinematic body),
 // so the groups give the same bits in any order and on any thread. The vectors are kept from step to step.
 struct SolveGroups {
     static constexpr std::size_t kNone = static_cast<std::size_t>(-1);

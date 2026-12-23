@@ -65,6 +65,8 @@ void SolveGroups::run(std::string_view name,
             fn(order_.data() + start_[g], order_.data() + start_[g + 1]);
     };
     // (By reference: a std::function that holds one allocates nothing.)
+    // It fails only when a chunk throws, and the solver throws nothing. Never repeated on this thread: a group that already
+    // ran would be solved twice.
     const auto r = jobs::parallel_for(name, chunks_.size() - 1, 1, std::cref(chunk));
     if (!r.ok()) FA_ERROR("physics", "3D solve on the job threads failed: {}", r.error().message);
 }

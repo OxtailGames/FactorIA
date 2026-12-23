@@ -16,6 +16,9 @@ Older versions, one file per minor version with its patch releases: [0.77](chang
   the model follows them and the entity follows the pelvis. `ragdoll.recover` (or `autoGetUp`) places the character as
   it lies and blends into the nearest get-up clip. Event `ragdoll.state`. `ragdoll.create` adds the component.
   Ragdolls at rest sleep, and the scene setting `ragdollBudget` (16) bounds how many keep simulating.
+- **Ragdolls cost less.** 20 simulating ragdolls take about 5 ms a physics step on one thread instead of 6, and 3 ms
+  with job threads (ragdolls are solved apart from each other, with the same results); animated and sleeping crowds
+  cost about a third less (Apple M5, Release).
 - Fixed: a `Joint3D` inside a prefab that names another entity of the prefab now joins the one of its own instance; in
   a second instance it used to join the first instance's.
 - Fixed: a 3D collider with an offset on a body turned exactly half a turn had its offset left unturned.
