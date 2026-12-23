@@ -336,7 +336,7 @@ export default class Walker extends Behaviour {
 
   (`connected` left out = the world.) The plank turns about the z axis, stays on its pivot however the character pushes, and a character standing on its +x half takes the +x end down.
 
-  **A rope bridge** is a row of dynamic planks hinged to each other, the first and the last hinged to the world. Nothing needs tuning: a chain of three or more jointed dynamic bodies gets extra solver iterations and a little drag by itself, so it hangs still and falls asleep within a few seconds (a body in a chain is about 1 m long and 5 to 10 kg; planks 1 m wide or more are the easy case). Build the planks in a script when the scene starts, so a level only says where the bridge goes:
+  **A rope bridge** is a row of dynamic planks hinged to each other, the first and the last hinged to the world. Nothing needs tuning: a chain of three or more jointed dynamic bodies gets extra solver iterations and a little drag by itself, so it hangs still and falls asleep within a few seconds (`RigidBody3D.chainDrag: 0` takes the drag off a chain that must swing and fall freely, such as the parts of a ragdoll; a body in a chain is about 1 m long and 5 to 10 kg; planks 1 m wide or more are the easy case). Build the planks in a script when the scene starts, so a level only says where the bridge goes:
 
   ```js
   import { Behaviour, world } from "factoria";

@@ -340,6 +340,7 @@ public:
     void init(const PhysicsSettings& s) { settings_ = s; }
     void reset();
     void step(World& world, float dt);
+    void skip_step() { skipped_ = true; }  // see Physics::skip_step
     std::optional<RaycastHit> raycast(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                       const RaycastOptions& opt);
     std::vector<RaycastHit> raycast_all(World& world, Vec3 origin, Vec3 dir, float maxDistance,
@@ -399,6 +400,7 @@ private:
         float gravityScale = 1.0f, damping = 0.0f, angDamping = 0.0f;
         float friction = 0.4f, restitution = 0.0f;
         std::int32_t layer = 0, mask = -1;
+        std::uint64_t group = 0;  // hash of Collider3D.noCollideGroup (0 = none): the same group never collides
         // Shape: Box and Sphere have their own exact code; Capsule, Convex, Mesh and Heightfield go through the convex cores
         // of shape3d.h (`general()`).
         enum class Kind { Box, Sphere, Capsule, Convex, Mesh, Heightfield } kind = Kind::Box;
@@ -419,7 +421,8 @@ private:
         bool jointed = false;       // has a Joint3D: always a rotating rigid body
         bool startChecked = false;  // the start-overlap check ran for this body
         float carry = 0.0f;         // fraction of a sub-step's move left undone because of too many impacts
-        float chainDrag = 0.0f;     // extra velocity damping (1/s) of a joint chain's body
+        float chainDrag = 0.0f;     // > 0 for a body of a joint chain (the joint code reads it as that mark)
+        float jointDrag = 1.0f;     // RigidBody3D.chainDrag: the extra velocity damping (1/s) of that body in a chain
         int iterations = 8;         // solver iterations per sub-step for the constraints of this body
         bool navObstacle = false;   // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
         bool navWalkable =
@@ -439,9 +442,12 @@ private:
         bool rotated = false;
         // Rotation dynamics: a dynamic box (or rigid sphere) without lockRotation is turned by contacts. `orient` is the
         // authority between steps (the Transform is written from it; `lastEuler` is what was written, so a different Transform
-        // value means gameplay turned the body and `orient` is re-read from it). invI = inverse inertia, body frame.
+        // value means gameplay turned the body and `orient` is re-read from it). `parentAx` is the parent's world rotation
+        // `lastEuler` is relative to: when the parent turns, `orient` turns with it, without a trip through the angles.
+        // invI = inverse inertia, body frame.
         bool rotDyn = false;
         bool rotDirty = false;  // orientation changed this step: Transform.rotation must be rewritten
+        Vec3 parentAx[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         bool originDirty =
             false;  // the box turned about an offset collider centre: the entity origin must be rewritten
         Quat orient;
@@ -469,6 +475,13 @@ private:
         std::uint64_t sleepGroup = 0;
         std::uint64_t seen = 0;
         int proxy = Broadphase3D::kNone;  // its leaf in Physics3D::bp_ (enabled bodies with a shape only)
+        // On a bone (BoneAttachment): the animation places it, and it takes its velocity from the poses of two steps.
+        bool held = false;
+        std::uint64_t heldStep = 0;    // the step `heldCenter`, `heldQuat` and `heldStamp` are of (0 = none)
+        std::uint64_t heldStamp = 0;   // what makes a change of pose a jump (see bone_stamp)
+        Vec3 heldCenter;               // the collider's centre at that step's pose
+        Quat heldQuat;                 // and its orientation
+        Vec3 heldRawVel, heldRawSpin;  // the last speeds measured, also the ones taken for a jump
         // What a sleeping body's neighbours depend on: when any of it changes (a platform resized, disabled, made dynamic...)
         // the body and the bodies that touched it wake up.
         struct Sig {
@@ -477,6 +490,7 @@ private:
             float mass, gravityScale, radius;
             Vec3 half, offset, ax[3];
             std::int32_t layer, mask;
+            std::uint64_t group;
             Kind kind;
             float segHalf;
             Vec3 gscale;
@@ -493,7 +507,7 @@ private:
                        rotDyn == o.rotDyn && mass == o.mass && gravityScale == o.gravityScale &&
                        std::fabs(radius - o.radius) <= 1e-5f * std::max(1.0f, radius) && near(half, o.half) &&
                        near(offset, o.offset) && ax[0] == o.ax[0] && ax[1] == o.ax[1] && ax[2] == o.ax[2] &&
-                       layer == o.layer && mask == o.mask && kind == o.kind &&
+                       layer == o.layer && mask == o.mask && group == o.group && kind == o.kind &&
                        std::fabs(segHalf - o.segHalf) <= 1e-5f * std::max(1.0f, segHalf) && near(gscale, o.gscale) &&
                        data == o.data;
             }
@@ -513,6 +527,7 @@ private:
                     {ax[0], ax[1], ax[2]},
                     layer,
                     mask,
+                    group,
                     kind,
                     segHalf,
                     gscale,
@@ -595,6 +610,7 @@ private:
         std::vector<int> chainSize, carrier;
         std::vector<char> inJoint, charCarried, inScope, loaded, isMover, isSpecial, supported, hold, ready;
         std::vector<std::size_t> carriable, riders, toiBodies, movers, special, groupOf, root;
+        std::vector<std::size_t> boneBodies;  // the bodies on bones that take a velocity in this step
         std::vector<Vec3> disp;  // all zero between uses (an island zeroes its members' entries when it is done)
         std::vector<float> reach, fastest, speeds;
         std::vector<int> size, restless;
@@ -947,6 +963,7 @@ private:
                b.type == BodyType::Static && !b.navWalkable;
     }
     float lastDt_ = 1.0f / 60.0f;  // the last step's dt (character pushes turn a move into a speed)
+    bool skipped_ = false;         // skip_step() since the last step: the last poses of the bone bodies are too old
     CharacterMoveResult move_character_body(World& world, Body& b, Vec3 delta);
 };
 

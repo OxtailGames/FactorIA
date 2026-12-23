@@ -243,6 +243,9 @@ std::vector<Mat4> skin_palette(const SkeletonAsset& sk, const Pose& pose, int sk
 
 namespace {
 
+// A written `time` that moves more than this is a jump of the pose, not a move (BoneAttachment velocities).
+constexpr float kSeekCut = 0.1f;
+
 void emit(World& w, const std::string& name, Entity source, Json data) {
     data["id"] = w.id_of(source);
     w.events().game.push_back(GameEvent{name, std::move(data), source});
@@ -524,10 +527,12 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, c
     }
     AnimSource next;
     next.clip = idx;
-    if (fade.time > 0.0f && playing >= 0 && (playing != idx || blended))
+    if (fade.time > 0.0f && playing >= 0 && (playing != idx || blended)) {
         fade_out_top(a, next, fade);
-    else
+    } else {
         rt.sources.clear();
+        rt.cutPending = true;
+    }
     reset_fade_rules(rt);
     rt.sources.push_back(next);
     rt.activeClip = a.clip = std::string(clip);
@@ -619,10 +624,12 @@ bool apply_blend(World& w, Entity e, Animator& a, const std::string& name, const
     if (b.def->sync) phase = anim_blend_shared_phase(b, std::size_t(b.dominant), 0.0f, next.loop);
     anim_blend_place(b, phase, next.loop);  // the dominant clip starts at its beginning, the others in step with it
     b.fresh = true;
-    if (fade.time > 0.0f && current_clip(rt) >= 0)
+    if (fade.time > 0.0f && current_clip(rt) >= 0) {
         fade_out_top(a, next, fade);
-    else
+    } else {
         rt.sources.clear();
+        rt.cutPending = true;
+    }
     reset_fade_rules(rt);
     rt.sources.push_back(std::move(next));
     show_dominant(rt.sources.back());
@@ -1455,6 +1462,8 @@ void animator_apply_pose(Animator& a, const Pose& pose) {
     static std::atomic<std::uint64_t> counter{
         0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (rt.cutPending) ++rt.cuts;
+    rt.cutPending = false;
 }
 
 namespace {
@@ -1741,6 +1750,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             if (a.clip.empty()) {
                 rt.activeClip.clear();
                 rt.sources.clear();
+                rt.cutPending = true;
                 a.time = rt.lastTime = 0.0f;
             } else {
                 auto r = play_clip(w, e, a, a.clip, a.fade);
@@ -1751,6 +1761,15 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             }
         }
         if (a.time != rt.lastTime) {  // a script seeked: no events for the jump
+            // A long one (the shorter way round a loop) is a cut for the bodies on bones too; a script that moves the
+            // time by hand every step is not.
+            float jump = std::fabs(a.time - rt.lastTime);
+            const int playing = current_clip(rt);
+            if (const float length = playing >= 0 ? clip_ref(rt, playing).duration : 0.0f; a.loop && length > 0.0f) {
+                jump = std::fmod(jump, length);
+                jump = std::min(jump, length - jump);
+            }
+            if (jump > kSeekCut) rt.cutPending = true;
             if (!rt.sources.empty() && rt.sources.back().blend.def) {
                 AnimSource& top = rt.sources.back();
                 anim_blend_seek(top.blend, a.time, a.loop);
@@ -2027,6 +2046,7 @@ Result<void> animator_stop(World& w, Entity e) {
     a->rt.activeClip.clear();
     a->rt.sources.clear();
     reset_fade_rules(a->rt);
+    a->rt.cutPending = true;
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
     publish_blend(*a);

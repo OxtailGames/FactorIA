@@ -4494,7 +4494,13 @@ static void register_physics3d(TypeRegistry& r) {
                "true = collisions and friction never turn this body (a dynamic box, or a sphere with rollWithMotion = "
                "false): it stays upright and slides, as boxes did before rotation dynamics. Use it for characters and "
                "upright crates. angularVelocity and Transform.rotation written by gameplay still turn it. A "
-               "rollWithMotion sphere is never turned by contacts either way.");
+               "rollWithMotion sphere is never turned by contacts either way.")
+        .field("chainDrag", &RigidBody3D::chainDrag,
+               "Extra damping (1/s, linear and angular) of a dynamic body that is part of a chain of three or more "
+               "jointed dynamic bodies, so that a rope bridge settles. Such a body falls and swings slower than a free "
+               "one (at about 10 m/s at most with 1). 0 turns it off: use it for ragdolls and chains that must swing "
+               "or fall at full speed. Default 1; no effect outside such a chain.")
+        .range(0, 1000);
 
     r.add<Collider3D>(
          "Collider3D",
@@ -4547,6 +4553,11 @@ static void register_physics3d(TypeRegistry& r) {
         .field("layer", &Collider3D::layer, "Collision category of this collider, 0..31.")
         .range(0, 31)
         .field("mask", &Collider3D::mask, "Bitmask of layers this collider collides with. -1 = all layers.")
+        .field("noCollideGroup", &Collider3D::noCollideGroup,
+               "Colliders with the same non-empty value do not collide with each other: no contacts, no trigger events "
+               "between them, whatever their layer and mask say (the bones of one ragdoll, the parts of one machine). "
+               "Raycasts, shape casts and overlap queries still find them. A CharacterController3D has no group: keep "
+               "it off its own bone colliders with layer and mask. Empty = no group.")
         .field("navObstacle", &Collider3D::navObstacle,
                "true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): "
                "it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the "

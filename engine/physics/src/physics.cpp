@@ -104,8 +104,13 @@ void Physics::sync(World& world) {
         }
 }
 
+void Physics::skip_step() {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->skip_step();
+}
+
 void Physics::step(World& world, float dt) {
-    if (dt <= 0.0f) return;
+    if (dt <= 0.0f) return skip_step();
     impl_->p2d.step(world, dt);
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) {

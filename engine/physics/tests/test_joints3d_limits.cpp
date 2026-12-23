@@ -845,3 +845,18 @@ TEST_CASE("3d joint frames: a ball's cone, a slider's rail, a distance joint's l
     CHECK(length(f->anchor - Vec3{12, 1, 0}) < 1e-4f);
     CHECK(f->problem.find("RigidBody3D") != std::string::npos);
 }
+
+TEST_CASE("3d joints: a hinge, a ball and a fixed joint hold a body of a hundred tonnes") {
+    for (JointType3D type : {JointType3D::Hinge, JointType3D::Ball, JointType3D::Fixed}) {
+        CAPTURE(static_cast<int>(type));
+        Sim s;
+        const Entity e = add_box(s.world, "container", {0, -1.5f, 0}, {2, 3, 2}, true);
+        s.world.get<RigidBody3D>(e)->mass = 100000.0f;
+        Joint3D& j = s.world.add<Joint3D>(e);
+        j.type = type;
+        j.anchor = {0, 1.5f, 0};
+        j.axis = {0, 0, 1};
+        s.run(120);
+        CHECK(length(s.world.world_position(e) - Vec3{0, -1.5f, 0}) < 0.05f);
+    }
+}
