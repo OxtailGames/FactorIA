@@ -299,8 +299,7 @@ void Editor::at_section_AG(AtScript& at) {
         }
         // a grid, so that the whole graph fits the canvas and every node and arrow is drawn
         Json layout = Json::object();
-        for (int i = 0; i < 200; ++i)
-            layout["s" + std::to_string(i)] = Json::array({(i % 10) * 300, (i / 10) * 96});
+        for (int i = 0; i < 200; ++i) layout["s" + std::to_string(i)] = Json::array({(i % 10) * 300, (i / 10) * 96});
         layout["entry"] = Json::array({-200, 0});
         layout["*"] = Json::array({-200, 96});
         const Json doc = Json::object({{"format", "factoria.animgraph/1"},

@@ -272,8 +272,8 @@ void AnimGraphPanel::apply_undo(const Json& entry, bool forward) {
     const AnimGraphEdit e = m.restore(entry["$animgraph"]);
     if (!e.ok) {
         // The step is gone from the history (kept, it would block every older one): say so.
-        status_ = std::string("Could not ") + (forward ? "redo" : "undo") + " a graph edit, so that step was dropped: " +
-                  e.error;
+        status_ = std::string("Could not ") + (forward ? "redo" : "undo") +
+                  " a graph edit, so that step was dropped: " + e.error;
         ed_.notify(status_, 2);
         return;
     }
@@ -2785,8 +2785,8 @@ void AnimGraphPanel::draw_check_tab() {
         tip("Select what it is about.");
         ed_.at_track("ag:finding:show" + std::to_string(i));
         // A blend space with a hole comes with a clip still to be chosen: it is filled in the blend editor, not by a button.
-        if (const Json& fix = get(f, "fix");
-            fix.is_object() && !text(fix, "command").empty() && get(fix, "args").dump().find("<the clip") == std::string::npos) {
+        if (const Json& fix = get(f, "fix"); fix.is_object() && !text(fix, "command").empty() &&
+                                             get(fix, "args").dump().find("<the clip") == std::string::npos) {
             ImGui::SameLine();
             ImGui::BeginDisabled(!blocked().empty());
             if (ImGui::SmallButton("Fix") && commit(model_->run(text(fix, "command"), get(fix, "args")))) run_check();

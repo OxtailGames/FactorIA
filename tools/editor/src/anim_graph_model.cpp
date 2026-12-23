@@ -132,8 +132,8 @@ std::vector<Vec2> bowed_path(const AnimView& v, const AnimViewEdge& e, Vec2 from
         std::vector<Vec2> path;
         for (int k = 0; k <= 16; ++k) {
             const float t = float(k) / 16.0f, u = 1.0f - t;
-            path.push_back(Vec2{u * u * p0.x + 2 * u * t * c.x + t * t * p1.x,
-                                u * u * p0.y + 2 * u * t * c.y + t * t * p1.y});
+            path.push_back(
+                Vec2{u * u * p0.x + 2 * u * t * c.x + t * t * p1.x, u * u * p0.y + 2 * u * t * c.y + t * t * p1.y});
         }
         if (!crosses_a_node(v, path, e.from, e.to)) return path;
     }

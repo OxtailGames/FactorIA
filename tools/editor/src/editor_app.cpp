@@ -1702,12 +1702,12 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
         if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) modeler_.paint->invalidate();
     // Commands that write or delete project files: the Project panel reads the folder again (it never walks the disk per frame).
     // vfx.play and vfx.stop change the running game only (they write no file), and a game plays many of them: no rescan for those.
-    if (const CommandInfo* ci = engine_->commands().info(name);
-        ci && !ci->readOnly && name != "vfx.play" && name != "vfx.stop" && name != "animator.set" &&
-        name != "animator.trigger")
-        for (const char* prefix : {"fs.", "assets.", "prefab.", "material.", "image.", "vector.", "sfx.", "vfx.",
-                                   "audio.", "review.pick", "scene.save", "scene.format", "scene.import_ascii",
-                                   "scene.ascii_edit", "model.paint.", "animator."})
+    if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly && name != "vfx.play" &&
+                                                                name != "vfx.stop" && name != "animator.set" &&
+                                                                name != "animator.trigger")
+        for (const char* prefix :
+             {"fs.", "assets.", "prefab.", "material.", "image.", "vector.", "sfx.", "vfx.", "audio.", "review.pick",
+              "scene.save", "scene.format", "scene.import_ascii", "scene.ascii_edit", "model.paint.", "animator."})
             if (name.rfind(prefix, 0) == 0) {
                 project_files_changed();
                 break;

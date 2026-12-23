@@ -18,7 +18,7 @@ The window floats and grows when a graph is opened.
 
 States are boxes: a clip state, a blend space (green) or a machine (blue, with a double frame). **entry** points at the state the level starts in,
 **any state** holds the transitions that apply whatever plays, and inside a machine **exit** is where it is left from. Arrows are the transitions, with
-their condition; several between two states lie side by side. A graph without positions is laid out by itself (the same way every time); the first node
+their condition; several between two states lie side by side, and one that would run over another state bows round it. A graph without positions is laid out by itself (the same way every time); the first node
 you move saves the positions in the file's `layout`. The positions of inline fields are kept by the editor only, not written to the scene.
 
 Double click a machine (or Enter) to look inside; the breadcrumb on the toolbar and Escape go back out.
@@ -63,7 +63,11 @@ the fade's progress, the clips and weights, the layers and the last transitions 
 values (`animator.set`, not saved) and a button per trigger, and the toolbar has **Pause** and **Step**. **Scrub** picks a state, a time and parameter
 values and shows what would play there (`animator.scrub`), without touching the game.
 
+A blend space plays on a 3D (glTF) Animator only: a 2D one says so in the console when it enters such a state.
+
 ## When it cannot edit
 
 The diagram is read-only while the game runs or when the file is read-only, and says so. When the file changes on disk the panel reads it again and
-says so. A command that refuses an edit leaves the graph as it was and shows the reason and the hint.
+says so. A command that refuses an edit leaves the graph as it was and shows the reason and the hint. An edit that
+breaks an inline field of an Animator in an open scene is made, and the warning is shown. Undo does not write over a file
+that somebody else changed after the edit: it says so, and that step is dropped from the history.
