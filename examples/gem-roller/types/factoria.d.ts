@@ -4448,6 +4448,32 @@ declare module "factoria" {
   }
 
   /**
+   * Going limp, getting up, being hit and being held, for a character with a Ragdoll component and its bodies (ragdoll.create makes both; docs/animation/ANIMATION_RAGDOLL.md). The same as the ragdoll.* commands. The change happens in the next fixed step, which emits the event ragdoll.state {id, state, previous, clip?, blocked?}.
+   */
+  export interface RagdollAPI {
+    /**
+     * Makes the character go limp: its bodies leave their bones with the pose and speed they have. `impulse` (newton seconds, world axes) is shared by the bodies, or goes to the body of `bone` only. Returns the Ragdoll.state ("ragdoll"). Throws for an entity without a Ragdoll or bodies.
+     */
+    activate(entity: Entity | string, options?: { impulse?: Vec3Like; bone?: string }): string;
+    /**
+     * Gets a limp character up, with the get-up clip nearest to how it lies. Returns the Ragdoll.state ("gettingUp"); without ground under it or room to stand it goes back to "ragdoll" in that step and tries again. Every hold of grab() is let go as soon as it is asked. Throws when the character is not limp.
+     */
+    recover(entity: Entity | string): string;
+    /**
+     * A blow: the struck bone and below goes physical, takes `impulse` (newton seconds; with `point` it spins too), is left with `strength` of its muscles (0.1) and returns to the animation over `duration` seconds (0.6). `entity` is the character or the body a raycast hit. At least Ragdoll.fallImpulse knocks it down; a lighter blow is `ignored` while it gets up.
+     */
+    hit(entity: Entity | string, options: { impulse: Vec3Like; bone?: string; point?: Vec3Like; duration?: number; strength?: number }): { state: string; bone: string; knockedDown: boolean; ignored: boolean };
+    /**
+     * Holds a bone with a joint to a world point or an entity (a crate or hook without a joint of its own is tied both ways; a hand is followed). Call it again with a new `to` to drag. Held by the pelvis it goes limp. `breakForce` (newtons) lets go by itself. Every end of a hold sends the event ragdoll.released {id, bone, broken}; moving it does not. `joint` is the id of the entity with the Joint3D.
+     */
+    grab(entity: Entity | string, options: { to: Vec3Like | Entity | string; bone?: string; breakForce?: number; strength?: number }): { state: string; joint: string };
+    /**
+     * Lets go of the hold on `bone`, or of all of them. The part blends back into the animation over Ragdoll.blendTime. Returns how many holds there were.
+     */
+    release(entity: Entity | string, options?: { bone?: string }): number;
+  }
+
+  /**
    * One row of a data table as a plain object {column: value}, in column order, computed columns evaluated. A game can type the rows of its tables (see DataTableRows).
    * @since 0.57.0
    */
@@ -6597,6 +6623,11 @@ declare module "factoria" {
    * @since 0.72.0
    */
   export const voxel: VoxelAPI;
+
+  /**
+   * Ragdolls: make a character go limp, with a shove, get it up, hit it and drag it around.
+   */
+  export const ragdoll: RagdollAPI;
 
   /**
    * The data tables of the project (*.table.json): typed rows read by name, with queries.
@@ -11691,6 +11722,10 @@ declare module "factoria" {
      * true = collisions and friction never turn this body (a dynamic box, or a sphere with rollWithMotion = false): it stays upright and slides, as boxes did before rotation dynamics. Use it for characters and upright crates. angularVelocity and Transform.rotation written by gameplay still turn it. A rollWithMotion sphere is never turned by contacts either way.
      */
     lockRotation: boolean;
+    /**
+     * Extra damping (1/s, linear and angular) of a dynamic body that is part of a chain of three or more jointed dynamic bodies, so that a rope bridge settles. Such a body falls and swings slower than a free one (at about 10 m/s at most with 1). 0 turns it off: use it for ragdolls and chains that must swing or fall at full speed. Default 1; no effect outside such a chain.
+     */
+    chainDrag: number;
   }
   /**
    * Collision shape for 3D physics: box, sphere, capsule, convex hull, triangle mesh or heightfield (terrain). Boxes, capsules and meshes are ORIENTED: they follow the entity's world rotation (parents included), so a box rotated 45 degrees blocks at its rotated edge. Scaled by the Transform scale. A `mesh` collider is for level geometry and needs a static body (no RigidBody3D, or type static): a dynamic or kinematic body with one is reported as an error and ignored. The same holds for a `heightfield`, whose grid of heights is the Heightfield3D on the same entity.
@@ -11752,6 +11787,10 @@ declare module "factoria" {
      */
     mask: number;
     /**
+     * Colliders with the same non-empty value do not collide with each other: no contacts, no trigger events between them, whatever their layer and mask say (the bones of one ragdoll, the parts of one machine). Raycasts, shape casts and overlap queries still find them. A CharacterController3D has no group: keep it off its own bone colliders with layer and mask. Empty = no group.
+     */
+    noCollideGroup: string;
+    /**
      * true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the affected cells are marked again each time it moves, so nav.findPath goes around it. Use it on anything that moves or is removed during play; static level geometry needs nothing.
      * @since 0.3.0
      */
@@ -11809,17 +11848,17 @@ declare module "factoria" {
     set holes(value: Uint8Array | readonly number[]);
   }
   /**
-   * Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a ball joint (rope link, ragdoll shoulder) or a fixed joint (welds the two bodies). Solved together with the contacts. Put it on the body that swings; set `connected` to the other entity (empty = the world). A jointed dynamic body is always a rotating rigid body. Bodies joined together fall asleep together once the whole chain is at rest (a motor keeps its bodies awake), so a settled rope bridge costs nothing. A chain of three or more jointed bodies is solved with extra iterations, so planks of any width hang still without heavy damping. The joint holds the pose the bodies have when it is created (autoAnchor); hinge limits are angles relative to that pose.
+   * Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a ball joint (rope link, ragdoll shoulder, with a swing cone and a twist range), a fixed joint (welds the two bodies), a slider (piston, drawer, lift), a distance joint (rod, rope, spring) or a sixDof joint (each of three translations and three rotations locked, free or limited). Solved together with the contacts. Put it on the body that moves; set `connected` to the other entity (empty = the world). A jointed dynamic body is always a rotating rigid body. Bodies joined together fall asleep together once the whole chain is at rest (a speed motor keeps its bodies awake), so a settled rope bridge costs nothing. With breakForce or breakTorque it breaks under load. A chain of three or more jointed bodies is solved with extra iterations, so planks of any width hang still without heavy damping, and jointed bodies of very different masses with more still. A body held by a joint moves no faster than 1000 m/s and turns no faster than 1000 rad/s. The joint holds the pose the bodies have when it is first simulated (autoAnchor); limits are measured from that pose, which is saved in `reference`, so a scene saved with a door half open loads with the same limits.
    * 
    * Category: Physics
    * @since 0.2.0
    */
   export interface Joint3DComponent {
     /**
-     * hinge: rotation about `axis` only. ball: free rotation about the anchor point. fixed: no relative movement at all.
+     * hinge: rotation about `axis` only. ball: free rotation about the anchor point (swingLimit and the twist limits bound it). fixed: no relative movement at all. slider: movement along `axis` only, no rotation. distance: the two anchor points are kept a length apart (rigid, between limits, or on a spring); the bodies turn freely. sixDof: each translation (linearX, linearY, linearZ) and rotation (angularX, angularY, angularZ) about the joint's own axes is locked, free or limited, each with an optional motor and spring. Its axes: Z is `axis`, X is `swingAxis`, Y = Z x X (with the defaults, this entity's local axes).
      * @since 0.2.0
      */
-    type: "hinge" | "ball" | "fixed";
+    type: "hinge" | "ball" | "fixed" | "slider" | "distance" | "sixDof";
     /**
      * The other body's entity id. Empty (leave it out, null or "") = the world: the anchor point stays where it is. The entity needs a RigidBody3D (any type) or a Collider3D.
      * @since 0.2.0
@@ -11833,49 +11872,86 @@ declare module "factoria" {
     get anchor(): Vec3;
     set anchor(value: Vec3Like);
     /**
-     * Joint point in the connected entity's local space, or a world position when `connected` is empty. Ignored while autoAnchor is true.
+     * Joint point in the connected entity's local space, or a world position when `connected` is empty. Ignored while autoAnchor is true, except by a distance joint, which always uses it.
      * @since 0.2.0
      */
     get connectedAnchor(): Vec3;
     set connectedAnchor(value: Vec3Like);
     /**
-     * true (default): connectedAnchor is computed from `anchor` when the joint is created, so the bodies stay joined exactly where they are. false: use connectedAnchor as given (the bodies are pulled together).
+     * true (default): connectedAnchor is computed from `anchor` when the joint is created, so the bodies stay joined exactly where they are. false: use connectedAnchor as given (the bodies are pulled together). A distance joint ignores it (its two points are apart by design).
      * @since 0.2.0
      */
     autoAnchor: boolean;
     /**
-     * hinge: the rotation axis [x, y, z] in THIS entity's local space (normalized).
+     * [x, y, z] in THIS entity's local space (normalized): the hinge's rotation axis, the slider's direction of movement, the ball joint's twist axis and the centre of its swing cone, a sixDof joint's Z axis (its twist axis).
      * @since 0.2.0
      */
     get axis(): Vec3;
     set axis(value: Vec3Like);
     /**
-     * hinge: keep the angle between lowerLimit and upperLimit.
+     * hinge, slider, distance: keep the value between lowerLimit and upperLimit. A ball joint has its own swing and twist limits and ignores this.
      * @since 0.2.0
      */
     useLimits: boolean;
     /**
-     * hinge: lowest angle in degrees, relative to the pose the joint was created in (0 there).
+     * hinge: lowest angle in degrees, relative to the reference pose (0 there). slider: lowest position in meters along `axis` (0 in the reference pose, or at connectedAnchor when autoAnchor is false). distance: shortest length in meters (below 0 counts as 0).
      * @since 0.2.0
      */
     lowerLimit: number;
     /**
-     * hinge: highest angle in degrees (same reference).
+     * hinge: highest angle in degrees. slider: highest position in meters. distance: longest length in meters.
      * @since 0.2.0
      */
     upperLimit: number;
     /**
-     * hinge: drive the joint at motorSpeed (a wheel, an opening door).
+     * ball: the most `axis` may lean away from where it pointed in the reference pose, in degrees: a cone. Turning about `swingAxis` when swingLimit2 differs. 180 (default) = free; other values go up to 179.
+     */
+    swingLimit: number;
+    /**
+     * ball: the cone's half angle for turning about axis x swingAxis, making it elliptical (a shoulder or hip goes further one way than the other). 0 (default) = the same as swingLimit.
+     */
+    swingLimit2: number;
+    /**
+     * ball, elliptical cone: the direction [x, y, z] in THIS entity's local space that swingLimit turns about; only its part perpendicular to `axis` counts. [0, 0, 0] (default) = the engine picks one, so set it when swingLimit2 differs from swingLimit. sixDof: the joint's X axis ([0, 0, 0] = this entity's +X when `axis` is [0, 0, 1]).
+     */
+    get swingAxis(): Vec3;
+    set swingAxis(value: Vec3Like);
+    /**
+     * ball: lowest twist about `axis` in degrees from the reference pose. -180 (default) = no lower limit.
+     */
+    twistLowerLimit: number;
+    /**
+     * ball: highest twist about `axis` in degrees from the reference pose. 180 (default) = no upper limit.
+     */
+    twistUpperLimit: number;
+    /**
+     * distance: the rest length in meters between the two anchor points. 0 (default) = the length they are apart when the joint is first simulated. Without a spring and with useLimits on, only the limits count (a rope).
+     */
+    length: number;
+    /**
+     * distance: hold `length` with a spring (springHertz, dampingRatio) instead of rigidly; useLimits still bounds how far it stretches.
+     */
+    enableSpring: boolean;
+    /**
+     * distance spring: stiffness in cycles per second (1 = one bounce a second, whatever the mass; 4..8 is a stiff suspension). 0 = the spring does nothing.
+     */
+    springHertz: number;
+    /**
+     * distance spring: 0 = bounces forever, 1 = returns without overshooting; 0.2..0.7 suits a vehicle.
+     */
+    dampingRatio: number;
+    /**
+     * hinge, slider: drive the joint at motorSpeed (a wheel, an opening door, a lift).
      * @since 0.2.0
      */
     useMotor: boolean;
     /**
-     * hinge motor: target speed in degrees/second of this body relative to the connected one, about the axis.
+     * Motor target speed of this body relative to the connected one, about or along `axis`: degrees/second for a hinge, meters/second for a slider.
      * @since 0.2.0
      */
     motorSpeed: number;
     /**
-     * hinge motor: the most torque in newton-meters the motor may apply; a heavy or loaded body needs more.
+     * The most the motor may apply: newton-meters for a hinge, newtons for a slider (more than mass * 9.81 to lift a body), newton-meters for the orientation motor of a ball or sixDof joint (motorHertz); 0 = no motor.
      * @since 0.2.0
      */
     maxMotorTorque: number;
@@ -11885,20 +11961,255 @@ declare module "factoria" {
      */
     collideConnected: boolean;
     /**
-     * Resistance to the two bodies turning relative to each other, per second: each physics sub-step the relative angular velocity (about the axis for a hinge, every axis for a ball joint) is divided by 1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; 2..5 stops a rope-bridge plank ringing. A chain of 3+ bodies already settles without it.
+     * Resistance to the two bodies turning relative to each other, per second: each physics sub-step the relative angular velocity (about the axis for a hinge, every axis for a ball, distance or sixDof joint) is divided by 1 + damping * dt. 0 (default) = free; 1 takes the swing out of a door in a few seconds; 2..5 stops a rope-bridge plank ringing. A chain of 3+ bodies already settles without it.
      * @since 0.3.0
      */
     damping: number;
     /**
-     * Runtime: the current hinge angle in degrees, relative to the creation pose. Read-only.
+     * Written by the engine the first time the joint is simulated: the pose limits and angles are measured from (18 numbers, not meant to be edited). It is saved with the scene. Changing type, connected, axis, anchor or autoAnchor takes it again from the pose then, as does connectedAnchor when it names a point of the `connected` body (autoAnchor false, or a distance joint); set it to [] to do that yourself after moving or turning a body by hand, also for a duplicated or pasted copy of a joint to the world, which keeps the original's. The slider position and the distance length in it follow the entity's scale (an instance twice as big has them doubled; lowerLimit, upperLimit and length stay in meters). A prefab made from an entity leaves it out for a joint to the world or to a body outside the prefab, so each instance takes its own, and prefab.overrides, prefab.apply and prefab.revert do not count it as a difference. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     */
+    get reference(): Float32Array;
+    set reference(value: Float32Array | readonly number[]);
+    /**
+     * Written by the engine: the `connected` entity `reference` was taken against.
+     */
+    get referenceBody(): Entity | null;
+    set referenceBody(value: EntityLike);
+    /**
+     * Runtime: the current hinge angle in degrees, relative to the reference pose; a sixDof joint's twist about its Z axis (about X or Y when that is the only axis it turns about). 0 for the other types. Read-only.
      * @since 0.2.0
      */
     readonly angle: number;
     /**
-     * Runtime, read only: true while a motor (useMotor with a non-zero motorSpeed) cannot turn the joint: the relative speed stayed below a tenth of motorSpeed for a quarter of a second, e.g. a gate pushing against a wall, or a maxMotorTorque too low for the load. False when the hinge simply reached its limit. Scripts read it to open another way or raise the torque. Read-only.
+     * Runtime, read only: a slider's position along `axis` in meters (the value the limits bound), or a distance joint's current length. 0 for the other types. Read-only.
+     */
+    readonly translation: number;
+    /**
+     * Runtime, read only: true while a motor (useMotor with a non-zero motorSpeed) cannot move the joint: the relative speed stayed below a tenth of motorSpeed for a quarter of a second, e.g. a gate pushing against a wall, or a maxMotorTorque too low for the load. False when the joint simply reached its limit. Scripts read it to open another way or raise the torque. hinge and slider only. Read-only.
      * @since 0.3.0
      */
     readonly stalled: boolean;
+    /**
+     * sixDof: movement along the joint's X axis. locked (default), free, or limited to linearLower.x .. linearUpper.x.
+     */
+    linearX: "locked" | "free" | "limited";
+    /**
+     * sixDof: movement along the joint's Y axis: locked, free, or limited to the y of linearLower and linearUpper.
+     */
+    linearY: "locked" | "free" | "limited";
+    /**
+     * sixDof: movement along the joint's Z axis (`axis`): locked, free, or limited to the z of linearLower and linearUpper.
+     */
+    linearZ: "locked" | "free" | "limited";
+    /**
+     * sixDof: swing about the joint's X axis: locked, free, or limited to angularLower.x .. angularUpper.x degrees. With angularY and angularZ locked it turns as a hinge does, full turns included; with another one unlocked a swing stays within 180 degrees.
+     */
+    angularX: "locked" | "free" | "limited";
+    /**
+     * sixDof: swing about the joint's Y axis: locked, free, or limited to the y of angularLower and angularUpper. Alone, as angularX, it turns as a hinge does.
+     */
+    angularY: "locked" | "free" | "limited";
+    /**
+     * sixDof: twist about the joint's Z axis (`axis`): locked, free, or limited to the z of angularLower and angularUpper.
+     */
+    angularZ: "locked" | "free" | "limited";
+    /**
+     * sixDof: lowest position in meters of each limited translation [x, y, z], from the reference pose.
+     */
+    get linearLower(): Vec3;
+    set linearLower(value: Vec3Like);
+    /**
+     * sixDof: highest position in meters of each limited translation [x, y, z].
+     */
+    get linearUpper(): Vec3;
+    set linearUpper(value: Vec3Like);
+    /**
+     * sixDof: lowest angle in degrees of each limited rotation [x, y, z], from the reference pose (-179 to 179). X and Y are the two components of the swing of the Z axis, Z is the twist about it.
+     */
+    get angularLower(): Vec3;
+    set angularLower(value: Vec3Like);
+    /**
+     * sixDof: highest angle in degrees of each limited rotation [x, y, z] (-179 to 179).
+     */
+    get angularUpper(): Vec3;
+    set angularUpper(value: Vec3Like);
+    /**
+     * sixDof: target speed in meters/second of this body along each joint axis [x, y, z]. Only the axes with a linearMotorForce have a motor.
+     */
+    get linearMotorSpeed(): Vec3;
+    set linearMotorSpeed(value: Vec3Like);
+    /**
+     * sixDof: the most force in newtons each translation motor [x, y, z] may apply; 0 (default) = no motor on that axis. A speed of 0 with a force is a brake.
+     */
+    get linearMotorForce(): Vec3;
+    set linearMotorForce(value: Vec3Like);
+    /**
+     * sixDof: target speed in degrees/second of this body about each joint axis [x, y, z]. Only the axes with an angularMotorTorque have a motor.
+     */
+    get angularMotorSpeed(): Vec3;
+    set angularMotorSpeed(value: Vec3Like);
+    /**
+     * sixDof: the most torque in newton-meters each rotation motor [x, y, z] may apply; 0 (default) = no motor on that axis. A speed of 0 with a torque is a brake.
+     */
+    get angularMotorTorque(): Vec3;
+    set angularMotorTorque(value: Vec3Like);
+    /**
+     * sixDof: stiffness in cycles per second of the spring of each translation [x, y, z] towards linearSpringRest, whatever the mass; 0 (default) = no spring on that axis.
+     */
+    get linearSpringHertz(): Vec3;
+    set linearSpringHertz(value: Vec3Like);
+    /**
+     * sixDof: damping ratio of each translation spring [x, y, z]: 0 = bounces on, 1 (default) = returns without overshooting.
+     */
+    get linearSpringDamping(): Vec3;
+    set linearSpringDamping(value: Vec3Like);
+    /**
+     * sixDof: the position in meters each translation spring [x, y, z] pulls towards.
+     */
+    get linearSpringRest(): Vec3;
+    set linearSpringRest(value: Vec3Like);
+    /**
+     * sixDof: stiffness in cycles per second of the spring of each rotation [x, y, z] towards angularSpringRest, whatever the inertia; 0 (default) = no spring on that axis.
+     */
+    get angularSpringHertz(): Vec3;
+    set angularSpringHertz(value: Vec3Like);
+    /**
+     * sixDof: damping ratio of each rotation spring [x, y, z]: 0 = swings on, 1 (default) = returns without overshooting.
+     */
+    get angularSpringDamping(): Vec3;
+    set angularSpringDamping(value: Vec3Like);
+    /**
+     * sixDof: the angle in degrees each rotation spring [x, y, z] pulls towards.
+     */
+    get angularSpringRest(): Vec3;
+    set angularSpringRest(value: Vec3Like);
+    /**
+     * ball, sixDof: the orientation motor's target as euler degrees [x, y, z] in this entity's local axes: its rotation relative to the connected body, counted from the reference pose ([0, 0, 0] = that pose). Needs motorHertz and maxMotorTorque. It may be written every step.
+     */
+    get targetRotation(): Vec3;
+    set targetRotation(value: Vec3Like);
+    /**
+     * hinge, ball, sixDof: stiffness of the orientation motor in cycles per second towards targetRotation, whatever the inertia; 0 (default) = no motor. 2..8 suits a limb. A hinge only turns about its axis, so only that part of targetRotation counts.
+     */
+    motorHertz: number;
+    /**
+     * hinge, ball, sixDof: damping ratio of the orientation motor: 1 (default) = reaches the target without overshooting, below 1 = springy.
+     */
+    motorDampingRatio: number;
+    /**
+     * The joint breaks when the force it applies, in newtons averaged over one physics step, goes over this: `broken` becomes true and the event "joint.broken" is sent. 0 (default) = never. A hanging mass pulls with mass * 9.81. The push that brings drifted anchors back together is not counted. A joint just made or loaded (or made again by broken = false) does not break in its first 0.2 s of simulation, neither by breakForce nor by breakTorque, while the solver finds its load; changing its fields does not start that time again.
+     */
+    breakForce: number;
+    /**
+     * The joint breaks when the torque it applies about the joint point (locked and limited rotations, motors, springs, damping), in newton-meters averaged over one physics step, goes over this; 0 (default) = never.
+     */
+    breakTorque: number;
+    /**
+     * true = the joint does nothing and the two bodies collide with each other again. Set by the engine when breakForce or breakTorque is passed (saved with the scene); a script may set it to let go without the event. Back to false the joint is made again as when the scene loads: with autoAnchor at the point where the bodies are now, with angles still counted from `reference` (set reference to [] to join them as they are now).
+     */
+    broken: boolean;
+    /**
+     * Runtime: the force [x, y, z] in newtons (world axes) the joint applied to this body, averaged over the last physics step; kept while the bodies sleep, 0 once broken. Read-only.
+     */
+    readonly reactionForce: Vec3;
+    /**
+     * Runtime: the torque [x, y, z] in newton-meters (world axes, about the joint point) the joint applied to this body, averaged over the last physics step. Read-only.
+     */
+    readonly reactionTorque: Vec3;
+  }
+  /**
+   * A character physics can take over: it falls, is hit, lies and gets up again (docs/animation/ANIMATION_RAGDOLL.md). `ragdoll.create` adds it, together with the bodies: the direct children with a BoneAttachment, a RigidBody3D and a Collider3D. Set `state` to "ragdoll" (or call ragdoll.activate) and each body leaves its bone with the pose and speed it has; the bones then follow the bodies and the entity follows the pelvis, while root motion, IK3D and the character controller of the character stop. Set `state` to "gettingUp" (or call ragdoll.recover) to stand up again: it picks the get-up clip nearest to how the body lies, stands there and blends back to the animation. The event `ragdoll.state` {id, state, previous, clip?, blocked?} tells of every change.
+   * 
+   * Category: Physics
+   */
+  export interface RagdollComponent {
+    /**
+     * animated: the bodies are kinematic and follow the bones. ragdoll: physics has them. gettingUp: coming back; written while physical it asks to get up, which waits until there is ground under the pelvis and room to stand (the field reads ragdoll meanwhile). Writing animated snaps back at once, with no blend; writing ragdoll while getting up lets go again.
+     */
+    state: "animated" | "ragdoll" | "gettingUp";
+    /**
+     * The pelvis: the bone the entity follows and that settling and getting up look at. Empty = the bone of the topmost body.
+     */
+    rootBone: string;
+    /**
+     * true: the bodies of this character also collide with each other (those a joint ties never do). Other ragdolls, copies of this one included, always collide with it.
+     */
+    selfCollision: boolean;
+    /**
+     * Names of the clips it gets up with, each starting as the body lies: ["get_up_front", "get_up_back"]. Empty = those two names, the ones the model or its Animator has. With none it blends to the present animation. Returns a plain-object COPY; assign a new value to write.
+     */
+    getUpClips: any;
+    /**
+     * Animator.state written when getting up ends, so the state machine goes on from there. Empty = the state is left as it is. ragdoll.create fills it with the state the Animator has.
+     */
+    resumeState: string;
+    /**
+     * true: it gets up by itself once it has settled.
+     */
+    autoGetUp: boolean;
+    /**
+     * m/s: the pelvis counts as slow under this speed.
+     */
+    settleSpeed: number;
+    /**
+     * Seconds the pelvis has to stay slow to be settled (counted in fixed steps).
+     */
+    settleTime: number;
+    /**
+     * Seconds of the blend from the lying pose into the get-up clip, and of the one from the clip back to the animation.
+     */
+    blendTime: number;
+    /**
+     * N*s given to the bodies at the next step they are physical, then set back to 0: what ragdoll.activate takes as `impulse`. All of the body gets the same change of speed (impulse / total mass), or only `impulseBone` does.
+     */
+    get impulse(): Vec3;
+    set impulse(value: Vec3Like);
+    /**
+     * The bone `impulse` hits, by its name or its rig role with side ("head", "hand_r"). Empty = the whole body. Set back to empty with `impulse`.
+     */
+    impulseBone: string;
+    /**
+     * Runtime: physical and slow for settleTime. Do not write it.
+     */
+    settled: boolean;
+    /**
+     * Engine state saved with the scene. Do not write it. Returns a plain-object COPY; assign a new value to write.
+     */
+    progress: any;
+    /**
+     * Engine state: the pose a get-up started from. Do not write it. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     */
+    get fromPose(): Float32Array;
+    set fromPose(value: Float32Array | readonly number[]);
+    /**
+     * Engine state: where the character was when the bodies were placed. Reading returns a typed-array COPY (writing into it changes nothing); assign a typed array or an array of numbers to write the whole field.
+     */
+    get anchor(): Float32Array;
+    set anchor(value: Float32Array | readonly number[]);
+    /**
+     * Muscles, 0..1: how hard the joints of the physical bodies (all of them when `state` is ragdoll, else those of `physicalFrom`) pull towards the animation's pose. 0 (default) = limp, 1 = holds the animation. The torque follows the mass and length each joint carries, so the same number suits a child and a giant. It is written to Joint3D.targetRotation, motorHertz and maxMotorTorque, which are given back when the muscles let go.
+     */
+    power: number;
+    /**
+     * Factor of `power` per bone, for that bone and everything below it (the nearest one wins): {"spine_2": 1, "arm_upper_l": 0.3}. Bone names or rig roles; 0..4, 1 where nothing is said. Returns a plain-object COPY; assign a new value to write.
+     */
+    strengths: any;
+    /**
+     * 0..1: how hard a physical pelvis is pulled to where the animation has it, weight included, so a powered body can stand and walk. 0 (default) = no pull, it falls.
+     */
+    balance: number;
+    /**
+     * Partial ragdoll: bone names or rig roles. While `state` is animated, the bodies of these bones and of everything below are physical, moved by `power`; the rest stay on their bones and the character goes on walking. ["arm_upper_l", "arm_upper_r"] = the arms, ["spine_1"] = above the hips, ["root"] (the pelvis) = all of it. Empty (default) = none. Returns a plain-object COPY; assign a new value to write.
+     */
+    physicalFrom: any;
+    /**
+     * N*s: a ragdoll.hit with at least this impulse makes the whole character go limp. 0 (default) = no hit does.
+     */
+    fallImpulse: number;
+    /**
+     * Engine state saved with the scene: the hits and grabs in flight and what the muscles replaced. Do not write it. Returns a plain-object COPY; assign a new value to write.
+     */
+    reactions: any;
   }
   /**
    * A walking character: a kinematic capsule that moves and slides. Move it with physics.moveCharacter(entity, [dx, dy, dz]) (Unity-style: you add gravity and jumping to the move yourself, using isGrounded) or set `velocity`. It slides along walls and ceilings, climbs steps up to stepOffset, will not climb slopes steeper than slopeLimit (it slides down them), stays on the ground going down ramps, is carried by the kinematic platform it stands on (carriedByPlatforms), weighs on the dynamic body below it (applyWeight, mass: a seesaw tips) and pushes the free dynamic bodies it walks into (pushStrength). Other bodies treat it as a kinematic capsule. The entity origin is the capsule centre (plus `center`). Do not add RigidBody3D or Collider3D to the same entity.
@@ -17243,6 +17554,10 @@ declare module "factoria" {
     get gravity3D(): Vec3;
     set gravity3D(value: Vec3Like);
     /**
+     * How many ragdolls (Ragdoll) may keep simulating at once. Beyond it the oldest ones that are at rest freeze where they lie, out of the solver, until something hits them or moves what they lie on. A falling one is never frozen. 0 = no limit.
+     */
+    ragdollBudget: number;
+    /**
      * Color distant 3D objects fade to.
      */
     get fogColor(): Color;
@@ -17606,6 +17921,7 @@ declare module "factoria" {
     Collider3D: Collider3DComponent;
     Heightfield3D: Heightfield3DComponent;
     Joint3D: Joint3DComponent;
+    Ragdoll: RagdollComponent;
     CharacterController3D: CharacterController3DComponent;
     NavMesh3D: NavMesh3DComponent;
     NavLink3D: NavLink3DComponent;
@@ -17709,10 +18025,11 @@ declare module "factoria" {
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
     SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
-    RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean };
-    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; navObstacle?: boolean; navWalkable?: boolean };
+    RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean; chainDrag?: number };
+    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; noCollideGroup?: string; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };
-    Joint3D: { type?: "hinge" | "ball" | "fixed"; connected?: EntityLike; anchor?: Vec3Like; connectedAnchor?: Vec3Like; autoAnchor?: boolean; axis?: Vec3Like; useLimits?: boolean; lowerLimit?: number; upperLimit?: number; useMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; collideConnected?: boolean; damping?: number };
+    Joint3D: { type?: "hinge" | "ball" | "fixed" | "slider" | "distance" | "sixDof"; connected?: EntityLike; anchor?: Vec3Like; connectedAnchor?: Vec3Like; autoAnchor?: boolean; axis?: Vec3Like; useLimits?: boolean; lowerLimit?: number; upperLimit?: number; swingLimit?: number; swingLimit2?: number; swingAxis?: Vec3Like; twistLowerLimit?: number; twistUpperLimit?: number; length?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number; useMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; collideConnected?: boolean; damping?: number; reference?: Float32Array; referenceBody?: EntityLike; linearX?: "locked" | "free" | "limited"; linearY?: "locked" | "free" | "limited"; linearZ?: "locked" | "free" | "limited"; angularX?: "locked" | "free" | "limited"; angularY?: "locked" | "free" | "limited"; angularZ?: "locked" | "free" | "limited"; linearLower?: Vec3Like; linearUpper?: Vec3Like; angularLower?: Vec3Like; angularUpper?: Vec3Like; linearMotorSpeed?: Vec3Like; linearMotorForce?: Vec3Like; angularMotorSpeed?: Vec3Like; angularMotorTorque?: Vec3Like; linearSpringHertz?: Vec3Like; linearSpringDamping?: Vec3Like; linearSpringRest?: Vec3Like; angularSpringHertz?: Vec3Like; angularSpringDamping?: Vec3Like; angularSpringRest?: Vec3Like; targetRotation?: Vec3Like; motorHertz?: number; motorDampingRatio?: number; breakForce?: number; breakTorque?: number; broken?: boolean };
+    Ragdoll: { state?: "animated" | "ragdoll" | "gettingUp"; rootBone?: string; selfCollision?: boolean; getUpClips?: any; resumeState?: string; autoGetUp?: boolean; settleSpeed?: number; settleTime?: number; blendTime?: number; impulse?: Vec3Like; impulseBone?: string; settled?: boolean; progress?: any; fromPose?: Float32Array; anchor?: Float32Array; power?: number; strengths?: any; balance?: number; physicalFrom?: any; fallImpulse?: number; reactions?: any };
     CharacterController3D: { radius?: number; height?: number; center?: Vec3Like; stepOffset?: number; slopeLimit?: number; skin?: number; layer?: number; mask?: number; velocity?: Vec3Like; carriedByPlatforms?: boolean; applyWeight?: boolean; mass?: number; pushStrength?: number };
     NavMesh3D: { size?: Vec3Like; cellSize?: number; cellHeight?: number; agentRadius?: number; agentHeight?: number; stepHeight?: number; maxSlope?: number; autoBake?: boolean; enabled?: boolean };
     NavLink3D: { end?: Vec3Like; bidirectional?: boolean; cost?: number };
@@ -17764,7 +18081,7 @@ declare module "factoria" {
     Buoyancy: { points?: any; volume?: number; waterDensity?: number; buoyancyScale?: number; linearDrag?: number; angularDrag?: number; flowForce?: number; water?: EntityLike };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
-    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
+    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
     TileMemory: { width?: number; height?: number; runs?: Int32Array };
   }
   /**

@@ -17,6 +17,20 @@ factoria test
 
 Controls: W/A/S/D or the arrows roll the ball relative to the camera, Space jumps, Q/E orbit the camera, R restarts.
 
+## The ragdoll yard
+
+A second scene, `scenes/ragdoll_yard.scene.json`, plays with the scout as a ragdoll (`docs/animation/ANIMATION_RAGDOLL.md`).
+Open it in the editor and press Play, or run it:
+
+```bash
+factoria run --scene scenes/ragdoll_yard.scene.json
+```
+
+Click shoots what is under the pointer (the scout gives and comes back), Shift+click is a hard shot that knocks it down,
+holding the right button drags the part under the pointer, P pushes the scout at the top of the stairs down them, F slides
+the door and R restarts. A scout that lies still gets up by itself. The weight hangs on a chain whose last joint breaks
+under a hard shot.
+
 ## What is where
 
 - `scenes/main.scene.json`: the level. A start platform, four more platforms, the goal platform, two kinematic
@@ -38,6 +52,14 @@ Controls: W/A/S/D or the arrows roll the ball relative to the camera, Space jump
   cross-fades to the idle clip while the ball is near, turned towards it.
 - `tests/gem_roller.test.js`: movement, rolling, moving platforms, gems, falling, the timer, winning, restart and
   every sound (`game.audioLog()`).
+- `prefabs/scout_doll.prefab.json`: the scout with its ragdoll, made by the engine: `ragdoll.create` (45 kg), then
+  `Ragdoll.autoGetUp` and `fallImpulse`, saved with `prefab.save`. `assets/anim/scout_get_up_front.anim.json` and
+  `scout_get_up_back.anim.json` are from `anim3d.generate`, like the walk and the idle.
+- `scenes/ragdoll_yard.scene.json` and `scripts/ragdoll_yard.js`: three copies of that prefab, stairs, a door on a
+  `slider` joint with a motor, and a chain of `ball` joints whose last one has a `breakForce`. The script shoots with
+  `physics.raycast3d` and `ragdoll.hit`, drags with `ragdoll.grab` and `ragdoll.release` and pushes with
+  `ragdoll.activate`.
+- `tests/ragdoll_yard.test.js`: the push down the stairs and the get-up, both shots, a drag, the door and the chain.
 
 ## What the engine does for this game
 

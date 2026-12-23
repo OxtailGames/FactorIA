@@ -475,11 +475,28 @@ hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; }
 `rig.info` lists the bones to name in `mask` (or their roles, `role:arm_upper.L`). Add `"space": "model"` for a torso that
 keeps aiming while the hips turn.
 
-**Knocked down and getting up** (skinned models): `ragdoll.create {"entity":"hero"}` once makes the bodies and the
-`Ragdoll` component; make the `get_up_front` and `get_up_back` clips with `anim3d.generate` and add them to
-`Animator.clips`. Then `ragdoll.activate(hero, { impulse: [0, 60, -150] })` in a script and `ragdoll.recover(hero)` (or
-`Ragdoll.autoGetUp`); `world.on("ragdoll.state", ...)` says when. While limp move nothing yourself: the entity follows the
-pelvis (`docs_read {"name":"animation-ragdoll"}`).
+**Knocked down and getting up** (skinned models). From a model with a skeleton (here `assets/models/hero.rig.glb`) to a
+character that falls and gets up, as one batch (`factoria call --batch`, or one tool call each):
+
+```json
+[{"command": "anim3d.generate", "args": {"rig": "assets/models/hero.rig.glb", "kind": "idle"}},
+ {"command": "anim3d.generate", "args": {"rig": "assets/models/hero.rig.glb", "kind": "get_up_front"}},
+ {"command": "anim3d.generate", "args": {"rig": "assets/models/hero.rig.glb", "kind": "get_up_back"}},
+ {"command": "scene.spawn", "args": {"entity": {"id": "floor", "components": {
+   "Transform": {"position": [0, -0.5, 0]}, "Collider3D": {"shape": "box", "size": [20, 1, 20]}}}}},
+ {"command": "scene.spawn", "args": {"entity": {"id": "hero", "components": {
+   "Transform": {}, "MeshRenderer": {"mesh": "assets/models/hero.rig.glb"},
+   "Animator": {"clip": "idle", "clips": {"idle": "anim/hero_idle.anim.json",
+     "get_up_front": "anim/hero_get_up_front.anim.json", "get_up_back": "anim/hero_get_up_back.anim.json"}}}}}},
+ {"command": "ragdoll.create", "args": {"entity": "hero"}},
+ {"command": "scene.set_component", "args": {"id": "hero", "component": "Ragdoll", "fields": {"autoGetUp": true}}},
+ {"command": "scene.save", "args": {}}]
+```
+
+It needs ground: a `Collider3D` under the pelvis (the `3d-empty` template has none), or the character stays down. Then
+`ragdoll.activate(hero, { impulse: [0, 40, -120] })` in a script knocks it over and it gets up once it lies still
+(without `autoGetUp`: `ragdoll.recover(hero)`); `world.on("ragdoll.state", ...)` says when. While limp move nothing
+yourself: the entity follows the pelvis (`docs_read {"name":"animation-ragdoll"}`).
 A blow that does not knock it down is `ragdoll.hit(raycastHit.entity, { point, impulse })`; dragging or carrying a body is
 `ragdoll.grab` and `ragdoll.release`; loose arms on a walking character are `Ragdoll.physicalFrom` with `power`.
 
