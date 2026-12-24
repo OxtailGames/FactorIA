@@ -308,16 +308,18 @@ private:
         return peers_.erase(it);
     }
 
-    // The link under a peer's address ended: the peer is gone with it.
+    // The link under a peer's address ended: the peer is gone with it. A peer that closed said so first; one that did
+    // not was lost (Timeout), and a session waits for it to come back.
     void drop(const Address& address) {
         pending_.erase(address);
         const auto known = byAddress_.find(address);
         if (known == byAddress_.end()) return;
         const auto it = peers_.find(known->second);
         if (it == peers_.end()) return;
-        if (!it->second.reported)
-            events_.push(disconnected(it->first, DisconnectReason::Remote, "the peer's connection closed"));
-        it->second.reported = true;
+        if (!it->second.reported && !it->second.connection->dead()) {
+            events_.push(disconnected(it->first, DisconnectReason::Timeout, "the peer's connection closed"));
+            it->second.reported = true;
+        }
         erase(it);
     }
 
@@ -490,7 +492,7 @@ private:
             const auto it = peers_.find(old->second);
             if (it != peers_.end()) {
                 if (!it->second.reported)
-                    events_.push(disconnected(it->first, DisconnectReason::Remote,
+                    events_.push(disconnected(it->first, DisconnectReason::Timeout,
                                               "replaced by a new connection from the same address"));
                 it->second.reported = true;
                 erase(it);
