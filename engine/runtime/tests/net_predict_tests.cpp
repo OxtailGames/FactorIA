@@ -958,6 +958,9 @@ TEST_CASE("prediction: with a server too far to replay, a correction moves the p
         last = client.x();
     }
     CHECK(client.stat("snapped") > snapped);
+    // Said once and taken: the client stays ahead of the server instead of being put where it was on every answer.
+    CHECK(client.stat("snapped") < snapped + 10);
+    CHECK(client.x() > rig.server->at("walker").position.x + 0.5f);
     CHECK(back == 0);
     CHECK(client.at("walker").position.y == doctest::Approx(10.0f));
     client.hold("right", false);
