@@ -28,7 +28,7 @@ namespace fa {
 // RenderStats / DebugDraw
 // ---------------------------------------------------------------------------
 Json RenderStats::to_json() const {
-    return Json{{"drawCalls", drawCalls},
+    Json out{{"drawCalls", drawCalls},
                 {"sprites", sprites},
                 {"stacks", stacks},
                 {"stackSlices", stackSlices},
@@ -87,6 +87,11 @@ Json RenderStats::to_json() const {
                 {"materialResolves", materialResolves},
                 {"sortKeyFallbacks", sortKeyFallbacks},
                 {"cpuMs", std::round(cpuMs * 1000.0) / 1000.0}};
+    if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
+        out["stereoPasses"] = stereoPasses;
+        out["stereoWhy"] = stereoWhy;
+    }
+    return out;
 }
 
 DebugDraw::DebugDraw() : impl_(std::make_unique<Impl>()) {}

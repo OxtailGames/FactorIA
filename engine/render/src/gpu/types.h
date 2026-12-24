@@ -372,6 +372,7 @@ struct PixelFormatCaps {
 // Optional features of the device (sg_features).
 struct Features {
     bool originTopLeft = false;                        // framebuffer y goes down (D3D, Metal, Vulkan)
+    bool clipDistance = false;                         // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
     bool imageClampToBorder = false;                   // Wrap::ClampToBorder works
     bool mrtIndependentBlendState = false;             // each colour target can blend differently
     bool mrtIndependentWriteMask = false;              // each colour target can have its own ColorMask

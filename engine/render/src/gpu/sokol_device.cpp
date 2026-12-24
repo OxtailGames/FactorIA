@@ -1430,6 +1430,8 @@ SokolDevice::SokolDevice(bool ownsContext) : ownsContext_(ownsContext), thread_(
     info_.name = backend_name(info_.backend);
     info_.gpu = native_gpu_identity(info_.backend, sokol_native_device(), &adapter_);
     features_ = from_sg(sg_query_features());
+    features_.clipDistance = b == SG_BACKEND_D3D11 || b == SG_BACKEND_METAL_MACOS || b == SG_BACKEND_METAL_IOS ||
+                             b == SG_BACKEND_METAL_SIMULATOR;
     limits_ = from_sg(sg_query_limits());
 #if defined(SOKOL_METAL)
     // Metal ray tracing (gpu/metal_accel.h): on when this GPU and this OS can trace, else the reason is kept for

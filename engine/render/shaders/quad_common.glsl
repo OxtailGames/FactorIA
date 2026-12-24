@@ -258,7 +258,8 @@ layout(binding=1) uniform quad_fs_params {
     vec4 fa_weather;           // the weather (M109): x = wetness, y = snow cover, z = lightning flash, w = puddles
     vec4 fa_weather2;          // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_target;            // xy = 1 / the size of the render target in pixels, z = 1 when render targets have their origin at the
-                               // bottom (OpenGL), which flips screen_uv.y so that it runs down on every backend
+                               // bottom (OpenGL), which flips screen_uv.y so that it runs down on every backend; w = the left edge
+                               // in pixels of the eye's half when one pass draws both eyes (M124), else 0
     // M74 (docs/rendering/RENDERING_2D_EMISSION.md). The emission, rim light and cookies of the quads; all 0 for a batch without them.
     vec4 fx_emit;              // rgb = the HDR light the item gives out, added after the lighting; w = 0 none, 1 = no emissive map,
                                //     2, 3, 4 = the emissive map, decoded with fa_tex_fix mode w - 2
@@ -319,7 +320,7 @@ vec2 fa_world_to_uv(vec3 world) {
 
 // The screen position of the fragment as the snippet sees it: 0..1 over the render target, y running down on every backend.
 vec2 fa_screen_uv() {
-    vec2 p = gl_FragCoord.xy * fa_target.xy;
+    vec2 p = (gl_FragCoord.xy - vec2(fa_target.w, 0.0)) * fa_target.xy;
     return vec2(p.x, mix(p.y, 1.0 - p.y, fa_target.z));
 }
 

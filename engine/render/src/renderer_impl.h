@@ -1122,9 +1122,20 @@ struct Renderer::Impl {
         CameraInfo head;                 // as build_camera made it
         CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
         std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
+        // Both eyes in one pass (decided by the first eye's job): its main pass draws them side by side into stereoWide, and
+        // each eye's job takes its half from there before its own effects, which so never read across the middle.
+        bool onePass = false;
     };
     std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
+    Target stereoWide;                       // one pass: the scene of both eyes side by side, as the game target but twice as wide
+    bool warnedStereoPerEye = false;         // one note: a material that one pass draws once per eye
+    // Why the eyes of the first eye's job `ctx` cannot share a pass ("" = they can; then stereoWide is made).
+    std::string one_pass_block(const DrawContext& ctx);
+    // The instance data of the job with every instance twice in a row, the eye the parity of the instance.
+    void upload_stereo_instances(DrawContext& ctx);
+    // The half of stereoWide that is eye `eye`'s, over the whole game target.
+    void split_eye(int eye);
     Target mirrorImage;                      // what the window shows in a stereo frame
     bool eyesDrawn = false;                  // eyeImage holds pictures
     std::uint64_t eyesSerial = 0;            // grows with each frame drawn in two eyes (RendererDeviceAccess)

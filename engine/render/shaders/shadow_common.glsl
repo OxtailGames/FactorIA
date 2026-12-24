@@ -38,8 +38,11 @@ layout(binding=7) uniform fa_shadows {
 // A rotation per pixel that no neighbour shares (interleaved gradient noise): the same in every frame, so a still picture never shimmers.
 // It is a function of gl_FragCoord, whose y runs the other way on OpenGL than on Metal and D3D11, so the pattern (not its quality) is
 // mirrored between those backends. The kernels are the Vogel disk, never random.
+#ifndef FA_FRAG_XY  // mesh_common.glsl starts it again at the right eye's half of a one-pass picture
+#define FA_FRAG_XY gl_FragCoord.xy
+#endif
 float fa_shadow_noise() {
-    return fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    return fract(52.9829189 * fract(dot(FA_FRAG_XY, vec2(0.06711056, 0.00583715))));
 }
 // The Vogel disk: point k of n is at radius sqrt((k + 0.5) / n) and angle k * golden angle + phi. The loops below step through it by turning
 // the direction (cos, sin) by the golden angle (cos = FA_VOGEL_STEP.x, sin = FA_VOGEL_STEP.y) instead of calling cos and sin for every tap;

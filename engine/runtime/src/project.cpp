@@ -734,12 +734,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze"};
+        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze", "stereo"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers and eyeGaze.");
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze and stereo.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -753,6 +753,14 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
         FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
+        if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
+            const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
+            const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return make_error(at("/xr/stereo") + ": expected \"auto\", \"onePass\" or \"twoPass\", got " + st->dump(),
+                                  did_you_mean(mode, modes) + " \"auto\" draws both eyes in one pass where it can.");
+            s.xr.stereo = mode;
+        }
     }
 
     if (auto it = j.find("display"); it != j.end() && !it->is_null()) {
@@ -1233,6 +1241,11 @@ constexpr const char* kSchemaText =
         "eyeGaze": {
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
+        },
+        "stereo": {
+          "type": "string",
+          "enum": ["auto", "onePass", "twoPass"],
+          "description": "How a headset's two eyes are drawn. Default auto. auto and onePass draw both in one pass wherever the graphics backend and the camera's effects allow it (Metal, Direct3D 11 and 12, Vulkan) and in two otherwise; twoPass always draws one eye after the other. render stats and xr.info say which one a frame used and why."
         }
       },
       "additionalProperties": false

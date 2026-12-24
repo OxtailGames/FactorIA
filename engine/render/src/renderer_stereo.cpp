@@ -173,7 +173,12 @@ bool Renderer::Impl::make_stereo_images(int mirrorW, int mirrorH) {
            fit(mirrorImage, mirrorW, mirrorH, "eye-mirror");
 }
 
+void Renderer::Impl::split_eye(int eye) {
+    blit_into(gameTarget, stereoWide.texView, false, Vec4{eye == 1 ? 0.5f : 0.0f, 0.0f, 0.5f, 1.0f}, "eye-split");
+}
+
 void Renderer::Impl::free_stereo_images() {
+    destroy_target(gpu.device(), stereoWide);
     for (Target& t : eyeImage) destroy_target(gpu.device(), t);
     destroy_target(gpu.device(), mirrorImage);
     eyesDrawn = false;

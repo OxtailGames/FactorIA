@@ -164,6 +164,13 @@ std::vector<FeatureDef> build_table() {
         {"raytracingPipeline", FeatureKind::Capability, bit(FeatureBackend::Metal), "", nullptr,
          "The GPU has ray tracing pipelines and shader binding tables (DXR 1.0 and VK_KHR_ray_tracing_pipeline). "
          "Reported only: the engine traces with inline ray queries in compute shaders and never uses them."});
+    // Two eyes in one pass (M124): the device's answer (Features::clipDistance), like ray tracing's rows.
+    t.push_back(
+        {"singlePassStereo", FeatureKind::Capability,
+         bit(FeatureBackend::Metal) | bit(FeatureBackend::D3d11), "", nullptr,
+         "A headset's two eyes drawn in one pass (instanced double-wide, docs/design/XR.md): Metal, Direct3D 11 and 12, "
+         "and Vulkan with shaderClipDistance. OpenGL, GLES3 and WebGL2 draw the eyes in two passes. Which one a frame "
+         "used, and why, is in render stats and xr.info; factoria.json \"xr\": {\"stereo\"} chooses."});
     // The engine features built on them.
     t.push_back(
         {"linearColor", FeatureKind::Engine, kEveryGpu, "", nullptr,
@@ -910,6 +917,15 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         }
         return yes;
     }
+    if (std::strcmp(f.name, "singlePassStereo") == 0) {
+        // Before the Headless check, as ray tracing: D3D12 and Vulkan are Headless in the table's columns.
+        if (!env.clipDistance && why)
+            *why = env.backend == FeatureBackend::Headless && env.gpuBackend == gpu::Backend::Recording
+                       ? "there is no GPU (the headless backend draws nothing)"
+                       : "this graphics backend draws the two eyes in two passes (one pass needs Direct3D, Metal or "
+                         "Vulkan with shaderClipDistance)";
+        return env.clipDistance;
+    }
     if (env.backend == FeatureBackend::Headless) {
         if (why) *why = "there is no GPU (the headless backend draws nothing)";
         return false;
@@ -1038,6 +1054,7 @@ FeatureEnv feature_env_from_device(const gpu::Device& device) {
     std::string why;
     device.ray_tracing_status(&why);
     set_ray_tracing_env(env, device.features(), why);
+    env.clipDistance = device.features().clipDistance;
     return env;
 }
 
@@ -1073,6 +1090,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
         } else if (const int fg = framegen_row_index(f.name); upscalers && fg >= 0) {
             // XeSS frame generation: D3D12 only; whatever provider is registered, the slot's SDK says.
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
+        } else if (std::strcmp(f.name, "singlePassStereo") == 0) {
+            sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
