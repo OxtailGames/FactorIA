@@ -341,7 +341,9 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
                                            "revClock", "hstate", "hworld", "hlock", "hchain", "hversion", "infoPool",
                                            "transformPool",
                                            // whoever watches the World
-                                           "observers", "removalObservers", "nextObserver", "flushing"};
+                                           "observers", "removalObservers", "nextObserver", "flushing",
+                                           // set only while World::unedited runs, never when a snapshot is taken
+                                           "unedited"};
     const auto check = [](const std::vector<std::string>& found, const std::vector<std::string>& known,
                           const char* of) {
         REQUIRE(found.size() > 10);
