@@ -55,7 +55,7 @@
     {
      "kind": "alias",
      "name": "InputDevice",
-     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\"",
+     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\" | \"xr\"",
      "doc": "The kind of device that produced input last (input.lastDevice): choose keyboard or gamepad button prompts with it."
     },
     {

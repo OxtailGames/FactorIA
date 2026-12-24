@@ -265,8 +265,8 @@ struct PlayerDevice {
 };
 
 // The kind of device that produced input last (Input::last_device()), for showing the matching button prompts.
-enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch };
-const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch"
+enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch, Xr };
+const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch", "xr"
 
 struct Touch {
     std::uint64_t id = 0;
@@ -768,7 +768,7 @@ private:
     int observerDepth_ = 0;
     struct Binding {
         // Mod: a modifier by itself ("Shift": either Shift key); `modBit` says which one.
-        enum class Kind : std::uint8_t { Key, Mouse, Touch, PadButton, PadAxis, Mod } kind = Kind::Key;
+        enum class Kind : std::uint8_t { Key, Mouse, Touch, PadButton, PadAxis, XrButton, XrAxis, Mod } kind = Kind::Key;
         std::uint8_t mods = 0;    // modifier:: bits that must be held too (a chord); 0 for a plain binding
         std::uint8_t modBit = 0;  // Kind::Mod: the modifier
         Key key = Key::Unknown;
@@ -776,7 +776,18 @@ private:
         GamepadButton button = GamepadButton::A;
         GamepadAxis axis = GamepadAxis::LeftX;  // PadAxis: the axis and the direction (+1/-1) that counts
         int sign = 1;
+        std::uint8_t xr = 0;  // XrButton, XrAxis: which headset control (input.cpp, xr_binding_names)
     };
+    // The buttons of the headset's two controllers, what one view remembers of them (as PadEdges of a pad).
+    struct XrEdges {
+        static constexpr size_t kButtons = size_t(xr::kHandCount) * size_t(xr::Button::Count);
+        std::array<xr::ControllerState, xr::kHandCount> prev{};
+        std::array<bool, kButtons> pressed{}, released{};
+    };
+    // What a headset binding reads now (previous: as of the last advance of the view being read), 0..1.
+    float xr_value(const Binding& b, bool previous) const;
+    // The headset belongs to whoever reads every pad, and to the first local player.
+    static bool reads_headset(bool anyPad, int player) { return anyPad || player == 0; }
     struct PadEdges {  // what one view remembers of a pad: its state at the last advance and the edges since
         std::array<bool, size_t(GamepadButton::Count)> prevButtons{}, pressed{}, released{};
         std::array<float, size_t(GamepadAxis::Count)> prevAxes{};
@@ -817,6 +828,12 @@ private:
     std::string lone_modifier_release(const View& view) const;
     static bool same_input(const Binding& a, const Binding& b);
     static bool is_key_family(const Binding& b) { return b.kind == Binding::Kind::Key || b.kind == Binding::Kind::Mod; }
+    static bool is_xr(const Binding& b) { return b.kind == Binding::Kind::XrButton || b.kind == Binding::Kind::XrAxis; }
+    // Held in the hands: a gamepad's or a headset controller's (the "pad" family of a player's bindings).
+    static bool is_held(const Binding& b) {
+        return b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis || is_xr(b);
+    }
+    std::string xr_last_pressed() const;
     static bool in_key_set(const Binding& b,
                            const KeySet& set);  // the keys (and modifiers' keys) of `b` are all in `set`
     float binding_value_in(const Binding& b, bool previous, const View& view) const;
@@ -914,6 +931,7 @@ private:
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
+    std::array<XrEdges, 3> xrEdges_;  // per layer
     std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last
     std::vector<TouchControl> touchControls_;

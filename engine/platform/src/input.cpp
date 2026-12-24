@@ -122,6 +122,64 @@ const std::vector<PadBindingName>& pad_binding_names() {
     return table;
 }
 
+// Every binding spelling of the headset's controllers ("XRRightTrigger", "XRLeftStickUp", "XRLeftPrimary"...) and what
+// it reads. The names say where the control is, not what a maker prints on it (docs/XR.md, "Controllers and hands").
+struct XrBindingName {
+    std::string name, label;
+    int hand;
+    enum class Source : std::uint8_t { Button, Trigger, Grip, StickX, StickY, PadX, PadY } source;
+    xr::Button button;  // Source::Button
+    int sign;           // the direction of a stick or trackpad that counts
+};
+const std::vector<XrBindingName>& xr_binding_names() {
+    static const std::vector<XrBindingName> table = [] {
+        using Source = XrBindingName::Source;
+        std::vector<XrBindingName> t;
+        for (int hand = 0; hand < xr::kHandCount; ++hand) {
+            const bool left = hand == 0;
+            const std::string side = left ? "Left" : "Right", base = "XR" + side;
+            const auto add = [&](const std::string& name, const std::string& label, Source source,
+                                 xr::Button button = xr::Button::TriggerTouch, int sign = 1) {
+                t.push_back({base + name, label, hand, source, button, sign});
+            };
+            const auto button = [&](const std::string& name, const std::string& label, xr::Button b) {
+                add(name, label, Source::Button, b);
+            };
+            add("Trigger", side + " Trigger", Source::Trigger);
+            add("Grip", side + " Grip", Source::Grip);
+            for (const bool stick : {true, false}) {
+                const std::string name = stick ? "Stick" : "Pad", label = side + (stick ? " Stick " : " Trackpad ");
+                const Source x = stick ? Source::StickX : Source::PadX, y = stick ? Source::StickY : Source::PadY;
+                add(name + "Left", label + "Left", x, xr::Button::TriggerTouch, -1);
+                add(name + "Right", label + "Right", x);
+                add(name + "Up", label + "Up", y);
+                add(name + "Down", label + "Down", y, xr::Button::TriggerTouch, -1);
+            }
+            button("TriggerTouch", side + " Trigger Touch", xr::Button::TriggerTouch);
+            button("StickClick", side + " Stick Click", xr::Button::StickClick);
+            button("StickTouch", side + " Stick Touch", xr::Button::StickTouch);
+            button("PadClick", side + " Trackpad Click", xr::Button::PadClick);
+            button("PadTouch", side + " Trackpad Touch", xr::Button::PadTouch);
+            button("Primary", left ? "X" : "A", xr::Button::Primary);
+            button("PrimaryTouch", left ? "X Touch" : "A Touch", xr::Button::PrimaryTouch);
+            button("Secondary", left ? "Y" : "B", xr::Button::Secondary);
+            button("SecondaryTouch", left ? "Y Touch" : "B Touch", xr::Button::SecondaryTouch);
+            button("Menu", side + " Menu", xr::Button::Menu);
+            button("ThumbrestTouch", side + " Thumb Rest", xr::Button::ThumbrestTouch);
+        }
+        return t;
+    }();
+    return table;
+}
+
+// The radial deadzone of a stick, the rest rescaled to 0..1 along the same direction: one component of it.
+float deadzoned(float x, float y, bool first, float dz) {
+    const float mag = std::sqrt(x * x + y * y);
+    if (mag <= dz) return 0.0f;
+    const float scale = std::min(1.0f, (mag - dz) / (1.0f - dz)) / mag;
+    return (first ? x : y) * scale;
+}
+
 // Alternative spellings accepted for keys.
 Key key_alias(std::string_view lower) {
     struct Alias {
@@ -266,7 +324,7 @@ std::vector<std::string> gamepad_axis_names() { return {std::begin(kPadAxisNames
 
 namespace {
 const char* const kPadTypeNames[] = {"generic", "xbox", "playstation", "nintendo", "steamdeck"};
-const char* const kDeviceNames[] = {"keyboard", "mouse", "gamepad", "touch"};
+const char* const kDeviceNames[] = {"keyboard", "mouse", "gamepad", "touch", "xr"};
 }  // namespace
 
 const char* gamepad_type_name(GamepadType t) {
@@ -352,6 +410,10 @@ void Input::advance(size_t layer) {
         e.pressed.fill(false);
         e.released.fill(false);
     }
+    XrEdges& headset = xrEdges_[layer];
+    for (std::size_t hand = 0; hand < headset.prev.size(); ++hand) headset.prev[hand] = xr_.hands[hand].controls;
+    headset.pressed.fill(false);
+    headset.released.fill(false);
     l.prevOverrides = overrides_;
     l.overridePressed.clear();
     l.overrideReleased.clear();
@@ -388,6 +450,7 @@ void Input::end_fixed_step() {
     fixedStepOpen_ = false;
     layers_[kFixedLayer] = layers_[kLateLayer];
     for (Pad& pad : pads_) pad.edges[kFixedLayer] = pad.edges[kLateLayer];
+    xrEdges_[kFixedLayer] = xrEdges_[kLateLayer];
     for (Touch& t : touches_) t.pressedThisStep = t.pressedLate;
     for (Touch& t : endedTouches_) t.pressedThisStep = t.pressedLate;
     std::erase_if(endedTouches_, [](const Touch& t) { return !touch_unseen(t); });
@@ -906,7 +969,25 @@ void Input::on_xr_tracking(const xr::Tracking& tracking) {
     if (tracking.state != xr_.state) push({false, tracking.state, xr_.state, tracking.closedByRuntime});
     if (tracking.recentred > xr_.recentred && xr_.state != xr::SessionState::Off)
         push({true, tracking.state, tracking.state, false});
+    bool released = false, used = false;
+    for (std::size_t hand = 0; hand < tracking.hands.size(); ++hand) {
+        const xr::ControllerState& before = xr_.hands[hand].controls;
+        const xr::ControllerState& now = tracking.hands[hand].controls;
+        for (std::size_t b = 0; b < size_t(xr::Button::Count); ++b) {
+            const bool was = before.down(xr::Button(b)), is = now.down(xr::Button(b));
+            if (was == is) continue;
+            const std::size_t at = hand * size_t(xr::Button::Count) + b;
+            for (XrEdges& e : xrEdges_) (is ? e.pressed : e.released)[at] = true;
+            (is ? used : released) = true;
+        }
+        const auto moved = [this](float a, float b) { return a != b && std::fabs(b) > deadzone_; };
+        used = used || moved(before.trigger, now.trigger) || moved(before.grip, now.grip) ||
+               moved(before.stick.x, now.stick.x) || moved(before.stick.y, now.stick.y) ||
+               moved(before.pad.x, now.pad.x) || moved(before.pad.y, now.pad.y);
+    }
+    if (used) lastDevice_ = InputDevice::Xr;
     xr_ = tracking;
+    if (released) forget_fixed_consumption();
 }
 
 std::vector<XrEvent> Input::take_xr_events() { return std::exchange(xrEvents_, {}); }
@@ -980,6 +1061,7 @@ void Input::reset_options() {
     padEvents_.clear();
     padSlotMemory_.clear();
     xr_ = {};
+    xrEdges_ = {};
     xrEvents_.clear();
     endedTouches_.clear();
     for (Touch& t : touches_)
@@ -1008,6 +1090,8 @@ void Input::release_all() {
     if (endedTouches_.size() > 64) endedTouches_.erase(endedTouches_.begin(), endedTouches_.end() - 64);
     touches_.clear();
     touchDown_ = false;
+    // The headset's controllers are not released here: the headset has a focus of its own, apart from the window's,
+    // and without it the session reads them as released (on_xr_tracking).
     primaryTouchDown_ = false;                              // its mouse button was released above
     for (int i = 0; i < kMaxGamepads; ++i) release_pad(i);  // not announced: the pad is still plugged in
     for (TouchControl& c : touchControls_) {
@@ -1066,11 +1150,29 @@ float Input::pad_axis(const Pad& pad, GamepadAxis a, bool previous) const {
     }
     const size_t xi =
         (a == GamepadAxis::LeftX || a == GamepadAxis::LeftY) ? size_t(GamepadAxis::LeftX) : size_t(GamepadAxis::RightX);
-    const float x = ax[xi], y = ax[xi + 1];
-    const float mag = std::sqrt(x * x + y * y);
-    if (mag <= dz) return 0.0f;
-    const float scale = std::min(1.0f, (mag - dz) / (1.0f - dz)) / mag;
-    return (size_t(a) == xi ? x : y) * scale;
+    return deadzoned(ax[xi], ax[xi + 1], size_t(a) == xi, dz);
+}
+
+float Input::xr_value(const Binding& b, bool previous) const {
+    using Source = XrBindingName::Source;
+    const XrBindingName& n = xr_binding_names()[b.xr];
+    const auto hand = static_cast<std::size_t>(n.hand);
+    const xr::ControllerState& c = previous ? xrEdges_[active_].prev[hand] : xr_.hands[hand].controls;
+    const float dz = deadzone_;
+    const auto pull = [dz](float t) { return t <= dz ? 0.0f : std::min(1.0f, (t - dz) / (1.0f - dz)); };
+    const auto push = [&](const Vec2& v, bool x) {
+        return std::max(0.0f, static_cast<float>(n.sign) * deadzoned(v.x, v.y, x, dz));
+    };
+    switch (n.source) {
+        case Source::Button: return c.down(n.button) ? 1.0f : 0.0f;
+        case Source::Trigger: return pull(c.trigger);
+        case Source::Grip: return pull(c.grip);
+        case Source::StickX: return push(c.stick, true);
+        case Source::StickY: return push(c.stick, false);
+        case Source::PadX: return push(c.pad, true);
+        case Source::PadY: return push(c.pad, false);
+    }
+    return 0.0f;
 }
 
 // ---------------------------------------------------------------------------
@@ -1084,6 +1186,7 @@ std::vector<std::string> all_binding_names() {
     names.emplace_back("Touch");
     for (std::uint8_t bit : kModifierOrder) names.emplace_back(modifier_name(bit));
     for (const auto& p : pad_binding_names()) names.push_back(p.name);
+    for (const auto& p : xr_binding_names()) names.push_back(p.name);
     return names;
 }
 
@@ -1124,7 +1227,7 @@ bool Input::in_key_set(const Binding& b, const KeySet& set) {
 }
 
 bool Input::shadowed(const Binding& b, bool previous, const View& view) const {
-    if (b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis) return false;
+    if (is_held(b)) return false;
     const std::uint8_t held = mods_held(previous, view);
     auto scan = [&](const std::vector<Binding>& list) {
         for (const Binding& c : list)  // the same input with more modifiers, all of them held
@@ -1181,6 +1284,8 @@ float Input::binding_raw(const Binding& b, bool previous, const View& view) cons
             pads([&](const Pad& pad) { v = std::max(v, float(b.sign) * pad_axis(pad, b.axis, previous)); });
             return v;
         }
+        case Binding::Kind::XrButton:
+        case Binding::Kind::XrAxis: return reads_headset(view.anyPad, view.player) ? xr_value(b, previous) : 0.0f;
     }
     return 0.0f;
 }
@@ -1234,7 +1339,16 @@ bool Input::edge_in(const std::vector<Binding>& list, const View& view, bool rel
             // An analog value has no event, only a level: it is a press when it is up now and was not at frame start (the
             // caller checks the second half); a release is "was down and is not now", which was_down_in covers.
             case Binding::Kind::PadAxis:
+            case Binding::Kind::XrAxis:
                 if (!released) edge = edge || binding_value_in(b, false, view) >= kActionDownThreshold;
+                break;
+            case Binding::Kind::XrButton:
+                if (reads_headset(view.anyPad, view.player)) {
+                    const XrBindingName& n = xr_binding_names()[b.xr];
+                    const size_t at = size_t(n.hand) * size_t(xr::Button::Count) + size_t(n.button);
+                    const XrEdges& e = xrEdges_[active_];
+                    edge = edge || (released ? e.released : e.pressed)[at];
+                }
                 break;
             default: {  // keys, modifiers, mouse buttons and touch, plain or in a chord
                 bool e = main_edge(b, view, released);
@@ -1271,7 +1385,7 @@ bool Input::parse_binding(std::string_view name, Binding& out) {
     }
     Binding main;
     if (!parse_single_binding(parts.back(), main)) return false;
-    if (main.kind == Binding::Kind::PadButton || main.kind == Binding::Kind::PadAxis) return false;
+    if (is_held(main)) return false;
     if (main.kind == Binding::Kind::Mod && (mods & main.modBit)) return false;
     main.mods = mods;
     out = main;
@@ -1292,6 +1406,15 @@ bool Input::parse_single_binding(std::string_view name, Binding& out) {
             out.mouse = MouseButton(i);
             return true;
         }
+    if (starts_with(lower, "xr")) {
+        const std::vector<XrBindingName>& table = xr_binding_names();
+        for (size_t i = 0; i < table.size(); ++i) {
+            if (!iequals(table[i].name, text)) continue;
+            out.kind = table[i].source == XrBindingName::Source::Button ? Binding::Kind::XrButton : Binding::Kind::XrAxis;
+            out.xr = static_cast<std::uint8_t>(i);
+            return true;
+        }
+    }
     if (starts_with(lower, "gamepad")) {
         for (const auto& p : pad_binding_names()) {
             if (!iequals(p.name, text)) continue;
@@ -1364,9 +1487,12 @@ std::string Input::binding_problem(std::string_view name) {
                 why = std::format("'{}' is not an input. {}", part, did_you_mean(part, names));
                 const std::string best = closest_match(part, names);
                 fixed.push_back(best.empty() ? part : best);
-            } else if (main.kind == Binding::Kind::PadButton || main.kind == Binding::Kind::PadAxis) {
-                why = std::format(
-                    "modifiers combine with keys, mouse buttons and Touch, not with the gamepad binding '{}'", part);
+            } else if (is_held(main)) {
+                why = std::format("modifiers combine with keys, mouse buttons and Touch, not with the {} binding '{}'",
+                                  main.kind == Binding::Kind::PadButton || main.kind == Binding::Kind::PadAxis
+                                      ? "gamepad"
+                                      : "headset",
+                                  part);
             } else if (main.kind == Binding::Kind::Mod && (seen & main.modBit)) {
                 why = std::format("the modifier '{}' appears twice", part);
             } else {
@@ -1455,6 +1581,8 @@ std::string Input::binding_name(const Binding& b) {
         case Binding::Kind::Mouse: return modifier_prefix(b.mods) + kMouseNames[size_t(b.mouse)];
         case Binding::Kind::Touch: return modifier_prefix(b.mods) + "Touch";
         case Binding::Kind::PadButton: return std::string("Gamepad") + kPadButtonNames[size_t(b.button)];
+        case Binding::Kind::XrButton:
+        case Binding::Kind::XrAxis: return xr_binding_names()[b.xr].name;
         case Binding::Kind::PadAxis:
             for (const auto& p : pad_binding_names())
                 if (p.isAxis && p.axis == b.axis && p.sign == b.sign) return p.name;
@@ -1566,6 +1694,24 @@ std::string Input::last_pressed() const {
                 float(p.sign) * pad_axis(pad, p.axis, true) < kActionDownThreshold)
                 return p.name;
     }
+    return xr_last_pressed();
+}
+
+std::string Input::xr_last_pressed() const {
+    const std::vector<XrBindingName>& table = xr_binding_names();
+    const XrEdges& e = xrEdges_[active_];
+    for (const bool buttons : {true, false})  // a button before the analog value that came with it
+        for (size_t i = 0; i < table.size(); ++i) {
+            const XrBindingName& n = table[i];
+            if (buttons != (n.source == XrBindingName::Source::Button)) continue;
+            Binding b;
+            b.xr = static_cast<std::uint8_t>(i);
+            const bool down =
+                buttons ? e.pressed[size_t(n.hand) * size_t(xr::Button::Count) + size_t(n.button)]
+                        : xr_value(b, false) >= kActionDownThreshold && xr_value(b, true) < kActionDownThreshold;
+            // A finger resting is not a press a rebinding menu should take.
+            if (down && !n.name.ends_with("Touch")) return n.name;
+        }
     return "";
 }
 
@@ -1608,6 +1754,8 @@ std::string Input::binding_label(std::string_view binding, GamepadType type) {
                    " Click";
         case Binding::Kind::Touch: return prefix + "Touch";
         case Binding::Kind::PadButton: return kPadLabels[t][size_t(b.button)];
+        case Binding::Kind::XrButton:
+        case Binding::Kind::XrAxis: return xr_binding_names()[b.xr].label;
         case Binding::Kind::PadAxis: {
             if (b.axis == GamepadAxis::LeftTrigger || b.axis == GamepadAxis::RightTrigger)
                 return kTriggerLabels[t][b.axis == GamepadAxis::RightTrigger ? 1 : 0];
@@ -1624,11 +1772,12 @@ std::string Input::button_name(std::string_view bindingOrAction, int pad) const 
     const GamepadType type = gamepad_type(pad);
     auto it = actions_.find(std::string(bindingOrAction));
     if (it == actions_.end()) return binding_label(bindingOrAction, type);
-    const bool wantPad = last_device() == InputDevice::Gamepad;
+    // Keys, mouse and touch; a gamepad; the headset.
+    const auto device = [](const Binding& b) { return !is_held(b) ? 0 : is_xr(b) ? 2 : 1; };
+    const int want = last_device() == InputDevice::Gamepad ? 1 : last_device() == InputDevice::Xr ? 2 : 0;
     const Binding* pick = nullptr;
     for (const Binding& b : it->second) {
-        const bool isPad = b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis;
-        if (isPad == wantPad) {
+        if (device(b) == want) {
             pick = &b;
             break;
         }
@@ -1663,6 +1812,10 @@ bool Input::binding_consumed(const Binding& b) const {
                 break;
             case Binding::Kind::PadAxis:
                 if (c.axis == b.axis && c.sign == b.sign) return true;
+                break;
+            case Binding::Kind::XrButton:
+            case Binding::Kind::XrAxis:
+                if (c.xr == b.xr) return true;
                 break;
             default:
                 if (same_input(c, b)) return true;
@@ -1802,6 +1955,24 @@ Json Input::snapshot() const {
         if (keys_[i]) keys.push_back(key_name(Key(i)));
     j["keysDown"] = keys;
     if (xr_.state != xr::SessionState::Off) j["xr"] = std::string(xr::to_string(xr_.state));
+    Json hands = Json::array();  // only hands the headset follows
+    for (std::size_t hand = 0; hand < xr_.hands.size(); ++hand) {
+        const xr::HandState& h = xr_.hands[hand];
+        if (h.source == xr::HandSource::None) continue;
+        Json down = Json::array();
+        for (const XrBindingName& n : xr_binding_names()) {
+            const bool button = n.source == XrBindingName::Source::Button;
+            if (button && n.hand == static_cast<int>(hand) && h.controls.down(n.button))
+                down.push_back(n.name.substr(hand == 0 ? 6 : 7));  // without "XRLeft" / "XRRight"
+        }
+        hands.push_back({{"hand", hand == 0 ? "left" : "right"},
+                         {"source", std::string(xr::to_string(h.source))},
+                         {"buttonsDown", down},
+                         {"trigger", h.controls.trigger},
+                         {"grip", h.controls.grip},
+                         {"stick", to_json(h.controls.stick)}});
+    }
+    if (!hands.empty()) j["xrHands"] = hands;
     Json buttons = Json::array();
     for (int i = 0; i < 3; ++i)
         if (mouse_buttons_[i]) buttons.push_back(kMouseNames[i]);
@@ -2046,7 +2217,7 @@ void Input::rebuild_player_defaults() {
             continue;  // made by bind(), not the project's
         std::vector<Binding> pad;
         for (const Binding& b : all)
-            if (b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis) pad.push_back(b);
+            if (is_held(b)) pad.push_back(b);
         padDefaults_[action] = std::move(pad);
         for (const auto& [name, scheme] : schemes_) {
             auto own = scheme.actions.find(action);
@@ -2195,7 +2366,8 @@ std::vector<std::string> Input::player_bindings(int player, std::string_view act
         families.push_back(f);
     } else if (family.empty()) {
         if (!d.keys.empty()) families.push_back(Family::Keys);
-        if (d.pad >= 0 || !d.padId.empty()) families.push_back(Family::Pad);
+        if (d.pad >= 0 || !d.padId.empty() || (player == 0 && xr_.state != xr::SessionState::Off))
+            families.push_back(Family::Pad);
     }
     const KeySet* set = nullptr;
     if (!d.keys.empty())
@@ -2247,7 +2419,7 @@ std::vector<std::string> Input::player_rebind(int player, std::string_view actio
                                            who, canonical));
             continue;
         }
-        const bool isPad = b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis;
+        const bool isPad = is_held(b);
         if (haveFamily && isPad != (only == Family::Pad)) {
             problems.push_back(std::format("{}: '{}' is a {} binding but the family is \"{}\"", who, canonical,
                                            isPad ? "gamepad" : "keyboard", family));
@@ -2317,7 +2489,7 @@ std::string Input::player_last_pressed(int player) const {
                 return p.name;
         }
     }
-    return "";
+    return reads_headset(false, player) && valid_player(player) ? xr_last_pressed() : std::string();
 }
 
 Json Input::player_export(int player) const {
@@ -2384,7 +2556,7 @@ std::vector<std::string> Input::player_import(int player, const Json& data) {
                     Binding b;
                     const bool parsed = item.is_string() && parse_binding(item.get<std::string>(), b);
                     const bool isPad =
-                        parsed && (b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis);
+                        parsed && is_held(b);
                     const bool isKey = parsed && is_key_family(b);
                     if (!(f == Family::Pad ? isPad : isKey)) {
                         problems.push_back(std::format("{}: {} is not a {} binding, the action was skipped", where,
