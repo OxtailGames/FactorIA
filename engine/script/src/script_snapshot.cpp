@@ -363,6 +363,19 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
     return {};
 }
 
+bool ScriptSnapshotAccess::same_code(const ScriptSystem& scripts, const ScriptImage& image) {
+    const ScriptSystem::Impl& I = *scripts.impl_;
+    if (image.empty()) return false;
+    const ScriptImageData& d = *image.data_;
+    if (d.runtimeSerial != I.runtimeSerial || d.versions != I.versions || d.tools.size() != I.tools.size())
+        return false;
+    for (const auto& t : d.tools) {
+        const auto it = I.tools.find(t.name);
+        if (it == I.tools.end() || it->second.loadedAt != t.loadedAt) return false;
+    }
+    return true;
+}
+
 Result<void> ScriptSnapshotAccess::can_restore(ScriptSystem& scripts, const ScriptImage& image) {
     ScriptSystem::Impl& I = *scripts.impl_;
     if (auto r = idle(I, "restore"); !r) return r;
@@ -371,12 +384,7 @@ Result<void> ScriptSnapshotAccess::can_restore(ScriptSystem& scripts, const Scri
     if (d.runtimeSerial != I.runtimeSerial)
         return Error{"cannot restore the scripts: the image is of another script runtime",
                      "an image lives as long as the runtime it was captured from"};
-    bool reloaded = d.versions != I.versions || d.tools.size() != I.tools.size();
-    for (const auto& t : d.tools) {
-        auto it = I.tools.find(t.name);
-        reloaded = reloaded || it == I.tools.end() || it->second.loadedAt != t.loadedAt;
-    }
-    if (reloaded)
+    if (!same_code(scripts, image))
         return Error{"cannot restore the scripts: modules or tools were reloaded since the capture",
                      "a hot reload ends the images taken before it: capture again"};
     if (!I.inbox.can_rewind(d.mark))
