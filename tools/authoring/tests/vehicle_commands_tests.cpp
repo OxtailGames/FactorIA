@@ -19,6 +19,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/json.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/vehicle_presets.h"
 #include "fa/scene/hover.h"
@@ -1077,6 +1078,13 @@ TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click a
                                       effects["squealSound"], effects["gravelSound"], effects["windSound"]};
     CHECK(f.p.has(effects["gearSound"].get<std::string>()));
     CHECK(f.p.has(effects["impactSound"].get<std::string>()));
+    // The engine made them itself: assets.json says so, not that a provider or an AI did.
+    const auto manifest = load_json_file((f.p.dir / "assets.json").generic_string());
+    REQUIRE(manifest.ok());
+    const Json& made = (*manifest)["assets"][loops.front()]["provenance"];
+    CHECK(made["origin"] == "original");
+    CHECK(made["ai"] == false);
+    CHECK(made["tool"] == "vehicle.create");
     for (const std::string& path : loops) {
         INFO(path);
         std::ifstream in(f.p.dir / path, std::ios::binary);

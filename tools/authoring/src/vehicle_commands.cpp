@@ -2381,13 +2381,16 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         }
         built = build(I, j, r, v, p, out);
         for (const NewFile& f : out.sounds) {
-            const Json provenance = {{"origin", "generated"}, {"date", assets::today()}, {"tool", "vehicle.create"}};
+            // Made by the engine's own code, with no model behind it: "original", as sfx.render records.
+            const Json provenance = {
+                {"origin", "original"}, {"ai", false}, {"date", assets::today()}, {"tool", "vehicle.create"}};
             if (auto u = assets::update_entry(f.path, [&](Json& e) { e["provenance"] = provenance; }); !u.ok())
                 throw CommandError("failed", "assets.json was not updated: " + u.error().message, u.error().hint);
         }
         for (const NewFile& f : out.files) {
             if (f.existed && f.before == f.bytes) continue;  // not written: whose it is stays as it was
-            const Json provenance = {{"origin", "generated"},
+            const Json provenance = {{"origin", "original"},
+                                     {"ai", false},
                                      {"date", assets::today()},
                                      {"tool", "vehicle.create"},
                                      {"source", p.source.path}};

@@ -56,6 +56,19 @@ TEST_CASE("validate: a valid assets.json adds no issue") {
     CHECK(r.warnings.size() == before.warnings.size());
 }
 
+TEST_CASE("validate: the provenance vehicle.create and model.bake_cache write, with the command in `tool`, is valid") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const std::string dir = tmp.sub("game");
+    testing::write_all(stdfs::path(dir) / "assets/made.wav", "RIFF");
+    testing::write_all(stdfs::path(dir) / "assets.json",
+                       R"({"format": "factoria.assets/1", "assets": {"assets/made.wav": {"provenance":
+                           {"origin": "original", "ai": false, "date": "2026-12-24", "tool": "vehicle.create"}}}})");
+    const ValidationReport r = validate_project(dir);
+    for (auto& e : r.errors) MESSAGE(e.to_string());
+    CHECK(r.ok);
+}
+
 TEST_CASE("validate: textures that are not multiples of 4 are warned about when platforms has android or ios, with the "
           "export's message") {
     testing::TempDir tmp;

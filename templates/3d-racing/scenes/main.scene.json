@@ -1,0 +1,3180 @@
+{
+  "format": "factoria.scene/1",
+  "settings": {
+    "ambientLight": [0.34, 0.37, 0.45, 1.0],
+    "gravity2D": [0.0, -980.0],
+    "gravity3D": [0.0, -9.81, 0.0],
+    "skyColor": [0.45, 0.67, 0.94, 1.0],
+    "horizonColor": [0.82, 0.88, 0.94, 1.0],
+    "shadowCascades": 2,
+    "shadowDistance": 60.0
+  },
+  "entities": [
+    {
+      "id": "ground",
+      "name": "ground",
+      "components": {
+        "Transform": {
+          "position": [47.0, 0.0, -5.0]
+        },
+        "Terrain": {
+          "heightmap": "assets/terrain/ground.height.png",
+          "size": [260.0, 260.0],
+          "heightScale": 24.0,
+          "heightOffset": -12.0002,
+          "layers": [
+            {
+              "albedo": "assets/textures/grass.png",
+              "tileSize": 6,
+              "roughness": 0.95,
+              "surface": "grass"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "sun",
+      "components": {
+        "Transform": {
+          "position": [0.0, 20.0, 0.0],
+          "rotation": [-48.0, 35.0, 0.0]
+        },
+        "Light": {
+          "intensity": 1.7,
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "track",
+      "components": {
+        "Spline": {
+          "points": [
+            {
+              "position": [0, 0.04, 0]
+            },
+            {
+              "position": [0, 0.04, -50]
+            },
+            {
+              "position": [10, 0.04, -80]
+            },
+            {
+              "position": [40, 0.04, -95]
+            },
+            {
+              "position": [80, 0.04, -85]
+            },
+            {
+              "position": [95, 0.04, -55]
+            },
+            {
+              "position": [75, 0.04, -25]
+            },
+            {
+              "position": [70, 0.04, 10]
+            },
+            {
+              "position": [95, 0.04, 40]
+            },
+            {
+              "position": [90, 0.04, 75]
+            },
+            {
+              "position": [55, 0.04, 90]
+            },
+            {
+              "position": [15, 0.04, 80]
+            },
+            {
+              "position": [0, 0.04, 50]
+            }
+          ],
+          "closed": true,
+          "width": 10.0
+        },
+        "SplineMesh": {
+          "texture": "assets/textures/asphalt.png",
+          "color": [0.5, 0.5, 0.54, 1.0],
+          "uScale": 0.25,
+          "vScale": 0.25,
+          "collider": "mesh"
+        }
+      }
+    },
+    {
+      "id": "edge_left",
+      "components": {
+        "SplineMesh": {
+          "spline": "track",
+          "profilePoints": [
+            [-4.9, 0.015],
+            [-4.6, 0.015]
+          ],
+          "color": [0.92, 0.92, 0.9, 1.0]
+        }
+      }
+    },
+    {
+      "id": "edge_right",
+      "components": {
+        "SplineMesh": {
+          "spline": "track",
+          "profilePoints": [
+            [4.6, 0.015],
+            [4.9, 0.015]
+          ],
+          "color": [0.92, 0.92, 0.9, 1.0]
+        }
+      }
+    },
+    {
+      "id": "barrier",
+      "components": {
+        "SplineMesh": {
+          "spline": "track",
+          "profilePoints": [
+            [-9.2, -0.05],
+            [-9.2, 0.75],
+            [-8.7, 0.75],
+            [-8.7, -0.05]
+          ],
+          "closedProfile": true,
+          "color": [0.82, 0.24, 0.18, 1.0],
+          "collider": "mesh"
+        }
+      }
+    },
+    {
+      "id": "scenery",
+      "children": [
+        {
+          "id": "gate_start",
+          "children": [
+            {
+              "id": "gate_start_l",
+              "components": {
+                "Transform": {
+                  "position": [-6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.9, 0.9, 0.92, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_start_r",
+              "components": {
+                "Transform": {
+                  "position": [6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.9, 0.9, 0.92, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_start_top",
+              "components": {
+                "Transform": {
+                  "position": [0.0, 4.75, 0.0],
+                  "scale": [12.75, 0.55, 0.45]
+                },
+                "MeshRenderer": {
+                  "color": [0.9, 0.9, 0.92, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gate_1",
+          "components": {
+            "Transform": {
+              "position": [50.328, 0.0, -95.021],
+              "rotation": [0.0, -94.916, 0.0]
+            }
+          },
+          "children": [
+            {
+              "id": "gate_1_l",
+              "components": {
+                "Transform": {
+                  "position": [-6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_1_r",
+              "components": {
+                "Transform": {
+                  "position": [6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_1_top",
+              "components": {
+                "Transform": {
+                  "position": [0.0, 4.75, 0.0],
+                  "scale": [12.75, 0.55, 0.45]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gate_2",
+          "components": {
+            "Transform": {
+              "position": [69.086, 0.0, -1.973],
+              "rotation": [0.0, 175.251, 0.0]
+            }
+          },
+          "children": [
+            {
+              "id": "gate_2_l",
+              "components": {
+                "Transform": {
+                  "position": [-6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_2_r",
+              "components": {
+                "Transform": {
+                  "position": [6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_2_top",
+              "components": {
+                "Transform": {
+                  "position": [0.0, 4.75, 0.0],
+                  "scale": [12.75, 0.55, 0.45]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "gate_3",
+          "components": {
+            "Transform": {
+              "position": [55.359, 0.0, 89.97],
+              "rotation": [0.0, 94.951, 0.0]
+            }
+          },
+          "children": [
+            {
+              "id": "gate_3_l",
+              "components": {
+                "Transform": {
+                  "position": [-6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_3_r",
+              "components": {
+                "Transform": {
+                  "position": [6.2, 2.25, 0.0],
+                  "scale": [0.35, 4.5, 0.35]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            },
+            {
+              "id": "gate_3_top",
+              "components": {
+                "Transform": {
+                  "position": [0.0, 4.75, 0.0],
+                  "scale": [12.75, 0.55, 0.45]
+                },
+                "MeshRenderer": {
+                  "color": [0.16, 0.42, 0.86, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "line_0",
+          "components": {
+            "Transform": {
+              "position": [-4.5, 0.058, -0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_1",
+          "components": {
+            "Transform": {
+              "position": [-3.5, 0.058, 0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_2",
+          "components": {
+            "Transform": {
+              "position": [-2.5, 0.058, -0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_3",
+          "components": {
+            "Transform": {
+              "position": [-1.5, 0.058, 0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_4",
+          "components": {
+            "Transform": {
+              "position": [-0.5, 0.058, -0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_5",
+          "components": {
+            "Transform": {
+              "position": [0.5, 0.058, 0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_6",
+          "components": {
+            "Transform": {
+              "position": [1.5, 0.058, -0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_7",
+          "components": {
+            "Transform": {
+              "position": [2.5, 0.058, 0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_8",
+          "components": {
+            "Transform": {
+              "position": [3.5, 0.058, -0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "line_9",
+          "components": {
+            "Transform": {
+              "position": [4.5, 0.058, 0.25],
+              "scale": [1.0, 0.01, 0.5]
+            },
+            "MeshRenderer": {
+              "color": [0.95, 0.95, 0.95, 1.0]
+            }
+          }
+        },
+        {
+          "id": "stand_0",
+          "components": {
+            "Transform": {
+              "position": [-14.5, 1.0, 30.0],
+              "scale": [4.5, 2.0, 18.0]
+            },
+            "MeshRenderer": {
+              "color": [0.55, 0.57, 0.62, 1.0]
+            }
+          }
+        },
+        {
+          "id": "seats_0",
+          "components": {
+            "Transform": {
+              "position": [-15.6, 2.3, 30.0],
+              "scale": [2.2, 0.6, 17.0]
+            },
+            "MeshRenderer": {
+              "color": [0.86, 0.7, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "stand_1",
+          "components": {
+            "Transform": {
+              "position": [-14.5, 1.0, 8.0],
+              "scale": [4.5, 2.0, 18.0]
+            },
+            "MeshRenderer": {
+              "color": [0.55, 0.57, 0.62, 1.0]
+            }
+          }
+        },
+        {
+          "id": "seats_1",
+          "components": {
+            "Transform": {
+              "position": [-15.6, 2.3, 8.0],
+              "scale": [2.2, 0.6, 17.0]
+            },
+            "MeshRenderer": {
+              "color": [0.86, 0.7, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "stand_2",
+          "components": {
+            "Transform": {
+              "position": [-14.5, 1.0, -14.0],
+              "scale": [4.5, 2.0, 18.0]
+            },
+            "MeshRenderer": {
+              "color": [0.55, 0.57, 0.62, 1.0]
+            }
+          }
+        },
+        {
+          "id": "seats_2",
+          "components": {
+            "Transform": {
+              "position": [-15.6, 2.3, -14.0],
+              "scale": [2.2, 0.6, 17.0]
+            },
+            "MeshRenderer": {
+              "color": [0.86, 0.7, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_0",
+          "components": {
+            "Transform": {
+              "position": [53.062, 0.85, -35.16],
+              "scale": [0.5, 1.7, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_0",
+          "components": {
+            "Transform": {
+              "position": [53.062, 2.806, -35.16],
+              "scale": [3.16, 3.63, 3.16]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.41, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_1",
+          "components": {
+            "Transform": {
+              "position": [-24.188, 0.835, -19.394],
+              "scale": [0.5, 1.67, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_1",
+          "components": {
+            "Transform": {
+              "position": [-24.188, 2.597, -19.394],
+              "scale": [2.65, 3.05, 2.65]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.42, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_2",
+          "components": {
+            "Transform": {
+              "position": [-19.172, 0.97, -98.955],
+              "scale": [0.5, 1.94, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_2",
+          "components": {
+            "Transform": {
+              "position": [-19.172, 2.801, -98.955],
+              "scale": [2.46, 2.83, 2.46]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.4, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_3",
+          "components": {
+            "Transform": {
+              "position": [35.8, 0.875, 71.83],
+              "scale": [0.5, 1.75, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_3",
+          "components": {
+            "Transform": {
+              "position": [35.8, 2.632, 71.83],
+              "scale": [2.52, 2.9, 2.52]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.44, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_4",
+          "components": {
+            "Transform": {
+              "position": [59.451, 0.815, -27.97],
+              "scale": [0.5, 1.63, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_4",
+          "components": {
+            "Transform": {
+              "position": [59.451, 2.837, -27.97],
+              "scale": [3.45, 3.97, 3.45]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.47, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_5",
+          "components": {
+            "Transform": {
+              "position": [121.32, 0.875, -109.193],
+              "scale": [0.5, 1.75, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_5",
+          "components": {
+            "Transform": {
+              "position": [121.32, 2.695, -109.193],
+              "scale": [2.7, 3.1, 2.7]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.44, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_6",
+          "components": {
+            "Transform": {
+              "position": [-7.64, 0.98, -92.672],
+              "scale": [0.5, 1.96, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_6",
+          "components": {
+            "Transform": {
+              "position": [-7.64, 2.853, -92.672],
+              "scale": [2.55, 2.93, 2.55]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.5, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_7",
+          "components": {
+            "Transform": {
+              "position": [-20.762, 1.295, -72.218],
+              "scale": [0.5, 2.59, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_7",
+          "components": {
+            "Transform": {
+              "position": [-20.762, 3.626, -72.218],
+              "scale": [2.96, 3.4, 2.96]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.46, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_8",
+          "components": {
+            "Transform": {
+              "position": [18.693, 0.845, 15.85],
+              "scale": [0.5, 1.69, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_8",
+          "components": {
+            "Transform": {
+              "position": [18.693, 2.572, 15.85],
+              "scale": [2.52, 2.9, 2.52]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.44, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_9",
+          "components": {
+            "Transform": {
+              "position": [40.244, 0.93, -50.454],
+              "scale": [0.5, 1.86, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_9",
+          "components": {
+            "Transform": {
+              "position": [40.244, 3.046, -50.454],
+              "scale": [3.39, 3.9, 3.39]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.42, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_10",
+          "components": {
+            "Transform": {
+              "position": [121.927, 0.81, -92.609],
+              "scale": [0.5, 1.62, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_10",
+          "components": {
+            "Transform": {
+              "position": [121.927, 2.859, -92.609],
+              "scale": [3.54, 4.07, 3.54]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.46, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_11",
+          "components": {
+            "Transform": {
+              "position": [34.809, 0.875, 55.657],
+              "scale": [0.5, 1.75, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_11",
+          "components": {
+            "Transform": {
+              "position": [34.809, 2.817, 55.657],
+              "scale": [3.05, 3.51, 3.05]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.4, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_12",
+          "components": {
+            "Transform": {
+              "position": [-23.923, 1.065, 35.026],
+              "scale": [0.5, 2.13, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_12",
+          "components": {
+            "Transform": {
+              "position": [-23.923, 3.379, 35.026],
+              "scale": [3.57, 4.11, 3.57]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.5, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_13",
+          "components": {
+            "Transform": {
+              "position": [100.195, 1.15, 99.166],
+              "scale": [0.5, 2.3, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_13",
+          "components": {
+            "Transform": {
+              "position": [100.195, 3.248, 99.166],
+              "scale": [2.71, 3.12, 2.71]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.44, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_14",
+          "components": {
+            "Transform": {
+              "position": [43.485, 0.885, 34.083],
+              "scale": [0.5, 1.77, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_14",
+          "components": {
+            "Transform": {
+              "position": [43.485, 2.936, 34.083],
+              "scale": [3.33, 3.83, 3.33]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.46, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_15",
+          "components": {
+            "Transform": {
+              "position": [-20.596, 1.19, 42.746],
+              "scale": [0.5, 2.38, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_15",
+          "components": {
+            "Transform": {
+              "position": [-20.596, 3.36, 42.746],
+              "scale": [2.8, 3.22, 2.8]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.43, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_16",
+          "components": {
+            "Transform": {
+              "position": [70.305, 1.205, 110.398],
+              "scale": [0.5, 2.41, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_16",
+          "components": {
+            "Transform": {
+              "position": [70.305, 3.663, 110.398],
+              "scale": [3.58, 4.12, 3.58]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.5, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_17",
+          "components": {
+            "Transform": {
+              "position": [29.798, 1.205, 35.127],
+              "scale": [0.5, 2.41, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_17",
+          "components": {
+            "Transform": {
+              "position": [29.798, 3.593, 35.127],
+              "scale": [3.38, 3.89, 3.38]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.49, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_18",
+          "components": {
+            "Transform": {
+              "position": [-20.862, 0.915, 58.23],
+              "scale": [0.5, 1.83, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_18",
+          "components": {
+            "Transform": {
+              "position": [-20.862, 2.887, 58.23],
+              "scale": [3.02, 3.47, 3.02]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.44, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_19",
+          "components": {
+            "Transform": {
+              "position": [118.448, 0.815, -84.986],
+              "scale": [0.5, 1.63, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_19",
+          "components": {
+            "Transform": {
+              "position": [118.448, 2.481, -84.986],
+              "scale": [2.43, 2.79, 2.43]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.43, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_20",
+          "components": {
+            "Transform": {
+              "position": [61.314, 0.93, -59.043],
+              "scale": [0.5, 1.86, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_20",
+          "components": {
+            "Transform": {
+              "position": [61.314, 2.99, -59.043],
+              "scale": [3.23, 3.71, 3.23]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.51, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_21",
+          "components": {
+            "Transform": {
+              "position": [27.234, 1.025, 11.391],
+              "scale": [0.5, 2.05, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_21",
+          "components": {
+            "Transform": {
+              "position": [27.234, 3.282, 11.391],
+              "scale": [3.52, 4.05, 3.52]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.52, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_22",
+          "components": {
+            "Transform": {
+              "position": [117.73, 1.28, 40.195],
+              "scale": [0.5, 2.56, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_22",
+          "components": {
+            "Transform": {
+              "position": [117.73, 3.554, 40.195],
+              "scale": [2.84, 3.27, 2.84]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.43, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_23",
+          "components": {
+            "Transform": {
+              "position": [49.901, 0.915, 23.282],
+              "scale": [0.5, 1.83, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_23",
+          "components": {
+            "Transform": {
+              "position": [49.901, 2.754, 23.282],
+              "scale": [2.64, 3.04, 2.64]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.42, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_24",
+          "components": {
+            "Transform": {
+              "position": [74.811, 1.11, -107.474],
+              "scale": [0.5, 2.22, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_24",
+          "components": {
+            "Transform": {
+              "position": [74.811, 3.438, -107.474],
+              "scale": [3.48, 4.0, 3.48]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.5, 0.2, 1.0]
+            }
+          }
+        },
+        {
+          "id": "trunk_25",
+          "components": {
+            "Transform": {
+              "position": [30.819, 1.04, -27.437],
+              "scale": [0.5, 2.08, 0.5]
+            },
+            "MeshRenderer": {
+              "mesh": "cylinder",
+              "color": [0.38, 0.26, 0.16, 1.0]
+            }
+          }
+        },
+        {
+          "id": "crown_25",
+          "components": {
+            "Transform": {
+              "position": [30.819, 3.193, -27.437],
+              "scale": [3.18, 3.66, 3.18]
+            },
+            "MeshRenderer": {
+              "mesh": "sphere",
+              "color": [0.16, 0.5, 0.2, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rival_blue",
+      "components": {
+        "Transform": {
+          "position": [-2.4, 0.06, 6.0]
+        },
+        "RigidBody3D": {
+          "mass": 1350.0,
+          "centerOfMass": [0.0, -0.355, 0.053]
+        },
+        "Collider3D": {
+          "size": [1.89, 0.89, 4.4],
+          "offset": [0.0, 0.775, 0.0]
+        },
+        "Vehicle": {
+          "torqueCurve": [
+            [1000, 250.0],
+            [2000, 380.0],
+            [3500, 450.0],
+            [5000, 460.0],
+            [6500, 420.0],
+            [7500, 340.0]
+          ],
+          "idleRpm": 900.0,
+          "maxRpm": 7500.0,
+          "engineInertia": 0.18,
+          "engineBraking": 80.0,
+          "gears": [3.4, 2.2, 1.65, 1.3, 1.05, 0.85],
+          "reverseRatio": 3.2,
+          "shiftUpRpm": 6900.0,
+          "shiftDownRpm": 3000.0,
+          "shiftTime": 0.15,
+          "clutchTorque": 650.0,
+          "drive": "rear",
+          "rearDifferential": "limitedSlip",
+          "rearDiffPreload": 100.0,
+          "rearDiffLock": 0.4,
+          "maxSteerAngle": 34.0,
+          "highSpeedSteerAngle": 9.0,
+          "steerFadeSpeed": 40.0,
+          "steerRate": 180.0,
+          "dragArea": 0.65,
+          "downforceArea": 0.4,
+          "downforceBalance": 0.45,
+          "abs": 1.0,
+          "tractionControl": 0.6,
+          "stability": 0.5,
+          "steerAssist": 0.5,
+          "steerRise": 3.5,
+          "steerFall": 6.0,
+          "setup": {
+            "preset": "sportsCar",
+            "feel": "balanced",
+            "mode": "shapes",
+            "mass": 1350.0,
+            "radius": 0.33
+          }
+        },
+        "VehicleEffects": {
+          "rumble": false,
+          "engineLoops": [
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_low_1650.wav",
+              "rpm": 1650.0
+            },
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_high_4650.wav",
+              "rpm": 4650.0
+            }
+          ],
+          "squealSound": "assets/audio/vehicles/tyre_squeal.wav",
+          "impactSound": "assets/audio/vehicles/impact.wav"
+        }
+      },
+      "children": [
+        {
+          "id": "e93",
+          "name": "wheel_fl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e94",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e95",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e96",
+          "name": "wheel_fl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e93",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e97",
+          "name": "wheel_fr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e98",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e99",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e100",
+          "name": "wheel_fr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e97",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e101",
+          "name": "wheel_rl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e102",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e103",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e104",
+          "name": "wheel_rl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e101",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e105",
+          "name": "wheel_rr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e106",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e107",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e108",
+          "name": "wheel_rr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e105",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e109",
+          "name": "chassis",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.4, 0.0],
+              "scale": [1.2, 0.5, 4.2]
+            },
+            "MeshRenderer": {
+              "color": [0.12, 0.34, 0.82, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e110",
+          "name": "body",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.8, 0.0],
+              "scale": [1.9, 0.24, 4.4]
+            },
+            "MeshRenderer": {
+              "color": [0.12, 0.34, 0.82, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e111",
+          "name": "cabin",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 1.07, 0.3],
+              "scale": [1.5, 0.3, 1.7]
+            },
+            "MeshRenderer": {
+              "color": [0.12, 0.34, 0.82, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rival_yellow",
+      "components": {
+        "Transform": {
+          "position": [2.4, 0.06, 11.0]
+        },
+        "RigidBody3D": {
+          "mass": 1350.0,
+          "centerOfMass": [0.0, -0.355, 0.053]
+        },
+        "Collider3D": {
+          "size": [1.89, 0.89, 4.4],
+          "offset": [0.0, 0.775, 0.0]
+        },
+        "Vehicle": {
+          "torqueCurve": [
+            [1000, 250.0],
+            [2000, 380.0],
+            [3500, 450.0],
+            [5000, 460.0],
+            [6500, 420.0],
+            [7500, 340.0]
+          ],
+          "idleRpm": 900.0,
+          "maxRpm": 7500.0,
+          "engineInertia": 0.18,
+          "engineBraking": 80.0,
+          "gears": [3.4, 2.2, 1.65, 1.3, 1.05, 0.85],
+          "reverseRatio": 3.2,
+          "shiftUpRpm": 6900.0,
+          "shiftDownRpm": 3000.0,
+          "shiftTime": 0.15,
+          "clutchTorque": 650.0,
+          "drive": "rear",
+          "rearDifferential": "limitedSlip",
+          "rearDiffPreload": 100.0,
+          "rearDiffLock": 0.4,
+          "maxSteerAngle": 34.0,
+          "highSpeedSteerAngle": 9.0,
+          "steerFadeSpeed": 40.0,
+          "steerRate": 180.0,
+          "dragArea": 0.65,
+          "downforceArea": 0.4,
+          "downforceBalance": 0.45,
+          "abs": 1.0,
+          "tractionControl": 0.6,
+          "stability": 0.5,
+          "steerAssist": 0.5,
+          "steerRise": 3.5,
+          "steerFall": 6.0,
+          "setup": {
+            "preset": "sportsCar",
+            "feel": "balanced",
+            "mode": "shapes",
+            "mass": 1350.0,
+            "radius": 0.33
+          }
+        },
+        "VehicleEffects": {
+          "rumble": false,
+          "engineLoops": [
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_low_1650.wav",
+              "rpm": 1650.0
+            },
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_high_4650.wav",
+              "rpm": 4650.0
+            }
+          ],
+          "squealSound": "assets/audio/vehicles/tyre_squeal.wav",
+          "impactSound": "assets/audio/vehicles/impact.wav"
+        }
+      },
+      "children": [
+        {
+          "id": "e113",
+          "name": "wheel_fl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e114",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e115",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e116",
+          "name": "wheel_fl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e113",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e117",
+          "name": "wheel_fr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e118",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e119",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e120",
+          "name": "wheel_fr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e117",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e121",
+          "name": "wheel_rl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e122",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e123",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e124",
+          "name": "wheel_rl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e121",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e125",
+          "name": "wheel_rr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e126",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e127",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e128",
+          "name": "wheel_rr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e125",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e129",
+          "name": "chassis",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.4, 0.0],
+              "scale": [1.2, 0.5, 4.2]
+            },
+            "MeshRenderer": {
+              "color": [0.92, 0.72, 0.1, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e130",
+          "name": "body",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.8, 0.0],
+              "scale": [1.9, 0.24, 4.4]
+            },
+            "MeshRenderer": {
+              "color": [0.92, 0.72, 0.1, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e131",
+          "name": "cabin",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 1.07, 0.3],
+              "scale": [1.5, 0.3, 1.7]
+            },
+            "MeshRenderer": {
+              "color": [0.92, 0.72, 0.1, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "player",
+      "components": {
+        "Transform": {
+          "position": [-2.4, 0.06, 16.0]
+        },
+        "RigidBody3D": {
+          "mass": 1350.0,
+          "centerOfMass": [0.0, -0.355, 0.053]
+        },
+        "Collider3D": {
+          "size": [1.89, 0.89, 4.4],
+          "offset": [0.0, 0.775, 0.0]
+        },
+        "Vehicle": {
+          "torqueCurve": [
+            [1000, 250.0],
+            [2000, 380.0],
+            [3500, 450.0],
+            [5000, 460.0],
+            [6500, 420.0],
+            [7500, 340.0]
+          ],
+          "idleRpm": 900.0,
+          "maxRpm": 7500.0,
+          "engineInertia": 0.18,
+          "engineBraking": 80.0,
+          "gears": [3.4, 2.2, 1.65, 1.3, 1.05, 0.85],
+          "reverseRatio": 3.2,
+          "shiftUpRpm": 6900.0,
+          "shiftDownRpm": 3000.0,
+          "shiftTime": 0.15,
+          "clutchTorque": 650.0,
+          "drive": "rear",
+          "rearDifferential": "limitedSlip",
+          "rearDiffPreload": 100.0,
+          "rearDiffLock": 0.4,
+          "maxSteerAngle": 34.0,
+          "highSpeedSteerAngle": 9.0,
+          "steerFadeSpeed": 40.0,
+          "steerRate": 180.0,
+          "dragArea": 0.65,
+          "downforceArea": 0.4,
+          "downforceBalance": 0.45,
+          "abs": 1.0,
+          "tractionControl": 0.6,
+          "stability": 0.5,
+          "steerAssist": 0.5,
+          "steerRise": 3.5,
+          "steerFall": 6.0,
+          "setup": {
+            "preset": "sportsCar",
+            "feel": "balanced",
+            "mode": "shapes",
+            "mass": 1350.0,
+            "radius": 0.33
+          }
+        },
+        "VehicleEffects": {
+          "engineLoops": [
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_low_1650.wav",
+              "rpm": 1650.0
+            },
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_high_4650.wav",
+              "rpm": 4650.0
+            }
+          ],
+          "squealSound": "assets/audio/vehicles/tyre_squeal.wav",
+          "gravelSound": "assets/audio/vehicles/gravel.wav",
+          "windSound": "assets/audio/vehicles/wind.wav",
+          "gearSound": "assets/audio/vehicles/gear.wav",
+          "impactSound": "assets/audio/vehicles/impact.wav"
+        }
+      },
+      "children": [
+        {
+          "id": "e133",
+          "name": "wheel_fl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e134",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e135",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e136",
+          "name": "wheel_fl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e133",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e137",
+          "name": "wheel_fr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e138",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e139",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e140",
+          "name": "wheel_fr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e137",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e141",
+          "name": "wheel_rl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e142",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e143",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e144",
+          "name": "wheel_rl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e141",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e145",
+          "name": "wheel_rr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e146",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e147",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e148",
+          "name": "wheel_rr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e145",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e149",
+          "name": "chassis",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.4, 0.0],
+              "scale": [1.2, 0.5, 4.2]
+            },
+            "MeshRenderer": {
+              "color": [0.82, 0.12, 0.09, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e150",
+          "name": "body",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.8, 0.0],
+              "scale": [1.9, 0.24, 4.4]
+            },
+            "MeshRenderer": {
+              "color": [0.82, 0.12, 0.09, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e151",
+          "name": "cabin",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 1.07, 0.3],
+              "scale": [1.5, 0.3, 1.7]
+            },
+            "MeshRenderer": {
+              "color": [0.82, 0.12, 0.09, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "rival_green",
+      "components": {
+        "Transform": {
+          "position": [2.4, 0.06, 21.0]
+        },
+        "RigidBody3D": {
+          "mass": 1350.0,
+          "centerOfMass": [0.0, -0.355, 0.053]
+        },
+        "Collider3D": {
+          "size": [1.89, 0.89, 4.4],
+          "offset": [0.0, 0.775, 0.0]
+        },
+        "Vehicle": {
+          "torqueCurve": [
+            [1000, 250.0],
+            [2000, 380.0],
+            [3500, 450.0],
+            [5000, 460.0],
+            [6500, 420.0],
+            [7500, 340.0]
+          ],
+          "idleRpm": 900.0,
+          "maxRpm": 7500.0,
+          "engineInertia": 0.18,
+          "engineBraking": 80.0,
+          "gears": [3.4, 2.2, 1.65, 1.3, 1.05, 0.85],
+          "reverseRatio": 3.2,
+          "shiftUpRpm": 6900.0,
+          "shiftDownRpm": 3000.0,
+          "shiftTime": 0.15,
+          "clutchTorque": 650.0,
+          "drive": "rear",
+          "rearDifferential": "limitedSlip",
+          "rearDiffPreload": 100.0,
+          "rearDiffLock": 0.4,
+          "maxSteerAngle": 34.0,
+          "highSpeedSteerAngle": 9.0,
+          "steerFadeSpeed": 40.0,
+          "steerRate": 180.0,
+          "dragArea": 0.65,
+          "downforceArea": 0.4,
+          "downforceBalance": 0.45,
+          "abs": 1.0,
+          "tractionControl": 0.6,
+          "stability": 0.5,
+          "steerAssist": 0.5,
+          "steerRise": 3.5,
+          "steerFall": 6.0,
+          "setup": {
+            "preset": "sportsCar",
+            "feel": "balanced",
+            "mode": "shapes",
+            "mass": 1350.0,
+            "radius": 0.33
+          }
+        },
+        "VehicleEffects": {
+          "rumble": false,
+          "engineLoops": [
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_low_1650.wav",
+              "rpm": 1650.0
+            },
+            {
+              "clip": "assets/audio/vehicles/sportsCar_engine_high_4650.wav",
+              "rpm": 4650.0
+            }
+          ],
+          "squealSound": "assets/audio/vehicles/tyre_squeal.wav",
+          "impactSound": "assets/audio/vehicles/impact.wav"
+        }
+      },
+      "children": [
+        {
+          "id": "e153",
+          "name": "wheel_fl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e154",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e155",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e156",
+          "name": "wheel_fl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e153",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e157",
+          "name": "wheel_fr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e158",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.25, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e159",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.26, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e160",
+          "name": "wheel_fr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, -1.325]
+            },
+            "Wheel": {
+              "visual": "e157",
+              "radius": 0.33,
+              "width": 0.25,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 18000.0,
+              "brakeTorque": 2600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e161",
+          "name": "wheel_rl_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e162",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e163",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e164",
+          "name": "wheel_rl",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [-0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e161",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e165",
+          "name": "wheel_rr_visual",
+          "tags": ["vehicle:pivot"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            }
+          },
+          "children": [
+            {
+              "id": "e166",
+              "name": "tyre",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "rotation": [0.0, 0.0, 90.0],
+                  "scale": [0.66, 0.29, 0.66]
+                },
+                "MeshRenderer": {
+                  "mesh": "cylinder",
+                  "color": [0.06, 0.06, 0.07, 1.0]
+                }
+              }
+            },
+            {
+              "id": "e167",
+              "name": "hub",
+              "tags": ["vehicle:part"],
+              "components": {
+                "Transform": {
+                  "scale": [0.3016, 0.396, 0.0792]
+                },
+                "MeshRenderer": {
+                  "color": [0.7, 0.72, 0.75, 1.0]
+                }
+              }
+            }
+          ]
+        },
+        {
+          "id": "e168",
+          "name": "wheel_rr",
+          "tags": ["vehicle:wheel"],
+          "components": {
+            "Transform": {
+              "position": [0.81, 0.33, 1.325]
+            },
+            "Wheel": {
+              "visual": "e165",
+              "radius": 0.33,
+              "width": 0.29,
+              "inertia": 1.2,
+              "suspensionTravel": 0.12,
+              "suspensionFrequency": 2.2,
+              "bumpDamping": 0.45,
+              "reboundDamping": 0.65,
+              "bumpStop": 0.03,
+              "antiRoll": 14000.0,
+              "brakeTorque": 1600.0,
+              "handbrakeTorque": 2500.0,
+              "tyre": "sport"
+            }
+          }
+        },
+        {
+          "id": "e169",
+          "name": "chassis",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.4, 0.0],
+              "scale": [1.2, 0.5, 4.2]
+            },
+            "MeshRenderer": {
+              "color": [0.1, 0.6, 0.32, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e170",
+          "name": "body",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 0.8, 0.0],
+              "scale": [1.9, 0.24, 4.4]
+            },
+            "MeshRenderer": {
+              "color": [0.1, 0.6, 0.32, 1.0]
+            }
+          }
+        },
+        {
+          "id": "e171",
+          "name": "cabin",
+          "tags": ["vehicle:part"],
+          "components": {
+            "Transform": {
+              "position": [0.0, 1.07, 0.3],
+              "scale": [1.5, 0.3, 1.7]
+            },
+            "MeshRenderer": {
+              "color": [0.1, 0.6, 0.32, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "camera",
+      "components": {
+        "Transform": {
+          "position": [-2.4, 3.0, 23.0],
+          "rotation": [-12.0, 0.0, 0.0]
+        },
+        "Camera": {
+          "projection": "perspective",
+          "fov": 62.0,
+          "farPlane": 600.0
+        },
+        "FollowCamera": {
+          "target": "player",
+          "offset": [0.0, 2.7, 7.4]
+        }
+      }
+    },
+    {
+      "id": "race",
+      "components": {
+        "Script": {
+          "path": "scripts/race.js"
+        }
+      }
+    },
+    {
+      "id": "plate_lap",
+      "components": {
+        "Transform": {
+          "position": [16.0, 16.0, 0.0]
+        },
+        "Panel": {
+          "size": [190.0, 92.0],
+          "pivot": [0.0, 1.0],
+          "safeArea": true,
+          "layer": 90,
+          "color": [0.04, 0.05, 0.08, 0.55]
+        }
+      }
+    },
+    {
+      "id": "hud_lap",
+      "components": {
+        "Transform": {
+          "position": [30.0, 24.0, 0.0]
+        },
+        "Text": {
+          "text": "LAP 1/3",
+          "fontSize": 32.0,
+          "layer": 110,
+          "space": "screen",
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "hud_pos",
+      "components": {
+        "Transform": {
+          "position": [30.0, 66.0, 0.0]
+        },
+        "Text": {
+          "text": "POS 4/4",
+          "fontSize": 30.0,
+          "color": [1.0, 0.82, 0.3, 1.0],
+          "layer": 110,
+          "space": "screen",
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "plate_time",
+      "components": {
+        "Transform": {
+          "position": [-16.0, 16.0, 0.0]
+        },
+        "Panel": {
+          "size": [230.0, 92.0],
+          "pivot": [1.0, 1.0],
+          "anchor": [1.0, 0.0],
+          "safeArea": true,
+          "layer": 90,
+          "color": [0.04, 0.05, 0.08, 0.55]
+        }
+      }
+    },
+    {
+      "id": "hud_time",
+      "components": {
+        "Transform": {
+          "position": [-30.0, 24.0, 0.0]
+        },
+        "Text": {
+          "text": "0:00.00",
+          "fontSize": 36.0,
+          "pivot": [1.0, 1.0],
+          "layer": 110,
+          "space": "screen",
+          "anchor": [1.0, 0.0],
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "hud_best",
+      "components": {
+        "Transform": {
+          "position": [-30.0, 70.0, 0.0]
+        },
+        "Text": {
+          "text": "BEST  -",
+          "color": [0.78, 0.84, 0.95, 1.0],
+          "pivot": [1.0, 1.0],
+          "layer": 110,
+          "space": "screen",
+          "anchor": [1.0, 0.0],
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "plate_speed",
+      "components": {
+        "Transform": {
+          "position": [0.0, -14.0, 0.0]
+        },
+        "Panel": {
+          "size": [240.0, 78.0],
+          "pivot": [0.5, 0.0],
+          "anchor": [0.5, 1.0],
+          "safeArea": true,
+          "layer": 90,
+          "color": [0.04, 0.05, 0.08, 0.55]
+        }
+      }
+    },
+    {
+      "id": "hud_speed",
+      "components": {
+        "Transform": {
+          "position": [62.0, -28.0, 0.0]
+        },
+        "Text": {
+          "text": "0 km/h",
+          "fontSize": 40.0,
+          "pivot": [1.0, 0.0],
+          "layer": 110,
+          "space": "screen",
+          "anchor": [0.5, 1.0],
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "hud_gear",
+      "components": {
+        "Transform": {
+          "position": [92.0, -28.0, 0.0]
+        },
+        "Text": {
+          "text": "1",
+          "fontSize": 44.0,
+          "color": [1.0, 0.82, 0.3, 1.0],
+          "pivot": [0.5, 0.0],
+          "layer": 110,
+          "space": "screen",
+          "anchor": [0.5, 1.0],
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "hud_message",
+      "components": {
+        "Text": {
+          "text": "",
+          "fontSize": 46.0,
+          "color": [1.0, 0.92, 0.55, 1.0],
+          "pivot": [0.5, 0.5],
+          "layer": 110,
+          "space": "screen",
+          "anchor": [0.5, 0.36],
+          "safeArea": true
+        }
+      }
+    },
+    {
+      "id": "lights",
+      "components": {
+        "Panel": {
+          "anchor": [0.5, 0.17],
+          "layer": 120,
+          "color": [0.03, 0.03, 0.04, 0.85],
+          "layout": "row",
+          "spacing": 18.0,
+          "padding": [18.0, 14.0, 18.0, 14.0],
+          "fit": true
+        }
+      },
+      "children": [
+        {
+          "id": "light_1",
+          "components": {
+            "Panel": {
+              "size": [54.0, 54.0],
+              "layer": 121,
+              "color": [0.12, 0.05, 0.05, 1.0]
+            }
+          }
+        },
+        {
+          "id": "light_2",
+          "components": {
+            "Panel": {
+              "size": [54.0, 54.0],
+              "layer": 121,
+              "color": [0.12, 0.05, 0.05, 1.0]
+            }
+          }
+        },
+        {
+          "id": "light_3",
+          "components": {
+            "Panel": {
+              "size": [54.0, 54.0],
+              "layer": 121,
+              "color": [0.12, 0.05, 0.05, 1.0]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "pause_panel",
+      "components": {
+        "Panel": {
+          "size": [4000.0, 3000.0],
+          "anchor": [0.5, 0.5],
+          "layer": 290,
+          "color": [0.0, 0.0, 0.0, 0.55],
+          "layout": "column",
+          "justify": "center"
+        }
+      },
+      "children": [
+        {
+          "id": "pause_box",
+          "components": {
+            "Panel": {
+              "layer": 300,
+              "layout": "column",
+              "spacing": 14.0,
+              "padding": [44.0, 28.0, 44.0, 32.0],
+              "fit": true
+            }
+          },
+          "children": [
+            {
+              "id": "pause_title",
+              "components": {
+                "Text": {
+                  "text": "PAUSED",
+                  "fontSize": 44.0,
+                  "align": "center",
+                  "layer": 301,
+                  "space": "screen"
+                }
+              }
+            },
+            {
+              "id": "resume",
+              "components": {
+                "Button": {
+                  "size": [260.0, 60.0],
+                  "layer": 302,
+                  "fontSize": 28.0,
+                  "autoFocus": true,
+                  "text": "Resume"
+                }
+              }
+            },
+            {
+              "id": "restart",
+              "components": {
+                "Button": {
+                  "size": [260.0, 60.0],
+                  "layer": 302,
+                  "fontSize": 28.0,
+                  "text": "Restart"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "results_panel",
+      "components": {
+        "Panel": {
+          "size": [4000.0, 3000.0],
+          "anchor": [0.5, 0.5],
+          "layer": 290,
+          "color": [0.0, 0.0, 0.0, 0.55],
+          "layout": "column",
+          "justify": "center"
+        }
+      },
+      "children": [
+        {
+          "id": "results_box",
+          "components": {
+            "Panel": {
+              "layer": 300,
+              "layout": "column",
+              "spacing": 14.0,
+              "padding": [44.0, 28.0, 44.0, 32.0],
+              "fit": true
+            }
+          },
+          "children": [
+            {
+              "id": "results_title",
+              "components": {
+                "Text": {
+                  "text": "YOU WIN",
+                  "fontSize": 52.0,
+                  "align": "center",
+                  "layer": 301,
+                  "space": "screen"
+                }
+              }
+            },
+            {
+              "id": "results_lines",
+              "components": {
+                "Text": {
+                  "text": "Time  0:00.00",
+                  "fontSize": 28.0,
+                  "align": "center",
+                  "layer": 301,
+                  "space": "screen"
+                }
+              }
+            },
+            {
+              "id": "again",
+              "components": {
+                "Button": {
+                  "size": [260.0, 60.0],
+                  "layer": 302,
+                  "fontSize": 28.0,
+                  "autoFocus": true,
+                  "text": "Race again"
+                }
+              }
+            }
+          ]
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "touch_steer",
+      "components": {
+        "Transform": {
+          "position": [44.0, -44.0, 0.0]
+        },
+        "TouchStick": {
+          "size": [230.0, 230.0],
+          "pivot": [0.0, 0.0],
+          "anchor": [0.0, 1.0]
+        }
+      }
+    },
+    {
+      "id": "touch_gas",
+      "components": {
+        "Transform": {
+          "position": [-36.0, -40.0, 0.0]
+        },
+        "TouchButton": {
+          "size": [140.0, 140.0],
+          "pivot": [1.0, 0.0],
+          "anchor": [1.0, 1.0],
+          "text": "GAS",
+          "fontSize": 22.0
+        }
+      }
+    },
+    {
+      "id": "touch_brake",
+      "components": {
+        "Transform": {
+          "position": [-196.0, -40.0, 0.0]
+        },
+        "TouchButton": {
+          "size": [112.0, 112.0],
+          "pivot": [1.0, 0.0],
+          "anchor": [1.0, 1.0],
+          "button": "B",
+          "text": "BRAKE",
+          "fontSize": 22.0
+        }
+      }
+    },
+    {
+      "id": "touch_drift",
+      "components": {
+        "Transform": {
+          "position": [-52.0, -198.0, 0.0]
+        },
+        "TouchButton": {
+          "size": [100.0, 100.0],
+          "pivot": [1.0, 0.0],
+          "anchor": [1.0, 1.0],
+          "button": "X",
+          "text": "DRIFT",
+          "fontSize": 22.0
+        }
+      }
+    },
+    {
+      "id": "touch_reset",
+      "components": {
+        "Transform": {
+          "position": [-24.0, 122.0, 0.0]
+        },
+        "TouchButton": {
+          "size": [76.0, 76.0],
+          "pivot": [1.0, 1.0],
+          "anchor": [1.0, 0.0],
+          "button": "Y",
+          "text": "RESET",
+          "fontSize": 22.0
+        }
+      }
+    },
+    {
+      "id": "touch_pause",
+      "components": {
+        "Transform": {
+          "position": [0.0, 14.0, 0.0]
+        },
+        "TouchButton": {
+          "size": [68.0, 68.0],
+          "pivot": [0.5, 1.0],
+          "anchor": [0.5, 0.0],
+          "button": "Start",
+          "text": "II",
+          "fontSize": 28.0
+        }
+      }
+    }
+  ]
+}
