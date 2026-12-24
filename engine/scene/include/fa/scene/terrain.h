@@ -93,6 +93,18 @@ struct TerrainStep {
     std::size_t bytes() const;
 };
 
+// The versions a plane had after `from` and up to `to` were undone by a World snapshot (world_snapshot.h): the plane is back at
+// `from`, and the next edit takes a number above `to`, so no version ever names two contents of one plane.
+struct TerrainRewind {
+    std::uint64_t from = 0, to = 0;
+    bool undone(std::uint64_t version) const { return version > from && version <= to; }
+    std::uint64_t next(std::uint64_t version) const;  // the version of the edit that follows `version`
+    // How many edits there were from `since` to `now` (the numbers that were skipped do not count).
+    std::uint64_t passed(std::uint64_t since, std::uint64_t now) const {
+        return now - since - (since <= from && now > to ? to - from : 0);
+    }
+};
+
 // One RGBA8 splat map (weights, linear: NOT sRGB), see docs/BIG_WORLDS_TERRAIN.md "Terrain data formats".
 struct TerrainSplat {
     int size = 0;                    // texels per side (0 = no such map)
@@ -121,6 +133,9 @@ private:
     };
     std::vector<Edit> edits_;       // the last 64 rectangles, oldest first
     std::uint64_t oldestKept_ = 0;  // the version before the oldest rectangle kept
+    TerrainRewind rewind_;
+    template <class>
+    friend struct snap::Access;
 };
 
 // The samples of one terrain.
@@ -207,6 +222,9 @@ private:
     static constexpr std::size_t kEditHistory = 64;
     std::vector<Edit> holesEdits_;  // the last kEditHistory holes rectangles (cells), oldest first
     std::uint64_t holesOldestKept_ = 0;
+    TerrainRewind rewind_, holesRewind_;
+    template <class>
+    friend struct snap::Access;
     std::vector<TerrainStep> undo_, redo_;  // oldest first
     std::size_t historyBytes_ = 0;
     std::size_t historyLost_ = 0;

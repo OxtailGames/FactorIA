@@ -50,19 +50,23 @@ struct MeshState {
     std::uint64_t next = 1;
 };
 
-// ---- terrain: cloned when an edit moved one of its versions ----
+// ---- terrain: copied when an edit moved one of its versions ----
 struct TerrainKey {
-    std::uint64_t id = 0, version = 0, holes = 0, splat0 = 0, splat1 = 0;
+    std::uint64_t id = 0, version = 0, holes = 0, splat0 = 0, splat1 = 0, serial0 = 0, serial1 = 0;
     bool operator==(const TerrainKey&) const = default;
 };
-TerrainKey key_of(const std::shared_ptr<TerrainHeights>& h) {
-    if (!h) return {};
-    return {h->id, h->version, h->holesVersion, h->splat[0].version, h->splat[1].version};
+TerrainKey key_of(const TerrainHeights& h) {
+    return {h.id,
+            h.version,
+            h.holesVersion,
+            h.splat[0].version,
+            h.splat[1].version,
+            h.splat[0].serial,
+            h.splat[1].serial};
 }
 struct TerrainCopy {
     std::uint64_t entity = 0;
-    std::shared_ptr<const TerrainHeights> heights;
-    TerrainKey live;  // of the live heights that hold the same planes
+    std::unique_ptr<TerrainHeights> heights;  // with the id and the versions of the live ones
     std::string key, problem;
     bool loaded = false;
 };
@@ -72,10 +76,6 @@ template <class R>
 struct OwnedState {
     std::vector<std::uint64_t> owners;        // in the store's order; 0 = the state of a component that is gone
     std::vector<std::unique_ptr<R>> orphans;  // the content of those, parallel to `owners`
-};
-
-struct VoxelSeen {
-    std::uint64_t entity = 0, meshes = 0;
 };
 
 }  // namespace
@@ -98,7 +98,6 @@ struct WorldSnapshot::Impl {
     std::unordered_map<std::uint32_t, CharacterRigMark> rigMarks;
     // Scratch.
     std::vector<std::pair<const void*, std::uint64_t>> owners;
-    std::vector<snap::VoxelSeen> voxels;
 };
 
 struct SnapshotImplAccess {
@@ -192,9 +191,9 @@ struct Access<TerrainStore> {
             next.reserve(store.entries_.size());
             for (const auto& [entity, e] : store.entries_) {
                 TerrainCopy c;
+                for (TerrainCopy& old : out)
+                    if (old.entity == entity) c = std::move(old);
                 c.entity = entity;
-                for (const TerrainCopy& old : out)
-                    if (old.entity == entity) c = old;
                 next.push_back(std::move(c));
             }
             std::sort(next.begin(), next.end(),
@@ -203,10 +202,11 @@ struct Access<TerrainStore> {
         }
         for (TerrainCopy& c : out) {
             const TerrainStore::Entry& e = store.entries_.at(c.entity);
-            const TerrainKey key = key_of(e.heights);
-            if (!(key == c.live) || !c.heights != !e.heights) {
-                c.heights = e.heights ? e.heights->clone() : nullptr;
-                c.live = key;
+            if (!e.heights) {
+                c.heights.reset();
+            } else if (!c.heights || !(key_of(*e.heights) == key_of(*c.heights))) {
+                if (!c.heights) c.heights = std::make_unique<TerrainHeights>();
+                Access<TerrainHeights>::copy(*c.heights, *e.heights);
             }
             c.key = e.key;
             c.problem = e.problem;
@@ -214,18 +214,20 @@ struct Access<TerrainStore> {
         }
     }
 
-    static void restore(std::vector<TerrainCopy>& in, TerrainStore& store) {
+    static void restore(const std::vector<TerrainCopy>& in, TerrainStore& store) {
         const std::lock_guard<std::mutex> lock(store.mutex_);
         // What was loaded since the capture is forgotten: it is read from its file again.
         std::erase_if(store.entries_, [&](const auto& entry) {
             return std::none_of(in.begin(), in.end(), [&](const TerrainCopy& c) { return c.entity == entry.first; });
         });
-        for (TerrainCopy& c : in) {
+        for (const TerrainCopy& c : in) {
             TerrainStore::Entry& e = store.entries_[c.entity];
-            if (!(key_of(e.heights) == c.live) || !c.heights != !e.heights) {
-                // A clone of the clone: an edit after the restore must not reach the snapshot.
-                e.heights = c.heights ? c.heights->clone() : nullptr;
-                c.live = key_of(e.heights);
+            if (!c.heights) {
+                e.heights.reset();
+            } else if (!e.heights || !(key_of(*e.heights) == key_of(*c.heights))) {
+                // Other heights (loaded again, or put there by a command) stay as they are for whoever holds them.
+                if (!e.heights || e.heights->id != c.heights->id) e.heights = std::make_shared<TerrainHeights>();
+                Access<TerrainHeights>::rewind(*e.heights, *c.heights);
             }
             e.key = c.key;
             e.problem = c.problem;
@@ -533,9 +535,6 @@ Result<void> restore(const WorldSnapshot& snapshot, World& world) {
         return make_error("cannot restore: the WorldSnapshot was captured from another World",
                           "Restore it into the World it was captured from.");
     snap::trim_ground(world, s->state);
-    s->voxels.clear();
-    world.each<VoxelVolume>(
-        [&](Entity e, VoxelVolume& v) { s->voxels.push_back({e.bits(), snap::voxel_meshes_key(v)}); });
     snap::Access<World>::restore(s->state, world, s->stamps);
     snap::Access<MeshStore>::restore(s->meshes, world.meshes());
     snap::Access<TerrainStore>::restore(s->terrains, world.terrain());
@@ -551,9 +550,7 @@ Result<void> restore(const WorldSnapshot& snapshot, World& world) {
     if (const ComponentPool* pool = snap::voxel_pool(s->state))
         world.each<VoxelVolume>([&](Entity e, VoxelVolume& v) {
             if (const auto* copy = static_cast<const VoxelVolume*>(pool->get(e))) snap::voxel_runtime_follow(*copy, v);
-            const auto before = std::find_if(s->voxels.begin(), s->voxels.end(),
-                                             [&](const snap::VoxelSeen& seen) { return seen.entity == e.bits(); });
-            if (before == s->voxels.end() || before->meshes != snap::voxel_meshes_key(v)) snap::voxel_runtime_renew(v);
+            snap::voxel_runtime_skip_undone(v);
         });
     snap::Access<World>::restore_origin(s->state, world);
     return {};

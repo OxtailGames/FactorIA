@@ -325,11 +325,11 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
         // copied
         "impl_", "settings_", "events_", "rng_", "feel_", "interp_", "boneTargets_", "frame_", "time_", "scenePath_",
         "sceneGeneration_", "vfxLive_", "meshes_", "particles_", "puppets2d_", "weather_", "waterRipples_",
-        "characterAppearances_", "terrain_", "warnedSpriteClips_", "origin_", "rebaseCount_",
+        "characterAppearances_", "terrain_", "tooltip_", "origin_", "rebaseCount_",
         // cut back to the past, not copied
         "groundFx_",
         // the machine's or the watcher's, not the simulation's
-        "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "tooltip_", "rtl_",
+        "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "warnedSpriteClips_", "rtl_",
         "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_"};
     const std::vector<std::string> impl = {// copied
                                            "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending",

@@ -11,12 +11,21 @@
 #include "fa/core/image.h"
 #include "fa/core/log.h"
 #include "fa/scene/world.h"
+#include "snapshot_structs.h"
 
 namespace fa {
 
 namespace {
 
 std::atomic<std::uint64_t> g_nextId{1};
+// The highest version any plane of the process was given: where a rewound plane goes on from (TerrainRewind).
+std::atomic<std::uint64_t> g_highestVersion{0};
+
+std::uint64_t raise_highest_version(std::uint64_t v) {
+    std::uint64_t seen = g_highestVersion.load(std::memory_order_relaxed);
+    while (seen < v && !g_highestVersion.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {}
+    return std::max(seen, v);
+}
 
 bool is_power_of_two(int v) { return v > 0 && (v & (v - 1)) == 0; }
 
@@ -66,6 +75,12 @@ void TerrainRect::join(const TerrainRect& o) {
     r1 = std::max(r1, o.r1);
 }
 
+std::uint64_t TerrainRewind::next(std::uint64_t version) const {
+    const std::uint64_t v = std::max(version, version >= from ? to : version) + 1;
+    raise_highest_version(v);
+    return v;
+}
+
 void TerrainHeights::set(int c, int r, std::uint16_t v) {
     if (c < 0 || r < 0 || c >= samples || r >= samples) return;
     data[std::size_t(r) * std::size_t(samples) + std::size_t(c)] = v;
@@ -77,7 +92,7 @@ void TerrainHeights::mark_dirty(TerrainRect rect) {
     rect.c1 = std::min(rect.c1, samples - 1);
     rect.r1 = std::min(rect.r1, samples - 1);
     if (rect.empty()) return;
-    ++version;
+    version = rewind_.next(version);
     edits_.push_back({version, rect});
     if (edits_.size() > kEditHistory) {
         oldestKept_ = edits_.front().version;
@@ -87,6 +102,7 @@ void TerrainHeights::mark_dirty(TerrainRect rect) {
 
 bool TerrainHeights::dirty_since(std::uint64_t sinceVersion, TerrainRect& out) const {
     out = TerrainRect{};
+    if (rewind_.undone(sinceVersion)) return false;
     if (sinceVersion >= version) return true;
     if (sinceVersion < oldestKept_) return false;
     for (const Edit& e : edits_)
@@ -100,7 +116,7 @@ void TerrainHeights::mark_holes_dirty(TerrainRect rect) {
     rect.r0 = std::max(rect.r0, 0);
     rect.c1 = std::min(rect.c1, cells - 1);
     rect.r1 = std::min(rect.r1, cells - 1);
-    ++holesVersion;
+    holesVersion = holesRewind_.next(holesVersion);
     holesEdits_.push_back(
         {holesVersion, rect});  // (an empty rectangle is kept: the version has an entry, so it is not "unknown")
     if (holesEdits_.size() > kEditHistory) {
@@ -111,6 +127,7 @@ void TerrainHeights::mark_holes_dirty(TerrainRect rect) {
 
 bool TerrainHeights::holes_dirty_since(std::uint64_t sinceVersion, TerrainRect& out) const {
     out = TerrainRect{};
+    if (holesRewind_.undone(sinceVersion)) return false;
     if (sinceVersion >= holesVersion) return true;
     if (sinceVersion < holesOldestKept_) return false;
     std::uint64_t seen = 0;
@@ -120,7 +137,7 @@ bool TerrainHeights::holes_dirty_since(std::uint64_t sinceVersion, TerrainRect& 
             ++seen;
         }
     // A version bumped outside mark_holes_dirty has no entry: the count of entries is then short of the versions that passed.
-    if (seen != holesVersion - sinceVersion) {
+    if (seen != holesRewind_.passed(sinceVersion, holesVersion)) {
         out = TerrainRect{};
         return false;
     }
@@ -137,7 +154,7 @@ void TerrainSplat::mark_dirty(TerrainRect rect) {
     rect.r0 = std::max(rect.r0, 0);
     rect.c1 = std::min(rect.c1, size - 1);
     rect.r1 = std::min(rect.r1, size - 1);
-    ++version;
+    version = rewind_.next(version);
     unsaved = true;
     edits_.push_back(
         {version, rect});  // (an empty rectangle is kept: the version has an entry, so it is not "unknown")
@@ -149,6 +166,7 @@ void TerrainSplat::mark_dirty(TerrainRect rect) {
 
 bool TerrainSplat::dirty_since(std::uint64_t sinceVersion, TerrainRect& out) const {
     out = TerrainRect{};
+    if (rewind_.undone(sinceVersion)) return false;
     if (sinceVersion >= version) return true;
     if (sinceVersion < oldestKept_) return false;
     std::uint64_t seen = 0;
@@ -158,7 +176,7 @@ bool TerrainSplat::dirty_since(std::uint64_t sinceVersion, TerrainRect& out) con
             ++seen;
         }
     // A version bumped outside mark_dirty has no entry: the count of entries is then short of the versions that passed.
-    if (seen != version - sinceVersion) {
+    if (seen != rewind_.passed(sinceVersion, version)) {
         out = TerrainRect{};
         return false;
     }
@@ -419,7 +437,7 @@ bool TerrainHeights::undo(std::string* label, TerrainCreated* created) {
         holes.clear();
         holesSource = step.created.holesBefore;
         holesUnsaved = false;
-        ++holesVersion;
+        holesVersion = holesRewind_.next(holesVersion);
     }
     for (std::size_t k = 0; k < step.created.splat.size(); ++k)
         if (step.created.splat[k]) {
@@ -441,7 +459,7 @@ bool TerrainHeights::redo(std::string* label, TerrainCreated* created) {
     if (step.created.holes) {
         holes.assign(std::size_t(cells()) * std::size_t(cells()), 0);
         holesSource = step.created.holesPath;
-        ++holesVersion;
+        holesVersion = holesRewind_.next(holesVersion);
     }
     for (std::size_t k = 0; k < step.created.splat.size(); ++k) {
         if (!step.created.splat[k] || splat[k].valid()) continue;
@@ -482,6 +500,84 @@ std::shared_ptr<TerrainHeights> TerrainHeights::clone() const {
     if (splines) c->splines = std::make_shared<TerrainSplineState>(*splines);
     return c;
 }
+
+namespace snap {
+
+namespace {
+
+// `live` goes back to version `v` of its plane, whose content the caller has just copied. The rectangles of the edits up to `v` stay
+// known when `v` is in the past of the plane (`sameLine`); a reader that saw what was undone takes the whole plane.
+template <class Edit>
+void rewind_plane(std::vector<Edit>& edits, std::uint64_t& oldestKept, TerrainRewind& rewind, std::uint64_t live,
+                  std::uint64_t v, bool sameLine) {
+    if (sameLine && v <= live && !rewind.undone(v)) {
+        std::erase_if(edits, [v](const Edit& e) { return e.version > v; });
+        if (v > rewind.to) oldestKept = std::max(oldestKept, rewind.to);  // only one undone span is remembered
+        oldestKept = std::min(oldestKept, v);
+    } else {
+        edits.clear();
+        oldestKept = v;
+    }
+    rewind = {v, raise_highest_version(std::max(live, v))};
+}
+
+}  // namespace
+
+void Access<TerrainHeights>::copy(TerrainHeights& d, const TerrainHeights& s) {
+    const bool same = d.id == s.id && d.samples == s.samples;
+    if (!same || d.version != s.version) d.data = s.data;
+    if (!same || d.holesVersion != s.holesVersion) d.holes = s.holes;
+    for (std::size_t k = 0; k < d.splat.size(); ++k) {
+        TerrainSplat& to = d.splat[k];
+        const TerrainSplat& from = s.splat[k];
+        if (to.serial != from.serial || to.version != from.version) to.rgba = from.rgba;
+        to.size = from.size;
+        to.source = from.source;
+        to.version = from.version;
+        to.unsaved = from.unsaved;
+        to.serial = from.serial;
+    }
+    d.samples = s.samples;
+    d.eightBit = s.eightBit;
+    d.source = s.source;
+    d.id = s.id;
+    d.version = s.version;
+    d.holesSource = s.holesSource;
+    d.holesVersion = s.holesVersion;
+    d.heightsUnsaved = s.heightsUnsaved;
+    d.holesUnsaved = s.holesUnsaved;
+    d.planesProblem = s.planesProblem;
+    if (!s.splines)
+        d.splines.reset();
+    else if (d.splines)
+        *d.splines = *s.splines;
+    else
+        d.splines = std::make_shared<TerrainSplineState>(*s.splines);
+}
+
+void Access<TerrainHeights>::rewind(TerrainHeights& live, const TerrainHeights& s) {
+    const bool same = live.id == s.id && live.samples == s.samples;
+    if (!same || live.version != s.version)
+        rewind_plane(live.edits_, live.oldestKept_, live.rewind_, live.version, s.version, same);
+    if (!same || live.holesVersion != s.holesVersion)
+        rewind_plane(live.holesEdits_, live.holesOldestKept_, live.holesRewind_, live.holesVersion, s.holesVersion,
+                     same);
+    for (std::size_t k = 0; k < live.splat.size(); ++k) {
+        TerrainSplat& to = live.splat[k];
+        const TerrainSplat& from = s.splat[k];
+        const bool sameMap = to.serial == from.serial;
+        if (!sameMap || to.version != from.version)
+            rewind_plane(to.edits_, to.oldestKept_, to.rewind_, to.version, from.version, sameMap);
+    }
+    copy(live, s);
+    // The steps to undo were made on what is no longer there.
+    live.historyLost_ += live.undo_.size();
+    live.undo_.clear();
+    live.redo_.clear();
+    live.historyBytes_ = 0;
+}
+
+}  // namespace snap
 
 Result<int> terrain_grid_samples(int width, int height, std::string_view what) {
     if (width != height)

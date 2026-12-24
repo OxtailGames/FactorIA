@@ -21,6 +21,7 @@
 #include "fa/scene/screen_fx.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/spring_bones.h"
+#include "fa/scene/terrain.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/ui_tooltip.h"
 #include "fa/scene/water.h"
@@ -81,15 +82,23 @@ struct Custom<VoxelRuntimeSlot> {
 // voxel_volume.cpp. After one side of a capture or restore was made equal to the other: `to` has seen its own cells exactly
 // as far as `from` had seen its.
 void voxel_runtime_follow(const VoxelVolume& from, VoxelVolume& to);
-// Names the meshes a volume shows (the renderer and the physics go by the runtime id and the chunk versions). When a restore
-// changes them, voxel_runtime_renew gives the runtime a new id and both build again.
-std::uint64_t voxel_meshes_key(const VoxelVolume& v);
-void voxel_runtime_renew(VoxelVolume& v);
+// After a restore: the next chunk versions and epoch are above every number the process has handed out, so a reader (the
+// renderer, the physics) that saw what was undone never takes something new for it.
+void voxel_runtime_skip_undone(VoxelVolume& v);
+
+// terrain.cpp. copy() makes `d` hold what `s` holds, id and versions included, in the memory `d` already has (the planes
+// whose version is the same are not copied). rewind() does it to the heights a World uses.
+template <>
+struct Access<TerrainHeights> {
+    static void copy(TerrainHeights& d, const TerrainHeights& s);
+    static void rewind(TerrainHeights& live, const TerrainHeights& s);
+};
 
 // The open decoder stays where it is (it belongs to one World): the position is kept and the next update goes back to it.
 template <>
 struct Custom<VideoRuntime> {
     static void assign(VideoRuntime& d, const VideoRuntime& s) {
+        if (d.openedPath != s.openedPath) d.decoder.reset();  // it plays another file
         d.openedPath = s.openedPath;
         d.tried = s.tried;
         d.lastTime = s.lastTime;
