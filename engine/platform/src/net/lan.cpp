@@ -57,8 +57,7 @@ bool read_header(wire::Reader& r, u8 type, u64& nonce, std::string_view gameId) 
 
 Result<void> check_game(std::string_view gameId) {
     if (gameId.empty() || gameId.size() > kMaxGameIdBytes || !clean(gameId))
-        return make_error("lan: the game's id must be 1 to 128 bytes of clean text",
-                          "Pass the `id` of factoria.json.");
+        return make_error("lan: the game's id must be 1 to 128 bytes of clean text", "Pass the `id` of factoria.json.");
     return {};
 }
 

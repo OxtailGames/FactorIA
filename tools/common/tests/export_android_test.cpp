@@ -384,8 +384,8 @@ TEST_CASE("android export: network.lan asks for INTERNET and the multicast permi
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     const std::string manifest = testing::read_all(stdfs::path(r->outputDir) / "app/src/main/AndroidManifest.xml");
     for (const char* permission : {"INTERNET", "CHANGE_WIFI_MULTICAST_STATE"})
-        CHECK(manifest.find("<uses-permission android:name=\"android.permission." + std::string(permission) + "\" />") !=
-              std::string::npos);
+        CHECK(manifest.find("<uses-permission android:name=\"android.permission." + std::string(permission) +
+                            "\" />") != std::string::npos);
 }
 
 TEST_CASE("android export: INTERNET is requested when the game declares network hosts, and once") {

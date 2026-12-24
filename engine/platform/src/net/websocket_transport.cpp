@@ -12,9 +12,10 @@ namespace fa::net {
 namespace {
 
 constexpr std::size_t kMaxHeadBytes = 8192;
-constexpr std::size_t kReadPerUpdate = 64u << 10;    // from one connection
-constexpr std::size_t kMaxIncomingBytes = 4u << 20;  // of all, waiting for receive(); beyond it TCP holds the senders back
-constexpr std::size_t kDatagramOverhead = 64;        // what a waiting datagram costs besides its bytes
+constexpr std::size_t kReadPerUpdate = 64u << 10;  // from one connection
+constexpr std::size_t kMaxIncomingBytes = 4u
+                                          << 20;  // of all, waiting for receive(); beyond it TCP holds the senders back
+constexpr std::size_t kDatagramOverhead = 64;     // what a waiting datagram costs besides its bytes
 constexpr std::size_t kAcceptsPerUpdate = 64;
 constexpr std::size_t kEarlyDatagrams = 4;
 constexpr u64 kCloseWaitUs = 1'000'000;
@@ -130,9 +131,8 @@ public:
 
 private:
     bool trusted(const Address& a) const {
-        return std::any_of(options_.trustedProxies.begin(), options_.trustedProxies.end(), [&](const Address& p) {
-            return p.family == a.family && p.ip == a.ip;
-        });
+        return std::any_of(options_.trustedProxies.begin(), options_.trustedProxies.end(),
+                           [&](const Address& p) { return p.family == a.family && p.ip == a.ip; });
     }
 
     std::size_t connections_of(const Address& host, const Link* but) const {
@@ -272,13 +272,14 @@ private:
                 (void)link.session->send_ping();
             }
         }
-        if (!link.open && !link.closing && now_ - link.sinceUs >= us(options_.handshakeTimeoutSeconds)) link.dead = true;
+        if (!link.open && !link.closing && now_ - link.sinceUs >= us(options_.handshakeTimeoutSeconds))
+            link.dead = true;
         write(link);
         if (link.out.size() > options_.hardQueueBytes) link.dead = true;
         if (!more) link.dead = true;
         // Closing: once the last bytes left, or after a while when the other end does not take them.
-        if (link.closing && ((link.out.empty() && (!link.open || link.session->done())) ||
-                             now_ - link.closingUs >= kCloseWaitUs))
+        if (link.closing &&
+            ((link.out.empty() && (!link.open || link.session->done())) || now_ - link.closingUs >= kCloseWaitUs))
             link.dead = true;
     }
 
@@ -286,8 +287,8 @@ private:
         if (link.dead) return;
         if (link.session && link.session->has_output()) link.out += link.session->take_output();
         while (!link.out.empty()) {
-            const auto n = link.stream->write(
-                std::span<const u8>(reinterpret_cast<const u8*>(link.out.data()), link.out.size()));
+            const auto n =
+                link.stream->write(std::span<const u8>(reinterpret_cast<const u8*>(link.out.data()), link.out.size()));
             if (n < 0) link.dead = true;
             if (n <= 0) return;
             link.out.erase(0, std::size_t(n));
@@ -380,7 +381,8 @@ private:
 
 Result<std::unique_ptr<DatagramSocket>> websocket_server_socket(std::vector<std::unique_ptr<StreamListener>> listeners,
                                                                 const WebSocketServerOptions& options) {
-    if (listeners.empty() || std::any_of(listeners.begin(), listeners.end(), [](const auto& l) { return l == nullptr; }))
+    if (listeners.empty() ||
+        std::any_of(listeners.begin(), listeners.end(), [](const auto& l) { return l == nullptr; }))
         return make_error("net: a WebSocket server needs a listener");
     return std::unique_ptr<DatagramSocket>(std::make_unique<WebSocketServerSocket>(std::move(listeners), options));
 }
@@ -396,8 +398,7 @@ Result<std::unique_ptr<DatagramSocket>> websocket_client_socket(WebSocketClient&
     request.maxMessageBytes = kMaxDatagramBytes;
     auto socket = client.connect(std::move(request));
     if (!socket.ok()) return socket.error();
-    return std::unique_ptr<DatagramSocket>(
-        std::make_unique<WebSocketClientSocket>(std::move(*socket), url, options));
+    return std::unique_ptr<DatagramSocket>(std::make_unique<WebSocketClientSocket>(std::move(*socket), url, options));
 }
 
 Result<std::unique_ptr<UdpTransport>> listen_websocket(const std::vector<Address>& addresses,

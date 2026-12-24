@@ -250,8 +250,8 @@ TEST_CASE("net: the addresses discovery talks to") {
     for (const char* yes : {"127.0.0.1:1", "[::1]:1", "10.2.3.4:1", "172.16.0.1:1", "172.31.255.255:1", "192.168.0.1:1",
                             "169.254.1.1:1", "100.100.0.1:1", "[fe80::1]:1", "[fd00::5]:1"})
         CHECK_MESSAGE(lan::local_network(at(yes)), yes);
-    for (const char* no : {"8.8.8.8:1", "172.32.0.1:1", "172.15.0.1:1", "100.128.0.1:1", "192.169.0.1:1", "[2001:db8::1]:1",
-                           "224.0.0.1:1", "0.0.0.0:1"})
+    for (const char* no : {"8.8.8.8:1", "172.32.0.1:1", "172.15.0.1:1", "100.128.0.1:1", "192.169.0.1:1",
+                           "[2001:db8::1]:1", "224.0.0.1:1", "0.0.0.0:1"})
         CHECK_FALSE_MESSAGE(lan::local_network(at(no)), no);
     CHECK(lan::multicast_group(Address::Family::IPv4, 47777).to_string() == "239.255.70.65:47777");
     CHECK(lan::multicast_group(Address::Family::IPv6, 47777).to_string() == "[ff02::4641]:47777");

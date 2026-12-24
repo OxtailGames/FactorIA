@@ -128,9 +128,7 @@ bool decode(std::span<const u8> bytes, Message& m) {
     m.code.clear();
     m.payload = {};
     switch (m.type) {
-        case Type::Hello:
-            r.into(m.nonce);
-            return r.ok && bytes.size() == kPaddedHello;
+        case Type::Hello: r.into(m.nonce); return r.ok && bytes.size() == kPaddedHello;
         case Type::Challenge:
             r.into(m.nonce);
             m.cookieSlot = r.u32_();

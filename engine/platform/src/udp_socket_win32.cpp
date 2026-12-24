@@ -216,8 +216,7 @@ std::vector<NetworkInterface> network_interfaces() {
             const int family = u->Address.lpSockaddr->sa_family;
             if (family != AF_INET && family != AF_INET6) continue;
             sockaddr_storage copy{};
-            std::memcpy(&copy, u->Address.lpSockaddr,
-                        std::min(sizeof copy, std::size_t(u->Address.iSockaddrLength)));
+            std::memcpy(&copy, u->Address.lpSockaddr, std::min(sizeof copy, std::size_t(u->Address.iSockaddrLength)));
             NetworkInterface n;
             n.address = from_sockaddr(copy);
             n.loopback = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK;

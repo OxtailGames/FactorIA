@@ -152,7 +152,8 @@ NetworkParse parse_network(const Json& section) {
         if (it == section.end()) continue;
         if (!it->is_boolean())
             p.issue(std::string("/network/") + key, "must be true or false, got " + describe_json_value(*it),
-                    "true: the export writes what finding players on the local network needs (docs/NETWORKING_REALTIME.md).");
+                    "true: the export writes what finding players on the local network needs "
+                    "(docs/NETWORKING_REALTIME.md).");
         else if (std::string_view(key) == "lan")
             p.out.policy.lan = it->get<bool>();
         else

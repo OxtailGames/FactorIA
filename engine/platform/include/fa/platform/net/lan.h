@@ -36,8 +36,8 @@ struct Advert {
 
 struct FoundHost {
     Advert advert;
-    Address address;  // the game server: what connect_udp takes (address.to_string())
-    u64 id = 0;       // tells one host from another while it runs, whatever address it answered from
+    Address address;        // the game server: what connect_udp takes (address.to_string())
+    u64 id = 0;             // tells one host from another while it runs, whatever address it answered from
     double ageSeconds = 0;  // since it last answered
 };
 

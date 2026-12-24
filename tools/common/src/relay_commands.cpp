@@ -124,9 +124,9 @@ Json start(const Json& args) {
     RelayConfig config;
     config.maxRooms = whole(args, "maxRooms", config.maxRooms, 1, 100000);
     config.maxPeersPerRoom = whole(args, "maxPeersPerRoom", config.maxPeersPerRoom, 1, 32);
-    config.maxConnectionsPerAddress = whole(args, "maxConnectionsPerAddress", config.maxConnectionsPerAddress, 1, 10000);
-    config.maxBytesPerSecondPerRoom =
-        u64(whole(args, "maxKilobytesPerSecondPerRoom", 1024, 1, 1 << 20)) * 1024u;
+    config.maxConnectionsPerAddress =
+        whole(args, "maxConnectionsPerAddress", config.maxConnectionsPerAddress, 1, 10000);
+    config.maxBytesPerSecondPerRoom = u64(whole(args, "maxKilobytesPerSecondPerRoom", 1024, 1, 1 << 20)) * 1024u;
     config.idleSeconds = whole(args, "idleSeconds", 30, 5, 3600);
     config.token = read_token(args);
     std::vector<std::string> warnings;
@@ -206,8 +206,7 @@ Json start(const Json& args) {
                 s.counts = counts;
             }
             // Short while somebody is there: a sleeping relay is latency in every room.
-            if (arrived == 0)
-                std::this_thread::sleep_for(std::chrono::milliseconds(counts.rooms == 0 ? 10 : 1));
+            if (arrived == 0) std::this_thread::sleep_for(std::chrono::milliseconds(counts.rooms == 0 ? 10 : 1));
         }
     });
     FA_INFO("relay", "relaying on {} port {}{}", host, port,

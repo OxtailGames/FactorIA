@@ -20,8 +20,8 @@ namespace fa {
 struct RelayConfig {
     std::string token;  // what a host has to know to make a room ("" = anyone may)
     int maxRooms = 100;
-    int maxPeersPerRoom = 16;          // clients of one room, at most net::relay::kMaxRoomPeers
-    int maxConnectionsPerAddress = 8;  // per IPv4 address or IPv6 /64, hosts and clients together
+    int maxPeersPerRoom = 16;                 // clients of one room, at most net::relay::kMaxRoomPeers
+    int maxConnectionsPerAddress = 8;         // per IPv4 address or IPv6 /64, hosts and clients together
     u64 maxBytesPerSecondPerRoom = 1u << 20;  // of what is passed on; more is dropped
     int maxPacketsPerSecond = 4000;           // from one peer
     int maxTriesPerMinute = 30;               // rooms made or joined, or tried, per address
@@ -67,8 +67,8 @@ private:
         Bucket packets;
     };
     struct Room {
-        u64 host = 0;                // session
-        std::vector<u64> clients;    // sessions
+        u64 host = 0;              // session
+        std::vector<u64> clients;  // sessions
         int maxPeers = 0;
         u16 nextSlot = 1;
         Bucket bytes;

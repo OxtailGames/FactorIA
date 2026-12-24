@@ -44,7 +44,7 @@ enum class Denial : u8 {
     BadToken = 1,  // the relay does not let this host make a room
     NoRoom,        // no room has the code
     RoomFull,
-    Busy,          // too many rooms, or too many connections from this address
+    Busy,  // too many rooms, or too many connections from this address
     CodeTaken,
     TooManyTries,  // codes are being guessed from this address
 };
@@ -67,12 +67,12 @@ struct Message {
     Id member{};  // Create, Join: who asks, so that it can come back to its place
     u16 maxPeers = 0;
     u64 session = 0;
-    u16 slot = 0;     // Data: which client, as the host counts them
-    u8 reason = 0;    // Denied
+    u16 slot = 0;         // Data: which client, as the host counts them
+    u8 reason = 0;        // Denied
     bool direct = false;  // Ping: this client talks straight to the host now
-    Address seen;     // Welcome: the peer's address as the relay sees it
-    Address other;    // Welcome (to a client): where to punch; no family = no punching
-    Id token{};       // Welcome, Punch, PunchAck
+    Address seen;         // Welcome: the peer's address as the relay sees it
+    Address other;        // Welcome (to a client): where to punch; no family = no punching
+    Id token{};           // Welcome, Punch, PunchAck
     std::vector<PeerEntry> peers;
     std::span<const u8> payload;  // Data: points into the decoded bytes
 };

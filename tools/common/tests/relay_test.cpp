@@ -82,13 +82,11 @@ struct End {
     std::vector<Event> events;
 
     std::size_t count(Event::Type type) const {
-        return std::size_t(
-            std::count_if(events.begin(), events.end(), [&](const Event& e) { return e.type == type; }));
+        return std::size_t(std::count_if(events.begin(), events.end(), [&](const Event& e) { return e.type == type; }));
     }
     bool has(const std::string& message) const {
-        return std::any_of(events.begin(), events.end(), [&](const Event& e) {
-            return e.type == Event::Type::Message && e.data == bytes(message);
-        });
+        return std::any_of(events.begin(), events.end(),
+                           [&](const Event& e) { return e.type == Event::Type::Message && e.data == bytes(message); });
     }
     std::string why() const {
         for (const Event& e : events)
@@ -124,11 +122,11 @@ struct World {
         const int n = ++homes;
         const Address inside = at(("10.0." + std::to_string(n) + ".2:5000").c_str());
         const Address outside = at(("198.51.100." + std::to_string(n) + ":0").c_str());
-        return RelayDialer{[this, inside, outside, kind](Address& relayAddress,
-                                                        std::string&) -> std::unique_ptr<DatagramSocket> {
-            relayAddress = relayAt;
-            return std::make_unique<NatSocket>(net, inside, outside, kind);
-        }};
+        return RelayDialer{
+            [this, inside, outside, kind](Address& relayAddress, std::string&) -> std::unique_ptr<DatagramSocket> {
+                relayAddress = relayAt;
+                return std::make_unique<NatSocket>(net, inside, outside, kind);
+            }};
     }
 
     End& host(const RelayOptions& options = {}, Nat kind = Nat::PortRestricted) {

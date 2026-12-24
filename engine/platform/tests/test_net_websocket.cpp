@@ -438,7 +438,9 @@ TEST_CASE("net: a WebSocket server drops hostile and silent clients and keeps se
         CHECK(status_of(door.answer(*s, std::string("\x16\x03\x01\x02\x00\r\n\r\n", 9))) == "HTTP/1.1 400 Bad Request");
     }
     for (const std::string& bad : {frame(1, "text"), frame(2, std::string(kMaxDatagramBytes + 1, 'x')),
-                                   std::string("\x82\x03" "abc"), std::string(64, '\xff')}) {
+                                   std::string("\x82\x03"
+                                               "abc"),
+                                   std::string(64, '\xff')}) {
         CAPTURE(bad.size());
         auto s = open();
         (void)door.answer(*s, bad);
@@ -510,9 +512,9 @@ TEST_CASE("net: a WebSocket server and client talk over the loopback") {
     std::string atServer, atClient;
     bool sent = false;
     while (atClient.empty() && std::chrono::steady_clock::now() - start < std::chrono::seconds(20)) {
-        const u64 now = u64(std::chrono::duration_cast<std::chrono::microseconds>(
-                                std::chrono::steady_clock::now().time_since_epoch())
-                                .count());
+        const u64 now = u64(
+            std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+                .count());
         (*client)->update(now);
         (*server)->update(now);
         Event e;

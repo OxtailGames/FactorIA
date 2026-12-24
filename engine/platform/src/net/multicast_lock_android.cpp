@@ -18,8 +18,7 @@ std::shared_ptr<void> multicast_lock() {
     // Each step is skipped once one before it failed: a JNI call with a pending exception is undefined.
     const auto failed = [env] { return android_clear_exception(env); };
     jclass contextClass = env->GetObjectClass(activity->clazz);
-    jmethodID application =
-        env->GetMethodID(contextClass, "getApplicationContext", "()Landroid/content/Context;");
+    jmethodID application = env->GetMethodID(contextClass, "getApplicationContext", "()Landroid/content/Context;");
     jobject context = failed() || !application ? nullptr : env->CallObjectMethod(activity->clazz, application);
     jmethodID service = failed() || !context ? nullptr
                                              : env->GetMethodID(env->GetObjectClass(context), "getSystemService",
@@ -29,10 +28,9 @@ std::shared_ptr<void> multicast_lock() {
                            ? nullptr
                            : env->GetMethodID(env->GetObjectClass(wifi), "createMulticastLock",
                                               "(Ljava/lang/String;)Landroid/net/wifi/WifiManager$MulticastLock;");
-    jobject lock = failed() || !create ? nullptr
-                                       : env->CallObjectMethod(wifi, create, env->NewStringUTF("factoria-lan"));
-    jmethodID acquire =
-        failed() || !lock ? nullptr : env->GetMethodID(env->GetObjectClass(lock), "acquire", "()V");
+    jobject lock =
+        failed() || !create ? nullptr : env->CallObjectMethod(wifi, create, env->NewStringUTF("factoria-lan"));
+    jmethodID acquire = failed() || !lock ? nullptr : env->GetMethodID(env->GetObjectClass(lock), "acquire", "()V");
     if (acquire && !failed()) {
         env->CallVoidMethod(lock, acquire);
         if (!failed()) held = env->NewGlobalRef(lock);

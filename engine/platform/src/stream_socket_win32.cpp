@@ -132,7 +132,8 @@ private:
 };
 
 std::string os_error(const char* what, const Address& a) {
-    return std::string("net: cannot ") + what + " " + a.to_string() + ": Winsock error " + std::to_string(WSAGetLastError());
+    return std::string("net: cannot ") + what + " " + a.to_string() + ": Winsock error " +
+           std::to_string(WSAGetLastError());
 }
 
 }  // namespace

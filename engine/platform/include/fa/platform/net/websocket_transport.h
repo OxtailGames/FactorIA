@@ -36,7 +36,7 @@ struct WebSocketServerOptions {
     std::vector<Address> trustedProxies;
     double handshakeTimeoutSeconds = 10;
     double pingSeconds = 10;
-    double silenceSeconds = 30;              // nothing heard for this long: the connection is closed
+    double silenceSeconds = 30;               // nothing heard for this long: the connection is closed
     std::size_t softQueueBytes = 256u << 10;  // unwritten bytes beyond which datagrams are dropped
     std::size_t hardQueueBytes = 1u << 20;    // and beyond which a client that does not read is disconnected
 };

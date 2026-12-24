@@ -207,7 +207,8 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
     if (lanSettings.lan && lanSettings.lanIosMulticast) {
         needs.entitlements["com.apple.developer.networking.multicast"] = true;
         report.nextSteps.push_back(
-            "Finding players on the local network (network.lan) needs Apple's multicast entitlement: ask for it for this "
+            "Finding players on the local network (network.lan) needs Apple's multicast entitlement: ask for it for "
+            "this "
             "App ID in the developer account before a device build, or set network.lanIosMulticast to false.");
     }
     const bool hasEntitlements = !needs.entitlements.empty();

@@ -60,15 +60,15 @@ Command make_relay_command() {
         args["port"] = ctx.args.integer("port", 7778);
         args["webPort"] = ctx.args.integer("web-port", 7779);
         if (ctx.args.has("no-web")) args["web"] = false;
-        for (const auto& [flag, key] : {std::pair<const char*, const char*>{"token-env", "tokenEnv"},
-                                        {"token-file", "tokenFile"}})
+        for (const auto& [flag, key] :
+             {std::pair<const char*, const char*>{"token-env", "tokenEnv"}, {"token-file", "tokenFile"}})
             if (ctx.args.has(flag)) args[key] = ctx.args.str(flag);
         if (!args.contains("tokenEnv") && !args.contains("tokenFile")) {
             const char* value = std::getenv(kTokenEnv);
             if (value && *value) args["tokenEnv"] = kTokenEnv;
         }
-        for (const auto& [flag, key] : {std::pair<const char*, const char*>{"origins", "origins"},
-                                        {"trusted-proxies", "trustedProxies"}}) {
+        for (const auto& [flag, key] :
+             {std::pair<const char*, const char*>{"origins", "origins"}, {"trusted-proxies", "trustedProxies"}}) {
             if (!ctx.args.has(flag)) continue;
             Json list = Json::array();
             for (const std::string& item : split(ctx.args.str(flag), ','))

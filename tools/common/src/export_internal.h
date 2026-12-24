@@ -65,8 +65,7 @@ inline Json load_project_json(const stdfs::path& dir) {
 // factoria.json "network" of the project in `dir`; nothing declared when it is missing or has errors (validate says why).
 inline NetworkPolicy project_network(const stdfs::path& dir) {
     const Json doc = load_project_json(dir);
-    const NetworkParse parsed =
-        parse_network(doc.is_object() && doc.contains(kNetworkKey) ? doc[kNetworkKey] : Json());
+    const NetworkParse parsed = parse_network(doc.is_object() && doc.contains(kNetworkKey) ? doc[kNetworkKey] : Json());
     return parsed.ok() ? parsed.policy : NetworkPolicy{};
 }
 

@@ -14,8 +14,8 @@ namespace fa::net {
 namespace {
 
 constexpr u64 kPingUs = 1'000'000;
-constexpr u64 kLostUs = 3'000'000;    // no word from the relay, or straight from the peer
-constexpr u64 kAskUs = 3'000'000;     // no answer to Create or Join: greet again (the cookie may have expired)
+constexpr u64 kLostUs = 3'000'000;  // no word from the relay, or straight from the peer
+constexpr u64 kAskUs = 3'000'000;   // no answer to Create or Join: greet again (the cookie may have expired)
 constexpr u64 kPunchEveryUs = 200'000;
 constexpr u64 kPunchForUs = 3'000'000;
 constexpr std::size_t kMaxMembers = 256;  // what a host remembers, those who left included
@@ -126,9 +126,8 @@ public:
             if (now_ - heardUs_ >= kLostUs) {
                 // The socket itself may be dead (iOS takes away those of an app in the background) without saying so: a new
                 // one, unless a straight path lives on this one.
-                const bool straightPath =
-                    direct_ ||
-                    std::any_of(members_.begin(), members_.end(), [](const auto& m) { return m.second.direct; });
+                const bool straightPath = direct_ || std::any_of(members_.begin(), members_.end(),
+                                                                 [](const auto& m) { return m.second.direct; });
                 if (!straightPath) inner_.reset();
                 lose();
                 if (!inner_) {
@@ -334,8 +333,8 @@ private:
             auto it = members_.find(e.member);
             if (it == members_.end()) {
                 if (members_.size() >= kMaxMembers) {
-                    const auto gone = std::find_if(members_.begin(), members_.end(),
-                                                   [](const auto& m) { return !m.second.present; });
+                    const auto gone =
+                        std::find_if(members_.begin(), members_.end(), [](const auto& m) { return !m.second.present; });
                     if (gone == members_.end()) continue;
                     members_.erase(gone);
                 }
@@ -387,8 +386,8 @@ private:
             if (source == punch_.confirmed) directHeardUs_ = now_;
             from = relayed_host();
         } else {
-            const auto m = std::find_if(members_.begin(), members_.end(),
-                                        [&](const auto& e) { return known(e.second.punch); });
+            const auto m =
+                std::find_if(members_.begin(), members_.end(), [&](const auto& e) { return known(e.second.punch); });
             if (m == members_.end()) return false;
             if (source == m->second.punch.confirmed) m->second.direct = true;
             from = m->second.address;
@@ -504,8 +503,8 @@ Result<RelayDialer> system_dialer(const std::string& server) {
         lookup->started = lookup->done = true;
         lookup->address = *numeric;
     }
-    dialer.open = [lookup, host = target->host, port = target->port](Address& relayAt,
-                                                                    std::string& why) -> std::unique_ptr<DatagramSocket> {
+    dialer.open = [lookup, host = target->host,
+                   port = target->port](Address& relayAt, std::string& why) -> std::unique_ptr<DatagramSocket> {
         {
             const std::lock_guard<std::mutex> lock(lookup->mutex);
             if (!lookup->started) {
@@ -531,7 +530,8 @@ Result<RelayDialer> system_dialer(const std::string& server) {
             relayAt = lookup->address;
         }
         if (!why.empty()) return nullptr;
-        const Address bind = relayAt.is_loopback() ? Address::loopback(relayAt.family, 0) : Address::any(relayAt.family, 0);
+        const Address bind =
+            relayAt.is_loopback() ? Address::loopback(relayAt.family, 0) : Address::any(relayAt.family, 0);
         auto socket = UdpSocket::open(bind);
         if (socket.ok()) return std::move(*socket);
         why = socket.error().message;
