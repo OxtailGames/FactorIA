@@ -120,7 +120,7 @@ std::string pack(const std::string& data) {
     out += char(std::min<std::size_t>(n, 15) << 4);
     if (n >= 15) {
         std::size_t rest = n - 15;
-        for (; rest >= 255; rest -= 255) out += char(255);
+        for (; rest >= 255; rest -= 255) out += '\xFF';
         out += char(rest);
     }
     return out + data;
@@ -130,7 +130,7 @@ std::string pack(const std::string& data) {
 std::string ints(const std::vector<std::int64_t>& values) {
     std::string plain;
     put(plain, 0, 4);
-    plain.append((values.size() * 2 + 7) / 8, char(0xFF));
+    plain.append((values.size() * 2 + 7) / 8, '\xFF');
     std::int64_t previous = 0;
     for (const std::int64_t v : values) {
         put(plain, std::uint64_t(v - previous), 4);
