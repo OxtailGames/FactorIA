@@ -1777,6 +1777,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 double scale;
                 bool player;
                 ~Restore() {
+                    I.flatPicture = false;
                     if (I.renderer) I.renderer->set_screen_items(true);
                     engine.set_path_tracer(render::path_tracer_to_json(settings), "render.pathtrace");
                     if (I.heldScale != scale || I.playerScale != player) {
@@ -1805,6 +1806,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                .count()) /
                        1000.0;
             };
+            I.flatPicture = true;  // with a headset on too: the path tracer draws the head camera's own view
             if (exr) I.renderer->set_screen_items(false);  // put back by Restore
             I.renderStale = true;
             render::PathTracerStatus st;

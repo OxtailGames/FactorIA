@@ -133,7 +133,8 @@ machine that runs them is never opened, and `XR_RUNTIME_JSON` is ignored by the 
 to it, the size of an eye's image, the clip planes and the panel of the screen-space items. `Engine::Impl::sync_stereo`
 fills it from the session and the active `XROrigin` before every picture; it asks for no stereo in a replay, in the
 editor outside Play, without a tracked head, or without an origin and a head camera under it. The renderer half is
-`renderer_stereo.cpp`. An orthographic head camera is drawn flat, with one warning.
+`renderer_stereo.cpp`. An orthographic head camera is drawn flat, with one warning, and so are an `.exr` screenshot and
+`render.pathtrace` (`flatPicture`).
 
 The frame is one frame graph with one job per eye (`camera:0`, `camera:1`), a `screen` job that only makes the
 screen-space items ready, an `eye-copy` pass after each eye, `mirror` (the left eye cropped to the window's shape, the

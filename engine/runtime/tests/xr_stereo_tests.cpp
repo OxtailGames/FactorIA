@@ -11,10 +11,12 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
+#include "fa/core/image_float.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
+#include "renderer_test_access.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -200,7 +202,7 @@ TEST_CASE("xr stereo: a moved, turned and scaled origin carries both eyes, and t
     CHECK(std::abs(red(left).y - 100.0) < 1.0);
 }
 
-TEST_CASE("xr stereo: near and far clip of the origin cut both eyes") {
+TEST_CASE("xr stereo: the far clip of the origin cuts both eyes") {
     StereoGame game(
         player("", R"("farClip":2)", card("near", "[-0.3,1.6,-1]", 0.2f) + "," + card("far", "[1.5,1.6,-4]", 0.8f)));
     STEREO_INIT(e, game);
@@ -208,6 +210,58 @@ TEST_CASE("xr stereo: near and far clip of the origin cut both eyes") {
     Image left;
     if (!eye_picture(e, 0, left)) return;
     CHECK(std::abs(red(left).x - 70.0) < 1.0);  // only the near one is left
+}
+
+TEST_CASE("xr stereo: the near clip of the origin cuts both eyes") {
+    StereoGame game(
+        player("", R"("nearClip":2)", card("near", "[-0.3,1.6,-1]", 0.2f) + "," + card("far", "[1.5,1.6,-4]", 0.8f)));
+    STEREO_INIT(e, game);
+    headset(e, {{"eyeDistance", 0}});
+    Image left;
+    if (!eye_picture(e, 0, left)) return;
+    CHECK(std::abs(red(left).x - 137.5) < 1.0);  // only the far one
+}
+
+TEST_CASE("xr stereo: an orthographic head is drawn flat without making the images again at every picture") {
+    StereoGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"orthographic"}}}]})");
+    STEREO_INIT(e, game);
+    e.frame(kDt);
+    const int made = RendererTestAccess::target_builds(*e.renderer());
+    headset(e);
+    for (int i = 0; i < 4; ++i) e.frame(kDt);
+    CHECK_FALSE(e.renderer()->stereo());
+    CHECK(RendererTestAccess::target_builds(*e.renderer()) == made);
+}
+
+TEST_CASE("xr stereo: an eye fills its image whatever part of the window the camera draws in") {
+    StereoGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{"position":[0,1.6,0]},
+            "Camera":{"projection":"perspective","viewport":[0,0,0.5,1]}}},)" +
+                    card("card", "[0,1.6,-1]", 0.2f) + "]}");
+    STEREO_INIT(e, game);
+    headset(e, {{"eyeDistance", 0}});
+    Image left;
+    if (!eye_picture(e, 0, left)) return;
+    CHECK(std::abs(red(left).x - 100.0) < 1.0);
+}
+
+TEST_CASE("xr stereo: a scene-linear picture with a headset on is the head camera's own flat view") {
+    StereoGame game(player("", "", card("card", "[0,1.6,-1]", 0.2f)), R"({"colorSpace":"linear"})");
+    STEREO_INIT(e, game);
+    e.frame(kDt);
+    ImageF flat, worn;
+    std::string err;
+    if (!e.capture_linear(flat, 1.0, &err)) return;  // no float target here
+    headset(e, {{"size", {128, 160}}});
+    REQUIRE_MESSAGE(e.capture_linear(worn, 1.0, &err), err);
+    CHECK(worn.width == flat.width);
+    CHECK(worn.height == flat.height);
+    CHECK(worn.data == flat.data);
+    e.frame(kDt);
+    Image window;
+    REQUIRE(e.capture_scaled(window, 1.0, &err));
+    CHECK(e.renderer()->stereo());  // and the eyes are back
 }
 
 TEST_CASE(
@@ -341,6 +395,7 @@ TEST_CASE("xr stereo: temporal antialiasing keeps a history per eye") {
     CHECK(std::abs(red(right).x - 90.0) < 1.0);
     CHECK(red(left).pixels < 500);  // the card is 20 px: no second one beside it
     CHECK(red(right).pixels < 500);
+    CHECK(RendererTestAccess::taa_images(*e.renderer()) == 4);  // two images for each eye, none shared
 }
 
 // A headset's frustum has unequal sides: the screen-space ambient occlusion reads positions through it, so a bare floor

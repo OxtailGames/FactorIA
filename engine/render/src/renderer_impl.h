@@ -1137,7 +1137,7 @@ struct Renderer::Impl {
     ResourceId frameShown;          // build_graph, the last job: the resource that holds its finished picture
     DrawContext* hudJob = nullptr;  // plan_job with JobPlan::hudOnly
     bool stereo_prepare(World& world);
-    void plan_stereo(World& world, Frame& left, Frame& right, Frame* screen, const std::vector<std::uint64_t>& shows);
+    void plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame, const std::vector<std::uint64_t>& shows);
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
     void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label);

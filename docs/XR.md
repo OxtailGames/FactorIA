@@ -60,8 +60,9 @@ camera or an uneven scale says so when it loads and in `factoria validate`.
 
 While a headset (or `xr.simulate`) is on and the scene has an `XROrigin` with a perspective camera below it, the game is
 drawn once for each eye, and the window shows the left eye, cut to the window's shape, with the screen-space UI over it.
-`game.screenshot {"eye": "left" | "right" | "both"}` takes the eyes' pictures. What one eye needs and the other does not
-is drawn for both: they have the same shadows, levels of detail and exposure.
+`game.screenshot {"eye": "left" | "right" | "both"}` takes the eyes' pictures (`.png`; an `.exr` is the head camera's
+own flat view, and so is `render.pathtrace`). What one eye needs and the other does not is drawn for both: they have
+the same shadows, levels of detail and exposure.
 
 Not on the eyes:
 

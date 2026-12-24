@@ -1,6 +1,9 @@
 fa_add_module(runtime
     DEPS fa_core fa_scene fa_platform fa_render fa_physics fa_audio fa_ui fa_services fa_script)
 fa_add_tests(runtime)
+if(TARGET fa_test_runtime)
+    target_include_directories(fa_test_runtime PRIVATE ${FA_ROOT}/engine/render/src)  # xr_stereo_tests.cpp counts the renderer's images (renderer_test_access.h)
+endif()
 if(TARGET fa_test_runtime AND TARGET fa_xr_fake)
     fa_target_uses_xr_fake(fa_test_runtime)  # xr_commands_tests.cpp
 endif()

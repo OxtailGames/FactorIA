@@ -669,7 +669,7 @@ std::vector<FeatureDef> build_table() {
          "The two eyes of an XR view (docs/XR.md): with a headset on and an XROrigin over a perspective camera the 3D "
          "scene is drawn once per eye, with its own asymmetric projection, into images of the eye's size; the window "
          "shows the left one cropped, with the HUD, and game.screenshot {\"eye\"} captures them. Shadow maps, probes "
-         "and the scene's gather are done once for both. Two full passes (no single-pass instancing or multiview). "
+         "and the 2D gather are done once for both. Two full passes (no single-pass instancing or multiview). "
          "Tested with the simulated headset (xr.simulate).",
          nullptr},
         // Headsets (M124): planned until the engine draws into one.

@@ -810,11 +810,19 @@ void Engine::set_force_touch(bool on) {
 void Engine::Impl::sync_stereo() {
     // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
     const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
-    const bool tracked = data && data->eyeCount == 2 && data->head.orientationValid;
+    const bool tracked = !flatPicture && data && data->eyeCount == 2 && data->head.orientationValid;
     const Entity origin = tracked ? xr_active_origin(world) : kNullEntity;
     const Entity head = origin != kNullEntity ? xr_head_camera(world, origin) : kNullEntity;
     const XROrigin* settings = origin != kNullEntity ? world.get<XROrigin>(origin) : nullptr;
-    if (head == kNullEntity || !settings) {
+    const Camera* camera = head != kNullEntity ? world.get<Camera>(head) : nullptr;
+    const bool flat = camera && camera->projection != Projection::Perspective;
+    if (flat && !warnedFlatHead)
+        FA_WARN("render",
+                "A headset is on and the head camera \"{}\" is orthographic: the frame is drawn flat. Hint: give it "
+                "projection \"perspective\", or name another Camera in XROrigin.camera.",
+                world.id_of(head));
+    if (camera) warnedFlatHead = flat;
+    if (!camera || !settings || flat) {
         renderer->set_stereo(nullptr);
         return;
     }
@@ -2447,6 +2455,11 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
             if (r) r->set_screen_items(true);
         }
     } items{linear ? I.renderer.get() : nullptr};
+    struct FlatGuard {  // the two eyes have no common picture in scene light: an .exr is the head camera's own view
+        bool& flat;
+        ~FlatGuard() { flat = false; }
+    } flatView{I.flatPicture};
+    flatView.flat = linear != nullptr;
     if (linear) {
         I.renderer->set_screen_items(false);
         I.renderStale = true;

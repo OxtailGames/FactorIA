@@ -103,7 +103,7 @@ bool Renderer::Impl::stereo_prepare(World& world) {
         c.fov = degrees(up - down);
         c.nearPlane = zNear;
         c.farPlane = zFar;
-        c.viewport = head.viewport;
+        c.viewport = Rect{0, 0, 1, 1};  // an eye has its whole image, whatever part of the window the camera has
     };
 
     // The tangents of a frustum that holds what both eyes see, and how far behind the head its apex must be for that.
@@ -206,7 +206,7 @@ void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Ve
     cl.end_pass();
 }
 
-void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame* screen,
+void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame,
                                  const std::vector<std::uint64_t>& shows) {
     const JobEnv window = job_env();
     const float scale = renderScale;
@@ -247,7 +247,7 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye.
     hudJob = nullptr;
     std::vector<ResourceId> reads;
-    if (screen) {
+    if (hudFrame) {
         JobEnv env = window;
         env.physW = mirrorW;
         env.physH = mirrorH;
@@ -258,8 +258,8 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         plan.last = false;
         plan.hudOnly = true;
         plan.post = &stereoFrame->eyes[0];
-        for (const ViewRequest& rq : screen->views) plan.shows.push_back(rq.key);
-        plan_job(world, *screen, plan);
+        for (const ViewRequest& rq : hudFrame->views) plan.shows.push_back(rq.key);
+        plan_job(world, *hudFrame, plan);
         set_job_env(window);
         for (const std::uint64_t key : plan.shows)
             if (const auto it = jobImages.find(key); it != jobImages.end()) reads.push_back(it->second.shown);

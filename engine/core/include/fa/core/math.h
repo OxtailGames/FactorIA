@@ -539,12 +539,12 @@ struct Mat4 {
     // `down` are negative for a view that has the axis inside it. Equal opposite angles give `perspective`.
     static Mat4 frustum_angles(float left, float right, float up, float down, float zNear, float zFar, bool zeroToOne) {
         float l = det::tan(left), r = det::tan(right), u = det::tan(up), d = det::tan(down);
-        Mat4 m = perspective(90.0f, 1.0f, zNear, zFar, zeroToOne);  // for the two depth terms
-        m.at(0, 0) = 2.0f / (r - l);
-        m.at(1, 1) = 2.0f / (u - d);
-        m.at(2, 0) = (r + l) / (r - l);
-        m.at(2, 1) = (u + d) / (u - d);
-        return m;
+        Mat4 out = perspective(90.0f, 1.0f, zNear, zFar, zeroToOne);  // for the two depth terms
+        out.at(0, 0) = 2.0f / (r - l);
+        out.at(1, 1) = 2.0f / (u - d);
+        out.at(2, 0) = (r + l) / (r - l);
+        out.at(2, 1) = (u + d) / (u - d);
+        return out;
     }
     static Mat4 ortho(float left, float right, float bottom, float top, float zNear, float zFar, bool zeroToOne) {
         Mat4 r;
