@@ -27,8 +27,15 @@ void Editor::session_begin() {
     engine_->dialogue_seen(true);  // the dialogue lines shown in this session start counting here
 }
 
+// Going back in time stops the input recording: how far the replay of this session goes.
+void Editor::session_note_input_end() {
+    if (run_.session.inputEnds < 0 && !engine_->input_recording())
+        run_.session.inputEnds = static_cast<std::int64_t>(engine_->input_recording_frames());
+}
+
 void Editor::session_frame(double dt, std::uint64_t frameBefore) {
     if (!run_.active) return;
+    session_note_input_end();
     if (run_.skipNext) {
         run_.skipNext = false;
         return;
@@ -68,6 +75,8 @@ void Editor::session_end() {
                                        {"level", log_level_name(l.level)},
                                        {"category", l.category},
                                        {"message", l.message}}));
+    if (s.inputEnds < 0 && !engine_->input_recording())
+        s.inputEnds = static_cast<std::int64_t>(engine_->input_recording_frames());
     s.input = engine_->stop_input_recording();
     s.dialogueSeen = engine_->dialogue_seen(true);
     auto w = write_play_session(std::string(kPlaySessionsDir) + "/" + s.name, s);
@@ -87,6 +96,7 @@ void Editor::mark_problem() {
     if (!engine_ || !run_.active || play_ != PlayState::Playing || markOpen_) return;
     pause();  // the game stops exactly here; Resume happens when the note is saved
     const std::uint64_t frame = engine_->frame_index() - run_.startFrame;
+    session_note_input_end();
     PlayMark m;
     m.frame = frame;
     m.time = double(frame) * engine_->fixed_dt();
@@ -107,7 +117,10 @@ void Editor::mark_finish(bool save) {
     if (save) {
         markPending_.note = markNote_.empty() ? "(no note)" : markNote_;
         run_.session.marks.push_back(markPending_);
-        notify("Marked frame " + std::to_string(markPending_.frame) + ": " + markPending_.note);
+        const bool lost =
+            run_.session.inputEnds >= 0 && markPending_.frame > static_cast<std::uint64_t>(run_.session.inputEnds);
+        notify("Marked frame " + std::to_string(markPending_.frame) + ": " + markPending_.note +
+               (lost ? " (not replayable: going back in time stopped the input recording)" : ""));
     } else if (!markPending_.screenshot.empty()) {
         std::error_code ec;
         std::filesystem::remove(

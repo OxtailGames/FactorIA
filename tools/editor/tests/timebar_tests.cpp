@@ -172,3 +172,79 @@ TEST_CASE("time bar: what a jump does to the edits made while playing") {
     CHECK(m.now() == 0);
     CHECK_FALSE(m.take());
 }
+
+TEST_CASE("time bar: a kept moment at the newest step is not the newest moment") {
+    TimebarModel m;
+    m.update(status(100, 700), kDt);
+    m.edited();
+    m.kept_moment();
+    m.edited();  // after the moment was kept, on the same step
+    m.update(looking(100, 700, 700), kDt);
+    CHECK(m.looking_back());
+    CHECK(m.when(700) == "kept");
+    CHECK(m.jumped().find("not in this picture") != std::string::npos);
+    m.ask_step(700);  // the right end: the newest moment, though the step is the one on screen
+    const std::optional<TimebarRequest> r = m.take();
+    REQUIRE(r);
+    CHECK(r->step == 700);
+    m.update(status(100, 700), kDt);
+    CHECK(m.when(700) == "now");
+
+    // An edit made on such a moment is dropped by going back to the newest one.
+    m.update(looking(100, 700, 700), kDt);
+    m.edited();
+    m.update(status(100, 700), kDt);
+    CHECK(m.jumped().find("were dropped") != std::string::npos);
+}
+
+TEST_CASE("time bar: a moment of another run of events") {
+    TimebarModel m;
+    Json other = shot("left", 900);
+    other["otherRun"] = true;
+    Json s = status(100, 700, Json::array({other, shot("start", 200)}));
+    m.update(s, kDt);
+    REQUIRE(m.marks().size() == 2);
+    CHECK(m.marks()[0].otherRun);
+    CHECK_FALSE(m.marks()[1].otherRun);
+    Json view = looking(100, 900, 700);
+    view["rewind"]["otherRun"] = true;
+    m.update(view, kDt);
+    CHECK(m.when(900) == "another run");
+    CHECK_FALSE(m.ask_step_back());  // the ring holds no step of that run
+    CHECK_FALSE(m.take());
+}
+
+TEST_CASE("time bar: a reload that ends the kept past is told once, with the reason on the bar") {
+    TimebarModel m;
+    m.update(status(100, 700), kDt);
+    CHECK(m.take_note().empty());
+    m.update(looking(100, 400, 700), kDt);
+    m.ask_step(300);
+    Json gone = status(400, 400);
+    gone["rewind"]["reloads"] = 1u;
+    m.update(gone, kDt);
+    CHECK_FALSE(m.take());  // what was asked of the old past is not asked any more
+    CHECK(m.take_note().find("goes on from the moment shown") != std::string::npos);
+    CHECK(m.take_note().empty());
+    CHECK(m.why().find("reloaded") != std::string::npos);
+    CHECK_FALSE(m.looking_back());
+    Json again = status(400, 500);
+    again["rewind"]["reloads"] = 1u;
+    m.update(again, kDt);
+    CHECK(m.take_note().empty());
+    CHECK(m.why().empty());
+
+    // A new play session does not report what an earlier one lost.
+    m.reset();
+    m.update(again, kDt);
+    CHECK(m.take_note().empty());
+}
+
+TEST_CASE("time bar: the memory of the moments kept by name is shown apart") {
+    TimebarModel m;
+    Json big = shot("big", 200);
+    big["bytes"] = 2u * 1024u * 1024u;
+    m.update(status(100, 700, Json::array({big})), kDt);
+    CHECK(m.reach_text() == "Reaches 10.0 s back (600 steps, 4 captures). Memory: 3.0 of 128 MB. Moments kept by "
+                            "name: 2.0 MB more.");
+}

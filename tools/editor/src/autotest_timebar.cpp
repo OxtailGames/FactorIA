@@ -33,6 +33,10 @@ void Editor::at_section_TB(AtScript& at) {
         atWaitUntil_ = std::move(ready);
     };
     const auto shown = [this](const std::string& name) { return at_visible(name); };
+    const auto toasted = [this](const char* text) {
+        return std::any_of(toasts_.begin(), toasts_.end(),
+                           [text](const Toast& t) { return t.text.find(text) != std::string::npos; });
+    };
     // In a small window the bar is in a popup behind its button, and so is what is only in the popup: `name` is what is
     // wanted and `opener` the button that shows it, clicked only while `name` is not on screen.
     const auto ensure = [&at, this, shown](const std::string& name, const std::string& opener) {
@@ -151,10 +155,34 @@ void Editor::at_section_TB(AtScript& at) {
                  "a click on a mark shows its moment and keeps what came after");
     });
 
+    // The same from the mark's right click: the menu is not the popup, and what was started in it stays.
+    const auto right_click = [&at, this, ensure](const std::string& name) {
+        ensure(name, "toolbar:timebar");
+        at.step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, at_widget(name)); });
+        at.step(2, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, at_widget(name), 1); });
+        at.step(3, [this, name] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, at_widget(name), 1); });
+    };
+    right_click("timebar:mark:moment 1");
+    at.click("timebar:menu-forget:moment 1");
+    step(4, [this] {
+        at_check(timebarForget_ == "moment 1" && timebar_.marks().size() == 1,
+                 "Forget in a mark's menu asks first, and goes on asking");
+    });
+    at.click("timebar:menu-rename:moment 1");
+    step(4, [this] {
+        at_check(timebarRename_ == "moment 1", "Rename in a mark's menu opens a text box with the name");
+        std::snprintf(timebarRenameText_, sizeof timebarRenameText_, "%s", "here");
+    });
+    at.click("timebar:menu-rename-ok");
+    step(4, [this] {
+        at_check(timebar_.marks().size() == 1 && timebar_.marks()[0].name == "here", "...and OK renames the mark");
+    });
+    key(SAPP_KEYCODE_ESCAPE);
+
     // Rename and forget, from the popup.
-    tap("timebar:rename:moment 1", "toolbar:timebar-moments");
+    tap("timebar:rename:here", "toolbar:timebar-moments");
     step(3, [this] {
-        at_check(timebarRename_ == "moment 1", "Rename opens a text box with the name");
+        at_check(timebarRename_ == "here", "Rename opens a text box with the name");
         std::snprintf(timebarRenameText_, sizeof timebarRenameText_, "%s", "start");
     });
     tap("timebar:rename-ok", "toolbar:timebar-moments");
@@ -180,6 +208,67 @@ void Editor::at_section_TB(AtScript& at) {
         at_check(timebar_.latest() == timebar_.now() && timebar_.now() >= seen->step + 10,
                  "Play goes on from the moment shown, and it is the newest again");
     });
+
+    // Keep a moment, edit on the same step, go to the mark: the newest moment is one drag (or one click on the bar's
+    // right end) away, with the edit.
+    step(2, [this] { pause(); });
+    tap("timebar:keep", "toolbar:timebar");
+    step(4, [this, seen] {
+        seen->step = timebar_.now();
+        run_console_line("scene.spawn {\"name\":\"tb_after\",\"id\":\"tb_after\"}");
+        toasts_.clear();
+    });
+    tap("timebar:mark:moment 1", "toolbar:timebar");
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.looking_back(); }); });
+    step(3, [this, seen, toasted] {
+        at_check(engine_->fixed_step_index() == seen->step && world().find_by_id("tb_after").is_null(),
+                 "a mark kept at the newest step shows the game without what was made after it");
+        at_check(timebar_.when(timebar_.now()) == "kept", "...and says it is the kept moment, not the newest");
+        at_check(toasted("not in this picture"), "...and that the edit is not in it");
+    });
+    drag("timebar:newest", "timebar:newest");
+    step(2, [this, wait_for] { wait_for([this] { return !timebar_.looking_back(); }); });
+    step(3, [this] {
+        at_check(!world().find_by_id("tb_after").is_null(), "the right end of the bar brings the newest moment back");
+    });
+
+    // Scripts reloaded while looking back: the past is of the old code; the game goes on from what is shown.
+    key(SAPP_KEYCODE_F8);
+    step(3, [this, seen] {
+        at_check(timebar_.looking_back(), "F8 looks back");
+        seen->step = engine_->fixed_step_index();
+        toasts_.clear();
+        run_console_line("script.reload {\"force\":true}");
+    });
+    step(4, [this, seen, toasted] {
+        at_check(!timebar_.looking_back() && engine_->fixed_step_index() == seen->step,
+                 "after a reload the moment shown is the game");
+        at_check(toasted("reloaded") && timebar_.marks().empty(), "...one line says so, and the old moments are gone");
+        play();
+    });
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.reach_seconds() >= 0.5; }); });
+
+    // The preference off while looking back: the newest moment comes back before the past goes.
+    step(2, [this] { pause(); });
+    step(3, [this, seen] { seen->step = engine_->fixed_step_index(); });
+    key(SAPP_KEYCODE_F8);
+    step(3, [this, seen] {
+        at_check(engine_->fixed_step_index() + 1 == seen->step, "F8 looks back again");
+        toasts_.clear();
+    });
+    click("menu:play");
+    step(3, [] {});
+    click("menu:play-keep-past");
+    step(4, [this, seen, toasted] {
+        at_check(engine_->fixed_step_index() == seen->step && !timebar_.looking_back(),
+                 "turning the past off shows the newest moment again");
+        at_check(toasted("Back at the newest moment"), "...and says so");
+    });
+    click("menu:play");
+    step(3, [] {});
+    click("menu:play-keep-past");
+    step(2, [this] { play(); });
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.draggable(); }); });
 
     // The preference off: no past, and the bar says why. factoria.json is not touched.
     click("menu:play");

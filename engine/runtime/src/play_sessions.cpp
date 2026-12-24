@@ -66,6 +66,7 @@ Json play_session_json(const PlaySession& s) {
         if (!m.kind.empty()) mark["kind"] = m.kind;
         if (m.step >= 0) mark["step"] = m.step;
         if (m.closeUps.is_array() && !m.closeUps.empty()) mark["closeUps"] = m.closeUps;
+        if (s.inputEnds >= 0 && m.frame > static_cast<std::uint64_t>(s.inputEnds)) mark["replayable"] = false;
         marks.push_back(std::move(mark));
     }
     j["marks"] = marks;
@@ -96,6 +97,7 @@ Json play_session_json(const PlaySession& s) {
     if (s.profile.is_object()) j["profile"] = s.profile;
     if (s.loading.is_object()) j["loading"] = s.loading;
     j["inputFile"] = "input.json";
+    if (s.inputEnds >= 0) j["inputEnds"] = s.inputEnds;
     j["inputFrames"] = s.input.contains("frames") ? s.input["frames"].size() : 0;
     return j;
 }
@@ -177,10 +179,17 @@ std::string play_session_summary(const Json& j) {
     }
     if (const Json* marks = member("marks", &Json::is_array); marks && !marks->empty()) {
         out += autoRun ? " The bot found problems:" : " The player marked problems:";
-        for (const Json& m : *marks)
-            out += std::format(" #{} (frame {}) \"{}\";", std::int64_t(session_number(m, "n")),
-                               std::int64_t(session_number(m, "frame")), session_text(m, "note"));
+        for (const Json& m : *marks) {
+            const auto replayable = m.find("replayable");
+            const bool lost = replayable != m.end() && replayable->is_boolean() && !replayable->get<bool>();
+            out += std::format(" #{} (frame {}{}) \"{}\";", std::int64_t(session_number(m, "n")),
+                               std::int64_t(session_number(m, "frame")), lost ? ", not replayable" : "",
+                               session_text(m, "note"));
+        }
     }
+    if (member("inputEnds", &Json::is_number))
+        out += std::format(" The recorded input ends at frame {} (going back in time stops the recording).",
+                           std::int64_t(session_number(j, "inputEnds")));
     return out;
 }
 
@@ -344,11 +353,19 @@ void register_play_session_commands(Engine&, Engine::Impl& I) {
                 out["replayHow"] =
                     "Deterministic replay of the bot's input: " + out["auto"]["replay"].get<std::string>() +
                     " (add --screenshot <frame> to look at a frame). Frame numbers match the marks and spikes.";
-            else
-                out["replayHow"] = "Deterministic replay of the same input: factoria run --headless --frames " +
-                                   std::to_string(out.value("frames", 0)) + " --input " + rel +
-                                   "/input.json (add --screenshot <frame> to look at a frame). Frame numbers match the "
-                                   "marks and spikes.";
+            else {
+                // A recording that going back in time stopped replays the session up to there and no further.
+                const auto ends = out.find("inputEnds");
+                const bool cut = ends != out.end() && ends->is_number_integer();
+                out["replayHow"] =
+                    "Deterministic replay of the same input: factoria run --headless --frames " +
+                    std::to_string(cut ? ends->get<std::int64_t>() : out.value("frames", 0)) + " --input " + rel +
+                    "/input.json (add --screenshot <frame> to look at a frame). Frame numbers match the "
+                    "marks and spikes." +
+                    (cut ? " The input was recorded only up to that frame: the marks and spikes of later "
+                           "frames (\"replayable\": false) cannot be replayed."
+                         : "");
+            }
             auto absolute = [&](Json& holder, const char* key) {
                 if (holder.contains(key) && holder[key].is_string() && !holder[key].get<std::string>().empty())
                     holder[key] = absDir + "/" + holder[key].get<std::string>();

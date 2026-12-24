@@ -67,6 +67,9 @@ struct ScriptSnapshotAccess {
     // What restore() would refuse, without touching anything; it also commits the memory the restore needs, so a
     // restore() right after it does not fail.
     static Result<void> can_restore(ScriptSystem& scripts, const ScriptImage& image);
+    // Whether the code is still the one `image` was captured from: false once a module or a tool was (re)loaded, or for
+    // another runtime. Cheap; can_restore refuses such an image.
+    static bool same_code(const ScriptSystem& scripts, const ScriptImage& image);
     // No image older than `oldest` will be restored: the record drops what only those would need.
     static void forget_before(ScriptSystem& scripts, const ScriptImage& oldest);
 

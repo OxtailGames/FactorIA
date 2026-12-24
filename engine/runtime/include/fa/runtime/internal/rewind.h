@@ -46,7 +46,7 @@ public:
     // it is dropped when the game runs again, which goes on from the step looked at.
     Result<Json> restore_step(std::uint64_t step, bool keepLater = false);
     Result<Json> rewind(double seconds, bool keepLater = false);
-    Json list() const;
+    Json list();
     Result<Json> forget(const std::string& name, bool all);
     Result<Json> rename(const std::string& name, const std::string& to);
     // The ring a host keeps when the project keeps none (Engine::set_host_rewind); the game does not see it.
@@ -64,6 +64,16 @@ private:
         std::unique_ptr<EngineSnapshot> snapshot;
         std::uint64_t frame = 0;  // the first recorded frame after it
     };
+    // The run of events the game is in, as a tree: going back and on again starts a new branch of it.
+    struct Segment {
+        std::uint64_t id = 0;
+        std::uint64_t end = ~std::uint64_t{0};  // the last step of it that leads to what comes after
+    };
+    using Line = std::vector<Segment>;  // from the start to the branch the game is on
+    struct Moment {                     // a snapshot by name
+        std::unique_ptr<EngineSnapshot> snapshot;
+        Line line;  // the run of events it was taken on
+    };
     enum class Ask { Snapshot, Restore, Step, Rewind };
     struct Request {
         Ask ask;
@@ -78,7 +88,10 @@ private:
     bool later(Ask ask, const std::string& name, double value,
                bool keepLater = false);  // left for the end of the frame
     Result<void> alone() const;          // refused while a network session runs
-    void check_scene();
+    void check_stale();                  // drops what a scene change or a reload of scripts or tools ended
+    // A moment taken at `step` on `line` led to the game as it runs.
+    bool on_line(const Line& line, std::uint64_t step) const;
+    void branch(std::uint64_t step);  // the game goes on from `step`: what came after it is another run of events
     void drop_ring();
     void drop_oldest();
     std::size_t ring_bytes() const;
@@ -100,7 +113,10 @@ private:
     std::uint64_t firstFrame_ = 0;  // the number of frames_.front()
     std::unique_ptr<EngineSnapshot> spareSnapshot_;
     std::unique_ptr<Frame> spareFrame_;
-    std::map<std::string, std::unique_ptr<EngineSnapshot>> named_;
+    std::map<std::string, Moment> named_;
+    Line line_ = {Segment{}}, viewLine_;  // viewLine_: of the named moment looked at (viewKeys_ 0)
+    std::uint64_t lines_ = 0;             // Segment ids handed out
+    std::uint64_t reloads_ = 0;           // times a reload of scripts or tools ended something kept
     std::vector<Request> requests_;
     std::uint64_t scene_ = 0;     // Impl::sceneSerial everything kept here belongs to
     std::uint64_t revision_ = 0;  // World::revision() when the last frame ended

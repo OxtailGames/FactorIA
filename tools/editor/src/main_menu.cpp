@@ -356,7 +356,8 @@ menu::MainMenu Editor::build_main_menu(bool native) {
     menu::Item keepPast =
         with(menu::action("Keep the past while playing", [this] { timebar_toggle_keep(); }), "menu:play-keep-past",
              "While the game plays here, what happened stays reachable: the bar next to Stop takes the "
-             "game back.\nAn editor preference: factoria.json and the exported game do not change.");
+             "game back.\nAn editor preference: factoria.json and the exported game do not change.\nA project "
+             "with its own runtime.rewind keeps the past whatever this says.");
     keepPast.checked = timebarPrefs_.keep;
     playMenu.push_back(std::move(keepPast));
     playMenu.push_back(with(menu::action(

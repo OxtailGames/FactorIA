@@ -52,11 +52,19 @@ bool PlayRewind::seen() const {
 }
 
 void PlayRewind::set_host(const std::optional<ProjectSettings::RewindSettings>& settings) {
+    check_stale();  // a host says it between frames, paused or not: a reload made while paused is seen here
     // A host may say it every frame: the same again must not bring the "ring is full" line back.
     const bool same = host_.has_value() == settings.has_value() &&
                       (!settings || (host_->present == settings->present && host_->seconds == settings->seconds &&
                                      host_->every == settings->every && host_->memoryMB == settings->memoryMB));
     if (same) return;
+    // Turned off while an earlier step is looked at: first back to the newest moment, which would go with the ring.
+    const bool off = I.project.rewind.seconds <= 0.0 && (!settings || settings->seconds <= 0.0);
+    if (present_ && off) {
+        if (Result<Json> back = to_present(); !back)
+            FA_WARN("rewind", "the newest moment could not be restored before the past was dropped: {}",
+                    back.error().message);
+    }
     host_ = settings;
     warnedBudget_ = false;
     if (!on()) {
@@ -71,12 +79,47 @@ Result<void> PlayRewind::alone() const {
     return Error{"cannot take the game back: " + why, "net.info says what session is running"};
 }
 
-void PlayRewind::check_scene() {
-    if (scene_ == I.sceneSerial) return;
-    scene_ = I.sceneSerial;
-    drop_ring();
-    named_.clear();  // none of them could be restored in this scene
-    unavailable_.clear();
+void PlayRewind::check_stale() {
+    if (I.resimulating || restoring_) return;
+    if (scene_ != I.sceneSerial) {
+        scene_ = I.sceneSerial;
+        drop_ring();
+        named_.clear();  // none of them could be restored in this scene
+        unavailable_.clear();
+        return;
+    }
+    // Nor after a hot reload: ScriptSnapshotAccess::can_restore refuses everything captured from the old code.
+    const auto old = [this](const EngineSnapshot& s) {
+        return !ScriptSnapshotAccess::same_code(I.scripts, snapshot_scripts(s));
+    };
+    const bool looking = present_ && old(*present_);
+    bool lost = looking;
+    if (looking || (!keys_.empty() && old(*keys_.front().snapshot))) {
+        drop_ring();  // (the game goes on from the step looked at, if one was)
+        lost = true;
+    }
+    lost = std::erase_if(named_, [&](const auto& m) { return old(*m.second.snapshot); }) > 0 || lost;
+    if (!lost) return;
+    ++reloads_;
+    FA_INFO("rewind", "scripts or tools were reloaded: the past kept from the old code was dropped{}",
+            looking ? "; the game goes on from the moment shown" : "");
+}
+
+bool PlayRewind::on_line(const Line& line, std::uint64_t step) const {
+    const std::uint64_t own = line.back().id;
+    for (const Segment& s : line_)
+        if (s.id == own) return step <= s.end;
+    return false;
+}
+
+void PlayRewind::branch(std::uint64_t step) {
+    if (named_.empty()) {  // nothing to tell apart
+        line_ = {Segment{++lines_}};
+        return;
+    }
+    while (line_.size() > 1 && line_[line_.size() - 2].end >= step) line_.pop_back();
+    line_.back().end = step;
+    line_.push_back(Segment{++lines_});
 }
 
 void PlayRewind::drop_ring() {
@@ -102,16 +145,20 @@ void PlayRewind::cut(std::size_t frames, int lastSteps, std::size_t keys) {
 void PlayRewind::commit() {
     if (!present_) return;
     spareSnapshot_ = std::move(present_);
+    if (viewKeys_ == 0) line_ = viewLine_;  // a named moment was looked at: the game goes on in its run of events
+    branch(I.fixedStep);
     cut(viewFrames_, viewSteps_, viewKeys_);
 }
 
 void PlayRewind::broken() {
-    if (!restoring_) drop_ring();
+    if (restoring_) return;
+    drop_ring();
+    branch(I.fixedStep);
 }
 
 void PlayRewind::frame_starts() {
     if (!on() || I.resimulating) return;
-    check_scene();
+    check_stale();
     if (Result<void> ok = alone(); !ok) {  // and what was kept is not reached over a session
         drop_ring();
         unavailable_ = ok.error().message;
@@ -175,14 +222,14 @@ void PlayRewind::drop_oldest() {
 
 void PlayRewind::forget_record() {
     const EngineSnapshot* oldest = keys_.empty() ? nullptr : keys_.front().snapshot.get();
-    for (const auto& [name, s] : named_)
-        if (!oldest || s->step() < oldest->step()) oldest = s.get();
+    for (const auto& [name, m] : named_)
+        if (!oldest || m.snapshot->step() < oldest->step()) oldest = m.snapshot.get();
     if (oldest) ScriptSnapshotAccess::forget_before(I.scripts, snapshot_scripts(*oldest));
 }
 
 void PlayRewind::frame_ran() {
     if (I.resimulating) return;
-    check_scene();
+    check_stale();
     if (on() && keys_.size() > 1) {
         const auto window = static_cast<std::uint64_t>(std::llround(settings().seconds / I.fixedDt));
         const std::uint64_t cutoff = I.fixedStep > window ? I.fixedStep - window : 0;
@@ -246,7 +293,7 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
                      "e.g. play.snapshot {\"name\": \"before_jump\"}"};
     if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Snapshot, name, 0.0)) return Json::object({{"name", name}, {"pending", true}});
-    check_scene();
+    check_stale();
     const auto at = named_.find(name);
     if (at == named_.end() && named_.size() >= kMaxNamed)
         return Error{std::format("there are already {} snapshots", kMaxNamed),
@@ -270,26 +317,28 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
         issues.push_back(std::move(j));
     }
     result["issues"] = std::move(issues);
+    const Line line = present_ && viewKeys_ == 0 ? viewLine_ : line_;  // of what is on screen
     if (at == named_.end()) {
-        named_.emplace(name, std::move(shot));
+        named_.emplace(name, Moment{std::move(shot), line});
     } else {
-        std::swap(at->second, shot);
+        std::swap(at->second.snapshot, shot);
+        at->second.line = line;
         spareSnapshot_ = std::move(shot);
     }
     return result;
 }
 
 Result<Json> PlayRewind::restore(const std::string& name, bool keepLater) {
-    check_scene();
+    check_stale();
     // (a script may ask for both in one frame; a replayed frame asks what it asked the first time)
     const bool asked = std::any_of(requests_.begin(), requests_.end(),
                                    [&](const Request& r) { return r.ask == Ask::Snapshot && r.name == name; });
     if (!I.resimulating && !asked && !named_.count(name)) {
         std::vector<std::string> names;
-        for (const auto& [n, s] : named_) names.push_back(n);
+        for (const auto& [n, m] : named_) names.push_back(n);
         return Error{"there is no snapshot named '" + name + "'",
                      names.empty() ? std::string("take one with play.snapshot {\"name\": \"") + name +
-                                         "\"} (a scene change drops them)"
+                                         "\"} (a scene change or a reload of scripts drops them)"
                                    : did_you_mean(name, names) + " play.snapshots lists them."};
     }
     if (Result<void> ok = alone(); !ok) return ok.error();
@@ -298,7 +347,7 @@ Result<Json> PlayRewind::restore(const std::string& name, bool keepLater) {
 }
 
 Result<Json> PlayRewind::restore_named(const std::string& name, bool keepLater) {
-    check_scene();
+    check_stale();
     if (Result<void> ok = alone(); !ok) return ok.error();  // (one may have started in the frame that asked)
     const auto at = named_.find(name);
     if (at == named_.end()) return Error{"there is no snapshot named '" + name + "'", "play.snapshots lists them"};
@@ -316,7 +365,7 @@ Result<Json> PlayRewind::restore_named(const std::string& name, bool keepLater) 
     restoring_ = true;
     RestoreOptions options;
     options.devices = false;
-    const Result<void> ok = I.self->restore(*at->second, options);
+    const Result<void> ok = I.self->restore(*at->second.snapshot, options);
     restoring_ = false;
     if (!ok) {
         if (keepNow) spareSnapshot_ = std::move(present_);
@@ -327,10 +376,13 @@ Result<Json> PlayRewind::restore_named(const std::string& name, bool keepLater) 
         viewFrames_ = 0;
         viewSteps_ = -1;
         viewKeys_ = 0;
+        viewLine_ = at->second.line;
     } else {
         drop_ring();  // what it held led to a game that is not this one
+        line_ = at->second.line;
+        branch(I.fixedStep);
     }
-    Json result = describe(*at->second);
+    Json result = describe(*at->second.snapshot);
     result.erase("bytes");
     result["name"] = name;
     return went_back(kept, std::move(result));
@@ -378,7 +430,7 @@ Result<Json> PlayRewind::to_present() {
 }
 
 Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
-    check_scene();
+    check_stale();
     if (!on())
         return Error{"rewind is off: this project keeps no past to go back to",
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json, or take a point with "
@@ -396,7 +448,8 @@ Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
                          ? "it holds nothing yet" + (unavailable_.empty() ? "" : ": " + unavailable_)
                          : std::format("the oldest step it can return to is {} (runtime.rewind.seconds and memoryMB)",
                                        keys_.front().snapshot->step())};
-    if (step == I.fixedStep) {
+    // (not when a named moment is looked at: it may be of another run of events than the ring's)
+    if (step == I.fixedStep && !(present_ && viewKeys_ == 0)) {
         if (!keepLater) commit();
         return Json::object({{"step", step}, {"time", round4(I.world.time())}, {"replayed", 0}});
     }
@@ -453,6 +506,7 @@ Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
         viewKeys_ = at + 1;
     } else {
         if (present_) spareSnapshot_ = std::move(present_);
+        branch(I.fixedStep);
         cut(i, lastSteps, at + 1);
     }
     I.input = liveInput_;
@@ -487,7 +541,7 @@ Result<Json> PlayRewind::rewind(double seconds, bool keepLater) {
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json"};
     if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Rewind, {}, seconds, keepLater)) return Json::object({{"pending", true}});
-    check_scene();
+    check_stale();
     const double steps = std::min(std::round(seconds / I.fixedDt), static_cast<double>(I.fixedStep));
     std::uint64_t target = I.fixedStep - static_cast<std::uint64_t>(steps);
     const bool clamped = !keys_.empty() && target < keys_.front().snapshot->step();
@@ -497,18 +551,19 @@ Result<Json> PlayRewind::rewind(double seconds, bool keepLater) {
     return done;
 }
 
-Json PlayRewind::list() const {
+Json PlayRewind::list() {
+    check_stale();
     Json shots = Json::array();
-    if (scene_ == I.sceneSerial) {
-        std::vector<std::pair<std::string, const EngineSnapshot*>> sorted;
-        for (const auto& [name, s] : named_) sorted.emplace_back(name, s.get());
-        std::stable_sort(sorted.begin(), sorted.end(),
-                         [](const auto& a, const auto& b) { return a.second->step() < b.second->step(); });
-        for (const auto& [name, s] : sorted) {
-            Json j = describe(*s);
-            j["name"] = name;
-            shots.push_back(std::move(j));
-        }
+    std::vector<std::pair<std::string, const Moment*>> sorted;
+    for (const auto& [name, m] : named_) sorted.emplace_back(name, &m);
+    std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) {
+        return a.second->snapshot->step() < b.second->snapshot->step();
+    });
+    for (const auto& [name, m] : sorted) {
+        Json j = describe(*m->snapshot);
+        j["name"] = name;
+        if (!on_line(m->line, m->snapshot->step())) j["otherRun"] = true;
+        shots.push_back(std::move(j));
     }
     const bool kept = seen();
     Json ring = Json::object({{"enabled", kept}, {"step", I.fixedStep}});
@@ -516,17 +571,20 @@ Json PlayRewind::list() const {
         ring["seconds"] = settings().seconds;
         ring["every"] = settings().every;
         ring["memoryMB"] = settings().memoryMB;
-        if (present_ && scene_ == I.sceneSerial) ring["latestStep"] = present_->step();
-        const bool reaches = !keys_.empty() && scene_ == I.sceneSerial;
+        if (present_) ring["latestStep"] = present_->step();
+        // What is looked at is a named moment of another run than the newest moment's: the ring holds no step of it.
+        if (present_ && viewKeys_ == 0 && !on_line(viewLine_, I.fixedStep)) ring["otherRun"] = true;
+        const bool reaches = !keys_.empty();
         if (reaches) {
             ring["oldestStep"] = keys_.front().snapshot->step();
             ring["reachSeconds"] =
                 round4(static_cast<double>(I.fixedStep - keys_.front().snapshot->step()) * I.fixedDt);
         }
         ring["captures"] = reaches ? keys_.size() : 0;
-        ring["bytes"] = reaches ? ring_bytes() + (present_ ? present_->bytes() : 0) : 0;
+        ring["bytes"] = reaches ? ring_bytes() : 0;  // what memoryMB limits
         if (!unavailable_.empty()) ring["unavailable"] = unavailable_;
     }
+    if (reloads_ > 0) ring["reloads"] = reloads_;
     return Json::object({{"snapshots", std::move(shots)}, {"rewind", std::move(ring)}});
 }
 
@@ -537,11 +595,11 @@ Result<Json> PlayRewind::rename(const std::string& name, const std::string& to) 
     // A replayed frame asks what it asked the first time, which was done then.
     Json result = Json::object({{"name", to}});
     if (I.resimulating) return result;
-    check_scene();
+    check_stale();
     const auto at = named_.find(name);
     if (at == named_.end()) {
         std::vector<std::string> names;
-        for (const auto& [n, s] : named_) names.push_back(n);
+        for (const auto& [n, m] : named_) names.push_back(n);
         return Error{"there is no snapshot named '" + name + "'",
                      names.empty() ? std::string("there is none to rename")
                                    : did_you_mean(name, names) + " play.snapshots lists them."};
@@ -549,14 +607,14 @@ Result<Json> PlayRewind::rename(const std::string& name, const std::string& to) 
     if (to == name) return result;
     if (named_.count(to))
         return Error{"there is already a snapshot named '" + to + "'", "pick another name, or play.forget that one"};
-    std::unique_ptr<EngineSnapshot> shot = std::move(at->second);
+    Moment moment = std::move(at->second);
     named_.erase(at);
-    named_.emplace(to, std::move(shot));
+    named_.emplace(to, std::move(moment));
     return result;
 }
 
 Result<Json> PlayRewind::forget(const std::string& name, bool all) {
-    check_scene();
+    check_stale();
     std::size_t gone = 0;
     if (all) {
         gone = named_.size();
@@ -565,7 +623,7 @@ Result<Json> PlayRewind::forget(const std::string& name, bool all) {
         gone = named_.erase(name);
         if (!gone) {
             std::vector<std::string> names;
-            for (const auto& [n, s] : named_) names.push_back(n);
+            for (const auto& [n, m] : named_) names.push_back(n);
             return Error{"there is no snapshot named '" + name + "'",
                          names.empty() ? std::string("there is none to forget")
                                        : did_you_mean(name, names) + " play.snapshots lists them."};

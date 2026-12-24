@@ -981,3 +981,132 @@ TEST_CASE("play.rename: another name for a snapshot, and what it refuses") {
           std::string::npos);
     CHECK(refused(e, "play.restore", Json::object({{"name", "one"}})).find("no snapshot") != std::string::npos);
 }
+
+TEST_CASE("rewind: a hot reload drops what was kept of the old code, and says so") {
+    Game g;
+    Engine& e = g.e;
+    e.set_host_rewind(host_ring());
+    for (int i = 0; i < 40; ++i) run_frame(e, i, false);
+    call_ok(e, "play.snapshot", Json::object({{"name", "spot"}}));
+    for (int i = 40; i < 80; ++i) run_frame(e, i, false);
+    const std::uint64_t end = e.fixed_step_index();
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("reloads"));
+
+    // While the game is looked at in its past: the newest moment is of the old code too, so it goes on from what is shown.
+    e.set_paused(true);
+    call_ok(e, "play.restore", Json::object({{"step", end - 20}, {"keepLater", true}}));
+    drop_restored_events(e);
+    REQUIRE(e.rewind_status()["rewind"]["latestStep"] == end);
+    const std::uint64_t from = log_last_seq();
+    call_ok(e, "script.reload", Json::object({{"force", true}}));
+    e.set_host_rewind(host_ring());  // as a host does between frames, paused or not
+    int told = 0;
+    for (const LogEntry& entry : recent_logs(2000))
+        if (entry.seq > from && entry.message.find("goes on from the moment shown") != std::string::npos) ++told;
+    CHECK(told == 1);
+    const Json after = e.rewind_status();
+    CHECK(after["rewind"]["reloads"] == 1);
+    CHECK_FALSE(after["rewind"].contains("latestStep"));
+    CHECK_FALSE(after["rewind"].contains("oldestStep"));
+    CHECK(after["snapshots"].empty());
+    CHECK(e.fixed_step_index() == end - 20);
+    CHECK(refused(e, "play.restore", Json::object({{"name", "spot"}})).find("no snapshot") != std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object({{"step", end - 30}, {"keepLater", true}})).find("does not reach") !=
+          std::string::npos);
+
+    // The ring starts again with the new code.
+    e.set_paused(false);
+    for (int i = 0; i < 20; ++i) run_frame(e, i, false);
+    call_ok(e, "play.restore", Json::object({{"step", end - 10}}));
+    drop_restored_events(e);
+    CHECK(e.fixed_step_index() == end - 10);
+
+    // A reload found by the frame that follows it, with nothing looked at.
+    call_ok(e, "script.reload", Json::object({{"force", true}}));
+    run_frame(e, 0, false);
+    CHECK(e.rewind_status()["rewind"]["reloads"] == 2);
+}
+
+TEST_CASE("rewind: a host that turns its ring off while looking back gets the newest moment back first") {
+    Game g;
+    Engine& e = g.e;
+    e.set_host_rewind(host_ring());
+    for (int i = 0; i < 60; ++i) run_frame(e, i, false);
+    const std::uint64_t end = e.fixed_step_index();
+    e.set_paused(true);
+    call_ok(e, "scene.set_component",
+            Json::object({{"id", "b0"}, {"component", "Transform"}, {"fields", {{"position", {1, 9, 1}}}}}));
+    const State edited = state_of(e);
+    const std::uint64_t ringBytes = e.rewind_status()["rewind"]["bytes"].get<std::uint64_t>();
+    call_ok(e, "play.restore", Json::object({{"step", end - 30}, {"keepLater", true}}));
+    drop_restored_events(e);
+    // The game kept while looking back is not held against the ring's limit.
+    CHECK(e.rewind_status()["rewind"]["bytes"].get<std::uint64_t>() == ringBytes);
+    e.set_host_rewind(std::nullopt);
+    drop_restored_events(e);
+    CHECK(e.fixed_step_index() == end);
+    CHECK(state_of(e).world == edited.world);
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("latestStep"));
+}
+
+TEST_CASE("rewind: a moment kept on a run of events the game left is told apart, and stays usable") {
+    Game g;
+    Engine& e = g.e;
+    e.set_host_rewind(host_ring());
+    const auto run = [&e](int frames) {
+        for (int i = 0; i < frames; ++i) run_frame(e, i, false);
+    };
+    const auto other_runs = [&e] {
+        std::vector<std::string> out;
+        for (const Json& s : e.rewind_status()["snapshots"])
+            if (s.value("otherRun", false)) out.push_back(s["name"]);
+        return out;
+    };
+    const auto set_b0 = [&e](int y) {
+        call_ok(e, "scene.set_component",
+                Json::object({{"id", "b0"}, {"component", "Transform"}, {"fields", {{"position", {1, y, 1}}}}}));
+    };
+    run(20);
+    call_ok(e, "play.snapshot", Json::object({{"name", "early"}}));
+    run(30);
+    call_ok(e, "play.snapshot", Json::object({{"name", "late"}}));
+    const State late = state_of(e);
+    const std::uint64_t lateStep = e.fixed_step_index();
+    run(10);
+    CHECK(other_runs().empty());
+
+    // Back to before "late", changed, and on again: "late" never happened in this run.
+    call_ok(e, "play.restore", Json::object({{"step", lateStep - 10}, {"keepLater", true}}));
+    drop_restored_events(e);
+    CHECK(other_runs().empty());  // only looked at so far
+    set_b0(20);
+    run(30);
+    CHECK(other_runs() == std::vector<std::string>{"late"});
+    const std::uint64_t end = e.fixed_step_index();
+    REQUIRE(end > lateStep);
+    call_ok(e, "play.restore", Json::object({{"step", lateStep}, {"keepLater", true}}));
+    drop_restored_events(e);
+    const State here = state_of(e);  // this run at the step "late" was kept on
+    CHECK(here.world != late.world);
+
+    // Looked at, then the bar dragged to its very step: this run's world comes back, not the one on screen.
+    e.set_paused(true);
+    call_ok(e, "play.restore", Json::object({{"name", "late"}, {"keepLater", true}}));
+    drop_restored_events(e);
+    CHECK(state_of(e).world == late.world);
+    CHECK(e.rewind_status()["rewind"]["otherRun"] == true);
+    call_ok(e, "play.restore", Json::object({{"step", lateStep}, {"keepLater", true}}));
+    drop_restored_events(e);
+    CHECK(state_of(e).world == here.world);
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("otherRun"));
+
+    // Going on from "late": its run is the game's again, and what was kept after leaving it is of another.
+    call_ok(e, "play.restore", Json::object({{"step", end}, {"keepLater", true}}));
+    drop_restored_events(e);
+    call_ok(e, "play.snapshot", Json::object({{"name", "newest"}}));
+    call_ok(e, "play.restore", Json::object({{"name", "late"}, {"keepLater", true}}));
+    drop_restored_events(e);
+    e.set_paused(false);
+    run(1);
+    CHECK(other_runs() == std::vector<std::string>{"newest"});
+}

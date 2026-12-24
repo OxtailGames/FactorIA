@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <format>
+#include <utility>
 
 namespace fa::editor {
 namespace {
@@ -43,7 +44,20 @@ void TimebarModel::update(const Json& status, double fixedDt) {
     const auto ringAt = status.find("rewind");
     const Json& ring = ringAt != status.end() && ringAt->is_object() ? *ringAt : empty;
     fixedDt_ = fixedDt > 0.0 ? fixedDt : 1.0 / 60.0;
+    const std::uint64_t reloads = step_of(ring, "reloads", 0);
+    if (reloads_ && reloads > *reloads_) {
+        lost_ = "A script or tool was reloaded: what was kept of the game before is gone.";
+        note_ = behind_ ? lost_ + " The game goes on from the moment shown." : lost_;
+        edits_.clear();
+        editedPast_.reset();
+        asked_.reset();
+        keptEdits_ = 0;
+        told_ = false;
+    }
+    reloads_ = reloads;
     kept_ = ring.value("enabled", false);
+    behind_ = ring.contains("latestStep");
+    otherRun_ = ring.value("otherRun", false);
     now_ = step_of(ring, "step", 0);
     latest_ = step_of(ring, "latestStep", now_);
     oldest_ = std::min(step_of(ring, "oldestStep", now_), latest_);
@@ -57,7 +71,9 @@ void TimebarModel::update(const Json& status, double fixedDt) {
         why_ = refused;
         why_[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(why_[0])));
     } else if (latest_ <= oldest_) {
-        why_ = "Nothing to go back to yet.";
+        why_ = lost_.empty() ? std::string("Nothing to go back to yet.") : lost_;
+    } else {
+        lost_.clear();
     }
 
     constexpr double kMiB = 1024.0 * 1024.0;
@@ -68,17 +84,22 @@ void TimebarModel::update(const Json& status, double fixedDt) {
     names_.clear();
     const auto shots = status.find("snapshots");
     if (shots == status.end() || !shots->is_array()) return;
+    std::uint64_t named = 0;  // bytes, which the ring's limit does not count
     for (const Json& s : *shots) {
         if (!s.is_object()) continue;
+        named += step_of(s, "bytes", 0);
         TimebarMark m;
         m.name = s.value("name", std::string());
         m.step = step_of(s, "step", 0);
         m.at = at_step(m.step);
         m.secondsAgo = (static_cast<double>(latest_) - static_cast<double>(m.step)) * fixedDt_;
         m.beforeReach = m.step < oldest_;
+        m.otherRun = s.value("otherRun", false);
         names_.push_back(m.name);
         marks_.push_back(std::move(m));
     }
+    const double namedMB = static_cast<double>(named) / kMiB;
+    if (namedMB >= 0.05) memory_ += std::format(" Moments kept by name: {:.1f} MB more.", namedMB);
 }
 
 float TimebarModel::at_step(std::uint64_t step) const {
@@ -94,7 +115,8 @@ std::uint64_t TimebarModel::step_at(float at) const {
 }
 
 std::string TimebarModel::when(std::uint64_t step) const {
-    if (step == latest_) return "now";
+    if (otherRun_ && step == now_) return "another run";
+    if (step == latest_) return behind_ && step == now_ ? "kept" : "now";
     const bool before = step < latest_;
     const double s = static_cast<double>(before ? latest_ - step : step - latest_) * fixedDt_;
     // Under a second two decimals, or one step back would read as none.
@@ -115,7 +137,7 @@ std::string TimebarModel::free_name() const {
 
 void TimebarModel::ask_step(std::uint64_t step) {
     const std::uint64_t target = std::clamp(step, oldest_, std::max(oldest_, latest_));
-    if (target == now_)
+    if (target == now_ && !behind_)
         asked_.reset();
     else
         asked_ = TimebarRequest{false, target, {}};
@@ -124,6 +146,7 @@ void TimebarModel::ask_step(std::uint64_t step) {
 void TimebarModel::ask_mark(const std::string& name) { asked_ = TimebarRequest{true, 0, name}; }
 
 bool TimebarModel::ask_step_back() {
+    if (otherRun_ && !asked_) return false;
     const std::uint64_t from = asked_ && !asked_->byName ? asked_->step : now_;
     if (from <= oldest_) return false;
     ask_step(from - 1);
@@ -143,18 +166,26 @@ void TimebarModel::edited() {
         edits_.push_back(now_);
 }
 
+void TimebarModel::kept_moment() {
+    if (!behind_) keptEdits_ = edits_.size();
+}
+
 void TimebarModel::resumed() {
     asked_.reset();
     if (!looking_back()) return;
-    std::erase_if(edits_, [this](std::uint64_t s) { return s > now_; });
+    std::erase_if(edits_, [this](std::uint64_t s) { return otherRun_ || s > now_; });
     if (editedPast_ == now_) edits_.push_back(now_);
     editedPast_.reset();
+    keptEdits_ = edits_.size();
     told_ = false;
+    behind_ = otherRun_ = false;
     latest_ = now_;  // what came after it is gone
 }
 
+std::string TimebarModel::take_note() { return std::exchange(note_, {}); }
+
 std::string TimebarModel::jumped() {
-    if (editedPast_ && *editedPast_ != now_) {
+    if (editedPast_ && (*editedPast_ != now_ || !looking_back())) {
         editedPast_.reset();
         return "The edits made while looking back were dropped: only Play from that moment keeps them.";
     }
@@ -162,7 +193,10 @@ std::string TimebarModel::jumped() {
         told_ = false;
         return "";
     }
-    if (told_ || std::none_of(edits_.begin(), edits_.end(), [this](std::uint64_t s) { return s > now_; })) return "";
+    bool missing = false;  // an edit of the newest moment that this picture does not have
+    for (std::size_t i = 0; i < edits_.size(); ++i)
+        missing = missing || edits_[i] > now_ || (edits_[i] == now_ && now_ == latest_ && i >= keptEdits_);
+    if (told_ || !missing) return "";
     told_ = true;
     return "Edits made after this moment are not in this picture: Play from here drops them; the newest moment still "
            "has them.";

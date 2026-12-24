@@ -43,13 +43,13 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
          "game.on(\"restored\") "
          "fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of "
          "a "
-         "name drops the rewind past (with `keepLater`, only once the game runs again). Refused, changing nothing, "
-         "after a scene change or a script reload since the "
-         "capture. Example: play.restore {\"secondsAgo\":2}",
+         "name drops the rewind past (with `keepLater`, only once the game runs again). A scene change or a hot reload "
+         "of scripts or tools drops the snapshots and the past, which were of the old code. Example: play.restore "
+         "{\"secondsAgo\":2}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "name":{"type":"string","description":"A snapshot taken with play.snapshot."},
-               "secondsAgo":{"type":"number","minimum":0,"description":"Game seconds to go back (fixed steps / physics.fixedHz). Needs runtime.rewind."},
-               "step":{"type":"integer","minimum":0,"description":"The fixed step to go back to (play.snapshots says the range). Needs runtime.rewind."},
+               "secondsAgo":{"type":"number","minimum":0,"description":"Game seconds to go back (fixed steps / physics.fixedHz). Needs runtime.rewind, or the past the editor keeps while playing."},
+               "step":{"type":"integer","minimum":0,"description":"The fixed step to go back to (play.snapshots says the range). Needs runtime.rewind, or the past the editor keeps while playing."},
                "keepLater":{"type":"boolean","default":false,"description":"Keep the game as it was before the call, so that a later call can go forward again with step (up to latestStep of play.snapshots). Dropped when the game runs."}}})"),
          false, "game"},
         [&I](const Json& a) {
@@ -69,9 +69,12 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"play.snapshots", "The snapshots kept and how far back the running game can go.",
-         "Result: {snapshots: [{name, step, time, bytes}], rewind: {enabled, step (now), seconds, every, "
-         "memoryMB, oldestStep, reachSeconds, captures, bytes, latestStep (after a restore with keepLater: the "
-         "step the game had reached), unavailable (why the last capture was refused)}}. Example: "
+         "Result: {snapshots: [{name, step, time, bytes, otherRun (true: the game went back before it and went "
+         "on differently; it can still be restored)}], rewind: {enabled, step (now), seconds, every, "
+         "memoryMB, oldestStep, reachSeconds, captures, bytes (of the ring, which memoryMB limits), latestStep (after "
+         "a restore with keepLater: the step the game had reached), unavailable (why the last capture was refused), "
+         "otherRun (the step shown is of another run than latestStep), "
+         "reloads (times a hot reload of scripts or tools dropped what was kept)}}. Example: "
          "play.snapshots {}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{}})"), true, "game"},
         [&I](const Json&) { return I.rewind->list(); });

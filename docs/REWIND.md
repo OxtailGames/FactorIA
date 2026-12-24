@@ -16,14 +16,17 @@ Two ways, which work together:
 |---|---|
 | `play.snapshot {name}` | Keeps the game now. The answer has `step`, `time`, `bytes` and `issues` (below). At most 32 names. |
 | `play.restore {name}` | Back to that snapshot. |
-| `play.restore {secondsAgo}` or `{step}` | Back to any step the rewind still reaches. Needs `runtime.rewind`. |
-| `play.snapshots` | The names kept, and how far back the rewind goes (`oldestStep`, `reachSeconds`, `bytes`). |
+| `play.restore {secondsAgo}` or `{step}` | Back to any step the rewind still reaches. Needs `runtime.rewind`, or the past the editor keeps while playing. |
+| `play.snapshots` | The names kept, and how far back the rewind goes (`oldestStep`, `reachSeconds`, `bytes` of the ring; each name has its own `bytes`). |
 | `play.rename {name, to}` | Gives a snapshot another name. |
 | `play.forget {name}` or `{all: true}` | Drops snapshots. |
 
 With `keepLater: true`, `play.restore` only looks: the game as it was before the call is kept, so a later call can go
 forward again (with `step`, up to `latestStep` of `play.snapshots`) until the game runs, which goes on from the moment
 shown.
+
+A name kept before the game went back to an earlier step and went on from there stays usable, and is marked
+`otherRun`: it holds a run of events that the game as it is now never had.
 
 They work the same in a live preview and headless (`factoria run --headless`, `serve`, MCP, tests).
 
@@ -165,7 +168,9 @@ A restore happens whole or changes nothing. It is refused, with the reason:
 
 - after a scene change (snapshots are dropped, and the rewind starts again). A game with several scenes marks points in
   the one that is running;
-- after a script or a tool was hot reloaded: the captures are of the old code;
+- after a script or a tool was hot reloaded: the captures are of the old code. The snapshots and the past are dropped
+  at the reload (`reloads` in `play.snapshots` counts it); a game that was being looked at in its past goes on from the
+  moment shown;
 - while a `tilemap.generate`, a `level.assemble` or an async `scene.load` runs;
 - with a debugger attached;
 - in a network session, for `play.snapshot`, `play.restore` and the script calls: the other machines cannot be put back
@@ -176,7 +181,7 @@ A restore happens whole or changes nothing. It is refused, with the reason:
 - on the web and on phones without `runtime.rewind` in `factoria.json`: the scripts must know before they start. For
   snapshots by name only, write `"runtime": { "rewind": {} }`.
 
-A restore while input is being recorded stops the recording, with a warning.
+A restore while input is being recorded stops the recording, and the log says so.
 
 ## The C++ API
 
