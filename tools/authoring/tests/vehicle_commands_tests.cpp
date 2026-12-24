@@ -955,3 +955,106 @@ TEST_CASE("vehicle.create names the child that shows a model instead of leaving 
     CHECK_FALSE(f.p.has("assets/vehicles"));
     CHECK(f.ok("vehicle.create", {{"entity", "art"}})["wheels"].size() == 4);
 }
+
+namespace {
+
+// A still lake for a boat preset to float on.
+void add_lake(Fixture& f) {
+    const Json water = {{"shape", "plane"}, {"size", {20000, 20000}}, {"waveHeight", 0}};
+    f.ok("scene.spawn", {{"id", "lake"}, {"components", {{"Water", water}}}});
+}
+
+}  // namespace
+
+TEST_CASE("vehicle.create builds every boat preset: it floats at its draught, upright, and gets under way") {
+    REQUIRE(boat_presets().size() == 5);
+    for (const BoatPreset& preset : boat_presets()) {
+        CAPTURE(preset.name);
+        Fixture f;
+        add_lake(f);
+        const Json r = f.ok("vehicle.create", {{"preset", preset.name}});
+        CHECK(r["mode"] == "shapes");
+        CHECK(r["warnings"].empty());
+        CHECK(r["mass"].get<double>() == doctest::Approx(preset.mass));
+        CHECK(r["units"].size() == preset.propellers.size() + preset.sails.size());
+        const Entity root = f.find(r["entity"]);
+        REQUIRE(f.world().get<Vehicle>(root) != nullptr);
+        CHECK(f.world().get<Vehicle>(root)->kind == VehicleKind::Boat);
+        CHECK(f.entities() == 2 + preset.propellers.size() + preset.sails.size() + preset.parts.size());
+        f.e.step(60 * 30);
+        const float draught = preset.draft * preset.size.y;
+        CHECK(-f.at(root).y == doctest::Approx(draught).epsilon(0.06));
+        CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.99f);
+        if (preset.propellers.front().name != "rudder") {  // the sailing boat has no engine
+            f.world().get<Vehicle>(root)->throttle = 1.0f;
+            f.e.step(60 * 10);
+            CHECK(f.world().get<Vehicle>(root)->speed > 0.5f);
+            CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.97f);
+        }
+        f.undo(r);
+        CHECK(f.entities() == 1);
+    }
+}
+
+TEST_CASE("vehicle.create: the sailing boat rights itself and a preset scales with the mass asked for") {
+    Fixture f;
+    add_lake(f);
+    const Json r = f.ok("vehicle.create", {{"preset", "sailingBoat"}});
+    const Entity root = f.find(r["entity"]);
+    f.world().get<Transform>(root)->rotation = {0, 0, 120};
+    f.e.step(60 * 60);
+    CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.98f);
+
+    const Json small = f.ok("vehicle.create", {{"preset", "motorboat"}, {"mass", 450}, {"scale", 0.8}, {"dryRun", true}});
+    const Json full = f.ok("vehicle.create", {{"preset", "motorboat"}, {"dryRun", true}});
+    CHECK(small["mass"].get<double>() == doctest::Approx(450));
+    CHECK(small["size"][2].get<double>() == doctest::Approx(0.8 * full["size"][2].get<double>()));
+    CHECK(f.entities() == 1 + 1 + find_boat_preset("sailingBoat")->propellers.size() +
+                              find_boat_preset("sailingBoat")->sails.size() +
+                              find_boat_preset("sailingBoat")->parts.size());
+}
+
+TEST_CASE("vehicle.create makes a boat of a model, turning its front to -z") {
+    Fixture f;
+    add_lake(f);
+    f.p.write("assets/hull.gltf", gltf({{"hull", false, {0, 0.5f, 0}, {2, 1, 5}}}));
+    const Json r = f.ok("vehicle.create", {{"preset", "motorboat"}, {"model", "assets/hull.gltf"}});
+    CHECK(r["mode"] == "model");
+    REQUIRE(r["warnings"].size() == 1);  // the front was taken to be +z
+    CHECK(r["size"][0].get<double>() == doctest::Approx(2));
+    CHECK(r["size"][2].get<double>() == doctest::Approx(5));
+    const Entity root = f.find(r["entity"]);
+    const Entity body = f.child(root, "body");
+    const Vec3 front = f.world().world_matrix(body).transform_point({0, 0, 1}) - f.at(body);
+    CHECK(front.z == doctest::Approx(-1));
+    f.e.step(60 * 20);
+    CHECK(f.at(root).y < 0.0f);
+    CHECK(f.at(root).y > -0.6f);
+    f.undo(r);
+    CHECK(f.entities() == 1);
+}
+
+TEST_CASE("vehicle.create and apply_preset refuse what does not fit a boat, and say what does") {
+    Fixture f;
+    const std::string typo = f.err("vehicle.create", {{"preset", "motorbot"}});
+    CHECK(typo.find("motorboat") != std::string::npos);
+    CHECK(typo.find("boats:") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"feel", "balanced"}}).find("/feel") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"wheels", {"a"}}}).find("/wheels") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"dir", "assets/x"}}).find("/dir") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"replace", true}}).find("/replace") !=
+          std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"preset", "motorboat"}, {"scale", 1000}}).ok);
+    CHECK(f.entities() == 0);
+
+    const Json r = f.ok("vehicle.create", {{"preset", "motorboat"}});
+    CHECK(r["warnings"].size() == 1);  // no Water in the scene
+    const std::string id = r["entity"];
+    CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "ship"}}).find("already a vehicle") !=
+          std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"entity", id}}).ok);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("boat") != std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "ship"}}).find("boat") != std::string::npos);
+    f.undo(r);
+    CHECK(f.entities() == 0);
+}

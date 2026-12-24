@@ -248,9 +248,9 @@
     {
       "name": "rowingBoat",
       "doc": "A light open boat, 3.6 m and 200 kg: slow, with a small push ahead and astern.",
-      "size": [1.4, 0.55, 3.6], "mass": 200, "draft": 0.3, "comHeight": 0.45,
+      "size": [1.4, 0.55, 3.6], "mass": 200, "draft": 0.3, "comHeight": 0.23,
       "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
-      "buoyancy": {"linearDrag": 1, "angularDrag": 4, "hullDrag": [8, 3, 0.6]},
+      "buoyancy": {"linearDrag": 1, "angularDrag": 4, "hullDrag": [8, 8, 0.6]},
       "propellers": [
         {"name": "oars", "at": [0, 0.05, 0.5], "fields": {"maxThrust": 120, "reverse": 1, "spoolTime": 0.4, "radius": 0.1, "rudderArea": 0.03, "rudderAngle": 30}}
       ],
@@ -263,9 +263,9 @@
     {
       "name": "motorboat",
       "doc": "A planing boat with an outboard, 5 m and 900 kg: it lifts its bow as it gathers speed.",
-      "size": [2.1, 0.9, 5.0], "mass": 900, "draft": 0.3, "comHeight": 0.4,
+      "size": [2.1, 0.9, 5.0], "mass": 900, "draft": 0.3, "comHeight": 0.25,
       "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
-      "buoyancy": {"linearDrag": 1, "angularDrag": 6, "hullDrag": [12, 3, 0.7], "planingLift": 0.02},
+      "buoyancy": {"linearDrag": 1, "angularDrag": 6, "hullDrag": [12, 8, 0.7], "planingLift": 0.02},
       "propellers": [
         {"name": "outboard", "at": [0, -0.2, 0.5], "fields": {"maxThrust": 2800, "reverse": 0.35, "spoolTime": 0.6, "radius": 0.18, "steerAngle": 20, "rudderArea": 0.01, "rudderAngle": 20}}
       ],
@@ -312,9 +312,9 @@
     {
       "name": "jetSki",
       "doc": "A small water jet, 3 m and 350 kg with its rider: quick to answer, no rudder, it turns only under power.",
-      "size": [1.1, 0.8, 3.0], "mass": 350, "draft": 0.35, "comHeight": 0.4,
+      "size": [1.1, 0.8, 3.0], "mass": 350, "draft": 0.35, "comHeight": 0.25,
       "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
-      "buoyancy": {"linearDrag": 1, "angularDrag": 8, "hullDrag": [12, 3, 1.1], "planingLift": 0.008},
+      "buoyancy": {"linearDrag": 1, "angularDrag": 8, "hullDrag": [12, 8, 1.1], "planingLift": 0.008},
       "propellers": [
         {"name": "jet", "at": [0, 0.1, 0.5], "fields": {"maxThrust": 2500, "reverse": 0.2, "spoolTime": 0.3, "radius": 0.1, "steerAngle": 10}}
       ],

@@ -198,16 +198,22 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
         if (thrust != 0.0f) physics.apply_force_at_point(world, hull->entity, dir * thrust, pos);
 
         if (p.rudderArea > 0.0f && share > 0.0f) {
-            // The blade moves through its medium with the boat, and ahead the wash of the propeller blows past it too.
+            // The blade moves through its medium with the boat, and ahead the wash of the propeller blows past it too:
+            // past no more of it than the jet is wide, so the wash never turns more than the thrust that makes it.
+            const float area = clamp(finite_or_zero(p.rudderArea), 0.0f, 1000.0f);
+            const float radius = clamp(finite_or_zero(p.radius), 0.0f, 20.0f);
+            const float washed = std::min(area, kPi * radius * radius);
             const float wash = propeller_wash(thrust, rho, p.radius, dot(rel, dir));
             const Vec3 blade = rel + dir * wash;
             const float ahead = dot(blade, hull->forward), aside = dot(blade, hull->right);
             const float flow = std::sqrt(ahead * ahead + aside * aside);
             if (flow > kSleepyFlow) {
-                const Vec2 f = rudder_force(rho * share, p.rudderArea,
-                                            steer * sense * clamp(finite_or_zero(p.rudderAngle), 0.0f, 60.0f), ahead,
-                                            aside);
-                const Vec3 force = capped(hull->right * f.x + hull->forward * f.y, hull->mass, flow, dt);
+                const float angle = steer * sense * clamp(finite_or_zero(p.rudderAngle), 0.0f, 60.0f);
+                const Vec2 in = rudder_force(rho * share, washed, angle, ahead, aside);
+                const Vec2 out = rudder_force(rho * share, area - washed, angle, dot(rel, hull->forward),
+                                              dot(rel, hull->right));
+                const Vec3 force =
+                    capped(hull->right * (in.x + out.x) + hull->forward * (in.y + out.y), hull->mass, flow, dt);
                 if (force != Vec3{}) physics.apply_force_at_point(world, hull->entity, force, pos);
             }
         }
