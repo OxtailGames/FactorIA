@@ -19,6 +19,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/json.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/vehicle_presets.h"
 #include "fa/scene/hover.h"
@@ -27,13 +28,13 @@
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
 #include "vehicle_fit.h"
+#include "vehicle_test_model.h"
 
 using namespace fa;
+using namespace fa::vehicle_test;
 namespace stdfs = std::filesystem;
 
 namespace {
-
-constexpr float kTurn = 6.28318530718f;
 
 struct TempProject {
     stdfs::path dir;
@@ -96,121 +97,6 @@ struct Fixture {
     Vec3 at(Entity en) { return world().world_position(en); }
     std::size_t entities() { return world().entities().size(); }
 };
-
-std::string base64(const std::vector<std::uint8_t>& d) {
-    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::string out;
-    for (std::size_t i = 0; i < d.size(); i += 3) {
-        const std::uint32_t v = (std::uint32_t(d[i]) << 16) | (i + 1 < d.size() ? std::uint32_t(d[i + 1]) << 8 : 0) |
-                                (i + 2 < d.size() ? d[i + 2] : 0);
-        out += t[(v >> 18) & 63];
-        out += t[(v >> 12) & 63];
-        out += i + 1 < d.size() ? t[(v >> 6) & 63] : '=';
-        out += i + 2 < d.size() ? t[v & 63] : '=';
-    }
-    return out;
-}
-
-// One node of a test model: a box of `size` or a wheel (a 16-sided cylinder along x) of the same, at `at`.
-struct Node {
-    std::string name;
-    bool round = false;
-    Vec3 at{}, size{1, 1, 1};
-    int parent = -1;
-};
-
-std::string gltf(const std::vector<Node>& nodes, Vec3 unit = {1, 1, 1}) {
-    std::vector<std::uint8_t> buf;
-    auto put = [&](const void* data, std::size_t n) {
-        const auto* b = static_cast<const std::uint8_t*>(data);
-        buf.insert(buf.end(), b, b + n);
-    };
-    std::vector<float> pos;
-    std::vector<std::uint16_t> idx;
-    // the box: 8 corners
-    for (int i = 0; i < 8; ++i)
-        pos.insert(pos.end(), {(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f});
-    idx = {0, 2, 3, 0, 3, 1, 4, 5, 7, 4, 7, 6, 0, 1, 5, 0, 5, 4, 2, 6, 7, 2, 7, 3, 0, 4, 6, 0, 6, 2, 1, 3, 7, 1, 7, 5};
-    const std::size_t boxVerts = 8, boxIdx = idx.size();
-    for (int side = 0; side < 2; ++side)
-        for (int k = 0; k < 16; ++k)
-            pos.insert(pos.end(), {side ? 0.5f : -0.5f, 0.5f * std::cos(kTurn * float(k) / 16.0f),
-                                   0.5f * std::sin(kTurn * float(k) / 16.0f)});
-    for (std::uint16_t k = 0; k < 16; ++k) {
-        const std::uint16_t n = std::uint16_t((k + 1) % 16), a = k, b = n, c = std::uint16_t(16 + n),
-                            d = std::uint16_t(16 + k);
-        idx.insert(idx.end(), {a, b, c, a, c, d});
-    }
-    for (std::uint16_t k = 1; k < 15; ++k) {
-        idx.insert(idx.end(), {0, std::uint16_t(k + 1), k});
-        idx.insert(idx.end(), {16, std::uint16_t(16 + k), std::uint16_t(17 + k)});
-    }
-    const std::size_t wheelVerts = 32, wheelIdx = idx.size() - boxIdx;
-    put(pos.data(), pos.size() * sizeof(float));
-    const std::size_t indexStart = buf.size();
-    put(idx.data(), idx.size() * sizeof(std::uint16_t));
-
-    Json list = Json::array(), roots = Json::array();
-    for (std::size_t i = 0; i < nodes.size(); ++i) {
-        const Node& n = nodes[i];
-        Json j = {{"name", n.name}, {"translation", {n.at.x * unit.x, n.at.y * unit.y, n.at.z * unit.z}}};
-        if (n.size.x > 0.0f) {
-            j["mesh"] = n.round ? 1 : 0;
-            j["scale"] = {n.size.x * unit.x, n.size.y * unit.y, n.size.z * unit.z};
-        }
-        list.push_back(j);
-        if (n.parent < 0) roots.push_back(i);
-    }
-    for (std::size_t i = 0; i < nodes.size(); ++i)
-        if (nodes[i].parent >= 0) list[std::size_t(nodes[i].parent)]["children"].push_back(i);
-    auto mesh = [](int position, int indices, int material) {
-        const Json primitive = {{"attributes", {{"POSITION", position}}}, {"indices", indices}, {"material", material}};
-        return Json::object({{"primitives", Json::array({primitive})}});
-    };
-    const Json doc = {
-        {"asset", {{"version", "2.0"}}},
-        {"scene", 0},
-        {"scenes", {{{"nodes", roots}}}},
-        {"nodes", list},
-        {"meshes", Json::array({mesh(0, 1, 0), mesh(2, 3, 1)})},
-        {"materials",
-         {{{"name", "paint"}, {"pbrMetallicRoughness", {{"baseColorFactor", {1, 0, 0, 1}}}}},
-          {{"name", "rubber"}, {"pbrMetallicRoughness", {{"baseColorFactor", {0, 0, 0, 1}}}}}}},
-        {"accessors",
-         {{{"bufferView", 0},
-           {"componentType", 5126},
-           {"count", boxVerts},
-           {"type", "VEC3"},
-           {"min", {-0.5, -0.5, -0.5}},
-           {"max", {0.5, 0.5, 0.5}}},
-          {{"bufferView", 1}, {"componentType", 5123}, {"count", boxIdx}, {"type", "SCALAR"}},
-          {{"bufferView", 0},
-           {"byteOffset", boxVerts * 12},
-           {"componentType", 5126},
-           {"count", wheelVerts},
-           {"type", "VEC3"},
-           {"min", {-0.5, -0.5, -0.5}},
-           {"max", {0.5, 0.5, 0.5}}},
-          {{"bufferView", 1},
-           {"byteOffset", boxIdx * 2},
-           {"componentType", 5123},
-           {"count", wheelIdx},
-           {"type", "SCALAR"}}}},
-        {"bufferViews",
-         {{{"buffer", 0}, {"byteOffset", 0}, {"byteLength", indexStart}, {"byteStride", 12}},
-          {{"buffer", 0}, {"byteOffset", indexStart}, {"byteLength", buf.size() - indexStart}}}},
-        {"buffers", {{{"byteLength", buf.size()}, {"uri", "data:application/octet-stream;base64," + base64(buf)}}}}};
-    return doc.dump();
-}
-
-// A car in the glTF convention (front +z, so its left is +x): a body and four wheels of radius 0.3.
-std::vector<Node> car(const std::array<const char*, 4>& names = {"wheel_FL", "wheel_FR", "wheel_RL", "wheel_RR"}) {
-    return {{"body", false, {0, 0.75f, 0}, {1.7f, 0.9f, 4.0f}},
-            {names[0], true, {0.75f, 0.3f, 1.3f}, {0.2f, 0.6f, 0.6f}},
-            {names[1], true, {-0.75f, 0.3f, 1.3f}, {0.2f, 0.6f, 0.6f}},
-            {names[2], true, {0.75f, 0.3f, -1.3f}, {0.2f, 0.6f, 0.6f}},
-            {names[3], true, {-0.75f, 0.3f, -1.3f}, {0.2f, 0.6f, 0.6f}}};
-}
 
 std::vector<std::string> names_of(const Json& wheels) {
     std::vector<std::string> out;
@@ -1045,6 +931,47 @@ TEST_CASE("vehicle.create with replace puts the pieces back in their groups befo
     CHECK(f.world().parent(f.find("cal")) == car);
 }
 
+TEST_CASE("vehicle.create keeps the heading of an entity when `model` is not what it showed") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));  // its front is +z, as glTF has it
+    const std::string cubes = f.ok("vehicle.create", {{"name", "car"}})["entity"];
+    f.ok("scene.spawn", {{"id", "empty"}, {"components", {{"Transform", Json::object()}}}});
+    for (const std::string& id : {cubes, std::string("empty")}) {
+        CAPTURE(id);
+        f.ok("scene.set_component",
+             {{"id", id}, {"component", "Transform"}, {"fields", {{"rotation", {0, 30, 0}}}}, {"merge", true}});
+        // Repeating it, with the model again, without it or with another preset, must not turn the entity either.
+        for (const Json& more : {Json{{"model", "assets/car.gltf"}}, Json::object(), Json{{"preset", "sportsCar"}},
+                                 Json{{"model", "assets/car.gltf"}, {"preset", "kart"}}}) {
+            CAPTURE(more.dump());
+            Json args = {{"entity", id}, {"replace", true}};
+            args.update(more);
+            f.ok("vehicle.create", args);
+            const Entity root = f.find(id);
+            CHECK(f.world().get<Transform>(root)->rotation.y == doctest::Approx(30));
+            CHECK(f.world().get<Transform>(f.child(root, "wheel_fl"))->position.z < 0.0f);  // ahead is -z
+            CHECK(f.world().get<Transform>(f.child(root, "wheel_rl"))->position.z > 0.0f);
+        }
+    }
+    // An entity that did show the model keeps the turn the first run gave it, however often it is made again.
+    f.ok(
+        "scene.spawn",
+        {{"id", "shown"},
+         {"components", {{"Transform", {{"rotation", {0, 30, 0}}}}, {"MeshRenderer", {{"mesh", "assets/car.gltf"}}}}}});
+    f.ok("vehicle.create", {{"entity", "shown"}});
+    const Vec3 front = f.at(f.child(f.find("shown"), "wheel_fl"));
+    for (const Json& more : {Json::object(), Json{{"model", "assets/car.gltf"}}, Json{{"preset", "sportsCar"}}}) {
+        CAPTURE(more.dump());
+        Json args = {{"entity", "shown"}, {"replace", true}};
+        args.update(more);
+        f.ok("vehicle.create", args);
+        const Entity root = f.find("shown");
+        CHECK(f.world().get<Transform>(root)->rotation.y == doctest::Approx(-150));
+        CHECK(f.at(f.child(root, "wheel_fl")).x == doctest::Approx(front.x));
+        CHECK(f.at(f.child(root, "wheel_fl")).z == doctest::Approx(front.z));
+    }
+}
+
 TEST_CASE("vehicle.create names the child that shows a model instead of leaving it in view") {
     Fixture f;
     f.p.write("assets/car.gltf", gltf(car()));
@@ -1077,6 +1004,14 @@ TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click a
                                       effects["squealSound"], effects["gravelSound"], effects["windSound"]};
     CHECK(f.p.has(effects["gearSound"].get<std::string>()));
     CHECK(f.p.has(effects["impactSound"].get<std::string>()));
+    // The engine made them itself: assets.json says so, not that a provider or an AI did.
+    const auto manifest = load_json_file((f.p.dir / "assets.json").generic_string());
+    REQUIRE(manifest.ok());
+    const Json& made = (*manifest)["assets"][loops.front()]["provenance"];
+    CHECK(made["origin"] == "original");
+    CHECK(made["ai"] == false);
+    CHECK(made["licenseId"] == "CC0-1.0");  // as sfx.render: the export's licence check has nothing to warn about
+    CHECK(made["tool"] == "vehicle.create");
     for (const std::string& path : loops) {
         INFO(path);
         std::ifstream in(f.p.dir / path, std::ios::binary);
@@ -1348,6 +1283,10 @@ TEST_CASE("vehicle.create builds every aircraft preset in every feel: it stands,
                     CHECK(std::fabs(f.at(root).z - held.z) < 3.0f);
                 }
                 CHECK(up_of(f, root) > 0.9f);
+            }
+            if (std::string(preset) == "lightPlane") {  // round tyres on legs, not blocks floating under it
+                CHECK(f.world().get<MeshRenderer>(f.child(root, "noseWheelTyre"))->mesh == "cylinder");
+                CHECK(f.child(root, "mainWheelRLeg") != kNullEntity);
             }
             f.undo(r);
             CHECK(f.entities() == before);

@@ -8,6 +8,9 @@ aeroplanes, helicopters and drones ("Aircraft").
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
 
+A whole race to start from, with laps, rivals and a HUD: `factoria new <name> --template 3d-racing`. From a model of
+your own to a car in that race: the AI guide, 9.21.4.
+
 ## A car
 
 ```json
@@ -15,13 +18,16 @@ In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `
     "Transform": {"position": [0, 0.6, 0]},
     "RigidBody3D": {"mass": 1400},
     "Collider3D": {"size": [1.8, 0.8, 4.0]},
-    "Vehicle": {"inputActions": {"throttle": "accelerate", "brake": "brake", "steerLeft": "left", "steerRight": "right"}}},
+    "Vehicle": {"inputActions": {"throttle": "move_forward", "brake": "move_back", "steerLeft": "move_left", "steerRight": "move_right"}}},
  "children": [
     {"id": "wheelFL", "components": {"Transform": {"position": [-0.8, -0.28, -1.3]}, "Wheel": {}}},
     {"id": "wheelFR", "components": {"Transform": {"position": [0.8, -0.28, -1.3]}, "Wheel": {}}},
     {"id": "wheelRL", "components": {"Transform": {"position": [-0.8, -0.28, 1.3]}, "Wheel": {}}},
     {"id": "wheelRR", "components": {"Transform": {"position": [0.8, -0.28, 1.3]}, "Wheel": {}}}]}
 ```
+
+`inputActions` names actions of `input.actions` in `factoria.json` (these are the ones of a new 3D project); a name
+the project does not have reads nothing.
 
 The defaults are a mid-size front-wheel-drive car: 260 Nm, about 130 kW at 5500 rpm, six automatic gears. Forward is
 the vehicle's -Z, right is +X; a positive steering angle turns right.
@@ -51,7 +57,9 @@ What it starts from:
   and builds the entity from them. The model itself is only read. Materials are kept, and the textures packed inside the
   model are written into `dir` too. A texture the model keeps in a file of its own is not copied: the new files point at
   it, and one outside the project is left out with a warning. Skins, animations, cameras and lights are not carried
-  over. Only glTF is split: any other mesh on the entity stays as it is, with a warning.
+  over. Only glTF is split: any other mesh on the entity stays as it is, with a warning. In `assets.json` each written
+  file carries the origin, AI use, license and authorship recorded for the model, and names it in `derivedFrom`; a model
+  with no record gives `imported`, with nothing else claimed about it.
 - **An entity with parts as children** (`entity` with mesh children). Nothing is written to disk: each wheel's parts move
   under a new pivot, which the `Wheel` names as its `visual`. A model that a child shows is not split from above: when
   the child shows `model`, or (with no `model`) a glTF with wheels in it, the error says which `entity` to pass.
@@ -85,6 +93,10 @@ the parts it has: split them in the modelling tool.
 `replace` makes again a vehicle this command made, or gives a `Vehicle` without wheels its wheels. It keeps the `scale`,
 `forward` and folder of before unless they are given (or `model` names another model), and on a vehicle made from child
 entities it first puts the wheel parts back under the parents they had.
+
+So a car of cubes gets its real model in one call, keeping its place and its heading: `vehicle.create
+{"entity":"player","model":"assets/racer.glb","preset":"sportsCar","replace":true}`. A `model` the entity did not show is
+turned to the entity's own front. A model the entity already shows stays as it looked, and the entity turns instead.
 
 A file that differs is written over only with `replace`, and only when it is this vehicle's: the command made it from the
 same model, and no other entity, scene or prefab names its folder. A file the command did not write is never written
@@ -167,6 +179,8 @@ dynamic `RigidBody3D` and at least one `Wheel` is driven; there is nothing to st
 
 ### From a script
 
+For a car whose `inputActions` is `{}`: an input `inputActions` names is written over every step.
+
 ```js
 import { Behaviour, input, world } from 'factoria';
 
@@ -177,9 +191,9 @@ export default class Driver extends Behaviour {
   }
   onFixedUpdate() {
     const car = world.find('car').vehicle;
-    car.throttle = input.value('accelerate');
-    car.steer = input.axis('left', 'right');
-    if (input.pressed('reset')) car.resetUpright();
+    car.throttle = input.value('move_forward');
+    car.steer = input.axis('move_left', 'move_right');
+    if (input.pressed('move_up')) car.resetUpright();
   }
 }
 ```
@@ -255,6 +269,8 @@ full throttle from rest on wet asphalt covers 40.6 m in 4 s with `tractionContro
 
 A trailer is a `Vehicle` with no engine (`torqueCurve: []`): a dynamic body with a collider, `Wheel` children and a
 `Joint3D` to what pulls it. There is no link field: the joint says who pulls whom.
+`connected` is the id of the vehicle that pulls (for one `vehicle.create` made, the `entity` it answered, not its
+`name`).
 
 ```json
 {"id": "trailer", "components": {

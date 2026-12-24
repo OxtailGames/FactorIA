@@ -14,6 +14,7 @@
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
+#include "fa/core/hash.h"
 #include "fa/physics/physics.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
@@ -1304,4 +1305,93 @@ TEST_CASE("vehicle aids: the same state hash with 0, 1 and 8 job threads") {
     const std::vector<std::string> base = run("0");
     CHECK(run("1") == base);
     CHECK(run("8") == base);
+}
+
+namespace {
+
+// The replay every platform must give bit for bit (engine/physics/tests/test_determinism.cpp holds the same for bodies):
+// one city car with its driving aids on that accelerates, leaves a ramp, lands, turns and brakes. A change of the vehicle
+// or physics code that moves it on every platform updates this value; a platform that differs on its own is a
+// determinism bug.
+constexpr const char* kVehicleReplayHash = "cd25a84277f5ed41";
+
+struct VehicleReplay {
+    std::string hash;
+    int airSteps = 0;  // steps with no wheel on the ground
+    float topSpeed = 0.0f;
+    float endSpeed = 0.0f;
+    float turned = 0.0f;  // how far right of its start line it ended
+};
+
+VehicleReplay vehicle_replay() {
+    Car spec;
+    spec.vehicle = Json::object({{"abs", 1},
+                                 {"tractionControl", 0.6},
+                                 {"stability", 0.5},
+                                 {"steerAssist", 0.5},
+                                 {"airControl", 0.6},
+                                 {"steerRise", 3.5},
+                                 {"steerFall", 6}});
+    // A ramp of 8 degrees whose low edge is at the ground, 26 m ahead of the car (-Z is forwards and uphill).
+    const Json ramp = Json::object(
+        {{"id", "ramp"},
+         {"components",
+          Json::object({{"Transform", Json::object({{"position", vec(0, 0.3, -30)}, {"rotation", vec(8, 0, 0)}})},
+                        {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(8, 0.5, 8)}})}})}});
+    Drive d({car_node(spec), ground_node(), ramp});
+    Sha256 h;
+    const auto feed = [&h](float v) { h.update(&v, sizeof v); };
+    const auto feed3 = [&feed](Vec3 v) {
+        feed(v.x);
+        feed(v.y);
+        feed(v.z);
+    };
+    VehicleReplay out;
+    for (int step = 0; step < 660; ++step) {
+        Vehicle& v = d.car();
+        // The foot is up over the jump: in the air the throttle would pitch the nose down (airControl).
+        v.throttle = step < 210 || (step >= 330 && step < 420) ? 1.0f : 0.0f;
+        v.steer = step >= 420 && step < 510 ? 1.0f : 0.0f;
+        v.brake = step >= 540 && step < 620 ? 1.0f : 0.0f;  // let go before it engages reverse
+        d.step();
+        bool grounded = false;
+        for (int w = 0; w < 4; ++w) grounded = grounded || d.wheel(w).grounded;
+        out.airSteps += grounded ? 0 : 1;
+        out.topSpeed = std::max(out.topSpeed, d.speed());
+        if (step % 10 != 9) continue;
+        feed3(d.transform().position);
+        feed3(d.transform().rotation);
+        feed3(d.body().velocity);
+        feed3(d.body().angularVelocity);
+        feed(d.car().rpm);
+        for (int w = 0; w < 4; ++w) {
+            feed(d.wheel(w).angularSpeed);
+            feed(d.wheel(w).compression);
+        }
+    }
+    out.hash = h.finish_hex().substr(0, 16);
+    out.endSpeed = d.speed();
+    out.turned = d.pos().x;
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("vehicle replay: a car that drives, jumps, turns and brakes gives the committed hash on every platform") {
+    const VehicleReplay replay = vehicle_replay();
+    std::printf("FA_VEHICLE_REPLAY_HASH platform=%s hash=%s expected=%s\n", FA_PLATFORM_NAME, replay.hash.c_str(),
+                kVehicleReplayHash);
+    std::fflush(stdout);
+    // The run does what its name says.
+    CHECK(replay.airSteps >= 10);
+    CHECK(replay.topSpeed > 15.0f);
+    CHECK(replay.turned > 3.0f);
+    CHECK(std::abs(replay.endSpeed) < replay.topSpeed * 0.25f);
+    MESSAGE("air steps " << replay.airSteps << ", top speed " << replay.topSpeed << ", end speed " << replay.endSpeed
+                         << ", right " << replay.turned);
+    CHECK_MESSAGE(replay.hash == kVehicleReplayHash,
+                  "the vehicle replay hash is " << replay.hash << ", expected " << kVehicleReplayHash
+                                                << ": if a change of the vehicle or physics code moved every platform, "
+                                                   "update it; if only this platform differs, look for a C library "
+                                                   "call or floating-point contraction (fa::det)");
 }

@@ -190,7 +190,7 @@ to where the recorded entity started. The answer's `component` holds the `Geomet
 the recorded entities; `replace: true` also adds such an entity and deactivates the recorded one. With
 `children: false` it is refused when a child has a mesh, a light or a collider, since deactivating the entity would take
 them away: record them too, or move them out with `scene.set_parent` first. The file records in `assets.json` what it was
-made from.
+made from, with the origin, AI use, license and authorship recorded for the models of the meshes in it.
 
 The same scene gives the same bytes. Frames are written one at a time, so only one frame of the meshes is in memory, and a
 cancelled or failed recording leaves nothing.

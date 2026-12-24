@@ -850,12 +850,18 @@ Json bake_cache(Engine& engine, Engine::Impl& I, const Json& args) {
     if (s.textures.size() > 1 || s.normalMaps.size() > 1 || s.materialFiles.size() > 1)
         s.warnings.insert("The recorded entities differ in texture, normalMap or material; the cache uses those of "
                           "one of them (GeometryCache.materials gives a slot its own material).");
-    // Where the file came from, for assets.json.
+    // Where the file came from, for assets.json. It is made of the meshes of the recorded entities, so what their
+    // records say about who made them holds for it too.
     Json provenance = {
-        {"origin", "generated"},    {"date", assets::today()}, {"tool", "model.bake_cache"},
-        {"source", sceneName},      {"entity", entityName},    {"start", req.start},
-        {"duration", req.duration}, {"fps", req.fps},          {"precision", rounded(req.precision, 1e7)},
-        {"children", req.children}};
+        {"origin", "generated"},
+        {"date", assets::today()},
+        {"tool", "model.bake_cache"},
+        {"notes", std::format("Recorded from '{}' in {}: start {} s, duration {} s, {} fps, precision {}, {}.",
+                              entityName, sceneName, req.start, req.duration, req.fps, rounded(req.precision, 1e7),
+                              req.children ? "with its children" : "without its children")}};
+    std::vector<std::string> meshes;
+    for (const auto& [mesh, model] : files) meshes.push_back(mesh);
+    inherit_provenance(provenance, meshes);
     if (auto r = assets::update_entry(req.path, [&](Json& e) { e["provenance"] = provenance; }); !r.ok())
         s.warnings.insert("'" + req.path + "' was written, but assets.json was not updated: " + r.error().message);
 
