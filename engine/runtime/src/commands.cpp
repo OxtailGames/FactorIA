@@ -845,7 +845,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
-    if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.stats, net.simulate
+    if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.host, .join, .info, .stats, ...
     if (feature_on(fs, Feature::XR)) register_xr_commands(engine, I);            // xr.info
     if (feature_on(fs, Feature::Mesh3D))
         register_voxel_volume_commands(
@@ -863,6 +863,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_animator_commands(engine, I);          // animator.state, .set, .trigger, .scrub
     register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
+    register_rewind_commands(engine, I);            // play.snapshot, play.restore, play.snapshots, play.forget
     register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
@@ -2607,6 +2608,10 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"game.state", capability_sets::reads()},
             {"game.state_hash", capability_sets::reads()},
             {"jobs.info", capability_sets::reads()},
+            {"net.host", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.leave", capability_sets::changes_state()},
+            {"net.info", capability_sets::reads()},
             {"net.stats", capability_sets::reads()},
             {"net.simulate", capability_sets::changes_state()},
             {"game.render_stats", capability_sets::reads()},

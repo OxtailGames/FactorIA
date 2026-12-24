@@ -44,6 +44,8 @@ fa_add_fuzz_target(dialogue DEPS fa_scene)
 fa_add_fuzz_target(geocache DEPS fa_scene)
 fa_add_fuzz_target(udp_transport DEPS fa_platform)
 fa_add_fuzz_target(xr_manifest DEPS fa_platform)
+fa_add_fuzz_target(net_codec DEPS fa_scene)
+fa_add_fuzz_target(net_session DEPS fa_runtime)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
 # The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).

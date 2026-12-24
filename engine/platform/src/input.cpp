@@ -1412,7 +1412,7 @@ std::vector<Input::Binding> Input::parse_binding_list(const std::string& action,
 std::vector<std::string> Input::set_actions(const Json& actions) {
     std::vector<std::string> problems;
     actions_.clear();
-    projectActions_ = actions;
+    projectActions_ = std::make_shared<const Json>(actions);
     if (actions.is_null()) {
         rebuild_player_defaults();
         return problems;
@@ -1486,15 +1486,18 @@ std::vector<std::string> Input::bindings(std::string_view action) const {
 }
 
 std::vector<std::string> Input::reset_bindings(std::string_view action) {
-    if (action.empty()) return projectActions_.is_null() ? std::vector<std::string>{} : set_actions(projectActions_);
+    if (action.empty()) {
+        const std::shared_ptr<const Json> project = projectActions_;  // set_actions replaces the member
+        return project->is_null() ? std::vector<std::string>{} : set_actions(*project);
+    }
     std::vector<std::string> problems;
     const std::string name(action);
     if (!actions_.count(name)) {
         problems.push_back(unknown_action_message("input.resetBindings", action, action_names()));
         return problems;
     }
-    if (projectActions_.is_object() && projectActions_.contains(name))
-        actions_[name] = parse_binding_list(name, projectActions_[name], all_binding_names(), problems);
+    if (projectActions_->is_object() && projectActions_->contains(name))
+        actions_[name] = parse_binding_list(name, (*projectActions_)[name], all_binding_names(), problems);
     else
         actions_.erase(name);  // made by bind(), not declared by the project
     return problems;
@@ -1979,7 +1982,7 @@ std::vector<std::string> Input::set_key_schemes(const Json& schemes) {
                         const std::vector<std::string> names = action_names();
                         for (auto a = acts.begin(); a != acts.end(); ++a) {
                             const std::string where = at + "/actions/" + a.key();
-                            if (!projectActions_.is_object() || !projectActions_.contains(a.key())) {
+                            if (!projectActions_->is_object() || !projectActions_->contains(a.key())) {
                                 problems.push_back(std::format("{}: unknown input action '{}'. {}", where, a.key(),
                                                                did_you_mean(a.key(), names)));
                                 continue;
@@ -2021,7 +2024,7 @@ void Input::rebuild_player_defaults() {
     keyDefaults_.clear();
     for (const auto& [name, scheme] : schemes_) keyDefaults_[name];  // a scheme with no actions still exists
     for (const auto& [action, all] : actions_) {
-        if (!projectActions_.is_object() || !projectActions_.contains(action))
+        if (!projectActions_->is_object() || !projectActions_->contains(action))
             continue;  // made by bind(), not the project's
         std::vector<Binding> pad;
         for (const Binding& b : all)

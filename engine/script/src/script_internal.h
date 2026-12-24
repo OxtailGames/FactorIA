@@ -129,6 +129,7 @@ struct ScriptSystem::Impl {
     // and phones: when asked for before init (set_snapshots). The arena and the nav handles are declared before the JsVal
     // members, so those are destroyed first.
     bool snapshotsWanted = false;
+    bool clockFixed = false;  // runtime.scriptClock "fixed": timers and tweens advance in the fixed step
     std::unique_ptr<ScriptArena> arena;
     ScriptInbox inbox;  // what arrived from outside, to hand it over again after a restore
     std::set<std::uint64_t> orphansLogged;

@@ -458,6 +458,8 @@ case: project trust: mesh.save and ui.speak are refused to the code of an untrus
 file: test_video_script.cpp
 
 # ---- engine runtime (engine/runtime/tests)
+# Snapshots of a game with a ragdoll, a vehicle and 3D bodies.
+file: test_engine_snapshot.cpp
 # apple_backend_tests.cpp: 2 of 3 cases
 case: apple backend: the plugin registers the backend 'apple' with Game Center, StoreKit and iCloud
 case: apple backend: every request is answered once and in time, and each refusal says what to set up

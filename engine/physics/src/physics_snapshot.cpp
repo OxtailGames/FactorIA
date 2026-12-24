@@ -56,7 +56,7 @@ void PhysicsSnapshotAccess::capture(Physics& physics, PhysicsImage& out) {
     data.owner = &two;
 }
 
-Result<void> PhysicsSnapshotAccess::restore(Physics& physics, World& world, const PhysicsImage& image) {
+Result<void> PhysicsSnapshotAccess::can_restore(Physics& physics, World& world, const PhysicsImage& image) {
     if (image.empty()) return make_error("physics restore: the image is empty", "capture into it before restoring it");
     const detail::PhysicsImageData& data = *image.data_;
     detail::Physics2D& two = backend2d(physics);
@@ -73,6 +73,13 @@ Result<void> PhysicsSnapshotAccess::restore(Physics& physics, World& world, cons
             "the physics again from nothing",
             "restore the entities and components of the captured World object first (not a copy of it), then the "
             "physics");
+    return two.can_restore(*data.d2);
+}
+
+Result<void> PhysicsSnapshotAccess::restore(Physics& physics, World& world, const PhysicsImage& image) {
+    if (auto r = can_restore(physics, world, image); !r) return r;
+    const detail::PhysicsImageData& data = *image.data_;
+    detail::Physics2D& two = backend2d(physics);
     // 2D first: it is the only one that can refuse.
     if (Result<void> done = two.restore(*data.d2); !done) return done;
     if constexpr (detail::physics3d_possible())

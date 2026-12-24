@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:83ec5b186e633388 -->
+<!-- follows README.md sha256:b73d93955f8328bd -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -180,7 +180,7 @@ Temas, una página cada uno:
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas según un reloj, curvas `*.daycycle.json` a lo largo de las horas, eventos por hora; un único viento de escena para follaje, sprites, partículas, pelo y nubes; estados del tiempo que se funden a lo largo del día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion: nodos, elecciones, condiciones, identificadores de línea, localización, voz; el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas tipadas de datos del juego en `*.table.json`, con columnas calculadas y CSV).
 - Splines: [docs/SPLINES.md](docs/SPLINES.md) (curvas que pasan por puntos, con alabeo y anchura, `SplineFollower` para trenes, plataformas móviles, patrullas y cámaras sobre raíl, `spline.info`, `spline.sample` y `spline.nearest`).
-- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes y agentes), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md), [mundos a partir de un mapa pintado](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (logros, estadísticas, clasificaciones, guardado en la nube, compras), [docs/ANALYTICS.md](docs/ANALYTICS.md) (eventos y configuración remota).
+- Mundo y servicios: [docs/NAVIGATION.md](docs/NAVIGATION.md) (navmeshes y agentes), [docs/REWIND.md](docs/REWIND.md) (instantáneas de una partida en marcha, volver atrás en el tiempo, `play.snapshot` y `play.restore`), [docs/BIG_WORLDS.md](docs/BIG_WORLDS.md) (M75; páginas: [niveles de detalle y oclusión](docs/BIG_WORLDS_LOD.md), [streaming y origen flotante](docs/BIG_WORLDS_STREAMING.md), [terreno y follaje](docs/BIG_WORLDS_TERRAIN.md), [mundos a partir de un mapa pintado](docs/BIG_WORLDS_WORLDMAP.md)), [docs/NETWORKING.md](docs/NETWORKING.md) (`http.fetch`), [docs/PLATFORM.md](docs/PLATFORM.md) (logros, estadísticas, clasificaciones, guardado en la nube, compras), [docs/ANALYTICS.md](docs/ANALYTICS.md) (eventos y configuración remota).
 
 ### Terminar y publicar un juego
 
@@ -208,6 +208,7 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/CUSTOM_SHADERS.md](docs/design/CUSTOM_SHADERS.md), [docs/design/CUSTOM_SHADERS_KINDS.md](docs/design/CUSTOM_SHADERS_KINDS.md), [docs/design/CUSTOM_SHADERS_FULL.md](docs/design/CUSTOM_SHADERS_FULL.md) y [docs/design/CUSTOM_SHADERS_PACKAGES.md](docs/design/CUSTOM_SHADERS_PACKAGES.md): diseño de los shaders propios por material, de sus tipos de sprite y de cielo, de los shaders y pasadas completos para mallas, y sus paquetes de trabajo.
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): diseño del envío de feedback a quien desarrolla el motor.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): diseño del depurador de scripts y de su extensión de VS Code.
+- [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): diseño y mensajes de la replicación multijugador (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): cómo habla el motor con un runtime de OpenXR: detección, la sesión, los fotogramas y los enlaces gráficos (cómo usarlo: [docs/XR.md](docs/XR.md)).
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).

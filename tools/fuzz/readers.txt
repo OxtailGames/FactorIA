@@ -139,3 +139,7 @@ reader:decode_handshake                 udp_transport
 reader:parse_frame                      udp_transport
 # ---- headsets (M124) ----
 reader:parse_manifest                   xr_manifest
+reader:decode_layout                    net_codec
+reader:decode_value                     net_codec
+reader:client_message                   net_session
+reader:server_message                   net_session

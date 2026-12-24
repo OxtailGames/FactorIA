@@ -58,6 +58,7 @@ public:
 
 private:
     friend struct FootprintSystem;
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     friend void update_footprints(World& world, Physics& physics, FootprintCache& cache, float dt);
     CharacterTextureHost* host_ = nullptr;
     std::string textures_[2];                // the built-in pictures once made (shoe, tread)

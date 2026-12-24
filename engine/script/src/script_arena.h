@@ -48,6 +48,7 @@ public:
     void capture(std::vector<std::uint8_t>& out) const;
     // Puts an image back. False when the pages it needs cannot be committed or it is not an image of this arena; the
     // heap is then unchanged.
+    bool prepare_restore(const std::vector<std::uint8_t>& image);  // checks it and commits its memory
     bool restore(const std::vector<std::uint8_t>& image);
 
     // Walks every block and checks the invariants (tests). "" when the arena is sound.

@@ -189,6 +189,10 @@ public:
     ~UiSystem();
     UiSystem(const UiSystem&) = delete;
     UiSystem& operator=(const UiSystem&) = delete;
+    // Takes what `other` carries from one update() to the next (focus, press, drag, tooltip, motion, clicks), for an engine
+    // that goes back to an earlier step (fa/runtime/snapshot.h). Hooks, warnings and what holds the IME or the phone's
+    // keyboard stay as they are. A default-constructed UiSystem is a place to keep that state.
+    void copy_state_from(const UiSystem& other);
 
     // Every frame, before scripts.update: lays out containers, then updates hover / press / focus / values from `input`
     // and pushes ui.* events. `dt` is REAL (unscaled) seconds: the UI works while time.scale is 0. `designSize` is the

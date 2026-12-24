@@ -24,7 +24,8 @@ std::atomic<std::uint32_t> g_highest_version{0}, g_highest_epoch{1};
 
 std::uint32_t raise(std::atomic<std::uint32_t>& highest, std::uint32_t v) {
     std::uint32_t seen = highest.load(std::memory_order_relaxed);
-    while (seen < v && !highest.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {}
+    while (seen < v && !highest.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {
+    }
     return std::max(seen, v);
 }
 

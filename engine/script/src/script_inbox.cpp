@@ -95,6 +95,36 @@ void ScriptInbox::record_call(std::uint64_t key, std::string result, std::uint64
     enforce_limits();
 }
 
+void ScriptInbox::observe(std::uint64_t key, std::string result) {
+    // Whatever was seen from here on belongs to a time that was left.
+    while (!observations_.empty() &&
+           (observations_.back().step > step_ ||
+            (observations_.back().step == step_ && observations_.back().ordinal >= ordinal_))) {
+        observedBytes_ -= observations_.back().result.size();
+        observations_.pop_back();
+    }
+    observedBytes_ += result.size();
+    observations_.push_back({step_, ordinal_++, key, std::move(result)});
+    while (observations_.size() > kMaxObserved || observedBytes_ > kMaxObservedBytes) {
+        observedBytes_ -= observations_.front().result.size();
+        observations_.pop_front();
+    }
+}
+
+const std::string* ScriptInbox::observed(std::uint64_t key) {
+    auto at = std::lower_bound(observations_.begin(), observations_.end(), std::pair{step_, ordinal_},
+                               [](const Observation& o, const std::pair<std::uint64_t, std::uint64_t>& from) {
+                                   return o.step < from.first || (o.step == from.first && o.ordinal < from.second);
+                               });
+    for (; at != observations_.end() && at->step == step_; ++at) {
+        if (at->key != key) continue;
+        ordinal_ = at->ordinal + 1;
+        return &at->result;
+    }
+    ++ordinal_;
+    return nullptr;
+}
+
 bool ScriptInbox::abandoned_request(std::uint64_t request) const {
     if (pass_ == 0) return false;
     const auto found = byRequest_.find(request);
@@ -157,6 +187,12 @@ void ScriptInbox::enforce_limits() {
 }
 
 void ScriptInbox::forget_before(const Mark& mark) {
+    while (!observations_.empty()) {
+        const Observation& o = observations_.front();
+        if (!(o.step < mark.step || (o.step == mark.step && o.ordinal < mark.ordinal))) break;
+        observedBytes_ -= o.result.size();
+        observations_.pop_front();
+    }
     while (!deliveries_.empty() && firstDelivery_ < std::min(mark.delivery, cursor_)) drop_delivery();
     while (!calls_.empty()) {
         const Call& c = calls_.front();

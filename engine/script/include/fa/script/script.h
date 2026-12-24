@@ -564,6 +564,9 @@ public:
     // Asks, before init, for scripts that can be captured and restored (fa/script/snapshot.h). Desktop builds can without
     // asking; the web and phones copy their heap only when this was set.
     void set_snapshots(bool wanted);
+    // factoria.json runtime.scriptClock "fixed": timers, tweens and wait() advance in the fixed step (the same whatever the
+    // frame rate) instead of once per frame, the default.
+    void set_clock_fixed(bool fixed);
     // Who the game's scripts are, for the commands they call (`fa.call` and the library helpers built on it; capability.h):
     // Player (the default: `factoria run`, an exported player, headless runs, `factoria call`) gives them
     // capability_sets::game_player(), EditorPlay (the editor's Play) capability_sets::editor_play(). Every command a behaviour,
@@ -627,6 +630,11 @@ public:
     // frame, with dispatch_platform(). Events that arrive before the scripts are initialised are dropped (a script reads the pads
     // already there with input.gamepad(i).connected).
     void dispatch_gamepads();
+
+    // An instance field of the behaviour on `e`, as JSON (what replication reads and writes, fa/runtime/replication.h).
+    // False without a behaviour, or when the field is undefined or a function.
+    bool instance_field(Entity e, std::string_view name, Json& out);
+    bool set_instance_field(Entity e, std::string_view name, const Json& value);
 
     // Developer tools.
     Result<Json> eval(std::string_view code);  // REPL in the game context; returns the value as JSON

@@ -56,13 +56,8 @@ struct TerrainKey {
     bool operator==(const TerrainKey&) const = default;
 };
 TerrainKey key_of(const TerrainHeights& h) {
-    return {h.id,
-            h.version,
-            h.holesVersion,
-            h.splat[0].version,
-            h.splat[1].version,
-            h.splat[0].serial,
-            h.splat[1].serial};
+    return {
+        h.id, h.version, h.holesVersion, h.splat[0].version, h.splat[1].version, h.splat[0].serial, h.splat[1].serial};
 }
 struct TerrainCopy {
     std::uint64_t entity = 0;
@@ -496,6 +491,21 @@ WorldSnapshot::WorldSnapshot(WorldSnapshot&&) noexcept = default;
 WorldSnapshot& WorldSnapshot::operator=(WorldSnapshot&&) noexcept = default;
 
 bool WorldSnapshot::empty() const { return !impl_ || !impl_->filled; }
+
+std::size_t WorldSnapshot::bytes() const {
+    if (empty()) return 0;
+    const Impl& s = *impl_;
+    std::size_t n = sizeof(Impl) + s.state.slots.size() * sizeof(WorldSlot);
+    for (const auto& pool : s.state.pools)
+        if (pool) n += pool->size() * pool->type().size;
+    for (const snap::TerrainCopy& t : s.terrains) {
+        if (!t.heights) continue;
+        n += t.heights->data.size() * sizeof(std::uint16_t) + t.heights->holes.size();
+        for (const TerrainSplat& splat : t.heights->splat) n += splat.rgba.size();
+    }
+    for (const auto& [entity, p] : s.particles) n += sizeof(p) + p.sim.particles.size() * sizeof(Particle);
+    return n;
+}
 
 void capture(const World& world, WorldSnapshot& out) {
     WorldSnapshot::Impl& s = SnapshotImplAccess::make(out);

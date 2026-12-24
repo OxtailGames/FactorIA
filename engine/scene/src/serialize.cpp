@@ -1,5 +1,7 @@
 #include "fa/scene/serialize.h"
 #include "fa/scene/geo_cache_player.h"
+#include "fa/scene/net_codec.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/terrain.h"
 
 #include <algorithm>
@@ -172,6 +174,8 @@ public:
     void set_cell_root(Entity root) { cellRoot_ = root; }
     // The values come from a script or a command, not from a file: no read-only field, saved or not.
     void set_edit(bool edit) { edit_ = edit; }
+    // The JSON came from another machine: nothing it names may leave the project (fa/scene/net_codec.h).
+    void set_network() { network_ = true; }
     World& world() { return world_; }
 
 private:
@@ -191,6 +195,9 @@ private:
         false;  // a reference to an id that does not exist yet is a warning and goes to report_.deferred
     std::vector<std::string> prefabStack_;
     bool edit_ = false;
+    bool network_ = false;
+    std::set<std::string>
+        ownStrings_;                 // with network_: what the project's own prefabs say, true whoever asked for them
     Entity cellRoot_ = kNullEntity;  // set while a streamed cell loads (SceneLoadOptions::streamedCell)
 };
 
@@ -337,6 +344,12 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
             error(fptr, "Field '" + type.name + "." + f->name + "' is read-only",
                   "Remove it; the engine maintains this value.");
             continue;
+        }
+        if (network_) {
+            if (std::string why = net::net_field_problem(type.name, *f, it.value(), &ownStrings_); !why.empty()) {
+                error(fptr, std::move(why), "Use a path relative to the project folder, such as \"assets/hero.png\".");
+                continue;
+            }
         }
         if (f->kind == FieldKind::Entity) {
             // null and "" both mean "no entity" (Joint3D.connected: "" = the world, as the field doc says).
@@ -538,6 +551,12 @@ bool Loader::apply_child_overrides(Json& root, const Json& overrides, const std:
     return ok;
 }
 
+static void collect_strings(const Json& value, std::set<std::string>& out) {
+    if (value.is_string()) out.insert(value.get<std::string>());
+    if (value.is_structured())
+        for (const Json& child : value) collect_strings(child, out);
+}
+
 // Replaces {"prefab": path, ...overrides} by the merged entity JSON. Returns true if expanded.
 bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
     const Json& pv = j["prefab"];
@@ -547,6 +566,12 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
         return false;
     }
     std::string path = pv.get<std::string>();
+    if (const std::string why = network_ ? net::net_path_problem(path) : std::string(); !why.empty()) {
+        error(ptr + "/prefab",
+              "Prefab path \"" + path.substr(0, 80) + "\" from another machine " + why + "; not opened",
+              "A prefab is named by a path relative to the project folder, such as \"prefabs/enemy.prefab.json\".");
+        return false;
+    }
     if (std::find(prefabStack_.begin(), prefabStack_.end(), path) != prefabStack_.end() || prefabStack_.size() > 8) {
         error(ptr + "/prefab", "Prefab '" + path + "' includes itself (directly or indirectly)",
               "Remove the cycle in the prefab files.");
@@ -564,6 +589,7 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
         return false;
     }
     Json merged = pj["entity"];
+    if (network_) collect_strings(merged, ownStrings_);
     std::set<std::string> ids;
     collect_node_ids(merged, ids);
     // Before the overrides and the instance's own keys: what they name are ids of the scene.
@@ -633,7 +659,8 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         made.prefab = prefabPath;
         made.fromPrefab = inContent;  // the root of an instance added by a scene is not the content of another prefab
         // The in-memory snapshots (undo, Play/Stop) carry the origin in these two keys (EntityJsonOptions::prefabs).
-        if (const auto m = j.find("$prefab"); m != j.end() && m->is_string() && !expandedHere)
+        if (const auto m = j.find("$prefab"); m != j.end() && m->is_string() && !expandedHere &&
+                                              (!network_ || net::net_path_problem(m->get<std::string>()).empty()))
             made.prefab = m->get<std::string>();
         if (const auto m = j.find("$fromPrefab"); m != j.end() && m->is_boolean() && m->get<bool>())
             made.fromPrefab = true;
@@ -731,6 +758,15 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         // M74: the 2D lighting and effects components (their numbers are range-checked by reflection; these are the
         // contradictions between fields).
         const std::string who = "'" + world_.id_of(e) + "'";
+        if (const Networked* net = world_.get<Networked>(e)) {
+            for (const NetProblem& issue : networked_problems(world_, e, *net)) {
+                std::string nptr = cptr + "/Networked" + issue.pointer;
+                if (issue.error)
+                    error(nptr, issue.message, issue.hint);
+                else
+                    warn(nptr, issue.message, issue.hint);
+            }
+        }
         if (const Sprite* sp = world_.get<Sprite>(e)) {
             if (sp->lit && sp->normalFrom == SpriteNormalFrom::Height && sp->heightMap.empty())
                 warn(cptr + "/Sprite/heightMap",
@@ -1464,8 +1500,9 @@ Result<void> save_scene_file(const World& world, std::string_view path, bool inc
 }
 
 // ---------------------------------------------------------------- prefabs --
-Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity parent, LoadReport& report,
-                          const Json& overrides, int index) {
+namespace {
+Entity load_prefab_instance(World& world, std::string_view prefabPath, Entity parent, LoadReport& report,
+                            const Json& overrides, int index, bool network) {
     std::string path(prefabPath);
     Json holder = Json::object({{"prefab", path}});
     if (overrides.is_object())
@@ -1476,8 +1513,28 @@ Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity pare
              "Prefab overrides must be a JSON object, got " + describe_json_value(overrides),
              "Example: {\"name\": \"Boss\", \"components\": {\"Transform\": {\"position\": [0, 0, 0]}}}."});
     Loader loader(world, report, path);
+    if (network) loader.set_network();
     Entity e = loader.load_entity(holder, parent, "", true);
     if (!e.is_null() && !parent.is_null() && index >= 0) world.set_parent(e, parent, false, index);
+    loader.resolve_pending();
+    return e;
+}
+}  // namespace
+
+Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity parent, LoadReport& report,
+                          const Json& overrides, int index) {
+    return load_prefab_instance(world, prefabPath, parent, report, overrides, index, false);
+}
+
+Entity instantiate_prefab_from_network(World& world, std::string_view prefabPath, LoadReport& report,
+                                       const Json& overrides) {
+    return load_prefab_instance(world, prefabPath, kNullEntity, report, overrides, -1, true);
+}
+
+Entity entity_from_network(World& world, const Json& entity, LoadReport& report) {
+    Loader loader(world, report, "<network>");
+    loader.set_network();
+    Entity e = loader.load_entity(entity, kNullEntity, "", false);
     loader.resolve_pending();
     return e;
 }

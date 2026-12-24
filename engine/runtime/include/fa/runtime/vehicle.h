@@ -102,6 +102,7 @@ public:
     VehicleTelemetry& telemetry() { return telemetry_; }
 
 private:
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     std::vector<std::unique_ptr<VehicleFamily>> families_;
     std::vector<WheelConstraint> wheels_;
     std::size_t handed_ = 0;  // wheels handed to the physics in the last step

@@ -321,6 +321,7 @@ struct MixVoice {
     // The gain of a sound played at a place (audio.play with a position) whose path is blocked: apart from `volume`, so a script's
     // set_voice_volume and its fade keep running. 1 = no occlusion (the product is then exactly what it was).
     float occGain = 1.0f;
+    float heard = 1.0f;  // 0: a one-shot started while steps were played again (Audio::set_replaying)
     float occTarget = 1.0f,
           occStep = 0.0f;  // a ramp of occGain, like volume's: per frame `occGain += occStep` for occFrames
     long occFrames = 0;

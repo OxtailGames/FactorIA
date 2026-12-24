@@ -1,11 +1,15 @@
-// The net.* commands: what the engine's real-time connections are doing and a bad network on purpose (fa::net::NetHub,
-// fa/platform/net/hub.h; docs/NETWORKING_REALTIME.md).
+// The net.* commands: the replication session (fa/runtime/replication.h; docs/MULTIPLAYER.md), what the engine's
+// real-time connections are doing and a bad network on purpose (fa::net::NetHub, fa/platform/net/hub.h;
+// docs/NETWORKING_REALTIME.md).
 #include <algorithm>
 #include <cmath>
 
 #include "engine_impl.h"
+#include "fa/core/crypto.h"
 #include "fa/core/strings.h"
 #include "fa/platform/net/hub.h"
+#include "fa/platform/net/udp_transport.h"
+#include "fa/runtime/replication.h"
 
 namespace fa {
 
@@ -94,10 +98,164 @@ Json peer_json(const net::Transport& t, net::PeerId id, const net::PeerStats& s)
                          {"connectedSeconds", rounded(s.connectedSeconds, 10)}});
 }
 
+constexpr int kDefaultPort = 7777;
+
+std::string text_arg(const Json& a, const char* key, const std::string& fallback, const char* command) {
+    if (!a.is_object() || !a.contains(key)) return fallback;
+    const Json& v = a[key];
+    if (!v.is_string() || v.get<std::string>().empty())
+        throw CommandError("invalid_argument",
+                           std::string(command) + ": " + key + ": " + describe_json_value(v) + " is not a text.",
+                           std::string("Pass \"") + key + "\" as a non-empty string, or leave it out.");
+    return v.get<std::string>();
+}
+
+int whole_arg(const Json& a, const char* key, int fallback, int min, int max, const char* command) {
+    if (!a.is_object() || !a.contains(key)) return fallback;
+    const double d = number_arg(a, key, max, command);
+    if (d < min || d != std::floor(d))
+        throw CommandError("invalid_argument",
+                           std::string(command) + ": " + key + ": " + describe_json_value(a[key]) +
+                               " is not a whole number from " + std::to_string(min) + " to " + std::to_string(max) +
+                               ".",
+                           std::string("Pass \"") + key + "\" in that range.");
+    return static_cast<int>(d);
+}
+
+net::UdpConfig udp_config(const Engine::Impl& I) {
+    net::UdpConfig config;
+    config.gameVersion = I.project.version.substr(0, 32);
+    return config;
+}
+
+[[noreturn]] void failed(const char* command, const Error& error) {
+    throw CommandError("failed", std::string(command) + ": " + error.message, error.hint);
+}
+
+void register_session_commands(Engine& engine, Engine::Impl& I) {
+    I.commands.add(
+        {"net.host", "Makes this engine the server of a multiplayer session: its world is replicated to who joins.",
+         "Listens on UDP. Only entities with a Networked component travel. Without `address` only this machine can "
+         "connect (127.0.0.1); \"*\" listens on every address of the machine. Returns {role, addresses, publicKey}: a "
+         "client given the public key accepts no other server. Example: net.host "
+         "{\"port\":7777,\"address\":\"*\"}" FA_COMMAND_DETAILS
+         "The server is the engine that runs the game: it simulates, and the clients are told. A new key is made each "
+         "time. See docs/MULTIPLAYER.md.",
+         parse_schema(R"({"type":"object","properties":{
+               "port":{"type":"integer","minimum":0,"maximum":65535,"description":"UDP port; default 7777, 0 takes a free one."},
+               "address":{"type":"string","description":"Address to listen on; default 127.0.0.1 (this machine only), \"*\" every address."},
+               "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world."},
+               "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
+               "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
+               "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."}}})"),
+         false, "net"},
+        [&engine, &I](const Json& a) {
+            check_args_known(a, {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"},
+                             "net.host");
+            const u16 port = static_cast<u16>(whole_arg(a, "port", kDefaultPort, 0, 65535, "net.host"));
+            const std::string where = text_arg(a, "address", "127.0.0.1", "net.host");
+            std::vector<net::Address> addresses;
+            if (where == "*") {
+                addresses = {net::Address::any(net::Address::Family::IPv4, port),
+                             net::Address::any(net::Address::Family::IPv6, port)};
+            } else {
+                auto parsed = net::Address::parse(where, port);
+                if (!parsed)
+                    throw CommandError("invalid_argument", "net.host: address: " + parsed.error().message,
+                                       "Pass an address of this machine, \"127.0.0.1\" or \"*\".");
+                addresses = {parsed.value()};
+                addresses.front().port = port;
+            }
+            net::ServerOptions options;
+            options.radius = static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"));
+            options.maxPeers = whole_arg(a, "maxPeers", options.maxPeers, 1, 256, "net.host");
+            options.maxBytesPerSecond =
+                static_cast<std::size_t>(whole_arg(a, "kilobytesPerSecond", 64, 1, 100'000, "net.host")) * 1024u;
+            options.sendRate = whole_arg(a, "sendRate", options.sendRate, 1, 120, "net.host");
+            auto identity = net::NetIdentity::generate();
+            if (!identity) failed("net.host", identity.error());
+            net::UdpConfig config = udp_config(I);
+            config.maxConnections = options.maxPeers;
+            auto transport = net::listen_udp(addresses, identity.value(), config);
+            if (!transport) failed("net.host", transport.error());
+            Json listening = Json::array();
+            for (const net::Address& address : transport.value()->local_addresses())
+                listening.push_back(address.to_string());
+            const auto started = net::Replication::of(engine).host(std::move(transport.value()), options);
+            if (!started) failed("net.host", started.error());
+            return Json::object({{"role", "server"},
+                                 {"addresses", std::move(listening)},
+                                 {"publicKey", crypto::hex_encode(identity.value().publicKey)}});
+        });
+
+    I.commands.add(
+        {"net.join", "Joins a multiplayer session: loads the server's scene and follows its world.",
+         "Returns {role, server} at once: the connection is made while the game steps, and net.info says when this "
+         "client has `joined`. Example: net.join {\"server\":\"192.168.1.20:7777\"}" FA_COMMAND_DETAILS
+         "Both ends need the same game version, scene and components, or the server refuses and says what differs. "
+         "See docs/MULTIPLAYER.md.",
+         parse_schema(R"({"type":"object","required":["server"],"properties":{
+               "server":{"type":"string","description":"\"host:port\", \"1.2.3.4:port\" or \"[::1]:port\"."},
+               "serverKey":{"type":"string","description":"The publicKey net.host returned (64 hex digits): accept only that server."}}})"),
+         false, "net"},
+        [&engine, &I](const Json& a) {
+            check_args_known(a, {"server", "serverKey"}, "net.join");
+            const std::string server = text_arg(a, "server", "", "net.join");
+            if (server.empty())
+                throw CommandError("invalid_argument", "net.join: server is missing.",
+                                   "Pass \"server\" as \"host:port\".");
+            std::optional<crypto::Ed25519PublicKey> key;
+            if (const std::string hex = text_arg(a, "serverKey", "", "net.join"); !hex.empty()) {
+                auto parsed = crypto::public_key_from_hex(hex);
+                if (!parsed)
+                    throw CommandError("invalid_argument", "net.join: serverKey: " + parsed.error().message,
+                                       parsed.error().hint);
+                key = parsed.value();
+            }
+            auto transport = net::connect_udp(server, key, udp_config(I));
+            if (!transport) failed("net.join", transport.error());
+            const auto started = net::Replication::of(engine).join(std::move(transport.value()));
+            if (!started) failed("net.join", started.error());
+            return Json::object({{"role", "client"}, {"server", server}});
+        });
+
+    I.commands.add({"net.leave", "Ends the multiplayer session of this engine, as server or client.",
+                    "Returns {left}: false when no session was running. A server's clients are disconnected. Example: "
+                    "net.leave {}",
+                    parse_schema(R"({"type":"object","properties":{}})"), false, "net"},
+                   [&engine](const Json& a) {
+                       check_args_known(a, {}, "net.leave");
+                       net::Replication* session = net::Replication::find(engine);
+                       const bool running = session && session->role() != net::SessionRole::Off;
+                       if (running) session->leave();
+                       return Json::object({{"left", running}});
+                   });
+
+    I.commands.add(
+        {"net.info", "The multiplayer session: peers, replicated entities and the bytes each one and each field costs.",
+         "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
+         "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
+         "entities, "
+         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, "
+         "bytes, "
+         "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
+         "rttMs, "
+         "delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
+         "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
+         "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
+         "shown yet. See docs/MULTIPLAYER.md.",
+         parse_schema(R"({"type":"object","properties":{}})"), true, "net"},
+        [&engine](const Json& a) {
+            check_args_known(a, {}, "net.info");
+            const net::Replication* session = net::Replication::find(engine);
+            return session ? session->info() : Json::object({{"role", "off"}});
+        });
+}
+
 }  // namespace
 
 void register_net_commands(Engine& engine, Engine::Impl& I) {
-    (void)engine;
+    register_session_commands(engine, I);
     I.commands.add(
         {"net.stats", "The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.",
          "Returns {transports: [{name, kind, simulated, peers: [{id, address, rttMs, jitterMs, lossPercent, "

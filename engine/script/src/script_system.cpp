@@ -1552,6 +1552,7 @@ ScriptSystem::~ScriptSystem() {
 void ScriptSystem::set_debugger(std::shared_ptr<ScriptDebugger> debugger) { impl_->debugger = std::move(debugger); }
 void ScriptSystem::set_exported_player(bool exported) { impl_->exportedPlayer = exported; }
 void ScriptSystem::set_snapshots(bool wanted) { impl_->snapshotsWanted = wanted; }
+void ScriptSystem::set_clock_fixed(bool fixed) { impl_->clockFixed = fixed; }
 void ScriptSystem::set_game_role(GameRole role) { impl_->set_game_role(role); }
 CapabilitySet ScriptSystem::game_capabilities() const { return impl_->gameCaps; }
 void ScriptSystem::set_callback_limit(double seconds) { impl_->callbackLimit = seconds; }
@@ -1906,7 +1907,10 @@ void ScriptSystem::update(float dt) {
     if (scale > 0.0) {
         {
             ProfBehaviourScope prof(kProfOtherName, kProfNoPath);
-            impl_->call_method("timers", "", impl_->hooks.get(), "tick", {JS_NewFloat64(impl_->ctx, scaled)});
+            if (impl_->clockFixed)  // the timers and tweens tick in fixed_update; a voice follows the sound, per frame
+                impl_->call_method("timers", "", impl_->hooks.get(), "voiceTick", {});
+            else
+                impl_->call_method("timers", "", impl_->hooks.get(), "tick", {JS_NewFloat64(impl_->ctx, scaled)});
         }
         impl_->run_callbacks("onUpdate", scaled, false);
     } else {
@@ -1921,7 +1925,14 @@ void ScriptSystem::fixed_update(float dt) {
     impl_->begin_inbox_step();
     const double scale = time_scale();
     impl_->sync();
-    if (scale > 0.0) impl_->run_callbacks("onFixedUpdate", static_cast<float>(dt * scale), false);
+    if (scale > 0.0) {
+        if (impl_->clockFixed) {
+            ProfBehaviourScope prof(kProfOtherName, kProfNoPath);
+            impl_->call_method("timers", "", impl_->hooks.get(), "clockTick",
+                               {JS_NewFloat64(impl_->ctx, static_cast<float>(dt * scale))});
+        }
+        impl_->run_callbacks("onFixedUpdate", static_cast<float>(dt * scale), false);
+    }
     impl_->run_jobs();
 }
 
@@ -1941,6 +1952,34 @@ void ScriptSystem::settle_activation() {
     const Impl::FrameScope frameScope(*impl_);
     impl_->sync();
     impl_->run_jobs();
+}
+
+bool ScriptSystem::instance_field(Entity e, std::string_view name, Json& out) {
+    if (!impl_->initialized) return false;
+    Behaviour* b = impl_->find_behaviour(e);
+    if (!b || b->dead || b->loadFailed || !JS_IsObject(b->instance.get())) return false;
+    JSContext* ctx = impl_->ctx;
+    JSValue v = JS_GetPropertyStr(ctx, b->instance.get(), std::string(name).c_str());
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const bool has = !JS_IsUndefined(v) && !JS_IsFunction(ctx, v);
+    if (has) out = impl_->to_json(v);
+    JS_FreeValue(ctx, v);
+    return has;
+}
+
+bool ScriptSystem::set_instance_field(Entity e, std::string_view name, const Json& value) {
+    if (!impl_->initialized) return false;
+    Behaviour* b = impl_->find_behaviour(e);
+    if (!b || b->dead || b->loadFailed || !JS_IsObject(b->instance.get())) return false;
+    JSContext* ctx = impl_->ctx;
+    if (JS_SetPropertyStr(ctx, b->instance.get(), std::string(name).c_str(), impl_->from_json(value)) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    return true;
 }
 
 Result<Json> ScriptSystem::eval(std::string_view code) {

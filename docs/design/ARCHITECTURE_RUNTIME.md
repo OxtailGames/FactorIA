@@ -340,6 +340,34 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
   (tests, headless, `call`, `mcp`, replays) keeps `EngineConfig::date`: every source answers it with status `ok`. A test moves an
   invented device with `game.advanceClock` / `game.setDate` / `game.rebootClock`; each test starts without one.
 
+## Going back in a running game
+The user side is docs/REWIND.md. An `EngineSnapshot` (`fa/runtime/snapshot.h`, `src/snapshot.cpp`) joins the three parts
+that already copy themselves (World: `fa/scene/world_snapshot.h`; physics: `fa/physics/snapshot.h`; script heap:
+`fa/script/snapshot.h`) with the input, the UI's interaction state, the looping voices (`Audio::capture`) and what
+`Engine::Impl` and its systems keep between two fixed steps.
+
+- **A new member is a decision.** `tests/test_snapshot_members.cpp` lists every member of `Engine::Impl` and of the systems
+  the loop calls (vehicles, crowds, splines, tile rules, buoyancy, footprints, level geometry, weather audio, UI, audio)
+  and fails when one is added: copy it in `EngineSnapshot::Data::take` and `put`, or say there why it is rebuilt (a cache)
+  or left. State that steps read and that lives outside the World must be captured: "300 steps after a restore equal the
+  first time" (`tests/test_engine_snapshot.cpp`) compares the World and physics hashes at every step.
+- **A restore happens whole or not at all:** every refusal is checked before the first part is touched. Order: World,
+  physics, scripts, the runtime's own.
+- **Between frames or between fixed steps only.** `Engine::simulate_step()` is the body of the loop of `run_frame`. A
+  request from a script or from inside a frame waits for `frame_ran` (`PlayRewind`, `src/rewind.cpp`); one that arrives
+  while a script steps the game (`game.step` in a test) is refused, since the restore would replace its stack.
+- **The ring** (`runtime.rewind`): a capture every `every` steps and the `Input` of every frame between them, bounded by
+  seconds and bytes. Going back restores the nearest capture and runs the frames again.
+- **`resimulating`** is on while frames run again. It silences what left the game the first time: log lines, one-shot
+  voices and music starts (`Audio::set_replaying`), rumble, the platform frame, background loads, drawing, the file watch.
+  Requests to the outside need no switch: the script part records what arrived and answers from the record.
+
+## Replication
+
+A server engine's world on its clients: the `Networked` component (`engine/scene`), its wire encoding (`engine/scene`,
+`net_codec`) and the session (`engine/runtime/src/net_*.cpp`), which the engine reaches through hooks around the fixed
+step. Design and messages: [NETWORK_REPLICATION.md](NETWORK_REPLICATION.md).
+
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works
 without a GPU), Metal (macOS), D3D11 with WARP fallback (Windows). Used by

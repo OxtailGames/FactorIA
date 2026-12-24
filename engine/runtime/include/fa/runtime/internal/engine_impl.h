@@ -19,11 +19,14 @@
 
 #include "fa/render/dynamic_resolution.h"
 #include "fa/runtime/internal/background_loader.h"
+#include "fa/runtime/internal/rewind.h"
 #include "fa/runtime/internal/world_streamer.h"
 #include "fa/audio/visemes.h"
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
+#include "fa/runtime/internal/net_hooks.h"
+#include "fa/scene/networked.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
@@ -365,6 +368,9 @@ struct Engine::Impl {
     double lastRenderDt = 0.0;
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;
+    std::uint64_t sceneSerial = 0;       // counts scene loads: a snapshot of another scene cannot be restored
+    std::unique_ptr<PlayRewind> rewind;  // play.snapshot, play.restore and the ring of runtime.rewind
+    bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =
@@ -413,6 +419,9 @@ struct Engine::Impl {
     std::vector<std::function<void()>> shutdownHooks;
     net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
+    bool sceneFromJson = false;  // the world was last loaded from JSON: currentScene may not be what it holds
+    NetRoster netRoster;         // of the scene as it was loaded
+    std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
     // and no scene was loaded since. scene.import_ascii refuses `save` without `path` then: see tools/authoring/src/level_commands.cpp.
@@ -442,6 +451,9 @@ struct Engine::Impl {
 
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
+    void frame_begin(double dt, bool profiled, int fixedSteps);  // profiled: not a frame nested in another one
+    void simulate_step();                                        // one fixed step
+    void frame_end(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
     // Moves the origin by `offset` (a whole multiple of the project's step per axis): World::rebase (Transforms, particles, queued
     // effects, origin observers = the renderer), then the physics, the audio and the navigation, then one `originShifted` game event.
@@ -567,6 +579,7 @@ void sweep_lip_sync_live(Engine::Impl& impl);
 void register_postprocess_commands(
     Engine& engine,
     Engine::Impl& impl);  // postprocess_commands.cpp: postprocess.get, postprocess.set, postprocess.presets
+void register_rewind_commands(Engine& engine, Engine::Impl& I);
 void register_vfx_commands(Engine& engine,
                            Engine::Impl& impl);  // vfx_commands.cpp: vfx.play, vfx.stop, vfx.list; fills vfxHost
 void register_timeline_commands(
@@ -578,9 +591,10 @@ void register_voxel_volume_commands(
 void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
-void register_net_commands(Engine& engine, Engine::Impl& impl);      // net_commands.cpp: net.stats, net.simulate
-void register_xr_commands(Engine& engine, Engine::Impl& impl);       // xr_commands.cpp: xr.info
-void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
+void register_net_commands(Engine& engine,
+                           Engine::Impl& impl);  // net_commands.cpp: net.host, .join, .leave, .info, .stats, ...
+void register_water_commands(Engine& engine, Engine::Impl& impl);  // water_commands.cpp: water.sample
+void register_xr_commands(Engine& engine, Engine::Impl& impl);     // xr_commands.cpp: xr.info
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_ragdoll_play_commands(Engine& engine,

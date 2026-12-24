@@ -110,6 +110,7 @@ public:
 private:
     friend struct SplineMeshSystem;
     friend struct SplineJunctionSystem;
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     friend void update_spline_junctions(World& world, SplineMeshCache& cache);
     // The metres the junctions cut from the start and the end of the curve of `spline`.
     void trim_of(Entity spline, double& start, double& end) const;

@@ -8,6 +8,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/js_capability_scan.h"
+#include "fa/core/log.h"
 #include "fa/render/renderer.h"
 #include "script_arena.h"
 #include "script_internal.h"
@@ -101,13 +102,16 @@ std::size_t ScriptImage::bytes() const {
 
 namespace {
 Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
-    const std::string head = std::string("cannot ") + what + " the scripts: ";
-    if (!I.initialized) return Error{head + "they are not initialized", "call ScriptSystem::init first"};
+    // Built only for a refusal: a capture that goes ahead allocates nothing here.
+    const auto head = [what] { return std::string("cannot ") + what + " the scripts: "; };
+    if (!I.initialized) return Error{head() + "they are not initialized", "call ScriptSystem::init first"};
     if (!I.arena)
-        return Error{head + "their heap cannot be copied in this run",
-                     "ask for snapshots before the scripts start: ScriptSystem::set_snapshots(true)"};
-    if (I.debugger) return Error{head + "a debugger is attached", "it holds values of the heap: run without it"};
-    if (!I.guards.empty() || I.frameDepth != 0) return Error{head + "a script is running", "do it between frames"};
+        return Error{
+            head() + "their heap cannot be copied in this run",
+            "on the web and on phones add \"runtime\": { \"rewind\": {} } to factoria.json, so the scripts know before "
+            "they start (from C++: ScriptSystem::set_snapshots(true) before init)"};
+    if (I.debugger) return Error{head() + "a debugger is attached", "it holds values of the heap: run without it"};
+    if (!I.guards.empty() || I.frameDepth != 0) return Error{head() + "a script is running", "do it between frames"};
     return {};
 }
 }  // namespace
@@ -214,6 +218,61 @@ void scan_wall_clock(const std::string& file, std::string_view code, std::vector
 }
 }  // namespace
 
+bool ScriptSnapshotAccess::running(const ScriptSystem& scripts) {
+    return !scripts.impl_->guards.empty() || scripts.impl_->frameDepth != 0;
+}
+
+Json ScriptSnapshotAccess::kept_state(ScriptSystem& scripts) {
+    ScriptSystem::Impl& I = *scripts.impl_;
+    Json out = Json::array();
+    if (!I.initialized) return out;
+    const ScriptSystem::Impl::FrameScope frameScope(I);
+    for (const auto& b : I.behaviours) {
+        if (b->dead || !b->instance.valid()) continue;
+        const JsVal type(I.ctx, JS_GetPropertyStr(I.ctx, b->instance.get(), "constructor"));
+        const JsVal marked(I.ctx, JS_GetPropertyStr(I.ctx, type.get(), "keepOnRestore"));
+        if (JS_IsUndefined(marked.get())) continue;
+        const Json names = I.to_json(marked.get());
+        const bool strings =
+            names.is_array() && std::all_of(names.begin(), names.end(), [](const Json& n) { return n.is_string(); });
+        if (!strings) {
+            FA_WARN("rewind",
+                    "{}: {}.keepOnRestore is an array of property names, e.g. static keepOnRestore = [\"rewindsLeft\"]",
+                    b->path, b->className);
+            continue;
+        }
+        for (const Json& n : names) {
+            const std::string key = n.get<std::string>();
+            const JsVal value(I.ctx, JS_GetPropertyStr(I.ctx, b->instance.get(), key.c_str()));
+            if (JS_IsException(value.get())) JS_FreeValue(I.ctx, JS_GetException(I.ctx));  // a getter that threw
+            if (JS_IsException(value.get()) || JS_IsUndefined(value.get()) || JS_IsFunction(I.ctx, value.get()))
+                continue;
+            out.push_back(Json::object({{"entity", b->entity.bits()},
+                                        {"class", b->className},
+                                        {"key", key},
+                                        {"value", I.to_json(value.get())}}));
+        }
+    }
+    return out;
+}
+
+void ScriptSnapshotAccess::apply_kept_state(ScriptSystem& scripts, const Json& kept) {
+    ScriptSystem::Impl& I = *scripts.impl_;
+    if (!I.initialized || !kept.is_array() || kept.empty()) return;
+    const ScriptSystem::Impl::FrameScope frameScope(I);
+    for (const Json& k : kept) {
+        const std::uint64_t entity = k.value("entity", std::uint64_t{0});
+        const std::string type = k.value("class", std::string());
+        for (const auto& b : I.behaviours) {
+            if (b->dead || !b->instance.valid() || b->entity.bits() != entity || b->className != type) continue;
+            const std::string key = k.value("key", std::string());
+            if (JS_SetPropertyStr(I.ctx, b->instance.get(), key.c_str(), I.from_json(k.value("value", Json()))) < 0)
+                JS_FreeValue(I.ctx, JS_GetException(I.ctx));
+            break;
+        }
+    }
+}
+
 std::vector<ScriptSnapshotIssue> ScriptSnapshotAccess::issues(ScriptSystem& scripts) {
     ScriptSystem::Impl& I = *scripts.impl_;
     std::vector<ScriptSnapshotIssue> out;
@@ -304,7 +363,7 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
     return {};
 }
 
-Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptImage& image) {
+Result<void> ScriptSnapshotAccess::can_restore(ScriptSystem& scripts, const ScriptImage& image) {
     ScriptSystem::Impl& I = *scripts.impl_;
     if (auto r = idle(I, "restore"); !r) return r;
     if (image.empty()) return Error{"cannot restore the scripts: the image is empty", "capture into it first"};
@@ -332,7 +391,16 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
             return Error{"cannot restore the scripts: a WebSocket that was open at the capture was dropped by a scene "
                          "change since",
                          "the restored game would wait on it for ever: capture again in the new scene"};
-    // The only step left that can fail, and it changes nothing when it does.
+    if (!I.arena->prepare_restore(d.heap))
+        return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
+    return {};
+}
+
+Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptImage& image) {
+    if (auto r = can_restore(scripts, image); !r) return r;
+    ScriptSystem::Impl& I = *scripts.impl_;
+    const ScriptImageData& d = *image.data_;
+    // can_restore() made sure of the memory: this changes nothing when it does fail.
     if (!I.arena->restore(d.heap))
         return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
 
@@ -340,10 +408,13 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
     // and take the captured ones without duplicating them (the image already counts those holders).
     for (auto& b : I.behaviours) b->instance.release();
     for (auto& [name, v] : I.namespaces) v.release();
-    I.byEntity.clear();
-    I.behaviours.clear();
-    for (const auto& s : d.behaviours) {
-        auto b = std::make_unique<Behaviour>();
+    // The holders and the nodes of both maps are used again, so a restore of the same game allocates nothing here.
+    for (auto& [bits, b] : I.byEntity) b = nullptr;
+    I.behaviours.resize(d.behaviours.size());
+    for (std::size_t i = 0; i < d.behaviours.size(); ++i) {
+        const auto& s = d.behaviours[i];
+        if (!I.behaviours[i]) I.behaviours[i] = std::make_unique<Behaviour>();
+        Behaviour* b = I.behaviours[i].get();
         b->entity = s.entity;
         b->path = s.path;
         b->className = s.className;
@@ -354,11 +425,14 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
         b->faulted = s.faulted;
         b->ending = s.ending;
         b->dead = s.dead;
-        if (s.indexed) I.byEntity[s.entity.bits()] = b.get();
-        I.behaviours.push_back(std::move(b));
+        if (s.indexed) I.byEntity[s.entity.bits()] = b;
     }
-    I.namespaces.clear();
-    for (const auto& [name, v] : d.namespaces) I.namespaces.emplace(name, v.in(I.ctx));
+    std::erase_if(I.byEntity, [](const auto& e) { return e.second == nullptr; });
+    for (const auto& [name, v] : d.namespaces) I.namespaces[name] = v.in(I.ctx);
+    if (I.namespaces.size() != d.namespaces.size())  // a module loaded since the capture
+        std::erase_if(I.namespaces, [&d](const auto& e) {
+            return std::ranges::none_of(d.namespaces, [&e](const auto& kept) { return kept.first == e.first; });
+        });
     for (const auto& t : d.tools) {
         ToolEntry& entry = I.tools.find(t.name)->second;
         entry.fn.release();

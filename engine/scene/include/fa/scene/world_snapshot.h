@@ -30,6 +30,9 @@ public:
     WorldSnapshot& operator=(WorldSnapshot&&) noexcept;
 
     bool empty() const;  // nothing captured into it yet
+    // The memory it takes, approximately (component pools, entity slots, terrain and particles; not the strings and lists
+    // inside components, nor meshes it shares with the World).
+    std::size_t bytes() const;
 
     struct Impl;  // src/world_snapshot.cpp
 
