@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <optional>
 #include <string>
@@ -62,6 +63,28 @@ TEST_CASE("aircraft: the air thins with height, and a wing lifts up to its stall
     CHECK(past.drag > working.drag);
     CHECK(surface_coefficients(s, 370.0f, 0.0f).lift == near_to(working.lift));  // any angle
     CHECK(surface_coefficients(s, 0.0f, 10.0f).lift > 0.1f);                     // the flap adds lift
+}
+
+TEST_CASE("aircraft: flaps add to the most a wing can lift, so it stalls slower") {
+    AeroSurface s;
+    s.area = 16.0f;
+    s.chord = 1.45f;
+    s.aspectRatio = 7.5f;
+    const auto most = [&](float flap) {
+        float lift = 0.0f;
+        for (float angle = -20.0f; angle <= 45.0f; angle += 0.25f)
+            lift = std::max(lift, surface_coefficients(s, angle, flap).lift);
+        return lift;
+    };
+    const auto stall_speed = [&](float flap) {
+        return std::sqrt(2.0f * 1100.0f * 9.81f / (1.225f * s.area * most(flap)));
+    };
+    CHECK(stall_speed(25.0f) < 0.9f * stall_speed(0.0f));
+    CHECK(surface_stall_angle(s, 0.0f) == near_to(15.0));
+    CHECK(surface_stall_angle(s, 25.0f) == near_to(21.0));
+    CHECK(surface_stall_angle(s, -25.0f) == near_to(15.0));
+    // the same upside down
+    CHECK(surface_coefficients(s, -8.0f, -25.0f).lift == near_to(-surface_coefficients(s, 8.0f, 25.0f).lift));
 }
 
 TEST_CASE("aircraft: a rotor lifts more over the ground and less climbing into its own air") {

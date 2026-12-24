@@ -665,3 +665,75 @@ TEST_CASE("air: with the engine off the rotor autorotates, and the aid flares to
     CHECK(s.pos("heli").y < 1.5f);
     CHECK(worst < 10.0f);
 }
+
+TEST_CASE("air: with flaps down the stall guard still keeps a full pull under the stall") {
+    const auto worst = [](float guard) {
+        Craft c = light_plane();
+        c.velocity = {0, 0, -45};
+        c.vehicle = Json::object({{"throttle", 1}});
+        c.aircraft.update(Json::object({{"aid", 0}, {"stallGuard", guard}, {"pitch", 1}, {"flaps", 1}}));
+        for (const int wing : {0, 1}) c.children[std::size_t(wing)]["components"]["AeroSurface"]["control"] = "flaps";
+        Sky s({c.node()});
+        bool stalled = false;
+        for (int i = 0; i < 300; ++i) {
+            s.step();
+            stalled = stalled || s.get<AeroSurface>("wingR").stalled;
+        }
+        return stalled;
+    };
+    CHECK_FALSE(worst(1.0f));
+    CHECK(worst(0.0f));
+}
+
+TEST_CASE("air: a car with a spoiler stays a car for vehicle.info") {
+    Json node = Json::object(
+        {{"id", "car"},
+         {"components", Json::object({{"Transform", at(0, 0.75, 0)},
+                                      {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 1200}})},
+                                      {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1.8, 0.6, 4)}})},
+                                      {"Vehicle", Json::object({{"throttle", 1}, {"handbrake", 1}})}})}});
+    Json parts = Json::array();
+    for (const auto& [id, x, z] : {std::tuple{"fl", -0.8, -1.3}, std::tuple{"fr", 0.8, -1.3},
+                                   std::tuple{"rl", -0.8, 1.3}, std::tuple{"rr", 0.8, 1.3}})
+        parts.push_back(child(id, {static_cast<float>(x), -0.35f, static_cast<float>(z)}, wheel(0.32f)));
+    parts.push_back(child("spoiler", {0, 0.5f, 2}, surface(0.6f, 0.3f, 4, "none")));
+    node["children"] = parts;
+    Sky s({floor_node(), node});
+    s.seconds(1.0f);
+    const Json info = s.call("vehicle.info", {{"entity", "car"}});
+    CHECK(info.value("kind", "") != "aircraft");
+    CHECK(info.value("why", Json::array()).dump().find("handbrake") != std::string::npos);
+    CHECK(info.value("surfaces", Json::array()).size() == 1);
+}
+
+TEST_CASE("air: a helicopter moved in the air keeps its rotors turning, and a visual keeps the yaw it was given") {
+    Sky s({helicopter().node()});
+    s.seconds(5.0f);
+    s.call("vehicle.set", {{"entity", "heli"}, {"position", vec(0, 200, 0)}});
+    CHECK(s.get<Rotor>("main").speed > 0.95f);
+    s.seconds(1.0f);
+    CHECK(s.pos("heli").y > 199.0f);
+
+    Craft parked = helicopter({0, 0.9f, 0});
+    parked.aircraft["engine"] = false;
+    parked.children[0]["components"]["Rotor"]["visual"] = "blades";
+    parked.children.push_back(child("blades", {0, 1.6f, 0}, Json::object(), {0, 30, 0}));
+    Sky still({floor_node(), parked.node()});
+    still.seconds(1.0f);
+    CHECK(std::fabs(still.get<Transform>("blades").rotation.y - 30.0f) < 0.1f);  // not put back to the rotor's angle
+}
+
+TEST_CASE("air: a load slung under a helicopter is not the ground") {
+    Craft h = helicopter({0, 200, 0});
+    const Json load = Json::object(
+        {{"id", "load"},
+         {"components", Json::object({{"Transform", at(0, 197, 0)},
+                                      {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 50}})},
+                                      {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1, 1, 1)}})},
+                                      {"Joint3D", Json::object({{"type", "distance"}, {"connected", "heli"}})}})}});
+    Sky s({h.node(), load});
+    s.seconds(2.0f);
+    s.call("vehicle.set", {{"entity", "heli"}, {"climb", -1}});
+    s.seconds(3.0f);
+    CHECK(s.velocity("heli").y < -2.5f);  // taken for the ground, the load would hold it to about -1
+}

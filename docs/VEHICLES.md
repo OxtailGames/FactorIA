@@ -527,15 +527,16 @@ down.
 **What `vehicle.create` does.** It takes `preset`, `feel`, `model`, `entity`, `name`, `position`, `forward`, `scale`,
 `mass` (from 0.05 kg) and `dryRun`; `wheels`, `dir`, `replace` and `sounds` are for cars, and no file is written. The
 parts of a model, or the children of an `entity`, are told by their names: wing (aileron, flap), tailplane (stabilizer,
-elevator), fin (rudder), rotor, tail rotor, propeller, wheel. The wings, tail and gear go where those parts are, and
+elevator), fin (rudder), rotor, tail rotor, propeller (a drone's rotors may be called so), wheel. The wings, tail and gear go where those parts are, and
 where there is none they are placed in the box of the whole craft. The front of a model is away from its tail; a model
 that names no tail is taken to face +Z. An `entity` made of parts flies along its own -Z. With neither it builds the
 craft out of cubes. The result lists the `units` it made and, for a plane, `centerOfLift` and `staticMargin`: metres the
 lift acts behind the centre of mass. A negative margin pitches up and tumbles; the result warns.
 
 A rotor turns on screen when `Rotor.visual` names an entity: the stand-in blades of the cube craft, or, in an `entity`
-of parts, the child named `rotor...` whose origin is at the hub. It is spun about its own Y (`Transform.rotation.y`), so
-a tail rotor needs a parent turned to its axle. The blades inside one model file do not turn.
+of parts, the child named `rotor...` (`propeller...` for a drone too) whose origin is at the hub. It is spun about its own
+Y (added to `Transform.rotation.y`, so a yaw you gave it stays), so a tail rotor needs a parent turned to its axle. The
+blades inside one model file do not turn.
 
 **Flying.** `Vehicle.throttle` is the engine's power (`brake`, `handbrake` and `steer` work the wheels on the ground;
 `steer` is also the rudder, or the yaw of a rotorcraft). On `Aircraft`: `pitch` (positive is nose up, so a rotorcraft
@@ -555,7 +556,8 @@ up speed. At `aid` 0 the sticks go straight to the surfaces or the rotors and a 
 
 **The air.** A surface lifts by its angle of attack up to `stallAngle` and as a flat plate past it, both ways round, and
 drags by its own `drag` plus what its lift costs (`aspectRatio`, `efficiency`). `control` names the stick that moves its
-flap, which way it moves follows from where the surface is. The wind and gusts of `SceneSettings` push on every surface
+flap, which way it moves follows from where the surface is. A flap put down also holds the flow on for longer (0.6
+degrees for each degree it turns the zero lift), so the wing lifts more at the most and stalls slower. The wind and gusts of `SceneSettings` push on every surface
 and rotor, and the air thins with height (`airDensity`, `scaleHeight`). The fuselage drags by `Aircraft.dragArea`. A
 rotor lifts more near the ground (`groundEffect`), less climbing fast (`inflowSpeed`). With the engine off it
 autorotates: the air coming up through the disc keeps it turning and holds back the fall, far slower than a stone, and
@@ -563,12 +565,15 @@ pulling the collective (`Vehicle.throttle`) near the ground spends that spin to 
 aid's.
 
 **Watching it.** `vehicle.info` answers `kind: "aircraft"` with `airspeed`, `altitude`, `angleOfAttack`, `stalled`,
-each surface, rotor and propeller and, in `why`, what keeps it on the ground. `vehicle.tune_report` drives wheels on a
+each surface, rotor and propeller and, in `why`, what keeps it on the ground. A car or a boat with a spoiler or a rotor
+and no `Aircraft` keeps its own answer, with `surfaces` and `rotors` added. `vehicle.set` with `position` or `upright`
+leaves rotors under power turning. `vehicle.tune_report` drives wheels on a
 road and refuses to judge an aircraft.
 
 **What is not simulated.** The wash of a propeller or a rotor on the surfaces, one wing shading another, the ground
 effect of a wing, compressibility near the speed of sound, retracting gear, damage and fuel. An engine does not twist the
-craft against its propeller. Two bodies joined by a joint (a sling load) work as any joint does.
+craft against its propeller. Two bodies joined by a joint (a sling load) work as any joint does; what hangs from a
+rotorcraft this way is not taken for the ground under it.
 
 ## What `project.validate` checks
 

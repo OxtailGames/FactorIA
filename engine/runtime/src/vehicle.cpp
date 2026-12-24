@@ -102,7 +102,10 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         body->angularVelocity = {};
     }
     physics.set_velocity(world, e, {});
-    // The wheels of this vehicle stop, and what was drawn does not travel to the new place.
+    // The wheels of this vehicle stop, and what was drawn does not travel to the new place. Rotors under power keep
+    // turning, or a helicopter moved in the air would drop while they spool up again.
+    const Aircraft* pilot = std::as_const(world).get<Aircraft>(e);
+    const bool powered = !pilot || pilot->engine;
     std::vector<Entity> open{e};
     while (!open.empty()) {
         const Entity cur = open.back();
@@ -125,7 +128,10 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
             s->angleOfAttack = s->lift = s->dragForce = s->controlAngle = 0.0f;
             s->stalled = false;
         }
-        if (Rotor* r = world.get<Rotor>(cur)) r->speed = r->thrust = r->collective = r->spinAngle = 0.0f;
+        if (Rotor* r = world.get<Rotor>(cur)) {
+            if (!powered) r->speed = 0.0f;
+            r->thrust = r->collective = r->spinAngle = 0.0f;
+        }
         if (Aircraft* air = world.get<Aircraft>(cur)) {
             air->airspeed = air->angleOfAttack = air->sideslip = air->trim = air->trimRoll = 0.0f;
             air->stalled = air->holding = false;

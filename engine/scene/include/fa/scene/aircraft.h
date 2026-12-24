@@ -122,6 +122,10 @@ struct SurfaceCoefficients {
     float drag = 0.0f;
     bool stalled = false;
 };
+// The angle of attack (degrees past zero lift) at which the surface stalls with its flap at `controlDeg`: stallAngle, more
+// with a flap that adds lift on that side.
+float surface_stall_angle(const AeroSurface& surface, float controlDeg);
+
 // What the surface does with the flow at `angleDeg` (any angle, -180..180 or beyond) with its flap at `controlDeg`
 // (positive adds lift): a wing up to stallAngle, a flat plate past it, blended over the next degrees.
 SurfaceCoefficients surface_coefficients(const AeroSurface& surface, float angleDeg, float controlDeg);

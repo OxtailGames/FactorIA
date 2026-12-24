@@ -34,6 +34,8 @@ file: test_thrust.cpp
 file: vehicle_boat_tests.cpp
 # vehicle_air_tests.cpp: AeroSurface, Rotor and Aircraft are Feature::Physics3D
 file: vehicle_air_tests.cpp
+# test_aircraft.cpp: the case that builds them in a World (the formula cases of the file run in every profile)
+case: aircraft: what is wrong in a scene says how to fix it
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig

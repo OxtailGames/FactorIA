@@ -1337,6 +1337,41 @@ TEST_CASE("vehicle.create on an entity of parts turns the children that are roto
     CHECK(tilted["warnings"].dump().find("does not turn") != std::string::npos);
 }
 
+TEST_CASE("vehicle.create makes a small model aeroplane that does not rest on its bump stops") {
+    Fixture f;
+    add_runway(f);
+    const Json r = f.ok("vehicle.create", {{"preset", "lightPlane"}, {"scale", 0.15}, {"position", {0, 0, 0}}});
+    CHECK_MESSAGE(r["warnings"].dump().find("bump stop") == std::string::npos, r["warnings"].dump());
+}
+
+TEST_CASE("vehicle.create reads a drone's propellers as its rotors, in a plus too") {
+    Fixture f;
+    add_runway(f);
+    const auto part = [&](const char* id, Vec3 at, Vec3 size) {
+        f.ok("scene.spawn", {{"id", id},
+                             {"name", id},
+                             {"parent", "drone"},
+                             {"components",
+                              {{"Transform", {{"position", {at.x, at.y, at.z}}, {"scale", {size.x, size.y, size.z}}}},
+                               {"MeshRenderer", {{"mesh", "cube"}}}}}});
+    };
+    f.ok("scene.spawn", {{"id", "drone"}, {"name", "drone"}, {"components", {{"Transform", Json::object()}}}});
+    part("frame", {0, 0.05f, 0}, {0.2f, 0.1f, 0.2f});
+    part("propeller_front", {0, 0.12f, -0.2f}, {0.2f, 0.01f, 0.02f});
+    part("propeller_back", {0, 0.12f, 0.2f}, {0.2f, 0.01f, 0.02f});
+    part("propeller_right", {0.2f, 0.12f, 0}, {0.2f, 0.01f, 0.02f});
+    part("propeller_left", {-0.2f, 0.12f, 0}, {0.2f, 0.01f, 0.02f});
+    const Json r = f.ok("vehicle.create", {{"entity", "drone"}, {"preset", "drone"}});
+    CHECK_MESSAGE(r["warnings"].empty(), r["warnings"].dump());
+    const Entity root = f.find("drone");
+    const auto rotor = [&](const char* name) { return f.world().get<Rotor>(f.child(root, name)); };
+    for (const char* name : {"rotorF", "rotorB", "rotorR", "rotorL"}) REQUIRE(rotor(name) != nullptr);
+    CHECK(rotor("rotorF")->spin == rotor("rotorB")->spin);
+    CHECK(rotor("rotorR")->spin == rotor("rotorL")->spin);
+    CHECK(rotor("rotorF")->spin != rotor("rotorR")->spin);
+    CHECK(rotor("rotorF")->visual == f.find("propeller_front"));
+}
+
 TEST_CASE("vehicle.create and apply_preset refuse what does not fit an aircraft, and say what does") {
     Fixture f;
     const std::string typo = f.err("vehicle.create", {{"preset", "helicoptr"}});

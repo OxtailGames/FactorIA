@@ -63,10 +63,12 @@ std::vector<Found> places(const std::vector<Part>& parts, Kind kind, Vec3 centre
 
 Json wheel_fields(float radius, float mass) {
     const float torque = round3(mass * 0.5f * radius / 0.3f);
+    // A spring sags g / (2 pi f)^2 standing still: small wheels, with little travel, need a quicker one.
+    const float frequency = clamp(std::sqrt(kGravity / (0.22f * std::max(radius, 1e-3f))) / (2.0f * kPi), 2.0f, 20.0f);
     return Json{{"radius", round3(radius)},
                 {"width", round3(radius * 0.6f)},
                 {"inertia", round3(std::max(0.02f, mass * 0.0008f))},
-                {"suspensionFrequency", 2.0},
+                {"suspensionFrequency", round3(frequency)},
                 {"suspensionTravel", round3(radius * 0.6f)},
                 {"bumpStop", round3(radius * 0.12f)},
                 {"antiRoll", 0},
@@ -297,6 +299,8 @@ void drone(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
     out.colliderSize = dims;
     out.centerOfMass = middle;
     std::vector<Found> rotors = places(parts, Kind::Rotor, middle, 0.12f * dims.x);
+    // Many drone models call them propellers.
+    if (rotors.size() < 3) rotors = places(parts, Kind::Propeller, middle, 0.12f * dims.x);
     std::vector<Vec3> at;
     std::vector<float> radius;
     for (const Found& r : rotors) {
@@ -312,14 +316,22 @@ void drone(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
             }
     }
     const float each = 2.2f * m * kGravity / static_cast<float>(at.size());
+    // Four in a "+" have one on each axis: the pairs across turn alike, so that pitch and roll leave the yaw alone.
+    const float onAxis = 0.12f * dims.x;
+    const bool plus = at.size() == 4 && std::all_of(at.begin(), at.end(), [&](Vec3 p) {
+                          return std::fabs(p.x - middle.x) <= onAxis || std::fabs(p.z - middle.z) <= onAxis;
+                      });
     for (std::size_t i = 0; i < at.size(); ++i) {
         const bool right = at[i].x > middle.x, back = at[i].z > middle.z;
-        const std::string name = std::string("rotor") + (back ? "B" : "F") + (right ? "R" : "L");
+        const bool lengthwise = std::fabs(at[i].x - middle.x) <= onAxis;
+        const std::string name = plus ? std::string("rotor") + (lengthwise ? (back ? "B" : "F") : (right ? "R" : "L"))
+                                      : std::string("rotor") + (back ? "B" : "F") + (right ? "R" : "L");
+        const bool clockwise = plus ? lengthwise : right == back;
         out.units.push_back({at.size() == 4 ? name : "rotor" + std::to_string(i + 1),
                              "Rotor",
                              at[i],
                              {},
-                             rotor_fields(radius[i], each, right == back ? "cw" : "ccw", 0.02f * k, 0.1f, 25),
+                             rotor_fields(radius[i], each, clockwise ? "cw" : "ccw", 0.02f * k, 0.1f, 25),
                              2 * radius[i]});
     }
     out.inertiaScale = {2, 2, 2};

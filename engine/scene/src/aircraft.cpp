@@ -12,6 +12,7 @@ namespace fa {
 namespace {
 
 constexpr float kStallBlend = 8.0f;  // degrees past stallAngle over which a wing turns into a flat plate
+constexpr float kFlapStall = 0.6f;   // the share of what a flap turns the zero lift that it adds to the stall
 constexpr float kPlateLift = 1.1f, kPlateDrag = 1.8f;
 
 float wrap_degrees(float a) {
@@ -44,6 +45,11 @@ float surface_lift_slope(float aspect) {
     return aspect > 0.0f && std::isfinite(aspect) ? 2.0f * kPi * aspect / (aspect + 2.0f) : 0.0f;
 }
 
+float surface_stall_angle(const AeroSurface& s, float controlDeg) {
+    const float added = std::isfinite(controlDeg) ? std::max(0.0f, controlDeg) : 0.0f;
+    return clamp(s.stallAngle, 1.0f, 60.0f) + added * clamp(s.effect, 0.0f, 1.0f) * kFlapStall;
+}
+
 SurfaceCoefficients surface_coefficients(const AeroSurface& s, float angleDeg, float controlDeg) {
     SurfaceCoefficients out;
     const float control = std::isfinite(controlDeg) ? controlDeg : 0.0f;
@@ -51,7 +57,8 @@ SurfaceCoefficients surface_coefficients(const AeroSurface& s, float angleDeg, f
     const float zero = (std::isfinite(s.zeroLiftAngle) ? s.zeroLiftAngle : 0.0f) - control * effect;
     const float x = wrap_degrees(angleDeg - zero);
     const float size = std::fabs(x);
-    const float stall = clamp(s.stallAngle, 1.0f, 60.0f);
+    // A flap put down towards the side the flow comes from holds it on a little longer: more lift at the most.
+    const float stall = surface_stall_angle(s, x < 0.0f ? -control : control);
     const float t = clamp((size - stall) / kStallBlend, 0.0f, 1.0f);
     const float plate = t * t * (3.0f - 2.0f * t);
     const float aspect = surface_aspect(s);
@@ -236,7 +243,8 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
                "Angle of attack, degrees, at which it gives no lift: negative for a cambered wing.")
         .range(-20, 20)
         .field("stallAngle", &AeroSurface::stallAngle,
-               "Degrees from zeroLiftAngle at which it gives the most lift; past it the flow breaks away.")
+               "Degrees from zeroLiftAngle at which it gives the most lift; past it the flow breaks away. A flap "
+               "put down on the side the flow comes from adds to it, and so to the most it can lift.")
         .range(1, 60)
         .field("drag", &AeroSurface::drag, "Drag coefficient at zero lift, on its area.")
         .range(0, 2)
@@ -257,7 +265,8 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("controlAngle", &AeroSurface::controlAngle, "State: degrees the flap is at, positive adding lift.")
         .read_only()
-        .field("stalled", &AeroSurface::stalled, "State: the angle of attack is past stallAngle.")
+        .field("stalled", &AeroSurface::stalled,
+               "State: the angle of attack is past the stall (stallAngle, more with a flap down).")
         .read_only();
 
     r.add<Rotor>(
@@ -297,14 +306,15 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
                "Share of the extra lift near the ground (at most 30%, within a radius of it). 0 = none.")
         .range(0, 1)
         .field("visual", &Rotor::visual,
-               "The entity that shows the blades, spun about its own Y. None = nothing moves.")
+               "The entity that shows the blades, spun about its own Y from whatever yaw it has. None = nothing "
+               "moves.")
         .field("speed", &Rotor::speed, "State: rotor speed, 0 stopped to 1.")
         .read_only()
         .field("thrust", &Rotor::thrust, "State: newtons it pushed with in the last step.")
         .read_only()
         .field("collective", &Rotor::collective, "State: share of maxThrust asked for, -1..1.")
         .read_only()
-        .field("spinAngle", &Rotor::spinAngle, "State: degrees the visual has turned.")
+        .field("spinAngle", &Rotor::spinAngle, "State: degrees it has turned, within one turn.")
         .read_only();
 
     r.add<Aircraft>(

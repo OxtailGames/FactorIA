@@ -208,7 +208,8 @@ Sticks fly_plane(const World& world, const Body& b, const std::vector<Entity>& p
                 if (std::fabs(
                         dot(normalize(world.world_matrix(part).transform_point({0, 1, 0}) - world.world_position(part)),
                             b.up)) > 0.7f)
-                    margin = std::min(margin, s->stallAngle + s->zeroLiftAngle - 1.5f - s->angleOfAttack);
+                    margin = std::min(margin, surface_stall_angle(*s, s->controlAngle) + s->zeroLiftAngle -
+                                                  s->controlAngle * saturate(s->effect) - 1.5f - s->angleOfAttack);
         const float most = clamp(0.4f * margin, -1.0f, 1.0f);
         out.pitch = lerp(out.pitch, std::min(out.pitch, most), guard);
     }
@@ -225,6 +226,44 @@ struct Lifter {
     float thrust = 0.0f;
 };
 
+// The dynamic bodies that joints tie to `body`, through others too (a load on a cable).
+std::vector<Entity> hung_from(World& world, Entity body) {
+    const World& read = world;
+    std::vector<std::pair<Entity, Entity>> ties;
+    world.each<Joint3D>([&](Entity e, Joint3D& j) {
+        if (j.connected != kNullEntity && read.alive(j.connected)) ties.emplace_back(e, j.connected);
+    });
+    std::vector<Entity> out{body};
+    const auto take = [&](Entity from, Entity to) {
+        const RigidBody3D* rb = read.get<RigidBody3D>(to);
+        if (rb && rb->type == BodyType::Dynamic && std::find(out.begin(), out.end(), from) != out.end() &&
+            std::find(out.begin(), out.end(), to) == out.end())
+            out.push_back(to);
+    };
+    for (std::size_t before = 0; before != out.size();) {
+        before = out.size();
+        for (const auto& [x, y] : ties) take(x, y), take(y, x);
+    }
+    out.erase(out.begin());
+    return out;
+}
+
+// The ground under a rotorcraft: the first thing under `from` that is neither it nor hangs from it.
+std::optional<RaycastHit> ground_below(const VehicleContext& context, const Body& b, const std::vector<Entity>& hung,
+                                       Vec3 from, float reach) {
+    World& world = context.world;
+    const World& read = world;
+    RaycastOptions options;
+    options.ignore = b.entity;
+    if (hung.empty()) return context.physics.raycast3d(world, from, {0, -1, 0}, reach, options);
+    for (const RaycastHit& hit : context.physics.raycast3d_all(world, from, {0, -1, 0}, reach, options)) {
+        Entity body = hit.entity;
+        while (body != kNullEntity && !read.get<RigidBody3D>(body)) body = read.parent(body);
+        if (std::find(hung.begin(), hung.end(), body) == hung.end()) return hit;
+    }
+    return std::nullopt;
+}
+
 // Flies the rotors of one body: how fast they turn, what each one is asked, and the forces.
 void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<Entity>& parts, Aircraft& a,
                 const Vehicle* driver, Vec3 wind, float density, std::vector<Lifter>& mains,
@@ -236,6 +275,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
     const float throttle = driver ? saturate(finite_or_zero(driver->throttle)) : 0.0f;
     const float steer = driver ? unit_range(driver->steer) : 0.0f;
     const float aid = saturate(a.aid);
+    const std::vector<Entity> hung = hung_from(world, b.entity);
 
     const auto measure = [&](Lifter& l) {
         const Rotor& r = *read.get<Rotor>(l.entity);
@@ -253,10 +293,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         l.speed = thrust_spool(clamp(finite_or_zero(r.speed), 0.0f, 1.0f), target, r.spoolTime, dt);
         float over = 1.0f;
         if (r.role == RotorRole::Main && r.groundEffect > 0.0f && l.speed > 0.0f) {
-            RaycastOptions options;
-            options.ignore = b.entity;
-            if (const auto hit =
-                    context.physics.raycast3d(world, l.at, {0, -1, 0}, 2.0f * clamp(r.radius, 0.01f, 100.0f), options))
+            if (const auto hit = ground_below(context, b, hung, l.at, 2.0f * clamp(r.radius, 0.01f, 100.0f)))
                 over = rotor_ground_effect(r.radius, l.at.y - hit->point.y, r.groundEffect);
         }
         l.full = clamp(finite_or_zero(r.maxThrust), 0.0f, 1e8f) * l.speed * l.speed * (density / kAirDensity) * over *
@@ -272,11 +309,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
     // ---- collective: the pilot's throttle, or the height the aid holds
     const float height = b.com.y + static_cast<float>(origin.y);
     bool onGround = any_wheel(read, parts, true);
-    if (!onGround) {
-        RaycastOptions options;
-        options.ignore = b.entity;
-        onGround = context.physics.raycast3d(world, b.com, {0, -1, 0}, b.height + 0.15f, options).has_value();
-    }
+    if (!onGround) onGround = ground_below(context, b, hung, b.com, b.height + 0.15f).has_value();
     const float climb = unit_range(a.climb), rate = clamp(a.climbRate, 0.1f, 50.0f);
     float held = 0.0f;
     if (aid > 0.0f && onGround && climb <= 0.0f) {
@@ -287,20 +320,15 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         a.holding = true;
         float want = climb != 0.0f ? climb * rate : clamp(finite_or_zero(a.holdHeight) - height, -rate, rate);
         if (want < -0.3f) {  // it slows down over the ground, so that it lands without a blow
-            RaycastOptions options;
-            options.ignore = b.entity;
-            if (const auto hit =
-                    context.physics.raycast3d(world, b.com, {0, -1, 0}, b.height + 2.0f * rate + 1.0f, options))
+            if (const auto hit = ground_below(context, b, hung, b.com, b.height + 2.0f * rate + 1.0f))
                 want = std::max(want, -0.3f - 0.4f * std::max(0.0f, b.com.y - hit->point.y - b.height));
         }
         const float force = b.mass * std::max(0.0f, b.gravity + 2.5f * (want - b.velocity.y)) / std::max(b.up.y, 0.5f);
         if (total > 0.0f) held = saturate(force / total);
         if (!a.engine) {  // autorotation: flat blades keep the rotor turning, pulled only to flare over the ground
             a.holding = false;
-            RaycastOptions options;
-            options.ignore = b.entity;
             const float reach = b.height + 1.0f + b.velocity.y * b.velocity.y / 12.0f;
-            if (!context.physics.raycast3d(world, b.com, {0, -1, 0}, reach, options)) held = 0.0f;
+            if (!ground_below(context, b, hung, b.com, reach)) held = 0.0f;
         }
     } else {
         a.holding = false;
@@ -368,12 +396,12 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         const float wantYaw = b.inertia.y * 4.0f * (steer * clamp(a.yawRate, 1.0f, 360.0f) * kDegToRad - turnRate);
         p = lerp(p, byPitch > 0.0f ? clamp(wantPitch / byPitch, -1.0f, 1.0f) : 0.0f, aid);
         r = lerp(r, byRoll > 0.0f ? clamp(wantRoll / byRoll, -1.0f, 1.0f) : 0.0f, aid);
-        if (tail && !mixed) {
-            y = wantYaw;  // Nm: the tail rotor takes it below
+        if (tail) {
+            y = wantYaw;  // Nm: the tail rotors take it below
         } else {
             y = lerp(y, byYaw > 0.0f ? clamp(wantYaw / byYaw, -1.0f, 1.0f) : 0.0f, aid);
         }
-    } else if (tail && !mixed) {
+    } else if (tail) {
         y = 0.0f;
     }
 
@@ -385,7 +413,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         if (mixed && collective > 0.0f) {
             if (armZ > 1e-3f) share += kMixShare * p * dot(to, b.forward) / armZ;
             if (armX > 1e-3f) share -= kMixShare * r * dot(to, b.right) / armX;
-            share += kMixShare * y * l.sign;
+            if (!tail) share += kMixShare * y * l.sign;
         } else if (!mixed && !tail && mains.size() == 2) {
             share += 0.15f * y * l.sign;
         }
@@ -423,22 +451,23 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         l.thrust = thrust;
     }
 
-    if (tail && arm > 0.1f) {
-        Lifter& l = tails.front();
-        const float facing = dot(l.axis, b.right);
-        float push = 0.0f;
-        if (l.full > 0.0f && std::fabs(facing) > 0.1f) {
-            float main = 0.0f;
-            for (const Lifter& m : mains)
-                main += m.sign * read.get<Rotor>(m.entity)->torqueRatio * m.collective * m.full;
-            // Raw, the pedals turn around what cancels the torque of the main rotor (as the mixing of a real one does).
-            const float raw = main / arm - steer * 0.5f * l.full;
-            const float helped = aid > 0.0f && !onGround ? (main - y) / arm : raw;
-            push = clamp(lerp(raw, helped, aid), -l.full, l.full);
+    if (tail && arm > 0.1f) {  // several tail rotors share the push
+        float main = 0.0f;
+        for (const Lifter& m : mains) main += m.sign * read.get<Rotor>(m.entity)->torqueRatio * m.collective * m.full;
+        float most = 0.0f;
+        for (const Lifter& l : tails) most += l.full;
+        // Raw, the pedals turn around what cancels the torque of the main rotor (as the mixing of a real one does).
+        const float raw = main / arm - steer * 0.5f * most;
+        const float helped = aid > 0.0f && !onGround ? (main - y) / arm : raw;
+        const float wanted = lerp(raw, helped, aid);
+        for (Lifter& l : tails) {
+            const float facing = dot(l.axis, b.right);
+            float push = 0.0f;
+            if (l.full > 0.0f && std::fabs(facing) > 0.1f) push = clamp(wanted * (l.full / most), -l.full, l.full);
+            l.collective = l.full > 0.0f ? clamp(push / (l.full * (facing < 0.0f ? -1.0f : 1.0f)), -1.0f, 1.0f) : 0.0f;
+            l.thrust = l.collective * l.full;
+            if (l.thrust != 0.0f) context.physics.apply_force_at_point(world, b.entity, l.axis * l.thrust, l.at);
         }
-        l.collective = l.full > 0.0f ? clamp(push / (l.full * (facing < 0.0f ? -1.0f : 1.0f)), -1.0f, 1.0f) : 0.0f;
-        l.thrust = l.collective * l.full;
-        if (l.thrust != 0.0f) context.physics.apply_force_at_point(world, b.entity, l.axis * l.thrust, l.at);
     }
 }
 
@@ -580,6 +609,14 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
                     if (r.speed == l.speed && r.collective == l.collective && r.thrust == l.thrust &&
                         r.spinAngle == angle)
                         continue;
+                    // The visual turns by as much as the rotor did, on top of whatever yaw it was given.
+                    const Entity visual = r.visual;
+                    const float by = l.speed * 1700.0f * dt * l.sign;
+                    if (by != 0.0f && !visual.is_null() && visual != l.entity && read.alive(visual) &&
+                        !read.get<RigidBody3D>(visual) && read.get<Transform>(visual)) {
+                        Transform& t = *world.get<Transform>(visual);
+                        t.rotation.y = std::fmod(finite_or_zero(t.rotation.y) + by, 360.0f);
+                    }
                     Rotor& out = *world.get<Rotor>(l.entity);
                     out.speed = l.speed;
                     out.collective = l.collective;
@@ -608,9 +645,8 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
 void AirFamily::after_step(const VehicleContext& context) {
     World& world = context.world;
     const World& read = world;
-    std::vector<Entity> pilots, rotors;
+    std::vector<Entity> pilots;
     world.each<Aircraft>([&](Entity e, Aircraft&) { pilots.push_back(e); });
-    world.each<Rotor>([&](Entity e, Rotor&) { rotors.push_back(e); });
     for (const Entity e : pilots) {
         const Vehicle* v = read.get<Vehicle>(e);
         const std::optional<Body> b = body_of(read, e);
@@ -618,24 +654,20 @@ void AirFamily::after_step(const VehicleContext& context) {
         const float speed = finite_or_zero(dot(b->velocity, b->forward));
         if (v->speed != speed) world.get<Vehicle>(e)->speed = speed;
     }
-    for (const Entity e : rotors) {
-        const Rotor& r = *read.get<Rotor>(e);
-        const Entity visual = r.visual;
-        if (visual.is_null() || visual == e || !read.alive(visual) || read.get<RigidBody3D>(visual)) continue;
-        const Transform* t = read.get<Transform>(visual);
-        const float turn = r.spin == RotorSpin::Ccw ? r.spinAngle : -r.spinAngle;
-        if (t && t->rotation.y != turn) world.get<Transform>(visual)->rotation.y = turn;
-    }
 }
 
 bool AirFamily::describe(const World& world, const Physics& physics, Entity e, Json& out) const {
     const Vehicle* v = world.get<Vehicle>(e);
     if (!v || !carries_aircraft(world, e)) return false;
     const Aircraft* a = world.get<Aircraft>(e);
-    out["kind"] = "aircraft";
-    out["speed"] = round3(v->speed);
-    out["speedKmh"] = round3(v->speed * 3.6f);
-    out["sleeping"] = physics.sleeping3d(e);
+    // A car or a boat with a spoiler stays what it is: it only gets the list of what the air pushes.
+    const bool flies = a || (v->kind != VehicleKind::Boat && !any_wheel(world, parts_of(world, e), false));
+    if (flies) {
+        out["kind"] = "aircraft";
+        out["speed"] = round3(v->speed);
+        out["speedKmh"] = round3(v->speed * 3.6f);
+        out["sleeping"] = physics.sleeping3d(e);
+    }
     if (a) {
         out["airspeed"] = round3(a->airspeed);
         out["altitude"] = round3(a->altitude);
@@ -684,6 +716,11 @@ bool AirFamily::describe(const World& world, const Physics& physics, Entity e, J
                                   {"power", round3(p->power)},
                                   {"thrust", round3(p->thrust)}});
         }
+    }
+    if (!flies) {
+        if (!surfaces.empty()) out["surfaces"] = std::move(surfaces);
+        if (!rotors.empty()) out["rotors"] = std::move(rotors);
+        return true;
     }
     Json why = Json::array();
     const RigidBody3D* body = world.get<RigidBody3D>(e);

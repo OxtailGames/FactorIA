@@ -2127,7 +2127,9 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
         const bool tail = u.fields.value("role", std::string()) == "tail";
         const float radius = u.fields.value("radius", 0.0f);
         for (const craft::Part& p : measured.parts) {
-            if (p.kind != (tail ? craft::Kind::TailRotor : craft::Kind::Rotor) || p.entity.empty()) continue;
+            const bool blades = p.kind == (tail ? craft::Kind::TailRotor : craft::Kind::Rotor) ||
+                                (preset.shape == craft::Shape::Drone && p.kind == craft::Kind::Propeller);
+            if (!blades || p.entity.empty()) continue;
             const Entity e = w.find_by_id(p.entity);
             if (e.is_null() || length((p.lo + p.hi) * 0.5f - u.position) > 0.6f * radius) continue;
             // Rotor.visual turns its own Transform.rotation.y about its own origin.
