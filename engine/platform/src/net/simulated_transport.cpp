@@ -120,8 +120,10 @@ private:
         }
         for (std::size_t i = 0; i < times_.size(); ++i) {
             heldBytes_ += bytes;
-            if (i + 1 < times_.size()) incoming_.emplace(times_[i], e);
-            else incoming_.emplace(times_[i], std::move(e));
+            if (i + 1 < times_.size())
+                incoming_.emplace(times_[i], e);
+            else
+                incoming_.emplace(times_[i], std::move(e));
         }
     }
 

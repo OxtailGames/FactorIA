@@ -26,9 +26,9 @@ struct NetIdentity {
 };
 
 struct UdpConfig {
-    std::string gameVersion;  // up to 32 bytes; both ends must run the same one
-    double timeoutSeconds = 10;    // silence that ends a connection, and the longest a client waits to get one
-    double keepAliveSeconds = 1;   // something is sent at least this often
+    std::string gameVersion;                // up to 32 bytes; both ends must run the same one
+    double timeoutSeconds = 10;             // silence that ends a connection, and the longest a client waits to get one
+    double keepAliveSeconds = 1;            // something is sent at least this often
     std::size_t maxQueuedBytes = 8u << 20;  // per peer: send() fails beyond it
     u32 rekeyAfterPackets = 1u << 24;       // new keys after this many datagrams
     // The limits of a server.
@@ -59,9 +59,8 @@ Result<std::unique_ptr<UdpTransport>> listen_udp(const std::vector<Address>& add
                                                  const UdpConfig& config);
 // A client on a real UDP socket. `server` is "host:port", "1.2.3.4:port" or "[::1]:port"; a name is resolved on a thread
 // of its own, so this returns at once and a name that does not resolve is a Disconnected event (Failed).
-Result<std::unique_ptr<UdpTransport>> connect_udp(std::string_view server,
-                                                  const std::optional<crypto::Ed25519PublicKey>& serverKey,
-                                                  const UdpConfig& config);
+Result<std::unique_ptr<UdpTransport>>
+connect_udp(std::string_view server, const std::optional<crypto::Ed25519PublicKey>& serverKey, const UdpConfig& config);
 
 // < 0, 0 or > 0 as version `a` is older than, equal to or newer than `b` (numbers compare as numbers: 1.9 < 1.10).
 int compare_versions(std::string_view a, std::string_view b);

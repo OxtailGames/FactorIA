@@ -250,8 +250,8 @@ bool Connection::on_message(const wire::Frame& f, EventQueue& events) {
         if (unreliableParts_.count(key) == 0) {
             // A new one: others make room (a datagram of theirs was lost, or they would be complete).
             const std::size_t bytes = std::size_t(f.count) * wire::kFragmentBytes;
-            while (!unreliableParts_.empty() && (unreliableParts_.size() >= kUnreliableParts ||
-                                                 heldUnreliableBytes_ + bytes > kUnreliableBytes)) {
+            while (!unreliableParts_.empty() &&
+                   (unreliableParts_.size() >= kUnreliableParts || heldUnreliableBytes_ + bytes > kUnreliableBytes)) {
                 heldUnreliableBytes_ -= unreliableParts_.begin()->second.data.size();
                 unreliableParts_.erase(unreliableParts_.begin());
             }
@@ -280,8 +280,10 @@ bool Connection::on_message(const wire::Frame& f, EventQueue& events) {
     const auto found = s.pending.find(seq);
     if (whole && found == s.pending.end() && (!ordered || seq == s.next)) {
         deliver(f, std::vector<u8>(f.data.begin(), f.data.end()), events);
-        if (ordered) ++s.next;
-        else s.delivered.insert(seq);
+        if (ordered)
+            ++s.next;
+        else
+            s.delivered.insert(seq);
     } else {
         const std::size_t bytes = whole ? f.data.size() : std::size_t(f.count) * wire::kFragmentBytes;
         if (found == s.pending.end() && heldReliableBytes_ + bytes > kAcceptBytes) {
@@ -351,8 +353,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
     for (auto it = sent_.begin(); it != sent_.end() && it->counter <= f.largest;) {
         const u64 age = f.largest - it->counter;
         bool acked = age == 0;
-        if (!acked && age - 1 < f.bits.size() * 8)
-            acked = (f.bits[std::size_t((age - 1) / 8)] >> ((age - 1) % 8)) & 1u;
+        if (!acked && age - 1 < f.bits.size() * 8) acked = (f.bits[std::size_t((age - 1) / 8)] >> ((age - 1) % 8)) & 1u;
         if (!acked) {
             ++it;
             continue;
@@ -385,8 +386,10 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
     largestAcked_ = anyAcked_ ? std::max(largestAcked_, f.largest) : f.largest;
     anyAcked_ = true;
     if (ackedBytes != 0 && limited) {
-        if (cwnd_ < ssthresh_) cwnd_ += double(ackedBytes);
-        else cwnd_ += double(wire::kBaseMtu) * double(ackedBytes) / cwnd_;
+        if (cwnd_ < ssthresh_)
+            cwnd_ += double(ackedBytes);
+        else
+            cwnd_ += double(wire::kBaseMtu) * double(ackedBytes) / cwnd_;
         cwnd_ = std::min(cwnd_, kMaxWindow);
     }
     detect_losses(nowUs);
@@ -454,9 +457,8 @@ Result<void> Connection::send(std::span<const u8> data, const SendOptions& optio
     m->priority = options.priority;
     m->queuedUs = nowUs;
     m->data.assign(data.begin(), data.end());
-    m->fragments = u16(data.size() <= wire::kFragmentBytes
-                           ? 1
-                           : (data.size() + wire::kFragmentBytes - 1) / wire::kFragmentBytes);
+    m->fragments =
+        u16(data.size() <= wire::kFragmentBytes ? 1 : (data.size() + wire::kFragmentBytes - 1) / wire::kFragmentBytes);
     OutStream& s = outStreams_[stream_of(u8(m->delivery), m->channel)];
     m->seq = s.nextSeq++;
     if (is_reliable(m->delivery)) {
@@ -603,9 +605,8 @@ void Connection::update(u64 nowUs, Sender& out) {
                 const bool reliable = is_reliable(m.delivery);
                 const bool stale =
                     reliable ? m.acked[head.index]
-                             : nowUs - m.queuedUs > kUnreliableLifeUs ||
-                                   (m.delivery == Delivery::UnreliableSequenced &&
-                                    m.seq < latestSequencedOut_[m.channel]);
+                             : nowUs - m.queuedUs > kUnreliableLifeUs || (m.delivery == Delivery::UnreliableSequenced &&
+                                                                          m.seq < latestSequencedOut_[m.channel]);
                 if (stale) {
                     if (!reliable) finish(m);
                     queue.pop_front();
@@ -626,8 +627,10 @@ void Connection::update(u64 nowUs, Sender& out) {
                 w.u16_(u16(size));
                 w.bytes(std::span<const u8>(m.data).subspan(at, size));
                 eliciting = true;
-                if (reliable) carried.push_back(head);
-                else if (head.index + 1 == m.fragments) finish(m);
+                if (reliable)
+                    carried.push_back(head);
+                else if (head.index + 1 == m.fragments)
+                    finish(m);
                 queue.pop_front();
             }
         }

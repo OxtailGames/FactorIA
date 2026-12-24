@@ -21,8 +21,9 @@ const char* reason_name(DisconnectReason reason) {
 }
 
 u64 clock_us() {
-    return u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                   .count());
+    return u64(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
 }
 
 namespace {
@@ -76,7 +77,8 @@ public:
     }
 
     Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
-        if (!connected_ || !link_->open || peer != 1) return make_error("net: no connected peer " + std::to_string(peer));
+        if (!connected_ || !link_->open || peer != 1)
+            return make_error("net: no connected peer " + std::to_string(peer));
         if (data.size() > kMaxMessageBytes)
             return make_error("net: a message of " + std::to_string(data.size()) + " bytes", "The limit is 1 MiB.");
         if (options.channel >= kChannels || options.priority >= kPriorities)

@@ -108,13 +108,13 @@ struct Handshake {
     u8 type = 0;
     u16 protocol = 0;
     Nonce16 clientNonce{};
-    std::string_view gameVersion;       // HELLO, CONNECT, REJECT (points into the datagram)
-    u32 slot = 0;                       // CHALLENGE, CONNECT
-    Nonce16 cookie{};                   // CHALLENGE, CONNECT
-    crypto::X25519Key ephemeral{};      // CONNECT (the client's), ACCEPT (the server's)
-    crypto::Ed25519PublicKey identity{};  // ACCEPT
+    std::string_view gameVersion;          // HELLO, CONNECT, REJECT (points into the datagram)
+    u32 slot = 0;                          // CHALLENGE, CONNECT
+    Nonce16 cookie{};                      // CHALLENGE, CONNECT
+    crypto::X25519Key ephemeral{};         // CONNECT (the client's), ACCEPT (the server's)
+    crypto::Ed25519PublicKey identity{};   // ACCEPT
     crypto::Ed25519Signature signature{};  // ACCEPT
-    u8 code = 0;                        // REJECT
+    u8 code = 0;                           // REJECT
 };
 
 // False when the datagram is not a whole handshake message of this magic. HELLO and CONNECT shorter than

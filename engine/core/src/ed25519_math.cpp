@@ -476,7 +476,8 @@ void montgomery_ladder(uint8_t out[32], const uint8_t scalar[32], const uint8_t 
     fe_invert(t, z2);  // 0 stays 0: a point of small order gives all zeros
     fe_mul(x2, x2, t);
     fe_tobytes(out, x2);
-    for (Fe* f : {&x2, &z2, &x3, &z3, &a, &aa, &b, &bb, &e, &c, &d, &da, &cb, &t}) fa::crypto::secure_zero(f->v, sizeof f->v);
+    for (Fe* f : {&x2, &z2, &x3, &z3, &a, &aa, &b, &bb, &e, &c, &d, &da, &cb, &t})
+        fa::crypto::secure_zero(f->v, sizeof f->v);
 }
 
 // ---- Scalars -----------------------------------------------------------------------------------------------------------

@@ -50,9 +50,12 @@ struct End {
     void collect() {
         Event e;
         while (transport && transport->poll(e)) {
-            if (e.type == Event::Type::Connected) connected.push_back(std::move(e));
-            else if (e.type == Event::Type::Disconnected) disconnected.push_back(std::move(e));
-            else messages.push_back(std::move(e));
+            if (e.type == Event::Type::Connected)
+                connected.push_back(std::move(e));
+            else if (e.type == Event::Type::Disconnected)
+                disconnected.push_back(std::move(e));
+            else
+                messages.push_back(std::move(e));
         }
     }
     PeerId peer() const { return connected.empty() ? 0 : connected.back().peer; }
@@ -121,8 +124,8 @@ TEST_CASE("net: addresses are parsed and written, names are not looked up") {
     CHECK(at("[fe80::1%3]:9").scope == 3);
     CHECK(at("127.0.0.1:80") == Address::loopback(Address::Family::IPv4, 80));
     CHECK(at("[::1]:80") == Address::loopback(Address::Family::IPv6, 80));
-    for (const char* bad : {"", "localhost:80", "1.2.3:4", "1.2.3.256", "01.2.3.4", "[::1", "[:::]", "1:2:3:4:5:6:7:8:9",
-                            "127.0.0.1:65536", "127.0.0.1:x", "[::1]x"}) {
+    for (const char* bad : {"", "localhost:80", "1.2.3:4", "1.2.3.256", "01.2.3.4", "[::1", "[:::]",
+                            "1:2:3:4:5:6:7:8:9", "127.0.0.1:65536", "127.0.0.1:x", "[::1]x"}) {
         CAPTURE(bad);
         CHECK_FALSE(Address::parse(bad).ok());
     }
@@ -227,8 +230,10 @@ TEST_CASE("net: with loss, duplicates, reordering and jitter every reliable mess
         CHECK(e.data == numbered(n, n % 100 == 0 ? 5000 : 40));
         if (e.delivery == Delivery::ReliableOrdered) {
             CHECK(e.channel == n % 2);
-            if (lastOrdered.count(e.channel) != 0) CHECK(n == lastOrdered[e.channel] + 2);
-            else CHECK(n == e.channel);
+            if (lastOrdered.count(e.channel) != 0)
+                CHECK(n == lastOrdered[e.channel] + 2);
+            else
+                CHECK(n == e.channel);
             lastOrdered[e.channel] = n;
         } else if (e.delivery == Delivery::ReliableUnordered) {
             CHECK(unordered.insert(n).second);
@@ -417,8 +422,8 @@ TEST_CASE("net: a client only talks to the server whose key it was given") {
     w.listen();
     crypto::Ed25519Seed other{};
     other[0] = 9;
-    auto c = UdpTransport::connect(w.net.open(at("10.0.0.2:5000")), w.serverAt, NetIdentity::from_seed(other).publicKey,
-                                   {});
+    auto c =
+        UdpTransport::connect(w.net.open(at("10.0.0.2:5000")), w.serverAt, NetIdentity::from_seed(other).publicKey, {});
     REQUIRE(c.ok());
     w.client.transport = std::move(*c);
     REQUIRE(w.until(5, [&] { return !w.client.disconnected.empty(); }));
@@ -440,8 +445,10 @@ TEST_CASE("net: ten thousand attempts from false addresses keep nothing") {
     std::vector<std::vector<u8>> seen;
     std::size_t largestAnswer = 0;
     w.net.set_intercept([&](const Address& from, const Address&, std::vector<u8>& data) {
-        if (from == w.serverAt) largestAnswer = std::max(largestAnswer, data.size());
-        else if (seen.size() < 4) seen.push_back(data);
+        if (from == w.serverAt)
+            largestAnswer = std::max(largestAnswer, data.size());
+        else if (seen.size() < 4)
+            seen.push_back(data);
         return true;
     });
     // A real client's HELLO, without a server answer reaching it.
@@ -590,8 +597,10 @@ TEST_CASE("net: the pair in memory and the simulator over it keep each delivery'
     std::vector<u32> ordered;
     std::size_t lossy = 0;
     for (const Event& ev : got)
-        if (ev.delivery == Delivery::ReliableOrdered) ordered.push_back(number_of(ev.data));
-        else ++lossy;
+        if (ev.delivery == Delivery::ReliableOrdered)
+            ordered.push_back(number_of(ev.data));
+        else
+            ++lossy;
     REQUIRE(ordered.size() == 100);
     for (u32 i = 0; i < 100; ++i) CHECK(ordered[i] == i);
     CHECK(lossy > 40);
@@ -644,8 +653,10 @@ void loopback_round_trip(Address::Family family) {
         }
         while ((*client)->poll(e)) {
             REQUIRE(e.type != Event::Type::Disconnected);
-            if (e.type == Event::Type::Connected) sent = (*client)->send(e.peer, large).ok();
-            else atClient += e.data == large ? 1 : 0;
+            if (e.type == Event::Type::Connected)
+                sent = (*client)->send(e.peer, large).ok();
+            else
+                atClient += e.data == large ? 1 : 0;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
@@ -695,8 +706,8 @@ TEST_CASE("net: a host name is resolved off the game thread") {
     const auto identity = NetIdentity::generate();
     auto server = listen_udp({Address::loopback(Address::Family::IPv4, 0)}, *identity, {});
     REQUIRE(server.ok());
-    auto client = connect_udp("localhost:" + std::to_string((*server)->local_addresses().front().port),
-                              identity->publicKey, {});
+    auto client =
+        connect_udp("localhost:" + std::to_string((*server)->local_addresses().front().port), identity->publicKey, {});
     REQUIRE(client.ok());
     bool connected = false;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);

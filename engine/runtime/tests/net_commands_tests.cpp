@@ -82,8 +82,8 @@ TEST_CASE("net commands: the connections of the engine, and a bad network on the
     sockets.push_back(network.open(at));
     auto server = net::UdpTransport::listen(std::move(sockets), *identity, {});
     REQUIRE(server.ok());
-    auto client = net::UdpTransport::connect(network.open(*net::Address::parse("10.0.0.2:7000")), at,
-                                             identity->publicKey, {});
+    auto client =
+        net::UdpTransport::connect(network.open(*net::Address::parse("10.0.0.2:7000")), at, identity->publicKey, {});
     REQUIRE(client.ok());
     auto [left, right] = net::make_memory_pair();
     auto host = engine.net_hub().add("host", std::move(*server));

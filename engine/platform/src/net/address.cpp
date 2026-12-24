@@ -108,7 +108,8 @@ bool Address::operator<(const Address& o) const {
 std::string Address::host() const {
     char buf[64];
     if (family == Family::IPv4) {
-        std::snprintf(buf, sizeof buf, "%u.%u.%u.%u", unsigned(ip[0]), unsigned(ip[1]), unsigned(ip[2]), unsigned(ip[3]));
+        std::snprintf(buf, sizeof buf, "%u.%u.%u.%u", unsigned(ip[0]), unsigned(ip[1]), unsigned(ip[2]),
+                      unsigned(ip[3]));
         return buf;
     }
     if (family != Family::IPv6) return {};

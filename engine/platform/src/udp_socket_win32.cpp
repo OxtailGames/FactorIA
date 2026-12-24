@@ -91,7 +91,8 @@ public:
             sockaddr_storage address{};
             int size = int(sizeof address);
             char buffer[kMaxDatagramBytes + 1];
-            const int n = ::recvfrom(socket_, buffer, int(sizeof buffer), 0, reinterpret_cast<sockaddr*>(&address), &size);
+            const int n =
+                ::recvfrom(socket_, buffer, int(sizeof buffer), 0, reinterpret_cast<sockaddr*>(&address), &size);
             if (n == SOCKET_ERROR) {
                 if (WSAGetLastError() == WSAEWOULDBLOCK) return false;
                 ++errors;
@@ -120,7 +121,8 @@ public:
             ipv6_mreq m{};
             std::memcpy(&m.ipv6mr_multiaddr, group.ip.data(), 16);
             m.ipv6mr_interface = group.scope;
-            rc = setsockopt(socket_, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&m), int(sizeof m));
+            rc = setsockopt(socket_, IPPROTO_IPV6, IPV6_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&m),
+                            int(sizeof m));
         }
         if (rc != 0) return make_error(os_error("join the multicast group", group));
         return {};

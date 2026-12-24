@@ -224,7 +224,8 @@ public:
 
     Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
         const auto it = peers_.find(peer);
-        if (it == peers_.end() || it->second.reported) return make_error("net: no connected peer " + std::to_string(peer));
+        if (it == peers_.end() || it->second.reported)
+            return make_error("net: no connected peer " + std::to_string(peer));
         return it->second.connection->send(data, options, now_);
     }
 
@@ -421,7 +422,8 @@ private:
         p.clientNonce = m.clientNonce;
         p.createdUs = now_;
         wire::encode_handshake(accept, p.accept);
-        p.connection = std::make_unique<Connection>(p.id, keys->toClient, keys->toServer, connection_config(config_), now_);
+        p.connection =
+            std::make_unique<Connection>(p.id, keys->toClient, keys->toServer, connection_config(config_), now_);
         sockets_[socket]->send(from, p.accept);
         pending_[from] = std::move(p);
     }
@@ -522,8 +524,10 @@ public:
         std::thread([state = resolve_, host, port] {
             auto result = resolve_blocking(host, port);
             const std::lock_guard<std::mutex> lock(state->mutex);
-            if (result.ok()) state->addresses = std::move(*result);
-            else state->error = result.error().message;
+            if (result.ok())
+                state->addresses = std::move(*result);
+            else
+                state->error = result.error().message;
             state->done = true;
         }).detach();
     }
@@ -602,8 +606,7 @@ private:
         events_.push(disconnected(1, reason, std::move(text)));
     }
     void ended() {
-        if (state_ == State::Open)
-            events_.push(disconnected(1, connection_->reason(), connection_->reason_text()));
+        if (state_ == State::Open) events_.push(disconnected(1, connection_->reason(), connection_->reason_text()));
         state_ = State::Closed;
     }
 
@@ -709,8 +712,8 @@ private:
         const std::string theirs(m.gameVersion), ours = config_.gameVersion;
         std::string text;
         if (m.protocol != wire::kProtocolVersion) {
-            const std::string numbers = "server " + std::to_string(m.protocol) + ", this game " +
-                                        std::to_string(wire::kProtocolVersion);
+            const std::string numbers =
+                "server " + std::to_string(m.protocol) + ", this game " + std::to_string(wire::kProtocolVersion);
             text = m.protocol < wire::kProtocolVersion
                        ? "the server runs an older network protocol (" + numbers + "): update the server"
                        : "this game runs an older network protocol (" + numbers + "): update the game";

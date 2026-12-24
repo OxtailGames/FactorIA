@@ -252,8 +252,10 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
     if (options.broadcast) set_int(fd, SOL_SOCKET, SO_BROADCAST, 1);
     if (options.dontFragment) {
 #if defined(__linux__)
-        if (v4) set_int(fd, IPPROTO_IP, IP_MTU_DISCOVER, IP_PMTUDISC_PROBE);
-        else set_int(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, IPV6_PMTUDISC_PROBE);
+        if (v4)
+            set_int(fd, IPPROTO_IP, IP_MTU_DISCOVER, IP_PMTUDISC_PROBE);
+        else
+            set_int(fd, IPPROTO_IPV6, IPV6_MTU_DISCOVER, IPV6_PMTUDISC_PROBE);
 #else
 #if defined(IP_DONTFRAG)
         if (v4) set_int(fd, IPPROTO_IP, IP_DONTFRAG, 1);

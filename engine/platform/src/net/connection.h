@@ -114,9 +114,7 @@ private:
         std::map<u64, std::shared_ptr<OutMessage>> unacked;  // reliable
     };
 
-    static bool is_reliable(Delivery d) {
-        return d == Delivery::ReliableOrdered || d == Delivery::ReliableUnordered;
-    }
+    static bool is_reliable(Delivery d) { return d == Delivery::ReliableOrdered || d == Delivery::ReliableUnordered; }
     static std::size_t stream_of(u8 delivery, u8 channel) { return std::size_t(delivery) * kChannels + channel; }
 
     void die(DisconnectReason reason, std::string text);

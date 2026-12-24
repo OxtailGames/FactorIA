@@ -57,8 +57,8 @@ double number_arg(const Json& a, const char* key, double max, const char* comman
     const double d = v.is_number() ? v.get<double>() : 0;
     if (!v.is_number() || !(d >= 0 && d <= max))
         throw CommandError("invalid_argument",
-                           std::string(command) + ": " + key + ": " + describe_json_value(v) + " is not a number from 0 to " +
-                               std::to_string(static_cast<long long>(max)) + ".",
+                           std::string(command) + ": " + key + ": " + describe_json_value(v) +
+                               " is not a number from 0 to " + std::to_string(static_cast<long long>(max)) + ".",
                            std::string("Pass \"") + key + "\" as a number in that range.");
     return d;
 }
@@ -99,8 +99,7 @@ Json peer_json(const net::Transport& t, net::PeerId id, const net::PeerStats& s)
 void register_net_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
-        {"net.stats",
-         "The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.",
+        {"net.stats", "The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.",
          "Returns {transports: [{name, kind, simulated, peers: [{id, address, rttMs, jitterMs, lossPercent, "
          "bytesSent, bytesReceived, packetsSent, packetsReceived, packetsLost, queuedBytes, inFlightBytes, "
          "congestionWindowBytes, mtu, pressure, connectedSeconds}]}]}. `pressure` is how full a send queue is, 0..1. "
@@ -121,11 +120,11 @@ void register_net_commands(Engine& engine, Engine::Impl& I) {
                 Json peers = Json::array();
                 for (const net::PeerId id : t.peers())
                     if (const auto s = t.stats(id)) peers.push_back(peer_json(t, id, *s));
-                list.push_back(Json::object({{"name", name},
-                                             {"kind", std::string(t.kind())},
-                                             {"simulated", conditions_json(I.netHub.conditions(name),
-                                                                           I.netHub.seed(name))},
-                                             {"peers", std::move(peers)}}));
+                list.push_back(
+                    Json::object({{"name", name},
+                                  {"kind", std::string(t.kind())},
+                                  {"simulated", conditions_json(I.netHub.conditions(name), I.netHub.seed(name))},
+                                  {"peers", std::move(peers)}}));
             }
             return Json::object({{"transports", std::move(list)}});
         });
@@ -133,7 +132,8 @@ void register_net_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.simulate",
          "Makes the engine's real-time network bad on purpose: delay, jitter, loss, duplicates, reorder, bandwidth.",
-         "The conditions are replaced by the ones passed (what is left out is 0, so {} ends the simulation). Delays are "
+         "The conditions are replaced by the ones passed (what is left out is 0, so {} ends the simulation). Delays "
+         "are "
          "one way and apply to what this engine sends and receives, so the round trip grows by twice delayMs; loss, "
          "duplicate and reorder are chances from 0 to 1, drawn from `seed`. Without `transport` it applies to every "
          "connection, those opened later too. Returns {simulated, transports: [names]}. Example: net.simulate "
@@ -152,10 +152,9 @@ void register_net_commands(Engine& engine, Engine::Impl& I) {
                "transport":{"type":"string","description":"Only this transport (its name in net.stats); without it, all and later ones."}}})"),
          false, "net"},
         [&I](const Json& a) {
-            check_args_known(a,
-                             {"delayMs", "jitterMs", "loss", "duplicate", "reorder", "bandwidthKbps", "seed",
-                              "transport"},
-                             "net.simulate");
+            check_args_known(
+                a, {"delayMs", "jitterMs", "loss", "duplicate", "reorder", "bandwidthKbps", "seed", "transport"},
+                "net.simulate");
             net::Conditions c;
             c.delayMs = number_arg(a, "delayMs", kMaxDelayMs, "net.simulate");
             c.jitterMs = number_arg(a, "jitterMs", kMaxDelayMs, "net.simulate");
@@ -171,8 +170,7 @@ void register_net_commands(Engine& engine, Engine::Impl& I) {
             const std::string only = transport_arg(a, I.netHub, "net.simulate");
             I.netHub.simulate(c, static_cast<u64>(seed), only);
             const std::vector<std::string> names = only.empty() ? I.netHub.names() : std::vector<std::string>{only};
-            return Json::object(
-                {{"simulated", conditions_json(c, static_cast<u64>(seed))}, {"transports", names}});
+            return Json::object({{"simulated", conditions_json(c, static_cast<u64>(seed))}, {"transports", names}});
         });
 }
 
