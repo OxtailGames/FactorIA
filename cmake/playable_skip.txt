@@ -627,3 +627,5 @@ case: 3d sleep: a kinematic body wakes and pushes a sleeping box when no other d
 case: a half turn takes a 3D collider's offset with it
 case: prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff
 case: the joints inside a prefab join the entities of their own instance
+# vehicle_trailer_bike_tests.cpp: trailers and motorbikes need the 3D physics and its joints
+file: vehicle_trailer_bike_tests.cpp

@@ -837,6 +837,14 @@
       const id = typeof wheel === "string" ? wheel : wheel?.id;
       fa.call("vehicle.set", { entity: N.idOf(this.$h), wheel: id, enabled: !!enabled });
     }
+    hitch(options) {
+      const args = { entity: N.idOf(this.$h) };
+      const other = options?.other;
+      if (other !== undefined && other !== null) args.other = typeof other === "string" ? other : other.id;
+      if (options?.range !== undefined && options.range !== null) args.range = +options.range;
+      return fa.call("vehicle.hitch", args);
+    }
+    unhitch() { return fa.call("vehicle.unhitch", { entity: N.idOf(this.$h) }).trailers; }
     on(name, fn) { return addEntityListener("vehicle." + name, fn, this.$h); }
   }
 

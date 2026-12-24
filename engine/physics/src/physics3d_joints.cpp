@@ -446,6 +446,10 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
                         (jt->type == JointType3D::SixDof && j.sigSwingAxis != swingAxis));
         const bool replaced = j.built && (jt->referenceBody != j.seenBody || !(jt->reference == j.seenRecord));
         const bool changed = !j.built || edited || replaced || j.seqA != a.seq || j.seqB != (b ? b->seq : 0);
+        // A new reference written together with the settings it was taken with (move_joint3d_anchor) is kept: the joint is
+        // not taken anew from the pose, and a sleeping pair is woken to follow the point that moved.
+        const bool moved = edited && replaced && record_matches(*jt);
+        if (moved) wake_both();
         // Made anew while it was holding the same two bodies the same way: what they move with is still its doing.
         const bool held = j.built && j.type == jt->type && j.conn == jt->connected;
         j.seqA = a.seq;
@@ -514,7 +518,7 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             if (!j.built) j.settling = kBreakGrace;
             j.wokeTarget = target;
             j.restTime = 0.0f;
-            const bool saved = !edited && record_matches(*jt);
+            const bool saved = moved || (!edited && record_matches(*jt));
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
             if (saved || held) carried_from_velocity(j, a, b);
@@ -1427,3 +1431,50 @@ void Physics3D::finish_joints(World& world, float dt) {
 }
 
 }  // namespace fa::detail
+
+namespace fa {
+
+// The record layout of Joint3D.reference is described at the top of this file.
+void write_joint3d_reference(Joint3D& joint, Quat rest) {
+    using namespace detail;
+    const Vec3 axis = finite_vec(joint.axis), anchor = finite_vec(joint.anchor),
+               other = finite_vec(joint.connectedAnchor);
+    const Quat q = normalize(rest);
+    std::vector<float> r = {kRecordVersion,
+                            static_cast<float>(joint.type),
+                            axis.x,
+                            axis.y,
+                            axis.z,
+                            anchor.x,
+                            anchor.y,
+                            anchor.z,
+                            other.x,
+                            other.y,
+                            other.z,
+                            joint.autoAnchor ? 1.0f : 0.0f,
+                            q.x,
+                            q.y,
+                            q.z,
+                            q.w,
+                            0.0f,
+                            0.0f};
+    if (joint.type == JointType3D::SixDof) {
+        const Vec3 swing = finite_vec(joint.swingAxis);
+        r.insert(r.end(), {0.0f, 0.0f, 0.0f, swing.x, swing.y, swing.z});
+    }
+    joint.reference.assign(r.data(), r.size());
+    joint.referenceBody = joint.connected;
+}
+
+void move_joint3d_anchor(Joint3D& joint, Vec3 connectedAnchor) {
+    const bool record = detail::record_matches(joint);
+    joint.connectedAnchor = connectedAnchor;
+    if (!record) return;
+    std::vector<float> r(joint.reference.cdata(), joint.reference.cdata() + joint.reference.size());
+    r[8] = connectedAnchor.x;
+    r[9] = connectedAnchor.y;
+    r[10] = connectedAnchor.z;
+    joint.reference.assign(r.data(), r.size());
+}
+
+}  // namespace fa

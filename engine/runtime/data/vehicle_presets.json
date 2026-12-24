@@ -158,7 +158,7 @@
     },
     {
       "name": "motorbike",
-      "doc": "A road motorbike with its rider, two wheels on the centre line and rear drive, about 270 kg. The numbers do not keep it upright by themselves.",
+      "doc": "A road motorbike with its rider, two wheels on the centre line and rear drive, about 270 kg. The engine balances it and leans it in turns (Vehicle.stand, maxLean).",
       "nominal": {
         "size": [0.7, 1.15, 2.05], "clearance": 0.18, "wheelRadius": 0.31, "wheelWidth": 0.12, "rearWheelWidth": 0.17,
         "track": 0, "axles": [-0.72, 0.72], "mass": 270, "comHeight": 0.6, "frontWeight": 0.5,

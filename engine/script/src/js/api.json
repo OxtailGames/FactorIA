@@ -6318,6 +6318,14 @@
        "doc": "Takes a wheel off (it carries, drives and brakes nothing) or puts it back."
       },
       {
+       "sig": "hitch(options?: { other?: Entity | string; range?: number }): { trailer: string; tractor: string; hitch: string; distance: number }",
+       "doc": "Couples this vehicle (a trailer or a tractor) with the nearest free hitch within `range` metres (1 by default, at most 5), or with `other`, without a jump. Throws when nothing is in range or the trailer is turned past its joint's limits. See vehicle.hitch."
+      },
+      {
+       "sig": "unhitch(): string[]",
+       "doc": "Uncouples this vehicle from what pulls it, or every trailer coupled to it when nothing does; returns the ids of the trailers."
+      },
+      {
        "sig": "on(event: 'gear' | 'landed' | 'upset', fn: (data: any) => void): () => void",
        "doc": "This vehicle's events, in the fixed step: gear {id, from, gear}; landed {id, airTime, impact} after all wheels were off the ground for 0.25 s or more (impact: downward speed, m/s); upset {id} after 1 s nearly still on its side or roof. Returns a function that stops listening. world.on('vehicle.landed', ...) hears every vehicle."
       }

@@ -48,6 +48,9 @@ struct Mounted {
     bool active = false;      // enabled, on an active entity
     Suspension suspension;    // of its corner
     float angle = 0.0f;       // steering and toe of this step, degrees
+    // Its constraint of this step and the direction it was given: a later family (bikes) may turn it.
+    std::size_t constraint = 0;
+    Vec3 forward;
 };
 
 struct Rig {
@@ -468,7 +471,7 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     int carrying = 0;
     for (const Mounted& m : rig.wheels) carrying += m.active ? 1 : 0;
     for (std::size_t i = 0; i < rig.wheels.size(); ++i) {
-        const Mounted& m = rig.wheels[i];
+        Mounted& m = rig.wheels[i];
         const Wheel& w = *read.get<Wheel>(m.wheel);
         const TyreCurve& tyre = tyre_of(m.wheel, w);
         run.tyreLoose[i] = tyre.looseGrip;
@@ -480,6 +483,8 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
         c.anchor = {m.centre.x, m.centre.y + m.travel - m.suspension.sag, m.centre.z};
         c.up = {0, 1, 0};
         c.forward = {det::sin(rad), 0.0f, -det::cos(rad)};
+        m.constraint = wheels.size();
+        m.forward = c.forward;
         c.restLength = m.travel;
         c.radius = m.radius;
         c.cast = w.cast;
@@ -594,8 +599,11 @@ void WheeledFamily::after_step(const VehicleContext& context) {
         set_pose(read, e, rig);
         int grounded = 0;
         for (std::size_t i = 0; i < rig.wheels.size(); ++i) {
-            const Mounted& m = rig.wheels[i];
+            Mounted& m = rig.wheels[i];
             if (!read.alive(m.wheel) || !read.get<Wheel>(m.wheel)) continue;
+            if (m.active && m.constraint < context.wheels.size() && context.wheels[m.constraint].wheel == m.wheel)
+                if (const Vec3 f = context.wheels[m.constraint].forward; f != m.forward)
+                    m.angle = degrees(det::atan2(f.x, -f.z));
             const auto found = states.find(m.wheel.bits());
             const WheelState* s = m.active && found != states.end() ? found->second : nullptr;
             Wheel& w = *world.get<Wheel>(m.wheel);
@@ -683,6 +691,7 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
     const bool asleep = physics.sleeping3d(e);
     out["sleeping"] = asleep;
 
+    const bool engineless = vehicle_torque_curve(*v).empty();
     Json why = Json::array();
     const RigidBody3D* body = world.get<RigidBody3D>(e);
     if (!world.active_in_hierarchy(e)) why.push_back("the entity is inactive");
@@ -724,7 +733,7 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
             why.push_back("every wheel is disabled (Wheel.enabled or an inactive entity)");
         else if (enabled < static_cast<int>(rig.wheels.size()))
             why.push_back(std::to_string(static_cast<int>(rig.wheels.size()) - enabled) + " wheel(s) are disabled");
-        if (enabled > 0 && driven == 0)
+        if (enabled > 0 && driven == 0 && !engineless)
             why.push_back("no driven wheel: check Vehicle.drive and Wheel.driven");
         else if (driven > 0 && drivenOn == 0)
             why.push_back(grounded == 0
@@ -734,7 +743,17 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
     out["wheels"] = std::move(list);
     out["grounded"] = grounded;
 
-    if (vehicle_torque_curve(*v).empty()) why.push_back("Vehicle.torqueCurve is empty: the engine has no torque");
+    if (engineless) {
+        // Nothing about the gearbox or the throttle: a trailer has neither.
+        why.push_back("Vehicle.torqueCurve is empty: it has no engine. A trailer moves when what it is coupled to does "
+                      "(vehicle.hitch; coupledTo and follows say to what); a car needs a curve (vehicle.apply_preset)");
+        if (unit01(v->brake) > 0.001f) why.push_back("the brake is pressed");
+        if (unit01(v->handbrake) > 0.001f) why.push_back("the handbrake is on");
+        if (asleep) why.push_back("asleep, as a parked vehicle is: what pulls it wakes it");
+        out["moving"] = std::fabs(v->speed) > 0.1f;
+        out["why"] = std::fabs(v->speed) > 0.1f ? Json::array() : std::move(why);
+        return true;
+    }
     if (vehicle_gear_ratios(*v).empty()) why.push_back("Vehicle.gears is empty: no gear turns the wheels forwards");
     if (std::fabs(finite_or_zero(v->finalDrive)) <= 0.0f)
         why.push_back("Vehicle.finalDrive is 0: the engine does not reach the wheels");

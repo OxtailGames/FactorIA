@@ -57,7 +57,7 @@ What it starts from:
 
 The result has `RigidBody3D`, a box `Collider3D`, `Vehicle`, one child with a `Wheel` per wheel (`wheel_fl`, `wheel_fr`,
 `wheel_rl`, `wheel_rr`; `wheel_f`, `wheel_r` for a motorbike; `wheel_a1l`, `wheel_a1r`... with three axles or more) and,
-for the lorry, a `hitch` child at the back that marks where a trailer goes (no trailers are simulated). The vehicle
+for the lorry, a `hitch` child at the back that marks where a trailer goes ("Trailers" below). The vehicle
 faces -Z. A new one stands with its origin on the ground under the middle of its wheels.
 
 How it reads a model:
@@ -108,8 +108,7 @@ centre of that box, low and towards the axle that carries more weight. Lower it 
 | `kart` | 160 | 0.135 | 1.05 / 2 | rear | 1 | 22 | 4.5 | `kart` |
 
 The sizes are those of the preset's own shapes; on a model they are measured, and the engine, brakes and anti-roll bars
-are scaled to its mass and wheels. A motorbike is two wheels in line: these numbers do not keep it upright by
-themselves.
+are scaled to its mass and wheels. A motorbike is two wheels in line: the engine balances it ("Motorbikes" below).
 
 `feel` goes over any preset: `balanced` (the preset as written), `arcade` (more grip and roll stiffness, quicker
 steering that keeps more lock at speed, faster gear changes) or `simulation` (less grip and roll stiffness, slower
@@ -210,8 +209,79 @@ it back (`wheel`, `enabled`). Both need a player with 3D physics.
 - A moving platform carries a vehicle when it is a kinematic body moved by its `velocity`, not by its position.
 - There is no traction control and no anti-lock brake: full throttle spins the wheels of a powerful rear drive and turns
   it round in a bend, and a strong brake locks them.
-- A `motorbike` falls over: nothing balances it yet.
 - A locked rear axle, as a kart's, pushes wide in slow tight turns.
+
+## Trailers
+
+A trailer is a `Vehicle` with no engine (`torqueCurve: []`): a dynamic body with a collider, `Wheel` children and a
+`Joint3D` to what pulls it. There is no link field: the joint says who pulls whom.
+
+```json
+{"id": "trailer", "components": {
+    "Transform": {"position": [0, 0, 8.0]},
+    "RigidBody3D": {"mass": 1500},
+    "Collider3D": {"shape": "box", "size": [2.2, 1.0, 4.0], "offset": [0, 1.0, 0]},
+    "Vehicle": {"torqueCurve": []},
+    "Joint3D": {"type": "ball", "connected": "truck", "anchor": [0, 0.95, -3.0], "axis": [0, 0, -1],
+                "swingAxis": [0, 1, 0], "swingLimit": 90, "swingLimit2": 25,
+                "twistLowerLimit": -15, "twistUpperLimit": 15}},
+ "children": ["... one entity with a Wheel per wheel ..."]}
+```
+
+- `anchor` is the coupling point, on the trailer. A `ball` joint turns in every direction within `swingAxis`,
+  `swingLimit` (yaw), `swingLimit2` (pitch) and the twist limits (roll); a `sixDof` joint with its linear axes locked
+  works too. `breakForce` and `breakTorque` let go of the trailer.
+- Every step a `Vehicle` with no engine takes the `brake` and `handbrake` of the nearest vehicle with an engine along the
+  joints, through any number of trailers; its `throttle` and `gear` stay 0. A tractor driven by `inputActions` is
+  followed one physics step late. With no engine at the end of its joints it keeps its own inputs. A joint that breaks
+  leaves it with the last ones it took.
+- Its brakes are those of its wheels (`Wheel.brakeTorque`, `handbrakeTorque`): 0 makes a trailer that only the tractor
+  stops, which folds the rig on a slippery road.
+- A trailer may have any number of axles, two wheels on each end (twin wheels are two `Wheel` entities side by side) and
+  steered or unsteered axles (a steered one turns with the trailer's own `steer`, which a script or `vehicle.set` writes:
+  it does not follow the tractor's). The weight on the hitch is what the centre of mass leaves ahead of the axles: keep it
+  small for a light tractor.
+- Bodies that hold a `Vehicle` do not feel `RigidBody3D.chainDrag`: a rig coasting loses only its rolling resistance and
+  the air.
+
+### Coupling in play
+
+A hitch is a child entity of a vehicle named `hitch` (or tagged `vehicle:hitch`): the lorry preset has one, and any
+vehicle may be given one. The coupling point of a trailer is the `anchor` of its `Joint3D` (`ball` or `sixDof`, broken or
+connected to nothing) or, with no joint, a child named `coupling` (tag `vehicle:coupling`), which gets a ball joint that
+yaws 90 degrees, pitches 25 and rolls 15.
+
+`vehicle.hitch {"entity": "truck"}` couples the nearest free pair within `range` metres (1 by default, at most 5), either
+way round; `other` names the second vehicle. Nothing jumps: the two are joined where the trailer stands and the hitch
+point slides them together at 0.25 m/s (`Vehicle.couplingGap` counts down). It fails, changing nothing, when nothing is
+in range or the trailer is turned past the limits of its joint. `vehicle.unhitch` uncouples a vehicle from what pulls it,
+or every trailer from a tractor; the joint stays, broken, and a trailer left without an engine holds its handbrake.
+From a script: `this.entity.vehicle.hitch({ range: 2 })` and `unhitch()`. `vehicle.info` says `coupledTo`, `follows` and
+`trailers`.
+
+`vehicle.set` with `upright` or `position` moves one vehicle, not what is coupled to it: unhitch first.
+
+## Motorbikes
+
+A vehicle whose wheels are all on its centre line (within 0.1 m), at least 0.3 m apart from front to back, is balanced:
+a torque holds it up and leans it as its turn asks, `atan(v^2 / (R g))` for speed `v` and turn radius `R`.
+
+| `Vehicle` field | Default | |
+|---|---|---|
+| `stand` | `auto` | Standing still: `auto` stays upright, `rider` holds up to 20 degrees of tilt (a foot down), `none` falls over |
+| `maxLean` | 45 | The most it leans, degrees |
+| `leanRate` | 90 | Degrees per second the lean it aims for changes: lower is heavier to flick |
+| `fallAngle` | 65 | Tilted further, nothing holds it and it falls; a turn never asks for a lean within 10 degrees of it. 0 = no balance at all |
+| `pitchAssist` | 1 | 1 = no wheelie and no stoppie, 0 = both are free |
+
+Above 2 m/s the handlebar turns less than asked: never more than `maxLean` (or 80 % of the side grip of the tyres) can
+hold, and only a little ahead of the lean there is, so a turn begins by leaning. `Wheel.steeringAngle` shows the angle
+it really has.
+
+It only balances with a wheel on the ground: in the air it turns as physics says. A hard enough knock (a heavy body
+driven into it) takes it past `fallAngle`; `vehicle.set` with `upright` (script: `resetUpright()`) gets it up again. `vehicle.info` says `lean`,
+`leanTarget` and `fallen`. A trike or a sidecar has a wheel off the centre line: it is an ordinary vehicle that stands on
+its wheels and does not lean.
 
 ## Axles and roles
 
