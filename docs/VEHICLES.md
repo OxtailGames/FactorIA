@@ -86,6 +86,10 @@ the parts it has: split them in the modelling tool.
 `forward` and folder of before unless they are given (or `model` names another model), and on a vehicle made from child
 entities it first puts the wheel parts back under the parents they had.
 
+So a car of cubes gets its real model in one call, keeping its place and its heading: `vehicle.create
+{"entity":"player","model":"assets/racer.glb","preset":"sportsCar","replace":true}`. A `model` the entity did not show is
+turned to the entity's own front. A model the entity already shows stays as it looked, and the entity turns instead.
+
 A file that differs is written over only with `replace`, and only when it is this vehicle's: the command made it from the
 same model, and no other entity, scene or prefab names its folder. A file the command did not write is never written
 over. When the folder holds another vehicle's files (two models called `car.glb`, one model at two sizes, a copy of

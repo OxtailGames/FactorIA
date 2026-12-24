@@ -943,7 +943,11 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
         p.forward = forward_name(f.forward);
         p.S = entity * float(r.scale);
         p.localUnit = s.mode == Mode::Split ? entity : entity * float(r.scale);
-        p.entityTurn = p.grounded ? 0 : p.yaw;
+        // The entity turns with the art it already shows, so that it looks as it did. A `model` it did not show (on a
+        // vehicle of the simple shapes, or an empty entity) is turned to the entity's own front instead.
+        const bool shown = s.mode != Mode::Split || (v.renderer.is_object() && v.renderer.contains("mesh") &&
+                                                     v.renderer["mesh"] == s.path);
+        p.entityTurn = p.grounded || !shown ? 0 : p.yaw;
         for (const vehicle_fit::Wheel& found : s.found.wheels) {
             PlanWheel w;
             w.centre = p.metres(found.centre);

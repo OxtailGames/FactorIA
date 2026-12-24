@@ -1046,6 +1046,23 @@ TEST_CASE("vehicle.create with replace puts the pieces back in their groups befo
     CHECK(f.world().parent(f.find("cal")) == car);
 }
 
+TEST_CASE("vehicle.create keeps the heading of an entity when `model` is not what it showed") {
+    Fixture f;
+    f.p.write("assets/car.gltf", gltf(car()));  // its front is +z, as glTF has it
+    const std::string cubes = f.ok("vehicle.create", {{"name", "car"}})["entity"];
+    f.ok("scene.spawn", {{"id", "empty"}, {"components", {{"Transform", Json::object()}}}});
+    for (const std::string& id : {cubes, std::string("empty")}) {
+        CAPTURE(id);
+        f.ok("scene.set_component",
+             {{"id", id}, {"component", "Transform"}, {"fields", {{"rotation", {0, 30, 0}}}}, {"merge", true}});
+        f.ok("vehicle.create", {{"entity", id}, {"model", "assets/car.gltf"}, {"replace", true}});
+        const Entity root = f.find(id);
+        CHECK(f.world().get<Transform>(root)->rotation.y == doctest::Approx(30));
+        CHECK(f.world().get<Transform>(f.child(root, "wheel_fl"))->position.z < 0.0f);  // ahead is -z
+        CHECK(f.world().get<Transform>(f.child(root, "wheel_rl"))->position.z > 0.0f);
+    }
+}
+
 TEST_CASE("vehicle.create names the child that shows a model instead of leaving it in view") {
     Fixture f;
     f.p.write("assets/car.gltf", gltf(car()));
