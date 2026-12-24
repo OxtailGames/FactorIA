@@ -25,8 +25,9 @@ void hover_scene_problems(std::vector<VehicleSceneProblem>& out, const World& wo
             const RigidBody3D* body = world.get<RigidBody3D>(e);
             if (!body || body->type != BodyType::Dynamic) {
                 if (body || !part)
-                    out.push_back({true, world.id_of(e), "HoverCushion needs a dynamic RigidBody3D to carry",
-                                   "Add a RigidBody3D of type \"dynamic\" (with the craft's mass) to the same entity."});
+                    out.push_back(
+                        {true, world.id_of(e), "HoverCushion needs a dynamic RigidBody3D to carry",
+                         "Add a RigidBody3D of type \"dynamic\" (with the craft's mass) to the same entity."});
             } else if ((!(cushion->size.x > 0.0f) || !(cushion->size.y > 0.0f)) && !world.get<Collider3D>(e)) {
                 out.push_back({false, world.id_of(e), "HoverCushion has no Collider3D to take its size from",
                                "Add a Collider3D, or set HoverCushion.size."});
@@ -34,7 +35,8 @@ void hover_scene_problems(std::vector<VehicleSceneProblem>& out, const World& wo
         }
         const Vehicle* v = world.get<Vehicle>(e);
         if (v && v->kind == VehicleKind::Hovercraft && !cushion)
-            out.push_back({false, world.id_of(e), "Vehicle of kind hovercraft has no HoverCushion, so it does not hover",
+            out.push_back({false, world.id_of(e),
+                           "Vehicle of kind hovercraft has no HoverCushion, so it does not hover",
                            "Add a HoverCushion to the same entity (vehicle.create does)."});
     }
 }
@@ -54,8 +56,7 @@ void register_hover_components(TypeRegistry& r, FeatureSet fs) {
         .field("height", &HoverCushion::height,
                "Metres between the bottom of the cushion and what is under it at rest with lift 1: the skirt.")
         .range(0.02f, 20)
-        .field("size", &HoverCushion::size,
-               "Width and length of the cushion, m. 0 = the footprint of the Collider3D.")
+        .field("size", &HoverCushion::size, "Width and length of the cushion, m. 0 = the footprint of the Collider3D.")
         .field("offset", &HoverCushion::offset,
                "The middle of the cushion's bottom from the middle of the Collider3D's bottom face, m in the entity's "
                "axes.")

@@ -23,14 +23,14 @@
 namespace fa {
 namespace {
 
-constexpr float kMiddle = 0.05f;    // m from the middle across under which a wheel is under neither track
-constexpr float kPedal = 0.01f;     // a pedal or the stick under this is not pressed
-constexpr float kStanding = 0.5f;   // m/s under which `hold` brakes
+constexpr float kMiddle = 0.05f;     // m from the middle across under which a wheel is under neither track
+constexpr float kPedal = 0.01f;      // a pedal or the stick under this is not pressed
+constexpr float kStanding = 0.5f;    // m/s under which `hold` brakes
 constexpr float kPivotHold = 3.0f;   // 1/s: how fast a drift while pivoting dies
 constexpr float kPivotMost = 0.2f;   // of its weight: the most the pivot holds with
-constexpr float kGoing = 1.0f;      // m/s from which `brake` steering brakes a side instead of pivoting
-constexpr float kBrakeSteer = 0.5f; // of the weight, what `brake` steering puts on the inner side at full lock
-constexpr int kMaxLinks = 400;      // of one track
+constexpr float kGoing = 1.0f;       // m/s from which `brake` steering brakes a side instead of pivoting
+constexpr float kBrakeSteer = 0.5f;  // of the weight, what `brake` steering puts on the inner side at full lock
+constexpr int kMaxLinks = 400;       // of one track
 
 float finite_or_zero(float v) { return std::isfinite(v) ? v : 0.0f; }
 
@@ -89,8 +89,8 @@ bool drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, st
         const Side& inner = sides[(steer > 0.0f) == (speed >= 0.0f) ? 1 : 0];
         inner.lead->brakeTorque += std::fabs(steer) * weight * kBrakeSteer;
     } else {
-        const float width = sides[1].x / static_cast<float>(sides[1].count) -
-                            sides[0].x / static_cast<float>(sides[0].count);
+        const float width =
+            sides[1].x / static_cast<float>(sides[1].count) - sides[0].x / static_cast<float>(sides[0].count);
         const float wheel = (sides[0].radius + sides[1].radius) / static_cast<float>(sides[0].count + sides[1].count);
         const float most = finite_or_zero(tracks.steerTorque);
         sides[0].lead->lockPartner = sides[1].lead->wheel;
@@ -148,8 +148,8 @@ void build_band(World& world, TrackBelt& belt, const std::vector<Vec2>& outline,
         if (i > 0) run += length(at - outline[i - 1]);
         const float u = (run - belt.travel) / pitch;
         for (int edge = 0; edge < 2; ++edge) {
-            in.positions.insert(in.positions.end(), {(x + (edge ? 0.5f : -0.5f) * width) / scale.x, at.y / scale.y,
-                                                     -at.x / scale.z});
+            in.positions.insert(in.positions.end(),
+                                {(x + (edge ? 0.5f : -0.5f) * width) / scale.x, at.y / scale.y, -at.x / scale.z});
             in.uvs.insert(in.uvs.end(), {u, static_cast<float>(edge)});
         }
         if (i == 0) continue;
@@ -350,8 +350,8 @@ public:
             return count[i] ? std::round(static_cast<double>(speed[i]) / count[i] * 1000.0) / 1000.0 : 0.0;
         };
         out["kind"] = "tracked";
-        out["tracks"] = {{"leftWheels", count[0]}, {"rightWheels", count[1]}, {"leftSpeed", mean(0)},
-                         {"rightSpeed", mean(1)}};
+        out["tracks"] = {
+            {"leftWheels", count[0]}, {"rightWheels", count[1]}, {"leftSpeed", mean(0)}, {"rightSpeed", mean(1)}};
         return true;
     }
 };

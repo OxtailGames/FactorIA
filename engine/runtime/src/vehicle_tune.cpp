@@ -5,6 +5,7 @@
 #include <cmath>
 #include <format>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "fa/runtime/vehicle.h"
 #include "fa/runtime/vehicle_telemetry.h"
 #include "fa/scene/components.h"
+#include "fa/scene/tracks.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 
@@ -79,6 +81,7 @@ struct Specimen {
     Collider3D collider;
     Vec3 scale{1, 1, 1};
     Vec3 gravity{0, -kVehicleGravity, 0};
+    std::optional<Tracks> tracks;
     struct Part {
         std::string id;
         Wheel wheel;
@@ -117,6 +120,7 @@ struct Rig3D {
         world.add<Collider3D>(car) = s.collider;
         world.add<RigidBody3D>(car) = s.body;
         world.add<Vehicle>(car) = s.vehicle;
+        if (s.tracks) world.add<Tracks>(car) = *s.tracks;
         for (const Specimen::Part& part : s.wheels) {
             const Entity e = world.create(part.id, part.id);
             world.add<Transform>(e).position = part.local;
@@ -440,6 +444,10 @@ void check_circle(Report& report, const Specimen& s, const Json& surfaces, const
     bool steered = false;
     for (const VehicleWheelLayout& l : layout.wheels) steered = steered || (l.active && l.slot.steered);
     const int rear = rear_axle(layout);
+    if (s.tracks) {
+        report.notes.push_back("no cornering test: a tracked vehicle turns by the speeds of its two tracks");
+        return;
+    }
     if (!steered || rear == 0 || single_track(layout)) {
         report.notes.push_back(
             "no cornering test: it needs steered wheels, two axles and wheels on both sides (a two-wheeler leans)");
@@ -591,9 +599,13 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
     const Collider3D* collider = world.alive(vehicle) ? world.get<Collider3D>(vehicle) : nullptr;
     if (!wheeled_vehicle_layout(world, vehicle, dt, layout) || !body || !collider) {
         const bool wheels = !layout.wheels.empty();
+        const Vehicle* v = world.alive(vehicle) ? world.get<Vehicle>(vehicle) : nullptr;
         report.add(true, "incomplete", id, "",
-                   !wheels ? "It has no Wheel: add child entities with a Wheel where the centre of each wheel is."
-                           : "It needs a RigidBody3D and a Collider3D on the entity of the Vehicle.");
+                   v && v->kind != VehicleKind::Wheeled
+                       ? "The report test-drives wheeled and tracked vehicles. For a boat or a hovercraft read "
+                         "vehicle.info while it runs."
+                   : !wheels ? "It has no Wheel: add child entities with a Wheel where the centre of each wheel is."
+                             : "It needs a RigidBody3D and a Collider3D on the entity of the Vehicle.");
         return finish();
     }
 
@@ -602,6 +614,7 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
     s.vehicle = *world.get<Vehicle>(vehicle);
     s.body = *body;
     s.collider = *collider;
+    if (const Tracks* tracks = world.get<Tracks>(vehicle)) s.tracks = *tracks;
     s.gravity = world.settings().gravity3D;
     const Mat4 m = world.world_matrix(vehicle);
     const Vec3 origin = m.transform_point({0, 0, 0});

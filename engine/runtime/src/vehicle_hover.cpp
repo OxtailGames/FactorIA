@@ -120,9 +120,9 @@ bool hover_step(const VehicleContext& context, Entity e, HoverCushion& cushion) 
     const float slope = det::atan2(std::sqrt(normal.x * normal.x + normal.z * normal.z), normal.y) / kDegToRad;
     const float seal = hover_seal_share(static_cast<float>(open) / static_cast<float>(kPoints)) *
                        hover_slope_share(slope, within(cushion.maxSlope, 0.0f, 80.0f)) * cushion.inflation;
-    const float damper = std::min(2.0f * within(cushion.damping, 0.0f, 10.0f) * std::sqrt(gravity / height),
-                                  kMaxStep / dt) *
-                         share * cushion.inflation;
+    const float damper =
+        std::min(2.0f * within(cushion.damping, 0.0f, 10.0f) * std::sqrt(gravity / height), kMaxStep / dt) * share *
+        cushion.inflation;
     const Vec3 com = frame.transform_point(massAt);
     const Vec3 velocity = finite_or_zero(body->velocity);
     const Vec3 spin = finite_or_zero(body->angularVelocity) * kDegToRad;

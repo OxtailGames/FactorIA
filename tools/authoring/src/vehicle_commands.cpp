@@ -2097,8 +2097,7 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
                    ": presets and feels tune wheeled vehicles",
                "Set the fields of its Propeller, Sail, Buoyancy and HoverCushion with scene.set_component.");
     if (a.contains("preset") && a["preset"].is_string() && find_boat_preset(a["preset"].get<std::string>()))
-        refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat or hovercraft, and '" + id +
-                   "' has wheels",
+        refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat or hovercraft, and '" + id + "' has wheels",
                "Make one with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
     const Json setup = vehicle->setup.is_object() ? vehicle->setup : Json::object();
     auto text = [&](const Json& from, const char* key) {
@@ -2230,8 +2229,7 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     try {
         for (const auto& [who, what] : sets) j.set(who, what.first, what.second);
         // Another preset puts its tracks on or takes them off; the same one again leaves yours as they are.
-        if (preset->name != text(setup, "preset"))
-            set_tracks(w, j, id, *preset, wheelRadius / preset->wheelRadius);
+        if (preset->name != text(setup, "preset")) set_tracks(w, j, id, *preset, wheelRadius / preset->wheelRadius);
     } catch (const CommandError&) {
         j.roll_back();
         throw;

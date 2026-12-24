@@ -117,7 +117,8 @@ void register_track_components(TypeRegistry& r, FeatureSet fs) {
          "Tracks",
          "Makes the Vehicle on this entity a tracked one (a tank, an excavator): the Wheel children of each side turn "
          "as one under a track, none of them steers, and the vehicle turns by the difference of the two speeds, on the "
-         "spot too. Engine, gearbox, suspension and brakes are those of Vehicle and Wheel; differentials, Wheel.steered "
+         "spot too. Engine, gearbox, suspension and brakes are those of Vehicle and Wheel; differentials, "
+         "Wheel.steered "
          "and the stability, traction and ABS aids do not apply. docs/VEHICLES.md, \"Tracked vehicles\".",
          "3D")
         .enum_field("steering", &Tracks::steering, {"difference", "brake"},
@@ -138,9 +139,10 @@ void register_track_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 1)
         .field("hold", &Tracks::hold,
                "true: standing with no pedal and no steer it brakes itself, so it stays parked on a slope.")
-        .field("draw", &Tracks::draw,
-               "Draw a track over the wheels of each side while the game runs. It follows the suspension and runs at the "
-               "wheels' speed; it is not saved and no entity.")
+        .field(
+            "draw", &Tracks::draw,
+            "Draw a track over the wheels of each side while the game runs. It follows the suspension and runs at the "
+            "wheels' speed; it is not saved and no entity.")
         .field("width", &Tracks::width, "Width of the drawn track, m. 0 = that of the wheels.")
         .range(0, 20)
         .field("linkLength", &Tracks::linkLength, "Length of one link, m: how often the pattern repeats.")

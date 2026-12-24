@@ -48,49 +48,50 @@ Data load_data() {
         const Json& root = parsed.value();
         for (const auto& [list, into] : {std::pair{"presets", &out.presets}, std::pair{"tracked", &out.tracked}})
             for (const Json& p : root.at(list)) {
-            VehiclePreset v;
-            v.name = p.at("name").get<std::string>();
-            v.doc = p.at("doc").get<std::string>();
-            const Json& n = p.at("nominal");
-            v.size = vec3_of(n.at("size"));
-            v.clearance = n.at("clearance").get<float>();
-            v.wheelRadius = n.at("wheelRadius").get<float>();
-            v.wheelWidth = n.at("wheelWidth").get<float>();
-            v.rearWheelWidth = n.value("rearWheelWidth", v.wheelWidth);
-            v.track = n.at("track").get<float>();
-            v.axles = n.at("axles").get<std::vector<float>>();
-            v.mass = n.at("mass").get<float>();
-            v.comHeight = n.at("comHeight").get<float>();
-            v.frontWeight = n.at("frontWeight").get<float>();
-            v.hitchHeight = n.value("hitchHeight", 0.0f);
-            for (const Json& b : n.at("boxes"))
-                v.boxes.push_back({b.at("name").get<std::string>(), vec3_of(b.at("size")), vec3_of(b.at("centre"))});
-            v.fields = p.at("fields");
-            if (p.contains("tracks")) v.tracks = p.at("tracks");
-            into->push_back(std::move(v));
-        }
+                VehiclePreset v;
+                v.name = p.at("name").get<std::string>();
+                v.doc = p.at("doc").get<std::string>();
+                const Json& n = p.at("nominal");
+                v.size = vec3_of(n.at("size"));
+                v.clearance = n.at("clearance").get<float>();
+                v.wheelRadius = n.at("wheelRadius").get<float>();
+                v.wheelWidth = n.at("wheelWidth").get<float>();
+                v.rearWheelWidth = n.value("rearWheelWidth", v.wheelWidth);
+                v.track = n.at("track").get<float>();
+                v.axles = n.at("axles").get<std::vector<float>>();
+                v.mass = n.at("mass").get<float>();
+                v.comHeight = n.at("comHeight").get<float>();
+                v.frontWeight = n.at("frontWeight").get<float>();
+                v.hitchHeight = n.value("hitchHeight", 0.0f);
+                for (const Json& b : n.at("boxes"))
+                    v.boxes.push_back(
+                        {b.at("name").get<std::string>(), vec3_of(b.at("size")), vec3_of(b.at("centre"))});
+                v.fields = p.at("fields");
+                if (p.contains("tracks")) v.tracks = p.at("tracks");
+                into->push_back(std::move(v));
+            }
         for (const Json& f : root.at("feels"))
             out.feels.push_back(
                 {f.at("name").get<std::string>(), f.at("doc").get<std::string>(), f.at("scale"), f.at("set")});
         for (const auto& [list, into] : {std::pair{"boats", &out.boats}, std::pair{"hovercraft", &out.hovercraft}})
             for (const Json& p : root.at(list)) {
-            BoatPreset b;
-            b.name = p.at("name").get<std::string>();
-            b.doc = p.at("doc").get<std::string>();
-            b.size = vec3_of(p.at("size"));
-            b.mass = p.at("mass").get<float>();
-            b.draft = p.at("draft").get<float>();
-            b.comHeight = p.at("comHeight").get<float>();
-            for (const Json& point : p.at("points")) b.points.push_back(vec3_of(point));
-            b.buoyancy = p.at("buoyancy");
-            for (const Json& u : p.at("propellers")) b.propellers.push_back(unit_of(u, "propeller"));
-            if (p.contains("sail")) b.sails.push_back(unit_of(p.at("sail"), "sail"));
-            for (const Json& part : p.at("parts"))
-                b.parts.push_back(
-                    {part.at("name").get<std::string>(), vec3_of(part.at("size")), vec3_of(part.at("centre"))});
-            if (p.contains("cushion")) b.cushion = p.at("cushion");
-            into->push_back(std::move(b));
-        }
+                BoatPreset b;
+                b.name = p.at("name").get<std::string>();
+                b.doc = p.at("doc").get<std::string>();
+                b.size = vec3_of(p.at("size"));
+                b.mass = p.at("mass").get<float>();
+                b.draft = p.at("draft").get<float>();
+                b.comHeight = p.at("comHeight").get<float>();
+                for (const Json& point : p.at("points")) b.points.push_back(vec3_of(point));
+                b.buoyancy = p.at("buoyancy");
+                for (const Json& u : p.at("propellers")) b.propellers.push_back(unit_of(u, "propeller"));
+                if (p.contains("sail")) b.sails.push_back(unit_of(p.at("sail"), "sail"));
+                for (const Json& part : p.at("parts"))
+                    b.parts.push_back(
+                        {part.at("name").get<std::string>(), vec3_of(part.at("size")), vec3_of(part.at("centre"))});
+                if (p.contains("cushion")) b.cushion = p.at("cushion");
+                into->push_back(std::move(b));
+            }
     }
     return out;
 }

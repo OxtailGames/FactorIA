@@ -527,7 +527,8 @@ TEST_CASE("vehicle.create builds every preset in every feel out of shapes, with 
     CHECK(f.entities() == 0);
 }
 
-TEST_CASE("vehicle.create builds the tracked presets, from shapes and from a model, and apply_preset moves the tracks") {
+TEST_CASE(
+    "vehicle.create builds the tracked presets, from shapes and from a model, and apply_preset moves the tracks") {
     REQUIRE(tracked_presets().size() == 2);
     for (const VehiclePreset& preset : tracked_presets())
         for (const VehicleFeel& feel : vehicle_feels()) {

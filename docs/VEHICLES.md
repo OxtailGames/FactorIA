@@ -2,7 +2,7 @@
 
 A wheeled vehicle is a `RigidBody3D` with a `Vehicle` component and one child entity with a `Wheel` component per
 wheel. This page says what the two components hold, how the numbers are used and what the ground does to them. A boat
-is a `Vehicle` too: "Boats", further down.
+is a `Vehicle` too: "Boats", further down; so are tanks ("Tracked vehicles") and hovercraft ("Hovercraft").
 
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
@@ -500,6 +500,77 @@ component: a `Joint3D` of type `distance` to a fixed body holds a boat in a curr
 on screen (read `Sail.boomAngle` to turn a mesh). Buoyancy does not know the water's own motion under a wave: a small
 fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at full speed in 1 m waves is).
 
+## Tracked vehicles
+
+A tank or an excavator is a wheeled `Vehicle` with a `Tracks` component on the same entity. The `Wheel` children of
+each side (left and right of their common middle) turn as one, none of them steers, and the difference of the two sides
+turns it. Engine, gearbox, suspension, tyres and brakes are those of `Vehicle` and `Wheel`. Differentials,
+`Wheel.steered`, `stability`, `steerAssist`, `abs` and `tractionControl` do nothing.
+
+```json
+vehicle.create {"preset": "tank", "position": [0, 0, 0]}
+vehicle.create {"preset": "excavator", "model": "assets/digger.glb"}
+```
+
+`vehicle.create` takes what it takes for a car ("Making one with `vehicle.create`"), `feel` included, and finds the
+wheels of a model by the same search: each road wheel a part of its own. `vehicle.apply_preset` with a tracked preset
+adds `Tracks`, and with a wheeled one removes it.
+
+| `preset` | Mass (kg) | Wheels | `turnRate` (deg/s) | Top speed (km/h) |
+|---|---|---|---|---|
+| `tank` | 30000 | 6 a side | 40 | 43 |
+| `excavator` | 14000 | 4 a side | 25 | 6.7 |
+
+They are the hull and the running gear: a turret or an arm is your own children and joints.
+
+**Steering.** `Vehicle.steer` asks for a yaw rate of up to `turnRate`; at speed it asks for less, so that the turn pulls
+5 m/s^2 at most. `steerTorque` is the most torque it moves between the sides to get it. With `steering` `difference` one
+side is driven faster than the other; with `brake`, from 1 m/s the inner side is braked instead.
+
+**On the spot.** With `steer` and neither throttle nor brake, under 1 m/s, the two sides run against each other, in both
+`steering` modes. While it does, a force also stops it from wandering off; that force holds it to the spot in the world,
+so a moving deck drives away from under it.
+
+**Grip.** `lateralGrip` scales `Wheel.tyreLateralGrip`, and of it `turnGrip` is left at full steer: the tracks scrub
+sideways. With `hold` (the default) a tank standing with no pedal and no steer brakes itself and stays parked on a
+slope.
+
+**The track you see** is drawn while the game runs, over the wheels of each side: it follows the suspension and runs at
+the wheels' speed. It is not an entity and is not saved, and without a renderer it is not computed. By default it is
+links made by the engine, in `color`; `linkMesh` draws your own link every `linkLength` metres (`.glb`/`.gltf` or a
+built-in shape, +Y out of the track, Z along it), and `texture` draws one band with that texture, repeating once a link.
+`width` and `thickness` set its size; `draw` false hides it.
+
+`vehicle.info` says `kind` `tracked` and `tracks`: the wheels of each side and their mean speed in rad/s.
+
+## Hovercraft
+
+A hovercraft is a dynamic `RigidBody3D` with a `HoverCushion`, pushed by `Propeller` children of `medium` `air`
+("Boats" says what a `Propeller` holds) and driven by a `Vehicle` of `kind` `hovercraft`.
+
+```json
+vehicle.create {"preset": "hovercraft", "position": [0, 0.5, 0]}
+```
+
+`vehicle.create` makes it as it makes a boat, with the same arguments, and the scene needs no `Water`. The preset is
+1200 kg, 2.4 x 1.3 x 4.6 m, with a 0.35 m skirt and a 4500 N fan that steers and has a rudder; it reaches about
+35 m/s on flat ground and on still water.
+
+**The cushion** carries the body `height` metres over what is under it, ground or water with its waves, by forces at
+twelve points of its bottom. It leaks, and carries less, over an edge and on ground steeper than `maxSlope` (from 1.5
+times that it holds nothing). `damping` settles its bounce, `spinUp` is the time it takes to fill, and `sideDrag` and
+`yawDamping` are the little friction it has: it turns its nose first and keeps going the way it went. `size` and
+`offset` are those of the bottom of the `Collider3D` unless given.
+
+**Driving.** `throttle` runs the fan, `brake` runs it astern (30 % of the thrust in the preset), `steer` turns the
+thrust and the rudder, which need the fan or speed to act. `gear` works as on a boat, `handbrake` and `clutch` do
+nothing. `HoverCushion.lift` is the lift fan, set from a script or a tool: at 0 the craft settles on its hull, and with
+`Buoyancy` (the preset has it) it floats. `vehicle.info` adds `cushion`: `inflation`, the `gap` under it and
+`overWater`.
+
+A `HoverCushion` without a `Vehicle` works too: the body floats over the ground and your script or its propellers
+(`control` `own`) move it.
+
 ## What `project.validate` checks
 
 - A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
@@ -512,6 +583,9 @@ fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at 
 - A surface name that does not exist.
 - A `Propeller` or `Sail` with no dynamic `RigidBody3D` on it or above it; a boat with no `Buoyancy` or with nothing that
   pushes it.
+- `Tracks` without a wheeled `Vehicle` on its entity, or with all its wheels on one side.
+- A `HoverCushion` with no dynamic `RigidBody3D` or with neither a `Collider3D` nor a `size`; a `hovercraft` without a
+  `HoverCushion`.
 
 ## Telemetry
 
@@ -555,6 +629,9 @@ wheelspin, weak brakes, wheels that lock, a wheel off the ground, an inside whee
 or oversteer. `measured` holds 0 to 100 km/h, top speed, braking distance, the most lateral g and the balance. The same
 vehicle gives the same report on the same machine.
 
-The copy has its `Vehicle`, `Wheel`, `Collider3D` and `RigidBody3D` values; a mesh collider is its box, and scripts do
+A tracked vehicle is driven as one, without the circle: its findings say nothing of cornering. Boats and hovercraft
+have no tune report.
+
+The copy has its `Vehicle`, `Wheel`, `Tracks`, `Collider3D` and `RigidBody3D` values; a mesh collider is its box, and scripts do
 not run on it. `abs` and `tractionControl` work as in the game; `stability` and `steerAssist` are off in the circle, so
 that the balance it tells is that of the car and not of the aids (`notes` says so).

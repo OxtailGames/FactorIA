@@ -14,6 +14,7 @@
 #include "fa/physics/physics.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/vehicle_presets.h"
+#include "fa/runtime/vehicle_tune.h"
 #include "fa/scene/components.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/hover.h"
@@ -51,18 +52,17 @@ Json tank_node(const std::string& id, const std::string& preset, Vec3 position =
     REQUIRE(p != nullptr);
     const VehicleTuning tuning = vehicle_tuning(*p, *find_vehicle_feel("balanced"), massRatio, 1.0);
     const double low = p->clearance, high = 1.6, middle = 0.5 * (low + high);
-    Json components = Json::object(
-        {{"Transform", transform(position, rotation)},
-         {"RigidBody3D", Json::object({{"type", "dynamic"},
-                                       {"mass", p->mass * massRatio},
-                                       {"linearDamping", 0},
-                                       {"angularDamping", 0},
-                                       {"centerOfMass", vec(0, p->comHeight - middle, 0)}})},
-         {"Collider3D", Json::object({{"shape", "box"},
-                                      {"size", vec(p->size.x, high - low, p->size.z)},
-                                      {"offset", vec(0, middle, 0)}})},
-         {"Vehicle", tuning.vehicle},
-         {"Tracks", p->tracks}});
+    Json components = Json::object({{"Transform", transform(position, rotation)},
+                                    {"RigidBody3D", Json::object({{"type", "dynamic"},
+                                                                  {"mass", p->mass * massRatio},
+                                                                  {"linearDamping", 0},
+                                                                  {"angularDamping", 0},
+                                                                  {"centerOfMass", vec(0, p->comHeight - middle, 0)}})},
+                                    {"Collider3D", Json::object({{"shape", "box"},
+                                                                 {"size", vec(p->size.x, high - low, p->size.z)},
+                                                                 {"offset", vec(0, middle, 0)}})},
+                                    {"Vehicle", tuning.vehicle},
+                                    {"Tracks", p->tracks}});
     Json wheels = Json::array();
     int n = 0;
     for (std::size_t axle = 0; axle < p->axles.size(); ++axle)
@@ -71,8 +71,8 @@ Json tank_node(const std::string& id, const std::string& preset, Vec3 position =
             wheel["radius"] = p->wheelRadius;
             wheel["width"] = p->wheelWidth;
             const Vec3 at{(side == 0 ? -0.5f : 0.5f) * p->track, p->wheelRadius, p->axles[axle]};
-            wheels.push_back(node(id + "_" + std::to_string(n),
-                                  Json::object({{"Transform", transform(at)}, {"Wheel", wheel}})));
+            wheels.push_back(
+                node(id + "_" + std::to_string(n), Json::object({{"Transform", transform(at)}, {"Wheel", wheel}})));
         }
     return node(id, components, wheels);
 }
@@ -95,21 +95,21 @@ Json craft_node(const std::string& id, Vec3 position, double massRatio = 1.0) {
                                        {"linearDamping", 0},
                                        {"angularDamping", 0},
                                        {"centerOfMass", vec(0, p->comHeight - 0.3, 0)}})},
-         {"Collider3D", Json::object({{"shape", "box"},
-                                      {"size", vec(p->size.x, 0.6, p->size.z)},
-                                      {"offset", vec(0, 0.3, 0)}})},
+         {"Collider3D",
+          Json::object({{"shape", "box"}, {"size", vec(p->size.x, 0.6, p->size.z)}, {"offset", vec(0, 0.3, 0)}})},
          {"Buoyancy", buoyancy},
          {"Vehicle", Json::object({{"kind", "hovercraft"}})},
          {"HoverCushion", p->cushion}});
     return node(id, components,
-                Json::array({node(id + "_fan", Json::object({{"Transform", transform({0, 0.75f, 2.07f})},
-                                                             {"Propeller", fan}}))}));
+                Json::array({node(id + "_fan",
+                                  Json::object({{"Transform", transform({0, 0.75f, 2.07f})}, {"Propeller", fan}}))}));
 }
 
 // A static box; the ground's top passes through the origin, tilted `slope` degrees so that -Z is uphill.
 Json block(const std::string& id, Vec3 size, Vec3 position, float slope = 0.0f) {
-    return node(id, Json::object({{"Transform", transform(position, {slope, 0, 0})},
-                                  {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(size.x, size.y, size.z)}})}}));
+    return node(
+        id, Json::object({{"Transform", transform(position, {slope, 0, 0})},
+                          {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(size.x, size.y, size.z)}})}}));
 }
 
 Json ground_node(float slope = 0.0f) {
@@ -118,10 +118,11 @@ Json ground_node(float slope = 0.0f) {
 }
 
 Json lake() {
-    return node("lake", Json::object({{"Transform", Json::object()},
-                                      {"Water", Json::object({{"shape", "plane"},
-                                                              {"size", Json::array({4000, 4000})},
-                                                              {"waveHeight", 0}})}}));
+    return node(
+        "lake",
+        Json::object(
+            {{"Transform", Json::object()},
+             {"Water", Json::object({{"shape", "plane"}, {"size", Json::array({4000, 4000})}, {"waveHeight", 0}})}}));
 }
 
 struct Project {
@@ -130,11 +131,10 @@ struct Project {
         Json list = Json::array();
         for (const Json& e : entities) list.push_back(e);
         put("factoria.json", kProject);
-        put("scenes/main.scene.json",
-            Json::object({{"format", "factoria.scene/1"},
-                          {"settings", Json::object({{"gravity3D", vec(0, -9.81, 0)}})},
-                          {"entities", list}})
-                .dump());
+        put("scenes/main.scene.json", Json::object({{"format", "factoria.scene/1"},
+                                                    {"settings", Json::object({{"gravity3D", vec(0, -9.81, 0)}})},
+                                                    {"entities", list}})
+                                          .dump());
     }
     ~Project() {
         std::error_code ec;
@@ -482,4 +482,16 @@ TEST_CASE("hovercraft: stable at a tenth and ten times the mass, and it floats w
         CHECK(f.pos("craft").y < 0.0f);
         CHECK(f.pos("craft").y > -0.5f);
     }
+}
+
+TEST_CASE("the tune report drives a tank as a tracked vehicle and says what it cannot drive") {
+    Field f({ground_node(), tank_node("tank", "tank"), craft_node("craft", {20, 0.4f, 0})});
+    const Json tank = vehicle_tune_report(f.world(), f.find("tank"), Json::object(), VehicleTuneSettings{});
+    CAPTURE(tank.dump());
+    CHECK(tank["measured"]["topSpeedKmh"].get<double>() > 30.0);
+    CHECK(tank["notes"].dump().find("two tracks") != std::string::npos);
+    const Json craft = vehicle_tune_report(f.world(), f.find("craft"), Json::object(), VehicleTuneSettings{});
+    CAPTURE(craft.dump());
+    CHECK_FALSE(craft["ok"].get<bool>());
+    CHECK(craft["findings"].dump().find("hovercraft") != std::string::npos);
 }

@@ -236,7 +236,8 @@ void Physics3D::wheels_begin(const World& world) {
         w.spin = kNoBody;
         const std::pair<std::uint64_t, std::size_t> turns{w.in.spinPartner.bits(), 0};
         const auto g = std::lower_bound(wheelByEntity_.begin(), wheelByEntity_.end(), turns);
-        if (g != wheelByEntity_.end() && g->first == turns.first && wheels_[g->second].chassisEntity == w.chassisEntity &&
+        if (g != wheelByEntity_.end() && g->first == turns.first &&
+            wheels_[g->second].chassisEntity == w.chassisEntity &&
             wheels_[g->second].in.spinPartner == w.in.spinPartner)
             w.spin = g->second;
     }

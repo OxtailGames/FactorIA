@@ -58,7 +58,7 @@ std::unique_ptr<VehicleFamily> make_trailer_vehicle_family();  // runs first: it
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
 std::unique_ptr<VehicleFamily> make_tracked_vehicle_family();  // runs after wheeled: it turns its wheels into tracks
 std::unique_ptr<VehicleFamily> make_boat_vehicle_family();
-std::unique_ptr<VehicleFamily> make_hover_vehicle_family();  // runs after boat, which reads a hovercraft's inputs
+std::unique_ptr<VehicleFamily> make_hover_vehicle_family();   // runs after boat, which reads a hovercraft's inputs
 std::unique_ptr<VehicleFamily> make_assist_vehicle_family();  // runs after wheeled: stability and air control
 std::unique_ptr<VehicleFamily> make_bike_vehicle_family();    // runs after wheeled: it narrows the steering of bikes
 
