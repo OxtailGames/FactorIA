@@ -41,6 +41,7 @@ constexpr CategoryPurpose kPurposes[] = {
     {"i18n", "Translations: export and import string tables, switch language, see missing strings."},
     {"jobs", "The job system: worker threads and what ran."},
     {"material", "Describe custom materials."},
+    {"net", "Real-time connections: round trip, loss and send queues, and a bad network on purpose."},
     {"physics", "Physics queries (raycasts, sweeps, overlaps) and navigation (NavMesh and tile paths)."},
     {"platform", "Fake store platform: set up a store backend, send store events, Remote Play."},
     {"play", "Let the game play itself (`play.auto`) and read the reports of play sessions."},

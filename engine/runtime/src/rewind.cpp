@@ -7,6 +7,7 @@
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/replication.h"
 
 namespace fa {
 
@@ -40,6 +41,12 @@ struct Resimulation {
 
 bool PlayRewind::on() const { return I.project.rewind.seconds > 0.0; }
 
+Result<void> PlayRewind::alone() const {
+    const std::string why = net::rewind_refusal(*I.self);
+    if (why.empty()) return {};
+    return Error{"cannot take the game back: " + why, "net.info says what session is running"};
+}
+
 void PlayRewind::check_scene() {
     if (scene_ == I.sceneSerial) return;
     scene_ = I.sceneSerial;
@@ -63,6 +70,11 @@ void PlayRewind::broken() {
 void PlayRewind::frame_starts() {
     if (!on() || I.resimulating) return;
     check_scene();
+    if (Result<void> ok = alone(); !ok) {  // and what was kept is not reached over a session
+        drop_ring();
+        unavailable_ = ok.error().message;
+        return;
+    }
     const auto every = static_cast<std::uint64_t>(I.project.rewind.every);
     const bool edited = !keys_.empty() && I.world.revision() != revision_;
     captureDue_ = captureDue_ || edited;
@@ -184,6 +196,7 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
     if (name.empty() || name.size() > kMaxNameLength)
         return Error{std::format("a snapshot name is 1 to {} characters", kMaxNameLength),
                      "e.g. play.snapshot {\"name\": \"before_jump\"}"};
+    if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Snapshot, name, 0.0)) return Json::object({{"name", name}, {"pending", true}});
     check_scene();
     const auto at = named_.find(name);
@@ -231,12 +244,14 @@ Result<Json> PlayRewind::restore(const std::string& name) {
                                          "\"} (a scene change drops them)"
                                    : did_you_mean(name, names) + " play.snapshots lists them."};
     }
+    if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Restore, name, 0.0)) return Json::object({{"name", name}, {"pending", true}});
     return restore_named(name);
 }
 
 Result<Json> PlayRewind::restore_named(const std::string& name) {
     check_scene();
+    if (Result<void> ok = alone(); !ok) return ok.error();  // (one may have started in the frame that asked)
     const auto at = named_.find(name);
     if (at == named_.end()) return Error{"there is no snapshot named '" + name + "'", "play.snapshots lists them"};
     const Json kept = ScriptSnapshotAccess::kept_state(I.scripts);
@@ -285,6 +300,7 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
         return Error{"rewind is off: this project keeps no past to go back to",
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json, or take a point with "
                      "play.snapshot and go back to it by name"};
+    if (Result<void> ok = alone(); !ok) return ok.error();
     if (step > I.fixedStep)
         return Error{std::format("step {} has not happened yet (the game is at {})", step, I.fixedStep),
                      "rewind goes back only"};
@@ -343,6 +359,7 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
 }
 
 Result<Json> PlayRewind::restore_step(std::uint64_t step) {
+    if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Step, {}, static_cast<double>(step))) return Json::object({{"step", step}, {"pending", true}});
     return to_step(step);
 }
@@ -353,6 +370,7 @@ Result<Json> PlayRewind::rewind(double seconds) {
     if (!on())
         return Error{"rewind is off: this project keeps no past to go back to",
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json"};
+    if (Result<void> ok = alone(); !ok) return ok.error();
     if (later(Ask::Rewind, {}, seconds)) return Json::object({{"pending", true}});
     check_scene();
     const double steps = std::min(std::round(seconds / I.fixedDt), static_cast<double>(I.fixedStep));

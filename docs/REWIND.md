@@ -156,6 +156,8 @@ A restore happens whole or changes nothing. It is refused, with the reason:
 - after a script or a tool was hot reloaded: the captures are of the old code;
 - while a `tilemap.generate`, a `level.assemble` or an async `scene.load` runs;
 - with a debugger attached;
+- in a network session, for `play.snapshot`, `play.restore` and the script calls: the other machines cannot be put back
+  with this one. The ring forgets its past when a session starts;
 - inside a `factoria test`: the test is a script on the stack while it steps the game, and a restore would replace it.
   A game's rewind cannot be tested there; drive it with the `play.*` commands (MCP, `factoria serve`);
 - in a scene with an enabled `StreamedWorld`;

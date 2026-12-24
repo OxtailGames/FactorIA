@@ -845,6 +845,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
+    if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.host, .join, .info, .stats, ...
     if (feature_on(fs, Feature::Mesh3D))
         register_voxel_volume_commands(
             engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)
@@ -2605,6 +2606,12 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"game.state", capability_sets::reads()},
             {"game.state_hash", capability_sets::reads()},
             {"jobs.info", capability_sets::reads()},
+            {"net.host", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.leave", capability_sets::changes_state()},
+            {"net.info", capability_sets::reads()},
+            {"net.stats", capability_sets::reads()},
+            {"net.simulate", capability_sets::changes_state()},
             {"game.render_stats", capability_sets::reads()},
             {"game.logs", capability_sets::reads()},
             {"ui.state", capability_sets::reads()},

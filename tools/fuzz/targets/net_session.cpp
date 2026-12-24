@@ -1,0 +1,152 @@
+// The two ends of a replication session (fa/runtime/replication.h), given whatever another machine could send them. The
+// target does the handshake itself, so the bytes reach the parsers behind it. Input: one byte picks the side, then
+// messages, each a 16-bit length (little-endian) and that many bytes. Properties: nothing crashes, and a call that only the
+// server may make never runs because a client asked for it.
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/platform/net/transport.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/replication.h"
+#include "fa/scene/components.h"
+#include "fa/scene/net_codec.h"
+#include "fuzz_support.h"
+
+namespace {
+
+using namespace fa;
+using namespace fa::net;
+
+struct Game {
+    std::filesystem::path dir;
+    Engine engine;
+    std::uint64_t now = 0;
+
+    Game() {
+        dir = fs::make_temp_dir("fa_fuzz_").value();
+        std::filesystem::create_directories(dir / "scenes");
+        std::ofstream(dir / "factoria.json", std::ios::binary)
+            << R"({"format":"factoria.project/1","name":"Fuzz","id":"com.example.fuzz","mainScene":"scenes/a.scene.json"})";
+        std::ofstream(dir / "scenes/a.scene.json", std::ios::binary)
+            << R"({"format":"factoria.scene/1","entities":[{"id":"crate","components":{"Transform":{},"Networked":{}}}]})";
+        EngineConfig config;
+        const std::u8string utf8 = dir.generic_u8string();
+        config.projectDir.assign(utf8.begin(), utf8.end());
+        config.headless = true;
+        config.graphics = false;
+        config.hotReload = false;
+        config.jobThreads = "0";
+        std::string error;
+        if (!engine.init(config, nullptr, &error)) fa::fuzz::fail(error.c_str());
+        Replication& session = Replication::of(engine);
+        session.set_clock([this] { return now; });
+        session.register_call("open", CallSpec{}, [](const RemoteCall& call) {
+            if (call.from != 0) fa::fuzz::fail("a client ran a call of the server's");
+        });
+    }
+    ~Game() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void step() {
+        now += 16'667;
+        engine.step(1);
+    }
+};
+
+void send(Game& game, Transport& from, PeerId to, const std::vector<std::uint8_t>& bytes) {
+    (void)from.send(to, bytes, {});
+    from.update(game.now);
+    game.step();
+}
+
+void handshake_as_client(Game& game, Transport& from, PeerId server) {
+    const Engine::Impl& impl = game.engine.runtime_impl();
+    const Schema schema = build_schema();
+    BitWriter hello;
+    hello.u8(1);
+    hello.bits(0x46414E52, 32);
+    hello.varuint(1);
+    hello.str(impl.project.version);
+    hello.varuint(schema.components.size());
+    for (const SchemaComponent& c : schema.components) {
+        hello.str(c.name);
+        hello.bits(c.hash, 64);
+    }
+    send(game, from, server, hello.data());
+    BitWriter ready;
+    ready.u8(2);
+    ready.varuint(1);  // the generation the server's first welcome says
+    ready.bits(impl.netRoster.hash, 64);
+    send(game, from, server, ready.data());
+}
+
+void handshake_as_server(Game& game, Transport& from, PeerId client) {
+    const Engine::Impl& impl = game.engine.runtime_impl();
+    BitWriter welcome;
+    welcome.u8(16);
+    welcome.varuint(1);
+    welcome.varuint(0);
+    welcome.str("");  // no scene to load: the client keeps its own
+    welcome.bits(impl.netRoster.hash, 64);
+    welcome.f64(impl.fixedDt);
+    welcome.flag(false);
+    send(game, from, client, welcome.data());
+}
+
+}  // namespace
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
+    static const bool ready = [] {
+        fa::fuzz::quiet();
+        return true;
+    }();
+    (void)ready;
+    static Game game;
+    if (size == 0) return 0;
+    const bool toServer = (data[0] & 1) != 0;
+    Replication& session = Replication::of(game.engine);
+    auto [listening, connecting] = make_memory_pair();
+    std::unique_ptr<Transport> mine = toServer ? std::move(connecting) : std::move(listening);
+    const auto started = toServer ? session.host(std::move(listening)) : session.join(std::move(connecting));
+    if (!started) fa::fuzz::fail("the session did not start");
+    game.step();
+    mine->update(game.now);
+    PeerId other = 0;
+    Event event;
+    while (mine->poll(event))
+        if (event.type == Event::Type::Connected) other = event.peer;
+    if (other != 0) {
+        if (toServer) {
+            handshake_as_client(game, *mine, other);
+            // Without this the messages below would never reach what only a ready peer is heard on.
+            game.step();
+            game.step();
+            const Json peers = session.info()["peers"];
+            if (peers.empty() || !peers[0]["joined"].get<bool>()) fa::fuzz::fail("the handshake did not join the peer");
+        } else
+            handshake_as_server(game, *mine, other);
+        std::size_t at = 1;
+        for (int message = 0; message < 32 && at + 2 <= size; ++message) {
+            const std::size_t length =
+                std::min<std::size_t>(static_cast<std::size_t>(data[at] | (data[at + 1] << 8)), size - at - 2);
+            at += 2;
+            send(game, *mine, other, std::vector<std::uint8_t>(data + at, data + at + length));
+            at += length;
+            mine->update(game.now);
+            while (mine->poll(event)) {
+            }
+        }
+    }
+    session.leave();
+    // What the messages spawned or destroyed does not reach the next input.
+    game.engine.request_scene_change("scenes/a.scene.json");
+    game.step();
+    return 0;
+}

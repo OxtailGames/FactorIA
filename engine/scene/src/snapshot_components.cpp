@@ -7,6 +7,7 @@
 #include "fa/core/reflect.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/character_appearance.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/spring_bones.h"
@@ -94,6 +95,7 @@ ComponentStates register_states() {
         .member<&EntityInfo::prefab>("prefab")
         .member<&EntityInfo::fromPrefab>("fromPrefab");
     Registration<SpriteAnimator>(s, "SpriteAnimator").member<&SpriteAnimator::eventStep>("eventStep");
+    Registration<Networked>(s, "Networked").member<&Networked::netId>("netId").member<&Networked::remote>("remote");
     Registration<SpriteSkin>(s, "SpriteSkin").member<&SpriteSkin::warned>("warned");
     Registration<IK2D>(s, "IK2D")
         .member<&IK2D::warned>("warned")

@@ -652,6 +652,23 @@ TEST_CASE("rewind: a loop started after the key plays on without a cut") {
     CHECK(after[0]["id"] == before[0]["id"]);
 }
 
+TEST_CASE("rewind: refused while a network session runs, and nothing from before it is kept") {
+    Game g("", with_runtime(R"({"rewind": {"seconds": 30, "every": 10}})"));
+    Engine& e = g.e;
+    e.step(30);
+    call_ok(e, "play.snapshot", {{"name", "before"}});
+    call_ok(e, "net.host", Json::object({{"port", 0}}));
+    e.step(5);
+    CHECK(refused(e, "play.snapshot", Json::object({{"name", "during"}})).find("net.leave") != std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object({{"name", "before"}})).find("net.leave") != std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object({{"step", 20}})).find("net.leave") != std::string::npos);
+    CHECK(call_ok(e, "play.snapshots", Json::object())["rewind"]["captures"] == 0);
+    call_ok(e, "net.leave", Json::object());
+    e.step(5);
+    refused(e, "play.restore", Json::object({{"step", 20}}));  // the ring began again after the session
+    CHECK(call_ok(e, "play.restore", Json::object({{"name", "before"}}))["step"] == 30);
+}
+
 TEST_CASE("rewind: a loop of the capture does not take the voice of the one that replaced it") {
     Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kCrossfadeScript));
     Engine& e = g.e;

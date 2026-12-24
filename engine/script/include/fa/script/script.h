@@ -631,6 +631,11 @@ public:
     // already there with input.gamepad(i).connected).
     void dispatch_gamepads();
 
+    // An instance field of the behaviour on `e`, as JSON (what replication reads and writes, fa/runtime/replication.h).
+    // False without a behaviour, or when the field is undefined or a function.
+    bool instance_field(Entity e, std::string_view name, Json& out);
+    bool set_instance_field(Entity e, std::string_view name, const Json& value);
+
     // Developer tools.
     Result<Json> eval(std::string_view code);  // REPL in the game context; returns the value as JSON
     // Compiles a module and resolves its imports, without running it. When the failure is an imported data file

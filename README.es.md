@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:216b9853eeecc9ed -->
+<!-- follows README.md sha256:46ab3977071d00c1 -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -207,6 +207,8 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/CUSTOM_SHADERS.md](docs/design/CUSTOM_SHADERS.md), [docs/design/CUSTOM_SHADERS_KINDS.md](docs/design/CUSTOM_SHADERS_KINDS.md), [docs/design/CUSTOM_SHADERS_FULL.md](docs/design/CUSTOM_SHADERS_FULL.md) y [docs/design/CUSTOM_SHADERS_PACKAGES.md](docs/design/CUSTOM_SHADERS_PACKAGES.md): diseño de los shaders propios por material, de sus tipos de sprite y de cielo, de los shaders y pasadas completos para mallas, y sus paquetes de trabajo.
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): diseño del envío de feedback a quien desarrolla el motor.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): diseño del depurador de scripts y de su extensión de VS Code.
+- [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): diseño y mensajes de la replicación multijugador (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 
 ## Licencia

@@ -51,6 +51,9 @@
 namespace fa {
 
 struct ImageF;
+namespace net {
+class NetHub;
+}
 
 // When Engine::step/frame draws the world.
 //   Always:   every frame is drawn (windowed play, the editor).
@@ -517,6 +520,10 @@ public:
     std::string load_scene_json_now(const Json& scene, std::string_view sourceName) override;
 
     ScriptSystem& scripts();
+
+    // The real-time connections by name (fa/platform/net/hub.h): whoever opens one adds it, so that net.stats shows it
+    // and net.simulate reaches it. Emptied by shutdown().
+    net::NetHub& net_hub();
 
     // How a design-pixel point becomes a window (framebuffer) pixel, for the rectangle a TextField hands to a plugin's text
     // input handler (fa_plugin.h, FaTextInput) and for the IME caret rectangle (fa/platform/ime.h). A game window sets it
