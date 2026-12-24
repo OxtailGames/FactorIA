@@ -307,8 +307,8 @@ void forget(Ragdoll& r, Animator* a) {
     r.impulse = {};
     r.impulseBone.clear();
     r.progress = Json::object();
-    r.fromPose.assign(nullptr, 0);
-    r.anchor.assign(nullptr, 0);
+    r.fromPose.clear();
+    r.anchor.clear();
     if (!a) return;
     a->rt.ragdollPose = false;
     a->rt.palettePending = true;  // the animation's pose again, at once
@@ -598,7 +598,7 @@ void stand_up(World& world, Entity e, Ragdoll& r, Progress& p, Animator& a, cons
     p.slow = 0;
     r.state = RagdollState::GettingUp;
     r.settled = false;
-    r.anchor.assign(nullptr, 0);
+    r.anchor.clear();
     if (!up.clip) {
         if (!r.resumeState.empty()) a.state = r.resumeState;
         p.resumed = true;
@@ -712,7 +712,7 @@ void ragdoll_let_go(World& world, Entity e) {
     muscles_stop(world, e, *r, world.get<Animator>(e));
     if (!partial) return;
     hold(world, ragdoll_bodies(world, e));
-    r->anchor.assign(nullptr, 0);
+    r->anchor.clear();
 }
 
 void ragdoll_apply(World& world, Physics& physics, float dt) {
@@ -771,7 +771,7 @@ void ragdoll_apply(World& world, Physics& physics, float dt) {
             p.follow = std::max(0.0f, world.world_position(bodies.list[std::size_t(bodies.pelvis)].body).y -
                                           world.world_position(root).y);
             r.settled = false;
-            r.fromPose.assign(nullptr, 0);
+            r.fromPose.clear();
             write_anchor(world, e, r, p.origin, p.id);
             emit(world, e, RagdollState::Ragdoll, previous);
         } else if (r.state == RagdollState::GettingUp && p.applied == RagdollState::Animated) {
