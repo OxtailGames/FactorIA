@@ -128,7 +128,7 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         }
         if (Rotor* r = world.get<Rotor>(cur)) r->speed = r->thrust = r->collective = r->spinAngle = 0.0f;
         if (Aircraft* air = world.get<Aircraft>(cur)) {
-            air->airspeed = air->angleOfAttack = air->sideslip = air->trim = 0.0f;
+            air->airspeed = air->angleOfAttack = air->sideslip = air->trim = air->trimRoll = 0.0f;
             air->stalled = air->holding = false;
         }
         for (const Entity child : world.children(cur))

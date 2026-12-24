@@ -207,8 +207,8 @@ Sticks fly_plane(const World& world, const Body& b, const std::vector<Entity>& p
                 if (std::fabs(dot(normalize(world.world_matrix(part).transform_point({0, 1, 0}) -
                                             world.world_position(part)),
                                   b.up)) > 0.7f)
-                    margin = std::min(margin, s->stallAngle + s->zeroLiftAngle - 3.0f - s->angleOfAttack);
-        const float most = clamp(0.2f * margin, -1.0f, 1.0f);
+                    margin = std::min(margin, s->stallAngle + s->zeroLiftAngle - 1.5f - s->angleOfAttack);
+        const float most = clamp(0.4f * margin, -1.0f, 1.0f);
         out.pitch = lerp(out.pitch, std::min(out.pitch, most), guard);
     }
     return out;
@@ -283,11 +283,16 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         a.holding = false;
         a.holdHeight = height;
     } else if (aid > 0.0f) {
-        if (climb != 0.0f || !a.holding)
-            a.holdHeight = height + (climb != 0.0f ? 0.5f * b.velocity.y : 0.0f);
+        if (climb != 0.0f || !a.holding) a.holdHeight = height + (climb != 0.0f ? 0.5f * b.velocity.y : 0.0f);
         a.holding = true;
-        const float want =
-            climb != 0.0f ? climb * rate : clamp(finite_or_zero(a.holdHeight) - height, -rate, rate);
+        float want = climb != 0.0f ? climb * rate : clamp(finite_or_zero(a.holdHeight) - height, -rate, rate);
+        if (want < -0.3f) {  // it slows down over the ground, so that it lands without a blow
+            RaycastOptions options;
+            options.ignore = b.entity;
+            if (const auto hit =
+                    context.physics.raycast3d(world, b.com, {0, -1, 0}, b.height + 2.0f * rate + 1.0f, options))
+                want = std::max(want, -0.3f - 0.4f * std::max(0.0f, b.com.y - hit->point.y - b.height));
+        }
         const float force = b.mass * std::max(0.0f, b.gravity + 2.5f * (want - b.velocity.y)) / std::max(b.up.y, 0.5f);
         if (total > 0.0f) held = saturate(force / total);
     } else {
@@ -333,14 +338,21 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         ahead = length(ahead) > 1e-3f ? normalize(ahead) : Vec3{0, 0, -1};
         const Vec3 aside{-ahead.z, 0.0f, ahead.x};
         const float tilt = clamp(a.maxTilt, 1.0f, 45.0f);
-        // Hands off, it leans against the way it drifts until it hovers.
-        const float brakeP = clamp(2.5f * dot(b.velocity, ahead), -tilt, tilt) * (1.0f - std::fabs(p));
-        const float brakeR = clamp(2.5f * dot(b.velocity, aside), -tilt, tilt) * (1.0f - std::fabs(r));
+        // Hands off, it leans against the way it drifts until it hovers, and keeps the lean a steady push asks for.
+        const float forwards = dot(b.velocity, ahead), sideways = dot(b.velocity, aside);
+        const float handsP = 1.0f - saturate(4.0f * std::fabs(p)), handsR = 1.0f - saturate(4.0f * std::fabs(r));
+        float trimP = finite_or_zero(a.trim), trimR = finite_or_zero(a.trimRoll);
+        if (handsP >= 1.0f && std::fabs(forwards) < 4.0f) trimP = clamp(trimP + 0.4f * forwards * dt, -10.0f, 10.0f);
+        if (handsR >= 1.0f && std::fabs(sideways) < 4.0f) trimR = clamp(trimR + 0.4f * sideways * dt, -10.0f, 10.0f);
+        a.trim = trimP;
+        a.trimRoll = trimR;
+        const float brakeP = clamp(2.5f * forwards, -tilt, tilt) * handsP;
+        const float brakeR = clamp(2.5f * sideways, -tilt, tilt) * handsR;
         float level = 0.0f;  // the bank that carries the push of the tail rotor
         if (tail && arm > 0.1f && b.gravity > 0.0f)
             level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
-        const float pitchError = (p * tilt + brakeP - theta) * kDegToRad;
-        const float rollError = (r * tilt - brakeR + level - phi) * kDegToRad;
+        const float pitchError = (p * tilt + brakeP + trimP - theta) * kDegToRad;
+        const float rollError = (r * tilt - brakeR - trimR + level - phi) * kDegToRad;
         const float turnRate = -dot(b.spin, b.up);
         const float wantPitch = b.inertia.x * (6.0f * pitchError - 4.5f * dot(b.spin, b.right));
         const float wantRoll = b.inertia.z * (6.0f * rollError - 4.5f * dot(b.spin, b.forward));
@@ -567,7 +579,7 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
         a.stalled = stalled;
         const Aircraft& was = *pilot;
         if (was.airspeed != a.airspeed || was.altitude != a.altitude || was.angleOfAttack != a.angleOfAttack ||
-            was.sideslip != a.sideslip || was.holdHeight != a.holdHeight || was.trim != a.trim ||
+            was.sideslip != a.sideslip || was.holdHeight != a.holdHeight || was.trim != a.trim || was.trimRoll != a.trimRoll ||
             was.stalled != a.stalled || was.holding != a.holding)
             *world.get<Aircraft>(e) = std::move(a);
     }

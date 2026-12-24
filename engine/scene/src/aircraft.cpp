@@ -367,7 +367,10 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("holdHeight", &Aircraft::holdHeight, "State: the height the aid of the rotors holds.")
         .read_only()
-        .field("trim", &Aircraft::trim, "State: elevator the aid of an aeroplane has added to fly level.")
+        .field("trim", &Aircraft::trim,
+               "State: what the aid has added to stay put: elevator for an aeroplane, degrees of tilt for rotors.")
+        .read_only()
+        .field("trimRoll", &Aircraft::trimRoll, "State: degrees of bank the aid of the rotors has added to stay put.")
         .read_only()
         .field("stalled", &Aircraft::stalled, "State: some surface is stalled.")
         .read_only()

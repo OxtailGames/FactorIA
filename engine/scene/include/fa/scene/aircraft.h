@@ -101,6 +101,7 @@ struct Aircraft {
     float sideslip = 0.0f;
     float holdHeight = 0.0f;
     float trim = 0.0f;
+    float trimRoll = 0.0f;
     bool stalled = false;
     bool holding = false;
 };
