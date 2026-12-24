@@ -178,3 +178,43 @@ TEST_CASE("net codec: the schema names what two builds disagree about") {
     CHECK(text.find("b only here") != std::string::npos);
     CHECK(text.find("c only there") != std::string::npos);
 }
+
+TEST_CASE("net codec: a path from another machine stays inside the project") {
+    for (const char* good : {"", "assets/hero.png", "scripts/a..b.js", "builtin:pixel", "target:book", "cube",
+                             "assets/my file.png", "a/.../b"})
+        CHECK_MESSAGE(net_path_problem(good).empty(), good);
+    for (const char* bad : {"/etc/passwd", "//host/share/a.png", "\\\\host\\share", "assets\\a.png", "C:/Windows/win.ini",
+                            "c:a.png", "file:///etc/passwd", "http://example.org/a.js", "../a.png", "assets/../../a",
+                            "assets/.. /a", ".."})
+        CHECK_MESSAGE(!net_path_problem(bad).empty(), bad);
+    CHECK(!net_path_problem(std::string_view("a\0b", 3)).empty());
+}
+
+TEST_CASE("net codec: a path field or a Json field with a foreign path is read but not applied") {
+    for (const char* name : {"Sprite.texture", "Script.path", "AudioSource.clip", "MeshRenderer.mesh", "Script.props",
+                             "Animator.clips"}) {
+        const NetField field = field_of(name);
+        const bool json = field.field->kind == FieldKind::Json;
+        const std::string bad = "/elsewhere/x.js";
+        BitWriter w;
+        w.str(json ? "{\"walk\":[\"" + bad + "\"]}" : bad);
+        BitReader r(w.data());
+        NetValue value;
+        REQUIRE_MESSAGE(decode_value(r, field, value), name);
+        CHECK_MESSAGE(value.refused.find(name) != std::string::npos, value.refused);
+        World world;
+        const Entity e = world.create();
+        void* component = world.add(e, *field.type);
+        CHECK_FALSE(apply_field(field, component, value, {}, {}));
+        CHECK(field.field->ptr(component) != nullptr);
+        if (!json) CHECK(*static_cast<std::string*>(field.field->ptr(component)) != bad);
+    }
+    // What a player reads may say anything.
+    const NetField text = field_of("Text.text");
+    BitWriter w;
+    w.str("/help: see http://example.org");
+    BitReader r(w.data());
+    NetValue value;
+    REQUIRE(decode_value(r, text, value));
+    CHECK(value.refused.empty());
+}

@@ -27,12 +27,8 @@ void stop(State& s, std::string why) {
     s.emit({NetEvent::Type::Disconnected, 0, kNullEntity, 0, s.leaveReason});
 }
 
-// A project-relative path: nothing that leaves the project.
-bool safe_path(const std::string& path) {
-    return !path.empty() && path.front() != '/' && path.find("..") == std::string::npos &&
-           path.find('\\') == std::string::npos && path.find(':') == std::string::npos &&
-           path.find('\0') == std::string::npos;
-}
+// A file of the project, named by the other machine.
+bool safe_path(const std::string& path) { return !path.empty() && net_path_problem(path).empty(); }
 
 Entity roster_entity(State& s, std::uint32_t netId) {
     const std::vector<std::string>& ids = s.game.netRoster.ids;
@@ -175,6 +171,10 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
     for (std::size_t i = 0; i < n; ++i) {
         if (!present[i] || seq < r.seq[i]) continue;  // something newer is here already
         r.seq[i] = seq;
+        if (!values[i].refused.empty()) {
+            FA_WARN("net", "entity {}: {}", r.netId, values[i].refused);
+            continue;
+        }
         last.values[i] = std::move(values[i]);
         last.has[i] = true;
     }
@@ -215,8 +215,8 @@ bool read_state(State& s, Remote& r, BitReader& in, std::uint32_t seq, double ti
 Entity make_entity(State& s, SpawnKind kind, const std::string& prefab, const Json& json, const DVec3& at) {
     World& world = s.world();
     LoadReport report;
-    const Entity e = kind == SpawnKind::Prefab ? instantiate_prefab(world, prefab, kNullEntity, report, json)
-                                               : entity_from_json(world, json, kNullEntity, report, "<network>");
+    const Entity e = kind == SpawnKind::Prefab ? instantiate_prefab_from_network(world, prefab, report, json)
+                                               : entity_from_network(world, json, report);
     if (report.error_count() > 0) FA_WARN("net", "a spawned entity: {}", report.summary());
     if (e == kNullEntity) return e;
     if (EntityInfo* info = world.get<EntityInfo>(e)) info->scriptSpawned = true;  // the server's, never saved

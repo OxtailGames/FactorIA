@@ -80,9 +80,15 @@ id, so the order is total and none starves.
 
 A client sends only `Hello`, `Ready`, `Ack`, `View` and `Call`, never state. A message of an impossible size, one that
 cannot be read, or one out of place counts against the peer, and 8 of them disconnect it. Calls are checked by the
-receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: paths stay inside
-the project, spawn JSON is at most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session`
-(`tools/fuzz/`).
+receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: spawn JSON is at
+most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session` (`tools/fuzz/`).
+
+No path from the other machine leaves the project (`net_path_problem`: absolute, UNC, drive letter, URL scheme,
+backslash, `..`, NUL). The welcome's scene and a spawn's prefab are checked before they are opened; spawn JSON is loaded
+with `entity_from_network` / `instantiate_prefab_from_network`, which hold nested `prefab` keys, overrides and component
+fields to the rule; `decode_value` marks a replicated field that breaks it and `apply_field` leaves it alone
+(`net_field_problem` says which fields are text and exempt). Script files are read from the project only, so a client
+runs no script it does not have.
 
 ## What comes on top
 

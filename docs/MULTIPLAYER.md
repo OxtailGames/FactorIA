@@ -59,6 +59,11 @@ other server. Test with a bad network before anyone else does:
   and still collide with the rest. The saved `RigidBody` is not changed.
 - **Loss costs a resend, nothing more.** The server remembers what each client has; after a lost packet it sends the
   newest value of what was in it.
+- **What arrives names only files of the project.** A client does not open a prefab, run a script or load a texture,
+  sound or scene whose path is absolute, has a drive letter, a URL scheme, a backslash or a `..`: the value is not used
+  and the log says which. That holds for every asset and string field and every string inside a JSON field (`Script.props`
+  too) that arrives, except the text a player reads (`Text.text`, button and widget labels, tooltips, `keyArgs`). Script
+  fields (`Script.score`) are the script's own data and are not checked.
 - **Scripts run on every machine**, on a client's copies too. A script that moves or damages something should run its
   logic on the server only; scripts cannot ask which machine they are on yet.
 

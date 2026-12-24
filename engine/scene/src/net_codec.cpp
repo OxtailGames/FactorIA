@@ -334,10 +334,14 @@ bool decode_value(BitReader& in, const NetField& field, NetValue& out) {
                 out.num.push_back(in_range(&f, get_number(in, field.step, is_position(field))));
             break;
         case FieldKind::String:
-        case FieldKind::Asset: out.text = in.str(kMaxNetString); break;
+        case FieldKind::Asset:
+            out.text = in.str(kMaxNetString);
+            out.refused = net_field_problem(field.component, f, out.text);
+            break;
         case FieldKind::Json: {
             const std::string text = in.str(kMaxNetJson);
             if (in.ok()) json_text(text);
+            if (in.ok()) out.refused = net_field_problem(field.component, f, out.json);
             break;
         }
         case FieldKind::Entity: {
@@ -378,6 +382,7 @@ bool decode_value(BitReader& in, const NetField& field, NetValue& out) {
 
 bool apply_field(const NetField& field, void* component, const NetValue& value, const RefToEntity& refs,
                  const DVec3& offset) {
+    if (!value.refused.empty()) return false;
     const FieldInfo& f = *field.field;
     void* p = f.ptr(component);
     switch (f.kind) {
@@ -432,6 +437,68 @@ NetValue blend_values(const NetField& field, const NetValue& a, const NetValue& 
         out.num[i] = a.num[i] + step * t;
     }
     return out;
+}
+
+// --------------------------------------------------------------------------------------------------------------- paths
+
+namespace {
+
+// Text the player reads: it may say anything, and no loader takes it for a file.
+bool is_player_text(std::string_view component, std::string_view field) {
+    static constexpr std::pair<std::string_view, std::string_view> kText[] = {
+        {"Text", "text"},           {"Text", "revealPauseChars"}, {"Button", "text"},
+        {"TextField", "text"},      {"TextField", "placeholder"}, {"TextField", "composition"},
+        {"Toggle", "label"},        {"Slider", "label"},          {"Slider", "format"},
+        {"Interactable", "label"},  {"NumberCounter", "prefix"},  {"NumberCounter", "suffix"},
+    };
+    if (field == "tooltip" || field == "keyArgs") return true;
+    for (const auto& [c, f] : kText)
+        if (c == component && f == field) return true;
+    return false;
+}
+
+std::string json_path_problem(const Json& value) {
+    if (value.is_string()) {
+        const std::string& s = value.get_ref<const std::string&>();
+        const std::string why = net_path_problem(s);
+        return why.empty() ? why : "\"" + s.substr(0, 80) + "\" " + why;
+    }
+    if (value.is_structured())
+        for (const Json& child : value)
+            if (std::string why = json_path_problem(child); !why.empty()) return why;
+    return {};
+}
+
+}  // namespace
+
+std::string net_path_problem(std::string_view value) {
+    if (value.empty()) return {};
+    if (value.find('\0') != std::string_view::npos) return "holds a NUL character";
+    if (value.front() == '/') return "starts at the root of a disk or names another machine";
+    if (value.find('\\') != std::string_view::npos) return "holds a backslash";
+    const char first = value.front();
+    if (value.size() > 1 && value[1] == ':' && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')))
+        return "starts with a drive letter";
+    if (value.find("://") != std::string_view::npos) return "is a URL";
+    for (std::size_t from = 0; from <= value.size();) {
+        const std::size_t slash = value.find('/', from);
+        std::string_view part = value.substr(from, slash == std::string_view::npos ? slash : slash - from);
+        // Windows drops the spaces that end a name: ".. " is the parent folder there.
+        while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+        if (part == "..") return "leaves the folder with \"..\"";
+        if (slash == std::string_view::npos) break;
+        from = slash + 1;
+    }
+    return {};
+}
+
+std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value) {
+    if (field.kind != FieldKind::String && field.kind != FieldKind::Asset && field.kind != FieldKind::Json) return {};
+    if (is_player_text(component, field.name)) return {};
+    std::string why = json_path_problem(value);
+    if (why.empty()) return why;
+    return std::format("{}.{} from another machine names a file outside the project: {}; the value is not used",
+                       component, field.name, why);
 }
 
 // --------------------------------------------------------------------------------------------------------------- layout

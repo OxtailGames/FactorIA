@@ -458,6 +458,35 @@ TEST_CASE("replication: a hostile client is dropped and harms nobody") {
     CHECK(rig.until([&] { return near(good.at("crate").position, {7, 7, 0}); }, 100));
 }
 
+TEST_CASE("replication: a client opens and keeps no path that leaves its project") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    World& world = rig.server->world();
+    // A replicated field of a scene entity, a spawn of a prefab and a spawn of an entity made by hand.
+    world.get<Sprite>(rig.server->find("hero"))->texture = "assets/ok.png";
+    const Entity bullet = rig.spawn({1, 1, 0});
+    world.get<Sprite>(bullet)->texture = "/elsewhere/secret.png";
+    const Entity hand = world.create("hand");
+    world.add<Transform>(hand);
+    world.add<Networked>(hand).relevance = NetRelevance::Always;
+    world.add<Script>(hand).path = "../outside.js";
+    rig.step(20);
+    CHECK(client.world().get<Sprite>(client.find("hero"))->texture == "assets/ok.png");
+    const Entity replica = client.replica(rig.id_of(bullet));
+    REQUIRE(replica != kNullEntity);
+    CHECK(client.world().get<Sprite>(replica)->texture.empty());
+    const Entity made = client.replica(rig.id_of(hand));
+    REQUIRE(made != kNullEntity);
+    REQUIRE(client.world().get<Script>(made));
+    CHECK(client.world().get<Script>(made)->path.empty());
+
+    world.get<Sprite>(rig.server->find("hero"))->texture = "../../secret.png";
+    rig.step(20);
+    CHECK(client.world().get<Sprite>(client.find("hero"))->texture == "assets/ok.png");
+    CHECK(client.net->joined());
+}
+
 TEST_CASE("replication: the server's scene change takes the clients along, and a session refuses a rewind") {
     Rig rig;
     CHECK(rewind_refusal(rig.server->engine).empty());

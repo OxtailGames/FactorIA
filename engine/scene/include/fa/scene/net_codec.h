@@ -12,6 +12,7 @@
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
+#include "fa/core/reflect.h"
 #include "fa/core/types.h"
 #include "fa/scene/networked.h"
 
@@ -81,12 +82,22 @@ struct NetValue {
     std::string text;          // String, Asset
     Json json;                 // Json fields and script fields
     NetRef ref;                // Entity
+    std::string refused;       // why the value must not be used (net_field_problem); apply_field then leaves the field
     bool operator==(const NetValue&) const = default;
 };
 
 using EntityToRef = std::function<NetRef(Entity)>;
 // False: the entity the reference names is not there (yet).
 using RefToEntity = std::function<bool(const NetRef&, Entity&)>;
+
+// Why a string that came from another machine cannot name a file of this project: it is absolute (also a UNC path), has a
+// drive letter, a URL scheme, a backslash, a ".." segment or a NUL. "" when it can ("" itself names no file, "builtin:..."
+// and "target:..." are names of the engine).
+std::string net_path_problem(std::string_view value);
+// The same for the value of one field of `component` arriving from another machine: Asset and String fields, and every
+// string inside a Json field, are held to it, except the ones that are text for the player (Text.text, a label, a tooltip,
+// keyArgs...). "" when the value can be used, else the whole message.
+std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value);
 
 // Appends one reflected field of `component` (not a script field). `offset` is added to a Transform.position (the floating
 // origin). False, with `why`, when the value is over a limit; nothing is appended then.
