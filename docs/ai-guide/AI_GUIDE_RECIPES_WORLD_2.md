@@ -189,3 +189,33 @@ One call each, all undoable and all safe to repeat (a second call updates the sa
 - `water.add_river {"spline":"river","depth":2,"falloff":8,"flowSpeed":1.5}`: needs an entity with a `Spline` (an unknown id or an entity without one is refused with the ids that have one). It adds the `Water` along the curve and carves the bed into the scene's Terrain. Draw the curve at the water level, just under the banks; `width`, `layer` (a Terrain layer painted along the bed) `carve: false` (water only) and `save: true` (write the terrain files) are options; a repeat call keeps the width, depth and falloff you leave out.
 - `water.add_ocean {"level":0,"windSpeed":14,"swellHeight":1.5}`: the scene's only sea (infinite). Land is what stands above `level`.
 - Check with `water.sample {"position":[x,y,z]}`: `covered`, `height`, `depth` and the current. To undo a call, run the command lines of its `undo` result in order.
+
+#### 9.21.4 From a car model to a race (and a boat, a plane, a tank)
+
+The whole car, in an empty 3D project (`factoria new car --template 3d-empty`, the model copied to `assets/`). Every `factoria call` is a new engine, so keep the calls in one batch that ends with `scene.save` (`factoria call --batch-file car.json`; over MCP, one call each):
+
+```json
+[ {"command": "scene.spawn", "args": {"name": "ground", "components": {
+    "Transform": {"position": [0, -0.5, 0], "scale": [600, 1, 600]}, "MeshRenderer": {"mesh": "cube", "color": "#4a6b3a"}, "Collider3D": {}}}},
+  {"command": "scene.spawn", "args": {"name": "sun", "components": {
+    "Transform": {"rotation": [-50, 30, 0]}, "Light": {"type": "directional", "castShadows": true}}}},
+  {"command": "vehicle.create", "args": {"model": "assets/racer.glb", "preset": "sportsCar", "name": "car"}},
+  {"command": "scene.set_component", "args": {"id": "car", "component": "Vehicle", "merge": true, "fields": {"inputActions": {
+    "throttle": "move_forward", "brake": "move_back", "steerLeft": "move_left", "steerRight": "move_right", "handbrake": "move_up"}}}},
+  {"command": "scene.save", "args": {}} ]
+```
+
+- **It drives, and it sounds.** `inputActions` names the project's own actions, so there is no script to write, and `vehicle.create` already gave the car engine, skid and crash sounds, skid marks, dust and rumble (`VehicleEffects`, with WAVs under `assets/audio/vehicles/`).
+- **A camera that follows:** `scene.set_component {"id":"camera","component":"FollowCamera","fields":{"target":"<id>"}}` with the `entity` that `vehicle.create` answered (such as `"e4"`): `target` takes an id, not a name.
+- **Check it without a window:** `game.input {"press":["move_forward"]}`, `game.step {"frames":240}`, `vehicle.info {"entity":"<id>"}` (speed, gear, wheels on the ground, and `why` when it does not move), then `game.screenshot`.
+- **The model** needs each wheel as an object of its own; read `guessed` and pass `forward` if it drives backwards. A model made with `model.create` is one mesh: put one model per piece as mesh children of an entity and pass that `entity`.
+- **To race it**, start from the template instead: `factoria new race --template 3d-racing` (a track, laps with checkpoints, lap and best times, three rivals, lights, HUD, pause, keys, gamepad and touch), then `vehicle.create {"entity":"player","model":"assets/racer.glb","preset":"sportsCar","replace":true}` and `scene.save`. `play.auto {"seconds":150}` has its bot drive the race and report the place and the best lap.
+
+The same steps make the other vehicles; what changes is the world and the preset:
+
+- **A boat** needs water: `water.add_lake` or `water.add_ocean` instead of the ground, then `vehicle.create {"preset":"motorboat"}`. Its wake is drawn only on frames that are rendered (a headless `game.step` draws none): `game.screenshot {"frames":8,"everyFrames":5}` shows it.
+- **A plane:** `vehicle.create {"preset":"lightPlane"}` on some 500 m of flat ground in front of it (`[4000, 1, 4000]` for the cube above). It flies from about 30 m/s; map `Aircraft.inputActions` `pitchUp`, `pitchDown`, `rollLeft`, `rollRight` as well, or set `vehicle.set {"entity":"<id>","pitch":0.35}`.
+- **A tank:** `vehicle.create {"preset":"tank"}` and the same actions; the engine turns it by its tracks.
+
+Every preset, feel and field: `docs.read vehicles`.
+

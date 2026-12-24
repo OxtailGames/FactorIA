@@ -14,7 +14,7 @@ Pages of this guide (the page name for `docs_read` is `ai-guide-<name>`; a headi
 - [tilemaps-generate](ai-guide/AI_GUIDE_TILEMAPS_GENERATE.md): 9.8, generators.
 - [levels-from-pieces](ai-guide/AI_GUIDE_LEVELS_FROM_PIECES.md): `level.assemble`
 - [recipes-world](ai-guide/AI_GUIDE_RECIPES_WORLD.md): 9.9 to 9.18. 3D, saves, levels, particles.
-- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.2. Raycasts, glow, terrain.
+- [recipes-world-2](ai-guide/AI_GUIDE_RECIPES_WORLD_2.md): 9.19 to 9.21.4. Raycasts, glow, terrain, water, vehicles.
 - [recipes-ui-assets](ai-guide/AI_GUIDE_RECIPES_UI_ASSETS.md): 9.22 to 9.25. Menus, art, sound.
 - [recipes-production](ai-guide/AI_GUIDE_RECIPES_PRODUCTION.md): 9.26 to 9.32. 2D production, AI.
 - [checks](ai-guide/AI_GUIDE_CHECKS.md): 10 to 14. Tests, debugging, speed.
@@ -61,6 +61,8 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - 9.21 Sweep a shape instead of a ray: will it fit, how far can it go [recipes-world-2]
 - 9.21.1 Water, heat haze and glass in 2D: the picture drawn so far [recipes-world-2]
 - 9.21.2 A terrain: a heightmap as ground you can see and walk on [recipes-world-2]
+- 9.21.3 A lake, a river and an ocean [recipes-world-2]
+- 9.21.4 From a car model to a race (and a boat, a plane, a tank) [recipes-world-2]
 - 9.22 A menu: buttons, sliders, focus and the gamepad [recipes-ui-assets]
 - 9.23 Art, sounds and models: generate, import, ship [recipes-ui-assets]
 - 9.24 Game menus: main menu, options, credits, loading screen, pause [recipes-ui-assets]
