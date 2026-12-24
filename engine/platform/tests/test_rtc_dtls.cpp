@@ -218,6 +218,62 @@ TEST_CASE("rtc dtls: repeated, forged and plaintext records change nothing once 
     CHECK_FALSE(pair.server.send(text("late"), back));
 }
 
+namespace {
+
+// The handshake message of a datagram in pieces of a datagram each, as a browser cuts a ClientHello that does not fit.
+std::vector<Bytes> cut(const Bytes& datagram, std::uint32_t size, std::uint64_t& record) {
+    std::size_t used = 0, fragmentUsed = 0;
+    const auto r = parse_dtls_record(datagram, used);
+    REQUIRE(r.has_value());
+    const auto f = parse_dtls_fragment(r->fragment, fragmentUsed);
+    REQUIRE(f.has_value());
+    std::vector<Bytes> pieces;
+    for (std::uint32_t from = 0; from < f->length; from += size) {
+        const std::uint32_t length = std::min<std::uint32_t>(size, f->length - from);
+        DtlsWriter w;
+        w.u8_(f->type);
+        w.u24_(f->length);
+        w.u16_(f->sequence);
+        w.u24_(from);
+        w.u24_(length);
+        w.bytes(f->data.subspan(from, length));
+        Bytes piece;
+        write_dtls_record(piece, kDtlsHandshake, 0, record++, w.out);
+        pieces.push_back(std::move(piece));
+    }
+    return pieces;
+}
+
+}  // namespace
+
+TEST_CASE("rtc dtls: a ClientHello that takes several datagrams, with and without its cookie") {
+    Pair pair;
+    std::vector<Bytes> toServer, toClient, data;
+    std::uint64_t record = 100;
+    pair.client.update(1'000'000, toServer);
+    REQUIRE(toServer.size() == 1);
+    const std::vector<Bytes> first = cut(toServer[0], 30, record);
+    REQUIRE(first.size() > 2);
+    // Without the start there is nothing to put together.
+    for (std::size_t i = 1; i < first.size(); ++i) pair.server.input(first[i], 1'000'000, toClient, data);
+    CHECK(toClient.empty());
+    for (const Bytes& d : first) pair.server.input(d, 1'000'000, toClient, data);
+    REQUIRE(toClient.size() == 1);  // HelloVerifyRequest
+    toServer.clear();
+    pair.client.input(toClient[0], 1'000'000, toServer, data);
+    REQUIRE(toServer.size() == 1);
+    toClient.clear();
+    for (const Bytes& d : cut(toServer[0], 30, record)) pair.server.input(d, 1'000'000, toClient, data);
+    CHECK_FALSE(toClient.empty());  // the server's flight
+    toServer.clear();
+    for (const Bytes& d : toClient) pair.client.input(d, 1'000'000, toServer, data);
+    toClient.clear();
+    for (const Bytes& d : toServer) pair.server.input(d, 1'000'000, toClient, data);
+    for (const Bytes& d : toClient) pair.client.input(d, 1'000'000, toServer, data);
+    CHECK(pair.server.connected());
+    CHECK(pair.client.connected());
+}
+
 TEST_CASE("rtc dtls: overlapping and oversized handshake fragments") {
     Pair pair;
     std::vector<Bytes> toServer, toClient, data;

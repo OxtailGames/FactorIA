@@ -132,7 +132,7 @@ for 15 s (`DatagramSocket::claim` says which are).
 ## Over a WebRTC data channel
 
 A connection with a browser at one end (and both `features` bit 0) keeps its socket and gets a second way for its
-datagrams: a data channel with `ordered: false`, `maxRetransmits: 0`, `negotiated: true`, id 1. Each message of the
+datagrams: a data channel with `ordered: false`, `maxRetransmits: 0`, `negotiated: true`, id 0 (SCTP stream 0). Each message of the
 channel is one datagram of this protocol, unchanged: keys, counters, acknowledgements and channels are the
 connection's, so changing way loses nothing and needs no handshake. There is no second reliability layer.
 

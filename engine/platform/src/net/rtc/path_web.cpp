@@ -24,7 +24,8 @@ EM_JS(int, fa_web_rtc_open, (int id, int offerer, const char* servers), {
     const s = { inbox: [], candidates: [], pending: [], remote: false, local: "", gone: false };
     try {
         s.pc = new RTCPeerConnection({ iceServers: urls.length ? [{ urls: urls }] : [] });
-        s.dc = s.pc.createDataChannel('fa', { negotiated: true, id: 1, ordered: false, maxRetransmits: 0 });
+        // The id is the SCTP stream, and the one a native peer sends on is 0 (sctp.cpp).
+        s.dc = s.pc.createDataChannel('fa', { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
     } catch (e) {
         if (s.pc) s.pc.close();
         return 0;

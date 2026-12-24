@@ -87,6 +87,8 @@ private:
     bool decrypt(const DtlsRecord& r, Bytes& plain);
     void handshake_record(ByteView fragment, std::uint16_t epoch, std::uint64_t recordSequence, std::uint64_t nowUs,
                           std::vector<Bytes>& out);
+    // Adds a fragment to the message of a slot, which takes its shape from a fragment at offset 0; true once whole.
+    static bool gather(Slot& slot, const DtlsFragment& f);
     void drain(std::uint64_t nowUs, std::vector<Bytes>& out);
     void message(const Slot& m, std::uint64_t nowUs, std::vector<Bytes>& out);
     void client_hello();
@@ -120,6 +122,7 @@ private:
     bool started_ = false;
 
     std::array<Slot, kDtlsMessageSlots> slots_{};
+    Slot hello_;  // a server: the ClientHello being put together, until its cookie is checked
     std::uint16_t nextReceive_ = 0, nextSend_ = 0;
     std::array<std::uint64_t, 2> sendSequence_{};   // per epoch
     std::uint64_t replayTop_ = 0, replayMask_ = 0;  // epoch 1

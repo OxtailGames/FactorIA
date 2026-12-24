@@ -588,6 +588,27 @@ void DtlsSession::drain(std::uint64_t nowUs, std::vector<Bytes>& out) {
     }
 }
 
+bool DtlsSession::gather(Slot& slot, const DtlsFragment& f) {
+    const bool other = !slot.used || slot.sequence != f.sequence;
+    if (f.offset == 0 && (other || slot.type != f.type || slot.length != f.length)) {
+        slot = Slot{};
+        slot.used = true;
+        slot.type = f.type;
+        slot.sequence = f.sequence;
+        slot.length = f.length;
+        slot.data = dtls_handshake_message(f.type, f.sequence, {});
+        for (std::size_t i = 0; i < 3; ++i)  // the header of the message as one fragment
+            slot.data[1 + i] = slot.data[9 + i] = static_cast<std::uint8_t>(f.length >> (16 - 8 * i));
+    }
+    if (!slot.used || slot.sequence != f.sequence || slot.type != f.type || slot.length != f.length) return false;
+    // Only what continues the message from its start: the buffer grows with bytes that arrived, never by a length
+    // the peer declares, and an overlap adds only its new part. A gap comes again with the retransmission.
+    const std::size_t have = slot.data.size() - kDtlsHandshakeHeader;
+    if (f.offset <= have && f.offset + f.data.size() > have)
+        slot.data.insert(slot.data.end(), f.data.begin() + static_cast<std::ptrdiff_t>(have - f.offset), f.data.end());
+    return slot.data.size() == kDtlsHandshakeHeader + slot.length;
+}
+
 void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uint64_t recordSequence,
                                    std::uint64_t nowUs, std::vector<Bytes>& out) {
     bool repeated = false;
@@ -597,9 +618,12 @@ void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uin
         if (!f) break;
         bytes = bytes.subspan(used);
         if (server_ && expect_ == kHsClientHello && state_ == State::Handshake) {
-            // Nothing is kept for a ClientHello without a valid cookie (and it has to arrive in one piece).
-            if (f->type != kHsClientHello || f->offset != 0 || f->data.size() != f->length) continue;
-            const auto hello = parse_client_hello(f->data);
+            // Nothing but the pieces of one ClientHello is kept before it shows a valid cookie. A browser's does not
+            // fit one datagram, so it has to be put together first (the source is one ICE has authenticated).
+            if (f->type != kHsClientHello || f->length > kDtlsMaxMessage || !gather(hello_, *f)) continue;
+            const Slot whole = std::move(hello_);
+            hello_ = Slot{};
+            const auto hello = parse_client_hello(ByteView(whole.data).subspan(kDtlsHandshakeHeader));
             if (!hello) continue;
             Bytes covered(hello->random.begin(), hello->random.end());
             covered.insert(covered.end(), hello->sessionId.begin(), hello->sessionId.end());
@@ -617,6 +641,9 @@ void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uin
             }
             sendSequence_[0] = std::max(sendSequence_[0], recordSequence);
             nextReceive_ = f->sequence;
+            slots_[f->sequence % kDtlsMessageSlots] = whole;
+            drain(nowUs, out);
+            continue;
         }
         if (!server_ && expect_ == kHsServerHello && f->type == kHsHelloVerifyRequest) {
             if (f->offset != 0 || f->data.size() != f->length || f->sequence != nextReceive_) continue;
@@ -635,26 +662,7 @@ void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uin
         if (f->sequence - nextReceive_ >= kDtlsMessageSlots || f->length > kDtlsMaxMessage) continue;
         // Finished is the one message that travels encrypted, and nothing else may.
         if ((f->type == kHsFinished) != (epoch == 1)) continue;
-        Slot& slot = slots_[f->sequence % kDtlsMessageSlots];
-        if (!slot.used || slot.sequence != f->sequence) {
-            if (f->offset != 0) continue;
-            slot = Slot{};
-            slot.used = true;
-            slot.type = f->type;
-            slot.sequence = f->sequence;
-            slot.length = f->length;
-            slot.data = dtls_handshake_message(f->type, f->sequence, {});
-            for (std::size_t i = 0; i < 3; ++i)  // the header of the message as one fragment
-                slot.data[1 + i] = slot.data[9 + i] = static_cast<std::uint8_t>(f->length >> (16 - 8 * i));
-        }
-        if (slot.type != f->type || slot.length != f->length) continue;
-        // Only what continues the message from its start: the buffer grows with bytes that arrived, never by a length
-        // the peer declares, and an overlap adds only its new part. A gap comes again with the retransmission.
-        const std::size_t have = slot.data.size() - kDtlsHandshakeHeader;
-        if (f->offset <= have && f->offset + f->data.size() > have)
-            slot.data.insert(slot.data.end(), f->data.begin() + static_cast<std::ptrdiff_t>(have - f->offset),
-                             f->data.end());
-        drain(nowUs, out);
+        if (gather(slots_[f->sequence % kDtlsMessageSlots], *f)) drain(nowUs, out);
     }
     // The peer repeats its flight: ours was lost.
     if (repeated && !flight_.empty() && !failed() && nowUs - resentUs_ >= 100'000 && flightSends_ < kDtlsFlightSends)
