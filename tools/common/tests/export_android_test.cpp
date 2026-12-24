@@ -377,6 +377,17 @@ TEST_CASE("android export: a second export keeps Gradle's working folders, whose
     }
 }
 
+TEST_CASE("android export: network.lan asks for INTERNET and the multicast permission") {
+    testing::TempDir tmp;
+    const std::string game = make_game(tmp, R"("network": {"lan": true})");
+    auto r = export_project(options(game, tmp, "gradle"));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string manifest = testing::read_all(stdfs::path(r->outputDir) / "app/src/main/AndroidManifest.xml");
+    for (const char* permission : {"INTERNET", "CHANGE_WIFI_MULTICAST_STATE"})
+        CHECK(manifest.find("<uses-permission android:name=\"android.permission." + std::string(permission) + "\" />") !=
+              std::string::npos);
+}
+
 TEST_CASE("android export: INTERNET is requested when the game declares network hosts, and once") {
     const std::string internet = "<uses-permission android:name=\"android.permission.INTERNET\" />";
     {

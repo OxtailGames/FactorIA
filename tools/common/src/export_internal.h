@@ -27,6 +27,7 @@
 #include "fa/core/strings.h"  // replace_all
 #include "fa/core/types.h"
 #include "fa/runtime/plugins.h"
+#include "fa/services/network.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/export_settings.h"
 #include "fa/tooling/icons.h"
@@ -54,6 +55,20 @@ inline Error err(std::string message, std::string hint = {}) { return Error{std:
 inline std::string generic(const stdfs::path& p) { return p.generic_string(); }
 
 // ---- project -----------------------------------------------------------------------------------------
+
+// factoria.json "network" of the project in `dir`; nothing declared when it is missing or has errors (validate says why).
+inline NetworkPolicy project_network(const stdfs::path& dir) {
+    std::ifstream file(os_path(dir / "factoria.json"), std::ios::binary);
+    const Json doc = Json::parse(file, nullptr, false);
+    const NetworkParse parsed =
+        parse_network(doc.is_object() && doc.contains(kNetworkKey) ? doc[kNetworkKey] : Json());
+    return parsed.ok() ? parsed.policy : NetworkPolicy{};
+}
+
+// What an Apple system tells the player when a game with network.lan first looks on the local network.
+inline std::string local_network_reason(const NetworkPolicy& network) {
+    return network.purpose.empty() ? "Finds players of this game on your local network." : network.purpose;
+}
 
 struct Project {
     stdfs::path dir;

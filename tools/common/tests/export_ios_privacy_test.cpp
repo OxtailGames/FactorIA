@@ -87,6 +87,27 @@ bool any_contains(const std::vector<std::string>& lines, const std::string& what
 
 }  // namespace
 
+TEST_CASE("export ios: network.lan writes the local network reason and the multicast entitlement, unless refused") {
+    for (const bool multicast : {true, false}) {
+        CAPTURE(multicast);
+        testing::TempDir tmp;
+        const std::string proj = make_game(tmp);
+        const std::string file = (stdfs::path(proj) / "factoria.json").generic_string();
+        auto project = load_json_file(file);
+        REQUIRE(project.ok());
+        (*project)["network"] = Json::object({{"lan", true}, {"lanIosMulticast", multicast}});
+        testing::write_all(file, dump_json(*project));
+        auto r = export_ios(proj, tmp);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const stdfs::path out(r->outputDir);
+        CHECK(contains(testing::read_all(out / "factoria_player_info.plist.in"), "NSLocalNetworkUsageDescription"));
+        const stdfs::path entitlements = out / "factoria_player.entitlements";
+        REQUIRE(stdfs::exists(entitlements) == multicast);
+        if (multicast)
+            CHECK(contains(testing::read_all(entitlements), "com.apple.developer.networking.multicast"));
+    }
+}
+
 TEST_CASE("export ios: PrivacyInfo.xcprivacy declares the engine's required-reason APIs and collects nothing") {
     testing::TempDir tmp;
     const std::string proj = make_game(tmp);

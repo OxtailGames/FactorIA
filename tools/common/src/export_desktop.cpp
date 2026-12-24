@@ -216,6 +216,10 @@ std::string macos_plist(const Project& p, const std::string& exeName, bool hasIc
              xml_escape(m.category) + "</string>\n";
     if (!m.copyright.empty())
         plist += "\t<key>NSHumanReadableCopyright</key><string>" + xml_escape(m.copyright) + "</string>\n";
+    // macOS asks the player before an app talks to the local network (network.lan).
+    if (const NetworkPolicy network = project_network(p.dir); network.lan)
+        plist += "\t<key>NSLocalNetworkUsageDescription</key><string>" + xml_escape(local_network_reason(network)) +
+                 "</string>\n";
     return plist + "</dict>\n</plist>\n";
 }
 

@@ -132,11 +132,12 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts", "purpose"};
+    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanIosMulticast"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
-                "unknown key " + in_quotes(it.key()) + "; the keys here are \"hosts\" and \"purpose\"",
+                "unknown key " + in_quotes(it.key()) +
+                    "; the keys here are \"hosts\", \"purpose\", \"lan\" and \"lanIosMulticast\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
@@ -146,8 +147,20 @@ NetworkParse parse_network(const Json& section) {
         else
             p.out.policy.purpose = it->get<std::string>();
     }
+    for (const char* key : {"lan", "lanIosMulticast"}) {
+        const auto it = section.find(key);
+        if (it == section.end()) continue;
+        if (!it->is_boolean())
+            p.issue(std::string("/network/") + key, "must be true or false, got " + describe_json_value(*it),
+                    "true: the export writes what finding players on the local network needs (docs/NETWORKING_REALTIME.md).");
+        else if (std::string_view(key) == "lan")
+            p.out.policy.lan = it->get<bool>();
+        else
+            p.out.policy.lanIosMulticast = it->get<bool>();
+    }
     auto hosts = section.find("hosts");
     if (hosts == section.end()) {
+        if (p.out.policy.lan) return std::move(p.out);  // a game of the local network only
         p.issue("/network/hosts", "missing: the section must list the hosts http.fetch may call",
                 std::string("Add e.g. ") + kHostsExample +
                     ", or remove the \"network\" section if the game does not use the network.");

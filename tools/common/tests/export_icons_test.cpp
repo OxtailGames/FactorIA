@@ -166,6 +166,21 @@ TEST_CASE("export macos: without an icon there is no AppIcon.icns, and the defau
     CHECK(contains(plist, "<key>LSApplicationCategoryType</key><string>public.app-category.games</string>"));
 }
 
+TEST_CASE("export macos: network.lan says why the game looks on the local network") {
+    testing::TempDir tmp;
+    const std::string proj = make_game(tmp, ProjectExportSettings{}, false);
+    const std::string file = (stdfs::path(proj) / "factoria.json").generic_string();
+    auto project = load_json_file(file);
+    REQUIRE(project.ok());
+    (*project)["network"] = Json::object({{"lan", true}, {"purpose", "Races friends & family."}});
+    testing::write_all(file, dump_json(*project));
+    auto r = export_project(options_for(proj, tmp, "macos", script_player(tmp)));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const std::string plist =
+        testing::read_all(stdfs::path(r->outputDir) / "Space Dodge.app" / "Contents" / "Info.plist");
+    CHECK(contains(plist, "<key>NSLocalNetworkUsageDescription</key><string>Races friends &amp; family.</string>"));
+}
+
 TEST_CASE("export macos: export.macos.icon replaces the game icon for this platform") {
     testing::TempDir tmp;
     ProjectExportSettings s = with_icon();

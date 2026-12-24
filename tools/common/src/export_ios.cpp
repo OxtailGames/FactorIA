@@ -202,7 +202,14 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
     if (!merged.ok()) return err("export: " + merged.error().message, merged.error().hint);
     set_app_attest_environment(merged->entitlements,
                                o.release);  // App Attest (the Apple plugin): production only in --release
-    const PluginManifest& needs = merged.value();
+    PluginManifest& needs = merged.value();
+    const NetworkPolicy lanSettings = project_network(p.dir);
+    if (lanSettings.lan && lanSettings.lanIosMulticast) {
+        needs.entitlements["com.apple.developer.networking.multicast"] = true;
+        report.nextSteps.push_back(
+            "Finding players on the local network (network.lan) needs Apple's multicast entitlement: ask for it for this "
+            "App ID in the developer account before a device build, or set network.lanIosMulticast to false.");
+    }
     const bool hasEntitlements = !needs.entitlements.empty();
     if (hasEntitlements)
         if (auto r = write_text(outRoot / kIosEntitlementsFile, entitlements_plist(needs.entitlements)); !r.ok())
@@ -266,6 +273,8 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
             plist[key] = value;
         }
     }
+    if (lanSettings.lan && !plist.contains("NSLocalNetworkUsageDescription"))
+        plist["NSLocalNetworkUsageDescription"] = local_network_reason(lanSettings);
     // A live export reaches the computer over the local network (a simulator and `127.0.0.1` need no permission).
     if (o.live && !plist.contains("NSLocalNetworkUsageDescription"))
         plist["NSLocalNetworkUsageDescription"] = "Connects to the computer where the game is being edited.";
