@@ -6,6 +6,7 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
+#include <iphlpapi.h>
 #include <windows.h>
 
 #include <algorithm>
@@ -110,12 +111,13 @@ public:
         return false;
     }
 
-    Result<void> join_multicast(const Address& group) override {
+    Result<void> join_multicast(const Address& group, const Address& via) override {
         int rc = SOCKET_ERROR;
         if (group.family != local_.family) return make_error("udp: the group is not of the socket's address family");
         if (group.family == Address::Family::IPv4) {
             ip_mreq m{};
             std::memcpy(&m.imr_multiaddr, group.ip.data(), 4);
+            if (via.family == Address::Family::IPv4) std::memcpy(&m.imr_interface, via.ip.data(), 4);
             rc = setsockopt(socket_, IPPROTO_IP, IP_ADD_MEMBERSHIP, reinterpret_cast<const char*>(&m), int(sizeof m));
         } else {
             ipv6_mreq m{};
@@ -147,6 +149,8 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
     const bool v4 = bind.family == Address::Family::IPv4;
     const SOCKET s = ::socket(v4 ? AF_INET : AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return make_error(os_error("open a socket for", bind));
+    // A child process the engine starts (with inherited handles) must not keep the port taken.
+    (void)SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
     u_long nonBlocking = 1;
     if (ioctlsocket(s, static_cast<long>(FIONBIO), &nonBlocking) != 0) {
         const std::string message = os_error("set up the socket for", bind);
@@ -162,6 +166,17 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
     set_int(s, SOL_SOCKET, SO_SNDBUF, options.sendBufferBytes);
     set_int(s, SOL_SOCKET, SO_RCVBUF, options.receiveBufferBytes);
     if (options.broadcast) set_int(s, SOL_SOCKET, SO_BROADCAST, 1);
+    // On Windows this alone lets several sockets bind one port.
+    if (options.sharePort) set_int(s, SOL_SOCKET, SO_REUSEADDR, 1);
+    if (options.multicastInterface.valid()) {
+        if (v4) {
+            in_addr via{};
+            std::memcpy(&via, options.multicastInterface.ip.data(), 4);
+            (void)setsockopt(s, IPPROTO_IP, IP_MULTICAST_IF, reinterpret_cast<const char*>(&via), int(sizeof via));
+        } else {
+            set_int(s, IPPROTO_IPV6, IPV6_MULTICAST_IF, int(options.multicastInterface.scope));
+        }
+    }
     if (options.dontFragment) {
 #ifdef IP_DONTFRAGMENT
         if (v4) set_int(s, IPPROTO_IP, IP_DONTFRAGMENT, 1);
@@ -181,6 +196,48 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
         return make_error(message, "Another program may use the port; port 0 takes a free one.");
     }
     return std::unique_ptr<UdpSocket>(std::make_unique<Win32UdpSocket>(s, from_sockaddr(bound)));
+}
+
+std::vector<NetworkInterface> network_interfaces() {
+    std::vector<NetworkInterface> out;
+    constexpr ULONG flags = GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST | GAA_FLAG_SKIP_DNS_SERVER;
+    std::vector<unsigned long long> buffer;  // aligned for the records
+    ULONG size = 15000;
+    ULONG rc = ERROR_BUFFER_OVERFLOW;
+    for (int attempt = 0; attempt < 3 && rc == ERROR_BUFFER_OVERFLOW; ++attempt) {
+        buffer.assign((size + 7) / 8, 0);
+        size = ULONG(buffer.size() * 8);
+        rc = GetAdaptersAddresses(AF_UNSPEC, flags, nullptr, reinterpret_cast<IP_ADAPTER_ADDRESSES*>(buffer.data()),
+                                  &size);
+    }
+    if (rc != NO_ERROR) return out;
+    for (auto* a = reinterpret_cast<const IP_ADAPTER_ADDRESSES*>(buffer.data()); a; a = a->Next) {
+        if (a->OperStatus != IfOperStatusUp) continue;
+        for (auto* u = a->FirstUnicastAddress; u; u = u->Next) {
+            if (!u->Address.lpSockaddr) continue;
+            const int family = u->Address.lpSockaddr->sa_family;
+            if (family != AF_INET && family != AF_INET6) continue;
+            sockaddr_storage copy{};
+            std::memcpy(&copy, u->Address.lpSockaddr, std::min(sizeof copy, std::size_t(u->Address.iSockaddrLength)));
+            NetworkInterface n;
+            n.address = from_sockaddr(copy);
+            n.loopback = a->IfType == IF_TYPE_SOFTWARE_LOOPBACK;
+            if (family == AF_INET6) {
+                if (!(n.address.ip[0] == 0xfe && (n.address.ip[1] & 0xc0) == 0x80)) continue;
+                n.index = a->Ipv6IfIndex;
+                n.address.scope = n.index;
+            } else {
+                n.index = a->IfIndex;
+                const unsigned bits = u->OnLinkPrefixLength;
+                if (!n.loopback && bits > 0 && bits < 31) {
+                    n.broadcast = n.address;
+                    for (unsigned bit = bits; bit < 32; ++bit) n.broadcast.ip[bit / 8] |= u8(0x80u >> (bit % 8));
+                }
+            }
+            out.push_back(n);
+        }
+    }
+    return out;
 }
 
 Result<std::vector<Address>> resolve_blocking(const std::string& host, u16 port) {

@@ -335,6 +335,13 @@ project here) takes the id and the signing key from the key store; `--game-id` t
 (a server that never sees the project). `--config` is the server's `validator.json`. Everything about it, the limits and what it
 stores: [PLATFORM_VALIDATOR.md](platform/PLATFORM_VALIDATOR.md).
 
+### `factoria relay [--host ADDR] [--port N] [--web-port N | --no-web] [--token-env NAME | --token-file FILE] [--origins LIST] [--json]`
+Runs a relay (`net.serve_relay`) until Ctrl+C or SIGTERM: rooms by code for games whose host and players cannot reach
+each other, over UDP (7778) and WebSocket (7779, plain: put TLS in front for `wss://`). Listens on 127.0.0.1 unless
+`--host` says otherwise. Limits: `--max-rooms`, `--max-peers`, `--max-per-address`, `--max-kbytes`, `--idle-seconds`,
+`--trusted-proxies`. `FACTORIA_RELAY_TOKEN` is the token when neither flag names one. How to host it:
+[NETWORKING_REALTIME.md](NETWORKING_REALTIME.md#a-relay).
+
 ### `factoria session [project] [options]`
 A JSON-lines loop on ONE engine for AIs without MCP: read one request per stdin line, write one JSON answer per stdout
 line. State persists between lines. Same options as `call` (`--scene`, `--no-scene`, `--press`, `--input`, `--frames-before`, ...).

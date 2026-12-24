@@ -1479,6 +1479,13 @@
       running.of = this;  // for the field initializers, which run next; whoever constructs puts it back
     }
     get world() { return world; }
+    // Multiplayer (docs/MULTIPLAYER.md): whether this machine owns the entity (always true with no session), and a call
+    // about it, to the server unless `to` says otherwise.
+    get isMine() { return N.netOwns(this.entity.$h); }
+    call(name, args, options) {
+      if (refuseEnded(this, "call")) return;
+      netCall("this.call", name, args, netOptions(options, ["to", "reliable"], "this.call"), this.entity.$h);
+    }
     after(seconds, fn) { return timers.add(this, seconds, fn, false, "after"); }
     every(seconds, fn) { return timers.add(this, seconds, fn, true, "every"); }
     on(name, fn) { return refuseEnded(this, "on") ? () => {} : addListener(name, fn, this.entity.$h, null, this); }
@@ -1503,9 +1510,11 @@
 
   // The lifecycle methods the engine calls by name (script_behaviours.cpp, script_system.cpp).
   const HOOKS = ["onStart", "onEnable", "onDisable", "onUpdate", "onFixedUpdate", "onLateUpdate", "onDestroy",
-    "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent"];
+    "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent", "onSpawnRemote", "onOwnerChanged",
+    "onReplicated"];
   const HOOK_ARGS = { onStart: 0, onEnable: 0, onDisable: 0, onUpdate: 1, onFixedUpdate: 1, onLateUpdate: 1, onDestroy: 0,
-    onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3 };
+    onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3, onSpawnRemote: 0, onOwnerChanged: 1,
+    onReplicated: 1 };
   // Methods that were meant to be hooks but are never called: a hook without its `on` (update, fixedUpdate, Start) or a
   // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook.
   // `factoria validate`: the same, plus the fields that shadow a Behaviour member (needs a throw-away instance).
@@ -1572,6 +1581,7 @@
     const previous = running.of;
     try { inst = new Cls(); } finally { binding = null; running.of = previous; }
     born.get(inst).path = path;
+    netClassCheck(Cls, inst);
     if (!checkedShadowClasses.has(Cls)) {  // once per class, from the first instance
       checkedShadowClasses.add(Cls);
       for (const t of checkShadowed(Cls, inst)) N.log(3, `${path}: ${t}`);
@@ -1584,17 +1594,18 @@
         N.log(3, `entity '${entityId}' (${path}): ` + bad.map((b) => b.text).join(" "));
       }
     }
-    for (const k of Object.keys(props || {})) {
-      let v = props[k];
-      if (Object.prototype.hasOwnProperty.call(inst, k)) {
-        const cur = inst[k];
-        if (cur instanceof Vec2 && (Array.isArray(v) || isObj(v))) v = vec2(v);
-        else if (cur instanceof Vec3 && (Array.isArray(v) || isObj(v))) v = vec3(v);
-        else if (cur instanceof Color && (Array.isArray(v) || isObj(v) || typeof v === "string")) v = color(v);
-      }
-      inst[k] = v;
-    }
+    for (const k of Object.keys(props || {})) assignField(inst, k, props[k]);
     return inst;
+  }
+  // One Script field: a field that holds a vector or a colour keeps its type.
+  function assignField(inst, k, v) {
+    if (Object.prototype.hasOwnProperty.call(inst, k)) {
+      const cur = inst[k];
+      if (cur instanceof Vec2 && (Array.isArray(v) || isObj(v))) v = vec2(v);
+      else if (cur instanceof Vec3 && (Array.isArray(v) || isObj(v))) v = vec3(v);
+      else if (cur instanceof Color && (Array.isArray(v) || isObj(v) || typeof v === "string")) v = color(v);
+    }
+    inst[k] = v;
   }
   // Side-effect free check used by `factoria validate`: constructs a throw-away instance.
   function checkProps(Cls, props, path) {
@@ -1605,7 +1616,9 @@
     const previous = running.of;
     try { inst = new Cls(); } catch (e) { return [`${path}: the constructor threw while checking props: ${e && e.message}`]; }
     finally { binding = null; running.of = previous; dropOwner(-2); }
-    return unknownProps(inst, props).map((b) => `${path}: ${b.text}`);
+    const out = unknownProps(inst, props).map((b) => `${path}: ${b.text}`);
+    try { netClassCheck(Cls, inst); } catch (e) { out.push(`${path}: ${e.message}`); }
+    return out;
   }
 
   function makeInfo(is2d, px, py, pz, nx, ny, nz, impulse) {
@@ -2792,7 +2805,256 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored"];
+  // ============================================================================================== net (multiplayer)
+  // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
+  // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
+  const NET_ROLES = ["off", "server", "client"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netSpawn", "netDespawn", "netOwner", "netDisconnected"];
+  const RUNS_ON = ["everywhere", "server", "owner"];
+  const CALL_FROM = ["server", "owner", "any"];
+  const CALL_TO = ["server", "owner", "all"];
+  const netCallSpecs = new WeakMap();  // behaviour class -> Map(name -> spec), from its `static calls`
+  let netJoinWait = null;  // { resolve, reject } of the net.join that has no answer yet
+  const netUnhandled = new Set();  // names of arrived calls that nothing here handles, warned about once each
+  const netRole = () => N.netRole();  // 0 off, 1 server, 2 client
+  const suggest = (word, choices) => { const s = closest(String(word), choices); return s ? ` (did you mean '${s}'?)` : ""; };
+  function netOptions(o, keys, what) {
+    if (o === undefined || o === null) return {};
+    if (!isObj(o) || Array.isArray(o)) throw new Error(`${what} takes an object { ${keys.join(", ")} }, but got ${inspect(o)}`);
+    for (const k of Object.keys(o))
+      if (!keys.includes(k)) throw new Error(`${what}: unknown option '${k}'${suggest(k, keys)}; use ${keys.join(", ")}`);
+    return o;
+  }
+  function netRequest(what, op, args, h) {
+    const r = N.netRequest(op, args, h);
+    if (r.mistake) {
+      const { message, hint } = r.mistake;  // a command's own errors already start with its name
+      const text = message.startsWith(`${what}:`) ? message : `${what}: ${message}`;
+      const e = new Error(text + (hint ? ` (hint: ${hint})` : ""));
+      e.hint = r.mistake.hint || "";
+      throw e;
+    }
+    return r.ok;
+  }
+  function netSpecOf(options, what) {
+    const o = netOptions(options, ["from", "perSecond", "maxBytes", "reliable"], what);
+    const spec = { from: o.from ?? "server", perSecond: o.perSecond ?? 20, maxBytes: o.maxBytes ?? 8192, reliable: o.reliable ?? true };
+    if (!CALL_FROM.includes(spec.from))
+      throw new Error(`${what}.from is "server" (default), "owner" or "any", but got ${inspect(spec.from)}${suggest(spec.from, CALL_FROM)}`);
+    if (!(typeof spec.perSecond === "number" && spec.perSecond > 0 && spec.perSecond <= 1000))
+      throw new Error(`${what}.perSecond is a number of calls a second above 0 and at most 1000, but got ${inspect(spec.perSecond)}`);
+    if (!(Number.isInteger(spec.maxBytes) && spec.maxBytes >= 2 && spec.maxBytes <= 65536))
+      throw new Error(`${what}.maxBytes is a whole number from 2 to 65536, but got ${inspect(spec.maxBytes)}`);
+    if (typeof spec.reliable !== "boolean") throw new Error(`${what}.reliable is true or false, but got ${inspect(spec.reliable)}`);
+    return Object.freeze(spec);
+  }
+  function classCalls(Cls) {
+    let map = netCallSpecs.get(Cls);
+    if (map) return map;
+    map = new Map();
+    const calls = Cls.calls;
+    if (calls !== undefined) {
+      if (!isObj(calls) || Array.isArray(calls))
+        throw new Error(`class ${Cls.name}: static calls is an object { name: { from, perSecond, maxBytes, reliable } }, but got ${inspect(calls)}`);
+      for (const name of Object.keys(calls)) {
+        if (name.length < 1 || name.length > 64) throw new Error(`class ${Cls.name}: a call's name has 1 to 64 characters, not '${name}'`);
+        map.set(name, netSpecOf(calls[name], `class ${Cls.name}: static calls.${name}`));
+      }
+    }
+    netCallSpecs.set(Cls, map);
+    return map;
+  }
+  // `static runsOn` and `static calls` of a class, against one instance.
+  function netClassCheck(Cls, inst) {
+    const where = Cls.runsOn;
+    if (where !== undefined && !RUNS_ON.includes(where))
+      throw new Error(`class ${Cls.name}: static runsOn is "everywhere" (default), "server" or "owner", but got ${inspect(where)}${suggest(where, RUNS_ON)}`);
+    for (const name of classCalls(Cls).keys())
+      if (typeof inst[name] !== "function")
+        throw new Error(`class ${Cls.name}: static calls declares '${name}', but the class has no method ${name}(args, { from, entity })`);
+  }
+  const netListener = (name) => {
+    for (const l of listeners.get("net:" + name) ?? [])
+      if (!l.dead && !(l.owner !== null && N.pendingDestroy(l.owner))) return l;
+    return null;
+  };
+  // Who handles `name`: the behaviour of the entity when its class declares it, else what net.on registered.
+  function netLookup(name, h) {
+    if (h !== null) {
+      const b = N.behaviour(h);
+      const spec = b ? classCalls(b.constructor).get(name) : undefined;
+      if (spec) return { spec, behaviour: b, listener: null };
+    }
+    const listener = netListener(name);
+    return listener ? { spec: listener.spec, behaviour: listener.behaviour, listener } : null;
+  }
+  function netGuarded(label, entityId, behaviour, fn) {
+    const previous = running.of;
+    running.of = liveBehaviour(behaviour);
+    N.guardBegin(label, 2.0);
+    try {
+      const r = fn();
+      if (r && typeof r.then === "function") r.then(undefined, (e) => N.reportError(e, entityId, label));
+    } catch (e) { N.reportError(e, entityId, label); }
+    N.guardEnd();
+    running.of = previous;
+  }
+  // Runs the one handler of a call here. `from` is the peer that sent it, 0 for the server or this machine itself.
+  function netRun(name, args, from, h) {
+    const found = netLookup(name, h);
+    if (!found) {
+      if (!netUnhandled.has(name)) N.log(3, `net: the call '${name}' came from peer ${from}, but nothing here handles it`);
+      netUnhandled.add(name);
+      return;
+    }
+    // The engine checked the caller when the call came; an earlier one of this step may have changed who may.
+    if (from !== 0 && found.spec.from !== "any" && !(found.spec.from === "owner" && h !== null && N.netOwner(h) === from)) return;
+    const info = Object.freeze({ from, entity: entityOf(h) });
+    netGuarded(`call '${name}'`, h === null ? "" : N.idOf(h), found.behaviour,
+      () => (found.listener ? found.listener.fn(args, info) : found.behaviour[name](args, info)));
+  }
+  function netCall(what, name, args, options, h) {
+    if (typeof name !== "string" || !name) throw new Error(`${what}(name, args): the call's name is a string, e.g. ${what}("fire", { x: 1 }), but got ${inspect(name)}`);
+    const to = options.to ?? "server";
+    if (!(typeof to === "string" ? CALL_TO.includes(to) : Number.isInteger(to) && to > 0))
+      throw new Error(`${what}("${name}", args, { to }): to is "server" (default), "owner", "all" or the number of a peer (net.peers), but got ${inspect(to)}${typeof to === "string" ? suggest(to, CALL_TO) : ""}`);
+    const found = netLookup(name, h);
+    if (!found) {
+      const b = h === null ? null : N.behaviour(h);
+      const known = b ? [...classCalls(b.constructor).keys()] : [];
+      for (const [key, set] of listeners) if (key.startsWith("net:") && set.size) known.push(key.slice(4));
+      throw new Error(`${what}("${name}"): nothing declares a call '${name}'${suggest(name, known)}. ` +
+        `Every machine that calls or handles it declares it: on the entity's behaviour, static calls = { ${name}: { from: "owner" } }, or with net.on("${name}", options, handler)` +
+        (known.length ? `. Declared: ${known.join(", ")}` : ""));
+    }
+    const reliable = options.reliable ?? found.spec.reliable;
+    if (typeof reliable !== "boolean") throw new Error(`${what}("${name}"): reliable is true or false, but got ${inspect(reliable)}`);
+    // The same plain JSON a remote machine gets, so that a handler sees no difference.
+    let data = null;
+    if (args !== undefined) {
+      try { data = JSON.parse(JSON.stringify(plain(args)) ?? "null"); }
+      catch (e) { throw new Error(`${what}("${name}"): the arguments have to be plain JSON (${e.message})`); }
+    }
+    const role = netRole();
+    const request = (target) => netRequest(what, "call", { name, args: data, to: target, reliable }, h);
+    if (role === 2) {
+      if (to !== "server") throw new Error(`${what}("${name}"): a client can only call the server (to: "server"), which calls the others`);
+      if (found.spec.from === "server")
+        throw new Error(`${what}("${name}"): only the server may call '${name}' (from: "server", the default). Declare it with from: "owner" or "any" if a client may`);
+      if (found.spec.from === "owner" && (h === null || !N.netOwns(h)))
+        throw new Error(`${what}("${name}"): only the peer that owns the entity may call '${name}' (from: "owner"), and this machine does not own ${h === null ? "one: pass the entity" : "it (this.isMine)"}`);
+      request("server");
+      return;
+    }
+    if (to === "server") return netRun(name, data, 0, h);
+    if (to === "all") {
+      if (role === 1) request("all");
+      return netRun(name, data, 0, h);
+    }
+    if (to === "owner") {
+      if (h === null) throw new Error(`${what}("${name}", args, { to: "owner" }) needs an entity: the call goes to whoever owns it`);
+      if (role === 0 || N.netOwns(h)) return netRun(name, data, 0, h);
+    }
+    request(to);
+  }
+  function netEmit(name, data) { emitToListeners("app." + name, Object.freeze(data), null); }
+  function netHook(h, hook, args) {
+    if (h === null) return;
+    const b = N.behaviour(h);
+    if (!b || typeof b[hook] !== "function" || N.pendingDestroy(h)) return;
+    netGuarded(hook, N.idOf(h), b, () => b[hook](...args));
+  }
+  function netJoinFailed(why) {
+    const wait = netJoinWait;
+    netJoinWait = null;
+    if (wait) wait.reject(new Error(`net.join: ${why}`));
+  }
+  // What the session brought since the last time, in order (the engine calls this; see ScriptSystem::deliver_net).
+  function netDeliver(list) {
+    const running = netRole() !== 0;
+    for (const item of list) {
+      const h = item.entity ?? null;
+      if (item.k === "call" && running && netRole() === 0) continue;  // a handler of this batch left the session
+      if (item.k === "call" && h !== null && N.pendingDestroy(h)) continue;  // an earlier call of this batch destroyed it
+      if (item.k === "call") netRun(item.name, item.args, item.from, h);
+      else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
+      else if (item.type === "joined") {
+        if (netRole() === 2 && netJoinWait && !item.stale) {
+          const wait = netJoinWait;
+          netJoinWait = null;
+          wait.resolve(Object.freeze({ peer: item.peer }));
+        }
+        netEmit("netJoined", { peer: item.peer });
+      } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
+      else if (item.type === "spawned") {
+        netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
+        netHook(h, "onSpawnRemote", []);
+      } else if (item.type === "despawned" || item.type === "irrelevant")
+        netEmit("netDespawn", { entity: entityOf(h), id: item.id, irrelevant: item.type === "irrelevant" });
+      else if (item.type === "owner") {
+        netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
+        netHook(h, "onOwnerChanged", [item.peer]);
+      } else if (item.type === "disconnected") {
+        if (!item.stale) netJoinFailed(item.text);
+        netEmit("netDisconnected", { reason: item.text });
+      } else if (item.type === "closed" && !item.stale) netJoinFailed("the session was left before the server answered");
+    }
+  }
+  // The declarations of the call `name` about the entity `h`, for the session: { from, perSecond, maxBytes } or null.
+  function netSpec(name, h) {
+    const found = netLookup(name, h);
+    return found ? found.spec : null;
+  }
+  // The net.call command: the same checks and the same ways as a script's call.
+  function netCommandCall(a) {
+    try {
+      const h = a.entity === undefined || a.entity === null ? null : entityHandle(a.entity, "net.call entity");
+      netCall("net.call", a.name, a.args, a, h);
+      return null;
+    } catch (e) {
+      return { error: String(e && e.message || e), hint: (e && e.hint) || "" };
+    }
+  }
+  const net = {
+    host(options) { return netRequest("net.host", "host", netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"], "net.host"), null); },
+    join(target, options) {
+      const o = netOptions(options, ["serverKey"], "net.join");
+      if (netJoinWait) throw new Error("net.join: a join is already waiting for its answer");
+      netRequest("net.join", "join", plain({ server: target, ...o }), null);
+      return new Promise((resolve, reject) => { netJoinWait = { resolve, reject }; });
+    },
+    leave() {
+      netRequest("net.leave", "leave", {}, null);
+      netJoinFailed("net.leave was called before the server answered");
+    },
+    get role() { return NET_ROLES[netRole()]; },
+    get isServer() { return netRole() !== 2; },
+    get dedicated() { return N.netStatus().dedicated === true; },
+    get localPeer() { return N.netStatus().localPeer; },
+    get peers() { return Object.freeze(N.netStatus().peers); },
+    get joined() { return N.netStatus().joined; },
+    owns(entity) { return N.netOwns(entityHandle(entity, "net.owns")); },
+    setOwner(entity, peer) { netRequest("net.setOwner", "set_owner", { peer }, entityHandle(entity, "net.setOwner")); },
+    setTeam(peer, team) { netRequest("net.setTeam", "set_team", { peer, team }, null); },
+    setView(point) { netRequest("net.setView", "set_view", { point: plain(point) }, null); },
+    info() { return netRequest("net.info", "info", {}, null); },
+    on(name, options, handler) {
+      if (typeof options === "function" && handler === undefined) { handler = options; options = undefined; }
+      if (typeof name !== "string" || name.length < 1 || name.length > 64 || typeof handler !== "function")
+        throw new Error(`net.on(name, options, handler) takes a name of 1 to 64 characters and a function, e.g. net.on("chat", { from: "any" }, (args, { from }) => {}), but got ${inspect(name)} and ${inspect(handler)}`);
+      if (netListener(name)) throw new Error(`net.on("${name}"): the call already has a handler (there is one per name); call the function net.on returned before registering another`);
+      const spec = netSpecOf(options, `net.on("${name}", options)`);
+      const off = addListener("net:" + name, handler, running.of ? running.of.entity.$h : null);
+      for (const l of listeners.get("net:" + name)) if (!l.dead) l.spec = spec;
+      return off;
+    },
+    call(name, args, options) {
+      const o = netOptions(options, ["to", "entity", "reliable"], "net.call");
+      netCall("net.call", name, args, o, o.entity === undefined || o.entity === null ? null : entityHandle(o.entity, "net.call entity"));
+    },
+  };
+
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", ...NET_EVENTS];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2987,6 +3249,7 @@
         return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
+      if (NET_EVENTS.includes(event)) return addListener("app." + event, (data) => fn(data), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);
     },
     // The device the game runs on, to pick a graphics preset: { formFactor: "desktop" | "phone" | "tablet", gpuBackend ("metal",
@@ -3277,7 +3540,7 @@
 
   // Cross-scene game state: a plain object that survives scene loads for the whole run (reset per test file).
   const session = {};
-  function resetSession() { for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
+  function resetSession() { netJoinWait = null; netUnhandled.clear(); for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
 
   class ToolError extends Error {
     // Expected failure of a tool: `hint` says how to fix it, `data` (optional object) is reported with the error.
@@ -5593,7 +5856,7 @@
   const factoria = {
     Behaviour, Entity, feel, world, input, audio, physics, nav, time, camera, debug, scene, tilemap: tilemapApi, level: levelApi, game, screen, storage, rng, fa,
     vec2, vec3, color, Vec2, Vec3, Color, math, session, ToolError, didYouMean, particles, vfx, timeline, voxel, ragdoll, data, dialogue, ui, assets, plugins, platform, http, websocket, analytics, remoteConfig, i18n,
-    window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt,
+    window: windowApi, clipboard: clipboardApi, playable: playableApi, render, mesh, tween, ease, cancelTweens, bt, net,
   };
   // Read checks (development runs): every plain-object namespace; classes, functions and the plugins Proxy are left as they are.
   // `session` is the game's own bag of values (session.lives = 3): any key may be read before it is written.
@@ -6872,7 +7135,7 @@
     applyDeprecations,
     tooltipFor, worldTooltip, dropAccepts, worldDropAccepts,
     factoria, test: testApi,
-    isBehaviourClass, instantiate, checkProps, checkHooks, resetSession, makeInfo, serialize, platformDeliver, websocketDeliver, preloadDeliver, generateTick, storageDeliver, back: deliverBack,
+    isBehaviourClass, instantiate, assignField, netDeliver, netSpec, netCommandCall, checkProps, checkHooks, resetSession, makeInfo, serialize, platformDeliver, websocketDeliver, preloadDeliver, generateTick, storageDeliver, back: deliverBack,
     tick: (dt) => { timers.tick(dt); tickTweens(dt); tickVoices(); },
     // runtime.scriptClock "fixed": the same, split between the fixed step and the frame.
     clockTick: (dt) => { timers.tick(dt); tickTweens(dt); },

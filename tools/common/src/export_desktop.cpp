@@ -12,6 +12,7 @@
 #include "fa/core/build_info.h"
 #include "fa/core/integrity.h"
 #include "fa/live/protocol.h"
+#include "fa/runtime/engine.h"  // kServerMarkerFile
 #include "fa/core/pack.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/icons.h"
@@ -216,6 +217,10 @@ std::string macos_plist(const Project& p, const std::string& exeName, bool hasIc
              xml_escape(m.category) + "</string>\n";
     if (!m.copyright.empty())
         plist += "\t<key>NSHumanReadableCopyright</key><string>" + xml_escape(m.copyright) + "</string>\n";
+    // macOS asks the player before an app talks to the local network (network.lan).
+    if (const NetworkPolicy network = project_network(p.dir); network.lan)
+        plist += "\t<key>NSLocalNetworkUsageDescription</key><string>" + xml_escape(local_network_reason(network)) +
+                 "</string>\n";
     return plist + "</dict>\n</plist>\n";
 }
 
@@ -670,7 +675,8 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     const std::string exeName = desktop_exe_name(slug, platform);
     std::error_code ec;
     stdfs::path exeDest, gameDest;
-    if (platform == "macos") {
+    // A dedicated server is the plain folder of every platform: no app bundle, icon or desktop entry.
+    if (platform == "macos" && !options.server) {
         stdfs::path app = outRoot / (fs_safe_name(p.name) + ".app") / "Contents";
         exeDest = app / "MacOS" / exeName;
         gameDest = app / "Resources" / "game";
@@ -690,6 +696,8 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     for (const DesktopPlayerFile& f : players) {
         const stdfs::path dest = exeDest.parent_path() / f.name;
         if (auto r = install_player(p, f.source, dest, platform, icon, report, signatureRemoved); !r.ok()) return r;
+        if (options.server && platform == "windows")  // before the keys and their hashes: it changes the file
+            if (auto r = make_console_program(dest, report, signatureRemoved); !r.ok()) return r;
         stdfs::permissions(os_path(dest),
                            stdfs::perms::owner_exec | stdfs::perms::group_exec | stdfs::perms::others_exec,
                            stdfs::perm_options::add, ec);
@@ -713,15 +721,16 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
             if (auto r = record_player_hashes(*protection, playerFiles); !r.ok()) return r;
         }
         if (auto r = pack_game(p, platform, files, packFile, mapFile, report, &protection.value()); !r.ok()) return r;
-        if (platform == "windows" && p.settings.pack.directStorage)
+        if (platform == "windows" && p.settings.pack.directStorage && !options.server)
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {
         return r;
     }
     // Native plugins: their build folder (the library and the ones it needs) next to the executable, where the player
     // looks for them; inside a macOS app that is Contents/Frameworks.
-    const stdfs::path libDest =
-        platform == "macos" ? exeDest.parent_path().parent_path() / "Frameworks" : exeDest.parent_path();
+    const stdfs::path libDest = platform == "macos" && !options.server
+                                    ? exeDest.parent_path().parent_path() / "Frameworks"
+                                    : exeDest.parent_path();
     std::vector<NamedManifest> manifests;
     for (const Project::Plugin& plugin : p.plugins) {
         stdfs::create_directories(os_path(libDest), ec);
@@ -759,7 +768,16 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
         }
     }
 
-    if (platform == "macos") {
+    if (options.server) {
+        if (auto r = write_text(outRoot / kServerMarkerFile, server_marker_text(p, exeName)); !r.ok()) return r;
+        report.nextSteps = {
+            "Run it: " + generic(outRoot / exeName) +
+                " (no window: it prints the UDP port it listens on and the server's public key; Ctrl+C ends it)",
+            "Copy the folder '" + generic(outRoot.filename()) +
+                "' to the server's machine and open the UDP port in its firewall (docs/EXPORTING.md, \"A server of "
+                "its own\")",
+            "The players join with net.join(\"<address>:<port>\") from the game's client, exported without server"};
+    } else if (platform == "macos") {
         stdfs::path app = stdfs::path(fs_safe_name(p.name) + ".app");
         report.nextSteps = {"Run it: open '" + generic(outRoot / app) + "'",
                             "To distribute outside your machine, sign it with your Developer ID and have Apple "
@@ -776,6 +794,12 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
                                 "-macos.pkg, which publish.appstore uploads (export.macos.buildNumber / "
                                 "usesNonExemptEncryption / entitlements are the store's settings; "
                                 "docs/EXPORTING.md, \"Mac App Store\")"};
+        if (const NetworkPolicy network = project_network(p.dir); network.declared() || network.lan)
+            report.nextSteps.push_back(
+                std::string("The Mac App Store sandbox cuts the network off unless the signature asks for it: ") +
+                "sign.macos with \"distribution\":\"appStore\" adds com.apple.security.network.client" +
+                (network.lan ? " and com.apple.security.network.server (factoria.json network.lan)"
+                             : " (factoria.json network.hosts)"));
         if (!entitlementsFile.empty()) {
             std::vector<std::string> names;
             for (auto it = entitlements.begin(); it != entitlements.end(); ++it) names.push_back(it.key());
@@ -836,7 +860,7 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     if (!report.scriptMap.empty()) report.nextSteps.push_back(script_map_next_step(report));
     protection_next_steps(report, platform, protection->active(), report.nextSteps);
     // After the next steps above, which they join: the vendors' DLLs and license texts, their obligations.
-    if (platform == "windows")
+    if (platform == "windows" && !options.server)  // upscalers and the like: a server draws nothing
         if (auto r = copy_vendor_sdks(options, p, exeDest.parent_path(), report); !r.ok()) return r;
     return {};
 }

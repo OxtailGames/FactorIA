@@ -35,14 +35,18 @@ enum class Msg : std::uint8_t {
     Joined = 20,
     ServerCall = 21,
 };
-enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5 };
+enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
 inline constexpr std::uint32_t kNetProtocol = 1;
-inline constexpr std::size_t kStatePacketBytes = 1100;           // fits a datagram: a lost fragment loses no more
-inline constexpr std::size_t kMaxClientMessage = 128u * 1024;    // anything longer from a client is hostile
-inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;    // a structural message is closed beyond this
+inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
+inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
+inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
+// Entities of streamed cells the server remembers as destroyed, so that a client that loads their cell drops them too.
+inline constexpr std::size_t kMaxGoneCells = 4096;
+// Calls a second of one peer, all names together: a call is looked up in the scripts before its own limit is known.
+inline constexpr double kMaxCallsPerSecond = 2000;
 inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
 inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values: past it, only the newest are kept
 inline constexpr std::size_t kMaxNewestBytes = 256u * 1024 * 1024;  // past it the client leaves
@@ -81,6 +85,7 @@ struct ServerEntity {
     std::uint32_t part = 0;  // its place in that tree, root first, depth first
     SpawnKind kind = SpawnKind::Roster;
     std::string sceneId;  // ById
+    std::string cell;     // of a streamed cell's entity: the id of the cell's root
     // The Networked settings, read again before each send.
     bool hasNetworked = false;
     Json fieldNames;
@@ -162,6 +167,7 @@ struct Peer {
     std::unordered_map<std::uint32_t, PeerEntity> entities;
     std::set<std::uint32_t> layouts;  // told to it
     std::set<std::uint32_t> gone;     // roster net ids it was told are destroyed
+    bool toldGone = false;            // and it has the list of the streamed cells' destroyed entities
     std::deque<Inflight> inflight;
     std::deque<std::pair<std::uint32_t, std::uint64_t>> givenUp;  // sequence and tick of late packets: a late ack still
                                                                   // measures the round trip
@@ -170,6 +176,7 @@ struct Peer {
     double rttVar = 8;
     std::uint64_t lastStateTick = 0;
     std::map<std::string, Bucket, std::less<>> buckets;
+    Bucket allCalls;  // every call it sends, whatever its name
     int violations = 0;
     std::uint64_t refusedCalls = 0;
     std::uint64_t stateBytes = 0;
@@ -191,6 +198,11 @@ struct ServerState {
     std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
     std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
+    // Streamed cells: their entities keep the net id across an unload, and those gameplay destroyed are remembered.
+    std::map<std::string, std::uint32_t> cellIds;
+    std::set<std::string> goneCells;
+    bool warnedGoneCells = false;
+    std::vector<std::pair<std::string, bool>> cellNews;  // changes of goneCells not told yet: (id, destroyed)
 };
 
 // Client.
@@ -231,7 +243,13 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
-    bool stateDirty = false;  // active, owner and netId have to be written
+    Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
+    struct ScriptValue {
+        Json sent;  // the server's value
+        Json here;  // what the script's field read after it was written
+    };
+    std::map<std::string, ScriptValue> scriptValues;  // each replicated script field as this client last wrote it
+    bool stateDirty = false;                          // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
     bool orphaned = false;  // moved out from under a parent that left; keeps its place until the parent is told
@@ -271,6 +289,9 @@ struct ClientState {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     bool looseScene = false;  // the server's world did not come from the file it names
+    // Entities of streamed cells the server destroyed, by id: whether the one of this client's cell was switched off.
+    std::map<std::string, bool> goneIds;
+    std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
 };
@@ -279,6 +300,16 @@ struct Link {
     std::string name;  // in the engine's NetHub
     Transport* transport = nullptr;
 };
+
+// net_script.cpp: the session's side of the scripts' `net`.
+void attach_scripts(Replication::State& s);
+bool script_call(Replication::State& s, std::string_view name, Entity e, CallEntry& out);
+CallEntry script_sink(Replication::State& s);  // a call from the server nothing here declares yet: the scripts hear it
+void flush_scripts(Replication::State& s);
+
+// net.host and net.join, for the commands and the scripts: the same options and errors. They throw CommandError.
+Json host_session(Engine& engine, const Json& args);
+Json join_session(Engine& engine, const Json& args);
 
 struct Replication::State {
     Engine& engine;
@@ -294,6 +325,10 @@ struct Replication::State {
     bool leaving = false;
     std::string leaveReason;
     std::string lastDisconnect;  // why the last session ended on its own (net.info while off)
+    // What the scripts hear at the end of this phase (net_script.cpp): events and calls in order, then which fields of
+    // which entity the server changed.
+    Json scriptEvents = Json::array();
+    std::map<std::uint64_t, std::vector<std::string>> scriptChanged;
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
 
@@ -308,9 +343,11 @@ struct Replication::State {
     void lost(std::string why);
     void teardown();
     // Runs a call somebody made: permission is the caller's to have checked.
-    void run_call(const std::string& name, const Json& args, std::uint32_t from, Entity e);
-    const CallEntry* find_call(std::string_view name) const;
-    bool allow(std::map<std::string, Bucket, std::less<>>& buckets, const std::string& name, double perSecond);
+    // The handler of `name`: what register_call named, else what a script declares for `e` (written into `scratch`),
+    // else the fallback; null when there is none.
+    const CallEntry* find_call(std::string_view name, Entity e, CallEntry& scratch);
+    void run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from, Entity e);
+    bool allow(Bucket& bucket, double perSecond);
 };
 
 // net_server.cpp

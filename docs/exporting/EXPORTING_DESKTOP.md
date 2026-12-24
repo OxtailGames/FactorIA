@@ -280,8 +280,10 @@ The steps (`factoria call sign.macos '{"distribution":"appStore","dryRun":true}'
 2. `lipo -archs` of the executables: a warning when the game is `x86_64` only (App Store Connect expects arm64 to be
    there) or a plugin lacks an architecture of the app.
 3. The entitlements are written next to the export folder (`<game-slug>-macos.appstore.entitlements`, and
-   `-appstore-inherit.entitlements` for helpers): `com.apple.security.app-sandbox`, those that native plugins ask for,
-   the `export.macos.entitlements` extras (`com.apple.security.network.client` for online games,
+   `-appstore-inherit.entitlements` for helpers): `com.apple.security.app-sandbox`, `com.apple.security.network.client`
+   when factoria.json declares `network.hosts` or `network.lan` and `.server` with `network.lan`, those that native
+   plugins ask for, the `export.macos.entitlements` extras (`com.apple.security.network.client` for a game that connects
+   without declaring either,
    `com.apple.security.files.user-selected.read-write` for saves the player chooses, ...), and the identifiers taken from
    the profile (`com.apple.application-identifier`, `com.apple.developer.team-identifier`). The sandbox is mandatory:
    an `entitlements` file of your own without it is refused.
@@ -304,7 +306,8 @@ warning (it can be signed later with `productsign`). `provisioningProfile` is re
 **Trying it here.** `{"distribution":"appStore","identity":"-"}` signs ad hoc with the sandbox: no certificate or profile,
 so the app is not accepted by the store and the entitlements that need a profile (plugins') are left out, but the app
 **runs sandboxed on this Mac** (its files go to `~/Library/Containers/<bundle id>`), which is the way to find what the
-sandbox breaks: saving beside the executable, opening arbitrary paths, network (needs `network.client`). The engine's own
+sandbox breaks: saving beside the executable, opening arbitrary paths, network (needs `network.client`, added for
+`network.hosts` and `network.lan`). The engine's own
 test does exactly that and runs the signed export.
 
 **Other stores.** The sandboxed build is meant for the Mac App Store. Steam and itch.io take the `developerId` build (a

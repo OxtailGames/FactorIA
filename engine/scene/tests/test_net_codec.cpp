@@ -45,6 +45,16 @@ TEST_CASE("net codec: bits and numbers read back, and a reader past its end stay
     CHECK(r.bits(1) == 0);
 }
 
+TEST_CASE("net codec: text that is not UTF-8 is read as text of the same length") {
+    BitWriter w;
+    w.str("a\xFF\xC3z");
+    w.u8(7);
+    BitReader r(w.data());
+    CHECK(r.str(16) == "a??z");
+    CHECK(r.u8() == 7);
+    CHECK(r.ok());
+}
+
 TEST_CASE("net codec: hostile values are refused") {
     BitWriter huge;
     huge.varuint(1u << 30);  // a string that claims a gigabyte

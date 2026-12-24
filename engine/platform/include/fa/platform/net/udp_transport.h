@@ -50,6 +50,8 @@ public:
                                                          const UdpConfig& config);
 
     virtual std::vector<Address> local_addresses() const = 0;
+    // The address a peer's datagrams come from (no family: no such peer).
+    virtual Address peer_address(PeerId peer) const = 0;
     // Server: handshakes answered whose client has not spoken yet.
     virtual std::size_t pending_count() const = 0;
 };

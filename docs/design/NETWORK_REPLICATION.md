@@ -13,7 +13,11 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_session.cpp` | links, the engine hooks, remote calls |
 | `engine/runtime/src/net_server.cpp` | tracking, interest, baselines, budget |
 | `engine/runtime/src/net_client.cpp` | creating entities, interpolation |
-| `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info` |
+| `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`, `net.set_owner` |
+| `engine/runtime/src/net_script.cpp`, `engine/script/src/script_net.cpp` | the session as scripts see it (`net` of the `factoria` module) |
+| `engine/runtime/src/world_streamer.cpp` | which cells a server and a client load |
+| `engine/runtime/src/server_runner.cpp` | the dedicated server's loop |
+| `tools/common/src/export_server.cpp` | what a server's export leaves out |
 
 The engine calls a `SessionHooks` it owns (`fa/runtime/internal/net_hooks.h`): `receive` once a frame, `before_step` and
 `after_step` around each fixed step, `scene_loaded` before a new scene's scripts start. Without a session the pointer is
@@ -55,7 +59,7 @@ channel 1 the state.
 | `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
-| `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach` |
+| `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach`, `Gone` |
 | `State` | server | unreliable | sequence, tick, records: net id, layout, bit length, mask, values |
 | `Ack` | client | unreliable | newest sequence and a mask of the 64 before it |
 | `View` | client | unreliable, sequenced | a point of interest |
@@ -113,9 +117,37 @@ holds there (`any_text_problem`: a rooted path, a drive, a scheme other than htt
 project's own prefab file says always passes. Script files are read from the project only, so a client
 runs no script it does not have.
 
+## Scripts
+
+The script library never calls the session directly: the engine implements `ScriptHost::net_*`, and what a script asks
+(`net.host`, a call, an owner) goes through the same code as the commands. What arrives for scripts (calls, events, the
+names of replicated script fields that changed) is queued as JSON in `Replication::State::scriptEvents` and delivered at
+the start of a frame or before a step, through the script inbox, so it is recorded like any other input of the scripts.
+What the last session still had queued is marked stale by a new `join`, so it cannot settle the new `net.join`.
+
+A declared call (`static calls`, `net.on`) is registered with `set_call_fallback`: the receiver asks the script system
+for the spec of a name it does not know (`net_call_spec`), and checks permission, size and rate as for a C++ call. A call
+a script makes to its own machine (the server to itself, a game with no session) runs at once, without the session.
+
+`static runsOn` is checked where the lifecycle and per-frame hooks run, not where calls and hooks about replication do.
+A write to a replicated component field or script field on a client is reported once per field (`net_replaces`).
+
+## Streamed worlds
+
+The server streams around its own anchors and around the points of its clients (what each owns, and its view point); a
+client streams around what it owns and ignores the anchors of the others. The entities of a cell keep their scene ids,
+so a client matches them by id and nothing appears twice. An entity of a cell the client has not loaded is out of its
+interest. A cell entity that gameplay destroyed on the server is remembered by id (4096 at most): `Gone` tells each
+client, so that loading the cell does not bring it back, and tells it again when the server reads the cell anew.
+
+## The dedicated server
+
+`factoria_player --server` (or the file `fa_server.txt` beside the player) makes an engine with no graphics and no audio
+device, hosts from `"net": {"server"}` and the command line, and steps at the fixed rate, sleeping until the next one.
+It is the ordinary player, so there is no second binary to build or ship per platform.
+
 ## What comes on top
 
-Scripts (`net.call`, events) register with `register_call` or `set_call_fallback` and listen with `add_listener`. A
-dedicated server calls `host`. Prediction and rollback need the client's own entities apart from the interpolated ones
-(`owner == local_peer()` takes states as they arrive today). Until rollback exists, whatever puts a world back in time
-must refuse with `rewind_refusal`.
+Prediction and rollback need the client's own entities apart from the interpolated ones (`owner == local_peer()` takes
+states as they arrive today). Until rollback exists, whatever puts a world back in time must refuse with
+`rewind_refusal`.

@@ -45,6 +45,8 @@ fa_add_fuzz_target(geocache DEPS fa_scene)
 fa_add_fuzz_target(udp_transport DEPS fa_platform)
 fa_add_fuzz_target(net_codec DEPS fa_scene)
 fa_add_fuzz_target(net_session DEPS fa_runtime)
+fa_add_fuzz_target(relay_protocol DEPS fa_platform)
+fa_add_fuzz_target(lan DEPS fa_platform)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
 # The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).
@@ -55,6 +57,7 @@ if(TARGET fa_mcp)  # the developer tools (not on mobile or web)
     fa_add_fuzz_target(mcp_jsonrpc DEPS fa_mcp fa_ai)
     fa_add_fuzz_target(mcp_http DEPS fa_mcp)
     fa_add_fuzz_target(serve_web_http DEPS fa_tooling)
+    fa_add_fuzz_target(relay DEPS fa_tooling)
     fa_add_fuzz_target(translations DEPS fa_tooling)
     # The asset importers of tools/common read their private headers (tools/common/src).
     fa_add_fuzz_target(psd DEPS fa_tooling)

@@ -1,74 +1,125 @@
-# Multiplayer: replicating a game's world
+# Multiplayer: one game for a server and its players
 
 One engine, the **server**, runs the game and owns the world. The others, its **clients**, load the same scene and are
-told what the entities with a `Networked` component are doing. It runs over the engine's
+told what the entities with a `Networked` component are doing. A player that hosts is a server that also plays; a game
+with no session is its own server, so **one code base** plays alone, hosted, joined and on a
+[dedicated server](EXPORTING.md#a-server-of-its-own). It runs over the engine's
 [real-time connections](NETWORKING_REALTIME.md) (UDP, encrypted).
 
-**What this version has:** the component, the session in C++ (`fa/runtime/replication.h`) and four commands
-(`net.host`, `net.join`, `net.leave`, `net.info`). **What it does not have yet:** a script API (game scripts cannot
-host, join or make remote calls), client-side prediction, rollback and a dedicated server export.
+**What it does not have yet:** client-side prediction and rollback (what a player controls answers after a round trip),
+and lobbies or matchmaking (a player types an address).
 
-This page: [a first game](#a-first-game) | [the model](#the-model) | [the component](#the-networked-component) |
-[who gets what](#who-gets-what) | [from C++](#from-c) | [what it costs](#what-it-costs) | [limits](#limits).
+This page: [a first game](#a-first-game) | [the model](#the-model) | [what runs where](#what-runs-where) |
+[remote calls](#remote-calls) | [the component](#the-networked-component) | [who gets what](#who-gets-what) |
+[cheating](#cheating-what-the-server-must-judge) | [commands and C++](#commands-and-c) | [what it costs](#what-it-costs)
+| [limits](#limits). The example `gem-scrum` (`examples.get`) is a whole game built this way.
 
 ## A first game
 
-Give the component to what moves, in the scene or in a prefab:
+**1. Give the component to what moves or counts.** A player is a prefab the server spawns:
 
 ```json
-{"format": "factoria.scene/1", "entities": [
-  {"id": "ball", "components": {
-    "Transform": {"position": [0, 3, 0]},
-    "Sprite": {},
-    "RigidBody2D": {},
-    "Collider2D": {"shape": "circle"},
-    "Networked": {"relevance": "always"}
-  }}
-]}
+{"format": "factoria.prefab/1", "entity": {"name": "Player", "tags": ["player"], "components": {
+  "Transform": {},
+  "Sprite": {"size": [28, 28]},
+  "Script": {"path": "scripts/player.js"},
+  "Networked": {"fields": ["Transform.position", "Script.score"], "relevance": "always"}
+}}}
 ```
 
-Then, with two engines running this project, one command on each:
+**2. Let the server make a player for each who joins** (`scripts/rules.js`, on an entity of the scene):
 
-```
-net.host {"port": 7777}                    on the server: {role, addresses, publicKey}
-net.join {"server": "127.0.0.1:7777"}      on the client
-net.info {}                                on either: who has joined, and what each entity costs
+```js
+import { Behaviour, game, net, world } from "factoria";
+
+export default class Rules extends Behaviour {
+  static runsOn = "server";   // a client's copy of this script never starts
+  onStart() {
+    if (!net.dedicated) this.seat(0);   // the player at this screen
+    for (const peer of net.peers) this.seat(peer);   // those who joined before this scene
+    game.on("netJoined", ({ peer }) => this.seat(peer));
+  }
+  seat(peer) {
+    const player = world.spawnPrefab("prefabs/player.prefab.json");   // appears on every client
+    if (peer !== 0) net.setOwner(player, peer);
+  }
+}
 ```
 
-The ball falls on the server; on the client the same ball follows it. `net.host` listens on `127.0.0.1` only: pass
-`"address": "*"` to let other machines in, and give the client the `publicKey` as `serverKey` so that it accepts no
-other server. Test with a bad network before anyone else does:
-`net.simulate {"delayMs": 100, "jitterMs": 20, "loss": 0.05}`.
+**3. The owner asks, the server does** (`scripts/player.js`, on every machine):
+
+```js
+import { Behaviour, input, net } from "factoria";
+
+export default class Player extends Behaviour {
+  static calls = { steer: { from: "owner", perSecond: 100 } };
+  score = 0;   // listed in Networked.fields: the server's value reaches everyone
+  dir = 0;
+  sent = 0;
+  onUpdate() {
+    if (!this.isMine) return;
+    const dir = Math.round(input.axis("move_left", "move_right"));
+    if (dir !== this.sent) this.call("steer", { dir: (this.sent = dir) });
+  }
+  steer({ dir }) {   // runs on the server; check what arrives
+    this.dir = Math.max(-1, Math.min(1, Number(dir) || 0));
+  }
+  onFixedUpdate(dt) {
+    if (net.isServer) this.entity.transform.position.x += this.dir * 170 * dt;
+  }
+}
+```
+
+**4. Host and join**, from a script (a menu, a key):
+
+```js
+net.host({ address: "*" });                          // this player hosts and plays, port 7777
+net.join("203.0.113.7:7777").catch((e) => console.warn(e.message));
+net.leave();
+```
+
+**5. Try it with a bad network** before anyone else does: `net.simulate {"delayMs": 100, "jitterMs": 20, "loss": 0.05}`.
+`net.info` says who has joined, what each entity costs and which scripts are narrowed with `runsOn`.
+
+`net.host` listens on `127.0.0.1` only unless `address` says otherwise. The answer has `publicKey`: a client that
+passes it as `serverKey` (`net.join(address, { serverKey })`) accepts no other server. The key is new at every start.
 
 ## The model
 
-- **The server is right.** What a client changes in a replicated field is overwritten by what the server says. A client
-  asks for things with remote calls.
+- **The server is right.** What a client changes in a replicated field is overwritten by what the server says, and the
+  log says so once per field. A client asks for things with [remote calls](#remote-calls).
 - **Both ends must match.** The game version (`factoria.json`), the fixed step, the components and fields of the two
   builds and the replicated entities of the scene are compared when a client connects. A difference refuses the client
   and says what differs. A client that was refused or lost the connection logs why, and `net.info` keeps the reason in
   `disconnected` until the next session. A server whose world was loaded from JSON rather than from a scene file refuses
   clients whose scene file differs from it, and says so: save it with `scene.save` and give the clients that file.
+- **Joining.** The client loads the server's scene (its scripts start from the beginning), is sent the whole world it is
+  interested in (over several packets if it is large), and only then counts as joined: the promise of `net.join`
+  resolves with `{peer}`. A scene change on the server takes the clients along.
 - **Leaving.** A client that leaves removes what the session spawned and switches back on what it had switched off for
-  being out of interest.
+  being out of interest; its scripts narrowed to the server start then. When the server closes the session or the
+  connection drops, `netDisconnected` says why; a game that wants a clean start loads its scene again.
 - **Hosting twice.** `net.host` on a server listens on one more port. It takes the same radius, peer, byte and send
   options as the first time; others are refused.
 - **A client that stops taking data** is disconnected: when a message that must arrive cannot be queued for it any more,
   the server drops it and logs why.
-- **Joining.** The client loads the server's scene, is sent the whole world it is interested in (over several packets if
-  it is large), and only then counts as joined. A scene change on the server takes the clients along.
-- **Spawns.** An entity with `Networked` that appears on the server (a script's `world.spawn` or `world.spawnPrefab`) is created on
-  the clients from the same prefab with what differs from it; destroying it destroys it there. Scene entities are matched
-  by their stable id.
+- **Spawns.** An entity with `Networked` that appears on the server (`world.spawn`, `world.spawnPrefab`, `this.spawn`)
+  is created on the clients from the same prefab with what differs from it; destroying it destroys it there. Scene
+  entities are matched by their stable id. A client cannot spawn a `Networked` entity (the error says to call the
+  server); what has no `Networked` (sparks, sounds, menus) each machine makes for itself.
 - **Trees.** A part of a spawned prefab that has its own `Networked` travels with its tree. Moved out of it, or left
   behind by its root, it stands on its own from then on. An entity that is replicated by itself and hangs from another is
   not destroyed with it on a client: without that parent it stays where it was until the server says where it is. A client
   whose copy of a prefab has fewer parts than the server's leaves the session and says so.
+- **Handles.** An entity the server destroyed is a dead handle on the client (`entity.alive` is false), as anywhere.
 - **Smoothness.** A client moves what it does not own between the states it received, a little behind the server; the
   delay grows with jitter and with the space between packets. What it owns (and `"interpolate": false`) takes each state
   as it arrives.
 - **Physics.** On a client, the bodies of replicated entities do not move by themselves: they go where the server says,
   and still collide with the rest. The saved `RigidBody` is not changed.
+- **Random numbers are each machine's own.** `rng` (and `Math.random`, which is the same generator) is not kept in step
+  between machines: each draws from its own, so two that draw differently get different numbers. What must be the same
+  for everybody (a drop, a spawn point, a shuffle) the server draws and replicates or sends.
 - **Loss costs a resend, nothing more.** The server remembers what each client has; after a lost packet it sends the
   newest value of what was in it.
 - **What arrives names only files of the project.** A client does not open a prefab, run a script or load a texture,
@@ -77,9 +128,92 @@ other server. Test with a bad network before anyone else does:
   (`Text.text`, button and widget labels, tooltips, `keyArgs`). A string inside a JSON field (`Script.props`) may be a chat
   command (`/help`), a web address or any text: there only what reads as a file outside the project (`/etc/passwd`,
   `C:/a.txt`, `file://...`, `../a.png`) is refused. What the project's own prefab files say is always used. Script fields
-  (`Script.score`) are the script's own data and are not checked.
-- **Scripts run on every machine**, on a client's copies too. A script that moves or damages something should run its
-  logic on the server only; scripts cannot ask which machine they are on yet.
+  (`this.score`) are the script's own data and are not checked.
+
+## What runs where
+
+`net.role` is `"off"`, `"server"` or `"client"`. `net.isServer` is true on the server **and with no session**.
+`this.isMine` (and `net.owns(entity)`) is true for what this machine controls: everything with no session, what nobody
+owns on the server, what the server gave it on a client.
+
+**Every script runs on every machine**, on a client's copies too, unless its class narrows it:
+
+| `static runsOn` | `onStart`, `onUpdate`, `onFixedUpdate`, timers and the other per-frame hooks run |
+|---|---|
+| `"everywhere"` (default) | on every machine |
+| `"server"` | on the server and in a game with no session |
+| `"owner"` | on the machine whose `this.isMine` is true |
+
+Remote calls, `Script.<field>` replication and the methods below do not depend on `runsOn`: they reach a behaviour whose
+`onStart` has not run here (narrowed, disabled or inactive), so make what they use in the constructor or in fields. A script that runs everywhere guards what only
+the server does with `if (!net.isServer) return;`.
+
+| You want to | Where | How |
+|---|---|---|
+| Read a player's keys | the owner | `if (this.isMine) ... input.pressed("jump")` |
+| Move, damage, score, spawn, change the scene | the server | `net.isServer`, or `static runsOn = "server"` |
+| Ask the server to do something | a client (or the server itself) | `this.call("fire", args)`, `net.call("vote", args)` |
+| Tell every screen something happened | the server | `this.call("boom", args, { to: "all" })` |
+| Keep a value the same everywhere | the server writes it | list it in `Networked.fields` |
+| Draw, play sounds, particles, HUD | every machine | from the replicated state and the calls |
+
+### What a script is told
+
+| Told with | Runs on | When |
+|---|---|---|
+| `game.on("netJoined", ({ peer }) => ...)` | the server (for each client) and that client | the client has the whole world |
+| `game.on("netLeft", ({ peer }))` | the server | a client left or was dropped |
+| `game.on("netSpawn", ({ entity, owner }))` | a client | the server made it, or it came back into interest |
+| `game.on("netDespawn", ({ entity, id, irrelevant }))` | a client | destroyed, or (`irrelevant`) too far to matter |
+| `game.on("netOwner", ({ entity, owner }))` | server and clients | the owner changed |
+| `game.on("netDisconnected", ({ reason }))` | a client | the session ended without `net.leave` |
+| method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart`, when it has run |
+| method `onOwnerChanged(peer)` | server and clients | this entity's owner changed |
+| method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values) |
+
+The new values of replicated script fields are in place before that step's scripts run.
+
+`net.localPeer` is this machine's number (0 on the server), `net.peers` the peers connected, `net.joined` whether this
+client has the world, `net.dedicated` whether this is a server with no player. On the server, `net.setOwner(entity,
+peer)`, `net.setTeam(peer, team)` and `net.setView(point)` (a client passes its own view for spectating; the server keeps the
+cells of a streamed world around it loaded, wherever the client says it is).
+
+A session cannot follow a world that goes back: `game.snapshot` and `game.restore` throw while one runs.
+
+## Remote calls
+
+A call has a name, JSON arguments and a receiver. Declare it on every machine that calls or handles it, which one script
+that runs on all of them does:
+
+```js
+class Player extends Behaviour {
+  static calls = { fire: { from: "owner", perSecond: 10, reliable: false } };
+  fire(args, { from, entity }) { }          // runs on the server
+}
+// What belongs to no entity:
+net.on("chat", { from: "any", perSecond: 2, maxBytes: 200 }, (args, { from }) => console.log(from, args.text));
+net.call("chat", { text: "hello" });
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `from` | `"server"` | Who may call: `"server"`, `"owner"` (of the entity) or `"any"` client. The server may always. |
+| `perSecond` | 20 | Calls a second each caller may make (up to 1000; 2000 for all the names of one client together). More are dropped and logged. |
+| `maxBytes` | 8192 | Size of the arguments as JSON (up to 65536). |
+| `reliable` | true | Arrives, once and in order. `false` may be lost: for what the next call replaces. |
+
+`this.call(name, args, { to, reliable })` is about the entity; `net.call(name, args, { to, entity, reliable })` is the
+same without a behaviour. `to` is `"server"` (default), `"owner"`, `"all"` or a peer number; a client can only call the
+server, which calls the others. A call the server makes to itself (and any call with no session) runs at once. A
+handler runs once per reliable call. A name nothing on the calling machine declares is an error there, with a suggestion; a
+handler that throws is logged and the session goes on. `net.on` returns the function that removes the handler; a
+behaviour's handlers go with it.
+
+The **receiver** checks who may call, the size and the rate. The server's calls reach the clients that have loaded the
+scene: a call to one peer before that is an error, a call to all skips it. A call about an entity still on its way to a
+client (spawned in the same step, or waiting for room in the budget) waits for it, and the reliable calls after it wait
+behind it, for at most 600 fixed steps. One about an entity the client is not going to have (destroyed, out of its
+interest) is not sent; the server logs it for a reliable call. An unreliable call never waits past the next send.
 
 ## The `Networked` component
 
@@ -95,29 +229,45 @@ other server. Test with a bad network before anyone else does:
 | `interpolate` | true | Smooth movement on clients. |
 | `precision` | `{}` | Quantization step per field, `{"Transform.position": 0.01}`; 0 is exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. |
 
-A name that does not exist is an error when the scene loads and in `factoria validate`, with a suggestion. The name, tags,
-active flag, parent and owner of an entity travel without being listed. Fields the engine computes for itself (runtime
-state that is never saved) cannot be listed. A string is at most 4096 bytes, an array 4096 elements and a JSON value
-16 KB; a value over its limit does not travel and the server warns once.
+A name that does not exist is an error when the scene loads and in `factoria validate`, with a suggestion. The name,
+tags, active flag, parent and owner of an entity travel without being listed. Fields the engine computes for itself
+(runtime state that is never saved) cannot be listed. A string is at most 4096 bytes, an array 4096 elements and a JSON
+value 16 KB; a value over its limit does not travel and the server warns once.
 
 The rate is rounded to what the server's send rate allows: with the default 30 sends a second, `"rate": 20` sends a
 change every fourth step, 15 times a second.
 
 ## Who gets what
 
-With `relevance: "distance"` a client gets the entities within the radius of what it owns, or of a view point it set
-(`set_view`, for a spectator). A client with neither gets everything. The radius is `distance` of the entity, else
-`radius` of `net.host`, else the camera load radius of a streamed world, else no limit. An entity leaves at 1.2 times
-the radius it entered at, so one on the border does not flicker.
+With `relevance: "distance"` a client gets the entities within the radius of what it owns, or of a view point the server
+set for it (`net.setView`, for a spectator). A client with neither gets everything. The radius is `distance` of the
+entity, else `radius` of `net.host`, else the camera load radius of a streamed world, else no limit. An entity leaves at
+1.2 times the radius it entered at, so one on the border does not flicker.
 
 A spawned entity that stops being relevant is destroyed on that client and made again when it returns. A scene entity is
-switched off and on. The game can tell this from a real destroy (`NetEvent::Irrelevant` and `Despawned`).
+switched off and on. A client that owns a part of a spawned tree gets the whole tree, wherever it is. When a client
+leaves, what it owned returns to the server.
 
-A client that owns a part of a spawned tree gets the whole tree, wherever it is.
+With a [streamed world](BIG_WORLDS_STREAMING.md), the server keeps loaded the cells around every player (what each
+client owns, and its view point) and each client loads its own surroundings; what stands in a cell a client has not
+loaded is out of its interest. A late joiner gets the cells near it only.
 
-When a client leaves, what it owned returns to the server.
+## Cheating: what the server must judge
 
-## From C++
+A client's program is in the hands of its player, so whatever it sends may be made up.
+
+- Take **intentions** (a direction, "shove", "buy this item"), never results (a position, a score, "I hit him").
+- In the handler, check the arguments (type, range), and that the action is possible now: cooldown, distance, money.
+- Keep `from: "owner"` for what a player does with its own entity, `"any"` only for what anyone may do.
+- Set `perSecond` and `maxBytes` to what an honest player needs.
+- What a client must not know, do not replicate: `relevance: "owner"` or `"team"` for a hand of cards or a hidden unit.
+- The library checks who calls and how often. It cannot know your rules.
+
+## Commands and C++
+
+An agent (CLI, MCP) does what a script can: `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`,
+`net.set_owner`, and `net.simulate` for a bad network. `net.host` and `net.join` take the options of the script
+functions.
 
 ```cpp
 #include "fa/runtime/replication.h"
@@ -132,17 +282,6 @@ net.call("fire", {{"power", 3}}, fa::net::CallTarget::Server, 0, entity);  // cl
 
 `host` and `join` take any `fa::net::Transport`, so a test runs a server and its clients in one process over
 `make_memory_pair()`. Only one engine of a process may hold graphics (`EngineConfig::graphics`).
-
-A call has a name (1 to 64 bytes), JSON arguments and a target: a client can only call the server; the server can call
-the owner of an entity, one peer or all. The **receiver** checks who may call (`server`, `owner`, `any`), the size (8 KB
-unless the registration says otherwise, never over 64 KB) and the rate (20 a second per caller unless it says
-otherwise). The server may always call. Unreliable calls may be lost.
-
-The server's calls reach the clients that have loaded the scene: a call to one peer before that returns an error, a call
-to all skips it. A call about an entity that is still on its way to a client (spawned in the same step, or waiting for
-room in the budget) waits for it, and the reliable calls made after it wait behind it, for at most 600 fixed steps. One
-about an entity the client is not going to have (destroyed, out of its interest) is not sent; the server logs it for a
-reliable call. An unreliable call never waits past the server's next send.
 
 ## What it costs
 
@@ -167,8 +306,8 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 
 - No prediction: what a player controls answers after a round trip.
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
-- A session cannot follow a world that goes back: leave before rewinding (`fa::net::rewind_refusal`).
-- A client that loads another scene by itself leaves the session. Entities it destroys by itself stay destroyed there.
+- A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs.
+- A client cannot change the scene; `scene.load` there is an error that says so.
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.
 - At most 4096 different lists of fields and precisions in a session: past that, an entity's fields do not travel and the
   server warns.

@@ -34,6 +34,7 @@ void send_welcome(State& s, Peer& peer) {
     peer.entities.clear();
     peer.layouts.clear();
     peer.gone.clear();
+    peer.toldGone = false;
     peer.inflight.clear();
     peer.givenUp.clear();
     peer.calls.clear();
@@ -177,7 +178,11 @@ void on_call(State& s, Peer& peer, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return violation(s, peer, "a call cut short");
-    const CallEntry* entry = s.find_call(name);
+    if (!s.allow(peer.allCalls, kMaxCallsPerSecond)) {
+        if (peer.refusedCalls++ == 0)
+            FA_WARN("net", "refused calls of peer {}: over {} a second", peer.id, static_cast<int>(kMaxCallsPerSecond));
+        return;
+    }
     Entity entity = kNullEntity;
     std::int32_t owner = 0;
     if (about.netId != 0)
@@ -186,11 +191,14 @@ void on_call(State& s, Peer& peer, BitReader& in) {
                 entity = it->second.e;
                 if (const Networked* n = s.world().get<Networked>(entity)) owner = n->owner;
             }
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, entity, scratch);
     const bool allowed =
         entry && text.size() <= std::min(entry->spec.maxBytes, kMaxCallBytes) &&
         (entry->spec.permission == CallPermission::Any ||
          (entry->spec.permission == CallPermission::Owner && owner == static_cast<std::int32_t>(peer.id)));
-    if (!allowed || !s.allow(peer.buckets, name, entry->spec.perSecond)) {
+    // Only names that something declares get a bucket, so made-up ones cost no memory.
+    if (!allowed || !s.allow(peer.buckets[name], entry->spec.perSecond)) {
         if (peer.refusedCalls++ == 0)
             FA_WARN("net", "refused the call '{}' of peer {} (not registered, not allowed, too big or too often)", name,
                     peer.id);
@@ -198,7 +206,7 @@ void on_call(State& s, Peer& peer, BitReader& in) {
     }
     const Json args = parse_json_lenient(text);
     if (args.is_discarded()) return violation(s, peer, "arguments that are not JSON");
-    s.run_call(name, args, peer.id, entity);
+    s.run_call(*entry, name, args, peer.id, entity);
 }
 
 // ------------------------------------------------------------------------------------------------------------- tracking
@@ -249,12 +257,25 @@ void track_new(State& s) {
         if (server.byEntity.count(e.bits())) continue;  // tracked as the root of an earlier one
         const EntityInfo* info = world.get<EntityInfo>(e);
         if (!info || info->streamedProxy) continue;
-        if (info->streamedCell || from_scene(s.game.netRoster, e)) {
+        const Entity cell = s.game.streamer ? s.game.streamer->cell_of(e) : kNullEntity;
+        if (info->streamedCell || cell != kNullEntity || from_scene(s.game.netRoster, e)) {
             const std::uint32_t listed = roster_id(s.game.netRoster, id);
             const bool inRoster = from_scene(s.game.netRoster, e) && listed != 0 && !server.entities.count(listed);
-            ServerEntity& ent = track(server, inRoster ? listed : server.nextNetId++, e);
+            std::uint32_t netId = inRoster ? listed : 0;
+            if (!inRoster && cell != kNullEntity) {
+                // The same number as before its cell was unloaded: the clients that know it keep one entity.
+                const auto before = server.cellIds.find(id);
+                if (before != server.cellIds.end() && !server.entities.count(before->second)) netId = before->second;
+            }
+            if (netId == 0) netId = server.nextNetId++;
+            ServerEntity& ent = track(server, netId, e);
             ent.kind = inRoster ? SpawnKind::Roster : SpawnKind::ById;
             ent.sceneId = id.substr(0, kMaxNetEntityId);
+            if (!inRoster && cell != kNullEntity) {
+                ent.cell = world.id_of(cell);
+                server.cellIds[id] = netId;
+                if (server.goneCells.erase(ent.sceneId)) server.cellNews.emplace_back(ent.sceneId, false);
+            }
             continue;
         }
         // Spawned: a part of a prefab instance goes with the instance's root.
@@ -300,7 +321,8 @@ struct Detached {
 
 // Drops what is gone and tells the clients; then takes in what is new and reads every entity's settings. A part that
 // left its tree, or whose root is not replicated any more, goes to `detached` and stands on its own from here on.
-void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<Detached>& detached) {
+void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint32_t>& unloaded,
+          std::vector<Detached>& detached) {
     ServerState& server = *s.server;
     World& world = s.world();
     for (auto it = server.entities.begin(); it != server.entities.end();) {
@@ -313,7 +335,25 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<Detached>
         }
         // A scene entity that only lost its Networked stays where it is on the clients. Added again it has the same net
         // id and counts its versions from the start: what the peers remember of it goes.
-        if (dead || ent.kind != SpawnKind::Roster)
+        bool cellWent = false;
+        if (dead && !ent.cell.empty()) {
+            const Entity cell = world.find_by_id(ent.cell);
+            cellWent = cell == kNullEntity || world.pending_destroy(cell);
+            if (!cellWent && server.goneCells.size() >= kMaxGoneCells && !server.goneCells.count(ent.sceneId)) {
+                if (!std::exchange(server.warnedGoneCells, true))
+                    FA_WARN(
+                        "net",
+                        "over {} entities of streamed cells were destroyed: a client that reads the cell of the later "
+                        "ones from its own files sees them again. Spawn from prefabs what the match destroys in "
+                        "such numbers.",
+                        kMaxGoneCells);
+            } else if (!cellWent && server.goneCells.insert(ent.sceneId).second) {
+                server.cellNews.emplace_back(ent.sceneId, true);
+            }
+        }
+        if (cellWent)
+            unloaded.push_back(ent.netId);  // out of everyone's interest, not destroyed by the game
+        else if (dead || ent.kind != SpawnKind::Roster)
             destroyed.push_back(ent.netId);
         else
             for (auto& [id, peer] : server.peers) peer.entities.erase(ent.netId);
@@ -688,9 +728,26 @@ View view_of(State& s, const Peer& peer, float fallbackRadius) {
 
 // Spawns, despawns and what else changes the shape of the world. True when some spawns wait for the next send.
 bool send_structure(State& s, Peer& peer, const View& view, const std::vector<std::uint32_t>& destroyed,
-                    const std::vector<Detached>& detached) {
+                    const std::vector<std::uint32_t>& unloaded, const std::vector<Detached>& detached) {
     ServerState& server = *s.server;
     WorldWriter world(s, peer);
+    const auto gone = [&world](const std::string& id, bool destroyedThere) {
+        BitWriter& out = world.op(Op::Gone);
+        out.str(id);
+        out.flag(destroyedThere);
+    };
+    if (!peer.toldGone) {
+        for (const std::string& id : server.goneCells) gone(id, true);
+        peer.toldGone = true;
+    } else {
+        for (const auto& [id, destroyedThere] : server.cellNews) gone(id, destroyedThere);
+    }
+    for (const std::uint32_t netId : unloaded) {
+        const auto it = peer.entities.find(netId);
+        if (it == peer.entities.end()) continue;
+        if (it->second.known) write_despawn(world, netId, true);
+        peer.entities.erase(it);
+    }
     // Before any despawn: a client must not destroy with its old root what has left the tree.
     for (const Detached& part : detached) {
         const auto it = peer.entities.find(part.netId);
@@ -1057,7 +1114,16 @@ void server_tick(State& s) {
     ServerState& server = *s.server;
     const int sendRate = std::max(1, server.options.sendRate);
     const int sendEvery = std::max(1, (s.tick_rate() + sendRate - 1) / sendRate);  // never more often than asked
-    if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0 || server.peers.empty()) return;
+    if (s.game.streamer) {
+        // The cells every client needs, around what it owns and looks at, are streamed here too.
+        WorldStreamer::Session session;
+        session.radius = fallback_radius(s);
+        for (const auto& [id, peer] : server.peers)
+            if (peer.hello && !peer.closing)
+                for (const DVec3& point : view_of(s, peer, 0).focus) session.points.push_back(point);
+        s.game.streamer->set_session(std::move(session));
+    }
+    if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0) return;
     std::vector<std::uint32_t> drop;
     for (auto& [id, peer] : server.peers)
         if (peer.closing && s.tick - peer.since > kRefusedGraceTicks) drop.push_back(id);
@@ -1068,15 +1134,16 @@ void server_tick(State& s) {
     }
 
     std::vector<std::uint32_t> destroyed;
+    std::vector<std::uint32_t> unloaded;
     std::vector<Detached> detached;
-    scan(s, destroyed, detached);
+    scan(s, destroyed, unloaded, detached);  // with nobody connected too: what is destroyed meanwhile is remembered
     const float radius = fallback_radius(s);
     std::vector<std::uint32_t> joinedNow;
     for (auto& [id, peer] : server.peers) {
         if (!peer.ready) continue;
         take_losses(s, peer, sendEvery);
         const View view = view_of(s, peer, radius);
-        const bool waiting = send_structure(s, peer, view, destroyed, detached);
+        const bool waiting = send_structure(s, peer, view, destroyed, unloaded, detached);
         server_flush_calls(s, peer, true);
         send_state(s, peer, view, sendEvery);
         if (!peer.joined && !waiting) {
@@ -1087,6 +1154,7 @@ void server_tick(State& s) {
             joinedNow.push_back(id);
         }
     }
+    server.cellNews.clear();  // a peer that was not ready gets the whole list when it is
     for (const Link& link : s.links) link.transport->update(s.now());  // out now, not at the next frame
     for (const std::uint32_t id : joinedNow) s.emit({NetEvent::Type::Joined, id, kNullEntity, 0, {}});
 }
@@ -1098,6 +1166,9 @@ void server_scene_loaded(State& s) {
     server.byEntity.clear();
     server.layouts.clear();
     server.warned.clear();
+    server.cellIds.clear();
+    server.goneCells.clear();
+    server.cellNews.clear();
     server.nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
     for (auto& [id, peer] : server.peers) {
         if (!peer.hello) continue;

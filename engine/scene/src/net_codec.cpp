@@ -8,6 +8,7 @@
 
 #include "fa/core/hash.h"
 #include "fa/core/reflect.h"
+#include "fa/core/strings.h"
 #include "fa/core/typed_array.h"
 
 namespace fa::net {
@@ -114,7 +115,7 @@ std::string BitReader::str(std::size_t maxBytes) {
     }
     std::string s(static_cast<std::size_t>(n), '\0');
     for (char& c : s) c = static_cast<char>(bits(8));
-    return s;
+    return valid_utf8(std::move(s));  // what the scripts and JSON are given is text, whatever came
 }
 
 // --------------------------------------------------------------------------------------------------------------- values
