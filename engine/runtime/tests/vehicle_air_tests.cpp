@@ -754,3 +754,22 @@ TEST_CASE("air: a load slung under a helicopter is not the ground") {
     s.seconds(3.0f);
     CHECK(s.velocity("heli").y < -2.5f);  // taken for the ground, the load would hold it to about -1
 }
+
+TEST_CASE("air: what a broken joint let go of is ground again") {
+    Craft h = helicopter({0, 21, 0});
+    const Json tower = Json::object(
+        {{"id", "tower"},
+         {"components",
+          Json::object({{"Transform", at(0, 10, 0)},
+                        {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 50000}})},
+                        {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(8, 20, 8)}})},
+                        {"Joint3D", Json::object({{"type", "distance"}, {"connected", "heli"}, {"broken", true}})}})}});
+    Sky s({floor_node(), tower, h.node()});
+    s.call("vehicle.set", {{"entity", "heli"}, {"climb", 1}});
+    for (int i = 0; i < 1200 && s.pos("heli").y < 26.0f; ++i) s.step();
+    REQUIRE(s.pos("heli").y >= 26.0f);
+    s.call("vehicle.set", {{"entity", "heli"}, {"climb", -1}});
+    for (int i = 0; i < 1200 && s.pos("heli").y > 21.5f; ++i) s.step();
+    CHECK(s.velocity("heli").y < -0.3f);
+    CHECK(s.velocity("heli").y > -2.0f);  // the floor, 20 m further down, would let it come down faster
+}

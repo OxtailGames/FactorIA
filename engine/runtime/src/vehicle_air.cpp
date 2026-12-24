@@ -231,7 +231,7 @@ std::vector<Entity> hung_from(World& world, Entity body) {
     const World& read = world;
     std::vector<std::pair<Entity, Entity>> ties;
     world.each<Joint3D>([&](Entity e, Joint3D& j) {
-        if (j.connected != kNullEntity && read.alive(j.connected)) ties.emplace_back(e, j.connected);
+        if (!j.broken && j.connected != kNullEntity && read.alive(j.connected)) ties.emplace_back(e, j.connected);
     });
     std::vector<Entity> out{body};
     const auto take = [&](Entity from, Entity to) {
@@ -343,9 +343,9 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         armX = std::max(armX, std::fabs(dot(l.at - b.com, b.right)));
         armZ = std::max(armZ, std::fabs(dot(l.at - b.com, b.forward)));
     }
-    const Lifter* tail = tails.empty() ? nullptr : &tails.front();
-    const float arm = tail ? -dot(tail->at - b.com, b.forward) : 0.0f;  // metres the tail rotor is behind
-    float reaction = 0.0f;  // the yaw torque, to the right, that the main rotors put on the body
+    const float arm = tails.empty() ? 0.0f : -dot(tails.front().at - b.com, b.forward);  // metres it is behind
+    const bool tail = arm > 0.1f;  // nearer than that a tail rotor turns nothing, and the main ones give the yaw
+    float reaction = 0.0f;         // the yaw torque, to the right, that the main rotors put on the body
     for (const Lifter& l : mains) reaction += l.sign * read.get<Rotor>(l.entity)->torqueRatio * collective * l.full;
 
     if (aid > 0.0f && !onGround) {
@@ -387,7 +387,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         const float reach = weight > 0.0f ? saturate((total * std::max(b.up.y, 0.0f) / weight - 1.05f) / 0.2f) : 1.0f;
         const float lean = tilt * lerp(1.0f, reach, aid);
         float level = 0.0f;  // the bank that carries the push of the tail rotor
-        if (tail && arm > 0.1f && b.gravity > 0.0f) level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
+        if (tail && b.gravity > 0.0f) level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
         const float pitchError = (p * lean + brakeP + trimP - theta) * kDegToRad;
         const float rollError = (r * lean - brakeR - trimR + level - phi) * kDegToRad;
         const float turnRate = -dot(b.spin, b.up);
@@ -451,7 +451,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         l.thrust = thrust;
     }
 
-    if (tail && arm > 0.1f) {  // several tail rotors share the push
+    if (tail) {  // several tail rotors share the push
         float main = 0.0f;
         for (const Lifter& m : mains) main += m.sign * read.get<Rotor>(m.entity)->torqueRatio * m.collective * m.full;
         float most = 0.0f;
