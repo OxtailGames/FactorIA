@@ -453,6 +453,9 @@ case: project trust: mesh.save and ui.speak are refused to the code of an untrus
 # test_video_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_video_script.cpp
 
+# the read-only saved fields it writes are Vehicle's (Feature::Physics3D)
+case: component views: no way of writing sets a read-only field that is saved
+
 # ---- engine runtime (engine/runtime/tests)
 # apple_backend_tests.cpp: 2 of 3 cases
 case: apple backend: the plugin registers the backend 'apple' with Game Center, StoreKit and iCloud
@@ -633,6 +636,8 @@ case: anim additive: an aim offset turns the head and the hands to the parameter
 case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed
 # vehicle.create and vehicle.apply_preset are authoring commands (fa_authoring), not in the small player.
 file: vehicle_commands_tests.cpp
+# vehicle_presets_tests.cpp: checks the presets against the Vehicle and Wheel components (Feature::Physics3D)
+file: vehicle_presets_tests.cpp
 # vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
 file: vehicle_drive_tests.cpp
 # test_physics.cpp, test_prefab_instance.cpp: the cases with 3D bodies, colliders and joints (Feature::Physics3D)
