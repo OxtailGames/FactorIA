@@ -826,7 +826,7 @@ void Engine::Impl::sync_stereo() {
         renderer->set_stereo(nullptr);
         return;
     }
-    const Mat4 place = world.drawn_matrix(origin);  // as the rest of the scene is drawn this frame
+    const Mat4 place = world.drawn_matrix(origin);                   // as the rest of the scene is drawn this frame
     const float scale = length(place.transform_dir(Vec3{1, 0, 0}));  // the player's size
     render::StereoView view;
     view.head = head;

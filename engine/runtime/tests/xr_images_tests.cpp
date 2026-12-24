@@ -97,7 +97,8 @@ struct Game {
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"start":")") +
                                  start + R"("}})");
         put("main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
-            {"id":"player","components":{)") + origin + R"(},"children":[
+            {"id":"player","components":{)") +
+                                   origin + R"(},"children":[
               {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"perspective"}}}]},
             {"id":"red","components":{"Transform":{"position":[-0.4,1.6,-2],"scale":[0.5,0.5,0.01]},
               "MeshRenderer":{"mesh":"cube","color":"#ff2010"}}},
@@ -586,8 +587,8 @@ TEST_CASE("xr images: a recentred head under a turned and scaled origin is drawn
     frames(e, 2);
     runtime.head(then, 50.0f, still, 0);
     e.frame(kDt / 4);
-    const Mat4 origin = Mat4::translate({3, 0.5f, -1}) * Mat4::from_quat(Quat::from_euler_deg({0, 90, 0})) *
-                        Mat4::scale({2, 2, 2});
+    const Mat4 origin =
+        Mat4::translate({3, 0.5f, -1}) * Mat4::from_quat(Quat::from_euler_deg({0, 90, 0})) * Mat4::scale({2, 2, 2});
     check_drawn_pose(e, runtime, origin, Quat::from_euler_deg({0, -30, 0}), {0.3f, 0, -0.2f});
 }
 

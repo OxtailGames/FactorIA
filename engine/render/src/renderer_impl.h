@@ -1242,8 +1242,7 @@ struct Renderer::Impl {
     void destroy_light_resources();
     // `view` (a CameraView's rectangle in design pixels) makes the camera fill an image of that size instead of its viewport.
     CameraInfo build_camera(World& world, Entity entity, const Vec2* viewSize = nullptr, bool renderTarget = false,
-                            bool blended = true,
-                            const Mat4* place = nullptr);
+                            bool blended = true, const Mat4* place = nullptr);
     std::vector<CameraInfo> collect_cameras(World& world, bool blended = true);
     void refresh_logic_cameras(World& world);
     Vec2 logic_camera_xy() const;  // the first camera's real position: lastCams, or logicCams while a camera is blended

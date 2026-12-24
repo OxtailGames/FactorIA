@@ -435,7 +435,8 @@ xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking) 
     xr::Pose out = tracking.head;
     if (!tracking.head.positionValid) out.position = {};
     // A runtime without a floor (or a headset that only turns) still shows a standing game from standing height.
-    if (!seated && (!tracking.floorOrigin || !tracking.head.positionValid)) out.position.y += settings.heightWithoutFloor;
+    if (!seated && (!tracking.floorOrigin || !tracking.head.positionValid))
+        out.position.y += settings.heightWithoutFloor;
     return out;
 }
 

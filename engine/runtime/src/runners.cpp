@@ -181,7 +181,7 @@ bool start_game(WindowedState& st) {
         // A relative path is the project's, as it is once the engine has started.
         const std::string& file = st.cfg.inputReplayPath;
         auto r = load_json_file(fs::is_absolute(file) || st.cfg.projectDir.empty() ? file
-                                                                                 : fs::join(st.cfg.projectDir, file));
+                                                                                   : fs::join(st.cfg.projectDir, file));
         const Json* frames =
             r.ok() && r.value().is_object() && r.value().contains("frames") ? &r.value()["frames"] : nullptr;
         if (!r.ok()) {
