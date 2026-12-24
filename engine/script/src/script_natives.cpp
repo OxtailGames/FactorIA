@@ -196,7 +196,7 @@ Entity running_entity(Impl& I) {
 }
 
 // The devices the running code reads: in a network session, those of the player that owns its entity
-// (docs/MULTIPLAYER.md, "Whose input a script reads").
+// (docs/MULTIPLAYER.md, "Your own character without delay").
 Input& read_input(Impl& I) {
     if (!I.host->routes_input()) return I.host->input();
     const Entity e = running_entity(I);

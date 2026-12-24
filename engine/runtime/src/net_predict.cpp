@@ -3,6 +3,7 @@
 #include <chrono>
 #include <cmath>
 
+#include "fa/core/det_math.h"
 #include "fa/scene/components.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/networked.h"
@@ -565,7 +566,7 @@ void ClientPrediction::correct(std::uint64_t seq) {
 
 void ClientPrediction::drawn(double dt) {
     World& world = s_.world();
-    const float keep = static_cast<float>(std::exp(-std::max(0.0, dt) / kFadeSeconds));
+    const float keep = det::exp(static_cast<float>(-std::max(0.0, dt) / kFadeSeconds));
     for (auto it = offsets_.begin(); it != offsets_.end();) {
         const Entity e = Entity::from_bits(it->first);
         Vec3& off = it->second;

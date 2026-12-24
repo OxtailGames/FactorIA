@@ -80,7 +80,7 @@ provisional entity, keyed by step, order and spawner. The server, running the sa
 sends the key of what it spawned before the spawn itself, and the client's entity becomes that one. One not confirmed
 within 90 acknowledged steps is destroyed in silence.
 
-**Interpolated against predicted.** Bodies the client does not predict are kinematic for it (`Networked.remote`): a
+**Interpolated against predicted.** Bodies the client does not predict are kinematic for it (the component's C++ member `remote`): a
 predicted body pushes against them and they do not give way until the server says they moved.
 
 ## Judging hits

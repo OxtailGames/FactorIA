@@ -192,7 +192,7 @@ The script has no netcode, it is written as for one player:
 "Networked": {"fields": ["Transform.position", "Script.pushX", "Script.pushY"], "predict": true}
 ```
 
-```js
+```js fragment
 onFixedUpdate(dt) {
   if (!net.isServer && !this.isMine) return;          // a client runs only what it owns
   const move = input.vector("move_left", "move_right", "move_down", "move_up");  // the owner's, on both machines
@@ -248,7 +248,7 @@ of what is aimed at makes the server judge it where the shooter saw it: it keeps
 children (hitboxes, bones) for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another
 player's entity looks at them as that player's machine drew them.
 
-```js
+```js fragment
 onFixedUpdate() {
   if (!input.pressed("fire")) return;
   const hit = physics.raycast(this.muzzle(), this.aim());   // the same line on both machines

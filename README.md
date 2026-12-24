@@ -199,6 +199,7 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): design of sharing feedback with the engine developer.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): design of the script debugger and its VS Code extension.
 - [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): design and messages of multiplayer replication (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): design of client prediction, correction and judging hits in the past (using it: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
