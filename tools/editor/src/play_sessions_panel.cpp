@@ -313,7 +313,7 @@ void Editor::draw_play_session_report() {
                         kind.empty() ? "" : "  ", kind.c_str(), session_number(m, "time"));
             ImGui::TextWrapped("%s", session_text(m, "note").c_str());
             if (const auto it = m.find("replayable"); it != m.end() && it->is_boolean() && !it->get<bool>())
-                ImGui::TextDisabled("Not replayable: going back in time stopped the input recording.");
+                ImGui::TextDisabled("Not replayable: the input recording had stopped, as going back in time does.");
             const std::string shot = session_text(m, "screenshot");
             if (!shot.empty()) {
                 const TextureEntry* t = texture_for(folder + "/" + shot);

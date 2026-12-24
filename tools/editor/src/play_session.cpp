@@ -120,7 +120,7 @@ void Editor::mark_finish(bool save) {
         const bool lost =
             run_.session.inputEnds >= 0 && markPending_.frame > static_cast<std::uint64_t>(run_.session.inputEnds);
         notify("Marked frame " + std::to_string(markPending_.frame) + ": " + markPending_.note +
-               (lost ? " (not replayable: going back in time stopped the input recording)" : ""));
+               (lost ? " (not replayable: the input recording had stopped, as going back in time does)" : ""));
     } else if (!markPending_.screenshot.empty()) {
         std::error_code ec;
         std::filesystem::remove(

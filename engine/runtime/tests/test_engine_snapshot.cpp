@@ -1058,7 +1058,8 @@ TEST_CASE("rewind: a moment kept on a run of events the game left is told apart,
     };
     const auto other_runs = [&e] {
         std::vector<std::string> out;
-        for (const Json& s : e.rewind_status()["snapshots"])
+        const Json status = e.rewind_status();
+        for (const Json& s : status["snapshots"])
             if (s.value("otherRun", false)) out.push_back(s["name"]);
         return out;
     };

@@ -188,8 +188,9 @@ std::string play_session_summary(const Json& j) {
         }
     }
     if (member("inputEnds", &Json::is_number))
-        out += std::format(" The recorded input ends at frame {} (going back in time stops the recording).",
-                           std::int64_t(session_number(j, "inputEnds")));
+        out += std::format(
+            " The recorded input ends at frame {} (going back in time stops the recording, and so does input.record).",
+            std::int64_t(session_number(j, "inputEnds")));
     return out;
 }
 

@@ -176,7 +176,11 @@ bool Editor::draw_timebar_slider(float width) {
         at_track("timebar:mark:" + m.name);
         ImGui::SetItemTooltip("%s (%s)\nClick to go there; right click to rename or forget it.", m.name.c_str(),
                               timebar_.when(m.step).c_str());
-        if (ImGui::BeginPopupContextItem("##mark_menu")) {
+        // The right button drags nothing: it takes the mark's whole height, also under the knob.
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseReleased(ImGuiMouseButton_Right) &&
+            ImGui::IsMouseHoveringRect(ImVec2(x - 4.0f, a.y), ImVec2(x + 4.0f, b.y)))
+            ImGui::OpenPopup("##mark_menu");
+        if (ImGui::BeginPopup("##mark_menu")) {
             draw_timebar_mark_row(m, true);
             ImGui::EndPopup();
         }
