@@ -196,6 +196,8 @@ private:
     std::vector<std::string> prefabStack_;
     bool edit_ = false;
     bool network_ = false;
+    std::set<std::string>
+        ownStrings_;                 // with network_: what the project's own prefabs say, true whoever asked for them
     Entity cellRoot_ = kNullEntity;  // set while a streamed cell loads (SceneLoadOptions::streamedCell)
 };
 
@@ -344,7 +346,7 @@ bool Loader::apply_component(Entity e, const TypeInfo& type, const Json& fieldsI
             continue;
         }
         if (network_) {
-            if (std::string why = net::net_field_problem(type.name, *f, it.value()); !why.empty()) {
+            if (std::string why = net::net_field_problem(type.name, *f, it.value(), &ownStrings_); !why.empty()) {
                 error(fptr, std::move(why), "Use a path relative to the project folder, such as \"assets/hero.png\".");
                 continue;
             }
@@ -549,6 +551,12 @@ bool Loader::apply_child_overrides(Json& root, const Json& overrides, const std:
     return ok;
 }
 
+static void collect_strings(const Json& value, std::set<std::string>& out) {
+    if (value.is_string()) out.insert(value.get<std::string>());
+    if (value.is_structured())
+        for (const Json& child : value) collect_strings(child, out);
+}
+
 // Replaces {"prefab": path, ...overrides} by the merged entity JSON. Returns true if expanded.
 bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
     const Json& pv = j["prefab"];
@@ -581,6 +589,7 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
         return false;
     }
     Json merged = pj["entity"];
+    if (network_) collect_strings(merged, ownStrings_);
     std::set<std::string> ids;
     collect_node_ids(merged, ids);
     // Before the overrides and the instance's own keys: what they name are ids of the scene.

@@ -44,7 +44,8 @@ inline constexpr std::size_t kStatePacketBytes = 1100;           // fits a datag
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;    // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;    // a structural message is closed beyond this
 inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
-inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values waiting to be shown, about
+inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values: past it, only the newest are kept
+inline constexpr std::size_t kMaxNewestBytes = 256u * 1024 * 1024;  // past it the client leaves
 inline constexpr std::size_t kMaxLayouts = 4096;
 inline constexpr std::size_t kMaxRemotes = 65536;
 inline constexpr std::size_t kMaxInflight = 1024;
@@ -233,7 +234,9 @@ struct Remote {
     bool stateDirty = false;  // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
-    bool orphaned = false;     // moved out from under a parent that left; keeps its place until the parent is told
+    bool orphaned = false;  // moved out from under a parent that left; keeps its place until the parent is told
+    NetRef home;            // the parent it was moved out from under, and its place under it
+    Transform homeLocal;
     bool hidden = false;       // switched off here for being out of interest
     std::vector<Entity> tree;  // of a spawn: the entities made, in the order parts are numbered
     std::uint64_t bits = 0;    // received (net.info)
@@ -268,7 +271,7 @@ struct ClientState {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     bool looseScene = false;  // the server's world did not come from the file it names
-    // Estimated memory of the values waiting in the samples of every entity, bounded by kMaxHeldBytes.
+    // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
 };
 

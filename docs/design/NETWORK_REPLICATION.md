@@ -71,7 +71,9 @@ the entities that the spawn's JSON held (streamed content and entities replicate
 client the entities it made. A part that is not in that list (added since) is sent to that client as a tree of its own.
 A part that leaves its tree, or whose root is no longer tracked, becomes a tree of its own with the same net id; `Detach`
 says so before any `Despawn` of the message, and a client that destroys a tree first moves out of it everything with
-another net id.
+another net id. A client that has the tree and was not told of the part yet gets its `Spawn` as a part first. A part back
+in its tree keeps its own spawn, so that tree goes as whole JSON from then on: the differences from the prefab cannot
+leave it out.
 
 ## Baselines and loss
 
@@ -92,7 +94,8 @@ there. What still has none then waits for a later send (reliable ones, in order,
 dropped. On a scene change the queue is sent before the `Welcome`, without the calls whose entity never got a net id.
 
 A client's samples share the values that did not change; the memory they hold is estimated and, past 16 MB, the oldest
-samples of an entity go as new ones arrive.
+samples of an entity go as new ones arrive. The newest of each entity always stays; when those alone pass 256 MB the
+client leaves the session.
 
 ## Hostile input
 
@@ -105,7 +108,9 @@ No path from the other machine leaves the project (`net_path_problem`: absolute,
 backslash, `..`, NUL). The welcome's scene and a spawn's prefab are checked before they are opened; spawn JSON is loaded
 with `entity_from_network` / `instantiate_prefab_from_network`, which hold nested `prefab` keys, overrides and component
 fields to the rule; `decode_value` marks a replicated field that breaks it and `apply_field` leaves it alone
-(`net_field_problem` says which fields are text and exempt). Script files are read from the project only, so a client
+(`net_field_problem` says which fields are text and exempt). Strings inside a Json field may be anything, so a laxer rule
+holds there (`any_text_problem`: a rooted path, a drive, a scheme other than http(s), a `..` segment), and what the
+project's own prefab file says always passes. Script files are read from the project only, so a client
 runs no script it does not have.
 
 ## What comes on top

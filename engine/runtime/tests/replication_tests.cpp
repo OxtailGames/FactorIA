@@ -655,6 +655,35 @@ TEST_CASE("replication: a parent that leaves interest does not take with it a ch
     CHECK(near(client.world().get<Transform>(client.replica(flagId))->position, {0, 2, 0}));
 }
 
+TEST_CASE("replication: a child whose parent comes back has the place under it that it had") {
+    Rig rig;
+    rig.options.radius = 10;
+    World& world = rig.server->world();
+    const Entity cart = rig.make("cart");
+    world.get<Networked>(cart)->relevance = NetRelevance::Distance;
+    const Entity flag = rig.make("flag", cart);
+    world.get<Networked>(flag)->fields = Json::array({"Transform.scale"});  // its position does not travel
+    world.get<Transform>(flag)->position = {0, 2, 0};
+    Node& client = rig.connect();
+    client.net->set_view({0, 0, 0});
+    REQUIRE(rig.until([&] { return client.net->joined() && rig.id_of(flag) != 0; }));
+    const std::uint32_t cartId = rig.id_of(cart), flagId = rig.id_of(flag);
+    REQUIRE(rig.until([&] { return client.replica(cartId) != kNullEntity && client.replica(flagId) != kNullEntity; }));
+    world.get<Transform>(cart)->position = {500, 0, 0};
+    REQUIRE(rig.until([&] { return client.replica(cartId) == kNullEntity; }, 300));
+    world.get<Transform>(cart)->position = {3, 0, 0};
+    world.get<Transform>(cart)->rotation = {0, 0, 90};
+    REQUIRE(rig.until(
+        [&] {
+            return client.replica(cartId) != kNullEntity &&
+                   client.world().parent(client.replica(flagId)) == client.replica(cartId);
+        },
+        300));
+    rig.step(10);
+    CHECK(near(client.world().get<Transform>(client.replica(flagId))->position, {0, 2, 0}));
+    CHECK(near(client.world().get<Transform>(client.replica(flagId))->rotation, {0, 0, 0}));
+}
+
 TEST_CASE("replication: parts keep their number whatever else hangs from the tree") {
     Rig rig;
     const Entity gun = rig.spawn_gun();
@@ -712,6 +741,58 @@ TEST_CASE("replication: a part taken out of its tree stands on its own") {
     rig.step(10);
     CHECK(late.world().parent(late.replica(sightId)) == kNullEntity);
     CHECK(near(late.world().get<Transform>(late.replica(sightId))->scale, {2, 2, 2}));
+}
+
+TEST_CASE("replication: a part taken out of its tree and put back is there once") {
+    Rig rig;
+    const Entity gun = rig.spawn_gun();
+    World& world = rig.server->world();
+    const Entity barrel = world.children(gun)[0], sight = world.children(gun)[1];
+    Node& early = rig.connect();
+    REQUIRE(rig.until([&] { return early.net->joined() && rig.id_of(sight) != 0; }));
+    const std::uint32_t gunId = rig.id_of(gun), barrelId = rig.id_of(barrel), sightId = rig.id_of(sight);
+    REQUIRE(rig.until([&] { return early.replica(sightId) != kNullEntity; }));
+    world.set_parent(barrel, kNullEntity);
+    rig.step(10);
+    world.set_parent(barrel, gun);
+    world.get<Transform>(barrel)->scale = {2, 2, 2};
+    world.get<Transform>(sight)->scale = {3, 3, 3};
+    rig.step(10);
+
+    Node& late = rig.connect();
+    REQUIRE(rig.until([&] { return late.net->joined(); }));
+    for (Node* node : {&early, &late}) {
+        REQUIRE(rig.until(
+            [&] { return node->replica(barrelId) != kNullEntity && node->replica(sightId) != kNullEntity; }, 300));
+        rig.step(20);
+        const Entity replica = node->replica(gunId);
+        CHECK(node->world().children(replica).size() == 2);
+        CHECK(node->world().parent(node->replica(barrelId)) == replica);
+        CHECK(near(node->world().get<Transform>(node->replica(barrelId))->scale, {2, 2, 2}));
+        CHECK(near(node->world().get<Transform>(node->replica(barrelId))->position, {1, 0, 0}));
+        CHECK(near(node->world().get<Transform>(node->replica(sightId))->scale, {3, 3, 3}));
+        CHECK(near(node->world().get<Transform>(node->replica(sightId))->position, {0, 1, 0}));
+    }
+}
+
+TEST_CASE("replication: a part that leaves its tree before the client heard of it is there once") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    World& world = rig.server->world();
+    const Entity gun = rig.spawn_gun();
+    const Entity sight = world.children(gun)[1];
+    world.add<Text>(gun).text = std::string(40'000, 'x');  // fills the message: the parts wait for the next one
+    REQUIRE(rig.until([&] { return rig.id_of(gun) != 0 && client.replica(rig.id_of(gun)) != kNullEntity; }, 300));
+    const Entity replica = client.replica(rig.id_of(gun));
+    const std::uint32_t sightId = rig.id_of(sight);
+    REQUIRE(client.replica(sightId) == kNullEntity);  // the case this is about
+    REQUIRE(client.world().children(replica).size() == 2);
+    world.set_parent(sight, kNullEntity);
+    rig.step(20);
+    REQUIRE(client.replica(sightId) != kNullEntity);
+    CHECK(client.world().parent(client.replica(sightId)) == kNullEntity);
+    CHECK(client.world().children(replica).size() == 1);
 }
 
 TEST_CASE("replication: a client whose prefab has fewer parts leaves and says why") {
@@ -860,6 +941,41 @@ TEST_CASE("replication: a waiting call whose entity goes with the scene is not r
     REQUIRE_MESSAGE(rig.server->engine.load_scene("scenes/cave.scene.json", &error), error);
     rig.step(20);
     CHECK(heard == std::vector<std::string>{"2"});
+}
+
+TEST_CASE("replication: a call about an entity the client never gets is not run without it") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    std::vector<std::string> heard;
+    client.net->register_call("mark", CallSpec{}, [&](const RemoteCall& c) { heard.push_back(c.args.dump()); });
+    const Entity alone = rig.server->world().create("not_networked");
+    REQUIRE(rig.server->net->call("mark", 1, CallTarget::All, 0, alone));
+    REQUIRE(rig.server->net->call("mark", 2, CallTarget::All));
+    REQUIRE(rig.server->net->call("mark", 3, CallTarget::All, 0, rig.server->find("cam")));  // every side has it
+    rig.step(20);
+    CHECK(heard == std::vector<std::string>{"2", "3"});
+}
+
+TEST_CASE("replication: what the project's own prefab says is used, whatever it looks like") {
+    Rig rig;
+    rig.project.write("prefabs/chat.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"chat","components":{
+      "Transform":{},"Script":{"path":"scripts/hero.js","props":{"folder":"/var/log/x.txt","command":"/help"}},
+      "Networked":{"fields":["Transform"],"relevance":"always"}}}})");
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    LoadReport report;
+    const Entity own = instantiate_prefab(rig.server->world(), "prefabs/chat.prefab.json", kNullEntity, report);
+    const Entity changed = instantiate_prefab(rig.server->world(), "prefabs/chat.prefab.json", kNullEntity, report);
+    REQUIRE_MESSAGE(report.error_count() == 0, report.summary());
+    rig.server->world().get<Script>(changed)->props = Json{{"folder", "/etc/other.txt"}};
+    rig.step(20);
+    const Entity a = client.replica(rig.id_of(own)), b = client.replica(rig.id_of(changed));
+    REQUIRE(a != kNullEntity);
+    REQUIRE(b != kNullEntity);
+    CHECK(client.world().get<Script>(a)->props.value("folder", "") == "/var/log/x.txt");
+    CHECK(client.world().get<Script>(a)->props.value("command", "") == "/help");
+    CHECK(client.world().get<Script>(b)->props.value("folder", "") != "/etc/other.txt");
 }
 
 TEST_CASE("replication: a child's position is local, whatever the floating origin of each side") {

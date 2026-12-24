@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -97,10 +98,13 @@ using RefToEntity = std::function<bool(const NetRef&, Entity&)>;
 // drive letter, a URL scheme, a backslash, a ".." segment or a NUL. "" when it can ("" itself names no file, "builtin:..."
 // and "target:..." are names of the engine).
 std::string net_path_problem(std::string_view value);
-// The same for the value of one field of `component` arriving from another machine: Asset and String fields, and every
-// string inside a Json field, are held to it, except the ones that are text for the player (Text.text, a label, a tooltip,
-// keyArgs...). "" when the value can be used, else the whole message.
-std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value);
+// The same for the value of one field of `component` arriving from another machine: Asset and String fields are held to
+// it, except the ones that are text for the player (Text.text, a label, a tooltip, keyArgs...). A string inside a Json
+// field may be a chat command ("/help"), a web address or any text: only what reads as a file outside the project is
+// refused there. `own`: strings the project's own files hold, always accepted. "" when the value can be used, else the
+// whole message.
+std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value,
+                              const std::set<std::string>* own = nullptr);
 
 // Appends one reflected field of `component` (not a script field). `offset` is added to a Transform.position (the floating
 // origin). False, with `why`, when the value is over a limit; nothing is appended then.

@@ -462,15 +462,45 @@ bool is_player_text(std::string_view component, std::string_view field) {
     return false;
 }
 
-std::string json_path_problem(const Json& value) {
+bool drive_letter(std::string_view s) {
+    return s.size() > 1 && s[1] == ':' && ((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'));
+}
+
+// Whether a string inside a Json field, which may be anything, reads as a file outside the project.
+std::string any_text_problem(std::string_view s) {
+    if (s.empty()) return {};
+    if (s.find('\0') != std::string_view::npos) return "holds a NUL character";
+    const auto path_like = [](std::string_view rest) { return rest.find_first_of("/\\.") != std::string_view::npos; };
+    if ((s.front() == '/' || s.front() == '\\') && path_like(s.substr(1)))
+        return "starts at the root of a disk or names another machine";
+    if (drive_letter(s) && s.size() > 2 && s[2] != ' ' && path_like(s.substr(2))) return "starts with a drive letter";
+    const std::size_t scheme = s.find("://");
+    if (scheme != std::string_view::npos && s.substr(0, scheme).find_first_of(" /\\") == std::string_view::npos) {
+        std::string name(s.substr(0, scheme));
+        for (char& c : name)
+            if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+        if (name != "http" && name != "https") return "is a URL that is not a web page";
+    }
+    for (std::size_t from = 0; from <= s.size();) {
+        const std::size_t slash = s.find_first_of("/\\", from);
+        std::string_view part = s.substr(from, slash == std::string_view::npos ? slash : slash - from);
+        while (!part.empty() && part.back() == ' ') part.remove_suffix(1);
+        if (part == "..") return "leaves the folder with \"..\"";
+        if (slash == std::string_view::npos) break;
+        from = slash + 1;
+    }
+    return {};
+}
+
+std::string json_path_problem(const Json& value, bool strict, const std::set<std::string>* own) {
     if (value.is_string()) {
         const std::string& s = value.get_ref<const std::string&>();
-        const std::string why = net_path_problem(s);
-        return why.empty() ? why : "\"" + s.substr(0, 80) + "\" " + why;
+        const std::string why = strict ? net_path_problem(s) : any_text_problem(s);
+        return why.empty() || (own && own->count(s)) ? std::string() : "\"" + s.substr(0, 80) + "\" " + why;
     }
     if (value.is_structured())
         for (const Json& child : value)
-            if (std::string why = json_path_problem(child); !why.empty()) return why;
+            if (std::string why = json_path_problem(child, strict, own); !why.empty()) return why;
     return {};
 }
 
@@ -481,9 +511,7 @@ std::string net_path_problem(std::string_view value) {
     if (value.find('\0') != std::string_view::npos) return "holds a NUL character";
     if (value.front() == '/') return "starts at the root of a disk or names another machine";
     if (value.find('\\') != std::string_view::npos) return "holds a backslash";
-    const char first = value.front();
-    if (value.size() > 1 && value[1] == ':' && ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')))
-        return "starts with a drive letter";
+    if (drive_letter(value)) return "starts with a drive letter";
     if (value.find("://") != std::string_view::npos) return "is a URL";
     for (std::size_t from = 0; from <= value.size();) {
         const std::size_t slash = value.find('/', from);
@@ -497,10 +525,11 @@ std::string net_path_problem(std::string_view value) {
     return {};
 }
 
-std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value) {
+std::string net_field_problem(std::string_view component, const FieldInfo& field, const Json& value,
+                              const std::set<std::string>* own) {
     if (field.kind != FieldKind::String && field.kind != FieldKind::Asset && field.kind != FieldKind::Json) return {};
     if (is_player_text(component, field.name)) return {};
-    std::string why = json_path_problem(value);
+    std::string why = json_path_problem(value, field.kind != FieldKind::Json, own);
     if (why.empty()) return why;
     return std::format("{}.{} from another machine names a file outside the project: {}; the value is not used",
                        component, field.name, why);

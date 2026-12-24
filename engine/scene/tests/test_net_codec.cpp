@@ -209,6 +209,17 @@ TEST_CASE("net codec: a path field or a Json field with a foreign path is read b
         CHECK(field.field->ptr(component) != nullptr);
         if (!json) CHECK(*static_cast<std::string*>(field.field->ptr(component)) != bad);
     }
+    // Text inside a Json field is anything a game puts there; what reads as a file outside the project is refused.
+    const NetField props = field_of("Script.props");
+    const auto problem = [&](const char* text) {
+        return net_field_problem(props.component, *props.field, Json{{"value", text}});
+    };
+    for (const char* good : {"", "/help", "/", "A: hello", "b:12", "https://example.org/a?b=1", "line\\nbreak",
+                             "wait...", "either/or", "assets\\a.png", "see file://x"})
+        CHECK_MESSAGE(problem(good).empty(), good);
+    for (const char* bad : {"/etc/passwd", "/secret.txt", "\\\\host\\share", "C:/Windows/win.ini", "c:a.png",
+                            "FILE:///etc/passwd", "content://x/y", "../a.png", "assets\\..\\..\\a", ".."})
+        CHECK_MESSAGE(!problem(bad).empty(), bad);
     // What a player reads may say anything.
     const NetField text = field_of("Text.text");
     BitWriter w;

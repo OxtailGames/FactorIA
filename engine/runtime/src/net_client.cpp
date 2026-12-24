@@ -126,8 +126,13 @@ void apply(State& s, Remote& r, double at) {
         const bool none = r.parent.null();
         if (none || find_ref(s, r.parent, parent)) {
             // A part with no word about its parent keeps the one its prefab gave it.
-            if (world.parent(r.e) != parent && !(none && r.kind == SpawnKind::Part))
-                world.set_parent(r.e, parent, r.orphaned && !none);
+            if (world.parent(r.e) != parent && !(none && r.kind == SpawnKind::Part)) {
+                // Back under the parent it had: to the place it had there, wherever that parent has gone since. What it
+                // replicates of its Transform is written after this.
+                const bool back = r.orphaned && !none && r.home == r.parent;
+                world.set_parent(r.e, parent, r.orphaned && !none && !back);
+                if (Transform* t = back ? world.get<Transform>(r.e) : nullptr) *t = r.homeLocal;
+            }
             r.parentDirty = r.orphaned = false;
         }
     }
@@ -199,8 +204,8 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
         last.values[i] = std::make_shared<const HeldValue>(std::move(values[i]), sizes[i], c.heldBytes);
     }
     while (r.samples.size() > kMaxSamples) r.samples.pop_front();
-    while (r.samples.size() > 1 && *c.heldBytes > kMaxHeldBytes) r.samples.pop_front();  // less smooth, never larger
-    return true;
+    while (r.samples.size() > 1 && *c.heldBytes > kMaxHeldBytes) r.samples.pop_front();  // less smooth, not larger
+    return *c.heldBytes <= kMaxNewestBytes;
 }
 
 // The state part of a Spawn or an Update.
@@ -335,11 +340,14 @@ void keep_independent(State& s, Entity e, std::uint32_t netId) {
             keep_independent(s, child, netId);
             continue;
         }
-        world.set_parent(child, kNullEntity, true);
         if (known) {
-            it->second.parentDirty = true;
-            it->second.orphaned = !it->second.parent.null();
+            Remote& r = it->second;
+            r.parentDirty = true;
+            r.orphaned = !r.parent.null();
+            r.home = r.parent;
+            if (const Transform* t = world.get<Transform>(child)) r.homeLocal = *t;
         }
+        world.set_parent(child, kNullEntity, true);
     }
 }
 
@@ -559,7 +567,7 @@ bool on_server_call(State& s, BitReader& in) {
     if (args.is_discarded()) return false;
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
-    if (!find_ref(s, about, e) && about.netId != 0) {
+    if (!find_ref(s, about, e) && !about.null()) {
         FA_WARN("net", "the call '{}' is about an entity this client does not have: not run", name);
         return true;
     }

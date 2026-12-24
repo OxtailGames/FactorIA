@@ -292,9 +292,15 @@ bool in_tree(const World& world, const ServerState& server, Entity e, Entity roo
     return false;
 }
 
+// A part that stopped being one, and the net id of the tree it was in.
+struct Detached {
+    std::uint32_t netId = 0;
+    std::uint32_t root = 0;
+};
+
 // Drops what is gone and tells the clients; then takes in what is new and reads every entity's settings. A part that
 // left its tree, or whose root is not replicated any more, goes to `detached` and stands on its own from here on.
-void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint32_t>& detached) {
+void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<Detached>& detached) {
     ServerState& server = *s.server;
     World& world = s.world();
     for (auto it = server.entities.begin(); it != server.entities.end();) {
@@ -319,10 +325,10 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
         if (ent.root == 0) continue;
         const auto root = server.entities.find(ent.root);
         if (root != server.entities.end() && in_tree(world, server, ent.e, root->second.e)) continue;
+        detached.push_back({netId, ent.root});
         ent.root = 0;
         ent.kind = SpawnKind::Full;
         ent.spawnTick = ~0ull;
-        detached.push_back(netId);
     }
     for (auto& [netId, ent] : server.entities) {
         Networked* n = world.get<Networked>(ent.e);
@@ -444,6 +450,18 @@ std::uint64_t tree_revision(const World& world, Entity e) {
     return sum;
 }
 
+// Whether something the prefab of an instance made is spawned by itself and yet hangs from the instance again: the
+// differences from the prefab cannot say so, and a client that made the prefab would have it twice.
+bool holds_detached_part(const World& world, const ServerState& server, Entity root) {
+    std::vector<Entity> tree;
+    collect_tree(world, root, tree);
+    for (const Entity e : tree) {
+        const EntityInfo* info = e == root ? nullptr : world.get<EntityInfo>(e);
+        if (info && info->fromPrefab && tracked_alone(server, e)) return true;
+    }
+    return false;
+}
+
 bool make_spawn(State& s, ServerEntity& ent) {
     if (ent.spawnTick == s.tick) return !ent.spawnJson.empty();
     if (ent.tooLargeRevision != 0 && s.tick - ent.tooLargeTick < kTooLargeRetryTicks &&
@@ -461,7 +479,7 @@ bool make_spawn(State& s, ServerEntity& ent) {
     ent.spawnPrefab.clear();
     Json json;
     const EntityInfo* info = world.get<EntityInfo>(ent.e);
-    if (info && !info->prefab.empty()) {
+    if (info && !info->prefab.empty() && !holds_detached_part(world, server, ent.e)) {
         PrefabDiffOptions options;
         options.useMarks = true;
         options.cache = &server.prefabs;
@@ -597,16 +615,20 @@ void write_state(BitWriter& out, ServerEntity& ent, PeerEntity& pe, bool allValu
     mark_sent(ent, pe, mask, 0);
 }
 
-bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, PeerEntity& pe) {
+// `detachedFrom`: the tree `ent` was a part of until now, for a peer that has the tree and was not told of the part.
+bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, PeerEntity& pe,
+                 std::uint32_t detachedFrom = 0) {
     ServerState& server = *s.server;
     std::uint64_t part = 0;
-    SpawnKind kind = ent.kind;
+    const std::uint32_t rootId = detachedFrom != 0 ? detachedFrom : ent.root;
+    SpawnKind kind = detachedFrom != 0 ? SpawnKind::Part : ent.kind;
     if (kind == SpawnKind::Part) {
         // A part is numbered in the tree the client was given, so the client has to have the root first.
-        const auto root = peer.entities.find(ent.root);
+        const auto root = peer.entities.find(rootId);
         if (root == peer.entities.end() || !root->second.known) return false;
         const std::vector<Entity>& tree = root->second.tree;
         const auto at = std::find(tree.begin(), tree.end(), ent.e);
+        if (at == tree.end() && detachedFrom != 0) return false;
         if (at == tree.end())
             kind = SpawnKind::Full;  // it was not there when the client got the tree: it gets one of its own
         else
@@ -623,7 +645,7 @@ bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, Pe
         case SpawnKind::Roster: break;
         case SpawnKind::ById: out.str(ent.sceneId); break;
         case SpawnKind::Part:
-            out.varuint(ent.root);
+            out.varuint(rootId);
             out.varuint(part);
             break;
         case SpawnKind::Prefab: out.str(ent.spawnPrefab); [[fallthrough]];
@@ -666,14 +688,22 @@ View view_of(State& s, const Peer& peer, float fallbackRadius) {
 
 // Spawns, despawns and what else changes the shape of the world. True when some spawns wait for the next send.
 bool send_structure(State& s, Peer& peer, const View& view, const std::vector<std::uint32_t>& destroyed,
-                    const std::vector<std::uint32_t>& detached) {
+                    const std::vector<Detached>& detached) {
     ServerState& server = *s.server;
     WorldWriter world(s, peer);
     // Before any despawn: a client must not destroy with its old root what has left the tree.
-    for (const std::uint32_t netId : detached) {
-        const auto it = peer.entities.find(netId);
-        if (it == peer.entities.end() || !it->second.known) continue;
-        world.op(Op::Detach).varuint(netId);
+    for (const Detached& part : detached) {
+        const auto it = peer.entities.find(part.netId);
+        if (it == peer.entities.end() || !it->second.known) {
+            // The client may have made it with the tree and not know its number yet: without that it would keep a second
+            // one, that nobody moves.
+            const auto ent = server.entities.find(part.netId);
+            if (ent == server.entities.end()) continue;
+            PeerEntity pe;
+            if (!write_spawn(s, peer, world, ent->second, pe, part.root)) continue;
+            peer.entities[part.netId] = std::move(pe);
+        }
+        world.op(Op::Detach).varuint(part.netId);
     }
     for (const std::uint32_t netId : destroyed) {
         const auto it = peer.entities.find(netId);
@@ -1037,7 +1067,8 @@ void server_tick(State& s) {
         remove_peer(s, id);
     }
 
-    std::vector<std::uint32_t> destroyed, detached;
+    std::vector<std::uint32_t> destroyed;
+    std::vector<Detached> detached;
     scan(s, destroyed, detached);
     const float radius = fallback_radius(s);
     std::vector<std::uint32_t> joinedNow;

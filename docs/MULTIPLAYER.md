@@ -73,9 +73,11 @@ other server. Test with a bad network before anyone else does:
   newest value of what was in it.
 - **What arrives names only files of the project.** A client does not open a prefab, run a script or load a texture,
   sound or scene whose path is absolute, has a drive letter, a URL scheme, a backslash or a `..`: the value is not used
-  and the log says which. That holds for every asset and string field and every string inside a JSON field (`Script.props`
-  too) that arrives, except the text a player reads (`Text.text`, button and widget labels, tooltips, `keyArgs`). Script
-  fields (`Script.score`) are the script's own data and are not checked.
+  and the log says which. That holds for every asset and string field that arrives, except the text a player reads
+  (`Text.text`, button and widget labels, tooltips, `keyArgs`). A string inside a JSON field (`Script.props`) may be a chat
+  command (`/help`), a web address or any text: there only what reads as a file outside the project (`/etc/passwd`,
+  `C:/a.txt`, `file://...`, `../a.png`) is refused. What the project's own prefab files say is always used. Script fields
+  (`Script.score`) are the script's own data and are not checked.
 - **Scripts run on every machine**, on a client's copies too. A script that moves or damages something should run its
   logic on the server only; scripts cannot ask which machine they are on yet.
 
@@ -170,6 +172,6 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.
 - At most 4096 different lists of fields and precisions in a session: past that, an entity's fields do not travel and the
   server warns.
-- A client keeps about 16 MB of received values waiting to be shown at most. Past that it drops the oldest, and movement
-  is less smooth.
+- Past about 16 MB of received values, a client keeps only the newest of each entity, and movement is less smooth. Past
+  256 MB it leaves the session.
 - No UDP in a browser: `net.host` and `net.join` are left out of the playable web player.
