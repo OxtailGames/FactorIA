@@ -121,7 +121,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "{width, depth}, problem: {message, hint}, origin, camera}; a member is absent when it is not known. "
          "`installed` false: no runtime. `origin` and `camera` are the scene's XROrigin and the entity that follows "
          "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
-         "tracked}}. Example: xr.info {}" FA_COMMAND_DETAILS
+         "tracked}, hands: {left, right: {source: \"none\"|\"controller\"|\"hand\", profile, position, tracked}}, "
+         "eyeGaze}, and a real session {handTracking, eyeGazeProblem, inputProblem}. Example: xr.info {}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
          "XR_RUNTIME_JSON, else the Windows registry, the Linux XDG folders or Android's system folders; macOS has "
@@ -196,11 +197,20 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "from the call, and is read once per frame (at its last step): in a window the pose each step gets depends "
          "on the frame rate, headless and in tests every step is a frame. Examples: xr.simulate {\"lookAt\": [0, 1, "
          "-2]}; xr.simulate {\"path\": [{\"step\": 60, "
-         "\"position\": [1, 1.7, 0], \"rotation\": [0, 90, 0]}]}" FA_COMMAND_DETAILS
+         "\"position\": [1, 1.7, 0], \"rotation\": [0, 90, 0]}]}; xr.simulate {\"hands\": {\"right\": "
+         "{\"position\": [0.2, 1.3, -0.4], \"trigger\": 1}, \"left\": {\"gesture\": \"pinch\"}}}" FA_COMMAND_DETAILS
          "Also: room {width, depth} metres of the marked play area (0: none), floor (false: a runtime with no floor), "
          "eyeDistance (0.063 m), fov {left, right, up, down} degrees (45), size [width, height] of one eye's image "
          "(1024), refreshRate (90), controls (default true: in Play the right mouse button looks, W A S D walk inside "
-         "the room and Q E crouch and rise; only while no path runs and the state is focused). The pose takes effect "
+         "the room and Q E crouch and rise; holding Z (left hand) or C (right) the mouse moves that hand, the wheel "
+         "takes it further or nearer and the left and right buttons are its trigger and grip; only while no path runs "
+         "and the state is focused). hands {left, right: {source: \"controller\" (default)|\"hand\"|\"none\", "
+         "position and rotation of the grip, aim: {position, rotation} (default: the grip's), trigger, grip (0 to 1), "
+         "stick and pad [x, y], buttons [\"primary\", \"secondary\", \"menu\", \"stickClick\", "
+         "\"triggerTouch\"...], gesture \"open\"|\"pinch\"|\"fist\"|\"point\" and amount (0 to 1) of a bare "
+         "hand, tracked}; false takes a hand away. A path key may have `hands` too: places and amounts move between "
+         "keys, buttons and gestures change at them. gaze {rotation} or {lookAt}, false: none (factoria.json \"xr\": "
+         "{\"eyeGaze\": true}). The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
@@ -214,12 +224,15 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "size":{"type":"array","items":{"type":"number"},"description":"[width, height] of one eye's image."},
             "refreshRate":{"type":"number","description":"Frames per second of the display."},
             "state":{"type":"string","description":"focused, visible, asleep, lost or quit."},
-            "path":{"type":"array","items":{"type":"object"},"description":"[{step, position?, rotation?}]"},
+            "path":{"type":"array","items":{"type":"object"},"description":"[{step, position?, rotation?, hands?}]"},
+            "hands":{"type":"object","description":"{left, right} controllers or bare hands."},
+            "gaze":{"description":"{rotation} or {lookAt} of the eyes; false: none."},
             "controls":{"type":"boolean","description":"The keyboard and mouse move the head."}}})"),
          false, "xr"},
         [&I](const Json& a) {
             if (from_recording(I)) {
                 XrPlay scratch;  // the same arguments are refused as in the run that was recorded
+                scratch.set_eye_gaze(I.project.xr.eyeGaze);
                 scratch.simulate(a.is_object() ? a : Json::object(), I.fixedStep, false);
                 return session_json(I);
             }
@@ -230,6 +243,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             if (const Entity origin = xr_active_origin(I.world); origin != kNullEntity)
                 localSpace = std::as_const(I.world).get<XROrigin>(origin)->space == XrSpace::Local;
             auto play = I.xrPlay ? std::move(I.xrPlay) : std::make_unique<XrPlay>();
+            play->set_hands_as_controllers(I.project.xr.handsAsControllers);
+            play->set_eye_gaze(I.project.xr.eyeGaze);
             const bool started = !play->simulated();
             try {
                 play->simulate(a.is_object() ? a : Json::object(), I.fixedStep, localSpace);

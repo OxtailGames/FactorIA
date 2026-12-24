@@ -570,7 +570,54 @@ void Input::stop_rumble(int pad) {
     }
 }
 
+Result<HapticRequest> make_haptic_request(std::string_view who, double hand, double amplitude, double seconds,
+                                          double frequency) {
+    const std::string w(who);
+    auto describe = [](double v) {
+        return std::isfinite(v) ? std::format("{}", v) : std::string("not a finite number");
+    };
+    if (hand != 0.0 && hand != 1.0)
+        return make_error(w + ": the hand must be \"left\" or \"right\".",
+                          "Example: input.rumble(\"right\", 0.6, 0.1).");
+    if (!std::isfinite(amplitude))
+        return make_error(w + ": amplitude must be a number from 0 to 1, got " + describe(amplitude) + ".",
+                          "0.3 is a tick, 1 the strongest the controller has; a value outside 0..1 is clamped.");
+    if (!std::isfinite(seconds) || seconds <= 0.0 || seconds > double(kMaxRumbleSeconds))
+        return make_error(w + ": seconds must be above 0 and up to " + std::format("{}", kMaxRumbleSeconds) + ", got " +
+                              describe(seconds) + ".",
+                          "0.02 is a click, 0.1 a tap; to end one early use input.stopRumble(\"left\").");
+    if (!std::isfinite(frequency) || frequency < 0.0 || frequency > double(kMaxHapticFrequency))
+        return make_error(w + ": frequency must be from 0 to " + std::format("{}", kMaxHapticFrequency) + " Hz, got " +
+                              describe(frequency) + ".",
+                          "Leave it out (or 0) to let the controller choose.");
+    HapticRequest r;
+    r.hand = int(hand);
+    r.amplitude = std::clamp(float(amplitude), 0.0f, 1.0f);
+    r.seconds = r.amplitude > 0.0f ? float(seconds) : 0.0f;
+    r.frequency = float(frequency);
+    return r;
+}
+
+void Input::haptic(const HapticRequest& r) {
+    if (r.hand < 0 || r.hand > 1) return;
+    if (hapticLog_.size() < 256) hapticLog_.push_back(r);
+    if (hapticPending_.size() < 64) hapticPending_.push_back(r);
+    if (r.seconds > 0.0f) hapticsLive_ = true;
+}
+
+void Input::stop_haptics(int hand) {
+    for (int h = 0; h < 2; ++h) {
+        if (hand >= 0 && hand != h) continue;
+        HapticRequest r;
+        r.hand = h;
+        haptic(r);
+    }
+}
+
+std::vector<HapticRequest> Input::take_haptics() { return std::exchange(hapticPending_, {}); }
+
 void Input::stop_all_rumble() {
+    if (std::exchange(hapticsLive_, false)) hapticPending_ = {HapticRequest{0}, HapticRequest{1}};
     for (Pad& pad : pads_) {
         if (pad.rumble.low == 0.0f && pad.rumble.high == 0.0f && pad.rumble.remaining == 0.0f) continue;
         const std::uint32_t serial = pad.rumble.serial + 1;
@@ -1049,6 +1096,9 @@ void Input::reset_options() {
     vibrations_.clear();
     playableEvents_.clear();
     rumbleLog_.clear();
+    hapticLog_.clear();
+    hapticPending_.clear();
+    hapticsLive_ = false;
     lastDevice_ = InputDevice::Keyboard;
     for (Pad& pad : pads_) {
         pad.type = GamepadType::Generic;

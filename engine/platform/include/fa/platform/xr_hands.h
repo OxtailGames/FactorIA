@@ -26,6 +26,12 @@ Pose hand_aim(const HandJoints& hand);
 // The tip of the index finger, what presses a button.
 Pose hand_poke(const HandJoints& hand);
 
+// A hand as a person holds it, around the place `grip` holds (the palm), for the simulated headset and for showing a
+// hand whose joints nothing tracks. `amount` goes from the open hand (0) to the whole gesture (1).
+enum class Gesture : u8 { Open, Pinch, Fist, Point };
+std::string_view to_string(Gesture gesture);  // "open", "pinch", "fist", "point"
+HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount = 1);
+
 // Fills what a tracked hand (source Hand) does not get from the runtime: with `asControllers`, pinching is the trigger
 // and closing the hand the grip (and without, the controls stay at zero); grip and aim poses from the joints.
 void complete_hand(HandState& hand, bool asControllers);

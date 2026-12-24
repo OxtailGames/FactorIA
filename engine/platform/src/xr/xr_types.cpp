@@ -26,6 +26,13 @@ bool session_state_from_string(std::string_view text, SessionState& out) {
     return false;
 }
 
+std::string_view to_string(Button button) {
+    static constexpr std::string_view kNames[static_cast<int>(Button::Count)] = {
+        "triggerTouch", "stickClick",     "stickTouch", "padClick",       "padTouch",      "primary",
+        "primaryTouch", "secondary",      "secondaryTouch", "menu",       "thumbrestTouch"};
+    return button < Button::Count ? kNames[static_cast<std::size_t>(button)] : std::string_view();
+}
+
 std::string_view to_string(Hand hand) { return hand == Hand::Left ? "left" : "right"; }
 
 std::string_view to_string(HandSource source) {

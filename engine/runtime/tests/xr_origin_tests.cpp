@@ -6,7 +6,9 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
+#include "../src/xr_play.h"
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/platform/input.h"
@@ -689,3 +691,178 @@ TEST_CASE("xr session: without a headset an auto game is the flat game and a req
 }
 
 #endif
+
+namespace {
+
+// A player whose hands and eyes are followed by entities below the origin, which stands ten metres to the side.
+const char* kHanded = R"({"id":"player","components":{"Transform":{"position":[10,0,0]},"XROrigin":{}},
+    "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"right","components":{"Transform":{},"XRTracked":{}}},
+        {"id":"leftAim","components":{"Transform":{},"XRTracked":{"track":"leftHand","pose":"aim","whenLost":"hide"}}},
+        {"id":"look","components":{"Transform":{},"XRTracked":{"track":"gaze"}}}]},
+    {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})";
+const char* kHandedProject =
+    R"("xr":{"eyeGaze":true},"input":{"actions":{"fire":["XRRightTrigger"],"hold":["XRRightGrip"]}})";
+
+Json hands(const Json& both) { return Json::object({{"hands", both}}); }
+
+bool shown(Engine& e, const char* id) { return std::as_const(e.world()).info(find(e, id)).active; }
+
+const xr::HandState& hand_of(Engine& e, xr::Hand hand) {
+    return e.input().xr_tracking().hands[static_cast<std::size_t>(hand)];
+}
+
+}  // namespace
+
+TEST_CASE("xr hands: XRTracked entities follow a grip, an aim and the gaze below the origin, and hide when lost") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         {{"hands",
+           {{"right", {{"position", {0.2, 1.3, -0.4}}}},
+            {"left", {{"position", {-0.2, 1.2, -0.3}}, {"aim", {{"position", {-0.2, 1.25, -0.35}}}}}}}},
+          {"gaze", {{"rotation", {-10, 30, 0}}}}});
+    frames(e, 2);
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+    CHECK_VEC(where(e, "leftAim"), 9.8, 1.25, -0.35);
+    CHECK_VEC(local(e, "look").rotation, -10.0, 30.0, 0.0);
+    CHECK(shown(e, "leftAim"));
+    call(e, "xr.simulate", hands({{"left", false}}));
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "leftAim"));
+    CHECK(shown(e, "right"));
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+    call(e, "xr.simulate", hands({{"left", Json::object()}}));
+    frames(e, 2);
+    CHECK(shown(e, "leftAim"));
+    // Without the focus a runtime gives no controller: the right one holds where it was.
+    call(e, "xr.simulate", {{"state", "visible"}});
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "leftAim"));
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+}
+
+TEST_CASE("xr hands: a path moves them, and the poses say how fast") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0, 1, 0}}}}}));
+    call(e, "xr.simulate",
+         {{"path",
+           {{{"step", 60}, {"hands", {{"right", {{"position", {1, 1, 0}}, {"rotation", {0, 90, 0}}}}}}}}}});
+    frames(e, 30);
+    const xr::HandState& right = hand_of(e, xr::Hand::Right);
+    REQUIRE(right.grip.velocityValid);
+    CHECK(right.grip.velocity.x == doctest::Approx(1.0).epsilon(0.02));
+    REQUIRE(right.grip.angularValid);
+    CHECK(right.grip.angularVelocity.y == doctest::Approx(1.5708).epsilon(0.02));
+    frames(e, 60);
+    CHECK_VEC(where(e, "right"), 11.0, 1.0, 0.0);
+    CHECK(hand_of(e, xr::Hand::Right).grip.velocity.x == doctest::Approx(0.0));
+}
+
+TEST_CASE("xr hands: a controller's trigger and a bare hand's pinch reach the actions, and letting go releases") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"trigger", 1}}}}));
+    frames(e, 1);
+    CHECK(e.input().action_down("fire"));
+    CHECK_FALSE(e.input().action_down("hold"));
+    call(e, "xr.simulate", {{"state", "visible"}});
+    frames(e, 1);
+    CHECK_FALSE(e.input().action_down("fire"));
+    call(e, "xr.simulate", {{"state", "focused"}});
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "pinch"}}}}));
+    frames(e, 1);
+    CHECK(hand_of(e, xr::Hand::Right).source == xr::HandSource::Hand);
+    CHECK(e.input().action_down("fire"));
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}}));
+    frames(e, 1);
+    CHECK(e.input().action_down("hold"));
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    frames(e, 1);
+    CHECK_FALSE(e.input().action_down("fire"));
+    CHECK_FALSE(e.input().action_down("hold"));
+}
+
+TEST_CASE("xr hands: a game can keep bare hands out of the controls") {
+    XrGame game(kHanded,
+                R"("xr":{"handsAsControllers":false},"input":{"actions":{"fire":["XRRightTrigger"]}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "pinch"}}}}));
+    frames(e, 2);
+    CHECK_FALSE(e.input().action_down("fire"));
+}
+
+TEST_CASE("xr hands: what is drawn follows this frame's pose, the World the pose of the last step") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0, 1, 0}}}}}));
+    frames(e, 2);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.5, 1, 0}}}}}));
+    e.frame(0.0001);  // samples the headset; no step runs
+    auto& play = e.runtime_impl().xrPlay;
+    REQUIRE(play != nullptr);
+    xr_draw_late(e.world(), play->tracking(), &play->frame());
+    const Mat4 drawn = e.world().drawn_matrix(find(e, "right"), 1.0f);
+    CHECK_VEC((Vec3{drawn.m[12], drawn.m[13], drawn.m[14]}), 10.5, 1.0, 0.0);
+    CHECK_VEC(where(e, "right"), 10.0, 1.0, 0.0);
+    xr_draw_late(e.world(), {}, nullptr);
+    const Mat4 back = e.world().drawn_matrix(find(e, "right"), 1.0f);
+    CHECK_VEC((Vec3{back.m[12], back.m[13], back.m[14]}), 10.0, 1.0, 0.0);
+}
+
+TEST_CASE("xr hands: holding Z or C moves a simulated hand with the mouse and presses with its buttons") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate");
+    frames(e, 1);
+    e.input().on_key(Key::C, true);
+    frames(e, 1);
+    const Vec3 start = where(e, "right");
+    CHECK_VEC(start, 10.2, 1.35, -0.35);
+    e.input().on_mouse_delta({100, 0});
+    e.input().on_mouse_button(MouseButton::Left, true);
+    e.input().on_mouse_button(MouseButton::Right, true);
+    frames(e, 2);
+    CHECK_VEC(where(e, "right"), 10.4, 1.35, -0.35);
+    CHECK_VEC(local(e, "head").rotation, 0.0, 0.0, 0.0);  // the right button grips, it does not look
+    CHECK(e.input().action_down("fire"));
+    CHECK(e.input().action_down("hold"));
+    e.input().on_key(Key::C, false);
+    frames(e, 2);
+    CHECK_FALSE(e.input().action_down("fire"));
+}
+
+TEST_CASE("xr hands: haptics are asked for by hand, and a stop or a bad request says so") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    REQUIRE(e.scripts().eval(R"(import("factoria").then(({ input }) => { globalThis.input = input; }))").ok());
+    frames(e, 1);
+    const auto asked = e.scripts().eval(
+        "input.rumble('right', 3, 0.1, 160); input.stopRumble('left'); 1");
+    REQUIRE_MESSAGE(asked.ok(), (asked.ok() ? std::string() : asked.error().to_string()));
+    const std::vector<HapticRequest>& log = e.input().haptic_requests();
+    REQUIRE(log.size() == 2);
+    CHECK(log[0] == HapticRequest{1, 1.0f, 0.1f, 160.0f});
+    CHECK(log[1] == HapticRequest{0, 0.0f, 0.0f, 0.0f});
+    const auto bad = e.scripts().eval("input.rumble('middle', 1, 0.1)");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().to_string().find("\"left\" or \"right\"") != std::string::npos);
+    CHECK_FALSE(e.scripts().eval("input.rumble('left', 1, 11)").ok());
+}
+
+TEST_CASE("xr hands: xr.simulate says what a hand cannot be, and changes nothing") {
+    XrGame game(kHanded);
+    XR_INIT(e, game);
+    CHECK(refused(e, "xr.simulate", {{"gaze", {{"rotation", {0, 0, 0}}}}}).find("eyeGaze") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"middle", Json::object()}})).find("left") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"buttons", {"primry"}}}}})).find("primary") !=
+          std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"gesture", "pinsh"}}}})).find("pinch") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"source", "controller"}, {"gesture", "fist"}}}}))
+              .find("gesture") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}, {"trigger", 1}}}})).find("fist") !=
+          std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"trigger", 2}}}})).find("trigger") != std::string::npos);
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+}

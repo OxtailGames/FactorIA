@@ -810,6 +810,8 @@ void Engine::set_force_touch(bool on) {
 void Engine::Impl::sync_stereo() {
     // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
     const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
+    // The camera and the hands are drawn where this frame says they are; the steps read them from the input.
+    xr_draw_late(world, data ? xrPlay->tracking() : xr::Tracking{}, data);
     const bool tracked = !flatPicture && data && data->eyeCount == 2 && data->head.orientationValid;
     const Entity origin = tracked ? xr_active_origin(world) : kNullEntity;
     const Entity head = origin != kNullEntity ? xr_head_camera(world, origin) : kNullEntity;
@@ -1102,7 +1104,10 @@ void Engine::Impl::simulate_step() {
         // The head camera takes the headset's pose first, so everything below (and the scripts) reads it there.
         if (input.xr_tracking().state != xr::SessionState::Off) {
             xr_update_hold();
-            if (!cfg.editorMode || playWorld) xr_apply_head(world, input.xr_tracking());
+            if (!cfg.editorMode || playWorld) {
+                xr_apply_head(world, input.xr_tracking());
+                xr_apply_tracked(world, input.xr_tracking());
+            }
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
@@ -1379,7 +1384,9 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         }
     }
     inFrame = false;
-    if (xrPlay && !resimulating) xrPlay->frame_end();
+    // The headset's controllers follow what the game asked for this frame; a replayed past frame vibrates nothing.
+    const std::vector<HapticRequest> haptics = input.take_haptics();
+    if (xrPlay && !resimulating) xrPlay->frame_end(haptics);
     if (profiled && renderer && Profiler::on())
         Profiler::get().set_latency_ms(
             renderer->take_latency_ms());  // this frame's input-to-present (M78), -1 when none
@@ -2254,7 +2261,7 @@ void Engine::frame(double dt) {
         if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
-        if (I.xrPlay) I.xrPlay->idle();  // the headset keeps getting frames
+        if (I.xrPlay) I.xrPlay->idle(I.input.take_haptics());  // the headset keeps getting frames
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;

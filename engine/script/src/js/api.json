@@ -1123,8 +1123,12 @@
        "doc": "Shakes the motors of gamepad pad (0..3, the slot input.gamepad(i) reads): low is the heavy, low-frequency motor (the left one of an Xbox pad) and high the light, high-frequency one, each 0..1 (a value outside is clamped), for seconds above 0 and up to 10 (0.05 to 0.15 is a tap, 0.3 a hit, 1 an explosion). A new call on the same pad replaces the one playing; both strengths 0 is a stop. It ends by itself when the seconds run out, counted in the frames' own duration (not scaled by time.scale); to go on, ask again before. The engine also stops every pad when the game pauses itself (game.paused = true or time.scale 0, the editor's pause), loses the window focus, changes scene or quits, so a pad never keeps shaking: a rumble asked in the same frame that pauses never reaches the pad, one asked while the game stays paused plays, and one asked in a scene's onStart plays. The editor's Game view reads no physical pad, so nothing rumbles there; run the game on its own (factoria run, an export). A pad that is not connected or cannot rumble (input.gamepad(pad).canRumble) ignores it; on the web a browser may refuse it until the player clicked the page or pressed a key (a button of the pad may not count). Phones vibrate with input.vibrate(), a different motor. Throws for a pad outside 0..3, a strength or seconds that is not a number, and seconds outside 0..10; a headless run or test records the request (game.rumbles(), game.rumbleState(pad)). Example: input.rumble(0, 0.7, 0.3, 0.2) when the player is hit."
       },
       {
-       "sig": "stopRumble(pad?: number): void",
-       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad. Does nothing for a pad that is not rumbling. A pad outside 0..3 throws."
+       "sig": "rumble(hand: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble(\"right\", 0.6, 0.05) when the trigger clicks."
+      },
+      {
+       "sig": "stopRumble(pad?: number | \"left\" | \"right\"): void",
+       "doc": "Stops the rumble of gamepad pad (0..3), or the vibration of the controller of one hand, now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws."
       },
       {
        "sig": "vibrate(seconds?: number): void",
@@ -7877,6 +7881,10 @@
       {
        "sig": "rumbles(): { pad: number; low: number; high: number; seconds: number }[]",
        "doc": "The requests input.rumble() and input.stopRumble() made since the test started, oldest first (cleared before each test, at most 256): pad, the strengths low and high already clamped to 0..1, and seconds (0 for a stop). They are recorded for any pad, connected or not; what a pad does is rumbleState(pad)."
+      },
+      {
+       "sig": "haptics(): { hand: \"left\" | \"right\"; amplitude: number; seconds: number; frequency: number }[]",
+       "doc": "The requests input.rumble(\"left\" | \"right\", ...) and input.stopRumble() made of the headset's controllers since the test started, oldest first (at most 256): the hand, the amplitude clamped to 0..1, seconds (0 for a stop) and the frequency (0: the controller's own)."
       },
       {
        "sig": "rumbleState(pad?: number): { low: number; high: number; seconds: number }",

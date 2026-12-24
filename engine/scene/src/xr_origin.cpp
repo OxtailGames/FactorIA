@@ -56,6 +56,20 @@ Entity xr_head_camera(const World& world, Entity origin) {
 
 std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
     std::vector<XrOriginProblem> out;
+    if (world.any<XRTracked>()) {
+        const Entity origin = xr_active_origin(world);
+        for (Entity e : world.entities()) {
+            if (!world.get<XRTracked>(e)) continue;
+            bool under = false;
+            for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
+                under = under || world.get<XROrigin>(p) != nullptr;
+            if (!under)
+                out.push_back({world.id_of(e), "XRTracked is not below an XROrigin, so nothing moves it",
+                               origin == kNullEntity
+                                   ? "Add an entity with an XROrigin and make this one its child."
+                                   : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});
+        }
+    }
     if (!world.any<XROrigin>()) return out;
     const Entity active = xr_active_origin(world);
     for (Entity e : world.entities()) {
@@ -142,6 +156,25 @@ void register_xr_origin_components(TypeRegistry& r) {
                "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "
                "depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur "
                "and sun shafts.");
+    r.add<XRTracked>(
+         "XRTracked",
+         "Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and "
+         "put a controller model, a tool or a pointer on it. Every simulation step the engine writes the tracked pose "
+         "into its Transform (position and rotation, never scale), so scripts and physics read it there; drawing uses "
+         "the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. "
+         "docs/XR.md, \"Controllers and hands\".",
+         "XR")
+        .enum_field("track", &XRTracked::track, {"leftHand", "rightHand", "gaze"},
+                    "What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or "
+                    "where the eyes look (factoria.json \"xr\": {\"eyeGaze\": true}).")
+        .enum_field("pose", &XRTracked::pose, {"grip", "aim", "palm", "poke"},
+                    "Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer "
+                    "ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the "
+                    "aim pose with a controller). Ignored for gaze.")
+        .enum_field("whenLost", &XRTracked::whenLost, {"hold", "hide"},
+                    "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
+                    "or hide (the engine keeps Entity.active false until it is back, so a script's own `active` is "
+                    "overwritten).");
 }
 
 }  // namespace fa

@@ -3910,6 +3910,33 @@ NATIVE(inStopRumble) {  // (pad | undefined = every pad); a pad outside 0..3, -1
     return JS_UNDEFINED;
 }
 
+NATIVE(inHaptic) {  // (hand 0|1, amplitude, seconds, frequency)
+    SETUP;
+    auto r = make_haptic_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
+                                 arg_num(ctx, argc, argv, 2, 0), arg_num(ctx, argc, argv, 3, 0));
+    if (!r.ok()) return throw_err(ctx, r.error().message + " " + r.error().hint);
+    I->host->input().haptic(*r);
+    return JS_UNDEFINED;
+}
+
+NATIVE(inStopHaptics) {  // (hand 0|1, -1 both)
+    SETUP;
+    const double hand = arg_num(ctx, argc, argv, 0, -1);
+    I->host->input().stop_haptics(hand == 0 ? 0 : hand == 1 ? 1 : -1);
+    return JS_UNDEFINED;
+}
+
+NATIVE(testHaptics) {  // every controller vibration asked for since the test started
+    SETUP;
+    Json out = Json::array();
+    for (const HapticRequest& r : I->host->input().haptic_requests())
+        out.push_back(Json::object({{"hand", r.hand == 0 ? "left" : "right"},
+                                    {"amplitude", std::round(r.amplitude * 1e4) / 1e4},
+                                    {"seconds", std::round(r.seconds * 1e6) / 1e6},
+                                    {"frequency", std::round(r.frequency * 1e3) / 1e3}}));
+    return I->from_json(out);
+}
+
 NATIVE(inPadCanRumble) {  // (index)
     SETUP;
     int i = 0;
@@ -6782,6 +6809,8 @@ const Reg kRegs[] = {
     R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
+    R(inHaptic, 4),
+    R(inStopHaptics, 1),
     R(inPadCanRumble, 1),
     R(screenInsets, 0),
     R(testSafeInsets, 4),
@@ -6801,6 +6830,7 @@ const Reg kRegs[] = {
     R(testVibrations, 0),
     R(testPlayableEvents, 0),
     R(testRumbles, 0),
+    R(testHaptics, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),
     R(inMouseMove, 2),

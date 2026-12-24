@@ -255,6 +255,19 @@ struct RumbleState {
 // kMaxRumbleSeconds. A request that is valid for a pad nobody holds is still valid: it does nothing.
 Result<RumbleRequest> make_rumble_request(std::string_view who, double pad, double low, double high, double seconds);
 
+// -------- the headset's controllers' vibration: game input, like the pads' rumble, and nothing without a headset.
+struct HapticRequest {
+    int hand = 0;            // 0 left, 1 right
+    float amplitude = 0;     // 0..1, already clamped
+    float seconds = 0;       // 0 = a stop request
+    float frequency = 0;     // Hz; 0: the runtime's choice
+    bool operator==(const HapticRequest&) const = default;
+};
+inline constexpr float kMaxHapticFrequency = 1000.0f;
+// make_rumble_request for a hand (0 left, 1 right): an amplitude outside 0..1 is clamped and 0 is a stop.
+Result<HapticRequest> make_haptic_request(std::string_view who, double hand, double amplitude, double seconds,
+                                          double frequency);
+
 // What a local player reads (Input::use_player_device): a gamepad, a key scheme, both or neither.
 inline constexpr int kMaxPlayers = kMaxGamepads;
 struct PlayerDevice {
@@ -580,6 +593,15 @@ public:
     RumbleState rumble_state(int pad) const;  // all zero for an out-of-range pad or a pad that is not connected
     const std::vector<RumbleRequest>& rumble_requests() const { return rumbleLog_; }
     void clear_rumble_requests() { rumbleLog_.clear(); }
+
+    // -------- controller haptics (see HapticRequest above)
+    // Asks the controller of one hand to vibrate. Logged as rumble() does (haptic_requests()), and queued for the headset
+    // (take_haptics(), which the engine drains each frame), whether or not there is one.
+    void haptic(const HapticRequest& r);
+    void stop_haptics(int hand);  // -1: both hands. Logs a request of 0 seconds each, what input.stopRumble() does
+    std::vector<HapticRequest> take_haptics();
+    const std::vector<HapticRequest>& haptic_requests() const { return hapticLog_; }
+    void clear_haptic_requests() { hapticLog_.clear(); }
     // Whether the pad in this slot has motors the platform can drive; false for a slot with no pad. The backend tells it
     // (set_gamepad_rumble_support, from refresh_gamepad_rumble_support and apply_gamepad_rumble, so it is known in the frame
     // the pad connects); `why` is what it says when the answer is no ("" when yes). A pad that disconnects forgets it, and
@@ -943,6 +965,8 @@ private:
     std::vector<float> vibrations_;
     std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
+    std::vector<HapticRequest> hapticLog_, hapticPending_;
+    bool hapticsLive_ = false;  // something may still vibrate: stop_all_rumble() has to stop it
     // What the last set_actions() was given (reset_bindings). Shared and never changed in place: copying an Input, which
     // a game snapshot does every time, then allocates nothing for it.
     std::shared_ptr<const Json> projectActions_ = std::make_shared<const Json>();

@@ -105,6 +105,70 @@ Pose hand_poke(const HandJoints& hand) {
     return pose;
 }
 
+std::string_view to_string(Gesture gesture) {
+    static constexpr std::string_view kNames[] = {"open", "pinch", "fist", "point"};
+    return kNames[static_cast<std::size_t>(gesture) & 3u];
+}
+
+HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount) {
+    // Built palm down with the fingers towards -Z, then rolled so the palm faces inwards with the thumb up, which is how
+    // a hand holds the grip pose.
+    const float mirror = side == Hand::Right ? 1.0f : -1.0f;
+    const Quat frame = normalize(grip.orientation * Quat::axis_angle_deg({0, 0, 1}, -90.0f * mirror));
+    const float t = unit(amount);
+    // How far each finger bends (1: 85 degrees at each of its joints): thumb unused, index, middle, ring, little.
+    float curl[kFingers] = {0, 0.1f, 0.1f, 0.12f, 0.15f};
+    if (gesture == Gesture::Pinch) curl[1] += t * 0.4f;
+    if (gesture == Gesture::Fist)
+        for (int f = 1; f < kFingers; ++f) curl[f] += t * (1.0f - curl[f]);
+    if (gesture == Gesture::Point)
+        for (int f = 2; f < kFingers; ++f) curl[f] += t * (1.0f - curl[f]);
+
+    HandJoints hand;
+    hand.active = true;
+    const auto place = [&](int joint, const Vec3& local, const Quat& turn, float radius) {
+        Joint& out = hand.joints[static_cast<std::size_t>(joint)];
+        out.position = grip.position + frame.rotate(local);
+        out.orientation = normalize(frame * turn);
+        out.radius = radius;
+    };
+    // Per finger (index to little): the metacarpal's x and the three bone lengths past the knuckle.
+    constexpr float kAcross[4] = {-0.022f, -0.003f, 0.016f, 0.033f};
+    constexpr float kBones[4][3] = {
+        {0.040f, 0.025f, 0.022f}, {0.045f, 0.028f, 0.023f}, {0.042f, 0.027f, 0.023f}, {0.033f, 0.021f, 0.021f}};
+    Vec3 indexTip{};
+    for (int f = 1; f < kFingers; ++f) {
+        const int first = finger_first_joint(f);
+        const float x = kAcross[f - 1] * mirror;
+        place(first, {x * 0.6f, 0, 0.04f}, Quat{}, 0.016f);
+        Vec3 at{x, 0, -0.028f};
+        float bent = 0;
+        for (int bone = 0; bone < 3; ++bone) {
+            bent += curl[f] * 85.0f;
+            const Quat turn = Quat::axis_angle_deg({1, 0, 0}, -bent);
+            place(first + 1 + bone, at, turn, 0.011f - 0.0015f * static_cast<float>(bone));
+            at = at + turn.rotate(Vec3{0, 0, -kBones[f - 1][bone]});
+        }
+        place(first + 4, at, Quat::axis_angle_deg({1, 0, 0}, -bent), 0.007f);
+        if (f == 1) indexTip = at;
+    }
+    // The thumb, from its root out to the side; a pinch brings its tip to the index's.
+    const Vec3 root{-0.025f * mirror, -0.008f, 0.035f};
+    Vec3 tip = root + Vec3{-0.060f * mirror, -0.012f, -0.060f};
+    if (gesture == Gesture::Pinch) tip = lerp(tip, indexTip + Vec3{-0.006f * mirror, 0, 0.004f}, t);
+    if (gesture == Gesture::Fist) tip = lerp(tip, Vec3{-0.012f * mirror, -0.038f, -0.030f}, t);
+    const Vec3 along = tip - root;
+    const float yaw = degrees(det::atan2(-along.x, -along.z));
+    const float pitch = degrees(det::atan2(along.y, std::sqrt(along.x * along.x + along.z * along.z)));
+    const Quat turn = Quat::from_euler_deg({pitch, yaw, 0});
+    constexpr float kThumbAt[4] = {0.0f, 0.45f, 0.75f, 1.0f};
+    for (int i = 0; i < 4; ++i)
+        place(finger_first_joint(0) + i, lerp(root, tip, kThumbAt[i]), turn, 0.018f - 0.0035f * static_cast<float>(i));
+    place(kWrist, {0, 0, 0.065f}, Quat{}, 0.024f);
+    place(kPalm, {kAcross[1] * mirror, 0, 0.006f}, Quat{}, 0.028f);
+    return hand;
+}
+
 void complete_hand(HandState& hand, bool asControllers) {
     if (hand.source != HandSource::Hand) return;
     hand.controls = ControllerState{};

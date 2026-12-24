@@ -27,6 +27,17 @@ struct XROrigin {
     bool screenEffects = false;
 };
 
+enum class XrTrack : std::int32_t { LeftHand, RightHand, Gaze };
+enum class XrPoint : std::int32_t { Grip, Aim, Palm, Poke };
+enum class XrWhenLost : std::int32_t { Hold, Hide };
+
+// An entity the engine keeps at a tracked thing (a hand, the gaze). See the doc strings in xr_origin.cpp.
+struct XRTracked {
+    XrTrack track = XrTrack::RightHand;
+    XrPoint pose = XrPoint::Grip;
+    XrWhenLost whenLost = XrWhenLost::Hold;
+};
+
 // The XROrigin the player stands at: the first active one, in creation order. kNullEntity: the scene has none.
 Entity xr_active_origin(const World& world);
 // The camera that is the player's head: XROrigin.camera when it is an active Camera below the origin, else the first

@@ -77,6 +77,7 @@ void apply_input_requests(WindowedState& st) {
     in.clear_playable_events();
     apply_gamepad_rumble(in);  // the motors of the pads follow Input's rumble (XInput, the browser's Gamepad API)
     in.clear_rumble_requests();
+    in.clear_haptic_requests();
 }
 
 // A player whose date came from the clock reads it again about once a minute and when the app comes back (resume, focus), before

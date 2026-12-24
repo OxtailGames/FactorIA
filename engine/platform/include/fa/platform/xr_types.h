@@ -56,6 +56,7 @@ enum class Button : u8 {
     Count
 };
 inline constexpr u32 button_bit(Button b) { return 1u << static_cast<u32>(b); }
+std::string_view to_string(Button button);  // "triggerTouch", "stickClick", ... "thumbrestTouch"; "" out of range
 
 // What one hand's controller (or tracked hand) says. A control the device has not reads as zero.
 struct ControllerState {
