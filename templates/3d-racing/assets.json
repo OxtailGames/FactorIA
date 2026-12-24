@@ -61,49 +61,56 @@
     },
     "assets/audio/vehicles/gear.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/gravel.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/impact.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/sportsCar_engine_high_4650.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/sportsCar_engine_low_1650.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/tyre_squeal.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
     },
     "assets/audio/vehicles/wind.wav": {
       "provenance": {
-        "origin": "generated",
+        "origin": "original",
+        "ai": false,
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
