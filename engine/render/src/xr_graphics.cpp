@@ -480,7 +480,11 @@ private:
                              kAdapterHint};
         }
         const void* headset = physical_device(const_cast<void*>(native.instance));
-        if (headset && headset != native.physicalDevice)
+        if (!headset)
+            return Error{"The headset's runtime " + runtime_->name +
+                             " names no GPU for the game's Vulkan device (xrGetVulkanGraphicsDevice failed)",
+                         "restart the headset's software and try again"};
+        if (headset != native.physicalDevice)
             return Error{"The headset is on another GPU (" + vulkan_device_name(native, headset) +
                              ") than the one the game draws with (" +
                              vulkan_device_name(native, native.physicalDevice) + ")",

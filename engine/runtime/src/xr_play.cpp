@@ -488,7 +488,10 @@ Result<void> Engine::Impl::xr_start() {
     }
     xrPrepared.reset();
     auto play = std::make_unique<XrPlay>();
-    if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) return started.error();
+    if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) {
+        xr_after_runtime();  // the session this one replaced no longer paces the window
+        return started.error();
+    }
     xrPlay = std::move(play);
     xr_after_runtime();
     return {};

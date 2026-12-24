@@ -22,6 +22,7 @@
 #include "fa/render/xr_graphics.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "gpu/device.h"
 #include "programs/xr_fake/fake_client.h"
 #include "renderer_test_access.h"
@@ -58,6 +59,23 @@ std::uint64_t make_image(void* context, std::int64_t, std::uint32_t width, std::
     made.image = owner.device->make_image(desc);
     made.width = desc.width;
     made.height = desc.height;
+    // A Vulkan runtime hands its images over ready to be drawn into: cleared once, the image is in that layout.
+    if (owner.device->backend() == gpu::Backend::Vulkan) {
+        gpu::ViewDesc view;
+        view.colorAttachment.image = made.image;
+        const gpu::View target = owner.device->make_view(view);
+        gpu::PassDesc pass;
+        pass.label = "clear";
+        pass.color = target;
+        pass.format.color = desc.pixelFormat;
+        pass.colorLoad = gpu::LoadAction::Clear;
+        gpu::CommandList& list = owner.device->begin_commands("simulated headset image");
+        list.begin_pass(pass);
+        list.end_pass();
+        owner.device->submit(list);
+        owner.device->commit();
+        owner.device->destroy_view(target);
+    }
     const gpu::NativeImage native = owner.device->native_image(made.image);
     if (native.glTexture != 0)
         made.handle = native.glTexture;
@@ -490,6 +508,11 @@ TEST_CASE("xr images: Vulkan with a device already made takes XR_KHR_vulkan_enab
     CHECK(lacking.error.dump().find("VK_FA_missing_instance") != std::string::npos);
 
     runtime.vulkanExtensions("", "");
+    // No GPU named (the simulated runtime knows none of a device it did not make): an error, not a session.
+    const auto unnamed = e.commands().call("xr.start", Json::object());
+    CHECK_FALSE(unnamed.ok);
+    CHECK(unnamed.error.dump().find("names no GPU") != std::string::npos);
+    runtime.vulkanPhysicalDevice(const_cast<void*>(owner.device->native().physicalDevice));  // the game's own
     call(e, "xr.start");
     frames(e, 8);
     CHECK(runtime.calls("xrGetVulkanGraphicsRequirementsKHR") > 0);
@@ -591,4 +614,18 @@ TEST_CASE("xr images: a replay asks no headset for anything, not even before its
     CHECK_MESSAGE(run_headless(game.config(render::XrApi::D3d11), options, &report) == 0, report.dump());
     CHECK(runtime.calls("xrNegotiateLoaderRuntimeInterface") == 0);
     CHECK(runtime.calls("xrCreateInstance") == 0);
+}
+
+TEST_CASE("xr images: a game that needs a headset ends when the headset's images cannot be made") {
+    Game game("required");
+    const fa_xr_fake::Control& runtime = simulated();
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    runtime.fail("xrCreateSwapchain", -2, 0, 100);  // XR_ERROR_RUNTIME_FAILURE
+    frames(e, 1);
+    CHECK(e.quit_requested());
+    CHECK(e.runtime_impl().xrRequiredFailure.find("needs a headset") != std::string::npos);
+    CHECK(e.runtime_impl().xrRequiredFailure.find("xrCreateSwapchain") != std::string::npos);
+    CHECK(runtime.liveHandles() == 0);
 }

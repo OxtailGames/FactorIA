@@ -530,6 +530,7 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
         std::string why;
         if (xr_tracking_from_json(entry["xr"], tracking, why)) {
             I.xrPlay.reset();  // the recording is the headset from here on: a live or simulated one stops
+            I.xr_after_runtime();
             I.xrStartPending = false;
             I.input.on_xr_tracking(tracking);
         } else
