@@ -216,7 +216,7 @@ void PlayRewind::frame_ran() {
     }
     for (const Request& r : asked) {
         Result<Json> done = r.ask == Ask::Snapshot  ? snapshot(r.name)
-                            : r.ask == Ask::Restore ? restore_named(r.name)
+                            : r.ask == Ask::Restore ? restore_named(r.name, r.keepLater)
                             : r.ask == Ask::Step    ? to_step(static_cast<std::uint64_t>(r.value), r.keepLater)
                                                     : rewind(r.value, r.keepLater);
         if (!done) FA_ERROR("rewind", "{} ({})", done.error().message, done.error().hint);
@@ -274,7 +274,7 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
     return result;
 }
 
-Result<Json> PlayRewind::restore(const std::string& name) {
+Result<Json> PlayRewind::restore(const std::string& name, bool keepLater) {
     check_scene();
     // (a script may ask for both in one frame; a replayed frame asks what it asked the first time)
     const bool asked = std::any_of(requests_.begin(), requests_.end(),
@@ -288,23 +288,43 @@ Result<Json> PlayRewind::restore(const std::string& name) {
                                    : did_you_mean(name, names) + " play.snapshots lists them."};
     }
     if (Result<void> ok = alone(); !ok) return ok.error();
-    if (later(Ask::Restore, name, 0.0)) return Json::object({{"name", name}, {"pending", true}});
-    return restore_named(name);
+    if (later(Ask::Restore, name, 0.0, keepLater)) return Json::object({{"name", name}, {"pending", true}});
+    return restore_named(name, keepLater);
 }
 
-Result<Json> PlayRewind::restore_named(const std::string& name) {
+Result<Json> PlayRewind::restore_named(const std::string& name, bool keepLater) {
     check_scene();
     if (Result<void> ok = alone(); !ok) return ok.error();  // (one may have started in the frame that asked)
     const auto at = named_.find(name);
     if (at == named_.end()) return Error{"there is no snapshot named '" + name + "'", "play.snapshots lists them"};
+    // keepLater: the game as it is and its ring stay while the snapshot is looked at, as after a restore to a step.
+    const bool keepNow = keepLater && on() && !present_;
+    if (keepNow) {
+        std::unique_ptr<EngineSnapshot> shot = spare_snapshot();
+        if (Result<void> ok = I.self->capture(*shot); !ok) {
+            spareSnapshot_ = std::move(shot);
+            return ok.error();
+        }
+        present_ = std::move(shot);
+    }
     const Json kept = ScriptSnapshotAccess::kept_state(I.scripts);
     restoring_ = true;
     RestoreOptions options;
     options.devices = false;
     const Result<void> ok = I.self->restore(*at->second, options);
     restoring_ = false;
-    if (!ok) return ok.error();
-    drop_ring();  // what it held led to a game that is not this one
+    if (!ok) {
+        if (keepNow) spareSnapshot_ = std::move(present_);
+        return ok.error();
+    }
+    if (keepLater && present_) {
+        // What the ring holds did not lead here: going on from this moment keeps none of it.
+        viewFrames_ = 0;
+        viewSteps_ = -1;
+        viewKeys_ = 0;
+    } else {
+        drop_ring();  // what it held led to a game that is not this one
+    }
     Json result = describe(*at->second);
     result.erase("bytes");
     result["name"] = name;
@@ -360,6 +380,8 @@ Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
                      "play.snapshot and go back to it by name"};
     if (Result<void> ok = alone(); !ok) return ok.error();
     const std::uint64_t latest = present_ ? present_->step() : I.fixedStep;
+    // The game kept while looking back holds its own image: it needs nothing of the ring.
+    if (present_ && step == latest) return to_present();
     if (step > latest)
         return Error{std::format("step {} has not happened yet (the game is at {})", step, latest),
                      "rewind goes back only"};
@@ -373,7 +395,6 @@ Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
         if (!keepLater) commit();
         return Json::object({{"step", step}, {"time", round4(I.world.time())}, {"replayed", 0}});
     }
-    if (present_ && step == latest) return to_present();
 
     // The game as it is, edits and all, so that coming forward again loses nothing.
     const bool keepNow = keepLater && !present_;

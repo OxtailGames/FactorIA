@@ -43,13 +43,14 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
          "game.on(\"restored\") "
          "fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of "
          "a "
-         "name drops the rewind past. Refused, changing nothing, after a scene change or a script reload since the "
+         "name drops the rewind past (with `keepLater`, only once the game runs again). Refused, changing nothing, "
+         "after a scene change or a script reload since the "
          "capture. Example: play.restore {\"secondsAgo\":2}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "name":{"type":"string","description":"A snapshot taken with play.snapshot."},
                "secondsAgo":{"type":"number","minimum":0,"description":"Game seconds to go back (fixed steps / physics.fixedHz). Needs runtime.rewind."},
                "step":{"type":"integer","minimum":0,"description":"The fixed step to go back to (play.snapshots says the range). Needs runtime.rewind."},
-               "keepLater":{"type":"boolean","default":false,"description":"With secondsAgo or step: keep what came after that step, so a later call can go forward again (up to latestStep of play.snapshots). Dropped when the game runs."}}})"),
+               "keepLater":{"type":"boolean","default":false,"description":"Keep the game as it was before the call, so that a later call can go forward again with step (up to latestStep of play.snapshots). Dropped when the game runs."}}})"),
          false, "game"},
         [&I](const Json& a) {
             const bool name = a.contains("name"), seconds = a.contains("secondsAgo"), step = a.contains("step");
@@ -57,10 +58,7 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
                 throw CommandError("invalid_argument", "play.restore takes exactly one of /name, /secondsAgo or /step",
                                    "e.g. play.restore {\"name\": \"before_jump\"} or {\"secondsAgo\": 2}");
             const bool keepLater = a.value("keepLater", false);
-            if (name && keepLater)
-                throw CommandError("invalid_argument", "/keepLater goes with /secondsAgo or /step, not with /name",
-                                   "a restore by name leaves the recorded past of another game: drop keepLater");
-            if (name) return answer(I.rewind->restore(a["name"].get<std::string>()));
+            if (name) return answer(I.rewind->restore(a["name"].get<std::string>(), keepLater));
             if (seconds) return answer(I.rewind->rewind(a["secondsAgo"].get<double>(), keepLater));
             const double s = a["step"].get<double>();
             if (!(s >= 0.0 && s < 9e15))

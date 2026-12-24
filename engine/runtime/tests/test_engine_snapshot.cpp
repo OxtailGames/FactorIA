@@ -874,9 +874,16 @@ TEST_CASE("rewind: keepLater goes back and forth, and the game goes on from the 
     // The state right after the frame that reached each step: where a restore to that step stops (a later frame with no
     // step still moves timers on).
     std::map<std::uint64_t, State> seen;
+    State mark;
+    std::uint64_t markStep = 0;
     for (int i = 0; i < 100; ++i) {
         run_frame(e, i, true);
         seen.emplace(e.fixed_step_index(), state_of(e));
+        if (i == 70) {
+            call_ok(e, "play.snapshot", Json::object({{"name", "spot"}}));
+            mark = state_of(e);
+            markStep = e.fixed_step_index();
+        }
     }
     const std::uint64_t end = e.fixed_step_index();
     // An edit made while the game stands still is part of where it was.
@@ -908,8 +915,21 @@ TEST_CASE("rewind: keepLater goes back and forth, and the game goes on from the 
     CHECK_FALSE(e.rewind_status()["rewind"].contains("latestStep"));
     CHECK(refused(e, "play.restore", Json::object({{"step", end + 1}, {"keepLater", true}})).find("not happened") !=
           std::string::npos);
-    CHECK(refused(e, "play.restore", Json::object({{"name", "x"}, {"keepLater", true}})).find("keepLater") !=
-          std::string::npos);
+
+    // A snapshot by name, looked at: what came after stays, as after a step.
+    const auto look_at_spot = [&e] {
+        call_ok(e, "play.restore", Json::object({{"name", "spot"}, {"keepLater", true}}));
+        drop_restored_events(e);
+    };
+    look_at_spot();
+    CHECK(state_of(e).world == mark.world);
+    CHECK(e.fixed_step_index() == markStep);
+    CHECK(e.rewind_status()["rewind"]["latestStep"] == end);
+    look(early);
+    CHECK(state_of(e).world == seen[early].world);
+    look_at_spot();
+    look(end);
+    CHECK(state_of(e).world == edited.world);
 
     // The game runs again from the step looked at: what came after it is gone.
     look(mid);
@@ -921,6 +941,13 @@ TEST_CASE("rewind: keepLater goes back and forth, and the game goes on from the 
     call_ok(e, "play.restore", Json::object({{"step", early}}));
     drop_restored_events(e);
     CHECK(state_of(e).world == seen[early].world);
+
+    // Going on from a snapshot looked at keeps none of the ring: it did not lead there.
+    look_at_spot();
+    e.step(1);
+    CHECK(e.fixed_step_index() == markStep + 1);
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("latestStep"));
+    CHECK(refused(e, "play.restore", Json::object({{"step", early}})).find("does not reach") != std::string::npos);
 }
 
 TEST_CASE("play.rename: another name for a snapshot, and what it refuses") {

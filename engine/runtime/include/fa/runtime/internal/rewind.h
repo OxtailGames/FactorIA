@@ -41,7 +41,7 @@ public:
     // ---- play.snapshot, play.restore, play.snapshots, play.forget. From inside a frame (a script) a capture or a
     // restore is left for the end of the frame and the answer is {"pending": true}.
     Result<Json> snapshot(const std::string& name);
-    Result<Json> restore(const std::string& name);
+    Result<Json> restore(const std::string& name, bool keepLater = false);
     // keepLater: what was recorded after that step stays, so a later call can go forward again up to where the game was;
     // it is dropped when the game runs again, which goes on from the step looked at.
     Result<Json> restore_step(std::uint64_t step, bool keepLater = false);
@@ -83,7 +83,7 @@ private:
     void drop_oldest();
     std::size_t ring_bytes() const;
     void forget_record();  // the scripts' record drops what no snapshot kept here needs
-    Result<Json> restore_named(const std::string& name);
+    Result<Json> restore_named(const std::string& name, bool keepLater);
     Result<Json> to_step(std::uint64_t step, bool keepLater);
     Result<Json> to_present();  // back to the game kept by keepLater
     // Drops what the recorded past holds beyond its first `frames` frames and `keys` captures; `lastSteps` >= 0: the last
