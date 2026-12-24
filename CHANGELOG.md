@@ -88,6 +88,9 @@ scenes and prefabs can be exported to USD.
 - `.fbx` files are left out of an export with the other source art.
 - A model with `KHR_materials_emissive_strength` keeps its brightness when it becomes an editable mesh, and a saved mesh
   whose emissive is above 1 writes it.
+- **Windows: a shader can no longer end the game.** Some custom materials (a light loop that reads shadows) overflow the
+  stack of the system's HLSL compiler. The engine now compiles on a thread with a larger stack, compiles such a shader
+  again without the optimizer, and reports a shader that fails both ways as an error.
 - **MikuMikuDance models and motions.** `assets.import` reads MikuMikuDance models (`.pmx` 2.0 and 2.1, `.pmd` 1.0): a
   `.glb` with humanoid roles, morph targets named for `LipSync` and `Face`, toon materials and a prefab, its rigid
   body hair and skirts approximated with `SpringBones`. `.vmd` motions become clips for the model named in `model` (IK

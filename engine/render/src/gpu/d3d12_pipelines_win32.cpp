@@ -26,8 +26,8 @@
 #include "fa/core/log.h"
 #include "gpu/d3d12_device.h"
 
-// After the D3D12 headers: the D3DCOMPILE_* flag values only (D3DCompile itself is loaded from d3dcompiler_47.dll).
-#include <d3dcompiler.h>
+// After the D3D12 headers (D3DCompile itself is loaded from d3dcompiler_47.dll).
+#include "gpu/d3d_compile_win32.h"
 
 namespace fa::gpu::d3d12 {
 
@@ -53,9 +53,6 @@ int stage_index(ShaderStage stage, bool compute) {
     return -1;
 }
 
-// D3DCompile, loaded at runtime like sokol does (no import library).
-using PD3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
-                                     UINT, UINT, ID3DBlob**, ID3DBlob**);
 // The engine's flags (shader_cache.cpp uses the same ones, so a stage it cached and one compiled here are the same),
 // plus D3DCOMPILE_ENABLE_UNBOUNDED_DESCRIPTOR_TABLES: shader model 5.1 refuses an unsized array such as the bindless
 // table (`Texture2D table[] : register(t0, space1)`, error X3596) without it.
@@ -67,8 +64,8 @@ bool compile_hlsl(const ShaderFunction& fn, const char* target, const char* stag
     // From System32 only (fa/core/dll_search.h): Windows 10 and later ship it there; a copy next to the program is not used.
     static std::string loadError;
     static HMODULE dll = static_cast<HMODULE>(load_system_library("d3dcompiler_47.dll", &loadError));
-    static PD3DCompile compile =
-        dll ? reinterpret_cast<PD3DCompile>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
+    static D3dCompileFn compile =
+        dll ? reinterpret_cast<D3dCompileFn>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
     if (!compile) {
         error = std::string("the ") + stage + " stage is HLSL source and the compiler could not be used (" +
                 (dll ? std::string("d3dcompiler_47.dll has no D3DCompile") : loadError) +
@@ -80,8 +77,8 @@ bool compile_hlsl(const ShaderFunction& fn, const char* target, const char* stag
     }
     const char* entry = fn.entry && *fn.entry ? fn.entry : "main";
     Com<ID3DBlob> code, messages;
-    const HRESULT hr = compile(fn.source, std::strlen(fn.source), fn.d3d11Filepath, nullptr, nullptr, entry, target,
-                               kCompileFlags, 0, code.put(), messages.put());
+    const HRESULT hr =
+        d3d_compile(compile, fn.source, fn.d3d11Filepath, entry, target, kCompileFlags, code.put(), messages.put());
     if (FAILED(hr) || !code || code->GetBufferSize() == 0) {
         std::string text;
         if (messages && messages->GetBufferSize() > 0)
