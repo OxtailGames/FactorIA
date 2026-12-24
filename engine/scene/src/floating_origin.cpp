@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 
+#include "fa/scene/follow_camera.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/soft_body2d.h"
@@ -153,6 +154,13 @@ void World::rebase(Vec3 offset) {
         soft.rt.center -= d2;
         soft.rt.previousCenter -= d2;
         soft.rt.lastPos -= d;
+    });
+    // A follow camera remembers where its target was: without this the shift would read as speed or as a teleport.
+    each<FollowCamera>([&](Entity, FollowCamera& camera) {
+        Entity root = camera.followed;
+        if (!alive(root)) return;
+        while (!parent(root).is_null()) root = parent(root);
+        if (follows_floating_origin(*this, root)) camera.lastTarget -= root_shift(*this, root, offset);
     });
     // 3. What the world keeps between frames: particles, queued feel actions.
     particles_->shift(*this, offset);

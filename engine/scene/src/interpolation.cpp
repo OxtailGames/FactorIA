@@ -96,7 +96,9 @@ void walk(World& w, Walk& k) {
         w.walk_transforms_readonly(&k, &visit);
     else {
         w.walk_owners(World::type_of<Interpolation>(), &k, &visit_owner);
-        w.walk_owners(World::type_of<FollowCamera>(), &k, [](void* p, Entity e, void* c) {
+        const TypeInfo* camera = World::type_of_or_null<FollowCamera>();
+        if (!camera) return;  // a player without 3D
+        w.walk_owners(*camera, &k, [](void* p, Entity e, void* c) {
             const World& cw = *static_cast<Walk*>(p)->world;
             if (!cw.get<Interpolation>(e)) visit_owner(p, e, c);  // else the walk above had it
         });

@@ -53,7 +53,8 @@ VehicleSound engine(const std::string& preset, const char* which, float rpm, int
     Json layers = {tone_layer("saw", fire, 0.55, bright), tone_layer("square", beat, 0.2, bright * 0.5),
                    tone_layer("sine", fire, 0.6, 4000.0), tone_layer("triangle", fire * 2.0, 0.25, bright),
                    std::move(breath)};
-    return {std::format("assets/audio/vehicles/{}_engine_{}.wav", preset, which),
+    // The speed is in the name: a car tuned to rev higher gets a loop of its own.
+    return {std::format("assets/audio/vehicles/{}_engine_{}_{}.wav", preset, which, std::lround(rpm)),
             "engineLoops",
             rpm,
             patch_of(length, std::move(layers), -19.0),

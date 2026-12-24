@@ -94,7 +94,8 @@ void follow(World& world, Physics& physics, const Input& input, Entity cam, Foll
     if (!std::isfinite(focus.x) || !std::isfinite(focus.y) || !std::isfinite(focus.z)) return;
     Vec3 forward = tm.transform_dir({0.0f, 0.0f, -1.0f});
     forward = length_sq(forward) > 1e-12f ? normalize(forward) : Vec3{0.0f, 0.0f, -1.0f};
-    const bool first = !fc.started;
+    const bool first = !fc.started || fc.followed != target;
+    fc.followed = target;
 
     // How the target moves. A jump (a teleport, the floating origin) says nothing about its speed.
     bool jumped = false;
@@ -122,11 +123,15 @@ void follow(World& world, Physics& physics, const Input& input, Entity cam, Foll
     float heading = first ? 0.0f : fc.angles.x;
     float pitch = 0.0f;
     if (fc.mode == FollowMode::Chase) {
-        if (forward.x * forward.x + forward.z * forward.z > 0.04f)
-            heading = det::atan2(-forward.x, -forward.z) * kDegrees;
+        // Nose up or down, the target has no heading of its own: the last one stays (angles.x has the yaw in it).
+        heading = forward.x * forward.x + forward.z * forward.z > 0.04f ? det::atan2(-forward.x, -forward.z) * kDegrees
+                                                                        : heading - (first ? 0.0f : fc.yaw);
         if (fc.velocityHeading > 0.0f && flatSpeed > 2.0f) {
             const float along = det::atan2(-flat.x, -flat.z) * kDegrees;
-            heading += wrap(along - heading) * std::clamp(fc.velocityHeading, 0.0f, 1.0f);
+            // Moving backwards is not a drift: the blend goes away before the side it turns to could flip.
+            const float off = wrap(along - heading);
+            const float drift = std::clamp((150.0f - std::fabs(off)) / 60.0f, 0.0f, 1.0f);
+            heading += off * drift * std::clamp(fc.velocityHeading, 0.0f, 1.0f);
         }
         heading = wrap(heading + fc.yaw);
         if (fc.followPitch) pitch = det::asin(std::clamp(forward.y, -1.0f, 1.0f)) * kDegrees;

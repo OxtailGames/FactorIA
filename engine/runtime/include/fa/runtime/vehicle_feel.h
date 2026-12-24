@@ -34,6 +34,7 @@ private:
         std::uint64_t voice = 0;
         std::string clip;
         double retryAt = 0.0;
+        double silentSince = -1.0;  // the time it fell silent, -1 while it sounds
     };
     struct Car {  // what one vehicle keeps between steps
         std::array<Loop, kLoops> loops;

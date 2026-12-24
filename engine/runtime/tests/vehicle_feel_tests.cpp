@@ -19,6 +19,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/state_hash.h"
 #include "fa/scene/vehicle.h"
 
 using namespace fa;
@@ -217,6 +218,66 @@ TEST_CASE("vehicle feel: the marks of a scene are capped, and 0 draws none") {
     CHECK(g.world().ground_fx().marks.empty());
 }
 
+TEST_CASE("vehicle feel: the strips a car finishes share a mesh") {
+    Game g({ground_node(), car_node(Json::object())});
+    g.seconds(1.0f);
+    g.car().throttle = 1.0f;
+    g.seconds(4.0f);
+    g.car().steer = 0.3f;
+    for (int i = 0; i < 12; ++i) {  // dabs of the handbrake
+        g.car().handbrake = 1.0f;
+        g.car().throttle = 0.0f;
+        g.seconds(0.2f);
+        g.car().handbrake = 0.0f;
+        g.car().throttle = 1.0f;
+        g.seconds(0.4f);
+    }
+    g.world().get<Transform>(g.find("car"))->position.y += 8.0f;
+    g.seconds(0.2f);
+    std::size_t strips = 0;
+    for (const auto& m : g.world().ground_fx().marks) {
+        REQUIRE_FALSE(m->points.empty());
+        CHECK(m->points.front().first);
+        for (const GroundMarkPoint& p : m->points) {
+            strips += p.first ? 1 : 0;
+            CHECK(length(p.left - p.right) < 1.0f);
+        }
+        CHECK(g.world().meshes().find(m->mesh) != nullptr);
+    }
+    MESSAGE(strips, " strips in ", g.world().ground_fx().marks.size(), " meshes");
+    CHECK(strips >= 8);
+    CHECK(g.world().ground_fx().marks.size() * 3 <= strips);
+}
+
+TEST_CASE("vehicle feel: the marks stay on the ground when the world's origin moves") {
+    Game g({ground_node(), car_node(Json::object())});
+    g.skid();
+    const auto& marks = g.world().ground_fx().marks;
+    REQUIRE_FALSE(marks.empty());
+    const Vec3 mark = marks.front()->origin, car = g.world().get<Transform>(g.find("car"))->position;
+    g.world().rebase({256, 0, -512});
+    const Vec3 markMoved = marks.front()->origin - mark;
+    const Vec3 carMoved = g.world().get<Transform>(g.find("car"))->position - car;
+    CHECK(length(markMoved - carMoved) < 0.001f);
+    CHECK(markMoved.x == doctest::Approx(-256.0));
+}
+
+TEST_CASE("vehicle feel: a car out of earshot takes no voice") {
+    const Json camera =
+        Json::object({{"id", "cam"},
+                      {"components", Json::object({{"Transform", Json::object({{"position", vec(0, 3, 400)}})},
+                                                   {"Camera", Json::object({{"projection", "perspective"}})}})}});
+    Game g({ground_node(), car_node(sounds()), camera});
+    g.seconds(1.0f);
+    CHECK(g.e.audio().active_voices().empty());
+    g.world().get<Transform>(g.find("cam"))->position.z = 10.0f;
+    g.seconds(0.5f);
+    CHECK(g.sounding("assets/low.wav"));
+    g.world().get<Transform>(g.find("cam"))->position.z = 400.0f;
+    g.seconds(0.5f);
+    CHECK(g.e.audio().active_voices().empty());
+}
+
 TEST_CASE("vehicle feel: a mark breaks in the air, fades away, and none is drawn on a moving body") {
     Game g({ground_node(), car_node(Json::object({{"markSeconds", 3.0}}))});
     g.skid();
@@ -237,9 +298,8 @@ TEST_CASE("vehicle feel: the simulation is the same with it and without it") {
     const auto run = [](const Json& effects) {
         Game g({ground_node(), car_node(effects, Json::object({{"inputActions", {{"handbrake", "x"}}}}))});
         g.skid();
-        const Transform t = *g.world().get<Transform>(g.find("car"));
-        return std::vector<float>{t.position.x, t.position.y, t.position.z, t.rotation.x,
-                                  t.rotation.y, t.rotation.z, g.car().rpm,  g.car().speed};
+        g.world().remove<VehicleEffects>(g.find("car"));  // the settings differ, the rest must not
+        return world_state_hash(g.world()).hash;
     };
     Json off = Json::object({{"skidMarks", false}, {"dust", false}, {"rumble", false}, {"volume", 0}});
     CHECK(run(sounds()) == run(off));

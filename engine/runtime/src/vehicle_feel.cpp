@@ -24,16 +24,24 @@ namespace fa {
 
 namespace {
 
-constexpr float kPointSpacing = 0.15f;    // m between two points of a mark
-constexpr float kBreakDistance = 2.5f;    // m: a longer jump starts another strip
-constexpr std::size_t kStripPoints = 64;  // points of one strip, then the next one
-constexpr std::size_t kMaxStrips = 1024;  // whatever the points say
+constexpr float kPointSpacing = 0.15f;     // m between two points of a mark
+constexpr float kBreakDistance = 2.5f;     // m: a longer jump starts another strip
+constexpr std::size_t kStripPoints = 64;   // points of one strip, then the next one
+constexpr std::size_t kBatchPoints = 256;  // points of a batch of finished strips
+constexpr float kBatchReach = 40.0f;       // m between the strips of a batch
+// Meshes at once: each takes GPU buffers from a pool the whole game shares.
+constexpr std::size_t kMaxMarks = 256;
+constexpr std::size_t kMaxOpen = 96;      // strips being drawn at once
+constexpr float kMarkRange = 200.0f;      // m from the camera: no new marks
 constexpr std::size_t kMaxSprays = 64;    // wheel sprays alive at once
 constexpr std::size_t kMaxSoundCars = 8;  // vehicles that sound: the nearest
 constexpr float kMarkLift = 0.02f;        // m over the ground, against z-fighting
 constexpr float kDustNear = 60.0f;        // m from the camera: all the dust
 constexpr float kDustFar = 150.0f;        // none
 constexpr float kSoundRange = 150.0f;     // m
+constexpr double kSilentSeconds = 1.5;    // a loop nobody hears gives its voice back after this
+constexpr int kNearPriority = 190;        // voices of the nearest vehicle: over a sound of the game (128)
+constexpr int kFarPriority = 110;         // of the others: under it
 constexpr float kDegrees = 57.29577951308232f;
 
 float unit(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; }
@@ -43,16 +51,30 @@ float slide_of(float slipRatio, float slipAngle) {
     return unit(std::max((std::fabs(slipRatio) - 0.15f) / 0.45f, (std::fabs(slipAngle) - 7.0f) / 15.0f));
 }
 
-std::optional<Vec3> camera_position(World& world) {
-    std::optional<Vec3> at;
+// Where the scene is seen from: every camera of a split screen, and the one that draws first.
+struct Cameras {
+    std::vector<Vec3> all;
+    std::optional<Vec3> first;
+    // Metres from `p` to the nearest camera; 0 without one.
+    float distance(Vec3 p) const {
+        float best = all.empty() ? 0.0f : length(all.front() - p);
+        for (const Vec3 at : all) best = std::min(best, length(at - p));
+        return best;
+    }
+};
+
+Cameras cameras_of(World& world) {
+    Cameras out;
     int depth = 0;
     world.each<Camera>([&](Entity e, Camera& c) {
         if (!c.primary || !c.renderTarget.empty() || !world.active_in_hierarchy(e)) return;
-        if (at && c.depth >= depth) return;
-        at = world.world_matrix(e).translation();
+        const Vec3 at = world.world_matrix(e).translation();
+        out.all.push_back(at);
+        if (out.first && c.depth >= depth) return;
+        out.first = at;
         depth = c.depth;
     });
-    return at;
+    return out;
 }
 
 // One wheel this step.
@@ -95,6 +117,7 @@ void build_mesh(World& world, GroundMark& mark, double now) {
         }
     }
     for (std::uint32_t i = 0; i + 1 < n; ++i) {
+        if (mark.points[i + 1].first) continue;
         const std::uint32_t a = i * 2;
         in.indices.insert(in.indices.end(), {a, a + 1, a + 3, a, a + 3, a + 2});
     }
@@ -113,6 +136,13 @@ void build_mesh(World& world, GroundMark& mark, double now) {
     }
 }
 
+void add_point(GroundMark& mark, const GroundMarkPoint& p) {
+    mark.oldest = mark.points.empty() ? p.born : std::min(mark.oldest, p.born);
+    mark.newest = mark.points.empty() ? p.born : std::max(mark.newest, p.born);
+    mark.points.push_back(p);
+    mark.dirty = true;
+}
+
 GroundMark* open_mark(GroundFx& fx, Entity wheel) {
     for (auto it = fx.marks.rbegin(); it != fx.marks.rend(); ++it)
         if ((*it)->open && (*it)->wheel == wheel) return it->get();
@@ -120,14 +150,14 @@ GroundMark* open_mark(GroundFx& fx, Entity wheel) {
 }
 
 // Adds what this wheel drew, or ends its strip.
-void mark_wheel(World& world, GroundFx& fx, const Contact& t, double now) {
+void mark_wheel(World& world, GroundFx& fx, const Contact& t, const Cameras& cameras, double now) {
     const WheelState& s = *t.state;
     GroundMark* mark = open_mark(fx, s.wheel);
     const float loose = t.surface.loose > 0.0f ? std::min(t.surface.loose, 1.0f) * 0.45f : 0.0f;
     const float hard = std::max(t.slide, loose);
     const bool moving = t.speed > 0.6f || std::fabs(t.roll) > 1.5f;
     if (!t.effects->skidMarks || !s.grounded || !moving || hard <= 0.0f || world.settings().skidMarkPoints <= 0 ||
-        !is_static_surface(world, s.ground)) {
+        cameras.distance(s.point) > kMarkRange || !is_static_surface(world, s.ground)) {
         if (mark) mark->open = false;
         return;
     }
@@ -154,6 +184,8 @@ void mark_wheel(World& world, GroundFx& fx, const Contact& t, double now) {
     p.color = t.surface.markColor;
     p.color.a = unit(p.color.a * hard);
     p.born = now;
+    if (!mark && std::ranges::count_if(fx.marks, [](const auto& m) { return m->open; }) >= std::ptrdiff_t(kMaxOpen))
+        return;
     auto start = [&](Vec3 origin) {
         auto fresh = std::make_unique<GroundMark>();
         fresh->owner = s.chassis;
@@ -169,21 +201,46 @@ void mark_wheel(World& world, GroundFx& fx, const Contact& t, double now) {
     if (mark && mark->points.size() >= full) {  // full: the next strip starts where this one ends
         GroundMarkPoint joint = mark->points.back();
         const Vec3 moved = mark->origin - s.point;
-        joint.left = joint.left + moved;
-        joint.right = joint.right + moved;
+        joint.left += moved;
+        joint.right += moved;
+        joint.first = true;
         mark->open = false;
         mark = start(s.point);
-        mark->points.push_back(joint);
+        add_point(*mark, joint);
     }
     if (!mark) mark = start(s.point);
     const Vec3 at = s.point - mark->origin + normal * kMarkLift;
     p.left = at - side * half;
     p.right = at + side * half;
-    mark->points.push_back(p);
-    mark->dirty = true;
+    p.first = mark->points.empty();
+    add_point(*mark, p);
+}
+
+// Moves the strips that ended into the newest batch of their vehicle; one that does not fit starts the next batch.
+void batch_strips(World& world, GroundFx& fx) {
+    const std::size_t most = std::min(std::size_t(std::max(world.settings().skidMarkPoints, 0)) / 4, kBatchPoints);
+    for (std::size_t i = 0; i < fx.marks.size(); ++i) {
+        GroundMark& m = *fx.marks[i];
+        if (m.open || m.batch || m.points.size() < 2) continue;
+        GroundMark* batch = nullptr;
+        for (auto it = fx.marks.rbegin(); it != fx.marks.rend() && !batch; ++it)
+            if ((*it)->batch && (*it)->owner == m.owner && (*it)->fadeSeconds == m.fadeSeconds) batch = it->get();
+        if (!batch || batch->points.size() + m.points.size() > most || length(batch->origin - m.origin) > kBatchReach) {
+            m.batch = true;
+            continue;
+        }
+        const Vec3 moved = m.origin - batch->origin;
+        for (GroundMarkPoint p : m.points) {
+            p.left += moved;
+            p.right += moved;
+            add_point(*batch, p);
+        }
+        m.points.clear();  // keep_marks drops it
+    }
 }
 
 void keep_marks(World& world, GroundFx& fx, double now) {
+    batch_strips(world, fx);
     const bool refade = now - fx.fadedAt >= 0.5 || now < fx.fadedAt;
     if (refade) fx.fadedAt = now;
     std::size_t total = 0;
@@ -191,10 +248,9 @@ void keep_marks(World& world, GroundFx& fx, double now) {
     const std::size_t cap = std::size_t(std::max(world.settings().skidMarkPoints, 0));
     std::size_t strips = fx.marks.size();
     std::erase_if(fx.marks, [&](std::unique_ptr<GroundMark>& m) {
-        const bool expired =
-            m->fadeSeconds > 0.0f && (m->points.empty() || now - m->points.back().born >= double(m->fadeSeconds));
+        const bool expired = m->fadeSeconds > 0.0f && (m->points.empty() || now - m->newest >= double(m->fadeSeconds));
         const bool stub = !m->open && m->points.size() < 2;
-        const bool over = total > cap || strips > kMaxStrips;  // the oldest first
+        const bool over = total > cap || strips > kMaxMarks;  // the oldest first
         if (!expired && !stub && !over) return false;
         total -= m->points.size();
         --strips;
@@ -203,7 +259,7 @@ void keep_marks(World& world, GroundFx& fx, double now) {
     });
     for (auto& m : fx.marks) {
         const bool fading = refade && m->fadeSeconds > 0.0f && !m->points.empty() &&
-                            now - m->points.front().born >= double(m->fadeSeconds) * 2.0 / 3.0;
+                            now - m->oldest >= double(m->fadeSeconds) * 2.0 / 3.0;
         if (m->dirty || fading) build_mesh(world, *m, now);
     }
 }
@@ -257,12 +313,11 @@ void feed_spray(GroundFx& fx, const Contact& t, bool water, const Color& color, 
     spray->state.seen = true;
 }
 
-void spray_wheel(GroundFx& fx, const Contact& t, float wetness, const std::optional<Vec3>& camera) {
+void spray_wheel(GroundFx& fx, const Contact& t, float wetness, const Cameras& cameras) {
     if (!t.effects->dust || !t.state->grounded) return;
     const float pace = std::max(t.speed, std::fabs(t.roll - t.speed));
     if (pace < 1.0f) return;
-    float closeness = 1.0f;
-    if (camera) closeness = unit((kDustFar - length(*camera - t.state->point)) / (kDustFar - kDustNear));
+    const float closeness = unit((kDustFar - cameras.distance(t.state->point)) / (kDustFar - kDustNear));
     const float amount = std::clamp(t.effects->dustAmount, 0.0f, 4.0f) * closeness;
     const float rate = 30.0f * amount * std::min(pace / 12.0f, 2.0f) * (1.0f + 2.0f * t.slide);
     if (!(rate > 0.5f)) return;
@@ -307,7 +362,7 @@ std::vector<EngineLoop> engine_loops(const Json& list) {
     std::vector<EngineLoop> out;
     if (!list.is_array()) return out;
     for (const Json& item : list) {
-        if (out.size() >= 4) break;
+        if (out.size() >= kVehicleMaxEngineLoops) break;
         if (!item.is_object()) continue;
         const auto clip = item.find("clip");
         const auto rpm = item.find("rpm");
@@ -333,7 +388,8 @@ void VehiclePresentation::step(World& world, Physics& physics, Input& input, Aud
     if (!vehicles && fx.marks.empty() && fx.sprays.empty() && cars_.empty()) return;
     const double now = world.time();
     const WeatherOutput& weather = weather_output(world);
-    const std::optional<Vec3> camera = camera_position(world);
+    const Cameras cameras = cameras_of(world);
+    const std::optional<Vec3>& camera = cameras.first;
     static const VehicleEffects kDefaults;
 
     // What each vehicle's wheels are doing, for its sounds and its rumble.
@@ -360,8 +416,8 @@ void VehiclePresentation::step(World& world, Physics& physics, Input& input, Aud
                                               weather.wetness, weather.snowCover);
             if (t.speed > 1.0f || std::fabs(t.roll) > 1.5f) t.slide = slide_of(s.slipRatio, s.slipAngle);
         }
-        mark_wheel(world, fx, t, now);
-        spray_wheel(fx, t, unit(weather.wetness), camera);
+        mark_wheel(world, fx, t, cameras, now);
+        spray_wheel(fx, t, unit(weather.wetness), cameras);
 
         Drive& d = drives[s.chassis.bits()];
         auto [previous, first] = compression_.try_emplace(s.wheel.bits(), s.compression);
@@ -388,12 +444,13 @@ void VehiclePresentation::step(World& world, Physics& physics, Input& input, Aud
         world.each<Vehicle, VehicleEffects>([&](Entity e, Vehicle&, VehicleEffects& fxs) {
             if (!world.active_in_hierarchy(e) || !has_sound(fxs)) return;
             const float d = camera ? length(*camera - world.world_matrix(e).translation()) : 0.0f;
-            loud.emplace_back(d, e);
+            if (d < kSoundRange) loud.emplace_back(d, e);
         });
     std::stable_sort(loud.begin(), loud.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     if (loud.size() > kMaxSoundCars) loud.resize(kMaxSoundCars);
     for (auto& [bits, car] : cars_) car.seen = false;
 
+    int priority = kNearPriority;
     const auto keep_loop = [&](Loop& loop, const std::string& clip, float volume, float pitch, Vec3 at) {
         if (loop.voice != 0 && (loop.clip != clip || !audio->is_playing(loop.voice))) {
             audio->stop(loop.voice);
@@ -402,12 +459,23 @@ void VehiclePresentation::step(World& world, Physics& physics, Input& input, Aud
         if (clip.empty()) return;
         if (loop.clip != clip) loop.retryAt = 0.0;
         loop.clip = clip;
+        if (volume > 0.001f) {
+            loop.silentSince = -1.0;
+        } else {
+            if (loop.voice == 0) return;
+            if (loop.silentSince < 0.0) loop.silentSince = now;
+            if (now - loop.silentSince >= kSilentSeconds) {
+                audio->stop(loop.voice);
+                loop.voice = 0;
+                return;
+            }
+        }
         if (loop.voice == 0) {
-            if (volume <= 0.001f || now < loop.retryAt) return;
+            if (now < loop.retryAt) return;
             PlayParams p;
             p.volume = 0.0f;
             p.loop = true;
-            p.priority = 190;
+            p.priority = priority;
             loop.voice = audio->play(clip, p);
             if (loop.voice == 0) {
                 loop.retryAt = now + 5.0;
@@ -458,6 +526,7 @@ void VehiclePresentation::step(World& world, Physics& physics, Input& input, Aud
         keep_loop(car.loops[5], s.gravelSound, d.gravel * volume * 0.8f, 0.8f + 0.5f * d.gravel, at);
         const float wind = unit((speed - 15.0f) / 35.0f);
         keep_loop(car.loops[6], s.windSound, wind * volume * 0.7f, 0.9f + 0.3f * wind, at);
+        priority = kFarPriority;
     }
     for (auto it = cars_.begin(); it != cars_.end();) {
         const Entity e = Entity::from_bits(it->first);

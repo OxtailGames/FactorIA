@@ -33,7 +33,7 @@ kept in -80..80; positive looks down.
 | `heightSmoothing` | 0.1 | The same spring for the height: it hides bumps. |
 | `turnSmoothing` | 0.3 | Seconds to come round behind a target that turned. |
 | `followPitch` | false | Tilt with the target's nose (a plane, a steep road). |
-| `velocityHeading` | 0 | 0 = behind where the target faces, 1 = behind where it goes (a drifting car, a boat). |
+| `velocityHeading` | 0 | 0 = behind where the target faces, 1 = behind where it goes (a drifting car, a boat). In reverse it stays behind where the target faces. |
 | `lookAhead`, `maxLookAhead` | 0.15, 3 | Look this many seconds ahead of a moving target, at most so many metres. |
 | `speedFov`, `speedFovAt` | 0, 40 | Degrees added to the `Camera`'s `fov` at that speed (m/s). |
 
@@ -42,9 +42,10 @@ A target that jumps more than 20 m in a step is a teleport: the camera goes with
 ## Walls
 
 With `avoidObstacles` (default) a sphere of `radius` is cast from the target to the camera against the layers of
-`collisionMask`; the body the target is part of is passed through. The camera never goes beyond what the sphere hits. A
+`collisionMask`; the body the target is part of is passed through. A trailer is another body: give it a layer the
+mask leaves out, or the camera comes in front of it. The camera never goes beyond what the sphere hits. A
 wider sphere sees an obstacle coming, so it starts to move in before it has to, and it goes back out over
 `returnSmoothing` seconds.
 
 The other fields are its state (`started`, `arm`, `velocity`...), saved with the scene so that a loaded game goes on as
-it was. Set `started` to false to put the camera in place at once, for example after moving it to another target.
+it was. A new `target` puts the camera in place at once, with no swing from one to the other.

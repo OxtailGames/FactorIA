@@ -320,12 +320,14 @@ loose ground, wherever it rolls. `markColor` of the surface colours them and the
 when the wheel leaves the ground or the surface changes. They are meshes the engine draws and not entities: nothing to
 save, nothing in the scene tree, gone at a scene load, and not drawn once their vehicle is destroyed or inactive.
 `skidMarkPoints` in the scene's `settings` caps them all (4000, about 600 m; the oldest go first; 0 = none). They are
-drawn on static ground only: **a moving platform, a kinematic or a dynamic body gets no mark**.
+drawn on static ground only: **a moving platform, a kinematic or a dynamic body gets no mark**. Wheels more than 200 m
+from every camera draw none, and at most 96 wheels draw at once.
 
 **Dust** takes the surface's `dust` and `dustColor`, grows with speed and slip, and thins from 60 m of the camera to
 nothing at 150 m. Water under a wheel, or rain on firm ground, throws spray.
 
-**Sound.** The 8 nearest vehicles to the camera sound, within 150 m. The engine crossfades the two loops around its rpm
+**Sound.** The 8 nearest vehicles to the camera sound, within 150 m; the nearest wins over the game's other sounds when
+voices run out, the others lose to them (`docs/SOUND.md`). The engine crossfades the two loops around its rpm
 and shifts their pitch (0.5 to 2.5 times). A paused game is silent. `vehicle.create` writes its WAV files to
 `assets/audio/vehicles/` and never over a file that is there: replace any of them, or point the fields elsewhere. Loops
 made with `sfx.bake` or recorded must wrap without a click.

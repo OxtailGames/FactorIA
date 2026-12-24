@@ -13,7 +13,9 @@ void register_follow_camera_components(TypeRegistry& r) {
          "move the target from physics or fixedUpdate. It writes this entity's Transform and Camera.fov. "
          "docs/VEHICLES_CAMERA.md.",
          "3D")
-        .field("target", &FollowCamera::target, "The entity to follow (its id). Empty = the camera stays.")
+        .field("target", &FollowCamera::target,
+               "The entity to follow (its id). Empty = the camera stays. Another one puts the camera in place at once, "
+               "without springs.")
         .enum_field("mode", &FollowCamera::mode, {"chase", "orbit", "fixed"},
                     "chase: behind the target, turning with it. orbit: at `yaw` and `pitch` in world space, which "
                     "inputActions and scripts change. fixed: the offset in world axes, never turning.")
@@ -63,7 +65,10 @@ void register_follow_camera_components(TypeRegistry& r) {
         .field("returnSmoothing", &FollowCamera::returnSmoothing,
                "Seconds it takes to move back out once the way is clear.")
         .range(0, 5)
-        .field("started", &FollowCamera::started, "State: false = the next step puts it in place without springs.")
+        .field("started", &FollowCamera::started,
+               "State: whether it is following; the first step puts it in place without springs.")
+        .read_only()
+        .field("followed", &FollowCamera::followed, "State: the target of the step before.")
         .read_only()
         .field("arm", &FollowCamera::arm, "State: how far the followed point trails the target.")
         .read_only()

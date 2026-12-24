@@ -164,3 +164,50 @@ TEST_CASE("follow camera: it moves the camera alone, and stays put without a tar
     CHECK(g.transform("cam").position.z == 0.0f);
     CHECK(g.transform("hero").position.z == 0.0f);
 }
+
+TEST_CASE("follow camera: a new target puts it in place at once") {
+    Json other = hero_node(300.0);
+    other["id"] = "other";
+    Game g({hero_node(), other, camera_node()});
+    for (int i = 0; i < 30; ++i) g.move({0, 0, -0.2f});
+    g.e.world().get<FollowCamera>(g.e.world().find_by_id("cam"))->target = g.e.world().find_by_id("other");
+    g.e.step(1);
+    const Vec3 gap = g.transform("cam").position - g.transform("other").position;
+    CHECK(gap.y == doctest::Approx(2.2));
+    CHECK(gap.z == doctest::Approx(6.0));
+}
+
+TEST_CASE("follow camera: the world's origin moving is neither speed nor a teleport") {
+    Game g({hero_node(), camera_node()});
+    for (int i = 0; i < 180; ++i) g.move({0, 0, -0.2f});
+    const Vec3 gap = g.gap();
+    g.e.world().rebase({256, 0, -512});
+    const FollowCamera& fc = *g.e.world().get<FollowCamera>(g.e.world().find_by_id("cam"));
+    for (int i = 0; i < 5; ++i) {
+        g.move({0, 0, -0.2f});
+        CHECK(length(g.gap() - gap) < 0.01f);
+        CHECK(fc.velocity.z == doctest::Approx(-12.0).epsilon(0.01));
+    }
+}
+
+TEST_CASE("follow camera: chase keeps its heading when the target points straight up, whatever the yaw") {
+    Game g({hero_node(), camera_node(Json::object({{"yaw", 30}}))});
+    g.e.step(2);
+    const Vec3 before = g.gap();
+    g.transform("hero").rotation.x = 90.0f;
+    g.e.step(120);
+    CHECK(length(g.gap() - before) < 0.05f);
+}
+
+TEST_CASE("follow camera: velocityHeading does not swing round in reverse") {
+    Game g({hero_node(), camera_node(Json::object({{"velocityHeading", 1}, {"lookAhead", 0}}))});
+    g.e.step(2);
+    for (int i = 0; i < 180; ++i) {
+        g.move({i % 2 ? 0.01f : -0.01f, 0, 0.15f});  // backwards at 9 m/s, a hair to each side
+        CHECK(std::fabs(g.gap().x) < 0.2f);
+        CHECK(g.gap().z > 0.0f);
+    }
+    // Sideways it does look along the movement.
+    for (int i = 0; i < 240; ++i) g.move({0.15f, 0, -0.15f});
+    CHECK(g.gap().x < -3.0f);
+}

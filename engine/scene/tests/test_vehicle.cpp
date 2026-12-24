@@ -359,3 +359,25 @@ TEST_CASE("vehicle: a Terrain layer's surface is a known key and must be a strin
     REQUIRE(at(p, "/layers/0/surface"));
     CHECK(at(p, "/layers/0/surface")->error);
 }
+
+TEST_CASE("vehicle: the engine loops of VehicleEffects say what is wrong with each") {
+    VehicleEffects e;
+    CHECK(vehicle_effects_problems(e).empty());
+    e.engineLoops =
+        Json::parse(R"([{"clip": "assets/low.wav", "rpm": 1500}, {"clip": "assets/high.wav", "rpm": 5000}])");
+    CHECK(vehicle_effects_problems(e).empty());
+    e.engineLoops = Json::parse(R"({"clip": "assets/low.wav"})");
+    const std::vector<WorldProblem> notList = vehicle_effects_problems(e);
+    REQUIRE(at(notList, "/engineLoops"));
+    e.engineLoops = Json::parse(R"([4, {"rpm": 0}, {"clip": "a.wav", "rpm": 900, "volum": 1}, {}, {}])");
+    const std::vector<WorldProblem> p = vehicle_effects_problems(e);
+    for (const char* pointer : {"/engineLoops", "/engineLoops/0", "/engineLoops/1/clip", "/engineLoops/1/rpm"}) {
+        CAPTURE(pointer);
+        const WorldProblem* found = at(p, pointer);
+        REQUIRE(found);
+        CHECK(found->error);
+        CHECK_FALSE(found->hint.empty());
+    }
+    REQUIRE(at(p, "/engineLoops/2/volum"));
+    CHECK_FALSE(at(p, "/engineLoops/2/volum")->error);
+}

@@ -967,6 +967,8 @@ TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click a
     const std::string id = r["entity"].get<std::string>();
     const Json effects = f.ok("scene.get_entity", {{"id", id}})["components"]["VehicleEffects"];
     REQUIRE(effects["engineLoops"].size() == 2);
+    CHECK(effects["engineLoops"][0]["clip"].get<std::string>().find(
+              "_" + std::to_string(effects["engineLoops"][0]["rpm"].get<int>()) + ".wav") != std::string::npos);
     CHECK(effects["engineLoops"][0]["rpm"].get<float>() < effects["engineLoops"][1]["rpm"].get<float>());
     std::vector<std::string> loops = {effects["engineLoops"][0]["clip"], effects["engineLoops"][1]["clip"],
                                       effects["squealSound"], effects["gravelSound"], effects["windSound"]};
@@ -995,5 +997,7 @@ TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click a
     f.ok("vehicle.create", {{"preset", "sportsCar"}, {"name", "other"}});
     CHECK(stdfs::file_size(f.p.dir / "assets/audio/vehicles/wind.wav") == 4);
     CHECK_FALSE(f.ok("vehicle.create", {{"preset", "van"}, {"sounds", false}}).contains("sounds"));
-    CHECK_FALSE(f.p.has("assets/audio/vehicles/van_engine_low.wav"));
+    if (stdfs::exists(f.p.dir / "assets/audio/vehicles"))
+        for (const auto& file : stdfs::directory_iterator(f.p.dir / "assets/audio/vehicles"))
+            CHECK(file.path().filename().generic_string().rfind("van_", 0) != 0);
 }

@@ -4,6 +4,7 @@
 // ground surfaces in fa/scene/surface.h. docs/VEHICLES.md.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -127,18 +128,7 @@ struct Wheel {
     float waterDepth = 0.0f;
 };
 
-// What is wrong in the data of one component (pointers relative to it, like water_problems).
-std::vector<WorldProblem> vehicle_problems(const Vehicle& vehicle);
-std::vector<WorldProblem> wheel_problems(const Wheel& wheel);
-
-// The lists of the components as numbers. A value vehicle_problems reports as an error is left out (a curve stops being
-// read at the bad point), so these never fail.
-std::vector<Vec2> vehicle_torque_curve(const Vehicle& vehicle);  // (rpm, Nm); empty = no engine
-std::vector<float> vehicle_gear_ratios(const Vehicle& vehicle);
-// The gearbox of `vehicle` for shift_step. `gears` must be vehicle_gear_ratios(vehicle) and outlive the result.
-GearboxSettings vehicle_gearbox(const Vehicle& vehicle, const std::vector<float>& gears);
-// The tyre of `wheel`: its preset (road for an unknown name) with what tyreCurve replaces.
-TyreCurve wheel_tyre_curve(const Wheel& wheel);
+inline constexpr std::size_t kVehicleMaxEngineLoops = 4;
 
 // What a vehicle looks, sounds and feels like (M122): presentation only, nothing here changes how it drives. A vehicle
 // without one gets the defaults (marks, dust and rumble, no sound). See the doc strings in vehicle.cpp.
@@ -157,6 +147,20 @@ struct VehicleEffects {
     std::string gearSound;
     std::string impactSound;
 };
+
+// What is wrong in the data of one component (pointers relative to it, like water_problems).
+std::vector<WorldProblem> vehicle_problems(const Vehicle& vehicle);
+std::vector<WorldProblem> wheel_problems(const Wheel& wheel);
+std::vector<WorldProblem> vehicle_effects_problems(const VehicleEffects& effects);
+
+// The lists of the components as numbers. A value vehicle_problems reports as an error is left out (a curve stops being
+// read at the bad point), so these never fail.
+std::vector<Vec2> vehicle_torque_curve(const Vehicle& vehicle);  // (rpm, Nm); empty = no engine
+std::vector<float> vehicle_gear_ratios(const Vehicle& vehicle);
+// The gearbox of `vehicle` for shift_step. `gears` must be vehicle_gear_ratios(vehicle) and outlive the result.
+GearboxSettings vehicle_gearbox(const Vehicle& vehicle, const std::vector<float>& gears);
+// The tyre of `wheel`: its preset (road for an unknown name) with what tyreCurve replaces.
+TyreCurve wheel_tyre_curve(const Wheel& wheel);
 
 struct VehicleSceneProblem {
     bool error = true;

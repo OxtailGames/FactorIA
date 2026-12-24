@@ -20,17 +20,21 @@ struct GroundMarkPoint {
     Vec3 normal;       // of the ground there
     Color color;       // the surface's mark colour, alpha already scaled by how hard the wheel slid
     double born = 0.0;
+    bool first = false;  // starts a strip: nothing joins it to the point before
 };
 
-// One unbroken strip of one wheel: a hidden mesh of the world's MeshStore.
+// A hidden mesh of the world's MeshStore: the strip a wheel is drawing, or a batch of strips a vehicle finished (one
+// mesh and one draw call for many of them).
 struct GroundMark {
-    Entity owner, wheel;  // the vehicle and the wheel that drew it
+    Entity owner, wheel;  // the vehicle and the wheel that drew it (a batch: of its first strip)
     std::string mesh;     // "" until it has two points
     std::string surface;
     Vec3 origin;
-    float fadeSeconds = 0.0f;  // 0 = never fades
-    bool open = true;          // the wheel may still add to it
-    bool dirty = false;        // points changed since the mesh was built
+    float fadeSeconds = 0.0f;           // 0 = never fades
+    bool open = true;                   // the wheel may still add to it
+    bool batch = false;                 // finished strips are added to it
+    bool dirty = false;                 // points changed since the mesh was built
+    double oldest = 0.0, newest = 0.0;  // the first and last `born` of its points
     std::vector<GroundMarkPoint> points;
 };
 
@@ -54,10 +58,11 @@ struct GroundFx {
         sprays.clear();
         fadedAt = 0.0;
     }
+    // World::rebase: every position of the world loses `offset`.
     void shift(Vec3 offset) {
-        for (auto& m : marks) m->origin = m->origin + offset;
+        for (auto& m : marks) m->origin -= offset;
         for (auto& s : sprays) {
-            s->at = s->at + offset;
+            s->at -= offset;
             s->state.sim.shift(offset);
         }
     }
