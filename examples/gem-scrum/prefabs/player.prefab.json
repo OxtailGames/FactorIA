@@ -7,7 +7,7 @@
       "Transform": {},
       "Sprite": { "size": [28, 28], "layer": 10 },
       "Script": { "path": "scripts/player.js" },
-      "Networked": { "fields": ["Transform.position", "Sprite.color", "Script.score", "Script.slot"], "relevance": "always" }
+      "Networked": { "fields": ["Transform.position", "Sprite.color", "Script.score", "Script.slot", "Script.pushX", "Script.pushY"], "relevance": "always", "predict": true }
     }
   }
 }

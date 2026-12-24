@@ -366,7 +366,8 @@ that already copy themselves (World: `fa/scene/world_snapshot.h`; physics: `fa/p
 
 A server engine's world on its clients: the `Networked` component (`engine/scene`), its wire encoding (`engine/scene`,
 `net_codec`) and the session (`engine/runtime/src/net_*.cpp`), which the engine reaches through hooks around the fixed
-step. Design and messages: [NETWORK_REPLICATION.md](NETWORK_REPLICATION.md).
+step. Design and messages: [NETWORK_REPLICATION.md](NETWORK_REPLICATION.md); input, prediction and judging hits in the
+past: [NETWORK_PREDICTION.md](NETWORK_PREDICTION.md).
 
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works

@@ -6,10 +6,11 @@ with no session is its own server, so **one code base** plays alone, hosted, joi
 [dedicated server](EXPORTING.md#a-server-of-its-own). It runs over the engine's
 [real-time connections](NETWORKING_REALTIME.md) (UDP, encrypted).
 
-**What it does not have yet:** client-side prediction and rollback (what a player controls answers after a round trip),
-and lobbies or matchmaking (a player types an address).
+**What it does not have yet:** rollback for deterministic games, and lobbies or matchmaking (a player types an
+address).
 
 This page: [a first game](#a-first-game) | [the model](#the-model) | [what runs where](#what-runs-where) |
+[your own character without delay](#your-own-character-without-delay) | [who judges a hit](#who-judges-a-hit) |
 [remote calls](#remote-calls) | [the component](#the-networked-component) | [who gets what](#who-gets-what) |
 [cheating](#cheating-what-the-server-must-judge) | [commands and C++](#commands-and-c) | [what it costs](#what-it-costs)
 | [limits](#limits). The example `gem-scrum` (`examples.get`) is a whole game built this way.
@@ -114,9 +115,9 @@ passes it as `serverKey` (`net.join(address, { serverKey })`) accepts no other s
 - **Handles.** An entity the server destroyed is a dead handle on the client (`entity.alive` is false), as anywhere.
 - **Smoothness.** A client moves what it does not own between the states it received, a little behind the server; the
   delay grows with jitter and with the space between packets. What it owns (and `"interpolate": false`) takes each state
-  as it arrives.
+  as it arrives. A [predicted](#your-own-character-without-delay) entity does not wait at all.
 - **Physics.** On a client, the bodies of replicated entities do not move by themselves: they go where the server says,
-  and still collide with the rest. The saved `RigidBody` is not changed.
+  and still collide with the rest. The saved `RigidBody` is not changed. Predicted entities are the exception.
 - **Random numbers are each machine's own.** `rng` (and `Math.random`, which is the same generator) is not kept in step
   between machines: each draws from its own, so two that draw differently get different numbers. What must be the same
   for everybody (a drop, a spawn point, a shuffle) the server draws and replicates or sends.
@@ -150,7 +151,7 @@ the server does with `if (!net.isServer) return;`.
 
 | You want to | Where | How |
 |---|---|---|
-| Read a player's keys | the owner | `if (this.isMine) ... input.pressed("jump")` |
+| Read a player's keys | the owner and the server | `input` in a behaviour of an entity a player owns is that player's on both |
 | Move, damage, score, spawn, change the scene | the server | `net.isServer`, or `static runsOn = "server"` |
 | Ask the server to do something | a client (or the server itself) | `this.call("fire", args)`, `net.call("vote", args)` |
 | Tell every screen something happened | the server | `this.call("boom", args, { to: "all" })` |
@@ -179,6 +180,88 @@ peer)`, `net.setTeam(peer, team)` and `net.setView(point)` (a client passes its 
 cells of a streamed world around it loaded, wherever the client says it is).
 
 A session cannot follow a world that goes back: `game.snapshot` and `game.restore` throw while one runs.
+
+## Your own character without delay
+
+With the calls of [a first game](#a-first-game) a player sees itself move a round trip after the key: it asks, the
+server moves, the state comes back. `"predict": true` in `Networked` removes the wait: the machine of the owner runs
+that entity, scripts and physics, the moment the key is pressed, and the server's result corrects it where they differ.
+The script has no netcode, it is written as for one player:
+
+```json
+"Networked": {"fields": ["Transform.position", "Script.pushX", "Script.pushY"], "predict": true}
+```
+
+```js
+onFixedUpdate(dt) {
+  if (!net.isServer && !this.isMine) return;          // a client runs only what it owns
+  const move = input.vector("move_left", "move_right", "move_down", "move_up");  // the owner's, on both machines
+  const p = this.entity.transform.position;
+  p.x += (move.x * 170 + this.pushX) * dt;
+  p.y += (move.y * 170 + this.pushY) * dt;
+  this.pushX *= 0.85;                                 // the server sets it when somebody shoves: replicated
+  this.pushY *= 0.85;
+}
+```
+
+Give the player to its peer with `net.setOwner`, and that is all. The client sends its input every step; while a
+behaviour of an entity with `owner` P runs, `input.*` answers with P's input on the server and with the local one on
+P's machine, and character, vehicle and follow camera components read the input of their entity's owner too.
+
+| | On the server | On the owner's machine | On other clients |
+|---|---|---|---|
+| **Predicted** (`predict`, has an owner) | simulated from the owner's input | simulated at once, corrected by the server | interpolated |
+| **Interpolated** (default) | simulated | drawn a little behind, from received states | the same |
+| **Simulated on each machine** (no `Networked`) | its own | its own | its own |
+
+What a correction is: each time the server says which input it has used, it also says what the replicated fields of the
+predicted entities were after it. If this machine had the same (within the field's precision), nothing happens. If not,
+the game goes back to that step, takes the server's values and plays the steps since again, without sound, rumble,
+messages or saves a second time. What is drawn slides to the new place in about 0.1 s; farther than 2 m (in 2D, 2 m are
+twice `physics.pixelsPerMeter`: 200 units by default) it jumps.
+
+In the code of a predicted entity:
+
+- **List in `Networked.fields` everything that decides how it moves** and that somebody else may change (a shove, a
+  stun, stamina). What is missing corrects it on almost every step, and the log names the field.
+- **Move in `onFixedUpdate`, and read presses there.** A step of the server is a step of the client; a frame is not.
+  Timers and tweens tick per frame, so count steps for what decides replicated state.
+- **What changes other entities is the server's** (damage, pickups, a new owner, a scene change): guard it with
+  `if (net.isServer)`. The same goes for anything that must happen once.
+- **No `this.call` to say what you pressed**: the server runs the same lines with the same input.
+- **Random numbers differ** between the server and the client. They are fine for looks (a spark, a sound's pitch). A
+  random number that changes a replicated field gets corrected every time: let the server draw it.
+- **What the client does not predict is in the past** there (interpolated), and kinematic: a predicted body pushes
+  against it and it does not give way until the server says so.
+- **A bullet** spawned by a predicted behaviour appears at once if its prefab has `predict` too; the server's becomes
+  the same entity. One the server does not make disappears. `onReplicated` is not called for predicted entities.
+- A predicted part of a tree needs its own `predict`. A streamed world cannot be predicted (the log says so).
+
+Try it with `net.simulate {"delayMs": 100, "jitterMs": 30, "loss": 0.05}`. `net.info` on the client has `prediction`:
+corrections, corrections in the last second, steps played again, the time of the last one and the memory of the history.
+A game that plays well corrects rarely; corrections every second while nothing hits the player point at the rules above.
+
+## Who judges a hit
+
+A player aims at what it sees, and what it sees of the others is a little old. `"rewindHits": true` in the `Networked`
+of what is aimed at makes the server judge it where the shooter saw it: it keeps the colliders of that entity and its
+children (hitboxes, bones) for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another
+player's entity looks at them as that player's machine drew them.
+
+```js
+onFixedUpdate() {
+  if (!input.pressed("fire")) return;
+  const hit = physics.raycast(this.muzzle(), this.aim());   // the same line on both machines
+  if (!net.isServer) return this.flash(hit);                // the shooter sees it at once
+  if (hit) hit.entity.behaviour?.damage(25);                // the server decides
+}
+```
+
+The script is the one of a game with no network, and the query changes nothing: no body moves and nothing wakes up. The
+client tells what time it was drawing; the server does not believe a time older than the connection it measured
+explains. Only queries of behaviours (and call handlers) of the shooter's entities look back; physics contacts, joints,
+the `physics.raycast` command and the shooter's own entities see the present. Somebody who had just stepped behind a
+wall can still be hit: that is the price of judging for the shooter, so keep it for what players aim at.
 
 ## Remote calls
 
@@ -227,6 +310,8 @@ interest) is not sent; the server logs it for a reliable call. An unreliable cal
 | `distance` | 0 | For `distance`; 0 is the session's radius. |
 | `team` | 0 | For `team`. |
 | `interpolate` | true | Smooth movement on clients. |
+| `predict` | false | The owner's machine runs it at once and the server corrects it ([your own character](#your-own-character-without-delay)). |
+| `rewindHits` | false | A player's queries see it where that player saw it ([who judges a hit](#who-judges-a-hit)). |
 | `precision` | `{}` | Quantization step per field, `{"Transform.position": 0.01}`; 0 is exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. |
 
 A name that does not exist is an error when the scene loads and in `factoria validate`, with a suggestion. The name,
@@ -288,6 +373,10 @@ net.call("fire", {{"power", 3}}, fa::net::CallTarget::Server, 0, entity);  // cl
 A game that never hosts or joins does nothing per frame for this. Loading a scene lists its replicated entities
 (about 0.2 ms for 10 000 entities without one).
 
+A client that predicts keeps the last half second of the game (a snapshot every 4 steps), tens of MB, most of it the
+scripts' memory, and a correction plays the whole game again for the steps it is behind, not only the predicted entity:
+in a large scene that costs those steps.
+
 Measured on an Apple M5 laptop, optimized build, every entity moving and rotating every step, transport in memory:
 
 | Entities | Clients | Server per send | Bytes/s per client, 64 KB/s budget | Bytes/s per client, no budget |
@@ -304,7 +393,9 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 
 ## Limits
 
-- No prediction: what a player controls answers after a round trip.
+- Without `predict`, what a player controls answers after a round trip.
+- A correction goes back at most half a second; past that the client takes the server's state as it is.
+- Gamepads reach the server as the actions they are bound to: a behaviour that reads raw sticks reads none there.
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
 - A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs.
 - A client cannot change the scene; `scene.load` there is an error that says so.

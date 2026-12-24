@@ -25,7 +25,7 @@ const Networked* networked_of(const World& world, Entity e);
 class ClientPrediction {
 public:
     static constexpr double kReplaySeconds = 0.5;  // older than this the server's state is taken as it is
-    static constexpr float kSnapDistance = 2.0f;   // a drawn entity moved farther than this by a correction jumps
+    static constexpr float kSnapMetres = 2.0f;     // a drawn entity moved farther than this by a correction jumps
     static constexpr double kFadeSeconds = 0.1;    // the drawn error halves in about 70 ms
     static constexpr double kBudgetMs = 100.0;     // a safety net: a slower correction stops them for half a second
 
@@ -86,6 +86,7 @@ private:
     void say_restless(std::uint32_t netId);
     bool read_state_of(Entity e, const Remote& r, State1& out);
     Vec3 drawn_position(Entity e) const;
+    float snap_distance(Entity e) const;  // kSnapMetres in the units of `e`
     std::uint64_t max_replay() const;
 
     Replication::State& s_;

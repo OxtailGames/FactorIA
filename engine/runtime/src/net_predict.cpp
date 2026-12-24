@@ -494,6 +494,21 @@ Vec3 ClientPrediction::drawn_position(Entity e) const {
     return t ? t->position : Vec3{};
 }
 
+float ClientPrediction::snap_distance(Entity e) const {
+    // A 3D world counts metres, a 2D one pixels (physics.pixelsPerMeter of them to the metre). The entity says which it
+    // is by what it has; with neither kind of component, the camera does.
+    World& world = s_.world();
+    if (world.get<RigidBody3D>(e) || world.get<Collider3D>(e) || world.get<MeshRenderer>(e)) return kSnapMetres;
+    bool flat = world.get<RigidBody2D>(e) || world.get<Collider2D>(e) || world.get<Sprite>(e);
+    if (!flat) {
+        flat = true;
+        world.each<Camera>([&](Entity, const Camera& camera) {
+            if (camera.primary && camera.projection == Projection::Perspective) flat = false;
+        });
+    }
+    return flat ? kSnapMetres * s_.game.project.pixelsPerMeter : kSnapMetres;
+}
+
 void ClientPrediction::correct(std::uint64_t seq) {
     ClientState& c = *s_.client;
     World& world = s_.world();
@@ -540,7 +555,7 @@ void ClientPrediction::correct(std::uint64_t seq) {
         const Transform* t = world.alive(e) ? world.get<Transform>(e) : nullptr;
         const Vec3 off = t ? before - t->position : Vec3{};
         const float far2 = off.x * off.x + off.y * off.y + off.z * off.z;
-        if (t && far2 > 1e-8f && far2 <= kSnapDistance * kSnapDistance)
+        if (const float snap = t ? snap_distance(e) : 0.0f; t && far2 > 1e-8f && far2 <= snap * snap)
             offsets_[e.bits()] = off;
         else
             offsets_.erase(e.bits());

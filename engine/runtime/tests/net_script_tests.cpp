@@ -556,17 +556,25 @@ TEST_CASE("net example: gem scrum, a host that plays and two players who collect
     };
     REQUIRE(rig.until([&] { return a.number("world.findByTag('gem').length") == 5; }));
 
-    // One client says where it goes; the server moves it and everybody sees it there.
+    // One client holds a key: its own machine moves it at once, the server moves it from the same input and everybody
+    // sees it there.
     rig.server->eval(of(slotA) + ".transform.position = { x: 0, y: 0, z: 0 }");
-    a.eval(mine + ".behaviour.call('steer', { x: 1, y: 0 })");
+    rig.step(30);
+    a.engine.input().set_action_override("move_right", true);
+    rig.step();
+    CHECK(a.eval(mine + ".transform.position.x > 0") == true);
+    CHECK(rig.server->eval(of(slotA) + ".transform.position.x") == 0.0);
     REQUIRE(rig.until([&] { return b.eval(of(slotA) + ".transform.position.x > 100") == true; }));
-    a.eval(mine + ".behaviour.call('steer', { x: 0, y: 0 })");
+    a.engine.input().set_action_override("move_right", false);
+    rig.step(30);
 
-    // A shove is the server's to judge.
+    // A shove is the server's to judge, and whoever is shoved sees it.
     rig.server->eval(of(slotA) + ".transform.position = { x: 0, y: 0, z: 0 }");
     rig.server->eval(of(slotB) + ".transform.position = { x: 30, y: 0, z: 0 }");
-    rig.step(5);
-    a.eval(mine + ".behaviour.call('shove')");
+    rig.step(30);
+    a.engine.input().set_action_override("shove", true);
+    rig.step(3);
+    a.engine.input().set_action_override("shove", false);
     REQUIRE(rig.until([&] { return b.eval(mine + ".transform.position.x > 60") == true; }));
 
     // A gem scores on every screen, and the round's end reaches the rules of a client, which do not run there.

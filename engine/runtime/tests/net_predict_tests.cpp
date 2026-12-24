@@ -361,11 +361,11 @@ TEST_CASE("prediction: what is drawn after a correction fades to the simulated p
     const Transform* later = client.world().interp().pose_of(client.find("walker"));
     CHECK((!later || later->position.y == doctest::Approx(1.0f)));
 
-    // Far away it snaps.
-    rig.server->at("walker").position.y = 30.0f;
-    REQUIRE(rig.until([&] { return client.at("walker").position.y > 29.0f; }, 120));
+    // Far away (more than 2 m, which is 200 units in 2D) it snaps.
+    rig.server->at("walker").position.y = 300.0f;
+    REQUIRE(rig.until([&] { return client.at("walker").position.y > 299.0f; }, 120));
     const Transform* far2 = client.world().interp().pose_of(client.find("walker"));
-    CHECK((!far2 || far2->position.y == doctest::Approx(30.0f)));
+    CHECK((!far2 || far2->position.y == doctest::Approx(300.0f)));
 }
 
 TEST_CASE("prediction: the owner changes while predicting, and another client joins late") {

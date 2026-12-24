@@ -453,4 +453,4 @@ export default class Player extends Behaviour {
 }
 ```
 
-`net.host({ address: "*" })` and `net.join("host:7777")` start a session (UDP; not in a browser). Try it with `net.simulate {"delayMs": 100, "loss": 0.05}` and read `net.info`. A dedicated server is `factoria export --platform linux --server`. There is no prediction yet: what a player controls answers after a round trip.
+`net.host({ address: "*" })` and `net.join("host:7777")` start a session (UDP; not in a browser). Try it with `net.simulate {"delayMs": 100, "loss": 0.05}` and read `net.info`. A dedicated server is `factoria export --platform linux --server`. So the player sees itself move a round trip late; for a character or vehicle set `"predict": true` in its `Networked`, move it in `onFixedUpdate` from `input` (the owner's on both machines) and send no call, and set `"rewindHits": true` on what players aim at ([your own character without delay](../MULTIPLAYER.md#your-own-character-without-delay)).

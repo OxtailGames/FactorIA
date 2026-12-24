@@ -13,6 +13,7 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_session.cpp` | links, the engine hooks, remote calls |
 | `engine/runtime/src/net_server.cpp` | tracking, interest, baselines, budget |
 | `engine/runtime/src/net_client.cpp` | creating entities, interpolation |
+| `engine/runtime/src/net_{input,history,predict,hits}.cpp` | peers' input, prediction, judging hits ([NETWORK_PREDICTION.md](NETWORK_PREDICTION.md)) |
 | `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`, `net.set_owner` |
 | `engine/runtime/src/net_script.cpp`, `engine/script/src/script_net.cpp` | the session as scripts see it (`net` of the `factoria` module) |
 | `engine/runtime/src/world_streamer.cpp` | which cells a server and a client load |
@@ -65,6 +66,9 @@ channel 1 the state.
 | `View` | client | unreliable, sequenced | a point of interest |
 | `Joined` | server | reliable | the client has the whole world |
 | `Call`, `ServerCall` | either | either | name, arguments as JSON text, the entity it is about |
+| `Input` | client | unreliable | every step: hash of the action names, the unacknowledged frames of input |
+| `InputAck` | server | unreliable | the input used, how many wait, every value of the peer's predicted entities |
+| `SpawnKeys` | server | reliable | which entities about to be spawned the client has already made |
 
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
@@ -103,7 +107,7 @@ client leaves the session.
 
 ## Hostile input
 
-A client sends only `Hello`, `Ready`, `Ack`, `View` and `Call`, never state. A message of an impossible size, one that
+A client sends only `Hello`, `Ready`, `Ack`, `View`, `Input` and `Call`, never state. A message of an impossible size, one that
 cannot be read, or one out of place counts against the peer, and 8 of them disconnect it. Calls are checked by the
 receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: spawn JSON is at
 most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session` (`tools/fuzz/`).
@@ -148,6 +152,6 @@ It is the ordinary player, so there is no second binary to build or ship per pla
 
 ## What comes on top
 
-Prediction and rollback need the client's own entities apart from the interpolated ones (`owner == local_peer()` takes
-states as they arrive today). Until rollback exists, whatever puts a world back in time must refuse with
-`rewind_refusal`.
+Prediction and judging hits are in [NETWORK_PREDICTION.md](NETWORK_PREDICTION.md). Rollback for deterministic games can
+use the same input frames and `FrameHistory`. Whatever else puts a world back in time (the user's `play.restore`,
+`game.rewind`) still refuses with `rewind_refusal`.
