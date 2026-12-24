@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/platform/net/hub.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/engine.h"
@@ -97,6 +98,10 @@ struct Project {
         write("prefabs/coin.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"coin","components":{
           "Transform":{},"Networked":{"relevance":"always"}}}})");
     }
+    explicit Project(const stdfs::path& from) {
+        dir = fs::make_temp_dir("fa_net_scripts").value();
+        stdfs::copy(from, dir, stdfs::copy_options::recursive);
+    }
     ~Project() {
         std::error_code ec;
         stdfs::remove_all(dir, ec);
@@ -145,7 +150,7 @@ struct Rig {
     std::unique_ptr<Node> server;
     std::vector<std::unique_ptr<Node>> clients;
 
-    std::unique_ptr<Node> start() {
+    std::unique_ptr<Node> start(bool dedicated = false) {
         auto node = std::make_unique<Node>();
         EngineConfig config;
         config.projectDir = project.dir.generic_string();
@@ -153,6 +158,7 @@ struct Rig {
         config.graphics = false;
         config.hotReload = false;
         config.jobThreads = "0";
+        config.dedicatedServer = dedicated;
         std::string error;
         REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
         node->net = &Replication::of(node->engine);
@@ -161,6 +167,8 @@ struct Rig {
         return node;
     }
     Rig() { server = start(); }
+    // A project of the repository (the tests run from its root), copied so that nothing is written into it.
+    Rig(const stdfs::path& from, bool dedicated) : project(from) { server = start(dedicated); }
 
     Node& connect(const Conditions& link = {}, std::uint64_t seed = 1) {
         auto node = start();
@@ -318,6 +326,19 @@ TEST_CASE("net scripts: a narrowed behaviour runs on the server, and the server 
     rig.server->eval("world.spawnPrefab('prefabs/coin.prefab.json')");
     REQUIRE(rig.until([&] { return a.eval("world.find('coin') !== null") == true; }));
     a.eval("session.coin = world.find('coin')");
+    // The coin replicates the default pair: writing one of them is told once, writing what stays here is not.
+    const std::uint64_t before = log_last_seq();
+    a.eval("session.coin.transform.position.x = 3");
+    a.eval("session.coin.transform.position.x = 4");
+    a.eval("session.coin.transform.position = { x: 5, y: 0, z: 0 }");
+    a.eval("session.coin.set('Transform', { position: [6, 0, 0] })");
+    a.eval("session.coin.transform.scale.x = 2");
+    rig.server->eval("world.find('coin').transform.position.x = 1");
+    std::vector<std::string> told;
+    for (const LogEntry& entry : recent_logs(1000, LogLevel::Warn, before))
+        if (entry.message.find("which is replicated") != std::string::npos) told.push_back(entry.message);
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].find("'Transform.position' of 'coin'") != std::string::npos);
     rig.server->eval("world.find('coin').destroy()");
     REQUIRE(rig.until([&] { return a.eval("session.coin.alive") == false; }));
 }
@@ -442,4 +463,62 @@ TEST_CASE("net scripts: with a streamed world the server keeps the cells of ever
         CHECK(has(*n, "coin0"));
         CHECK(n->networked() == 4);
     }
+}
+
+TEST_CASE("net example: gem scrum, a host that plays and two players who collect, shove and leave") {
+    Rig rig("examples/gem-scrum", false);
+    Conditions link;
+    link.delayMs = 30;
+    link.loss = 0.05f;
+    Node& a = rig.connect(link, 1);
+    Node& b = rig.connect(link, 2);
+    const std::string players = "world.findByTag('player').length";
+    REQUIRE(rig.until(
+        [&] { return rig.server->number(players) == 3 && a.number(players) == 3 && b.number(players) == 3; }));
+    const std::string mine = "world.findByTag('player').find((p) => p.behaviour.isMine)";
+    const int slotA = a.number(mine + ".behaviour.slot");
+    const int slotB = b.number(mine + ".behaviour.slot");
+    CHECK(slotA != slotB);
+    CHECK(slotA > 0);  // the host has the first seat
+    CHECK(slotB > 0);
+    const auto of = [](int slot) {
+        return "world.findByTag('player').find((p) => p.behaviour.slot === " + std::to_string(slot) + ")";
+    };
+    REQUIRE(rig.until([&] { return a.number("world.findByTag('gem').length") == 5; }));
+
+    // One client says where it goes; the server moves it and everybody sees it there.
+    rig.server->eval(of(slotA) + ".transform.position = { x: 0, y: 0, z: 0 }");
+    a.eval(mine + ".behaviour.call('steer', { x: 1, y: 0 })");
+    REQUIRE(rig.until([&] { return b.eval(of(slotA) + ".transform.position.x > 100") == true; }));
+    a.eval(mine + ".behaviour.call('steer', { x: 0, y: 0 })");
+
+    // A shove is the server's to judge.
+    rig.server->eval(of(slotA) + ".transform.position = { x: 0, y: 0, z: 0 }");
+    rig.server->eval(of(slotB) + ".transform.position = { x: 30, y: 0, z: 0 }");
+    rig.step(5);
+    a.eval(mine + ".behaviour.call('shove')");
+    REQUIRE(rig.until([&] { return b.eval(mine + ".transform.position.x > 60") == true; }));
+
+    // A gem scores on every screen, and the round's end reaches the rules of a client, which do not run there.
+    rig.server->eval(of(slotB) + ".behaviour.score = 9");
+    rig.server->eval("world.findByTag('gem')[0].transform.position = " + of(slotB) + ".transform.position");
+    REQUIRE(rig.until(
+        [&] { return a.eval("world.find('rules').behaviour.banner.includes('takes round 1')") == true; }));
+    CHECK(a.number(of(slotB) + ".behaviour.score") == 0);
+
+    // Who leaves goes on as a game of one; the others stop seeing its player.
+    a.eval("net.leave()");
+    REQUIRE(rig.until([&] { return rig.server->number(players) == 2 && b.number(players) == 2; }));
+    REQUIRE(rig.until([&] { return a.number(players) == 1 && a.number("world.findByTag('gem').length") == 5; }));
+}
+
+TEST_CASE("net example: gem scrum on a dedicated server seats nobody of its own") {
+    Rig rig("examples/gem-scrum", true);
+    CHECK(rig.server->number("world.findByTag('player').length") == 0);
+    Node& a = rig.connect();
+    // The client began as a game of one; joined, it has the one player the server made for it.
+    REQUIRE(rig.until([&] { return a.eval("world.findByTag('player').some((p) => p.behaviour.isMine)") == true; }));
+    CHECK(a.number("world.findByTag('player').length") == 1);
+    CHECK(rig.server->number("world.findByTag('player').length") == 1);
+    CHECK(a.number("world.findByTag('player')[0].behaviour.slot") == 0);
 }

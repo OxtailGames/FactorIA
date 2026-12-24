@@ -1,0 +1,13 @@
+{
+  "format": "factoria.prefab/1",
+  "entity": {
+    "name": "Player",
+    "tags": ["player"],
+    "components": {
+      "Transform": {},
+      "Sprite": { "size": [28, 28], "layer": 10 },
+      "Script": { "path": "scripts/player.js" },
+      "Networked": { "fields": ["Transform.position", "Sprite.color", "Script.score", "Script.slot"], "relevance": "always" }
+    }
+  }
+}
