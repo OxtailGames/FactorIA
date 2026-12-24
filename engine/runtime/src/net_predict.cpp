@@ -323,29 +323,48 @@ bool ClientPrediction::read_state_of(Entity e, const Remote& r, State1& out) {
     return true;
 }
 
-bool ClientPrediction::differs(const Truth& truth, const State1& mine) {
+std::string ClientPrediction::differs(const Truth& truth, const State1& mine) {
     const Remote& r = s_.client->remotes.at(truth.netId);
     BitReader in(mine.body.data());
     for (std::size_t i = 0; i < r.fields.size(); ++i) {
         const bool present = in.flag();
         NetValue value;
-        if (present && !decode_value(in, r.fields[i], value)) return true;
+        if (present && !decode_value(in, r.fields[i], value)) return r.fields[i].key();
         if (i >= truth.present.size() || !truth.present[i]) continue;
-        if (!present) return true;
+        if (!present) return r.fields[i].key();
         const NetValue& theirs = truth.values[i];
         const double tolerance = 1.5 * r.fields[i].step;
-        if (theirs.num.size() != value.num.size()) return true;
+        if (theirs.num.size() != value.num.size()) return r.fields[i].key();
         for (std::size_t k = 0; k < value.num.size(); ++k)
-            if (!close(theirs.num[k], value.num[k], tolerance)) return true;
+            if (!close(theirs.num[k], value.num[k], tolerance)) return r.fields[i].key();
         if (theirs.integer != value.integer || theirs.text != value.text || !(theirs.ref == value.ref) ||
             !alike(theirs.json, value.json, tolerance))
-            return true;
+            return r.fields[i].key();
     }
-    if (truth.dimensions != mine.dimensions) return false;
-    for (std::size_t k = 0; k < truth.velocity.size(); ++k)
-        if (std::abs(truth.velocity[k] - mine.velocity[k]) > (k < static_cast<std::size_t>(truth.dimensions) ? 0.05f : 0.5f))
-            return true;
-    return false;
+    if (truth.dimensions != mine.dimensions) return {};
+    // The solver of a machine that joined the game later does not carry the same contact impulses: what differs by less
+    // than can be seen is left alone. 2D speeds are pixels and degrees a second, 3D ones metres and radians.
+    const bool flat = truth.dimensions == 2;
+    for (std::size_t k = 0; k < truth.velocity.size(); ++k) {
+        const bool linear = k < static_cast<std::size_t>(truth.dimensions);
+        const float allowed = linear ? (flat ? 2.0f : 0.05f) : (flat ? 3.0f : 0.5f);
+        if (std::abs(truth.velocity[k] - mine.velocity[k]) > allowed) return "its velocity";
+    }
+    return {};
+}
+
+void ClientPrediction::say_restless(std::uint32_t netId) {
+    // Corrected on most of a second's acknowledgements: something that decides what is compared is not being told.
+    if (recent_.size() < static_cast<std::size_t>(s_.tick_rate()) / 3) return;
+    const auto it = s_.client->remotes.find(netId);
+    if (it == s_.client->remotes.end() || !s_.world().alive(it->second.e)) return;
+    if (!said_.insert(cause_).second) return;
+    FA_WARN("net",
+            "prediction is corrected on almost every step: {} of '{}' is not what the server says. Something that decides "
+            "it is not in Networked.fields, or is not the same on both machines (a timer or tween started at different "
+            "moments, what a behaviour reads of another entity that is not predicted): replicate what it depends on, or "
+            "take the field out of Networked.fields (docs/MULTIPLAYER.md)",
+            cause_, s_.world().id_of(it->second.e));
 }
 
 bool ClientPrediction::on_input_ack(BitReader& in) {
@@ -404,7 +423,11 @@ bool ClientPrediction::on_input_ack(BitReader& in) {
         for (std::size_t i = 0; i < mine.count; ++i) {
             const State1& state = mine.entities[i];
             if (state.netId != truth.netId || state.layout != truth.layout) continue;
-            if (differs(truth, state)) pending_ = pending_ == 0 ? used : std::min(pending_, used);
+            std::string what = differs(truth, state);
+            if (what.empty()) continue;
+            pending_ = pending_ == 0 ? used : std::min(pending_, used);
+            cause_ = std::move(what);
+            say_restless(truth.netId);
         }
     }
     return true;

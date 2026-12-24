@@ -4,6 +4,8 @@
 
 #include <array>
 #include <map>
+#include <set>
+#include <string>
 
 #include "net_internal.h"
 
@@ -79,7 +81,9 @@ private:
     FrameState& frame_state(HistoryFrame& f);
     void correct(std::uint64_t seq);
     void write_truth(const TruthRecord& truth);
-    bool differs(const Truth& truth, const State1& mine);
+    // What is not as the server says: "Component.field" of the first one, "its velocity", or empty.
+    std::string differs(const Truth& truth, const State1& mine);
+    void say_restless(std::uint32_t netId);
     bool read_state_of(Entity e, const Remote& r, State1& out);
     Vec3 drawn_position(Entity e) const;
     std::uint64_t max_replay() const;
@@ -89,6 +93,8 @@ private:
     std::array<Record, kInputSlots> mine_;
     std::array<TruthRecord, kInputSlots> truth_;
     std::uint64_t pending_ = 0;  // the step to correct at the next frame
+    std::string cause_;          // what differed the last time
+    std::set<std::string> said_;  // the causes already warned about; not in the ClientState, which a replay restores
     std::map<std::uint64_t, Vec3> offsets_;  // by Entity::bits(): drawn - simulated, fading
     std::deque<std::uint64_t> recent_;       // the steps of the corrections of the last second
     std::uint64_t corrections_ = 0, snaps_ = 0, replayed_ = 0, backoffUntil_ = 0;
