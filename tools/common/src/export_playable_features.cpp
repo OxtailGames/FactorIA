@@ -204,6 +204,25 @@ void check_project_settings(const Project& p, std::vector<std::string>& warnings
                        "full web player (platform web)");
 }
 
+bool is_hdr_picture(const std::string& file) {
+    const std::string ext = to_lower(fs::extension(file));
+    return ext == ".exr" || ext == ".hdr";
+}
+
+// .hdr and .exr pictures are packed like any file, and the small player decodes neither.
+void check_hdr_pictures(const std::vector<std::string>& files, std::vector<std::string>& warnings) {
+    std::size_t count = 0;
+    std::string first;
+    for (const std::string& f : files)
+        if (is_hdr_picture(f) && count++ == 0) first = f;
+    if (count == 0) return;
+    warnings.push_back(first + (count == 1 ? std::string() : " and " + std::to_string(count - 1) + " more") +
+                       ": the playable player reads no .hdr or .exr picture, so " +
+                       (count == 1 ? "it only makes" : "they only make") + " the page larger. Leave " +
+                       (count == 1 ? "it" : "them") +
+                       " out with export.exclude in factoria.json; a sprite or UI picture that needs one takes a PNG");
+}
+
 }  // namespace
 
 std::string playable_check_key(const Project& p, const std::vector<std::string>& files) {
@@ -223,7 +242,8 @@ std::string playable_check_key(const Project& p, const std::vector<std::string>&
     };
     stat_of("factoria.json");  // the floating origin warning
     for (const std::string& f : files)
-        if (ends_with(f, ".scene.json") || ends_with(f, ".prefab.json") || to_lower(fs::extension(f)) == ".js")
+        if (ends_with(f, ".scene.json") || ends_with(f, ".prefab.json") || to_lower(fs::extension(f)) == ".js" ||
+            is_hdr_picture(f))  // the warning names it
             stat_of(f);
     return std::to_string(hash) + "/" + std::to_string(files.size());
 }
@@ -231,6 +251,7 @@ std::string playable_check_key(const Project& p, const std::vector<std::string>&
 Result<void> check_playable_features(const Project& p, const std::vector<std::string>& files,
                                      std::vector<std::string>& warnings) {
     check_project_settings(p, warnings);
+    check_hdr_pictures(files, warnings);
     Findings found;
     std::vector<std::string>
         notChecked;  // the files the check could not read: every one is counted, the first ones are listed

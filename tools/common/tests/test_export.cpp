@@ -224,6 +224,40 @@ TEST_CASE("export: desktop layout (linux, windows, macos)") {
     CHECK(stdfs::exists(stdfs::path(proj) / "ENGINE_FEEDBACK.json"));
 }
 
+TEST_CASE("export: Alembic sources and the leftovers of a killed write never ship") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    const stdfs::path assets = stdfs::path(proj) / "assets";
+    for (const char* name : {"models/wave.fageo", "models/wave.abc", "Big.ABC", "models/wave.fageo.fa-tmp123_0",
+                             "models/wave.glb.fa-tmp7_12", "notes.fa-tmp", "x.fa-tmp12x_1", "abc.txt"})
+        testing::write_all(assets / name, "bytes");
+
+    ExportOptions o;
+    o.projectDir = proj;
+    o.platform = "linux";
+    o.outDir = tmp.sub("out");
+    o.playerBinary = make_fake_player(tmp);
+    auto r = export_project(o);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    const stdfs::path game = stdfs::path(tmp.sub("out/space-dodge-linux")) / "game" / "assets";
+    for (const char* name : {"models/wave.fageo", "notes.fa-tmp", "x.fa-tmp12x_1", "abc.txt"}) {
+        CAPTURE(name);
+        CHECK(stdfs::exists(game / name));
+    }
+    for (const char* name :
+         {"models/wave.abc", "Big.ABC", "models/wave.fageo.fa-tmp123_0", "models/wave.glb.fa-tmp7_12"}) {
+        CAPTURE(name);
+        CHECK_FALSE(stdfs::exists(game / name));
+    }
+    // What does not ship is not reported as something that does.
+    for (const std::string& w : r->warnings) {
+        CAPTURE(w);
+        CHECK(to_lower(w).find("wave.abc") == std::string::npos);
+        CHECK(to_lower(w).find("big.abc") == std::string::npos);
+        CHECK(w.find(".fa-tmp") == std::string::npos);
+    }
+}
+
 TEST_CASE("export: the player files of a desktop export, with and without the Linux Vulkan variant (M77-P9e2)") {
     const stdfs::path gl = stdfs::path(u8"/players/factoria_player");
     const stdfs::path vk = stdfs::path(u8"/players/factoria_player_vulkan");

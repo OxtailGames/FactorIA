@@ -848,7 +848,8 @@ const std::set<std::string>& source_art_extensions() {
         ".psd", ".psb", ".aseprite", ".kra", ".xcf", ".sketch", ".afdesign", ".afphoto", ".procreate", ".pdn", ".ora",
         ".spp", ".fig",
         // 3D
-        ".blend", ".blend1", ".mb", ".c4d", ".ztl", ".zpr", ".hipnc", ".skp", ".3dm",
+        ".blend", ".blend1", ".fbx", ".mb", ".c4d", ".ztl", ".zpr", ".hipnc", ".skp", ".3dm", ".abc", ".usd", ".usda",
+        ".usdc", ".usdz", ".vrm", ".pmx", ".pmd", ".vmd",
         // audio and music projects
         ".flp", ".als", ".rpp", ".logicx", ".ptx", ".ptf", ".cpr", ".npr", ".mmpz", ".reapeaks"};
     return e;

@@ -94,7 +94,7 @@ struct QualityLimits {
     float lightScale = 1.0f;  // caps SceneSettings.lightScale, the size of the Light2D buffer as a share of the picture
     // Morph targets (M108).
     int maxActiveMorphTargets =
-        64;  // morph targets blended per mesh per frame (1..64): the ones with the largest weights win
+        64;  // morph targets blended per mesh per draw (1..64; a mesh may keep 256): the ones with the largest weights win
     // Animated crowds and far characters (M115.2, docs/animation/ANIMATION_3D.md, "Many characters of one model"). Distances are metres from the
     // rendering camera and the defaults are "never": 100000 m is past every world. An Animator with rateByDistance rebuilds its pose every step up to
     // animationFullRateDistance, every 2nd step up to animationBakedDistance and every 4th beyond it (time, events and the state machine always run);

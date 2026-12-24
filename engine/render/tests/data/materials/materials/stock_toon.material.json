@@ -1,0 +1,26 @@
+{
+  "format": "factoria.material/1",
+  "doc": "Test fixture: the stock toon material (a copy of tools/common/data/toon.surface.glsl) with an outline of no width.",
+  "shader": "shaders/stock_toon.surface.glsl",
+  "lighting": "custom",
+  "outline": "world",
+  "params": {
+    "shadeColor": { "type": "color", "default": [0.0, 0.0, 1.0, 1.0], "doc": "Blue shade, so the test finds it." },
+    "shadeFromBase": { "type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "doc": "The shade is the colour itself." },
+    "shadingShift": { "type": "float", "default": 0.0, "min": -1.0, "max": 1.0, "doc": "Moves the edge." },
+    "shadingToony": { "type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "doc": "A hard edge." },
+    "ambientFlat": { "type": "float", "default": 1.0, "min": 0.0, "max": 1.0, "doc": "Even ambient." },
+    "rimColor": { "type": "color", "default": [0.0, 0.0, 0.0, 1.0], "doc": "No rim." },
+    "rimPower": { "type": "float", "default": 5.0, "min": 0.1, "max": 50.0, "doc": "Rim width." },
+    "rimLift": { "type": "float", "default": 0.0, "min": -1.0, "max": 1.0, "doc": "Rim lift." },
+    "rimLighting": { "type": "float", "default": 0.0, "min": 0.0, "max": 1.0, "doc": "Unlit rim." },
+    "matcapColor": { "type": "color", "default": [0.0, 0.0, 0.0, 1.0], "doc": "No matcap." },
+    "outlineWidth": { "type": "float", "default": 0.0, "min": 0.0, "max": 0.2, "doc": "Width in metres." },
+    "outlineColor": { "type": "color", "default": [0.0, 1.0, 0.0, 1.0], "doc": "Green." }
+  },
+  "textures": {
+    "shadeTex": { "sampler": "linearRepeat", "doc": "Shade colour." },
+    "matcapTex": { "sampler": "linear", "doc": "Matcap." },
+    "rimTex": { "sampler": "linearRepeat", "doc": "Rim mask." }
+  }
+}

@@ -14,7 +14,7 @@ endif()
 target_sources(fa_tooling PRIVATE ${tooling_srcs})
 target_include_directories(fa_tooling PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # The Basis Universal encoder and stb_rect_pack make the compressed textures and atlases of `factoria export`.
-target_link_libraries(fa_tooling PUBLIC fa_ext_harfbuzz_subset fa_authoring fa_runtime PRIVATE fa_live fa_warnings fa_ext_basisu_encoder fa_ext_stb fa_ext_quickjs fa_ext_nanosvg fa_ext_clipper2)
+target_link_libraries(fa_tooling PUBLIC fa_ext_harfbuzz_subset fa_authoring fa_runtime PRIVATE fa_live fa_warnings fa_ext_basisu_encoder fa_ext_stb fa_ext_quickjs fa_ext_nanosvg fa_ext_clipper2 fa_ext_cgltf)
 if(MSVC)
     # nanosvg's implementation has unreachable code (nanosvg.h, the end of nsvg__convertToPixels). The optimizer reports
     # C4702 for it and does not honour #pragma warning around the include, so it is off on the command line for the two
@@ -73,7 +73,7 @@ list(APPEND FA_EMBED_SHADER_TEMPLATES ${FA_ROOT}/engine/render/shaders/color_spa
 # The VS Code extension of the script debugger (tools/vscode/): `factoria setup vscode` copies it into VS Code's extensions folder.
 file(GLOB FA_EMBED_VSCODE CONFIGURE_DEPENDS LIST_DIRECTORIES false ${FA_ROOT}/tools/vscode/*)
 # Which version added each component, field and command (fa/tooling/api_export.h).
-set(FA_EMBED_ALL ${CMAKE_CURRENT_SOURCE_DIR}/api_since.json ${CMAKE_CURRENT_SOURCE_DIR}/data/ad_networks.json ${FA_EMBED_DOCS} ${FA_EMBED_TEMPLATES} ${FA_EMBED_SCHEMAS} ${FA_EMBED_SKILLS} ${FA_EMBED_PLATFORMS} ${FA_EMBED_LICENSES}
+set(FA_EMBED_ALL ${CMAKE_CURRENT_SOURCE_DIR}/api_since.json ${CMAKE_CURRENT_SOURCE_DIR}/data/ad_networks.json ${CMAKE_CURRENT_SOURCE_DIR}/data/toon.surface.glsl ${FA_EMBED_DOCS} ${FA_EMBED_TEMPLATES} ${FA_EMBED_SCHEMAS} ${FA_EMBED_SKILLS} ${FA_EMBED_PLATFORMS} ${FA_EMBED_LICENSES}
     ${FA_EMBED_SHADER_TEMPLATES} ${FA_EMBED_VSCODE}
     # The macOS icon of the app `factoria setup launcher` writes (Linux uses platforms/linux/factoria.png, embedded above).
     ${FA_ROOT}/tools/editor/icon/factoria.icns
@@ -103,7 +103,7 @@ if(FA_BUILD_TESTS)
         add_executable(fa_test_tooling ${tooling_tests} ${FA_ROOT}/cmake/doctest_main.cpp)
         target_link_libraries(fa_test_tooling PRIVATE fa_tooling fa_ai fa_live fa_ext_doctest fa_warnings fa_ext_cgltf fa_ext_basisu_encoder fa_ext_quickjs)  # script_instrument_test.cpp runs the instrumented code in QuickJS; # export_web_test.cpp unzips with its miniz; api_since_test.cpp registers ai.* like the CLI
         fa_allow_duplicate_libraries(fa_test_tooling)
-        target_include_directories(fa_test_tooling PRIVATE ${FA_GENERATED_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)  # fa_test_paths.h: FA_REPO_ROOT; src: export_script_commands_test.cpp tests the private player_commands.h
+        target_include_directories(fa_test_tooling PRIVATE ${FA_GENERATED_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src ${FA_ROOT}/engine/render/src)  # fa_test_paths.h: FA_REPO_ROOT; src: export_script_commands_test.cpp tests the private player_commands.h; render/src: geo_cache_play_test.cpp reads the velocity image and tests the frame stream
         # One process ran all the test cases one after another and took 100 s (more than any other test of the suite; 20 minutes
         # under ASan), so the files are split over five ctest entries that `ctest -j` runs at the same time, each in its own
         # process (temp folders are named after the process id; nothing else is shared, see docs/design/ARCHITECTURE.md, "Testing"):

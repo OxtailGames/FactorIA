@@ -238,7 +238,7 @@ void RtScene::release() {
     maxInstances_ = 0;
     stats_ = {};
     warnedCap_ = warnedSkinned_ = warnedBlasMake_ = warnedBlasBuild_ = warnedTlasMake_ = warnedTlasBuild_ =
-        warnedBuffers_ = warnedRead_ = warnedSkinKernel_ = false;
+        warnedBuffers_ = warnedRead_ = warnedSkinKernel_ = warnedGeoCache_ = false;
     graveyard_.clear();
 }
 
@@ -444,7 +444,7 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
     stats_.skinnedInstances = stats_.morphedInstances = 0;
     stats_.cap = cap_;
     if (!device_) return;
-    paletteCount_ = 0;
+    paletteRows_.clear();
     morphLists_.clear();
     morph_evict_names(morphNames_, frameCounter_, kMorphNameCacheMax);
     items_.reserve(opaque.size() + blended.size());
@@ -479,6 +479,18 @@ void RtScene::collect(const std::vector<MeshItem>& opaque, const std::vector<Mes
                                       "cast no ray-traced shadow and appear in no reflection. Hint: nothing to fix for "
                                       "a crowd; a character that "
                                       "must appear in ray-traced reflections is an entity with its own Animator.");
+                }
+                continue;
+            }
+            if (mi.geoCache) {  // new vertices every frame: a BLAS would be built again for each (docs/assets)
+                if (casts) ++stats_.untracedCasters;
+                if (!warnedGeoCache_) {
+                    warnedGeoCache_ = true;
+                    FA_WARN("render",
+                            "Ray tracing scene: the meshes of GeometryCache components are left out of the "
+                            "acceleration structure, so they cast no ray-traced shadow and appear in no "
+                            "ray-traced reflection (shadow maps and screen-space effects still see them). Hint: "
+                            "nothing to fix in the project.");
                 }
                 continue;
             }

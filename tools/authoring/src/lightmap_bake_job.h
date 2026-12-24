@@ -3,7 +3,7 @@
 //   make_plan   (main thread)  reads the World: the MeshRenderers that are lit or that shadow, the lights, the sky, the settings. It makes
 //                              plain data, so the bake never touches the World again and a scene change cannot reach it.
 //   execute     (any thread)   loads the geometry (and the unwrap) of each mesh, gives each lit entity a square of a page, builds the BakeScene,
-//                              runs bake_lightmap (fa/scene/lightmap_bake.h) and writes the .hdr pages and the manifest. It checks the cancel
+//                              runs bake_lightmap (fa/scene/lightmap_bake.h) and writes the .hdr (or .exr) pages and the manifest. It checks the cancel
 //                              flag of its thread (CommandCancelScope) in every phase and reports its progress through `report`.
 //
 // docs/design/ARCHITECTURE_BAKING.md, "The lightmap.bake commands", has the rules (what is mapped, the page layout, the file names).
@@ -39,6 +39,7 @@ struct Options {
     int maxPageSize = 2048;      // the largest side of a page, 16..8192
     SkyChoice sky = SkyChoice::Auto;
     DeviceChoice device = DeviceChoice::Cpu;
+    bool exrPages = false;  // the pages are OpenEXR (half floats, ZIP) and not Radiance .hdr
     BakeSettings settings;  // maxAtlasSize follows maxPageSize
 };
 
@@ -65,7 +66,7 @@ struct Plan {
     ProbeSet
         probes;  // the LightProbeGroups of the scene as positions (no light yet): baked as the phase "probes" of the same job
     BakeSky sky;                    // gradient / constant sky; also the fallback
-    std::string environmentMap;     // SkyChoice::Environment: the .hdr to load (the job does)
+    std::string environmentMap;     // SkyChoice::Environment: the .hdr or .exr to load (the job does)
     float environmentScale = 1;     // its multiplier (SceneSettings.environmentIntensity)
     float environmentRotation = 0;  // the baker's rotationDeg (already offset, see lightmap_bake_job.cpp)
     std::string settingsHash;       // of everything that changes the result: settings, lights, sky, meshes

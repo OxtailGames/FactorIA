@@ -1,5 +1,5 @@
 """Writes skinned_two_skins.gltf: two square columns (3 rings of 4 vertices at y = 0, 1, 2, 0.5 wide) that are two meshes of one model,
-each with its OWN skin of 128 joints (the most the loader takes), so an Animator of this model has two palettes of 384 texels (M115.1: the
+each with its OWN skin of 128 joints, so an Animator of this model has two palettes of 384 texels (M115.1: the
 palette of skin 1 starts 384 texels after the one of skin 0, fa_skin_info.x of the part).
 
 Column "Left" (mesh 0, skin 0) stands at x = -1, column "Right" (mesh 1, skin 1) at x = +1. Each skin is [Root, 126 joints that carry nothing,

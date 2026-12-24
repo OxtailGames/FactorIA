@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/render/probe.h"
 #include "fa/runtime/engine.h"
@@ -258,4 +259,34 @@ TEST_CASE("probe.bake: writes the page and the manifest, is deterministic, and a
     CHECK(e.world().get<ReflectionProbe>(e.world().find("lobby"))->bakedMap.empty());
     CHECK(r.result["hash"] == hash2);  // the same picture: the same page bytes under the other manifest's name
     CHECK(stdfs::exists(p.dir / "scenes/other.probe.json"));
+}
+
+TEST_CASE("probe.bake: format exr writes an .exr page, and the next .hdr bake takes it away") {
+    TempProject p("exr");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    auto bad = c.call("probe.bake", Json{{"entity", "lobby"}, {"format", "png"}});
+    REQUIRE_FALSE(bad.ok);
+    CHECK(bad.error.dump().find("/format") != std::string::npos);
+    CHECK(p.files() == std::vector<std::string>{"main.scene.json"});
+    auto r = c.call("probe.bake", Json{{"entity", "lobby"}, {"format", "exr"}});
+    if (no_graphics(r) || (!r.ok && r.error.dump().find("RGBA16F") != std::string::npos)) {
+        MESSAGE("no GPU with RGBA16F targets on this machine: the bake was not run");
+        return;
+    }
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    const std::string page = r.result["page"].get<std::string>();
+    CHECK(fs::extension(page) == ".exr");
+    auto img = load_exr(page);
+    REQUIRE_MESSAGE(img.ok(), img.error().message);
+    CHECK(img->channels == 3);
+    auto again = c.call("probe.bake", Json{{"entity", "lobby"}});
+    REQUIRE_MESSAGE(again.ok, again.error.dump());
+    const std::string hdr = again.result["page"].get<std::string>();
+    CHECK(fs::extension(hdr) == ".hdr");
+    const auto files = p.files();
+    for (const std::string& f : files) CHECK(fs::extension(f) != ".exr");
+    e.shutdown();
 }

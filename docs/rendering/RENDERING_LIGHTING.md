@@ -115,7 +115,7 @@ invisible next to the 2 % the fit itself has.
 | `shadowDistance` | metres, 0..100000 | 0 (the engine's own fit) | drawn (M73.2a) |
 | `shadowAtlasSize` | 512..8192 texels per side, the most the atlas may have | 4096 | drawn (M73.2a) |
 | `contactShadows` | bool | false | drawn (M73.2c): the master switch of the lights' `contactShadowLength`, see "Contact shadows" (needs a GPU that can sample the depth) |
-| `environmentMap`, `environmentIntensity`, `environmentRotation` | an equirectangular `.hdr` file; 0..100; degrees | none, 1, 0 | drawn (M73-P3a-2, see "The environment map") |
+| `environmentMap`, `environmentIntensity`, `environmentRotation` | an equirectangular `.hdr` or `.exr` file; 0..100; degrees | none, 1, 0 | drawn (M73-P3a-2, see "The environment map") |
 | `environmentBackground` | bool: draw the map as the background too | true | M73-P3a-2 |
 | `skyModel` | `gradient`, `physical` | `gradient` | M73-P3d (drawn, see "The physical sky") |
 | `lightmaps` | a `.lightmap.json` file | none | M73.4a |
@@ -195,7 +195,7 @@ The physical sky draws a moon and stars, in the picture only. `TimeOfDay` writes
 
 ## The environment map (M73-P3a-2)
 
-`SceneSettings.environmentMap` is a Radiance `.hdr` panorama. It is the background of the scene and the image-based lighting of every
+`SceneSettings.environmentMap` is a Radiance `.hdr` or OpenEXR `.exr` panorama ([ASSETS_EXR.md](../assets/ASSETS_EXR.md)). It is the background of the scene and the image-based lighting of every
 mesh: the ambient light, and what a metal or glossy surface reflects, come from the picture. Import one with
 `assets.import {"source": "C:/art/sky.hdr"}` (it lands in `assets/hdri/`, kind `hdri` in `assets.list`) and set the field to its path.
 

@@ -9983,6 +9983,11 @@ declare module "factoria" {
      */
     materialColors: any;
     /**
+     * Materials per part of a glTF model, an object keyed by glTF material name: {"Hair": "materials/hair.material.json"}. The sub-meshes of a named material are drawn with that *.material.json, the others with `material`. Each distinct file is a draw of its own, and `materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a "sprite", "sky", "post" or "compute" material, or a material with buffers is drawn with the engine's shader. `factoria validate` checks the names and the files. Ignored by built-in shapes. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.77.0
+     */
+    materials: any;
+    /**
      * Lower-detail meshes the renderer swaps in with distance, an array ordered from the nearest: [{"mesh": "assets/models/lamp.lod1.glb", "distance": 12}, {"mesh": "assets/models/lamp.lod2.glb", "distance": 30}]. From the camera distance (metres, between the camera and the entity's origin) of an entry on, that mesh is drawn instead of `mesh`; farther entries win. `mesh` itself is the full-detail one. `model.bake` writes these files and the prefab that sets this field when a model document has gameReady.lods (docs/MODELING.md). An entry that is not an object with a `mesh` string and a `distance` number is ignored. Colliders and picking keep using `mesh`. Entities that differ only in their LOD are drawn in the batch of the mesh they show. With lodMode "screenSize" an entry takes {"mesh": ..., "screenSize": 0.25} instead of `distance`: the screen size 0..1 (see lodMode: the bounding sphere's diameter over the height of the view at that distance), below which that mesh replaces the one before it (entries ordered from the largest screenSize to the smallest). The camera of the main view chooses the level, and the shadows and the probe and GI captures draw the level it chose; a split-screen camera chooses for its own view. With lodCrossFade above 0 the switch fades (see lodCrossFade). Returns a plain-object COPY; assign a new value to write.
      * @since 0.16.0
      */
@@ -10462,7 +10467,7 @@ declare module "factoria" {
      */
     update: "everyFrame" | "timeSliced" | "onDemand";
     /**
-     * Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr pages next to it). Empty = not baked. A baked probe whose file is missing or older than its format logs one warning and stays empty; the file is watched and reloaded when it changes. (asset path: any)
+     * Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr or .exr pages next to it). Empty = not baked. A baked probe whose file is missing or older than its format logs one warning and stays empty; the file is watched and reloaded when it changes. (asset path: any)
      * @since 0.33.0
      */
     bakedMap: string;
@@ -11086,6 +11091,115 @@ declare module "factoria" {
      */
     get weights(): Float32Array;
     set weights(value: Float32Array | readonly number[]);
+  }
+  /**
+   * Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.
+   * 
+   * Category: 3D
+   * @since 0.77.0
+   */
+  export interface GeometryCacheComponent {
+    /**
+     * Project-relative path of the .fageo (assets.import makes one from an Alembic file). (asset path: geometryCache)
+     * @since 0.77.0
+     */
+    cache: string;
+    /**
+     * Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.
+     * @since 0.77.0
+     */
+    track: string;
+    /**
+     * A *.material.json used by every material slot `materials` does not name. Empty = the standard material with `color`, `texture`, `metallic`, `roughness` and `normalMap`. (asset path: material)
+     * @since 0.77.0
+     */
+    material: string;
+    /**
+     * Materials by slot name of the cache: {"cloth": "materials/cloth.material.json"}. assets.inspect lists the slot names of each track. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.77.0
+     */
+    materials: any;
+    /**
+     * Base color texture. Empty = none. (asset path: texture)
+     * @since 0.77.0
+     */
+    texture: string;
+    /**
+     * Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs. (asset path: texture)
+     * @since 0.77.0
+     */
+    normalMap: string;
+    /**
+     * Base color, multiplied with the texture and the cache's vertex colors.
+     * @since 0.77.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * 0 = dielectric, 1 = metal.
+     * @since 0.77.0
+     */
+    metallic: number;
+    /**
+     * 0 = mirror, 1 = matte.
+     * @since 0.77.0
+     */
+    roughness: number;
+    /**
+     * Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to seek or scrub (a timeline or an animation clip can drive it, with `playing` false).
+     * @since 0.77.0
+     */
+    time: number;
+    /**
+     * Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.
+     * @since 0.77.0
+     */
+    speed: number;
+    /**
+     * false = `time` stays where it is.
+     * @since 0.77.0
+     */
+    playing: boolean;
+    /**
+     * At the end of the range: once = stop there, set `playing` false and send `geocache.finished` (set `time` back to play it again); loop = start over; pingpong = play back and forth.
+     * @since 0.77.0
+     */
+    loop: "once" | "loop" | "pingpong";
+    /**
+     * Set by the clock: a pingpong is on its returning half. Leave it alone.
+     * @since 0.77.0
+     */
+    backwards: boolean;
+    /**
+     * First second of the range that plays.
+     * @since 0.77.0
+     */
+    startTime: number;
+    /**
+     * Last second of the range that plays. 0 = the last frame.
+     * @since 0.77.0
+     */
+    endTime: number;
+    /**
+     * Blend between frames (tracks whose topology changes move by their velocities instead). false = hold each frame until the next.
+     * @since 0.77.0
+     */
+    interpolate: boolean;
+    /**
+     * Cast shadows from shadow-casting lights.
+     * @since 0.77.0
+     */
+    castShadows: boolean;
+    /**
+     * Receive shadows from shadow-casting lights.
+     * @since 0.77.0
+     */
+    receiveShadows: boolean;
+    /**
+     * Where the frames are while it plays. stream = read from the file as they are needed, the vertices made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex shader: no CPU work per frame and entities of one cache at different times draw instanced; needs a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames are read on the workers while the track streams, then it changes over. assets.inspect says which each track gets and why.
+     * @since 0.77.0
+     */
+    playback: "auto" | "stream" | "gpu";
   }
   /**
    * Puts the entity under 2D physics (Box2D). Pair it with a Collider2D. Positions are simulated in world units; gravity comes from the scene settings (gravity2D).
@@ -15918,7 +16032,7 @@ declare module "factoria" {
      */
     chains: any;
     /**
-     * Spheres the chains stay out of, so hair does not go through the head or a cape through the back. An array of objects {bone, offset, radius}: the sphere is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). Returns a plain-object COPY; assign a new value to write.
+     * Spheres and capsules the chains stay out of, so hair does not go through the head or a skirt through the legs. An array of objects {bone, offset, radius, tail}: the collider is fixed to `bone` (canonical rig.bake name), its centre `offset` ([x, y, z], model units, in the bone's own frame) from the bone's head, `radius` in model units (default 0.05). With `tail` (like `offset`) it is a capsule from `offset` to `tail`; without it, a sphere. Returns a plain-object COPY; assign a new value to write.
      * @since 0.48.0
      */
     colliders: any;
@@ -17121,7 +17235,7 @@ declare module "factoria" {
      */
     contactShadows: boolean;
     /**
-     * An HDR image (.hdr, equirectangular: twice as wide as it is tall) of the surroundings. It lights and reflects in every mesh (image-based lighting, baked on the GPU into the same cubes a sky uses), and it is drawn as the background too unless a skyMaterial is set or environmentBackground is off. It wins over the sky's own lighting (a skyMaterial or the physical sky) but not over a skyMaterial's background. Empty (default) = the sky material, the physical sky or the gradient. Pictures wider than 4096 are shrunk when loaded; values are limited to 60000 and one sample of the blur to 64, so a sun in the picture does not speckle the reflections. Import one with assets.import; render.supports {"feature": "environmentMap"} says whether the GPU can. (asset path: hdri)
+     * An HDR image (.hdr or .exr, equirectangular: twice as wide as it is tall) of the surroundings. It lights and reflects in every mesh (image-based lighting, baked on the GPU into the same cubes a sky uses), and it is drawn as the background too unless a skyMaterial is set or environmentBackground is off. It wins over the sky's own lighting (a skyMaterial or the physical sky) but not over a skyMaterial's background. Empty (default) = the sky material, the physical sky or the gradient. Pictures wider than 4096 are shrunk when loaded; values are limited to 60000 and one sample of the blur to 64, so a sun in the picture does not speckle the reflections. Import one with assets.import; render.supports {"feature": "environmentMap"} says whether the GPU can. (asset path: hdri)
      * @since 0.33.0
      */
     environmentMap: string;
@@ -17259,7 +17373,7 @@ declare module "factoria" {
      */
     occlusionMode: "cpu" | "gpu" | "auto";
     /**
-     * The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, next to its .hdr pages) that says, per entity, which rectangle of which page lights it. The renderer loads it with the scene and reloads it when a file changes; an entity listed in it (and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient light, and lights with mode baked stop lighting it. "" (default) = no lightmap. A missing or invalid manifest is reported (render.assets) and the scene is drawn without it. docs/rendering/RENDERING_LIGHTMAPS.md. (asset path: any)
+     * The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, next to its .hdr or .exr pages) that says, per entity, which rectangle of which page lights it. The renderer loads it with the scene and reloads it when a file changes; an entity listed in it (and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient light, and lights with mode baked stop lighting it. "" (default) = no lightmap. A missing or invalid manifest is reported (render.assets) and the scene is drawn without it. docs/rendering/RENDERING_LIGHTMAPS.md. (asset path: any)
      * @since 0.33.0
      */
     lightmaps: string;
@@ -17386,6 +17500,7 @@ declare module "factoria" {
     Crowd: CrowdComponent;
     MotionMatcher: MotionMatcherComponent;
     MorphWeights: MorphWeightsComponent;
+    GeometryCache: GeometryCacheComponent;
     RigidBody2D: RigidBody2DComponent;
     Collider2D: Collider2DComponent;
     Joint2D: Joint2DComponent;
@@ -17477,7 +17592,7 @@ declare module "factoria" {
     Billboard: { mode?: "none" | "spherical" | "cylindrical"; alphaCutoff?: number; castShadows?: boolean; receiveShadows?: boolean; unlit?: boolean; pixelsPerUnit?: number };
     VoxelVolume: { document?: string; frame?: number; voxelSize?: number; smooth?: boolean; collision?: boolean; castShadows?: boolean; lodDistances?: Float32Array; sizeX?: number; sizeY?: number; sizeZ?: number; voxels?: Uint8Array };
     LevelGeometry: { document?: string; enabled?: boolean; collision?: "none" | "mesh"; occluders?: boolean; castShadows?: boolean; lightmapScale?: number; guideEntity?: EntityLike; baked?: string };
-    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
+    MeshRenderer: { mesh?: string; texture?: string; normalMap?: string; normalScale?: number; color?: ColorLike; tint?: ColorLike; metallic?: number; roughness?: number; emissive?: ColorLike; emissiveStrength?: number; unlit?: boolean; castShadows?: boolean; receiveShadows?: boolean; uvScale?: Vec2Like; material?: string; materialParams?: any; materialColors?: any; materials?: any; lods?: any; instances?: number; instanceBounds?: number; lightmapScale?: number; contributeGI?: boolean; receiveGI?: boolean; probeAnchor?: EntityLike; clearcoat?: number; clearcoatRoughness?: number; sheenColor?: ColorLike; sheenRoughness?: number; anisotropy?: number; anisotropyRotation?: number; hair?: number; hairShift?: number; hairSecondaryShift?: number; hairSecondaryColor?: ColorLike; hairWrap?: number; hairFlowMap?: boolean; leafTransmission?: number; leafTransmissionColor?: ColorLike; leafBacklightFalloff?: number; specular?: number; ior?: number; transmission?: number; thickness?: number; attenuationColor?: ColorLike; attenuationDistance?: number; subsurface?: number; subsurfaceRadius?: number; subsurfaceColor?: ColorLike; receiveDecals?: boolean; decalLayer?: number; weatherResponse?: number; windStrength?: number; windFrequency?: number; sceneWind?: number; branchWind?: number; leafWind?: number; windStiffness?: number; lodMode?: "distance" | "screenSize"; lodCrossFade?: number; impostor?: string; impostorDistance?: number; vertexSnap?: number; affine?: "inherit" | "off" | "on"; filter?: "inherit" | "linear" | "nearest"; colorDepth?: number; colorDither?: "inherit" | "off" | "on" };
     Light: { type?: "directional" | "point" | "spot" | "area"; color?: ColorLike; intensity?: number; range?: number; spotAngle?: number; castShadows?: boolean; innerAngle?: number; shape?: "rectangle" | "disc" | "tube"; size?: Vec2Like; cookie?: string; ies?: string; shadowResolution?: number; shadowBias?: number; shadowNormalBias?: number; shadowFilter?: "pcf" | "hard" | "pcss"; shadowSoftness?: number; shadowDistance?: number; mode?: "realtime" | "baked" | "mixed"; volumetric?: number; contactShadowLength?: number };
     Decal: { albedo?: string; normal?: string; color?: ColorLike; opacity?: number; normalStrength?: number; angleFade?: number; sortOrder?: number; layers?: number };
     ReflectionProbe: { mode?: "baked" | "realtime"; boxSize?: Vec3Like; boxOffset?: Vec3Like; blendDistance?: number; importance?: number; resolution?: number; nearPlane?: number; farPlane?: number; clear?: "sky" | "color"; clearColor?: ColorLike; showTags?: any; hideTags?: any; update?: "everyFrame" | "timeSliced" | "onDemand"; bakedMap?: string; intensity?: number; boxProjection?: boolean };
@@ -17490,6 +17605,7 @@ declare module "factoria" {
     Crowd: { model?: string; clips?: any; impostor?: string; count?: number; spawnArea?: any; goal?: Vec3Like; goals?: any; bounds?: any; cellSize?: number; speed?: number; maxSpeed?: number; radius?: number; avoidance?: number; neighbourRadius?: number; maxNeighbours?: number; seed?: number; tint?: number };
     MotionMatcher: { database?: string; weights?: any; searchInterval?: number; blendTime?: number; footLock?: boolean; followController?: boolean; desiredVelocity?: Vec3Like; desiredFacing?: number; mirror?: boolean };
     MorphWeights: { names?: any; weights?: Float32Array };
+    GeometryCache: { cache?: string; track?: string; material?: string; materials?: any; texture?: string; normalMap?: string; color?: ColorLike; metallic?: number; roughness?: number; time?: number; speed?: number; playing?: boolean; loop?: "once" | "loop" | "pingpong"; backwards?: boolean; startTime?: number; endTime?: number; interpolate?: boolean; castShadows?: boolean; receiveShadows?: boolean; playback?: "auto" | "stream" | "gpu" };
     RigidBody2D: { type?: "static" | "dynamic" | "kinematic"; gravityScale?: number; linearDamping?: number; angularDamping?: number; fixedRotation?: boolean; bullet?: boolean; velocity?: Vec2Like; angularVelocity?: number };
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
@@ -18182,7 +18298,7 @@ declare module "factoria:test" {
      * What the renderer drew in the picture now, drawing a frame first when none has been drawn since the last change (a headless test may not have drawn one; game.state().renderStats stays zero until a frame is drawn). sprites counts each Sprite and each SpriteStack drawn (a stack once); stacks counts the SpriteStack entities drawn and stackSlices their slices (quads), all summed over the cameras. triangles and lights (the 3D lights, up to 1024 of the most relevant, 32 of them directional) count the main pass (lightsDropped are the ones over those limits, lightsCulled the local lights whose range is outside the view; lightClusters is the clusters of the view, lightClusterEntries the light-list entries they hold, lightMaxPerCluster the longest list, lightClusterClipped the entries lost to the limits of 128 lights per cluster and 524288 entries per view: 0 is normal; decals the Decal components drawn, decalsDropped those left out: over 256 per view, or a texture that is unreadable or does not fit the atlas; decalClusterClipped the decal-list entries lost to 32 per cluster and 131072 per view: 0 is normal; volumetricCameras the cameras that drew the volumetric fog, volumetricLights the lights whose shafts they drew and volumetricLightsDropped the lights with Light.volumetric above 0 that the quality setting left out), lights2d the Light2D lights shading 2D visuals (at most 256: directional first, then the point lights that reach the camera view; lights2dDropped are the ones left out; lights2dShadowed the ones given a shadow, castShadows, at most 32; sceneCopies the copies of the picture drawn so far that Water2D, DistortionZone2D and sprite materials that call fa_scene_color made, at most 8 per camera: 0 when nothing reads it; terrainTiles the Terrain tiles drawn in the main pass and terrainTriangles their triangles, also counted in triangles but not in meshes; occluders, occlusionTests and meshesOccluded count the CPU occlusion culling of M75.2 (the Occluders rasterised, the meshes tested, the ones hidden; 0 with no enabled Occluder); portalsVisited (the distinct open OcclusionPortals the camera's walk went through) and meshesCulledByArea (the meshes left out because no chain of open portals leads to their area) count the area and portal culling (0 with no enabled OcclusionArea); lodCrossFades counts the meshes drawn as one level of a dithered LOD cross-fade, over every camera (an entity fading from one level to another counts two); hlodProxies the HLOD proxy meshes drawn (a LodGroup past its hlodThreshold draws its hlodProxy instead of its children; and the proxy of a streamed cell that is not loaded); impostors the cards of MeshRenderer.impostor drawn in the main pass, counted in impostors and not in meshes; foliageInstances the instances of Foliage drawn in the main pass (they are counted here and not in meshes) and foliageInstancesCulled the instances left out of the picture (outside the view, behind an Occluder, beyond fadeEnd, or past the 262144 a camera takes at once; one kept only for the shadow maps counts too; both 0 with no Foliage; crowdFull, crowdBaked and crowdImpostors the agents of every Crowd the main camera handed to the frame in each tier (Full and Baked ones are also in meshes, the cards also in impostors), crowdDropped the agents left out (past QualityLimits.maxCrowdAgents, where the nearest stay, or of a Crowd whose model or clips cannot be drawn) and crowdDrawCalls the draw calls of batches that start with a crowd agent, also in drawCalls; all 0 with no Crowd)), shadowCasters the meshes drawn into the shadow map, sortKeyFallbacks how many times since the renderer started the 3D scene (a frame, or a capture of one entity) had more distinct meshes, textures or materials than a sort key holds, so its opaque meshes were sorted by the slower comparator (same picture; 0 is normal; it only grows), textureMB the texture memory (GPU, plus the CPU copies kept for decals), width and height the size the game is drawn at (design size * window.renderScale * the upscaler quality's scale * the dynamic resolution's factor; the HUD and the screenshot are at the design size), dynamicScale that factor (1 while window.dynamicResolution is off) and frameMs the frame time it measures in ms (0 while off or headless; a measurement, not simulation state). The numbers perf.measure records and perf.check budgets. Throws without graphics. Example: expect(game.renderStats().triangles).toBeLessThan(200000).
      * @since 0.3.0
      */
-    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
+    renderStats(): { drawCalls: number; sprites: number; stacks: number; stackSlices: number; shapes: number; textGlyphs: number; particles: number; meshes: number; meshesCulled: number; meshBatches: number; triangles: number; views: number; shadowCasters: number; lights: number; lightsDropped: number; lightsCulled: number; lightClusters: number; lightClusterEntries: number; lightClusterClipped: number; lightMaxPerCluster: number; decals: number; decalsDropped: number; decalClusterClipped: number; volumetricCameras: number; volumetricLights: number; volumetricLightsDropped: number; lights2d: number; lights2dDropped: number; lights2dShadowed: number; sceneCopies: number; occluders: number; occlusionTests: number; meshesOccluded: number; portalsVisited: number; meshesCulledByArea: number; lodCrossFades: number; hlodProxies: number; impostors: number; terrainTiles: number; terrainTriangles: number; foliageInstances: number; foliageInstancesCulled: number; crowdFull: number; crowdBaked: number; crowdImpostors: number; crowdDropped: number; crowdDrawCalls: number; geometryCaches: number; geometryCacheVertices: number; geometryCacheBytes: number; materials: number; materialFallbacks: string[]; sortKeyFallbacks: number; textureMB: number; width: number; height: number; renderScale: number; dynamicScale: number; frameMs: number };
     /**
      * Pretends the player's system has these accessibility settings: game.accessibility follows at once. Keys left out are the defaults (textScale 1, the others false); textScale is clamped to 0.5 - 4. An unknown key (with a suggestion), a non-boolean or a textScale that is not a number above 0 throws. Reset to the defaults before every test. Example: game.setAccessibility({ textScale: 1.5, reduceMotion: true }).
      * @since 0.2.0

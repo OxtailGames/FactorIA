@@ -43,6 +43,7 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Crowd](components/3d.md#crowd): A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). _Since 0.70.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
 - [Foliage](components/3d.md#foliage): Thousands of copies of a few meshes (grass, flowers, rocks) drawn with GPU instancing from a data file of positions, rotations, scales and mesh indices, with wind, a fade-out and LODs. _Since 0.35.0._
+- [GeometryCache](components/3d.md#geometrycache): Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). _Since 0.77.0._
 - [IK3D](components/3d.md#ik3d): 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"). _Since 0.16.0._
 - [LevelGeometry](components/3d.md#levelgeometry): A level made of brushes (a greybox: boxes, wedges, cylinders, stairs, arches and extruded polygons that add solid or cut it away) drawn in 3D. _Since 0.73.0._
 - [Light](components/3d.md#light): A light source for 3D meshes.
@@ -266,9 +267,9 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.generate_sprite_sheet`](commands/assets.md#assetsgenerate_sprite_sheet-modifies-state): Generate a sprite sheet (a grid of animation frames) and record its layout for SpriteAnimator. _Since 0.1.6._
 - [`assets.generate_texture`](commands/assets.md#assetsgenerate_texture-modifies-state): Make a material texture (paper, parchment, wood, planks, leather, fabric, stone, brick, tiles, cobble, concrete, plaster, metal, dirt, bark, leaf, grass, moss, pebbles, strata, noise, gradient, vignette) offline: a seeded PNG, no provider and no key. _Since 0.4.0._
 - [`assets.generate_voice`](commands/assets.md#assetsgenerate_voice-modifies-state): Generate spoken audio from text with the voice asset provider and record where it came from. _Since 0.1.6._
-- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
+- [`assets.import`](commands/assets.md#assetsimport-modifies-state): Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, VRM, Alembic, USD, PNG, WAV, glTF, MP4...) into the project's assets/ folder and record where it came from. _Since 0.1.6._
 - [`assets.import_gif`](commands/assets.md#assetsimport_gif-modifies-state): Turn an animated GIF into a sprite sheet PNG with its `sheet` entry: one clip, the frame delays kept. _Since 0.51.0._
-- [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made: the recipe inside a baked PNG, compared with assets.json. _Since 0.51.0._
+- [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
 - [`assets.optimize_report`](commands/assets.md#assetsoptimize_report): Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory. _Since 0.54.0._
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
@@ -372,6 +373,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`lightmap.bake_start`](commands/assets.md#lightmapbake_start-modifies-state): Start a lightmap bake in the background and get a job id; poll lightmap.bake_status, stop it with lightmap.bake_cancel. _Since 0.33.0._
 - [`lightmap.bake_status`](commands/assets.md#lightmapbake_status-modifies-state): The state of a bake job: running with a phase and progress, or done with its result, failed or cancelled. _Since 0.33.0._
 - [`model.bake`](commands/assets.md#modelbake-modifies-state): Build model documents into .glb files next to them (only the missing or stale ones unless forced), with their recipe in assets.json. _Since 0.16.0._
+- [`model.bake_cache`](commands/assets.md#modelbake_cache-modifies-state): Record an animated entity (skinned, morphed, spring bones, moving or procedural meshes) into a .fageo geometry cache. _Since 0.77.0._
 - [`model.bake_impostor`](commands/assets.md#modelbake_impostor-modifies-state): Bake an impostor atlas of a model: pictures from many directions that a camera-facing quad shows far away. _Since 0.35.0._
 - [`model.bake_maps`](commands/assets.md#modelbake_maps-modifies-state): Bake a model's ambient occlusion, curvature, thickness, position and normal maps in its UV atlas and measure them (nothing is written): what texturing masks are built from. Returns the maps as pictures. _Since 0.16.0._
 - [`model.check`](commands/assets.md#modelcheck): Measure a model document's mesh for faults an artist finds by eye: scale, origin, flipped or inconsistent triangles, open and non-manifold edges, degenerate triangles, platform budgets. Each finding says where, what and how to fix. _Since 0.16.0._
@@ -631,7 +633,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`render.occlusion`](commands/game.md#renderocclusion-modifies-state): The occlusion culling of the last frame (CPU Occluders and the GPU depth pyramid): Occluders rasterised, meshes tested and hidden; optionally the depth picture as a PNG. _Since 0.35.0._
 - [`render.output`](commands/game.md#renderoutput): What the game window shows: the standard range or HDR, in which encoding, and what the display can do. _Since 0.31.0._
 - [`render.path_tracer`](commands/game.md#renderpath_tracer-modifies-state): Reads or changes the path tracer: a path-traced reference picture that replaces the lit colour of the main camera. _Since 0.39.0._
-- [`render.pathtrace`](commands/game.md#renderpathtrace-modifies-state): Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG). _Since 0.39.0._
+- [`render.pathtrace`](commands/game.md#renderpathtrace-modifies-state): Renders the scene from the main camera with the path tracer until it converges and writes the image (PNG or EXR). _Since 0.39.0._
 - [`render.pick`](commands/game.md#renderpick): Which entities draw a design-space pixel of the picture, topmost first. _Since 0.4.0._
 - [`render.probe_refresh`](commands/game.md#renderprobe_refresh-modifies-state): Capture a realtime reflection probe again (or every realtime probe) as soon as the frame budget allows. _Since 0.33.0._
 - [`render.probes`](commands/game.md#renderprobes): The reflection probes the renderer keeps: the atlas, each probe's tile, state and last capture. _Since 0.33.0._
@@ -682,6 +684,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`material.texture.create`](commands/material.md#materialtexturecreate-modifies-state): Add a texture to a material file (the Graph panel's "+"). _Since 0.32.0._
 - [`material.texture.delete`](commands/material.md#materialtexturedelete-modifies-state): Remove a texture from a material file; refused while graph nodes read it unless forced. _Since 0.32.0._
 - [`material.texture.rename`](commands/material.md#materialtexturerename-modifies-state): Rename a texture of a material file and the graph nodes that read it. _Since 0.32.0._
+- [`material.toon`](commands/material.md#materialtoon-modifies-state): Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader. _Since 0.77.0._
 
 ### [physics](commands/physics.md)
 
@@ -837,6 +840,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`scene.copy_entities`](commands/scene.md#scenecopy_entities): Write entities of the running world, with their subtrees, as one JSON text. _Since 0.30.0._
 - [`scene.destroy`](commands/scene.md#scenedestroy-modifies-state): Destroy an entity and its children.
 - [`scene.diff`](commands/scene.md#scenediff): See what changed in a scene: entities added, removed and changed, field by field. _Since 0.61.0._
+- [`scene.export_usd`](commands/scene.md#sceneexport_usd-modifies-state): Write the open scene, or a scene or prefab file, as USD (.usda with textures, or .usdz). _Since 0.77.0._
 - [`scene.format`](commands/scene.md#sceneformat-modifies-state): Rewrite scene and prefab files in the canonical compact layout, without loading them.
 - [`scene.get_entity`](commands/scene.md#sceneget_entity): Get one entity with every component field (including defaults and runtime values) and its revision.
 - [`scene.import_ascii`](commands/scene.md#sceneimport_ascii-modifies-state): Build a Tilemap level and the objects standing on it (coins, enemies, spawn points) from ASCII rows and a legend.

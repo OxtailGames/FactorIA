@@ -137,6 +137,7 @@ per asset, with its path, the JSON pointer into `assets.json` and the `assets.se
 | `unknownLicense`: a `licenseId` the table does not know, or a `license` text that is not an SPDX id (the finding says the id it probably is) | warning |
 | `attributionMissing`: the licence asks for a credit and the record has no `attribution` and no `author` | warning |
 | `shareAlike`, `noDerivatives`: what the licence asks of the game, to read before you sell it | warning |
+| `noRedistribution`: the words of the licence say the asset may not be redistributed ("redistribution prohibited", "no redistribution"), and a game carries its assets; `assets.import` writes such words for a VRM character that says so | warning |
 
 `"error"` stops the export before anything is written when there is an error finding, with the list, the fix and how to
 switch to `"warn"`; `"warn"` turns those errors into warnings and exports; `"off"` does not check. An `assets.json` that

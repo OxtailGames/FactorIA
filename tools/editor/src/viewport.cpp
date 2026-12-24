@@ -7,6 +7,7 @@
 #include "soft_body_tool_model.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/camera_mask.h"
+#include "fa/scene/spring_bones.h"
 #include "fa/scene/tilemap.h"
 #include "ui_backend.h"
 
@@ -112,6 +113,41 @@ bool ray_box(Vec3 o, Vec3 d, Vec3 lo, Vec3 hi, float& tOut) {
     return true;
 }
 
+// A collider of a SpringBones as wires: three circles around each end and, for a capsule, four lines along it. Segments that
+// reach behind the camera are left out.
+template <class Project>
+void draw_wire_collider(ImDrawList* dl, const SpringColliderShape& c, Vec3 eye, Vec3 forward, ImU32 col,
+                        const Project& project) {
+    auto line = [&](Vec3 a, Vec3 b) {
+        if (dot(a - eye, forward) <= 0.01f || dot(b - eye, forward) <= 0.01f) return;
+        dl->AddLine(project(a), project(b), col, 1.0f);
+    };
+    Vec3 axis{0, 1, 0};
+    if (c.tail) {
+        const Vec3 n = normalize(*c.tail - c.centre);
+        if (length_sq(n) > 0.5f) axis = n;
+    }
+    const Vec3 u = normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
+    const Vec3 v = cross(axis, u);
+    const Vec3 planes[3][2] = {{u, v}, {u, axis}, {v, axis}};
+    constexpr int segments = 24;
+    auto circles = [&](Vec3 centre) {
+        for (const auto& plane : planes) {
+            Vec3 previous = centre + plane[0] * c.radius;
+            for (int i = 1; i <= segments; ++i) {
+                const float angle = 6.2831853f * float(i) / float(segments);
+                const Vec3 next = centre + (plane[0] * std::cos(angle) + plane[1] * std::sin(angle)) * c.radius;
+                line(previous, next);
+                previous = next;
+            }
+        }
+    };
+    circles(c.centre);
+    if (!c.tail) return;
+    circles(*c.tail);
+    for (const Vec3 side : {u, v, u * -1.0f, v * -1.0f}) line(c.centre + side * c.radius, *c.tail + side * c.radius);
+}
+
 }  // namespace
 
 // The box of a MeshRenderer's mesh in its own space, for the selection outline: the real bounds of a procedural mesh, the
@@ -119,6 +155,11 @@ bool ray_box(Vec3 o, Vec3 d, Vec3 lo, Vec3 hi, float& tOut) {
 void Editor::mesh_local_box(Entity e, Vec3& lo, Vec3& hi) {
     lo = Vec3{-0.5f, -0.5f, -0.5f};
     hi = Vec3{0.5f, 0.5f, 0.5f};
+    if (Vec3 a, b; engine_ && world().has<GeometryCache>(e) && engine_->geometry_cache_box(e, a, b)) {
+        lo = a;
+        hi = b;
+        return;
+    }
     const MeshRenderer* mr = world().get<MeshRenderer>(e);
     if (!mr || !MeshStore::is_id(mr->mesh)) return;
     if (const MeshStore::Entry* m = world().meshes().find(mr->mesh)) {
@@ -151,6 +192,17 @@ Entity Editor::pick_at(Vec2 design) {
                 float tq;
                 if (billboard_quad(w, e, measure, view, quad) && ray_hits_quad(o, d, quad, tq) && tq < bestT) {
                     bestT = tq;
+                    best = e;
+                }
+            }
+            // A GeometryCache is picked by the box of the frame it shows.
+            if (Vec3 gmin, gmax; w.has<GeometryCache>(e) && engine_->geometry_cache_box(e, gmin, gmax)) {
+                const Mat4 toLocal = w.world_matrix(e).inverse();
+                const Vec3 pad{1e-4f, 1e-4f, 1e-4f};
+                float tg;
+                if (ray_box(toLocal.transform_point(o), toLocal.transform_dir(d), gmin - pad, gmax + pad, tg) &&
+                    tg < bestT) {
+                    bestT = tg;
                     best = e;
                 }
             }
@@ -245,7 +297,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
         const bool quad =
             !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad);
-        const bool box = !ortho && w.has<MeshRenderer>(e);
+        const bool box = !ortho && (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e));
         if (quad || box) {
             if (!mask.draws(w, e)) continue;
             bool behind = false;
@@ -601,10 +653,17 @@ void Editor::draw_viewport() {
             r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
         }
+        if (showColliders_ && !primary_is_ortho() && w.has<SpringBones>(sel)) {
+            Vec3 eye, forward;
+            r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+            for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
+                draw_wire_collider(dl, c, eye, forward, IM_COL32(190, 120, 255, 230),
+                                   [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+        }
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
         bool outlined = false;
-        if (w.has<MeshRenderer>(sel) && !primary_is_ortho()) {
+        if ((w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) && !primary_is_ortho()) {
             outlined = true;
             ImVec2 c8[8];
             Vec3 lo, hi;

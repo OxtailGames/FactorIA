@@ -95,7 +95,7 @@ bool is_sound(const std::string& ext) { return ext == ".wav" || ext == ".ogg" ||
 bool is_binary_asset(const std::string& ext) {
     static const char* const kExt[] = {".png",  ".jpg", ".jpeg", ".bmp", ".tga", ".gif", ".ktx2",
                                        ".gltf", ".glb", ".obj",  ".wav", ".ogg", ".mp3", ".qoa",
-                                       ".ttf",  ".otf", ".mp4",  ".bin", ".hdr"};
+                                       ".ttf",  ".otf", ".mp4",  ".bin", ".hdr", ".exr"};
     return std::find(std::begin(kExt), std::end(kExt), ext) != std::end(kExt);
 }
 

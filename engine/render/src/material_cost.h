@@ -9,6 +9,8 @@
 // (renderer_xmit.h, xmit_layout), so the pass count is the one the frame will run.
 #pragma once
 
+#include <vector>
+
 #include "fa/core/json.h"
 #include "fa/scene/components.h"
 
@@ -21,5 +23,9 @@ namespace fa::render {
 // `targetW` x `targetH`: the size of the picture the transmission copy would read (0 when unknown: the largest atlas).
 Json material_cost_report(const MeshRenderer& mr, const MeshAsset* mesh, const MaterialAsset* material, int targetW,
                           int targetH);
+
+// One report of several (not empty): a mesh whose parts take different materials (MeshRenderer.materials). Each feature is the
+// dearest of its reports, the phase "blended" when any is.
+Json merge_cost_reports(const std::vector<Json>& reports);
 
 }  // namespace fa::render

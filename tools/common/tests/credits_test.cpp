@@ -457,3 +457,21 @@ TEST_CASE("credits: a non-ASCII asset name matches its assets.json record") {
     REQUIRE(credits.ok);
     CHECK(credits.result["text"].get<std::string>().find("A") != std::string::npos);
 }
+
+TEST_CASE("licence check: a licence that forbids redistribution is named") {
+    auto check = [](const std::string& license) {
+        const Json manifest = parse_json(R"J({"format":"factoria.assets/1","assets":{"assets/a.png":{"provenance":
+            {"origin":"imported","author":"A","licenseId":"LicenseRef-Own","license":")J" +
+                                             license + R"J("}}}})J",
+                                         "assets.json")
+                                  .value();
+        const auto findings = check_asset_licenses(manifest, {"assets/a.png"}, true);
+        return std::any_of(findings.begin(), findings.end(),
+                           [](const LicenseFinding& f) { return f.kind == "noRedistribution"; });
+    };
+    CHECK(check("redistribution prohibited"));
+    CHECK(check("Redistribution not allowed, credit required"));
+    CHECK(check("personal use; no redistribution"));
+    CHECK_FALSE(check("redistribution allowed"));
+    CHECK_FALSE(check("no redistribution restrictions"));
+}

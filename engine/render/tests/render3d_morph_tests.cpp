@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -383,6 +384,99 @@ TEST_CASE("3D morph targets: more targets than QualityLimits.maxActiveMorphTarge
     g.renderer.set_quality(render::QualityLimits{});
     CHECK(diff_images(rightOnly, capped, 1.0f / 255.0f).meanError < 1e-5);
     CHECK(diff_images(both, g.render(w), 1.0f / 255.0f).meanError < 1e-5);  // the limit lifted: both again
+}
+
+namespace {
+// The quad of morph_quad with `targets` targets named t0, t1, ...; `delta(target, vertex, xyz)` fills each one's position deltas.
+void adopt_many_targets(Renderer& r, const std::string& key, int targets,
+                        const std::function<float(int, int, int)>& delta) {
+    if (RendererTestAccess::find_mesh(r, key)) return;
+    render::PreparedMesh m = morph_quad({}, false, false);
+    auto d = std::make_shared<render::MorphData>();
+    for (int t = 0; t < targets; ++t) d->names.push_back("t" + std::to_string(t));
+    d->targets = targets;
+    d->vertices = 4;
+    d->positions.assign(std::size_t(targets) * 4 * 3, 0.0f);
+    for (int t = 0; t < targets; ++t)
+        for (int v = 0; v < 4; ++v)
+            for (int c = 0; c < 3; ++c) d->positions[std::size_t((t * 4 + v) * 3 + c)] = delta(t, v, c);
+    d->defaultWeights.assign(std::size_t(targets), 0.0f);
+    m.parts[0].morph = d;
+    REQUIRE(RendererTestAccess::adopt_mesh(r, key, m));
+}
+}  // namespace
+
+TEST_CASE("3D morph targets: a mesh keeps 65 or 256 targets and the last one alone moves the picture (M119)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_quads(g);
+    World w;
+    morph_scene(w);
+    Entity q = add_quad(w, "assets/morph_quad.gltf", {0, 0, 0});
+    const Image flat = g.render(w);
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    const Image up = g.render(w);
+    REQUIRE(diff_images(flat, up, 1.0f / 255.0f).meanError > 1e-3);
+    for (const int targets : {65, 256}) {
+        CAPTURE(targets);
+        const std::string key = "assets/morph_quad_" + std::to_string(targets) + ".gltf";
+        // Only the last target moves the top corners up by 1.
+        adopt_many_targets(g.renderer, key, targets, [targets](int t, int v, int c) {
+            return t == targets - 1 && v >= 2 && c == 1 ? 1.0f : 0.0f;
+        });
+        const render::MeshAsset* mesh = RendererTestAccess::find_mesh(g.renderer, key);
+        REQUIRE(mesh);
+        REQUIRE(mesh->parts[0].morph);
+        CHECK(mesh->parts[0].morph->targets == targets);
+        w.get<MeshRenderer>(q)->mesh = key;
+        set_weights(w, q, Json::array(), {});
+        CHECK(diff_images(flat, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
+        // By name, and by position in the model's own order.
+        set_weights(w, q, Json::array({"t" + std::to_string(targets - 1)}), {1.0f});
+        CHECK(diff_images(up, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
+        std::vector<float> byPosition(std::size_t(targets), 0.0f);
+        byPosition.back() = 1.0f;
+        set_weights(w, q, Json::array(), byPosition);
+        CHECK(diff_images(up, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
+    }
+}
+
+TEST_CASE("3D morph targets: with more active than one draw blends, the strongest win and a tie goes by index (M119)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ensure_quads(g);
+    World w;
+    morph_scene(w);
+    Entity q = add_quad(w, "assets/morph_quad.gltf", {0, 0, 0});
+    set_weights(w, q, Json::array({"up"}), {1.0f});
+    const Image up = g.render(w);
+    set_weights(w, q, Json::array({"right"}), {1.0f});
+    const Image right = g.render(w);
+    // 70 targets: the first 64 each move the top corners up by 1/64, the last 6 move the right corners right by 1/6.
+    adopt_many_targets(g.renderer, "assets/morph_quad_70.gltf", 70, [](int t, int v, int c) {
+        if (t < 64) return v >= 2 && c == 1 ? 1.0f / 64.0f : 0.0f;
+        return (v == 1 || v == 2) && c == 0 ? 1.0f / 6.0f : 0.0f;
+    });
+    w.get<MeshRenderer>(q)->mesh = "assets/morph_quad_70.gltf";
+    // All 70 at the same weight: the 64 of the lowest index are blended (up by 1), the other 6 not at all.
+    set_weights(w, q, Json::array(), std::vector<float>(70, 1.0f));
+    CHECK(diff_images(up, g.render(w), 1.0f / 255.0f).meanError < 1e-5);
+    // The last 6 weigh more: they are among the 64, and 6 of the weaker ones are not (up by 58/64 of 0.5, right by 1).
+    std::vector<float> stronger(70, 0.5f);
+    for (std::size_t t = 64; t < 70; ++t) stronger[t] = 1.0f;
+    set_weights(w, q, Json::array(), stronger);
+    const RedArea mixed = red_area(g.render(w));
+    CHECK(mixed.meanX > red_area(up).meanX + 0.5 * (red_area(right).meanX - red_area(up).meanX));
+    // A preset that blends one: of equal weights, the lowest index.
+    render::QualityLimits limits;
+    limits.maxActiveMorphTargets = 1;
+    g.renderer.set_quality(limits);
+    set_weights(w, q, Json::array({"t69", "t0"}), {1.0f, 1.0f});
+    const Image one = g.render(w);
+    set_weights(w, q, Json::array({"t0"}), {1.0f});
+    const Image first = g.render(w);
+    g.renderer.set_quality(render::QualityLimits{});
+    CHECK(diff_images(first, one, 1.0f / 255.0f).meanError < 1e-5);
 }
 
 TEST_CASE("3D morph targets with skinning: the blend comes before the joints") {

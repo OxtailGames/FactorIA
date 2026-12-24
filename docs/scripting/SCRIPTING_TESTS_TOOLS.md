@@ -110,7 +110,7 @@ test("player jumps", () => {
   `tap("ui_submit")` presses the focused Button or Toggle; an action with only a stick, mouse or no binding is held as the action),
   `keyDown(key)`, `keyUp(key)` (hold and release; `"Ctrl"`, `"Shift"`, `"Alt"`, `"Super"` work, so `keyDown("Shift"); click(pos);
   keyUp("Shift")` is a Shift+click), `tapKey(key)` (`tapKey("Ctrl+Z")` holds Ctrl while Z is tapped), `gamepad(index = 0)`, `mouseMove(screenPos)`, `click(screenPos, button?)`, `find(idOrName)`,
-  `world`, `time`, `screenshot(path, {scale?})` (scale 0.25 to 4 renders natively larger), `state()`, `audioLog()` (sounds played since the test started:
+  `world`, `time`, `screenshot(path, {scale?})` (scale 0.25 to 4 renders natively larger; a path ending in `.exr` writes the scene's linear light as OpenEXR instead of the picture shown, [ASSETS_EXR.md](../assets/ASSETS_EXR.md)), `state()`, `audioLog()` (sounds played since the test started:
   `[{ kind, voice, fade, seq, frame, time, path, volume, pitch, pan, bus, loop, music, source, ok, layer }]`, cleared before each test),
   `today({ source? })`, `setDate("YYYY-MM-DD")` (the fixed date is `2026-01-01`; reset before each test), `advanceClock(seconds)` (it also ages the Steam session ticket that `platform.wallet` keeps for 60 s) and `rebootClock()` (an invented device for the `"guarded"` and `"validator"` sources of `game.today`: SCRIPTING_RENDER_SERVICES.md, "Where the date comes from"; reset before each test), `focused`, `suspend()`, `resume()`,
   `focus()`, `blur()` (what the OS does to the app, so lifecycle code can be tested),

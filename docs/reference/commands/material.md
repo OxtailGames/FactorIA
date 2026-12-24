@@ -235,3 +235,27 @@ Renames the texture `name` to `newName` in "textures" of the material file and p
 | `graph` | object | no | The graph the editor holds in memory (same format as "graph" of the material). The nodes in it that read the name are followed as well, and the result's `graph` is that graph changed; it is never written. |
 | `dryRun` | boolean | no | Check and report what would be written, and write nothing. Default false. |
 
+## `material.toon` (modifies state)
+
+Since 0.77.0.
+
+Write a toon material (two tones, rim, matcap, outline) with FactorIA's stock toon shader.
+
+Capabilities: read, writeProject
+
+Writes `path` (.material.json) and, unless it is there, the snippet `shader`. The surface colour, normal map and emission come from the model and the MeshRenderer as with any material. Returns {path, shader, written, warnings?, nextSteps}. Example: {"path": "materials/hero.material.json", "outline": "screen", "params": {"shadingToony": 0.95}}
+
+`params`: shadeColor, shadeFromBase, shadingShift, shadingToony, ambientFlat, rimColor, rimPower, rimLift, rimLighting, matcapColor, alphaCutoff (alphaMode clip), outlineWidth and outlineColor (with an outline). `textures`: shadeTex, matcapTex, rimTex, outlineMask. docs/SHADERS.md, "Toon".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Project-relative .material.json to write. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `outline` | string ["none","world","screen"] | no | Outline: width in metres (world) or as a fraction of the picture's height (screen). Default "none". |
+| `params` | object | no | Values of the toon params, stored as the material's defaults. |
+| `textures` | object | no | Project-relative images for shadeTex, matcapTex, rimTex or outlineMask. |
+| `alphaMode` | string ["opaque","clip","blend"] | no | How the base color's alpha is used. Default "opaque". |
+| `doubleSided` | boolean | no | Draw back faces too. Default false. |
+| `doc` | string | no | What the material is for. |
+| `shader` | string | no | Where the snippet is (or is written). Default "shaders/stock_toon.surface.glsl". Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace the material file if it exists. Default false. |
+

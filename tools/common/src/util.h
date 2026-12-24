@@ -23,6 +23,9 @@ bool export_excluded(const std::vector<std::string>& globs, std::string_view rel
 // and scripts/autoplay.js (the bot play.auto runs), the names compared ignoring case (Windows and macOS open them under any
 // capitalization). `rel` is project-relative with forward slashes. The one rule of collect_game_files and of validate.
 bool dev_only_path(std::string_view rel);
+// The target of a temporary file left by a write that did not finish: `name` is exactly "<target>.fa-tmp<digits>_<digits>"
+// (the writers next to a file, fa::fs::write_file_atomic and the importers). Empty for any other name.
+std::string_view temp_write_target(std::string_view name);
 std::string today_utc();  // YYYY-MM-DD
 std::optional<std::string> read_file(const std::filesystem::path& p);
 // The first `limit` bytes of a file (all of it when it is shorter), without reading the rest: a picture's size is in its header.

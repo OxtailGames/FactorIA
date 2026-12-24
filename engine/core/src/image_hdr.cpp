@@ -22,8 +22,8 @@ constexpr std::size_t kMaxHeaderBytes = 16384;  // the header and resolution lin
 constexpr std::size_t kMaxHeaderLine = 1024;
 
 const char* const kReexportHint =
-    "Re-export the picture as a Radiance HDR file (RGBE, .hdr) from your image or HDRI tool. OpenEXR, TIFF and other "
-    "formats are not read.";
+    "Re-export the picture as a Radiance HDR file (RGBE, .hdr) or as an OpenEXR (.exr) from your image or HDRI tool. "
+    "TIFF and other formats are not read.";
 
 Error hdr_error(std::size_t offset, const std::string& what, const std::string& hint = kReexportHint) {
     return make_error(std::format("Cannot decode HDR image: {} (at byte {})", what, offset), hint);
@@ -252,7 +252,8 @@ Result<HdrInfo> parse_hdr_header(const std::uint8_t* data, std::size_t size, std
     // 1. The signature line.
     if (size < 2 || data[0] != '#' || data[1] != '?') {
         if (size >= 4 && data[0] == 0x76 && data[1] == 0x2f && data[2] == 0x31 && data[3] == 0x01)
-            return hdr_error(0, "this is an OpenEXR file, not a Radiance .hdr");
+            return hdr_error(0, "this is an OpenEXR file, not a Radiance .hdr",
+                             "Give the file the extension .exr: the engine reads OpenEXR under its own name.");
         return hdr_error(0, "it does not start with '#?RADIANCE' or '#?RGBE': this is not a Radiance .hdr file");
     }
     LineStatus st = read_line(data, size, pos, line);

@@ -10,6 +10,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/render/hdri.h"
 #include "renderer_env.h"  // kEnvPasses
@@ -295,6 +296,104 @@ TEST_CASE("environment map: the picture is the background, turned the way the ro
     CHECK(sky.r > 0.5f);
     CHECK(sky.b > 0.5f);
     CHECK(sky.g < 0.4f);
+}
+
+TEST_CASE("environment map: an .exr lights the scene as the same picture in a .hdr does") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (!supported(g)) {
+        MESSAGE("environmentMap is not supported on this GPU: not run");
+        return;
+    }
+    const std::vector<std::uint8_t> hdr = sky_sun();
+    auto picture = decode_hdr(hdr.data(), hdr.size());
+    REQUIRE(picture.ok());
+    auto exr = encode_exr(*picture);
+    REQUIRE_MESSAGE(exr.ok(), exr.error().message);
+    write_file("assets/hdri_same.hdr", hdr);
+    write_file("assets/hdri_same.exr", *exr);
+    auto render = [&](const char* map) {
+        EnvScene s;
+        s.mesh({0, 0, -4}, 2.0f, 1.0f, 0.2f);  // a mirror-like sphere: the sun's light reaches it
+        s.w.settings().environmentMap = map;
+        return g.render(s.w);
+    };
+    const Image a = render("assets/hdri_same.hdr");
+    const Image b = render("assets/hdri_same.exr");
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    int worst = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i) worst = std::max(worst, std::abs(int(a.rgba[i]) - int(b.rgba[i])));
+    CHECK(worst <= 2);
+    // Not two equally broken pictures: the sky above is blue.
+    CHECK(b.pixel(160, 8).b > b.pixel(160, 8).r + 0.2f);
+}
+
+TEST_CASE("texture: an .exr is read as linear light, the same in a gamma and in a linear scene") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    ImageF img = ImageF::create(4, 4, 3).value();
+    for (float& v : img.data) v = 0.25f;
+    REQUIRE(save_exr(img, "assets/quarter.exr").ok());
+    for (const ColorSpace space : {ColorSpace::Gamma, ColorSpace::Linear}) {
+        EnvScene s;
+        s.w.settings().colorSpace = space;
+        const Entity e = s.mesh({0, 0, -4}, 2.0f, 0.0f, 1.0f);
+        s.w.get<MeshRenderer>(e)->texture = "assets/quarter.exr";
+        s.w.get<MeshRenderer>(e)->unlit = true;
+        const Color c = g.render(s.w).pixel(160, 90);
+        // 0.25 of linear light is 0.537 as sRGB; read as 8-bit colour it would show as 0.25.
+        CHECK(std::fabs(c.r - linear_to_srgb(0.25f)) < 0.03f);
+        CHECK(std::fabs(c.g - linear_to_srgb(0.25f)) < 0.03f);
+    }
+}
+
+TEST_CASE("texture: a sprite and a UI box show an .exr as linear light") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    auto picture = ImageF::create(4, 4, 3);
+    REQUIRE(picture.ok());
+    for (float& v : picture->data) v = 0.25f;
+    auto exr = encode_exr(*picture);
+    REQUIRE_MESSAGE(exr.ok(), exr.error().message);
+    write_file("assets/quarter2d.exr", *exr);
+    for (const ColorSpace space : {ColorSpace::Gamma, ColorSpace::Linear}) {
+        CAPTURE(int(space));
+        for (const bool ui : {false, true}) {
+            CAPTURE(ui);
+            World w;
+            w.settings().colorSpace = space;
+            const Entity e = make(w, "quad");
+            if (ui) {
+                Panel& panel = w.add<Panel>(e);
+                panel.texture = "assets/quarter2d.exr";
+                panel.color = Color::white();
+                panel.size = {4000, 4000};
+                panel.anchor = {0.5f, 0.5f};
+            } else {
+                Sprite& sprite = w.add<Sprite>(e);
+                sprite.texture = "assets/quarter2d.exr";
+                sprite.size = {4000, 4000};
+            }
+            const Color c = g.render(w).pixel(160, 90);
+            CHECK(std::fabs(c.r - linear_to_srgb(0.25f)) < 0.03f);
+            CHECK(std::fabs(c.g - linear_to_srgb(0.25f)) < 0.03f);
+        }
+    }
+}
+
+TEST_CASE("capture_linear: whether a world can be saved as linear light is known before it is drawn") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    std::string error;
+    CHECK_FALSE(g.renderer.can_capture_linear(w, &error));
+    CHECK(error.find("gamma colour space") != std::string::npos);
+    w.settings().colorSpace = ColorSpace::Linear;
+    // Asked of a world no frame has drawn yet: the answer is the one the capture after its frame gives.
+    const bool can = g.renderer.can_capture_linear(w, &error);
+    g.render(w);
+    ImageF light;
+    CHECK(g.renderer.capture_linear(light, &error) == can);
 }
 
 TEST_CASE("environment map: a gamma scene and a linear scene show the same picture, and the intensity multiplies it") {

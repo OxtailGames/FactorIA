@@ -34,6 +34,29 @@ Json feature(const char* name, const char* field, bool active, const char* cost,
                          {"note", note}});
 }
 
+// The report of a list of features: the extra passes added up and the sentence that says which are on.
+Json cost_report(Json features, bool blended) {
+    int extra = 0;
+    std::string summary;
+    int active = 0;
+    for (const Json& f : features) {
+        if (!f["active"].get<bool>()) continue;
+        ++active;
+        extra += f["extraPasses"].get<int>();
+        if (!summary.empty()) summary += ", ";
+        summary += f["name"].get<std::string>();
+        if (f["extraPasses"].get<int>() > 0)
+            summary += " (+" + std::to_string(f["extraPasses"].get<int>()) + " passes)";
+    }
+    summary = active == 0 ? "No extra passes: one draw of the opaque phase."
+                          : summary + (extra > 0 ? "" : ": no extra passes");
+    if (extra > 0) summary += "; " + std::to_string(extra) + " extra passes in all";
+    return Json::object({{"extraPasses", extra},
+                         {"phase", blended ? "blended" : "opaque"},
+                         {"summary", summary},
+                         {"features", std::move(features)}});
+}
+
 }  // namespace
 
 Json material_cost_report(const MeshRenderer& mr, const MeshAsset* mesh, const MaterialAsset* material, int targetW,
@@ -110,25 +133,22 @@ Json material_cost_report(const MeshRenderer& mr, const MeshAsset* mesh, const M
                            "sss-add, once per camera that sees such a mesh (only on a GPU with RGBA16F targets)."
                          : "Off (subsurface 0, an unlit or blended mesh, or a material of its own)."));
 
-    int extra = 0;
-    std::string summary;
-    int active = 0;
-    for (const Json& f : features) {
-        if (!f["active"].get<bool>()) continue;
-        ++active;
-        extra += f["extraPasses"].get<int>();
-        if (!summary.empty()) summary += ", ";
-        summary += f["name"].get<std::string>();
-        if (f["extraPasses"].get<int>() > 0)
-            summary += " (+" + std::to_string(f["extraPasses"].get<int>()) + " passes)";
+    return cost_report(std::move(features), blended);
+}
+
+Json merge_cost_reports(const std::vector<Json>& reports) {
+    Json features = reports.front()["features"];
+    bool blended = false;
+    for (const Json& r : reports) {
+        blended = blended || r["phase"] == "blended";
+        const Json& other = r["features"];
+        for (std::size_t i = 0; i < features.size() && i < other.size(); ++i) {
+            const bool on = other[i]["active"].get<bool>(), was = features[i]["active"].get<bool>();
+            if (on && (!was || other[i]["extraPasses"].get<int>() > features[i]["extraPasses"].get<int>()))
+                features[i] = other[i];
+        }
     }
-    summary = active == 0 ? "No extra passes: one draw of the opaque phase."
-                          : summary + (extra > 0 ? "" : ": no extra passes");
-    if (extra > 0) summary += "; " + std::to_string(extra) + " extra passes in all";
-    return Json::object({{"extraPasses", extra},
-                         {"phase", blended ? "blended" : "opaque"},
-                         {"summary", summary},
-                         {"features", features}});
+    return cost_report(std::move(features), blended);
 }
 
 }  // namespace fa::render

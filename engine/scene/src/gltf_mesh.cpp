@@ -16,6 +16,7 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/mesh_geometry.h"
 
 namespace fa {
 
@@ -162,7 +163,8 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         if (!m) return kNoMaterial;
         if (auto it = materialIndex.find(m); it != materialIndex.end()) return it->second;
         MeshMaterial mm;
-        std::string base = m->name && *m->name ? m->name : "material_" + std::to_string(out.materials.size() + 1);
+        std::string base = gltf_name(m->name);
+        if (base.empty()) base = "material_" + std::to_string(out.materials.size() + 1);
         std::string name = base;
         for (int n = 2; !usedNames.insert(name).second; ++n) name = base + "_" + std::to_string(n);
         mm.name = name;
@@ -261,7 +263,11 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
         if (take(m->occlusion_texture, MeshMap::Occlusion) && std::isfinite(m->occlusion_texture.scale))
             mm.occlusionStrength = std::clamp(m->occlusion_texture.scale, 0.0f, 1.0f);
         take(m->emissive_texture, MeshMap::Emissive);
-        mm.emissive = Color{m->emissive_factor[0], m->emissive_factor[1], m->emissive_factor[2], 1};
+        // KHR_materials_emissive_strength goes into the factor, which a mesh material keeps above 1.
+        float glow = m->has_emissive_strength ? m->emissive_strength.emissive_strength : 1.0f;
+        if (!std::isfinite(glow) || glow < 0.0f) glow = 1.0f;
+        mm.emissive =
+            Color{m->emissive_factor[0] * glow, m->emissive_factor[1] * glow, m->emissive_factor[2] * glow, 1};
         mm.doubleSided = m->double_sided;
         mm.blend = m->alpha_mode == cgltf_alpha_mode_blend;
         mm.clip = m->alpha_mode == cgltf_alpha_mode_mask;
@@ -315,7 +321,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
             if (std::find(morphSeen.begin(), morphSeen.end(), node.mesh) == morphSeen.end()) {
                 morphSeen.push_back(node.mesh);
                 MorphMeshInfo info;
-                info.name = node.mesh->name ? node.mesh->name
+                info.name = node.mesh->name ? gltf_name(node.mesh->name)
                                             : std::format("mesh {}", static_cast<long long>(node.mesh - data->meshes));
                 info.source = path;
                 info.targets = int(std::min<cgltf_size>(node.mesh->primitives[0].targets_count, 1u << 20));
@@ -457,7 +463,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
                     for (std::size_t t = 0; t < nt; ++t) {
                         MeshMorphTarget mt;
                         mt.name = (t < gm.target_names_count && gm.target_names[t] && gm.target_names[t][0])
-                                      ? gm.target_names[t]
+                                      ? gltf_name(gm.target_names[t])
                                       : "target" + std::to_string(t);
                         // names must stay unique for validate_morphs
                         for (bool again = true; again;) {

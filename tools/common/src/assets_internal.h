@@ -6,13 +6,17 @@
 //                        the engine reads as they are
 //   assets_aseprite.cpp  Aseprite -> sprite sheet PNG with clips          assets_obj.cpp  OBJ (+ MTL) -> glTF
 //   assets_vox.cpp       MagicaVoxel .vox -> a voxel document
-//   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb through a converter
+//   assets_sheet.cpp     the command assets.slice_sheet                   assets_fbx.cpp  FBX -> glb (fbx_*.cpp)
 //   assets_video.cpp     mp4/mov/webm... -> MPEG-1 .mpg through ffmpeg
+//   assets_mmd.cpp       PMX, PMD -> glb (mmd_*.cpp)    assets_vmd.cpp  VMD -> a clip
+//   assets_abc.cpp       Alembic -> glb or a .fageo geometry cache (abc_archive, abc_scene, GeoCacheWriter of fa_authoring)
+//   assets_usd.cpp       USD (.usda, .usdc, .usdz) -> glb (usd_*.cpp)
 #pragma once
 
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -43,9 +47,20 @@ namespace stdfs = std::filesystem;
 
 // ---- what an importer produces ---------------------------------------------------------------------------
 
+// A large output an importer has already written next to where it goes (a geometry cache: gigabytes never sit in
+// memory); assets.import moves it into place, and it is removed when that does not happen.
+struct StagedFile {
+    stdfs::path path;
+    std::uint64_t bytes = 0;
+    ~StagedFile();
+};
+
 struct OutFile {
     std::string path;  // project-relative destination, forward slashes
     std::vector<std::uint8_t> bytes;
+    std::shared_ptr<StagedFile> staged{};  // set: the file is this one, and `bytes` is empty
+    // One file for every import that needs it (the stock toon shader): one that is there is the project's and is kept.
+    bool shared = false;
 };
 
 struct ImportOutput {
@@ -56,17 +71,34 @@ struct ImportOutput {
     std::vector<std::string> nextSteps;
     Json document;             // a layered image document to save (and bake) once the files are written; null = none
     std::string documentPath;  // where: project-relative, ending in .image.json; it bakes to files[0]
+    Json provenance;           // what the file says about itself (author, licence), for assets.json; null = nothing
 };
 
 struct ImportRequest {
-    stdfs::path source;    // absolute path of the file to import
-    std::string dest;      // project-relative path of files[0] (the folder of the sidecars)
-    int columns = 0;       // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
-    bool flat = false;     // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
-    std::string clipName;  // gif: the name of the clip of the sheet ("" = the file's name)
-    std::string timing;    // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
+    stdfs::path source;             // absolute path of the file to import
+    std::string dest;               // project-relative path of files[0] (the folder of the sidecars)
+    int columns = 0;                // aseprite: columns of the sheet (0 = ceil(sqrt(frames)))
+    bool flat = false;              // aseprite: one PNG sprite sheet and its `sheet` entry, no image document
+    std::string clipName;           // gif: the name of the clip of the sheet ("" = the file's name)
+    std::string timing;             // gif: "exact" (a frame that shows longer is repeated) or "average"; "" = "exact"
+    std::string layer;              // exr: the layer, part or channel to keep ("" = the file as it is)
+    double scale = 1.0;             // fbx, usd: multiplies the file's unit; abc: metres per unit
+    std::string upAxis, frontAxis;  // fbx, abc, usd: "x", "-x", "y"... ("" = the file's; abc: up "y", front "z")
+    std::vector<std::string> skip;  // fbx, usd: parts to leave out
+    std::map<std::string, std::string> variants;  // usd: set name or "/Prim{set}" -> the variant to take
     ImportLimits
         limits;  // the project's "importLimits" (fa/core/import_limits.h): checked before anything is allocated
+    // Alembic (assets_abc.cpp, docs/assets/ASSETS_GEOMETRY_CACHE.md).
+    double fps = 0.0;                                // sampling rate; 0 = the file's own
+    std::optional<std::array<long long, 2>> frames;  // first and last frame number at that rate
+    double precision = 1e-4;                         // metres: the position step of a geometry cache
+    bool explicitDest = false;                       // the caller named `path`
+    bool scaleGiven = false;                         // pmx, pmd: the caller gave `scale` (else 0.08)
+    std::string model;                               // vmd: the project-relative .glb the motion is for
+    std::string projectDir;                          // vmd: where `model` is read, as project_file takes it
+    stdfs::path destFile;                            // absolute path of `dest`; empty: large outputs stay in memory
+    // Without overwrite: whether a project-relative file is already there, asked as soon as the result is known.
+    std::function<bool(const std::string&)> taken;
 };
 
 Result<ImportOutput> import_aseprite(const ImportRequest& request);
@@ -85,7 +117,46 @@ Result<ImportOutput> import_obj(const ImportRequest& request);
 // when it is not null, otherwise the .mtl next to request.source. What import_obj runs; the fuzz target `obj` calls it.
 Result<ImportOutput> import_obj_text(const std::string& objText, const ImportRequest& request,
                                      const std::string* mtlText);
+// An FBX (binary or ASCII 7.x) -> a .glb, its textures and a prefab for its cameras and lights (assets_fbx.cpp,
+// docs/assets/ASSETS_IMPORT.md, "FBX"). Textures are looked up next to request.source.
 Result<ImportOutput> import_fbx(const ImportRequest& request);
+// import_fbx on the bytes of the file (request.source only names it in errors, and its folder is where textures are
+// looked for: a bare name reads no file): what the fuzz target `fbx` calls.
+Result<ImportOutput> import_fbx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A USD file (.usda text, .usdc binary or .usdz package) -> a .glb, its textures and a prefab for its cameras and
+// lights (assets_usd.cpp, docs/assets/ASSETS_USD.md). Layers and textures are looked up next to request.source.
+Result<ImportOutput> import_usd(const ImportRequest& request);
+// import_usd on the bytes of the file (request.source only names it in errors, and its folder is where the files it
+// names are looked for: a bare name reads no file): what the fuzz targets `usda`, `usdc` and `usdz` call.
+Result<ImportOutput> import_usd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// A VRM character (.vrm, or a .glb with the VRM extension) -> a .glb at rest, its materials and a prefab
+// (assets_vrm.cpp, docs/assets/ASSETS_CHARACTERS.md, "VRM").
+Result<ImportOutput> import_vrm(const ImportRequest& request);
+// import_vrm on the bytes of the file (request.source only names it in errors): what the fuzz target `vrm` calls.
+Result<ImportOutput> import_vrm_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// The JSON chunk of a binary glTF (.glb) held in `bytes`; `file` names it in the error (assets_import.cpp).
+Result<std::string> glb_json(const std::vector<std::uint8_t>& bytes, const std::string& file);
+// A MikuMikuDance motion (.vmd) -> a factoria.anim3d/1 clip for the imported model `request.model`, or the clip and
+// prefab of a camera (assets_vmd.cpp, docs/assets/ASSETS_CHARACTERS.md, "MMD").
+Result<ImportOutput> import_vmd(const ImportRequest& request);
+// import_vmd on the bytes of the motion: `model` gives the JSON of the model's .glb and is called only when the motion
+// moves bones or morphs. What the fuzz target `vmd` calls.
+Result<ImportOutput> import_vmd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request,
+                                      const std::function<Result<Json>()>& model);
+// A MikuMikuDance model (.pmx 2.0/2.1, .pmd 1.0) -> a .glb at rest, its toon materials and a prefab (assets_mmd.cpp,
+// docs/assets/ASSETS_CHARACTERS.md, "MMD"). Textures are read from the model's folder.
+Result<ImportOutput> import_pmx(const ImportRequest& request);
+Result<ImportOutput> import_pmd(const ImportRequest& request);
+// The same on the bytes of the file (request.source only names it in errors, and its folder is where textures are looked
+// for): what the fuzz targets `pmx` and `pmd` call.
+Result<ImportOutput> import_pmx_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+Result<ImportOutput> import_pmd_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
+// The "Show it / Play it" line of a file of that kind (assets_import.cpp).
+std::vector<std::string> default_next_steps(const std::string& path);
+// An Alembic file -> a .glb with a clip when no mesh deforms, else a .fageo geometry cache (assets_abc.cpp).
+Result<ImportOutput> import_abc(const ImportRequest& request);
+// import_abc on the bytes of the file (request.source only names it in errors): what the fuzz target `abc` calls.
+Result<ImportOutput> import_abc_bytes(const std::vector<std::uint8_t>& bytes, const ImportRequest& request);
 Result<ImportOutput> import_video(const ImportRequest& request);
 // Converts the video `source` (mp4, mov, webm, ... anything ffmpeg reads) to the MPEG-1 video + MP2 audio program stream the engine
 // plays, written to `dest` (assets_video.cpp; the same call import_video makes). Needs ffmpeg (`set_video_ffmpeg` overrides the

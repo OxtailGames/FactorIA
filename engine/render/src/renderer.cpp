@@ -79,6 +79,9 @@ Json RenderStats::to_json() const {
                 {"crowdImpostors", crowdImpostors},
                 {"crowdDropped", crowdDropped},
                 {"crowdDrawCalls", crowdDrawCalls},
+                {"geometryCaches", geometryCaches},
+                {"geometryCacheVertices", geometryCacheVertices},
+                {"geometryCacheBytes", geometryCacheBytes},
                 {"materials", materials},
                 {"materialFallbacks", materialFallbacks},
                 {"materialResolves", materialResolves},
@@ -463,6 +466,7 @@ int Renderer::warm_step(const GfxSwapchain& swapchain, World& world) {
         const bool mesh3d = feature_on(player_features(), Feature::Mesh3D);
         bool meshes = false;
         if (mesh3d) world.each<MeshRenderer>([&](Entity, MeshRenderer&) { meshes = true; });
+        if (mesh3d && world.any<GeometryCache>()) meshes = true;
         const bool billboards =
             mesh3d &&
             world.any<Billboard>();  // M109: a sprite drawn as a mesh with an alpha cutout (the clip programs)
@@ -1073,6 +1077,14 @@ void Renderer::set_shader_compiler(ShaderCompiler compiler) {
 std::string Renderer::shader_dialect() const {
     return initialized() ? backend_dialect(impl_->gpu.device().info()) : std::string();
 }
+void Renderer::set_geometry_cache_wait(bool wait) {
+    if (impl_ && impl_->assets) impl_->assets->set_geometry_cache_wait(wait);
+}
+bool Renderer::geometry_cache_wait() const { return !impl_ || !impl_->assets || impl_->assets->geometry_cache_wait(); }
+bool Renderer::geometry_caches_behind() const {
+    const GeoCacheMeshes* geo = impl_ && impl_->assets ? impl_->assets->geo_caches_if_made() : nullptr;
+    return geo && geo->behind();
+}
 void Renderer::clear_asset_cache() {
     if (!impl_ || !impl_->assets) return;
     impl_->fonts->clear();
@@ -1245,6 +1257,8 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     const Mat4 model = world.drawn_matrix(entity);
     const Vec3 at = probe_point(world, *mr, model, bmin, bmax);
     e["position"] = vec3_json(at);
+    // The materials the parts are drawn with (MeshRenderer.materials), as render_scene and split_by_material pick them.
+    const bool perPart = mr->materials.is_object() && !mr->materials.empty();
     MaterialAsset* material = mr->material.empty() ? nullptr : assets.material(mr->material);
     if (material && material->ok && material->kind != MaterialKind::Mesh) material = nullptr;
     const LightmapSetAsset* lightmaps =
@@ -1252,12 +1266,20 @@ Json Renderer::light_probes_report(World& world, Entity entity) {
     const bool materialReads =
         !material || (material->ok && !material->full && material->buffers.empty() && material->uv1);
     LightmapUse lm;
-    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim) {
+    if (lightmaps && mr->receiveGI && mr->lightmapScale > 0.0f && materialReads && !anim && !perPart) {
         static const std::string kCube = "cube";  // not a std::string made for every entity of every frame
         assets.lightmap_use(*lightmaps, world.id_of(entity), *mesh, mr->mesh.empty() ? kCube : mr->mesh, lm);
     }
-    const bool eligible = set && set->baked() && mr->receiveGI && !mr->unlit && !lm.mesh &&
-                          (!material || (material->ok && !material->full && material->buffers.empty()));
+    const auto reads_probes = [](const MaterialAsset* m) { return !m || (m->ok && !m->full && m->buffers.empty()); };
+    bool anyReads = !perPart && reads_probes(material);
+    if (perPart)  // one part that reads them is enough: the report is of the entity
+        for (const SubMesh& part : mesh->parts) {
+            const std::string& path = part_material_path(*mr, part);
+            MaterialAsset* m = path.empty() ? nullptr : assets.material(path);
+            if (m && m->ok && m->kind != MaterialKind::Mesh) m = nullptr;
+            anyReads = anyReads || reads_probes(m);
+        }
+    const bool eligible = set && set->baked() && mr->receiveGI && !mr->unlit && !lm.mesh && anyReads;
     ProbeLight light;
     if (eligible) light = probe_light_at(*set, at);
     e["source"] = lm.mesh ? "lightmap" : (eligible && light.coverage > 0.0f ? "probes" : "sky");
@@ -1416,10 +1438,25 @@ Json Renderer::asset_report() const {
 
 Json Renderer::material_cost(const MeshRenderer& mr) {
     if (!impl_ || !impl_->assets) return Json::object();
-    const render::MeshAsset* mesh = mr.mesh.empty() ? nullptr : impl_->assets->mesh(mr.mesh);
-    const render::MaterialAsset* material = mr.material.empty() ? nullptr : impl_->assets->material(mr.material);
-    if (material && !material->ok) material = nullptr;
-    return render::material_cost_report(mr, mesh, material, impl_->physW, impl_->physH);
+    render::MeshAsset* mesh = mr.mesh.empty() ? nullptr : impl_->assets->mesh(mr.mesh);
+    const auto material_of = [&](const std::string& path) -> const render::MaterialAsset* {
+        const render::MaterialAsset* m = path.empty() ? nullptr : impl_->assets->material(path);
+        return m && m->ok ? m : nullptr;
+    };
+    if (!mesh || !mr.materials.is_object() || mr.materials.empty())
+        return render::material_cost_report(mr, mesh, material_of(mr.material), impl_->physW, impl_->physH);
+    // MeshRenderer.materials: one report per material, of the parts drawn with it, and the dearest of each feature.
+    std::map<std::string, std::vector<int>> groups;
+    for (std::size_t p = 0; p < mesh->parts.size(); ++p)
+        groups[render::part_material_path(mr, mesh->parts[p])].push_back(int(p));
+    std::vector<Json> reports;
+    for (const auto& [path, parts] : groups) {
+        const render::MeshAsset* drawn = groups.size() > 1 ? impl_->assets->mesh_subset(*mesh, parts) : mesh;
+        reports.push_back(render::material_cost_report(mr, drawn, material_of(path), impl_->physW, impl_->physH));
+    }
+    return reports.empty()
+               ? render::material_cost_report(mr, mesh, material_of(mr.material), impl_->physW, impl_->physH)
+               : render::merge_cost_reports(reports);
 }
 
 // ---- camera helpers ----
@@ -1516,6 +1553,33 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+void RendererTestAccess::geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total) {
+    if (!r.impl_ || !r.impl_->assets) return;
+    if (auto* geo = r.impl_->assets->geo_caches()) geo->stream().set_limits(perCache, total);
+}
+std::uint64_t RendererTestAccess::geo_cache_reads(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().reads : 0;
+}
+std::uint64_t RendererTestAccess::geo_cache_uploads(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().uploads : 0;
+}
+std::uint64_t RendererTestAccess::geo_cache_animations(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().vertexAnimations : 0;
+}
+std::uint64_t RendererTestAccess::geo_cache_loading(Renderer& r) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo ? geo->stats().loadingAnimations : 0;
+}
+void RendererTestAccess::geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds) {
+    if (auto* geo = r.impl_->assets->geo_caches()) geo->set_anim_limits(total, keepBuilds);
+}
+bool RendererTestAccess::geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi) {
+    const auto* geo = r.impl_ && r.impl_->assets ? r.impl_->assets->geo_caches_if_made() : nullptr;
+    return geo && geo->bounds(world, e, lo, hi);
+}
 render::OceanFft* RendererTestAccess::ocean_fft(Renderer& r) { return r.impl_ ? &r.impl_->oceanFft : nullptr; }
 const render::FrameGraph* RendererTestAccess::frame_graph(Renderer& r) { return r.impl_ ? &r.impl_->graph : nullptr; }
 render::TransientPoolStats RendererTestAccess::transient_stats(Renderer& r) {
@@ -2370,7 +2434,7 @@ void Renderer::Impl::render(World& world, float dt) {
             Frame& fr = frames[i];
             fr.cam = specs[i].cam;
             fr.wantWorld = specs[i].world;
-            fr.wantScreen = specs[i].screen;
+            fr.wantScreen = specs[i].screen && screenItems;
             setup(fr);
             // Once per rendered frame: it writes what each animator's `frame` says into Sprite.region, the same for every camera.
             if (attempt == 0 && i == 0) apply_sprite_frames(world, fr);
@@ -2680,6 +2744,12 @@ void Renderer::Impl::render(World& world, float dt) {
     passTimesPending = true;  // stats() and the frame graph report build them from the graph when asked for
     stats.sortKeyFallbacks = int(std::min<std::uint64_t>(renderScene.sort_key_fallbacks(), 0x7fffffffu));
 
+    if (const GeoCacheMeshes* geo = assets->geo_caches_if_made()) {
+        const GeoCacheStats g = geo->stats();
+        stats.geometryCaches = int(g.instances);
+        stats.geometryCacheVertices = int(std::min<std::uint64_t>(g.vertices, 0x7fffffffu));
+        stats.geometryCacheBytes = g.gpuBytes + g.frameBytes;
+    }
     renderScene.reset();  // it points into the world, which the game may change before the next frame
     lodFades.end_frame();
     release_unused_views();

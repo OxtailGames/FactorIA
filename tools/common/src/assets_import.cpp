@@ -2,6 +2,7 @@
 // The importers of the formats that need converting live in assets_aseprite.cpp, assets_obj.cpp and assets_fbx.cpp; the
 // formats the engine reads as they are are handled here; a PSD becomes an image document with its layers (image_psd.cpp).
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <format>
 #include <map>
@@ -13,7 +14,9 @@
 #include "image_edit.h"
 #include "music_internal.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/core/import_limits_json.h"
 #include "fa/render/cube_lut.h"
@@ -168,8 +171,10 @@ struct Route {
 std::string default_folder(const std::string& outExt) {
     if (outExt == ".cube") return "assets/luts/";
     if (outExt == ".ies") return "assets/lights/";
+    if (outExt == ".anim.json") return "assets/anim/";
     switch (assets::kind_of("x" + outExt)) {
-        case assets::AssetKind::Model: return "assets/models/";
+        case assets::AssetKind::Model:
+        case assets::AssetKind::GeometryCache: return "assets/models/";
         case assets::AssetKind::Audio: return "assets/audio/";
         case assets::AssetKind::Font: return "assets/fonts/";
         case assets::AssetKind::Video: return "assets/video/";
@@ -181,7 +186,17 @@ std::string default_folder(const std::string& outExt) {
 // The project-relative path the asset lands at.
 std::string plan_destination(const std::string& arg, const stdfs::path& source, const Route& route) {
     const std::string srcExt = to_lower(source.extension().string());
-    const std::string name = safe_file_name(fs::path_to_utf8(source.stem()), "asset") + route.outExt;
+    const std::string stem = fs::path_to_utf8(source.stem());
+    std::string safe = safe_file_name(stem, "asset");
+    // MikuMikuDance files mostly have Japanese names, which would all become the same underscores: a short hash of the
+    // name (its UTF-8 bytes as they are) tells them apart. The other formats keep the names they always had.
+    if (srcExt == ".pmx" || srcExt == ".pmd" || srcExt == ".vmd") {
+        bool lost = false;
+        for (std::size_t k = 0; k < stem.size() && k < safe.size(); ++k)
+            lost = lost || (static_cast<unsigned char>(stem[k]) >= 0x80 && safe[k] != stem[k]);
+        if (lost) safe += "_" + sha256_hex(stem).substr(0, 8);
+    }
+    const std::string name = safe + route.outExt;
     std::string dest = default_folder(route.outExt) + name;
     if (!arg.empty()) {
         auto norm = fs::normalize_checked(arg);
@@ -193,7 +208,8 @@ std::string plan_destination(const std::string& arg, const stdfs::path& source, 
     if (!starts_with(dest, "assets/"))
         fail("invalid_argument", "Imported files go under assets/, and '" + dest + "' is not there.",
              "Use a path such as \"" + default_folder(route.outExt) + name + "\".");
-    if (!ends_with(to_lower(dest), route.outExt))
+    // An Alembic file becomes a .fageo or a .glb: either name is accepted, and the importer checks the choice.
+    if (!ends_with(to_lower(dest), route.outExt) && !(srcExt == ".abc" && ends_with(to_lower(dest), ".glb")))
         fail("invalid_argument",
              std::format("A {} file is imported as '{}', so `path` must end in '{}' (got '{}').", srcExt, route.outExt,
                          route.outExt, dest),
@@ -213,7 +229,8 @@ stdfs::path resolve_source(const std::string& projectDir, const std::string& arg
         fail("not_found",
              "The file '" + arg + "' does not exist" + (stdfs::is_directory(path, ec) ? " (it is a folder)." : "."),
              "Pass the absolute path of the file, or a path relative to the project folder.");
-    if (const auto size = stdfs::file_size(path, ec); !ec)
+    // An .abc file is read by ranges, never whole (caches are gigabytes), so maxFileBytes does not apply to it.
+    if (const auto size = stdfs::file_size(path, ec); !ec && to_lower(path.extension().string()) != ".abc")
         if (auto fit = check_import_limit(limits, ImportLimit::FileBytes, size, arg); !fit.ok())
             fail("too_large", fit.error().message, fit.error().hint);
     return path;
@@ -306,6 +323,60 @@ Result<ImportOutput> import_hdri(const ImportRequest& request) {
     return out;
 }
 
+// An .exr: a panorama the renderer takes as an environment map is described as one (as import_hdri does), any other picture is
+// a texture of linear values. The file is decoded once, to prove that it reads, and copied as it is; with `layer`, what
+// lands in the project is that layer alone, written again as a scanline ZIP file.
+Result<ImportOutput> import_exr(const ImportRequest& request) {
+    auto bytes = read_bytes(request.source);
+    if (!bytes.ok()) return bytes.error();
+    const std::string name = fs::path_to_utf8(request.source.filename());
+    ExrReadOptions options;
+    options.layer = request.layer;
+    options.maxBytes = std::min(request.limits.maxDecompressedBytes, kMaxImageFloatBytes);
+    auto header = exr_info(bytes->data(), bytes->size(), options);
+    if (header.ok())
+        if (auto fit = check_image_size(request.limits, header->width, header->height, name); !fit.ok())
+            return fit.error();
+    ExrInfo info;
+    auto pixels = decode_exr(bytes->data(), bytes->size(), options, &info);
+    if (!pixels.ok()) return make_error(name + ": " + pixels.error().message, pixels.error().hint);
+    ImportOutput out;
+    out.warnings = info.notes;
+    if (!info.otherParts.empty())
+        out.warnings.push_back("The file holds " + std::to_string(info.otherParts.size() + 1) +
+                               " parts; the engine reads one of them (`layer` picks another).");
+    out.details = Json::object({{"width", info.width},
+                                {"height", info.height},
+                                {"channels", pixels->channels},
+                                {"pixelType", info.pixelType},
+                                {"compression", std::string(exr_compression_name(info.compression))}});
+    if (info.layers.size() > 1) {
+        Json layers = Json::array();
+        for (const std::string& layer : info.layers) layers.push_back(layer);
+        out.details["layers"] = std::move(layers);
+    }
+    if (!request.layer.empty()) {
+        ExrWriteOptions write;
+        write.type = info.pixelType == "half" ? ExrPixelType::Half : ExrPixelType::Float;
+        auto file = encode_exr(*pixels, write);
+        if (!file.ok()) return make_error(name + ": " + file.error().message, file.error().hint);
+        *bytes = std::move(*file);
+    }
+    auto environment = hdri_check(bytes->data(), bytes->size(), name);
+    out.details["environmentMap"] = environment.ok();
+    if (environment.ok()) {
+        out.details["gpuWidth"] = environment->gpuWidth;
+        out.details["gpuHeight"] = environment->gpuHeight;
+        out.details["shrunkForTheGpu"] = environment->shrunk();
+        out.details["gpuMegabytes"] = double(environment->gpuBytes >> 20);
+    } else {
+        out.nextSteps = {"Use it as a texture of linear values: a MeshRenderer or material \"texture\": \"" +
+                         request.dest + "\". It is not an environment map: " + environment.error().message};
+    }
+    out.files.push_back({request.dest, std::move(*bytes)});
+    return out;
+}
+
 std::string uri_decode(const std::string& uri) {
     std::string out;
     for (std::size_t i = 0; i < uri.size(); ++i) {
@@ -318,20 +389,6 @@ std::string uri_decode(const std::string& uri) {
         }
     }
     return out;
-}
-
-// The JSON chunk of a binary glTF (.glb), or an error that says what is wrong with the file.
-Result<std::string> glb_json(const std::vector<std::uint8_t>& b, const std::string& file) {
-    auto u32 = [&](std::size_t at) {
-        return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) | (std::uint32_t(b[at + 2]) << 16) |
-               (std::uint32_t(b[at + 3]) << 24);
-    };
-    if (b.size() < 20 || std::string_view(reinterpret_cast<const char*>(b.data()), 4) != "glTF")
-        return make_error("'" + file + "' is not a binary glTF (.glb) file.",
-                          "Export the model as glTF Binary (.glb) or glTF Separate (.gltf).");
-    if (u32(16) != 0x4E4F534Au || 20 + std::size_t(u32(12)) > b.size())
-        return make_error("'" + file + "' has no readable JSON chunk.", "Export the model again as glTF 2.0.");
-    return std::string(reinterpret_cast<const char*>(b.data()) + 20, u32(12));
 }
 
 // The counts a glTF file declares against the project's limits, from its JSON alone, before any buffer is read: the
@@ -458,6 +515,12 @@ Result<ImportOutput> import_glb(const ImportRequest& request) {
     if (!bytes.ok()) return bytes.error();
     auto json = glb_json(*bytes, fs::path_to_utf8(request.source.filename()));
     if (!json.ok()) return json.error();
+    // A VRM character under the name .glb gets what a .vrm gets.
+    if (json->find("VRM") != std::string::npos)
+        if (auto doc = parse_json(*json); doc.ok() && doc->is_object())
+            if (auto e = doc->find("extensions");
+                e != doc->end() && e->is_object() && (e->contains("VRMC_vrm") || e->contains("VRM")))
+                return import_vrm_bytes(*bytes, request);
     return import_gltf_text(request, std::move(*bytes), *json);
 }
 
@@ -725,8 +788,17 @@ const std::map<std::string, Route>& routes() {
                                                    {".vox", {"vox", ".voxel.json", import_vox}},
                                                    {".obj", {"obj", ".gltf", import_obj}},
                                                    {".fbx", {"fbx", ".glb", import_fbx}},
+                                                   {".abc", {"abc", ".fageo", import_abc}},
+                                                   {".usd", {"usd", ".glb", import_usd}},
+                                                   {".usda", {"usd", ".glb", import_usd}},
+                                                   {".usdc", {"usd", ".glb", import_usd}},
+                                                   {".usdz", {"usd", ".glb", import_usd}},
                                                    {".gltf", {"gltf", ".gltf", import_gltf}},
                                                    {".glb", {"glb", ".glb", import_glb}},
+                                                   {".vrm", {"vrm", ".glb", import_vrm}},
+                                                   {".pmx", {"pmx", ".glb", import_pmx}},
+                                                   {".pmd", {"pmd", ".glb", import_pmd}},
+                                                   {".vmd", {"vmd", ".anim.json", import_vmd}},
                                                    {".png", {"copy", ".png", import_copy}},
                                                    {".jpg", {"copy", ".jpg", import_copy}},
                                                    {".jpeg", {"copy", ".jpeg", import_copy}},
@@ -741,6 +813,7 @@ const std::map<std::string, Route>& routes() {
                                                    {".cube", {"lut", ".cube", import_lut}},
                                                    {".ies", {"ies", ".ies", import_ies}},
                                                    {".hdr", {"hdri", ".hdr", import_hdri}},
+                                                   {".exr", {"hdri", ".exr", import_exr}},
                                                    {".mpg", {"video", ".mpg", import_video}},
                                                    {".mpeg", {"video", ".mpeg", import_video}},
                                                    {".mp4", {"video", ".mpg", import_video}},
@@ -762,36 +835,39 @@ std::string supported_extensions() {
 
 // ---- the command ----------------------------------------------------------------------------------------------
 
-std::vector<std::string> default_next_steps(const std::string& path) {
-    if (to_lower(fs::extension(path)) == ".cube")
-        return {"Use it: a PostProcess with \"colorGradingEnabled\": true and \"colorGradingLut\": \"" + path +
-                "\" (\"colorGradingLutContribution\" blends it in; docs/rendering/RENDERING_POSTPROCESS.md, \"Colour "
-                "grading with a LUT\")."};
-    if (to_lower(fs::extension(path)) == ".ies")
-        return {"Use it: a Light (point or spot) with \"ies\": \"" + path +
-                "\". The table is divided by its peak, so \"intensity\" stays the brightness; the profile's nadir "
-                "points along the "
-                "light's forward direction (docs/rendering/RENDERING_LIGHTING.md, \"IES profiles\")."};
-    switch (assets::kind_of(path)) {
-        case assets::AssetKind::Texture:
-            return {"Draw it: a Sprite with \"texture\": \"" + path +
-                    "\" (or a MeshRenderer \"texture\", a Tilemap \"tileset\"). A sheet of several frames needs "
-                    "assets.slice_sheet first."};
-        case assets::AssetKind::Model: return {"Show it: a MeshRenderer with \"mesh\": \"" + path + "\"."};
-        case assets::AssetKind::Audio:
-            return {"Play it: audio.play(\"" + path +
-                    "\") in a script, an AudioSource \"clip\", or SceneSettings \"music\"."};
-        case assets::AssetKind::Font: return {"Use it: a Text with \"font\": \"" + path + "\"."};
-        case assets::AssetKind::Hdri:
-            return {"Use it: SceneSettings \"environmentMap\": \"" + path +
-                    "\" (it lights the meshes and is the background; \"environmentRotation\", \"environmentIntensity\" "
-                    "and \"environmentBackground\" tune it; docs/rendering/RENDERING_LIGHTING.md, \"The environment "
-                    "map\")."};
-        case assets::AssetKind::Video:
-            return {"Show it: a Video component with \"path\": \"" + path +
-                    "\" and a \"size\"; entity.video.play() / seek() / on(\"ended\") in a script."};
-        default: return {};
+// The options of the formats that hold a scene (.fbx, .abc, USD). Their importers check the values.
+void read_scene_options(const Json& a, ImportRequest& request) {
+    const auto number = [&](const char* key, double& out) {
+        if (!a.contains(key) || a[key].is_null()) return;
+        if (!a[key].is_number()) fail("invalid_argument", std::string("`") + key + "` must be a number.");
+        out = a[key].get<double>();
+    };
+    number("scale", request.scale);
+    request.scaleGiven = a.contains("scale") && !a["scale"].is_null();
+    number("fps", request.fps);
+    number("precision", request.precision);
+    request.upAxis = arg_string(a, "upAxis", false);
+    request.frontAxis = arg_string(a, "frontAxis", false);
+    if (a.contains("variants") && !a["variants"].is_null()) {
+        if (!a["variants"].is_object())
+            fail("invalid_argument", "`variants` is an object: {\"<set name>\": \"<variant>\"}.");
+        for (const auto& [set, variant] : a["variants"].items()) {
+            if (!variant.is_string())
+                fail("invalid_argument", "/variants/" + set + ": the variant is a text (its name).");
+            request.variants[set] = variant.get<std::string>();
+        }
     }
+    if (!a.contains("frames") || a["frames"].is_null()) return;
+    const Json& frames = a["frames"];
+    std::array<long long, 2> range{0, 0};
+    bool ok = frames.is_array() && frames.size() == 2;
+    for (std::size_t i = 0; ok && i < 2; ++i) {
+        const double v = frames[i].is_number() ? frames[i].get<double>() : 0.5;
+        ok = v == std::floor(v) && std::fabs(v) <= 1e9;
+        if (ok) range[i] = static_cast<long long>(v);
+    }
+    if (!ok) fail("invalid_argument", "`frames` is two whole frame numbers: [first, last].");
+    request.frames = range;
 }
 
 Json import_asset(const std::string& projectDir, const Json& a) {
@@ -829,20 +905,36 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     ImportRequest request;
     request.source = source;
     request.limits = limits;
-    request.dest = plan_destination(arg_string(a, "path", false), source, route->second);
-    (void)project_write_file(
-        projectDir,
-        request.dest);  // refused before the importer (ffmpeg, a converter) runs: managed folders, links out
+    const std::string pathArg = arg_string(a, "path", false);
+    request.dest = plan_destination(pathArg, source, route->second);
+    // Refused before the importer (ffmpeg, a converter) runs: managed folders, links out.
+    request.destFile = project_write_file(projectDir, request.dest);
+    request.explicitDest = !pathArg.empty() && !ends_with(pathArg, "/") && !ends_with(pathArg, "\\");
+    read_scene_options(a, request);
+    request.model = arg_string(a, "model", false);
+    request.projectDir = projectDir;
     request.columns = int(tooling_detail::arg_int(a, "columns", 0));
     request.flat = arg_bool(a, "flat", false);
     request.clipName = arg_string(a, "name", false);
     request.timing = arg_string(a, "timing", false);
+    if (!request.model.empty() && ext != ".vmd")
+        fail("invalid_argument", "/model: only a .vmd file moves a model; '" + ext + "' files do not.",
+             "Leave `model` out.");
+    request.layer = arg_string(a, "layer", false);
+    if (!request.layer.empty() && ext != ".exr")
+        fail("invalid_argument", "/layer: only an .exr file holds layers; '" + ext + "' files do not.",
+             "Leave `layer` out.");
+    if (a.contains("skip") && a["skip"].is_array())
+        for (const Json& part : a["skip"])
+            if (part.is_string()) request.skip.push_back(part.get<std::string>());
     const bool overwrite = arg_bool(a, "overwrite", false);
     auto exists = [&](const std::string& rel) {
         std::error_code ec;
         return stdfs::exists(project_file(projectDir, rel), ec);
     };
-    if (!overwrite && exists(request.dest))
+    if (ext == ".abc" && !overwrite) request.taken = exists;
+    // (Which of the two files an .abc becomes is known only once it is read: its importer asks `taken` then.)
+    if (!overwrite && (ext != ".abc" || request.explicitDest) && exists(request.dest))
         fail("exists", "'" + request.dest + "' already exists.",
              "Pass overwrite: true to replace it, or choose another `path`.");
     require_usable_manifest(projectDir);
@@ -860,14 +952,28 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         auto old = read_bytes(project_file(projectDir, rel));
         return old.ok() && *old == bytes;
     };
+    // A stock file is text, which a checkout may turn into CRLF lines: that is still the stock file.
+    auto same_text = [&](const std::string& rel, std::vector<std::uint8_t> bytes) {
+        auto old = read_bytes(project_file(projectDir, rel));
+        if (!old.ok()) return false;
+        std::erase(*old, std::uint8_t('\r'));
+        std::erase(bytes, std::uint8_t('\r'));
+        return *old == bytes;
+    };
     std::vector<OutFile> toWrite;
     for (std::size_t i = 0; i < out.files.size(); ++i) {
         OutFile& f = out.files[i];
+        if (f.shared && exists(f.path)) {  // the project's copy, edited or not, stays
+            if (!same_text(f.path, f.bytes))
+                out.warnings.push_back("'" + f.path + "' differs from the stock file and was kept.");
+            continue;
+        }
         if (!overwrite && exists(f.path)) {
             if (i == 0) {
                 clashes.push_back(f.path);
             } else if (same_bytes(f.path, f.bytes)) {
-            } else if (to_lower(fs::extension(f.path)) == ".bin" || !out.documentPath.empty()) {
+            } else if (to_lower(fs::extension(f.path)) == ".bin" || ends_with(f.path, ".prefab.json") ||
+                       !out.documentPath.empty()) {
                 clashes.push_back(f.path);
             } else {
                 out.warnings.push_back(
@@ -904,6 +1010,12 @@ Json import_asset(const std::string& projectDir, const Json& a) {
         p["source"] = sourceUrl.empty() ? localSource : sourceUrl;
         for (const char* key : {"license", "author", "ai"})
             if (explicitFields.contains(key)) p[key] = explicitFields[key];
+        // What the file says about itself fills in the rest; a `license` of the caller replaces its whole licence.
+        if (out.provenance.is_object())
+            for (auto it = out.provenance.begin(); it != out.provenance.end(); ++it) {
+                const bool licence = it.key() == "license" || it.key() == "licenseId" || it.key() == "attribution";
+                if (!p.contains(it.key()) && !(licence && explicitFields.contains("license"))) p[it.key()] = it.value();
+            }
         return p;
     };
     std::vector<Json> provenances;  // one per file of out.files: each file may carry a source of its own
@@ -933,19 +1045,30 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     }
     const Json provenance = provenances.empty() ? plain_provenance() : provenances.front();
 
+    const std::string mainPath = out.files.empty() ? request.dest : out.files.front().path;
     Json written = Json::array();
     for (const OutFile& f : out.files) {
+        const stdfs::path target = project_write_file(projectDir, f.path);
+        std::uint64_t size = f.bytes.size();
         std::string err;
-        if (!tooling_detail::write_file(project_write_file(projectDir, f.path),
-                                        std::string_view(reinterpret_cast<const char*>(f.bytes.data()), f.bytes.size()),
-                                        &err))
+        if (f.staged) {  // the importer wrote it next to where it goes
+            size = f.staged->bytes;
+            std::error_code ec;
+            fs::replace_file(fs::os_path(f.staged->path), fs::os_path(target), ec);
+            if (ec)
+                fail("failed", "Cannot replace '" + f.path + "': " + ec.message(),
+                     "Is it a folder, read-only, or open in another program? The file there was left as it was.");
+        } else if (!tooling_detail::write_file(
+                       target, std::string_view(reinterpret_cast<const char*>(f.bytes.data()), f.bytes.size()), &err)) {
             fail("failed", err);
-        written.push_back(Json::object(
-            {{"path", f.path}, {"bytes", f.bytes.size()}, {"kind", assets::kind_name(assets::kind_of(f.path))}}));
+        }
+        written.push_back(
+            Json::object({{"path", f.path}, {"bytes", size}, {"kind", assets::kind_name(assets::kind_of(f.path))}}));
     }
     {
         ProjectRootGuard root(projectDir);
         for (std::size_t i = 0; i < out.files.size(); ++i) {
+            if (out.files[i].shared) continue;  // the engine's own file, not an asset of this import
             auto r = assets::update_entry(out.files[i].path, [&](Json& e) {
                 // Importing a file again keeps what it is for (the style role of its old record).
                 Json role;
@@ -978,14 +1101,15 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     }
 
     Json result = Json::object({{"importer", route->second.importer},
-                                {"path", request.dest},
+                                {"path", out.files.empty() || ext != ".abc" ? request.dest : mainPath},
                                 {"written", written},
                                 {"provenance", provenance}});
     if (!embeddedSources.empty()) result["embeddedSource"] = embeddedSources;
     if (!out.sheet.is_null()) result["sheet"] = out.sheet;
     if (out.details.is_object() && !out.details.empty()) result["details"] = out.details;
     if (!out.warnings.empty()) result["warnings"] = out.warnings;
-    std::vector<std::string> steps = out.nextSteps.empty() ? default_next_steps(request.dest) : out.nextSteps;
+    std::vector<std::string> steps =
+        out.nextSteps.empty() ? default_next_steps(result["path"].get<std::string>()) : out.nextSteps;
     steps.push_back(a.contains("license") || provenance.contains("license") || provenance.contains("licenseId")
                         ? "Credits: the license and author are in assets.json (provenance)."
                         : "Record the license: pass `license` (and `author`) when you import a file "
@@ -998,6 +1122,56 @@ Json import_asset(const std::string& projectDir, const Json& a) {
 }  // namespace
 
 namespace assets_detail {
+
+// The JSON chunk of a binary glTF (.glb), or an error that says what is wrong with the file.
+Result<std::string> glb_json(const std::vector<std::uint8_t>& b, const std::string& file) {
+    auto u32 = [&](std::size_t at) {
+        return std::uint32_t(b[at]) | (std::uint32_t(b[at + 1]) << 8) | (std::uint32_t(b[at + 2]) << 16) |
+               (std::uint32_t(b[at + 3]) << 24);
+    };
+    if (b.size() < 20 || std::string_view(reinterpret_cast<const char*>(b.data()), 4) != "glTF")
+        return make_error("'" + file + "' is not a binary glTF (.glb) file.",
+                          "Export the model as glTF Binary (.glb) or glTF Separate (.gltf).");
+    if (u32(16) != 0x4E4F534Au || 20 + std::size_t(u32(12)) > b.size())
+        return make_error("'" + file + "' has no readable JSON chunk.", "Export the model again as glTF 2.0.");
+    return std::string(reinterpret_cast<const char*>(b.data()) + 20, u32(12));
+}
+
+std::vector<std::string> default_next_steps(const std::string& path) {
+    if (to_lower(fs::extension(path)) == ".cube")
+        return {"Use it: a PostProcess with \"colorGradingEnabled\": true and \"colorGradingLut\": \"" + path +
+                "\" (\"colorGradingLutContribution\" blends it in; docs/rendering/RENDERING_POSTPROCESS.md, \"Colour "
+                "grading with a LUT\")."};
+    if (to_lower(fs::extension(path)) == ".ies")
+        return {"Use it: a Light (point or spot) with \"ies\": \"" + path +
+                "\". The table is divided by its peak, so \"intensity\" stays the brightness; the profile's nadir "
+                "points along the "
+                "light's forward direction (docs/rendering/RENDERING_LIGHTING.md, \"IES profiles\")."};
+    switch (assets::kind_of(path)) {
+        case assets::AssetKind::Texture:
+            return {"Draw it: a Sprite with \"texture\": \"" + path +
+                    "\" (or a MeshRenderer \"texture\", a Tilemap \"tileset\"). A sheet of several frames needs "
+                    "assets.slice_sheet first."};
+        case assets::AssetKind::Model: return {"Show it: a MeshRenderer with \"mesh\": \"" + path + "\"."};
+        case assets::AssetKind::GeometryCache:
+            return {"Play it: a GeometryCache with \"cache\": \"" + path +
+                    "\" (docs/assets/ASSETS_GEOMETRY_CACHE.md, "
+                    "\"Playing a cache\"); assets.inspect shows what is inside."};
+        case assets::AssetKind::Audio:
+            return {"Play it: audio.play(\"" + path +
+                    "\") in a script, an AudioSource \"clip\", or SceneSettings \"music\"."};
+        case assets::AssetKind::Font: return {"Use it: a Text with \"font\": \"" + path + "\"."};
+        case assets::AssetKind::Hdri:
+            return {"Use it: SceneSettings \"environmentMap\": \"" + path +
+                    "\" (it lights the meshes and is the background; \"environmentRotation\", \"environmentIntensity\" "
+                    "and \"environmentBackground\" tune it; docs/rendering/RENDERING_LIGHTING.md, \"The environment "
+                    "map\")."};
+        case assets::AssetKind::Video:
+            return {"Show it: a Video component with \"path\": \"" + path +
+                    "\" and a \"size\"; entity.video.play() / seek() / on(\"ended\") in a script."};
+        default: return {};
+    }
+}
 Json import_asset_file(const std::string& projectDir, const Json& a) { return import_asset(projectDir, a); }
 void check_model_files(const std::string& projectDir, std::vector<ValidationIssue>& errors) {
     check_model_files_impl(projectDir, errors);
@@ -1022,8 +1196,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     info.category = "assets";
     info.readOnly = false;
     info.summary =
-        "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, PNG, WAV, glTF, MP4...) into the project's "
-        "assets/ folder and record where it came from.";
+        "Bring a file made elsewhere (Aseprite, PSD, MagicaVoxel, OBJ, FBX, VRM, Alembic, USD, PNG, WAV, glTF, "
+        "MP4...) into the "
+        "project's assets/ folder and record where it came from.";
     info.description =
         "Copies or converts `source` (an absolute path on this machine, or relative to the project) into "
         "assets/ and writes its provenance (origin imported, source, license, author, ai, date) in "
@@ -1071,8 +1246,39 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "- .obj (with its .mtl and textures): becomes a .gltf with an embedded buffer and the textures next "
         "to it; polygons are triangulated, objects/groups/materials become separate meshes, missing normals "
         "give flat shading, and the result has the bounds so you can scale it.\n"
-        "- .fbx: converted to .glb by FBX2glTF ($FACTORIA_FBX2GLTF or PATH) or by Blender (PATH or its "
-        "install folder). With neither installed the error says where to get them.\n"
+        "- .fbx (binary or ASCII 7.x): read by FactorIA itself into one .glb (meshes, materials and textures, "
+        "skeletons, blend shapes, animation), its textures next to it and, when it has cameras or lights, a "
+        "<name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it; the result's "
+        "`details` count what came in and `warnings` say what did not.\n"
+        "- .vrm (0.x and 1.0, and a .glb with those extensions): a character as a .glb facing +Z with no turns in "
+        "its rest pose (so clips of other humanoids play on it), its humanoid bones tagged for anim3d.retarget, "
+        "each expression one named morph target, its pictures, toon materials and a <name>.prefab.json with "
+        "Animator, Face and SpringBones. The licence the file states goes into assets.json. `details` count what "
+        "came in and `warnings` say what did not (docs/assets/ASSETS_CHARACTERS.md, \"VRM\").\n"
+        "- .pmx (2.0 and 2.1) and .pmd (1.0): a MikuMikuDance model as a .glb facing +Z at its own rest pose, "
+        "its morphs as morph targets, humanoid bones tagged for anim3d.retarget, toon materials, the pictures of "
+        "its folder and a <name>.prefab.json. `scale` is in metres per unit (default 0.08). The licence is "
+        "recorded as undetermined: the format states none (docs/assets/ASSETS_CHARACTERS.md, \"MMD\").\n"
+        "- .vmd: a MikuMikuDance motion. For a model give `model`, the .glb imported from its .pmx or .pmd: the "
+        "motion is evaluated on its bones (appended transforms, IK with its limits and switches, bone morphs) and "
+        "baked to a factoria.anim3d/1 clip at 30 fps for Animator.clips, to 0.05 degrees and 0.5 mm. A camera "
+        "motion becomes a 2D clip and a prefab with a camera. Light and shadow keys are not imported "
+        "(docs/assets/ASSETS_CHARACTERS.md, \"MMD\").\n"
+        "- .abc: an Alembic file in its Ogawa container (HDF5 files are refused), read by the engine's own "
+        "reader. When no mesh deforms it becomes a .glb (meshes, hierarchy and a clip of the animated "
+        "transforms); when a mesh deforms, changes its faces, appears or vanishes it becomes a .fageo geometry "
+        "cache, which a GeometryCache component plays and assets.inspect describes. Transforms, polygon and "
+        "subdivision meshes (the cage), normals, uvs, one vertex colour set, velocities, face sets (material "
+        "slots) and visibility are read; curves, points, NURBS, cameras and lights are left out with a warning. "
+        "Options: `scale`, `upAxis`, `frontAxis`, `frames`, `fps`, `precision` "
+        "(docs/assets/ASSETS_GEOMETRY_CACHE.md).\n"
+        "- .usd .usda .usdc .usdz: a USD stage (text, binary or package), read and composed by the engine's own "
+        "readers (sublayers, references, payloads, inherits, specializes, variant sets; only files inside the "
+        "source's folder or the package) into one .glb (meshes, materials from UsdPreviewSurface and their "
+        "textures, skeletons, blend shapes, animation), its textures next to it and, when it has cameras or "
+        "lights, a <name>.prefab.json that places them. `scale`, `upAxis`, `frontAxis` and `skip` adjust it, "
+        "`variants` picks variants; `details` count what came in and list the variant sets, `warnings` say what "
+        "did not come in (docs/assets/ASSETS_USD.md).\n"
         "- .cube: a 3D colour lookup table for PostProcess.colorGradingLut, checked and copied to "
         "assets/luts/ (LUT_3D_SIZE 2 to 65, the 0 to 1 domain; a malformed file is an error that names the "
         "line; a 1D table is refused).\n"
@@ -1084,6 +1290,9 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "faces or a mirror-ball light probe is refused with the layout named and how to convert it. A picture "
         "wider than 4096 is shrunk for the GPU when it is loaded; one over 8192 x 4096 is refused from its "
         "header. A file that is cut short is an error.\n"
+        "- .exr: OpenEXR (scanline or tiled, half, float or uint; none, RLE, ZIPS, ZIP, PIZ or PXR24; B44 and DWA are "
+        "refused), checked and copied to assets/hdri/. An equirectangular one is an environment map like a .hdr; any "
+        "picture is a texture of linear values. `layer` takes one layer of a file with several.\n"
         "- .mid .midi: becomes a song document (assets/music/<name>.song.json, or `path`): tracks, patterns, "
         "sections from markers, drums as grids (music.import_midi has the options `quantize` and "
         "`soundfont`; docs/MUSIC.md, \"MIDI\").\n"
@@ -1109,7 +1318,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
       "type":"object","required":["source"],
       "properties":{
         "source":{"type":"string","description":"The file to import: an absolute path on this machine, or a path relative to the project folder. Not a URL: download it first."},
-        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/ or assets/lights/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, .mpg for a video, .voxel.json for MagicaVoxel)."},
+        "path":{"type":"string","description":"Where it lands, under assets/ (a path ending in / is a folder). Default: assets/<name>.<ext>, or assets/models/, assets/audio/, assets/fonts/, assets/video/, assets/luts/, assets/lights/ or assets/anim/ for those kinds. The extension is the importer's output (.png for Aseprite and PSD, .gltf for OBJ, .glb for FBX, VRM, USD, PMX and PMD, .fageo or .glb for Alembic, .mpg for a video, .voxel.json for MagicaVoxel, .anim.json for a .vmd motion)."},
         "license":{"type":"string","description":"License or terms of the file, e.g. \"CC0\", \"CC-BY 4.0\", \"bought from itch.io, single project\". Recorded in assets.json."},
         "author":{"type":"string","description":"Who made it. Recorded in assets.json for the credits."},
         "sourceUrl":{"type":"string","description":"Where the file came from (a page URL). Recorded as the provenance source instead of the local path."},
@@ -1117,14 +1326,24 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "columns":{"type":"integer","minimum":1,"description":"Aseprite only: frames per row of the baked sprite sheet (default ceil(sqrt(frames))); recorded as `sheet.columns` of the document."},
         "flat":{"type":"boolean","default":false,"description":"Aseprite only: skip the image document and write ONE PNG sprite sheet with its `sheet` entry (the layers are flattened, a ping-pong or reverse tag becomes a forward clip)."},
         "name":{"type":"string","description":".gif only: the name of the clip in the sheet entry. Default: the file's name."},
+        "layer":{"type":"string","description":".exr only: the layer (\"diffuse\"), part or channel to take from a file that holds several; the file written then holds that picture alone (scanlines, ZIP). Without it the file is copied as it is and the engine reads its own R, G, B or Y."},
         "timing":{"type":"string","enum":["exact","average"],"default":"exact","description":".gif only: exact repeats a frame that shows longer so one fps plays the delays as they were; average keeps every frame once at the average speed."},
+        "scale":{"type":"number","exclusiveMinimum":0,"description":"Default 1; 0.08 for .pmx, .pmd and a .vmd camera (metres per unit of the file; a .vmd of a model takes the model's). .fbx and USD: multiplies the file's unit (1 = as the file says, so centimetres become metres). .abc: metres per unit of the file, which does not say it (0.01 for a file in centimetres)."},
+        "upAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's up axis, which becomes +Y. Default: the one an .fbx or a USD stage declares; y for an .abc."},
+        "frontAxis":{"type":"string","enum":["x","-x","y","-y","z","-z"],"description":".fbx, .abc and USD: the file's axis a model faces along, which becomes +Z. Default: the one an .fbx declares; for an .abc or a USD stage z, or -y when up is z."},
+        "model":{"type":"string","description":".vmd only: the .glb in the project that assets.import wrote for the .pmx or .pmd the motion moves. A .vmd of the camera alone needs none."},
+        "skip":{"type":"array","items":{"type":"string","enum":["meshes","materials","skins","blendShapes","animations","cameras","lights"]},"description":".fbx and USD: parts of the file to leave out."},
+        "variants":{"type":"object","additionalProperties":{"type":"string"},"description":"USD only: which variant of a variant set to take, {\"<set>\": \"<variant>\"} for every set of that name or {\"/Prim{<set>}\": \"<variant>\"} for one prim. Default: the file's own selection; details.variants lists the sets."},
+        "frames":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"description":".abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation."},
+        "fps":{"type":"number","minimum":0.001,"maximum":1000,"description":".abc only: frames per second to sample at. Default: the file's own rate, or its sample times when they are not evenly spaced."},
+        "precision":{"type":"number","minimum":0.0000001,"maximum":1000,"default":0.0001,"description":".abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
-    mark_paths(info.inputSchema, "read", {"source"});
+    mark_paths(info.inputSchema, "read", {"source", "model"});
     mark_paths(info.inputSchema, "write", {"path"});
     registry.add(info, [projectDir](const Json& args) { return import_asset(projectDir, args); });
-    // Capabilities (capability.h): the imported files and their assets.json entries are project files; a video or an FBX/OBJ model
-    // is converted by a child process (ffmpeg, a converter), hence process.
+    // Capabilities (capability.h): the imported files and their assets.json entries are project files; a video is converted by a
+    // child process (ffmpeg), hence process.
     declare_command_capabilities(registry,
                                  {{"assets.import", capability_sets::writes_project().with(Capability::Process)}});
     register_slice_sheet_command(registry, projectDir);

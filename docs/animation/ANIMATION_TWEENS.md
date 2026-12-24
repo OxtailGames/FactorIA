@@ -146,9 +146,10 @@ onFixedUpdate(dt) {
 
 ## Not there yet
 
-- More than 128 joints in one skin: that part is drawn in its bind pose (not animated) and a warning names the limit;
+- More than 512 joints in one skin: that part is drawn in its bind pose (not animated) and a warning names the limit;
   re-export it with fewer joints (rigid parts are split over several skins of 64 joints, so they have no such limit).
-- Morph targets are imported with the model (names, default weights, sparse accessors, up to 64 targets) and blended when it is drawn. Root motion (the clip moves the entity) is opt-in with `Animator.rootMotion`
+- Morph targets are imported with the model (names, default weights, sparse accessors, up to 256 targets a mesh) and blended when it is
+  drawn, at most 64 at a time (those with the largest weights; on a tie, the lowest index). Root motion (the clip moves the entity) is opt-in with `Animator.rootMotion`
   ([ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md), "Root motion"). Animation layers and masks exist for 2D clips only
   (see "2D clips").
 - The editor's Animation panel edits 3D bone clips of a rigged model (keys, gizmo, IK handles, events), but one clip at a time and

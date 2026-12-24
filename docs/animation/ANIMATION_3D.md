@@ -98,7 +98,7 @@ without splitting its batch: the tint is a value of each character, not part of 
 What is not shared: an entity that blends morph targets, one with a baked lightmap, one drawn from a material's `buffers`, and models
 whose skins have different joint counts. Each LOD level (and each cross-fade) is its own batch. Every character costs its joints each
 frame, 3 texels (48 bytes) a joint per camera, in an image of 1024 x 1024 texels (fewer rows on a GPU with a smaller texture limit,
-128 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
+512 joints a skin at most): when the characters of a camera do not fit, the ones past the image are drawn in their bind pose and the
 log warns once, each character whole, never half of its skins.
 
 #### Baked clips for a crowd
@@ -232,7 +232,7 @@ A `Face` on the same entity adds the blink, the brows, the mood and the look on 
 
 A model made in the engine can carry targets too: `mesh_to_glb` and `rig_to_glb` (with a `MeshMorphs`) write them as glTF `targets`
 (POSITION, and NORMAL and TANGENT where a target has them), `mesh.weights` for the default weights (0) and `mesh.extras.targetNames`
-for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 64 targets are written, as many as the
+for the names; a target that moves fewer than a third of the vertices is a sparse accessor. At most 256 targets are written, as many as the
 renderer keeps.
 In a model document the targets come from its `morphs` section (`model.morph.add`, docs/MODELING.md, "Morph targets").
 
@@ -282,7 +282,7 @@ to add one.
 | `gravity` | World acceleration, units per second squared; (0, 0, 0) = chains that do not sag. |
 | `sceneWind` | 0..10 (default 1): how much the scene's wind (`SceneSettings.wind`, docs/OUTDOORS.md "Wind") pushes the chains, as an acceleration of 0.6 per m/s (gusts included) added to `gravity`. 0 ignores it. A chain in the wind does not go to sleep, so `status.active` stays true while it blows. |
 | `chains` | `[{root, stiffness?, damping?, gravity?, radius?}]`. `root` is a chain name (all its strands spring: `rig.add_chain` with `count` makes one strand per copy) or the name of a bone: the path from that bone down, while each bone has exactly one child, springs. An entry leaves out what it does not set. A chain not listed does not spring when the array has entries. `radius` (model units) keeps the bones' tails that far from a collider. |
-| `colliders` | `[{bone, offset, radius}]`: a sphere fixed to `bone`, centred `offset` from the bone's head in its own frame, in model units. The chains stay out of it. |
+| `colliders` | `[{bone, offset, radius, tail?}]`: what the chains stay out of. A sphere fixed to `bone`, centred `offset` from the bone's head in the bone's own frame, radius in model units. With `tail` (a second point, read like `offset`) it is a capsule: the same radius all along the segment from `offset` to `tail`, for a neck, the spine or a leg under a skirt. The editor draws the colliders of the selected entity (View > Show colliders). |
 | `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |
 
 **What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, spring bones, drawing), each

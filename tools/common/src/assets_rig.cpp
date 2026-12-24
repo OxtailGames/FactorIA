@@ -957,9 +957,9 @@ void register_rig_commands(CommandRegistry& registry, const std::string& project
             "row); `mirror` makes a `_l` and a `_r` set of `count` chains mirrored across the symmetry plane "
             "(ears). The bones are named <name>_<strand>_<segment> (hair_0_1, ear_0_2_l), have the role `chain` and "
             "carry the chain `name` (default: the part's name) in the baked .glb so SpringBones finds them; the "
-            "part's vertices follow only those bones. The skin has at most " +
+            "part's vertices follow only those bones. A generated rig has at most " +
             std::to_string(fa::kRigMaxBones) +
-            " bones: a rig whose template bones "
+            " bones (the limit of rigs; an imported skin may have more joints): a rig whose template bones "
             "plus chains are over it fails with how many each chain uses. The answer lists the bones made, the "
             "chain's length and the next step (the SpringBones component). Writes nothing when the fit fails. "
             "Example: {\"path\":\"assets/models/hero.rig.json\",\"part\":\"hair\",\"from\":\"head\","

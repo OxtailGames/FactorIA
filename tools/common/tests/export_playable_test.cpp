@@ -682,6 +682,27 @@ TEST_CASE("export playable: a 2D game passes, and floating origin is a warning")
                    "factoria.json#/world/floatingOrigin/enabled: floating origin is not in the playable player"));
 }
 
+TEST_CASE("export playable: .exr and .hdr pictures that ship are warned about, excluded ones are not") {
+    testing::TempDir tmp;
+    const std::string proj = make_project(tmp);
+    add_file(proj, "assets/sky.hdr", "x");
+    add_file(proj, "assets/page.EXR", "x");
+    ExportOptions o = playable_options(tmp, proj);
+    auto warned = export_project(o);
+    REQUIRE_MESSAGE(warned.ok(), (warned.ok() ? "" : warned.error().to_string()));
+    CHECK(mentions(warned->warnings, "assets/page.EXR and 1 more: the playable player reads no .hdr or .exr picture"));
+
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    auto j = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(j.ok());
+    (*j)["export"]["exclude"] = Json::array({"assets/sky.hdr", "assets/page.EXR"});
+    testing::write_all(file, j->dump(2));
+    o.outDir = tmp.sub("out2");
+    auto clean = export_project(o);
+    REQUIRE_MESSAGE(clean.ok(), (clean.ok() ? "" : clean.error().to_string()));
+    CHECK_FALSE(mentions(clean->warnings, "reads no .hdr or .exr"));
+}
+
 TEST_CASE("export playable: the script scan reads CRLF files, ${} templates and // inside strings") {
     testing::TempDir tmp;
     const std::string proj = make_project(tmp);

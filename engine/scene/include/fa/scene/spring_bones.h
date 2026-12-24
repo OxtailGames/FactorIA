@@ -46,11 +46,20 @@ struct SpringChainSettings {
     float radius = 0.0f;             // the particles' radius for the colliders, model units; 0 = none (a point)
 };
 
-// A sphere the chains stay out of: it follows one bone of the model (the head and the shoulders for hair and a cape).
+// A sphere or a capsule the chains stay out of: it follows one bone of the model (the head and the shoulders for hair and a
+// cape, the spine or a leg for a skirt).
 struct SpringCollider {
-    std::string bone;      // the bone it is fixed to (canonical rig.bake name)
-    Vec3 offset{0, 0, 0};  // its centre from the bone's head, in the bone's own frame, model units
-    float radius = 0.05f;  // model units
+    std::string bone;            // the bone it is fixed to (canonical rig.bake name)
+    Vec3 offset{0, 0, 0};        // its centre from the bone's head, in the bone's own frame, model units
+    float radius = 0.05f;        // model units
+    std::optional<Vec3> tail{};  // the other end of a capsule, like `offset`; empty = a sphere
+};
+
+// One collider in world space, as a step reads it: a sphere, or a capsule around the segment centre..tail when `tail` is set.
+struct SpringColliderShape {
+    Vec3 centre{};
+    float radius = 0.0f;
+    std::optional<Vec3> tail{};
 };
 
 // ---------------------------------------------------------------------------------------------------- runtime state --
@@ -73,7 +82,7 @@ struct SpringChainInput {
     Vec3 gravity{0.0f, -9.8f, 0.0f};  // acceleration
     Vec3 wind{};                      // the scene wind's pull as an acceleration (world space), added to gravity
     float radius = 0.0f;              // particle radius
-    std::vector<std::pair<Vec3, float>> colliders;  // sphere centre and radius, world space
+    std::vector<SpringColliderShape> colliders;  // spheres and capsules, world space
 };
 
 // Moves the particles of one chain one fixed step of `dt` seconds. A state that is not `started` is put on `in.rest` first.
@@ -102,6 +111,7 @@ struct SpringColliderBinding {
     int node = -1;
     Vec3 offset{0, 0, 0};
     float radius = 0.05f;
+    std::optional<Vec3> tail{};  // set: a capsule from `offset` to `tail`
 };
 
 // What update_spring_bones keeps per SpringBones between steps. Never serialized; copying a component copies it.
@@ -121,9 +131,9 @@ struct SpringBonesRuntime {
     float keyStiffness = 0, keyDamping = 0;  // the component's values the layout was made with
     Vec3 keyGravity{};
     Json keyChains, keyColliders;
-    Pose pose;                                           // scratch: the solved pose with the chains turned
-    PoseFrame frame;                                     // scratch: global frames of `pose`
-    std::vector<std::pair<Vec3, float>> worldColliders;  // scratch
+    Pose pose;                                        // scratch: the solved pose with the chains turned
+    PoseFrame frame;                                  // scratch: global frames of `pose`
+    std::vector<SpringColliderShape> worldColliders;  // scratch
     bool asleep =
         false;  // every chain hung still and nothing moved: the next step does nothing until something changes
     std::uint64_t serial = 0;  // AnimatorRuntime::poseSerial after this system's own write (another write wakes it)
@@ -139,6 +149,11 @@ struct SpringIssue {
 // Checks `chains` and `colliders` the way the system reads them: their shape, ranges and, when `skeleton` is given, that every
 // `root` is a chain or a bone of the model and every collider bone exists (with "did you mean").
 std::vector<SpringIssue> spring_bones_check(const Json& chains, const Json& colliders, const SkeletonAsset* skeleton);
+
+// The colliders of the SpringBones of `e` in world space, where its model is now: on the pose of its Animator, or on the
+// model's rest pose while nothing has posed it (the editor, not playing). For drawing them; empty without a SpringBones with
+// colliders on a skinned glTF model. Reads the model through the skeleton cache the first time.
+std::vector<SpringColliderShape> spring_bones_world_colliders(World& world, Entity e);
 
 // What update_spring_bones2d keeps per SpringBones2D. Never serialized.
 struct SpringBones2DRuntime {
@@ -177,7 +192,8 @@ struct SpringBones {
     Json chains = Json::
         array();  // [{"root": "hair", "stiffness": 0.6, "damping": 0.3, "gravity": [0,-4,0], "radius": 0.03}]; [] = every chain
     Json colliders =
-        Json::array();  // [{"bone": "head", "offset": [0, 0.05, 0], "radius": 0.11}]: spheres the chains stay out of
+        Json::array();  // [{"bone": "head", "offset": [0, 0.05, 0], "radius": 0.11, "tail": [0, 0.2, 0]}]: what the
+                        // chains stay out of, spheres and (with `tail`) capsules
     Json status = Json::array();  // runtime: one object per chain {name, bones, active}
     SpringBonesRuntime rt;
 };

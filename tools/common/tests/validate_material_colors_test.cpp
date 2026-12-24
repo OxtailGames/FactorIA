@@ -61,3 +61,38 @@ TEST_CASE("validate: materialColors names are checked against the model, with a 
     CHECK(r.errors.size() == 2);
     CHECK(find_issue(r.warnings, "/MeshRenderer/materialColors"));  // the cube
 }
+
+TEST_CASE("validate: MeshRenderer.materials names the model's materials and files that exist") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    testing::write_all(dir / "assets/robot.gltf", kTwoMaterialGltf);
+    testing::write_all(dir / "shaders/plain.surface.glsl", "void surface(in SurfaceInput i, inout Surface s) {}\n");
+    testing::write_all(dir / "materials/body.material.json",
+                       R"({"format": "factoria.material/1", "shader": "shaders/plain.surface.glsl"})");
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    auto add = [&](const char* id, const char* fields) {
+        (*scene)["entities"].push_back(
+            Json::object({{"id", id}, {"components", Json::object({{"MeshRenderer", Json::parse(fields)}})}}));
+    };
+    add("good", R"({"mesh": "assets/robot.gltf", "materials": {"Body": "materials/body.material.json"}})");
+    add("typo", R"({"mesh": "assets/robot.gltf", "materials": {"Bodi": "materials/body.material.json"}})");
+    add("gone", R"({"mesh": "assets/robot.gltf", "materials": {"Eyes": "materials/eyes.material.json"}})");
+    add("number", R"({"mesh": "assets/robot.gltf", "materials": {"Body": 3}})");
+    add("cube", R"({"mesh": "cube", "materials": {"Body": "materials/body.material.json"}})");
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+
+    const ValidationReport r = validate_project(dir.string());
+    for (const auto& e : r.errors) MESSAGE(e.to_string());
+    const ValidationIssue* typo = find_issue(r.errors, "/MeshRenderer/materials/Bodi");
+    REQUIRE(typo);
+    CHECK(typo->message.find("no material named 'Bodi'") != std::string::npos);
+    CHECK(typo->hint.find("Body") != std::string::npos);
+    const ValidationIssue* gone = find_issue(r.errors, "/MeshRenderer/materials/Eyes");
+    REQUIRE(gone);
+    CHECK(gone->message.find("does not exist") != std::string::npos);
+    CHECK(find_issue(r.errors, "/MeshRenderer/materials/Body"));  // the number
+    CHECK(r.errors.size() == 3);
+    CHECK(find_issue(r.warnings, "/MeshRenderer/materials"));  // the cube
+}

@@ -1,0 +1,42 @@
+#usda 1.0
+(
+    metersPerUnit = 1
+    upAxis = "Y"
+    timeCodesPerSecond = 24
+)
+
+def SkelRoot "Char"
+{
+    def Skeleton "Skel" (prepend apiSchemas = ["SkelBindingAPI"])
+    {
+        uniform token[] joints = ["root", "root/tip"]
+        uniform matrix4d[] bindTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+        uniform matrix4d[] restTransforms = [((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,0,0,1)), ((1,0,0,0),(0,1,0,0),(0,0,1,0),(0,1,0,1))]
+        rel skel:animationSource = </Char/Wave>
+    }
+    def Mesh "Body" (prepend apiSchemas = ["SkelBindingAPI"])
+    {
+        int[] faceVertexCounts = [3]
+        int[] faceVertexIndices = [0, 1, 2]
+        point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+        rel skel:skeleton = </Char/Skel>
+        int[] primvars:skel:jointIndices = [0, 0, 1] (elementSize = 1 interpolation = "vertex")
+        float[] primvars:skel:jointWeights = [1, 1, 1] (elementSize = 1 interpolation = "vertex")
+        uniform token[] skel:blendShapes = ["smile"]
+        rel skel:blendShapeTargets = </Char/Body/smile>
+        def BlendShape "smile"
+        {
+            uniform vector3f[] offsets = [(0, 0, 1)]
+            uniform int[] pointIndices = [2]
+        }
+    }
+    def SkelAnimation "Wave"
+    {
+        uniform token[] joints = ["root/tip"]
+        float3[] translations.timeSamples = { 10: [(0, 1, 0)], 34: [(0, 2, 0)], }
+        quatf[] rotations = [(1, 0, 0, 0)]
+        half3[] scales = [(1, 1, 1)]
+        uniform token[] blendShapes = ["smile"]
+        float[] blendShapeWeights.timeSamples = { 10: [0], 34: [1], }
+    }
+}

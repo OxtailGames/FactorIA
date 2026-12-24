@@ -1682,11 +1682,10 @@ TEST_CASE(
     items[1].anim = &a;
     rig.frame(items);
     const auto writes = commands_of(*rig.dev, gpu::CommandKind::WriteBuffer);
-    std::size_t paletteBytes = 0;
-    for (const auto& w : writes)
-        if (w.args[0] > 0 && w.args[0] % int(render::kRtSkinPaletteFloats * sizeof(float)) == 0)
-            paletteBytes = std::size_t(w.args[0]);
-    CHECK(paletteBytes == render::kRtSkinPaletteFloats * sizeof(float));  // one palette
+    // A palette takes the rows of its own joints (M119): the two of `a` are 2 joints of 3 rows of 4 floats.
+    const int onePalette = int(2 * 3 * 4 * sizeof(float));
+    CHECK(std::count_if(writes.begin(), writes.end(), [&](const auto& w) { return w.args[0] == onePalette; }) == 1);
+    CHECK(std::count_if(writes.begin(), writes.end(), [&](const auto& w) { return w.args[0] == 2 * onePalette; }) == 0);
 }
 
 TEST_CASE("rt skin: an instance that leaves frees its BLAS after the frames in flight and its buffer at once") {
@@ -1818,42 +1817,70 @@ TEST_CASE("rt skin: the same skinned scene records the same calls twice") {
     CHECK(first == second);
 }
 
+TEST_CASE("rt skin: a joint past 255 is its byte plus the sign of its weight") {
+    render::SkinVertex s{};
+    render::set_skin_influence(s, 0, 299, 0.25f);
+    render::set_skin_influence(s, 1, 511, 0.75f);
+    render::set_skin_influence(s, 2, 3, -1.0f);  // not a weight: none, never a joint 256 higher
+    render::set_skin_influence(s, 3, 300, 0.0f);
+    CHECK(int(s.joints[0]) == 43);
+    CHECK(s.weights[0] == -0.25f);
+    CHECK(render::skin_joint(s, 0) == 299);
+    CHECK(render::skin_weight(s, 0) == 0.25f);
+    CHECK(render::skin_joint(s, 1) == 511);
+    CHECK(render::skin_joint(s, 2) == 3);
+    CHECK(render::skin_weight(s, 2) == 0.0f);
+    CHECK(render::skin_weight(s, 3) == 0.0f);
+    std::vector<Mat4> palette(512, Mat4::identity());
+    palette[43] = Mat4::translate({100, 0, 0});  // what a reader of the byte alone would take
+    palette[299] = Mat4::translate({0, 4, 0});
+    palette[511] = Mat4::translate({0, 0, 8});
+    std::vector<float> rows(render::kRtSkinMaxPaletteFloats);
+    render::rt_skin_pack_palette(palette, rows.data());
+    const Vec3 p = render::rt_skin_position(Vec3{1, 1, 1}, s, rows.data(), 512);
+    CHECK(p.x == doctest::Approx(1.0f));
+    CHECK(p.y == doctest::Approx(2.0f));
+    CHECK(p.z == doctest::Approx(7.0f));
+}
+
 TEST_CASE("rt skin: the CPU twin of the kernel is the vertex shader's blend of four joints") {
     std::vector<Mat4> palette(3, Mat4::identity());
     palette[1] = Mat4::translate({0, 2, 0});
     palette[2] = Mat4::translate({1, 0, 0}) * Mat4::rotate_z_deg(90.0f);
-    std::vector<float> rows(render::kRtSkinPaletteFloats);
+    std::vector<float> rows(render::kRtSkinMaxPaletteFloats);
     render::rt_skin_pack_palette(palette, rows.data());
-    CHECK(rows[0] == 1.0f);                     // joint 0, row 0 = (1, 0, 0, 0)
-    CHECK(rows[(1 * 3 + 1) * 4 + 3] == 2.0f);   // joint 1, row 1: the lift
-    CHECK(rows[(63 * 3 + 2) * 4 + 2] == 1.0f);  // a joint past the palette is the identity
+    CHECK(rows[0] == 1.0f);                    // joint 0, row 0 = (1, 0, 0, 0)
+    CHECK(rows[(1 * 3 + 1) * 4 + 3] == 2.0f);  // joint 1, row 1: the lift
     render::MeshVertex v{};
     v.px = 1.0f;
     v.py = 0.5f;
     v.pz = -1.0f;
     render::SkinVertex s{};
-    s.joints[0] = 1;
+    s.joints[0] = 63;
     s.weights[0] = 1.0f;
-    Vec3 p = render::rt_skin_position(v, s, rows.data());
+    Vec3 p = render::rt_skin_position(v, s, rows.data(), 3);  // a joint past the palette is the identity
+    CHECK(p.y == doctest::Approx(0.5f));
+    s.joints[0] = 1;
+    p = render::rt_skin_position(v, s, rows.data(), 3);
     CHECK(p.x == doctest::Approx(1.0f));
     CHECK(p.y == doctest::Approx(2.5f));
     CHECK(p.z == doctest::Approx(-1.0f));
     s.joints[1] = 0;
     s.weights[0] = 0.25f;
     s.weights[1] = 0.75f;  // 0.25 of the lift
-    p = render::rt_skin_position(v, s, rows.data());
+    p = render::rt_skin_position(v, s, rows.data(), 3);
     CHECK(p.y == doctest::Approx(0.5f + 0.5f));
     s.joints[2] = 2;
     s.weights[0] = s.weights[1] = 0.0f;
     s.weights[2] = 1.0f;  // the rotated and moved joint: the engine's own matrix is the reference
-    p = render::rt_skin_position(v, s, rows.data());
+    p = render::rt_skin_position(v, s, rows.data(), 3);
     const Vec3 want = palette[2].transform_point({1.0f, 0.5f, -1.0f});
     CHECK(p.x == doctest::Approx(want.x).epsilon(1e-5));
     CHECK(p.y == doctest::Approx(want.y).epsilon(1e-5));
     CHECK(p.z == doctest::Approx(want.z).epsilon(1e-5));
     s.joints[2] =
-        255;  // a byte past the palette is clamped to the last joint, like the kernel (never a read out of range)
-    p = render::rt_skin_position(v, s, rows.data());
+        255;  // a joint past the skin's palette is the identity, like in the kernel (never a read out of range)
+    p = render::rt_skin_position(v, s, rows.data(), 3);
     CHECK(p.x == doctest::Approx(1.0f));
 }
 
@@ -1909,6 +1936,52 @@ TEST_CASE("rt renderer: a skinned glTF is skinned and traced from its own BLAS, 
         CHECK(r.dev->stream_text().find("rt-skin") == std::string::npos);
         CHECK(r.dev->stream_text().find("build_blas") == std::string::npos);
     }
+}
+
+// The kernel reads a joint index of 9 bits and each skin's own palette rows (M119), on the real device of this build where it traces.
+TEST_CASE("rt renderer: skins of 257 and 512 joints cast the traced shadow of the two-joint rig (M119)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    render::RayTracingSettings on;
+    on.enabled = true;
+    on.shadows = render::RtShadows::Hard;
+    bool traces = true;
+    auto draw = [&](const char* file, const char* asset, float time) {
+        install_rig_file(file, asset);
+        World w;
+        w.get<Transform>(add_camera(w, {0, 4, 5}))->rotation = {-35, 0, 0};
+        Entity sun = make(w, "sun", {0, 5, 0});
+        w.get<Transform>(sun)->rotation = {-35, 70, 0};
+        auto& l = w.add<Light>(sun);
+        l.type = LightType::Directional;
+        l.castShadows = true;
+        Entity floor = make(w, "floor", {0, -0.01f, 0});
+        w.get<Transform>(floor)->scale = {12, 1, 12};
+        w.add<MeshRenderer>(floor).mesh = "plane";
+        Entity rig = make(w, "rig", {0, 0, 0});
+        w.add<MeshRenderer>(rig).mesh = asset;
+        w.add<Animator>(rig).clip = "Bend";
+        update_animators(w, 0.0f);
+        update_animators(w, time);
+        Image img;
+        for (int i = 0; i < 6; ++i) img = g.render(w);  // the first frames build the structures
+        const render::RtScene* scene = RendererTestAccess::rt_scene(g.renderer);
+        traces = traces && scene && scene->active() && scene->stats().skinnedInstances == 1;
+        return img;
+    };
+    g.renderer.set_ray_tracing(on);
+    const Image straight = draw("engine/render/tests/data/skinned_two_bone.gltf", "assets/rt2.gltf", 0.0f);
+    const Image two = draw("engine/render/tests/data/skinned_two_bone.gltf", "assets/rt2.gltf", 0.5f);
+    const Image many = draw("engine/render/tests/data/skinned_257_joints.gltf", "assets/rt257.gltf", 0.5f);
+    const Image most = draw("engine/render/tests/data/skinned_512_joints.gltf", "assets/rt512.gltf", 0.5f);
+    g.renderer.set_ray_tracing(render::RayTracingSettings{});
+    if (!traces) {
+        MESSAGE("this device does not trace rays: the traced pictures are not checked");
+        return;
+    }
+    CHECK(diff_images(straight, two, 2.0f / 255.0f).meanError > 2e-3);  // the bend and its shadow are in the picture
+    CHECK(diff_images(two, many, 2.0f / 255.0f).meanError < 2e-4);
+    CHECK(diff_images(two, most, 2.0f / 255.0f).meanError < 2e-4);
 }
 
 TEST_CASE("rt renderer: ray tracing turned on after a mesh was loaded from disk reloads it in place and traces it") {
@@ -1987,7 +2060,7 @@ TEST_CASE("rt morph: the CPU twin of the kernel adds the weighted deltas before 
     // skin + morph: the joints move the morphed position
     std::vector<Mat4> palette(2, Mat4::identity());
     palette[1] = Mat4::translate({0, 10, 0});
-    std::vector<float> rows(render::kRtSkinPaletteFloats);
+    std::vector<float> rows(render::kRtSkinMaxPaletteFloats);
     render::rt_skin_pack_palette(palette, rows.data());
     render::SkinVertex sv{};
     sv.joints[0] = 1;
@@ -1996,7 +2069,7 @@ TEST_CASE("rt morph: the CPU twin of the kernel adds the weighted deltas before 
     a.target[0] = 0;
     a.weight[0] = 1.0f;
     const Vec3 morphed = render::rt_morph_position(vert, 1, vertices, deltas.data(), &a);
-    const Vec3 q = render::rt_skin_position(morphed, sv, rows.data());
+    const Vec3 q = render::rt_skin_position(morphed, sv, rows.data(), 2);
     CHECK(q.x == doctest::Approx(2.0f));
     CHECK(q.y == doctest::Approx(2.0f + 1.0f + 10.0f));
     CHECK(q.z == doctest::Approx(2.0f));

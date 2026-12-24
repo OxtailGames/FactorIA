@@ -43,7 +43,7 @@ ends with the **upscale stage** ([UPSCALING.md](../UPSCALING.md)):
   as green; black where no opaque mesh was drawn. The renderer draws the G-buffer only while one of them is shown (or DLSS Ray
   Reconstruction reads it). A mesh with a custom or layered material shows its mesh renderer's own colour, roughness and metallic.
 - **`motionVectors`** paints the motion of every pixel since the previous frame: hue = direction, brightness = length, black = still,
-  grey = no object wrote a vector (the sky, blended or additive particles and sprites, skinned meshes of over 128 joints). It turns the
+  grey = no object wrote a vector (the sky, blended or additive particles and sprites, skinned meshes of over 512 joints). It turns the
   velocity image on while it is shown.
 - **The velocity image (M76).** When a temporal effect, the per-object motion blur or the `motionVectors` debug view reads it, the prepass
   also writes a second attachment (`RG16F`, where each pixel was in the frame before, from unjittered matrices) where the GPU can render to

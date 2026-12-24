@@ -18,6 +18,7 @@
 
 #include "fa/core/command.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/render/hdri.h"
 #include "fa/render/lightmap_geometry.h"
@@ -160,6 +161,37 @@ TEST_CASE("lightmap.bake: bakes the scene, writes the pages and the manifest, an
     CHECK(sum > 10.0);
 }
 
+TEST_CASE("lightmap.bake: format exr writes the same light as .exr pages, and each bake replaces the other kind") {
+    TempProject p("exr");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    REQUIRE(c.call("lightmap.bake", small()).ok);
+    auto rgbe = load_lightmap_manifest("scenes/main.lightmap.json");
+    REQUIRE(rgbe.ok());
+    REQUIRE(rgbe->pages.size() >= 1);
+    auto first = load_hdr(rgbe->pages[0].file);
+    REQUIRE(first.ok());
+
+    auto r = c.call("lightmap.bake", small(Json::object({{"format", "exr"}})));
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    auto manifest = load_lightmap_manifest("scenes/main.lightmap.json");
+    REQUIRE_MESSAGE(manifest.ok(), manifest.error().message);
+    for (const LightmapPage& pg : manifest->pages) CHECK(fs::extension(pg.file) == ".exr");
+    for (const std::string& f : p.files()) CHECK(fs::extension(f) != ".hdr");
+    auto second = load_exr(manifest->pages[0].file);
+    REQUIRE_MESSAGE(second.ok(), second.error().message);
+    REQUIRE(second->data.size() == first->data.size());
+    int far = 0;  // RGBE keeps 1/256 of the brightest channel of a texel, a half float more
+    for (std::size_t i = 0; i < first->data.size(); ++i)
+        far += std::fabs(first->data[i] - second->data[i]) > 0.02f * std::max(1.0f, std::fabs(second->data[i]));
+    CHECK(far == 0);
+
+    REQUIRE(c.call("lightmap.bake", small()).ok);
+    for (const std::string& f : p.files()) CHECK(fs::extension(f) != ".exr");
+}
+
 TEST_CASE("lightmap.bake: arguments are checked with a JSON pointer and a hint before anything is baked") {
     TempProject p("args");
     Engine e;
@@ -184,6 +216,8 @@ TEST_CASE("lightmap.bake: arguments are checked with a JSON pointer and a hint b
     bad(Json::object({{"device", "gpuu"}}), "gpu");
     bad(Json::object({{"device", 3}}), "/device");
     bad(Json::object({{"sky", "environment"}}), "environmentMap");
+    bad(Json::object({{"format", "png"}}), "/format");
+    bad(Json::object({{"format", 2}}), "/format");
     // A scene with nothing that receives light.
     CHECK(c.call("scene.set_component", Json::object({{"id", "floor"},
                                                       {"component", "MeshRenderer"},

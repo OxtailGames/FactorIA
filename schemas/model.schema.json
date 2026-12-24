@@ -457,13 +457,13 @@
                 },
                 "minItems": 3,
                 "maxItems": 4,
-                "description": "Light the surface gives off [r, g, b], 0..1. Default none."
+                "description": "Light the surface gives off [r, g, b], 0 or more: above 1 passes white and feeds bloom. Default none."
               },
               {
                 "$ref": "#/$defs/knob_ref"
               }
             ],
-            "description": "Light the surface gives off [r, g, b], 0..1. Default none."
+            "description": "Light the surface gives off [r, g, b], 0 or more: above 1 passes white and feeds bloom. Default none."
           },
           "doubleSided": {
             "anyOf": [
@@ -1073,7 +1073,7 @@
     },
     "morphs": {
       "type": "array",
-      "maxItems": 64,
+      "maxItems": 256,
       "description": "The morph targets (blend shapes) the baked .glb carries; model.morph.add writes them. The game blends them by name with the MorphWeights component.",
       "items": {
         "type": "object",

@@ -921,6 +921,24 @@ Marks live in memory in the engine, at most 8 (a new one beyond that drops the o
 | `limit` | integer | no | Most entities listed in each of added, removed and changed (the rest are counted in `omitted`). Default 100. |
 | `maxChanges` | integer | no | Most field changes listed over all changed entities (the rest are counted in `omitted`). Default 200. |
 
+## `scene.export_usd` (modifies state)
+
+Since 0.77.0.
+
+Write the open scene, or a scene or prefab file, as USD (.usda with textures, or .usdz).
+
+Capabilities: read, writeProject
+
+Hierarchy, meshes, materials (as UsdPreviewSurface), skeletons with their clips, blend shapes, cameras and lights, in metres with Y up. What USD text cannot say is listed in `notExpressed`: read it. Same input, same bytes. Example: scene.export_usd {"path":"scenes/main.scene.json","out":"exports/main.usdz"}
+
+Without `path` it exports the open scene, animated fields at their rest values. A .usda writes its textures to <name>_textures/ beside it; a .usdz holds them inside. Nothing is written when any of those files exists (pass overwrite: true), and never onto a file the export reads. Sprites, text, UI, particles, terrain, scripts and physics are not written (docs/assets/ASSETS_USD.md, "Export").
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | A .scene.json or .prefab.json of the project. Omit it for the open scene. Path the command reads. |
+| `out` | string | yes | The file to write, ending in .usda or .usdz. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `overwrite` | boolean | no | Replace files that exist (never one the export reads). Default false. |
+
 ## `scene.format` (modifies state)
 
 Rewrite scene and prefab files in the canonical compact layout, without loading them.

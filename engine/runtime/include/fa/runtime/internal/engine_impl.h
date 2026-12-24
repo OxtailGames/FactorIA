@@ -38,6 +38,7 @@
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/score_gate.h"
 #include "fa/runtime/tile_rules_runtime.h"
+#include "fa/scene/geo_cache_player.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/camera_geometry.h"
@@ -191,6 +192,8 @@ struct Engine::Impl {
         std::string error;
     };
     std::map<std::string, MoodsEntry> moodDocs;
+    // GeometryCache: the .fageo files its clock has opened (update_geometry_caches); a changed one is forgotten.
+    GeoCacheLibrary geoCaches;
     std::string lastMoodsPath;  // the path asked last, and its entry (nodes of a std::map keep their address):
     const MoodsEntry* lastMoodsEntry =
         nullptr;  // one string compare per step instead of a lookup; moodDocs.clear() resets it

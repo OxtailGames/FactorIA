@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -103,9 +104,9 @@ struct MeshInput {
 
 // What a glTF file's morph targets look like, for model.check: the editable mesh keeps only the base shape, so the targets are
 // summarised here (read_gltf_mesh fills it; it is not part of MeshData and never saved).
-// The most morph targets of one mesh the renderer keeps (it drops the rest). The renderer's own limit (render/src/morph.h,
-// kMorphMaxTargetsHard) must equal it: scene cannot include render, so model.check reads this one.
-inline constexpr int kMorphMaxTargets = 64;
+// The most morph targets of one mesh the renderer keeps (it drops the rest): the renderer, model.check and model documents read this
+// one. How many of them one draw blends is smaller: render/src/morph.h, kMorphMaxActive.
+inline constexpr int kMorphMaxTargets = 256;
 struct MorphMeshInfo {
     std::string name;  // the glTF mesh's name ("mesh N" when it has none, N its index in the file)
     int targets = 0;   // morph targets in the file (the first primitive's count: the mesh's)
@@ -264,6 +265,14 @@ Result<MeshInput> mesh_input_from_json(const Json& args);
 Result<MeshMaterial> mesh_material_from_json(const Json& j, const std::string& where);
 // { id, version, vertices, triangles, hasColors, bounds: {min, max}, submeshes: [{ material: {...}, start, count }] }
 Json mesh_info_json(const MeshStore::Entry& e);
+
+// The two parts of a .glb's JSON that every writer shares (mesh_to_glb, fa/tooling/gltf_scene.h).
+// A relative path ('/' separators, UTF-8) as a glTF uri: everything but A-Z a-z 0-9 - . _ ~ / is percent-encoded.
+std::string gltf_uri(std::string_view path);
+// Adds to the glTF material `material` what `layers` needs: the KHR_materials_* extensions for the factors that are not
+// the default (their names go into `extensionsUsed`), and the hair and leaf factors in its extras (which, when present,
+// is an object).
+void write_gltf_material_layers(const MaterialLayers& layers, Json& material, std::set<std::string>& extensionsUsed);
 
 // The .glb bytes of a mesh: one node and one mesh, one primitive per submesh (POSITION, NORMAL, TEXCOORD_0, TANGENT, and
 // COLOR_0 when the mesh has colors) with its material. `glbPath` (project-relative) is where the file will be written:

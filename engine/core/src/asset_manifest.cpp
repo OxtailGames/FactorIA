@@ -134,10 +134,11 @@ AssetKind kind_of(std::string_view path) {
     const std::string ext = fs::extension(path);
     static const char* textures[] = {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".psd", ".gif", ".ktx2"};
     static const char* audio[] = {".wav", ".ogg", ".mp3", ".qoa", ".flac"};
-    static const char* models[] = {".gltf", ".glb", ".obj", ".fbx"};
+    static const char* models[] = {".gltf", ".glb", ".obj", ".fbx", ".usd", ".usda", ".usdc", ".usdz"};
     static const char* fonts[] = {".ttf", ".otf"};
     static const char* video[] = {".mp4", ".webm", ".mpg", ".mpeg", ".mov", ".mkv"};
-    static const char* hdri[] = {".hdr"};
+    static const char* hdri[] = {".hdr", ".exr"};
+    static const char* geometryCaches[] = {".fageo"};
     auto in = [&](const auto& list) { return std::find(std::begin(list), std::end(list), ext) != std::end(list); };
     if (in(textures)) return AssetKind::Texture;
     if (in(audio)) return AssetKind::Audio;
@@ -145,6 +146,7 @@ AssetKind kind_of(std::string_view path) {
     if (in(fonts)) return AssetKind::Font;
     if (in(video)) return AssetKind::Video;
     if (in(hdri)) return AssetKind::Hdri;
+    if (in(geometryCaches)) return AssetKind::GeometryCache;
     return AssetKind::Other;
 }
 
@@ -156,6 +158,7 @@ const char* kind_name(AssetKind kind) {
         case AssetKind::Font: return "font";
         case AssetKind::Video: return "video";
         case AssetKind::Hdri: return "hdri";
+        case AssetKind::GeometryCache: return "geometryCache";
         case AssetKind::Other: break;
     }
     return "other";

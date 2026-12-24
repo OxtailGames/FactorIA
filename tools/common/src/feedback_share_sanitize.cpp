@@ -90,7 +90,7 @@ const std::set<std::string>& strong_extensions() {
         "mp4",   "webm", "mov",  "avi",  "glb",  "gltf", "obj",   "fbx",      "mtl",   "blend", "ttf",  "otf",  "woff",
         "woff2", "zip",  "tar",  "gz",   "7z",   "rar",  "exe",   "dll",      "dylib", "dmg",   "msi",  "apk",  "aab",
         "ipa",   "pck",  "cpp",  "hpp",  "mm",   "py",   "rb",    "sh",       "bat",   "ps1",   "lua",  "java", "kt",
-        "swift", "pdf",  "docx", "xlsx", "pptx", "tmx",  "atlas", "sqlite",   "sav"};
+        "swift", "pdf",  "docx", "xlsx", "pptx", "tmx",  "atlas", "sqlite",   "sav",   "usd",   "usda", "usdc", "usdz"};
     return e;
 }
 // Real file extensions that are also ordinary words or names of engine members ("console.log", "Body.mat"): flagged only

@@ -1,5 +1,5 @@
 // probe.bake (M73-P3b): captures a ReflectionProbe once, filters it like the renderer's realtime capture, and writes the result into the
-// project as a page (<name>.probe.<hash>.hdr: the octahedral tile without its SH row, RGBE) and a manifest (<name>.probe.json: the resolution,
+// project as a page (<name>.probe.<hash>.hdr, or .exr with `format`: the octahedral tile without its SH row) and a manifest (<name>.probe.json: the resolution,
 // the nine SH coefficients, the page and its hash). docs/design/ARCHITECTURE_PROBES.md, "Baked probes".
 //
 // The page is written first and the manifest last (fs::write_bytes replaces atomically), so a reader (the renderer's hot reload, an editor)
@@ -12,6 +12,7 @@
 #include <string>
 
 #include "authoring_internal.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/capability.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_float.h"
@@ -103,7 +104,7 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
          "color), converts it to the probe's octahedral map, filters the rough levels with the same GGX filter as the "
          "sky's reflections and "
          "projects the diffuse light onto nine spherical-harmonics coefficients. It writes `<name>.probe.<hash>.hdr` "
-         "(the page, RGBE) and then "
+         "(the page, RGBE; `format`: \"exr\" writes OpenEXR half floats) and then "
          "`<name>.probe.json` (the manifest: resolution, coefficients, page, hash) atomically, and sets "
          "ReflectionProbe.bakedMap to the manifest "
          "(`apply`, default true) so a probe in `baked` mode shows it; the renderer reads a changed pair again by "
@@ -119,6 +120,7 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"The entity with the ReflectionProbe component (id or name)."},
                "path":{"type":"string","x-fa-path":"write","description":"The manifest to write, inside the project, ending in .probe.json (the page goes next to it). Default: next to the open scene, scenes/main.scene.json -> scenes/main.<entity id>.probe.json."},
+               "format":{"type":"string","enum":["hdr","exr"],"default":"hdr","description":"The page's file format: hdr = Radiance RGBE, exr = OpenEXR with half floats and ZIP compression. The engine reads both."},
                "apply":{"type":"boolean","default":true,"description":"Set ReflectionProbe.bakedMap to the manifest when it is done (the scene is not saved: scene.save does)."}}})"),
          false, "assets",
          "The captured scene is the 3D scene as a camera at the probe's position would draw it (meshes with their "
@@ -129,7 +131,7 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
          "would throw "
          "the bakedMap away). docs/design/ARCHITECTURE_PROBES.md, \"Baked probes\"."},
         [&I](const Json& a) {
-            check_args_known(a, {"entity", "path", "apply"}, "probe.bake");
+            check_args_known(a, {"entity", "path", "format", "apply"}, "probe.bake");
             // The editor's Play runs in this world: bakedMap would be set on the play copy and thrown away at Stop (the lightmap
             // commands refuse the same way).
             if (I.playWorld)
@@ -144,6 +146,15 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
             if (a.contains("path") && !a["path"].is_null() && !a["path"].is_string())
                 throw CommandError("invalid_argument", "/path: must be a string.",
                                    "A project path like \"scenes/room.probe.json\".");
+            std::string format = "hdr";
+            if (a.contains("format") && !a["format"].is_null()) {
+                format = a["format"].is_string() ? a["format"].get<std::string>() : std::string();
+                if (format != "hdr" && format != "exr")
+                    throw CommandError("invalid_argument",
+                                       "/format: \"" + format + "\" is not a page format. " +
+                                           did_you_mean(format, std::vector<std::string>{"hdr", "exr"}),
+                                       "One of hdr (the default: Radiance RGBE) or exr (OpenEXR half floats, ZIP).");
+            }
             // The caller's path is judged before anything else: a path it may not write fails without a lookup and without drawing.
             std::string raw =
                 a.contains("path") && a["path"].is_string() ? a["path"].get<std::string>() : std::string();
@@ -193,7 +204,16 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
             if (image->data.size() != page.rgb.size())
                 throw CommandError("bake_failed", "the capture has an unexpected size.", "Report this with the scene.");
             image->data = page.rgb;
-            const std::vector<std::uint8_t> bytes = encode_hdr(*image);
+            std::vector<std::uint8_t> bytes;
+            if (format == "exr") {
+                ExrWriteOptions write;
+                write.comments = "FactorIA reflection probe page: linear light";
+                auto encoded = encode_exr(*image, write);
+                if (!encoded) throw CommandError("bake_failed", encoded.error().message, encoded.error().hint);
+                bytes = std::move(*encoded);
+            } else {
+                bytes = encode_hdr(*image);
+            }
 
             ProbeManifest manifest;
             manifest.resolution = page.resolution;
@@ -205,7 +225,7 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
             const std::string dirAbs = dir_of(manifestAbs), dirProject = dir_of(manifestProject);
             std::string stem = file_of(manifestProject);
             stem.resize(stem.size() - std::string(kSuffix).size());
-            const std::string pageName = stem + ".probe." + manifest.hash + ".hdr";
+            const std::string pageName = stem + ".probe." + manifest.hash + "." + format;
             manifest.page = dirProject + pageName;
 
             // The page that the manifest names now, to remove it after the new manifest is in place (never before: a reader may still be on it).
@@ -238,11 +258,11 @@ void register_probe_commands(Engine& engine, Engine::Impl& impl) {
                     w.error().hint.empty() ? "Close the program that holds the file, or bake to another `path`."
                                            : w.error().hint);
             }
-            // Only a page that looks like this manifest's own ('<stem>.probe.<hash>.hdr' in its folder) is removed.
+            // Only a page that looks like this manifest's own ('<stem>.probe.<hash>.hdr' or '.exr' in its folder) is removed.
             if (!oldPage.empty() && oldPage != manifest.page && dir_of(oldPage) == dirProject) {
                 const std::string name = file_of(oldPage);
                 const std::string prefix = stem + ".probe.";
-                if (name.rfind(prefix, 0) == 0 && name.size() > 4 && name.substr(name.size() - 4) == ".hdr") {
+                if (name.rfind(prefix, 0) == 0 && is_float_picture_path(name)) {
                     std::error_code ec;
                     fs::remove_file(fs::path_from_utf8(dirAbs + name), ec);
                 }

@@ -91,7 +91,7 @@ struct BakeLight {
     Vec3 up{0, 0, 0};
 };
 
-// An equirectangular float image of the sky (a Radiance .hdr read by the caller): u = 0.5 + atan2(z, x) / 2 pi, v = acos(y) / pi,
+// An equirectangular float image of the sky (a .hdr or .exr read by the caller): u = 0.5 + atan2(z, x) / 2 pi, v = acos(y) / pi,
 // row 0 up, linear RGB, three floats per pixel. When it has pixels it replaces the gradient.
 struct BakeEquirect {
     int width = 0, height = 0;

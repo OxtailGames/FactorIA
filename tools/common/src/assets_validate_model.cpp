@@ -217,7 +217,7 @@ void register_validate_model_command(CommandRegistry& registry, const std::strin
         "them), "
         "`texcoord_missing` (a textured material on a primitive with no UVs), `degenerate` triangles, `mirrored_node` "
         "(negative "
-        "scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 128: drawn in bind pose). Information: "
+        "scale), `units` (under 2 cm or over 100 m) and `skin_joints` (over 512: drawn in bind pose). Information: "
         "`tangents_missing`, `skin_joints_heavy` (over 64), `root_scale`, `up_axis` (probably Z-up), unused meshes, "
         "materials, "
         "textures, images, accessors and buffer views, and `compressed_data` / `sparse_skipped` / `truncated`: "

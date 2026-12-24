@@ -94,7 +94,7 @@ Seg bone_seg(const RigBoneFit& b) { return {b.head, b.tail}; }
 Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const RigFit& fit, const MeshData& mesh) {
     const std::size_t nb = fit.bones.size();
     if (nb == 0 || nb > kRigMaxBones)
-        return make_error(std::format("a skin needs 1 to {} bones, the rig has {}", kRigMaxBones, nb),
+        return make_error(std::format("a generated rig's skin needs 1 to {} bones, the rig has {}", kRigMaxBones, nb),
                           "Lower the spine, neck or tail options.");
     const std::size_t nv = mesh.vertex_count();
     const SkinModel model = make_skin_model(mesh);

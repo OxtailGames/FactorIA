@@ -16,6 +16,7 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
+#include "fa/scene/skeleton.h"
 
 namespace fa {
 
@@ -24,6 +25,8 @@ namespace {
 struct KindInfo {
     const char *code, *severity, *doc, *message, *hint;
 };
+
+static_assert(kSkinMaxJoints == 512, "the skin_joints rule below says the number");
 
 constexpr KindInfo kKinds[] = {
     {"unreadable", "error",
@@ -94,8 +97,8 @@ constexpr KindInfo kKinds[] = {
      "Scale it to metres: model.import_clean {\"source\":\"{path}\",\"height\":1.8} (or \"scale\": 0.01 for "
      "centimetres), or export "
      "with metres as the unit."},
-    {"skin_joints", "warning", "A skin with more than 128 joints.",
-     "Skins with more than 128 joints: the renderer cannot skin them and draws the mesh in bind pose.",
+    {"skin_joints", "warning", "A skin with more than 512 joints.",
+     "Skins with more than 512 joints: the renderer cannot skin them and draws the mesh in bind pose.",
      "Split the mesh into parts with fewer joints, or remove joints that carry no weight, and export again."},
     {"tangents_missing", "info", "A normal-mapped material on a primitive without TANGENT.",
      "Normal-mapped primitives with no TANGENT attribute. The loader computes them from the UVs.",
@@ -446,7 +449,7 @@ private:
 
     void check_skin_sizes() {
         for (std::size_t i = 0; i < d_->skins_count; ++i) {
-            if (d_->skins[i].joints_count > 128)
+            if (d_->skins[i].joints_count > std::size_t(kSkinMaxJoints))
                 f_.hit("skin_joints", ptr("skins", i), 1, std::format("It has {} joints.", d_->skins[i].joints_count));
             else if (d_->skins[i].joints_count > 64)
                 f_.hit("skin_joints_heavy", ptr("skins", i), 1,

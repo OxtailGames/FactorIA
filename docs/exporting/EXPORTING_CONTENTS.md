@@ -10,7 +10,9 @@ Everything in the project except: `.factoria/`, every dot-file or dot-folder
 `scripts/autoplay.js` (the bot `play.auto` runs, [SCRIPTING](../scripting/SCRIPTING_TESTS_TOOLS.md#the-bot-gameautoplay); `tools/`, `tests/` and `scripts/autoplay.js` are matched in any capitalization), `AGENTS.md`, `CLAUDE.md`, `REVIEW.md` (the note the AI reviewers read first), `DESIGN.md` (the look of the game, read by `ui.lint`), `jsconfig.json`, the project's own top-level `README.md` (documentation for whoever works on the
 game; any capitalization), a top-level `steam_appid.txt` (the development app id of the
 [Steam backend](../platform/PLATFORM_BACKENDS.md#steam-steamworks): a game started by Steam gets its app id from Steam), the folder of a native
-plugin that lives inside the project (its build is shipped instead, below), and the output folder itself. Your project is never modified; the feedback file stays in the
+plugin that lives inside the project (its build is shipped instead, below), and the output folder itself. In any folder, two more: `.abc`
+files (Alembic sources, any capitalization; a game loads what they import to,
+[geometry caches](../assets/ASSETS_GEOMETRY_CACHE.md)) and the `<file>.fa-tmp<pid>_<n>` leftovers of a write that was killed. Your project is never modified; the feedback file stays in the
 repository. Those are the files no game reads, on every platform and with or without `--release`; the list is also the comment of
 `fa/tooling/export.h`. Only the TOP-LEVEL `README.md` is left out: a `README.md`, `CREDITS.md` or `LICENSE` deeper in the project, or a data
 file of any kind, ships, because a game may load it. That includes the files a glob import
@@ -90,6 +92,9 @@ Textures are the one thing an export changes instead of copying (import settings
   and the shipped `assets.json` records where each went (`packed`); the original PNGs are not shipped.
 - Encoding is cached in `.factoria/export-cache/<platform>/` (never shipped), so only the first export is slow. A texture
   that cannot be converted ships as a PNG with a warning; the export never fails because of it.
+- `.exr` and `.hdr` pictures (HDRI skies, lightmap and probe pages, textures of linear values) travel as they are: no
+  KTX2 twin and no atlas. A playable ad packs them too, although the small player reads neither: the export warns about
+  them, and `export.exclude` removes them.
 
 ### Meshes
 
@@ -172,9 +177,10 @@ kind of export follows). Two kinds of finding:
   protection (or in a development export) it stays in the pack and the scan reports it: a warning in a development export, an
   error in a release one.
 - **Source art**: the files of art, 3D and music tools that no game reads (`.psd`, `.aseprite`, `.blend`, `.kra`,
-  `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma` and `.mdp`, which other programs
-  also use, only when the file's first bytes say it is that format). The import produces the PNG, glTF or WAV the game
-  loads, so the source only adds weight and shows how the work was made. It is a **warning** in every export.
+  `.vrm`, `.pmx`, `.pmd`, `.vmd`, `.xcf`, `.flp`, `.als`, `.rpp`, `.logicx`, `.ptx` and similar; `.ai`, `.ase`, `.max`, `.ma`
+  and `.mdp`, which other programs also use, only when the file's first bytes say it is that format). The import produces
+  the PNG, glTF, clip or WAV the game loads, so the source only adds weight and shows how the work was made. It is a
+  **warning** in every export.
 
 Every finding names the file, the line, the rule and a masked excerpt (the first four characters and the length, never the
 secret), says why it must not ship and gives the line that fixes it: leave the file out with `export.exclude`,

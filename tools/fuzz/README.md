@@ -20,12 +20,13 @@ are the size to decode to), `zlib` (zlib_decompress; the first three bytes pick 
 `mcp_jsonrpc` (McpServer::handle_message, read-only capabilities, an empty project), `mcp_http` (the MCP endpoint's
 request head: parse_mcp_request_head, Origin/Host refusal, the token compare), `serve_web_http` (project.serve_web's
 request head, cookie and access decision), `translations` (read_csv, read_xliff), `table` (parse_table, table_from_csv; the first byte picks the document or the CSV), and the decoders of project files:
-`image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr), `gif` (decode_gif with the default and a tight set of limits, encode_gif of what decodes), `ktx2` (ktx2_size, decode_ktx2), `gltf`
+`image` (decode_image, image_size), `hdr` (decode_hdr, encode_hdr), `exr` (exr_info, decode_exr, encode_exr), `gif` (decode_gif with the default and a tight set of limits, encode_gif of what decodes), `ktx2` (ktx2_size, decode_ktx2), `gltf`
 (parse_skeleton, read_gltf_mesh_bytes), `font` (rasterize_text with a font in memory), `audio` (decode_audio; the first
 byte picks the format: 0 .wav, 1 .ogg, 2 .mp3, 3 .qoa), `midi` (parse_midi, write_midi) and `soundfont`
 (Soundfont::from_memory, one rendered note), `video` (VideoDecoder: open, seek, play, picture and audio of an .mpg), `avi` (AviReader: headers, index, scan, frames and audio of a Motion-JPEG recording), and
-the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `obj`
-(import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `svg` (SvgDoc::parse and write, rasterize_svg_text),
+the importers of tools/common: `psd` (read_psd_layers, decode_image), `aseprite` (import_aseprite_bytes), `vox` (import_vox_bytes), `fbx` (import_fbx_bytes), `vrm` (import_vrm_bytes), `pmx` (import_pmx_bytes), `pmd`
+(import_pmd_bytes), `vmd` (import_vmd_bytes on a fixed model), `obj`
+(import_obj_text; the input is the OBJ, a NUL byte, then the .mtl), `abc` (import_abc_bytes), `geocache` (GeoCache::open_bytes, read_frame and sample), `svg` (SvgDoc::parse and write, rasterize_svg_text),
 `zip` (zip_entries, zip_entry_names, zip_each_entry on a file the target writes to its own temporary folder), plus
 `ies_lut` (parse_ies, parse_cube_lut; the first byte picks 0 .ies or 1 .cube), `terrain` (decode_terrain_heightmap;
 first byte 0 .r16, else .png) `probes` (decode_probe_set and a re-encode), `websocket` (Session::feed as client and
@@ -64,4 +65,4 @@ Alembic; a network parser; a save format) is not finished until it has a target 
 The test "fuzz coverage: every reader of the engine has a fuzz target" (`tools/common/tests/fuzz_coverage_test.cpp`, ctest
 `tooling`) fails and says which of these is missing: an importer extension with no line, a line whose target file or CMake
 line does not exist, a target file no line names. `none` instead of a target is for a format that an outside program
-converts (FBX2glTF, Blender, ffmpeg); it needs a reason after it.
+converts (ffmpeg); it needs a reason after it.

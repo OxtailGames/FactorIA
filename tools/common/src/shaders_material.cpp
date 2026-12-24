@@ -1,6 +1,7 @@
 // The material file: checks with JSON-pointer errors, the platform/dialect table, the list of materials of a project.
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <set>
 
 #include "fa/core/fs.h"
@@ -56,6 +57,8 @@ namespace {
 
 const std::vector<std::string> kLightings = {"pbr", "unlit", "custom"};
 const std::vector<std::string> kAlphaModes = {"opaque", "clip", "blend"};
+const std::vector<std::string> kOutlines = {"world", "screen"};
+
 const std::vector<std::string> kParamTypes = {"float", "vec2", "vec3", "vec4", "color"};
 const std::vector<std::string> kSamplers = {"linear", "linearRepeat", "nearest", "nearestRepeat"};
 const std::vector<std::string> kModes = {"snippet", "full"};
@@ -424,6 +427,8 @@ struct Checker {
         };
         for (const Overridden& o :
              {Overridden{"lighting", "write the lights yourself with fa_light_count() and fa_light(i, ...)"},
+              Overridden{"outline",
+                         "add a pass with \"cull\": \"front\" that pushes the vertices out along the normal"},
               Overridden{"alphaMode", "set \"blend\" (and \"depthWrite\") on the pass"},
               Overridden{"doubleSided", "set \"cull\": \"none\" on the pass"},
               Overridden{"graph", "write the file by hand: the node graph generates a surface() snippet"}})
@@ -560,6 +565,40 @@ struct Checker {
     }
 };
 
+// The params of the outline pass: implicit unless the file declares them (to set its own default, range or doc).
+void outline_params(Checker& c, MaterialDef& m) {
+    const bool screen = m.outline == "screen";
+    auto ensure = [&](const char* name, const char* type, const std::function<void(MaterialParam&)>& fill) {
+        auto declared =
+            std::find_if(m.params.begin(), m.params.end(), [&](const MaterialParam& p) { return p.name == name; });
+        if (declared == m.params.end()) {
+            MaterialParam p;
+            p.name = name;
+            p.type = type;
+            p.implicit = true;
+            fill(p);
+            m.params.push_back(std::move(p));
+        } else if (declared->type != type || declared->instanced) {
+            c.error("/params/" + std::string(name),
+                    std::string("\"outline\" reads the ") + type + " param " + name + ", but it is declared as " +
+                        (declared->instanced ? "instanced" : declared->type),
+                    std::string("Declare it as \"type\": \"") + type +
+                        "\" without \"instanced\", or remove it to get the default.");
+        }
+    };
+    ensure(kMaterialOutlineWidth, "float", [screen](MaterialParam& p) {
+        p.defaultValue = screen ? 0.003 : 0.005;
+        p.min = 0.0;
+        p.max = screen ? 0.05 : 0.2;
+        p.doc = screen ? "Width of the outline as a fraction of the picture's height (0.003 = 3 pixels at 1080p)."
+                       : "Width of the outline in metres.";
+    });
+    ensure(kMaterialOutlineColor, "color", [](MaterialParam& p) {
+        p.defaultValue = Json::array({0.0, 0.0, 0.0, 1.0});
+        p.doc = "Colour of the outline (unlit; fog applies).";
+    });
+}
+
 }  // namespace
 
 MaterialParse parse_material(const Json& doc, const std::string& projectDir, const std::string& path) {
@@ -575,7 +614,7 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
     static const std::vector<std::string> topKeys = {
         "$schema",     "format",           "doc",      "kind",   "shader",    "lighting",      "alphaMode",
         "doubleSided", "params",           "textures", "graph",  "graphHash", "workgroupSize", "buffers",
-        "images",      "vertexAttributes", "mode",     "passes", "shadow",    "prepass"};
+        "images",      "vertexAttributes", "mode",     "passes", "shadow",    "prepass",       "outline"};
     for (auto it = doc.begin(); it != doc.end(); ++it)
         if (std::find(topKeys.begin(), topKeys.end(), it.key()) == topKeys.end())
             c.error("/" + escape_token(it.key()), "unknown key \"" + it.key() + "\"", did_you_mean(it.key(), topKeys));
@@ -599,6 +638,20 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
                     "Write \"doubleSided\": true.");
         else
             m.doubleSided = d->get<bool>();
+    }
+    if (doc.contains("outline")) {
+        c.read_enum(doc, "", "outline", kOutlines, m.outline);
+        const char* why = nullptr;
+        if (m.kind != "mesh")
+            why = "only a mesh material has a surface to draw the outline of";
+        else if (m.alphaMode == "blend")
+            why =
+                "a blended surface does not hide the hull behind it, so the whole mesh would take the outline's colour";
+        if (why) {
+            c.error("/outline", std::string("\"outline\" does not apply to this material: ") + why,
+                    "Remove \"outline\", or use a mesh material with alphaMode \"opaque\" or \"clip\".");
+            m.outline.clear();
+        }
     }
 
     std::set<std::string> taken;  // names of params and textures, and the _smp samplers
@@ -716,6 +769,7 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
                     "Declare it as \"type\": \"float\", or remove it to get the default (0.5, range 0..1).");
         }
     }
+    if (!m.outline.empty()) outline_params(c, m);
     const int blockParams =
         int(std::count_if(m.params.begin(), m.params.end(), [](const MaterialParam& p) { return !p.instanced; }));
     if (blockParams > kMaterialMaxParams) {
@@ -723,8 +777,11 @@ MaterialParse parse_material(const Json& doc, const std::string& projectDir, con
             std::any_of(m.params.begin(), m.params.end(), [](const MaterialParam& p) { return p.implicit; });
         c.error("/params",
                 std::to_string(blockParams) + " params" +
-                    (implicit ? " (including the implicit alphaCutoff of alphaMode \"clip\")" : "") + ", at most " +
-                    std::to_string(kMaterialMaxParams) + " (each is padded to a vec4 of the 256-byte uniform block)",
+                    (implicit ? " (including the implicit ones: alphaCutoff of alphaMode \"clip\", outlineWidth and "
+                                "outlineColor of \"outline\")"
+                              : "") +
+                    ", at most " + std::to_string(kMaterialMaxParams) +
+                    " (each is padded to a vec4 of the 256-byte uniform block)",
                 "Merge related floats into vec2, vec3 or vec4 params, or drop the ones the snippet does not need.");
     }
     std::sort(m.params.begin(), m.params.end(),

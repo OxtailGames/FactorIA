@@ -103,10 +103,11 @@ struct ProfFrame {
 
 // Memory the engine can name. Bytes; what the build cannot measure stays 0.
 struct ProfMemory {
-    std::uint64_t processBytes = 0;      // resident memory of the process now
-    std::uint64_t peakProcessBytes = 0;  // peak resident memory so far
-    std::uint64_t jsHeapBytes = 0;       // QuickJS heap
-    std::uint64_t textureBytes = 0;      // textures the renderer holds
+    std::uint64_t processBytes = 0;        // resident memory of the process now
+    std::uint64_t peakProcessBytes = 0;    // peak resident memory so far
+    std::uint64_t jsHeapBytes = 0;         // QuickJS heap
+    std::uint64_t textureBytes = 0;        // textures the renderer holds
+    std::uint64_t geometryCacheBytes = 0;  // GeometryCache: its GPU buffers and the decoded frames waiting in memory
     std::uint64_t audioDecodedBytes =
         0;  // decoded audio: clips, streaming buffers and music (musicBytes is part of it)
     std::uint64_t musicBytes =

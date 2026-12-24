@@ -940,6 +940,69 @@ Json mesh_info_json(const MeshStore::Entry& e) {
 
 // ------------------------------------------------------------------------------------------------------ .glb
 
+std::string gltf_uri(std::string_view path) {
+    std::string enc;
+    for (char c : path) {
+        const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
+                           c == '.' || c == '_' || c == '~' || c == '/';
+        if (plain)
+            enc += c;
+        else
+            enc += std::format("%{:02X}", static_cast<unsigned char>(c));
+    }
+    return enc;
+}
+
+void write_gltf_material_layers(const MaterialLayers& L, Json& jm, std::set<std::string>& extensionsUsed) {
+    // The layer extensions (M73.6), only those the material uses.
+    Json ext = Json::object();
+    if (L.clearcoat != 0.0f)
+        ext["KHR_materials_clearcoat"] = {{"clearcoatFactor", L.clearcoat},
+                                          {"clearcoatRoughnessFactor", L.clearcoatRoughness}};
+    if (L.sheenColor != MaterialLayers{}.sheenColor)
+        ext["KHR_materials_sheen"] = {
+            {"sheenColorFactor", Json::array({L.sheenColor[0], L.sheenColor[1], L.sheenColor[2]})},
+            {"sheenRoughnessFactor", L.sheenRoughness}};
+    if (L.anisotropy != 0.0f)
+        ext["KHR_materials_anisotropy"] = {{"anisotropyStrength", L.anisotropy},
+                                           {"anisotropyRotation", L.anisotropyRotation}};
+    if (L.specular != 1.0f || L.specularColor != MaterialLayers{}.specularColor)
+        ext["KHR_materials_specular"] = {
+            {"specularFactor", L.specular},
+            {"specularColorFactor", Json::array({L.specularColor[0], L.specularColor[1], L.specularColor[2]})}};
+    if (L.transmission != 0.0f) ext["KHR_materials_transmission"] = {{"transmissionFactor", L.transmission}};
+    if (L.thickness != 0.0f || L.attenuationDistance != 0.0f ||
+        L.attenuationColor != MaterialLayers{}.attenuationColor) {
+        Json vol = {
+            {"thicknessFactor", L.thickness},
+            {"attenuationColor", Json::array({L.attenuationColor[0], L.attenuationColor[1], L.attenuationColor[2]})}};
+        if (L.attenuationDistance > 0.0f) vol["attenuationDistance"] = L.attenuationDistance;
+        ext["KHR_materials_volume"] = vol;
+    }
+    if (L.ior != 1.5f) ext["KHR_materials_ior"] = {{"ior", L.ior}};
+    if (!ext.empty()) {
+        for (auto it = ext.begin(); it != ext.end(); ++it) extensionsUsed.insert(it.key());
+        jm["extensions"] = ext;
+    }
+    // The hair shading (M82) is not a glTF extension: its factors go in the material's extras, only when the hair is on.
+    if (L.hair > 0.0f)
+        jm["extras"]["factoriaHair"] = {
+            {"strength", L.hair},
+            {"shift", L.hairShift},
+            {"secondaryShift", L.hairSecondaryShift},
+            {"secondaryColor",
+             Json::array({L.hairSecondaryColor[0], L.hairSecondaryColor[1], L.hairSecondaryColor[2]})},
+            {"wrap", L.hairWrap},
+            {"flowMap", L.hairFlowMap}};
+    // The light through the leaves (M111.2) travels the same way, only when it is on.
+    if (L.leafTransmission > 0.0f) {
+        jm["extras"]["factoriaLeaf"] = {{"transmission", L.leafTransmission},
+                                        {"color", Json::array({L.leafTransmissionColor[0], L.leafTransmissionColor[1],
+                                                               L.leafTransmissionColor[2]})},
+                                        {"falloff", L.leafBacklightFalloff}};
+    }
+}
+
 namespace {
 
 // "assets/models/" + "assets/tex/a b.png" -> "../tex/a%20b.png"
@@ -961,16 +1024,7 @@ std::string relative_uri(const std::string& fromDir, const std::string& target) 
     std::string rel;
     for (std::size_t i = common; i < a.size(); ++i) rel += "../";
     for (std::size_t i = common; i < b.size(); ++i) rel += (i > common ? "/" : "") + b[i];
-    std::string enc;
-    for (char c : rel) {
-        const bool plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' ||
-                           c == '.' || c == '_' || c == '~' || c == '/';
-        if (plain)
-            enc += c;
-        else
-            enc += std::format("%{:02X}", static_cast<unsigned char>(c));
-    }
-    return enc;
+    return gltf_uri(rel);
 }
 
 bool same_material(const MeshMaterial& a, const MeshMaterial& b) {
@@ -1019,11 +1073,17 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
         accessors[std::size_t(a)]["max"] = Json::array({d.bmax.x, d.bmax.y, d.bmax.z});
         attributes["POSITION"] = a;
     }
-    attributes["NORMAL"] = add_accessor(add_view(d.normals.data(), d.normals.size() * 4, 34962), 0, 5126, n, "VEC3");
-    attributes["TEXCOORD_0"] = add_accessor(add_view(d.uvs.data(), d.uvs.size() * 4, 34962), 0, 5126, n, "VEC2");
+    // What the mesh does not have is left out: an accessor over no bytes is not valid glTF.
+    if (!d.normals.empty())
+        attributes["NORMAL"] =
+            add_accessor(add_view(d.normals.data(), d.normals.size() * 4, 34962), 0, 5126, n, "VEC3");
+    if (!d.uvs.empty())
+        attributes["TEXCOORD_0"] = add_accessor(add_view(d.uvs.data(), d.uvs.size() * 4, 34962), 0, 5126, n, "VEC2");
     if (!d.uvs1.empty())
         attributes["TEXCOORD_1"] = add_accessor(add_view(d.uvs1.data(), d.uvs1.size() * 4, 34962), 0, 5126, n, "VEC2");
-    attributes["TANGENT"] = add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
+    if (!d.tangents.empty())
+        attributes["TANGENT"] =
+            add_accessor(add_view(d.tangents.data(), d.tangents.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.colors.empty())
         attributes["COLOR_0"] = add_accessor(add_view(d.colors.data(), d.colors.size() * 4, 34962), 0, 5126, n, "VEC4");
     if (!d.windData.empty())
@@ -1152,63 +1212,21 @@ Result<std::vector<std::uint8_t>> mesh_to_glb(const MeshData& d, const std::stri
                 if (m.occlusionStrength != 1.0f) jm["occlusionTexture"]["strength"] = m.occlusionStrength;
             }
             if (map_of(MeshMap::Emissive) >= 0) jm["emissiveTexture"] = {{"index", map_of(MeshMap::Emissive)}};
-            if (m.emissive.r != 0 || m.emissive.g != 0 || m.emissive.b != 0)
-                jm["emissiveFactor"] = Json::array({m.emissive.r, m.emissive.g, m.emissive.b});
+            if (m.emissive.r != 0 || m.emissive.g != 0 || m.emissive.b != 0) {
+                // glTF keeps emissiveFactor in 0..1: what is brighter goes to KHR_materials_emissive_strength.
+                const float top = std::max({m.emissive.r, m.emissive.g, m.emissive.b, 1.0f});
+                jm["emissiveFactor"] = Json::array({m.emissive.r / top, m.emissive.g / top, m.emissive.b / top});
+            }
             if (m.blend) jm["alphaMode"] = "BLEND";
             if (m.clip) {
                 jm["alphaMode"] = "MASK";
                 jm["alphaCutoff"] = m.alphaCutoff;
             }
             if (m.doubleSided) jm["doubleSided"] = true;
-            // The layer extensions (M73.6), only those the material uses.
-            const MaterialLayers& L = m.layers;
-            Json ext = Json::object();
-            if (L.clearcoat != 0.0f)
-                ext["KHR_materials_clearcoat"] = {{"clearcoatFactor", L.clearcoat},
-                                                  {"clearcoatRoughnessFactor", L.clearcoatRoughness}};
-            if (L.sheenColor != MaterialLayers{}.sheenColor)
-                ext["KHR_materials_sheen"] = {
-                    {"sheenColorFactor", Json::array({L.sheenColor[0], L.sheenColor[1], L.sheenColor[2]})},
-                    {"sheenRoughnessFactor", L.sheenRoughness}};
-            if (L.anisotropy != 0.0f)
-                ext["KHR_materials_anisotropy"] = {{"anisotropyStrength", L.anisotropy},
-                                                   {"anisotropyRotation", L.anisotropyRotation}};
-            if (L.specular != 1.0f || L.specularColor != MaterialLayers{}.specularColor)
-                ext["KHR_materials_specular"] = {
-                    {"specularFactor", L.specular},
-                    {"specularColorFactor", Json::array({L.specularColor[0], L.specularColor[1], L.specularColor[2]})}};
-            if (L.transmission != 0.0f) ext["KHR_materials_transmission"] = {{"transmissionFactor", L.transmission}};
-            if (L.thickness != 0.0f || L.attenuationDistance != 0.0f ||
-                L.attenuationColor != MaterialLayers{}.attenuationColor) {
-                Json vol = {{"thicknessFactor", L.thickness},
-                            {"attenuationColor",
-                             Json::array({L.attenuationColor[0], L.attenuationColor[1], L.attenuationColor[2]})}};
-                if (L.attenuationDistance > 0.0f) vol["attenuationDistance"] = L.attenuationDistance;
-                ext["KHR_materials_volume"] = vol;
-            }
-            if (L.ior != 1.5f) ext["KHR_materials_ior"] = {{"ior", L.ior}};
-            if (!ext.empty()) {
-                for (auto it = ext.begin(); it != ext.end(); ++it) extensionsUsed.insert(it.key());
-                jm["extensions"] = ext;
-            }
-            // The hair shading (M82) is not a glTF extension: its factors go in the material's extras, only when the hair is on.
-            if (L.hair > 0.0f)
-                jm["extras"] = {{"factoriaHair",
-                                 {{"strength", L.hair},
-                                  {"shift", L.hairShift},
-                                  {"secondaryShift", L.hairSecondaryShift},
-                                  {"secondaryColor", Json::array({L.hairSecondaryColor[0], L.hairSecondaryColor[1],
-                                                                  L.hairSecondaryColor[2]})},
-                                  {"wrap", L.hairWrap},
-                                  {"flowMap", L.hairFlowMap}}}};
-            // The light through the leaves (M111.2) travels the same way, only when it is on.
-            if (L.leafTransmission > 0.0f) {
-                if (!jm.contains("extras")) jm["extras"] = Json::object();
-                jm["extras"]["factoriaLeaf"] = {
-                    {"transmission", L.leafTransmission},
-                    {"color",
-                     Json::array({L.leafTransmissionColor[0], L.leafTransmissionColor[1], L.leafTransmissionColor[2]})},
-                    {"falloff", L.leafBacklightFalloff}};
+            write_gltf_material_layers(m.layers, jm, extensionsUsed);
+            if (const float top = std::max({m.emissive.r, m.emissive.g, m.emissive.b}); top > 1.0f) {
+                jm["extensions"]["KHR_materials_emissive_strength"] = {{"emissiveStrength", top}};
+                extensionsUsed.insert("KHR_materials_emissive_strength");
             }
             materials.push_back(jm);
             mat = int(materials.size() - 1);

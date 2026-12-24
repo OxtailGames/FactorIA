@@ -11,6 +11,7 @@
 #include <set>
 
 #include "assets_internal.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/asset_manifest.h"
 #include "fa/core/capability.h"
 #include "fa/core/command.h"
@@ -329,6 +330,17 @@ bool hdr_size(const std::string& bytes, int& w, int& h) {
     return true;
 }
 
+// The size of an environment image from its first bytes: a .hdr's size line, or an .exr's header.
+bool environment_size(const std::string& bytes, int& w, int& h) {
+    const auto* data = reinterpret_cast<const std::uint8_t*>(bytes.data());
+    if (!is_exr(data, bytes.size())) return hdr_size(bytes, w, h);
+    const auto info = float_picture_info(data, bytes.size());
+    if (!info) return false;
+    w = info->width;
+    h = info->height;
+    return true;
+}
+
 struct SceneUse {
     std::set<std::string> textures, meshes;
     std::uint64_t embeddedRgbaBytes = 0;  // pictures inside the .glb files, as RGBA8 with mips
@@ -398,14 +410,14 @@ Json scene_report(const std::string& projectDir, const std::string& scene, const
         int w = 0, h = 0;
         if (!stdfs::is_regular_file(envFile, envEc)) {
             use.missing.push_back(st.environmentMap);
-        } else if (auto bytes = tooling_detail::read_prefix(envFile, 512);
-                   bytes && hdr_size(*bytes, w, h)) {                          // the header only
+        } else if (auto bytes = tooling_detail::read_prefix(envFile, 1 << 20);
+                   bytes && environment_size(*bytes, w, h)) {                  // the header only
             use.environmentBytes = ceil_div(std::uint64_t(w) * h * 8 * 4, 3);  // RGBA16F with its mip chain
         } else {
             use.notRead.push_back(Json::object(
                 {{"file", st.environmentMap},
-                 {"reason", "not a Radiance .hdr with a \"-Y <height> +X <width>\" size line in its first 512 bytes: "
-                            "its memory is not counted"}}));
+                 {"reason", "neither a Radiance .hdr with a \"-Y <height> +X <width>\" size line in its first 512 "
+                            "bytes nor a readable OpenEXR: its memory is not counted"}}));
         }
     }
     if (!st.lightmaps.empty()) {

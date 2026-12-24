@@ -475,6 +475,7 @@ void ImpostorRenderer::make_item(MeshItem& item, ImpostorDraws& draws, const Imp
     item.anim = nullptr;
     item.skinLayout = 0;  // not skinned any more (the key is cached next to anim)
     item.morph = false;
+    item.geoAnim = nullptr;
     item.morphW = nullptr;
     item.lm = {};
     item.model = Mat4::identity();  // vertex() reads the instance data, never the matrix; the box below is in the world

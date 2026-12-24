@@ -56,6 +56,8 @@
 
 namespace fa {
 
+struct ImageF;
+
 class Renderer;
 class Compute;
 struct ProbeSet;  // fa/scene/light_probes.h
@@ -328,6 +330,11 @@ struct RenderStats {
     int crowdDropped =
         0;  // agents left out: past QualityLimits.maxCrowdAgents (the nearest stay), or of a Crowd that cannot be drawn
     int crowdDrawCalls = 0;  // draw calls of batches that start with a crowd agent (also in drawCalls)
+    // GeometryCache (M119): the entities that play one, the vertices of the frames they hold and the memory of their vertex
+    // and index buffers plus the decoded frames waiting in memory.
+    int geometryCaches = 0;
+    int geometryCacheVertices = 0;
+    std::uint64_t geometryCacheBytes = 0;
     // Subsurface scattering (M73.5), summed over the cameras of the frame.
     int subsurfaceCameras =
         0;  // cameras that scattered the light of MeshRenderer.subsurface (0 when none could: no prepass, no RGBA16F)
@@ -715,6 +722,15 @@ public:
 
     // Read back the last finished game target (RGBA8, top row first).
     bool capture(Image& out, std::string* error = nullptr);
+    // The scene target of the last frame as floats: linear light (RGB, row 0 = top) before exposure, tone mapping, colour grading
+    // and the final pass of PostProcess, at the render size. Needs a linear colour space (SceneSettings.colorSpace) and a float
+    // scene format; false + `error` says which is missing. Without a final pass the screen-space items (UI, HUD) are drawn into
+    // this target, so draw the frame after set_screen_items(false).
+    bool capture_linear(ImageF& out, std::string* error = nullptr);
+    // Whether capture_linear can work on a frame of `world`, asked before that frame is drawn; false + `error` as capture_linear.
+    bool can_capture_linear(const World& world, std::string* error = nullptr) const;
+    // false: the next frames leave out what is in screen space (UI, screen sprites and text). For captures; on again afterwards.
+    void set_screen_items(bool on);
     // capture() resampled to width x height (both >= 1): the whole frame squeezed into that aspect when `stretch`, else
     // the middle part with that aspect ratio (cover_image: nothing is distorted, the long side loses its edges). The
     // same size as the target gives exactly the pixels of capture(), so of a screenshot of the same frame.
@@ -853,6 +869,13 @@ public:
     // The shader dialect of this renderer's backend (see ShaderCompiler); "" before init().
     std::string shader_dialect() const;
     void clear_asset_cache();
+    // GeometryCache: true (the default) makes a frame wait for the cache frame it shows, so pictures are exact (tests,
+    // screenshots, capture, the editor). False, what the runtime sets for a game in a window, never waits: it shows the last
+    // cache frame a worker has read, and Engine waits again for the pictures that are asked for.
+    void set_geometry_cache_wait(bool wait);
+    bool geometry_cache_wait() const;
+    // Something on screen shows an older cache frame than the one of its `time`: drawn again with wait, it would not.
+    bool geometry_caches_behind() const;
     Json asset_report() const;  // loaded assets + failures (missing files with hints)
     // What the material of a MeshRenderer costs the renderer: the extra passes of its features (a transmissive mesh copies the opaque
     // picture, a full-shader material draws once per pass), its phase and the features that only add fragment work; the command

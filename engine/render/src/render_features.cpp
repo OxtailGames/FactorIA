@@ -200,7 +200,8 @@ std::vector<FeatureDef> build_table() {
          "look-up tables); without them the gradient sky is drawn."});
     t.push_back(
         {"environmentMap", FeatureKind::Engine, kEveryGpu, "half", nullptr,
-         "An HDR environment image (SceneSettings.environmentMap, an equirectangular .hdr file) as the background and "
+         "An HDR environment image (SceneSettings.environmentMap, an equirectangular .hdr or .exr file) as the "
+         "background and "
          "the "
          "image-based lighting of the scene, with intensity and rotation (docs/rendering/RENDERING_LIGHTING.md, "
          "\"The environment map\"). It needs RGBA16F render targets that filter (the environment bake) and RGBA16F "
@@ -470,7 +471,7 @@ std::vector<FeatureDef> build_table() {
          "rebuilt from the depth. Needs the depth prepass and an RG16F render target (Gpu::velocity_ready; without "
          "it the temporal passes read the camera alone, with one log line). Written in the prepass as a second "
          "attachment only when something reads it (temporal antialiasing, the debug view render.debug_view "
-         "\"motionVectors\"); skinned meshes of up to 128 joints (the engine's maximum) and the vertex() of a material "
+         "\"motionVectors\"); skinned meshes of up to 512 joints (the engine's maximum) and the vertex() of a material "
          "move their pixels "
          "too, and the 2D sprites, shapes, tiles and quads write their own per-corner motion; particles write none "
          "(they mark the reactive mask instead).",

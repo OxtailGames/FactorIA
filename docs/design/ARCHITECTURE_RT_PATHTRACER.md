@@ -192,10 +192,11 @@ A project with the default value writes nothing to factoria.json. `render.ray_tr
    (`Impl::draw`) until `samples` are in the image. The loop is bounded by a **count**, `samples + 64` frames (the first resize and the scene's
    loading take a few); `timeBudgetMs` is the optional safety net, and the result says `converged: false` when it stopped first.
 3. It captures the image of the last frame (no more frames: no more samples), saves a PNG and returns `{path, samples, converged, timeMs,
-   device, width, height, maxBounces}` (and `$image` for the MCP clients). `timeMs` is wall time: it is a measure, not a part of the picture.
+   device, width, height, maxBounces}` (an `.exr` path instead: `set_screen_items(false)` for the loop, `Renderer::capture_linear`, and
+   `{path, format, holds, width, height, peak, samples, converged, timeMs, device, maxBounces}`) (and `$image` for the MCP clients). `timeMs` is wall time: it is a measure, not a part of the picture.
 
-The picture is what the engine shows: the post stack and the tonemap apply, so the file is **8-bit and tonemapped**. There is no EXR writer in the
-engine; a float output would need one (a separate package), and a picture that is already tonemapped is what a person compares anyway.
+A PNG is what the engine shows: the post stack and the tonemap apply, so it is **8-bit and tonemapped**. An `.exr` is read
+back from the float scene target before them (`fa/core/image_exr.h` writes it), for comparing light rather than pictures.
 
 ## Fallbacks
 

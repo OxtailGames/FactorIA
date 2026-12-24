@@ -30,6 +30,7 @@
 #include "fa/scene/material_layers.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/rich_text.h"
+#include "fa/scene/skeleton.h"
 #include "fa/scene/sprite_cut.h"
 #include "fa/scene/voxel_doc.h"
 #include "fa/scene/screen_fx.h"
@@ -104,6 +105,9 @@ inline std::uint32_t pack_vertex_color(float r, float g, float b, float a) {
     auto q = [](float x) { return std::uint32_t(std::lround(std::fmin(std::fmax(x, 0.0f), 1.0f) * 255.0f)); };
     return q(r) | (q(g) << 8) | (q(b) << 16) | (q(a) << 24);
 }
+
+// Tangents from the UVs, averaged over each vertex; where the UVs give none, any direction across the normal (assets.cpp).
+void generate_tangents(std::vector<MeshVertex>& vertices, const std::vector<std::uint32_t>& indices);
 
 constexpr int kMaxQuadsPerDraw = 16384;  // 16-bit indices
 // The lights of a view in the light table of the data texture (src/light_clusters.h, shaders/light_data.glsl): the most relevant
@@ -236,11 +240,12 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
     return first + 3 <= 16 ? first : -1;
 }
 // Joint palettes are read from RGBA32F images by the vertex stage with texelFetch (shaders/mesh_common.glsl), so no vertex uniform limits
-// the joint count: a skin has up to kMaxSkinJoints joints (128; a model with more is drawn in bind pose). Each image is a stream of texels in rows
+// the joint count: a skin has up to kMaxSkinJoints joints (kSkinMaxJoints; a model with more is drawn in bind pose). Each image is a stream of texels in rows
 // of kPrevPaletteWidth: a joint is 3 texels (the three rows of its 3x4 matrix) and a palette is 3 texels per joint of its skin (M115.1: a 2-joint
-// skin takes 6 texels, not the 384 of kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to kPrevPaletteTexels texels of
-// zeros (none when it is full to its row cap), so that a joint index the weights ignore past the last palette reads zeros; past an
-// earlier palette's end it reads the first texels of the next one, which 0 times a finite value makes harmless). There are two images per camera job and frame, each at most
+// skin takes 6 texels, not 3 * kMaxSkinJoints; skin_palette_texels in mesh_batch.h; the image ends with up to 3 texels per joint of the
+// largest skin it holds, at least kMinPalettePadTexels, of zeros (none when it is full to its row cap), so that a joint index the weights
+// ignore past the last palette reads zeros; past an earlier palette's end it reads the first texels of the next one, which 0 times a finite
+// value makes harmless). There are two images per camera job and frame, each at most
 // kPrevPaletteMaxRows rows (16 MiB: 1M texels, never more rows than the device's largest 2D texture, palette_row_cap):
 //  - the CURRENT palettes (block fa_skin_common: view 30, sampler 11), one per skin of every skinned animator the job draws, shared by the
 //    colour, shadow, prepass, G-buffer and subsurface passes of the job (Impl::upload_skin_palettes, DrawContext::skinPalBase), the skins of an
@@ -256,13 +261,26 @@ inline int prepass_prev_attr(bool skinned, bool custom, const MeshExtras& e) {
 // image must share a sampler. View 31 is the last free view slot.
 constexpr int kPrevPaletteWidth = 1024, kPrevPaletteMaxRows = 1024;
 // Skinning: a skinned part has a third vertex buffer (vertex buffer 2) of SkinVertex, and the draw reads its joint palette from the image above.
-constexpr int kMaxSkinJoints = 128;
+constexpr int kMaxSkinJoints = kSkinMaxJoints;          // fa/scene/skeleton.h
 constexpr int kPrevPaletteTexels = 3 * kMaxSkinJoints;  // the largest palette (a skin of kMaxSkinJoints joints)
+constexpr int kMinPalettePadTexels = 3 * 128;           // the zeros after the last palette of an image of small skins
+// A joint index is 9 bits: the low 8 in the byte of the influence (UBYTE4N) and the ninth in the sign of its weight (negative = the joint
+// is 256 more; the weight is the magnitude). So the vertex stays 20 bytes and a skin of 256 joints or fewer is the bytes it always was.
+// Write an influence with set_skin_influence and read it with skin_joint / skin_weight (the shaders: fa_skin_matrix, rt_skin.glsl).
 struct SkinVertex {
     std::uint8_t joints[4];
     float weights[4];
 };
 static_assert(sizeof(SkinVertex) == 20, "SkinVertex must be 20 bytes");
+static_assert(kMaxSkinJoints <= 512, "a joint index is 8 bits and the sign of its weight");
+// A weight that is not above 0 is stored as 0 (a negative one would read as a joint past 255).
+inline void set_skin_influence(SkinVertex& v, int k, int joint, float weight) {
+    const float w = weight > 0.0f ? weight : 0.0f;
+    v.joints[k] = std::uint8_t(joint & 255);
+    v.weights[k] = joint >= 256 ? -w : w;
+}
+inline int skin_joint(const SkinVertex& v, int k) { return int(v.joints[k]) + (v.weights[k] < 0.0f ? 256 : 0); }
+inline float skin_weight(const SkinVertex& v, int k) { return std::fabs(v.weights[k]); }
 
 // Light2D budget of one frame (docs/PERFORMANCE.md): the point lights are added up in a light buffer, one quad each, so the
 // count is bounded by what the vertex stream and the fill rate can take, not by uniforms.
@@ -337,7 +355,9 @@ enum class SamplerKind : std::uint8_t { Nearest, Linear, LinearRepeat, NearestRe
 //            linear light for free, and filters them in linear light. Made so only while the scene is linear.
 //   Scene  : holds what the scene target holds (a CameraView or render-target image): linear in a linear scene, gamma in a gamma
 //            scene, and never converted.
-enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene };
+//   Linear : half floats of linear light (an .exr file): read as they are in a linear scene, encoded to sRGB for a colour use
+//            in a gamma scene, as they are for data.
+enum class TexEncoding : std::uint8_t { Raw, Srgb, Scene, Linear };
 
 struct TextureAsset {
     std::string path;
@@ -369,6 +389,7 @@ struct TextureAsset {
     int tex_fix(bool linearScene, bool colour, bool displayOverLinear = false) const {
         const TexEncoding e = (atlas ? atlas->enc : enc);
         if (e == TexEncoding::Scene) return displayOverLinear && colour ? 2 : 0;
+        if (e == TexEncoding::Linear) return (!linearScene || displayOverLinear) && colour ? 2 : 0;
         const bool decoded = e == TexEncoding::Srgb;
         return linearScene && colour ? (decoded ? 0 : 1) : (decoded ? 2 : 0);
     }
@@ -446,6 +467,21 @@ struct MorphData {
     std::vector<float> defaultWeights;  // the mesh's own `weights` (glTF), one per target
 };
 
+// A track of a GeometryCache that plays from the GPU (geo_cache_draw.h): the frames of the delta image one entity blends,
+// read by the draw of every part of the track, which is instanced with the other entities of that cache.
+struct GeoAnim {
+    struct Pose {
+        std::int32_t a = 0, b = 0;  // targets of the delta image
+        float alpha = 0.0f;         // of b over a
+        bool operator==(const Pose&) const = default;
+    };
+    Pose now;
+    Pose before, shown;        // the motion vectors' history: what game frame serial - 1 and `serial` drew
+    std::uint64_t serial = 0;  // of the game frame `shown` is of
+    int vertices = 0, width = 0, flags = 0;
+    Vec3 lo, hi;  // the box, in the entity's space, of the two frames of `now`
+};
+
 struct SubMesh {
     gpu::Buffer vb{};
     gpu::Buffer skinVb{};  // SkinVertex per vertex when the part belongs to a skinned glTF node; else id 0
@@ -458,6 +494,7 @@ struct SubMesh {
     // programs (kUv1Buffer); a part without COLOR_1, or lightmapped, is drawn without it. id 0 = none.
     gpu::Buffer windVb{};
     int skin = -1;                           // index of the glTF skin that deforms it (-1 = not skinned)
+    int skinJoints = 0;                      // the joints of that skin (0 = not skinned)
     std::shared_ptr<const MorphData> morph;  // the morph targets of the primitive (null = none)
     // The GPU copy of `morph` (Assets::upload_morph; layout in morph.h): the delta image and its view (id 0 = none: the part is drawn in its
     // base shape), its width in texels, the targets it holds (the first ones of `morph`), its flags (kMorphFlagNormals / Tangents) and the
@@ -500,6 +537,8 @@ struct SubMesh {
     float alphaCutoff = 0.5f;
     // False when the glTF primitive has no TEXCOORD_0 (its vertices then hold zeros): the debug view uvDensity paints a checker (M88).
     bool hasUv = true;
+    // A part of a GeometryCache's mesh (geo_cache_draw.h): what GeoCacheMeshes::motion knows it by, 0 for every other part.
+    std::uint32_t geoMotion = 0;
 };
 
 // What a mesh is drawn with when it is lit by a lightmap (made on first use by Assets::lightmap_use, M73.4a): its parts with the lightmap
@@ -613,6 +652,7 @@ struct PreparedPart {
     std::vector<float> uv1;             // TEXCOORD_1, two floats per vertex; empty: the primitive has none
     std::vector<std::uint32_t> color1;  // COLOR_1 packed as MeshVertex::color; empty: the primitive has none
     int skinIndex = -1;
+    int skinJoints = 0;                      // the joints of that skin (SubMesh::skinJoints)
     std::shared_ptr<const MorphData> morph;  // null: the primitive has no morph targets
 };
 struct PreparedMesh {
@@ -1035,7 +1075,9 @@ struct MaterialAsset {
     int workgroup[3]{64, 1, 1};              // Compute: the threads of one workgroup
     std::string lighting = "pbr", alphaMode = "opaque";
     bool doubleSided = false;
-    bool full = false;    // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool full = false;  // mode "full": the file is the whole shader; `passes` say how it is drawn
+    bool outline =
+        false;  // mesh: "outline": the main pass draws each part again as an inverted hull (the twin's "outline")
     bool prepass = true;  // full: the engine's prepass program draws it (SSAO, fog, depth effects see it)
     bool usesSun =
         false;  // sky: the snippet reads the sun direction (the twin's "usesSun"): only then is the sun part of the environment's key
@@ -1484,6 +1526,8 @@ struct ProbeBakeAsset {
 };
 
 // Texture/mesh/font caches keyed by project-relative path.
+class GeoCacheMeshes;  // geo_cache_draw.h
+
 class Assets {
 public:
     explicit Assets(Gpu& gpu);
@@ -1501,6 +1545,11 @@ public:
     const DitherAsset* dither_matrix(int method);
     // Frames a palette table or a dither matrix is kept after the last frame that used it (drawn frames, not time).
     static constexpr std::uint64_t kPaletteKeepFrames = 120;
+    // The meshes of the GeometryCache components, made on first use; null in a player without 3D meshes.
+    GeoCacheMeshes* geo_caches();
+    GeoCacheMeshes* geo_caches_if_made() const { return geo_.get(); }
+    bool geometry_cache_wait() const { return geoWait_; }
+    void set_geometry_cache_wait(bool wait);  // GeoCacheMeshes::set_wait, also of one made later
     // The number of palette tables and dither matrices alive (the tests check that they are released with the effect).
     std::size_t palette_resources() const;
     // The HDRI of a .hdr file, loaded on first use and cached like a LUT (a failed load too: one logged error, null from then on, until the
@@ -1591,6 +1640,9 @@ public:
         return false;
     }
     MeshAsset* mesh(const std::string& name);  // never null (cube placeholder on failure)
+    // The parts `parts` (indices into src.parts) of a mesh as a mesh of their own, for MeshRenderer.materials. It shares
+    // the buffers and textures of `src`, lives as long as they do and is made once per list of parts.
+    MeshAsset* mesh_subset(MeshAsset& src, const std::vector<int>& parts);
     // The quad of a Billboard (M109): a unit quad [0,1] x [0,1] at z = 0 facing +Z, one double-sided part with an alpha cutout (the clip
     // programs, so it casts the shadow of its alpha shape), whose uv rectangle is `region` of `tex` (pixels, top-left origin; a zero
     // size = the whole texture) with the flips applied. One mesh per distinct (uv rectangle, cutoff), shared by every sprite that
@@ -1782,6 +1834,8 @@ private:
     // `data`: the pixels are not colour, so the image is never made as sRGB (data_texture).
     void upload_texture(TextureAsset& t, const Image& img, bool mips, bool data = false);
     void upload_rgba(TextureAsset& t, const Image& img, const std::vector<Image>& chain, bool data = false);
+    // An .exr as an RGBA16F texture with mips; false when the GPU cannot make or filter one.
+    bool upload_linear(TextureAsset& t, const ImageF& img);
     bool upload_ktx2(TextureAsset& t, const std::vector<std::uint8_t>& file, std::string_view name, std::string& error,
                      std::string& hint, bool& limitRefusal, bool data = false);
     bool upload_transcoded(TextureAsset& t, const TranscodedTexture& tex, bool data = false);
@@ -1799,6 +1853,8 @@ private:
     bool warnedMorphFormat_ = false;                     // upload_morph: the GPU cannot sample RGBA32F (said once)
     std::function<void(const MeshAsset*)> meshRelease_;  // set_mesh_release_hook
     std::function<void()> clipPartHook_;                 // set_clip_part_hook
+    std::shared_ptr<GeoCacheMeshes> geo_;  // geo_caches(); shared so that its destructor is bound where made
+    bool geoWait_ = true;                  // set_geometry_cache_wait
     gpu::Buffer zeroUv1_{};
     std::size_t zeroUv1Vertices_ = 0;
     struct ProceduralMesh {
@@ -1863,6 +1919,12 @@ private:
     std::uint64_t probeBakeSerial_ = 0;
     void destroy_hdri(HdriAsset& h);
     std::unordered_map<std::string, std::unique_ptr<MeshAsset>> meshes_;
+    struct MeshSubset {
+        std::vector<int> parts;
+        std::unique_ptr<MeshAsset> asset;  // copies of the source's SubMeshes: it owns none of their GPU objects
+    };
+    std::unordered_map<const MeshAsset*, std::vector<MeshSubset>> subsets_;  // mesh_subset(), by source
+    void drop_subsets(const MeshAsset& src);
     std::map<std::array<std::uint32_t, 5>, std::unique_ptr<MeshAsset>>
         spriteQuads_;  // sprite_quad(), by uv rectangle and cutoff
     bool spriteQuadsWarned_ = false;
@@ -2164,14 +2226,15 @@ public:
     // when `format` has more than one sample and the draw is not blended; the draw tells the shader through fa_layers_c.w.
     // `morph` = the built-in program (no `shader`) of a draw that blends morph targets (M108.1, morph.h): mesh_morph / mesh_skin_morph and
     // their lod variants; ask morph_ready() first (a driver may reject them: the draw then keeps its base shape).
+    // `hull` = the outline draw of a material with "outline": it culls the front faces.
     gpu::Pipeline mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned = false,
                                 gpu::Shader shader = {}, MeshExtras extras = {}, bool glass = false, bool lod = false,
-                                bool a2c = false, bool morph = false);
+                                bool a2c = false, bool morph = false, bool hull = false);
     gpu::Pipeline mesh_pipeline(bool blended, bool doubleSided, bool skinned = false, gpu::Shader shader = {},
                                 MeshExtras extras = {}, bool glass = false, bool lod = false, bool a2c = false,
-                                bool morph = false) {
+                                bool morph = false, bool hull = false) {
         return mesh_pipeline(scene_target_format(), blended, doubleSided, skinned, shader, extras, glass, lod, a2c,
-                             morph);
+                             morph, hull);
     }
     // The built-in morph program of a draw (made on first use, kept when the driver rejects it) and whether it works.
     gpu::Shader mesh_morph_shader(bool skinned, bool lod);
@@ -2419,6 +2482,8 @@ public:
     bool scene_has_alpha() const;
     // The scene holds values above 1 (RGBA16F, R11G11B10).
     bool scene_is_float() const;
+    // scene_is_float() of a linear scene, also while a gamma one is drawn.
+    bool linear_scene_is_float() const;
     // The format a COLOUR texture of this format is made in now: in a linear scene the sRGB variant (SRGB8A8, BC7/ASTC/ETC2 sRGB)
     // where the GPU samples and filters it, so the GPU decodes the texels to linear light before filtering; the format itself in
     // a gamma scene or where there is no sRGB variant (the shader then decodes: TextureAsset::enc, tex_fix).

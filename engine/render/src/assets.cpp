@@ -12,6 +12,7 @@
 #include "fa/core/features.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -19,8 +20,10 @@
 #include "fa/render/hdri.h"
 #include "fa/scene/gltf_file.h"
 #include "fa/scene/material_layers.h"
+#include "fa/scene/mesh_geometry.h"
 #include "fa/scene/skeleton.h"
 #include "decal_atlas.h"
+#include "geo_cache_draw.h"
 #include "morph.h"
 #include "fa/core/image_tools.h"
 #include "morph.h"
@@ -91,6 +94,8 @@ void add_disc(std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx, int s
         idx.insert(idx.end(), {base, base + 1 + std::uint32_t(s), base + 2 + std::uint32_t(s)});
 }
 
+}  // namespace
+
 // Tangents from the UVs, per triangle and averaged over the vertex (the MikkTSpace idea without its vertex splitting):
 // tangent = direction of growing u, bitangent = direction of growing v with v up (glTF flips the image's v), handedness w
 // from the sign of cross(normal, tangent) . bitangent. Triangles without a UV area add nothing.
@@ -127,8 +132,6 @@ void generate_tangents(std::vector<MeshVertex>& v, const std::vector<std::uint32
         x.tw = dot(cross(n, t), bit[i]) < 0.0f ? -1.0f : 1.0f;
     }
 }
-
-}  // namespace
 
 bool build_primitive(const std::string& rawName, std::vector<MeshVertex>& v, std::vector<std::uint32_t>& idx) {
     std::string name = to_lower(rawName);
@@ -476,7 +479,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
                       const ImportLimits& limits) {
     if (!mat) return;
     SubMesh& sm = part.material;
-    if (mat->name) sm.materialName = mat->name;
+    sm.materialName = gltf_name(mat->name);  // the same text MeshRenderer.materials and materialColors name
     sm.doubleSided = mat->double_sided;
     sm.blended = mat->alpha_mode == cgltf_alpha_mode_blend;
     sm.alphaClip = mat->alpha_mode == cgltf_alpha_mode_mask;
@@ -516,7 +519,7 @@ void prepare_material(const cgltf_material* mat, const cgltf_data* data, const s
 }
 
 // Gives a part of a skinned glTF node its joints and weights (vertex buffer 2). Each part is drawn with the palette of its
-// own skin; a skin with more than kMaxSkinJoints (128) joints is not drawn skinned, so the part stays in bind pose.
+// own skin; a skin with more than kMaxSkinJoints (kSkinMaxJoints) joints is not drawn skinned, so the part stays in bind pose.
 void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>& skeleton, int node, int primitive,
                   PreparedPart& part, std::vector<std::string>& warnings, const ImportLimits& limits) {
     if (!skeleton) {
@@ -537,18 +540,17 @@ void prepare_skin(const std::string& path, std::shared_ptr<const SkeletonAsset>&
         }
         part.skin.resize(vertexCount);
         for (std::size_t i = 0; i < vertexCount; ++i)
-            for (std::size_t k = 0; k < 4; ++k) {
-                part.skin[i].joints[k] = std::uint8_t(sv.joints[i][k]);
-                part.skin[i].weights[k] = sv.weights[i][k];
-            }
+            for (int k = 0; k < 4; ++k)
+                set_skin_influence(part.skin[i], k, sv.joints[i][std::size_t(k)], sv.weights[i][std::size_t(k)]);
         part.skinIndex = sv.skin;
+        part.skinJoints = int(joints);
         return;
     }
 }
 
 // The morph targets of one primitive (M108.1): the POSITION, NORMAL and TANGENT deltas of every target, put through the same
 // transforms as the vertices (positions and tangents by the linear part of `world`, normals by `normalMat`; no translation).
-// `unpack_floats` applies sparse accessors. `targets` is the mesh's count (at most kMorphMaxTargetsHard); a target without an
+// `unpack_floats` applies sparse accessors. `targets` is the mesh's count (at most kMorphMaxTargets); a target without an
 // attribute has zero deltas. Null when the primitive has no usable targets.
 std::shared_ptr<const MorphData> read_morphs(const cgltf_primitive& prim, std::size_t vertexCount, int targets,
                                              const std::vector<std::string>& names, const std::vector<float>& defaults,
@@ -702,18 +704,18 @@ bool decode_gltf(const std::string& path, const std::uint8_t* bytes, std::size_t
                                     what, pi, prim.targets_count, meshTargets));
                 } else {
                     int targets = int(meshTargets);
-                    if (targets > kMorphMaxTargetsHard) {
-                        out.warnings.push_back(std::format("{} has {} morph targets; the first {} are kept. Remove the "
-                                                           "rest or split the mesh.",
-                                                           what, targets, kMorphMaxTargetsHard));
-                        targets = kMorphMaxTargetsHard;
+                    if (targets > kMorphMaxTargets) {
+                        out.warnings.push_back(std::format("{} has {} morph targets; the renderer keeps at most {}, so "
+                                                           "the first {} are kept. Remove the rest or split the mesh.",
+                                                           what, targets, kMorphMaxTargets, kMorphMaxTargets));
+                        targets = kMorphMaxTargets;
                     }
                     std::vector<std::string> names(std::size_t(std::max(targets, 0)));
                     std::vector<float> defaults(names.size(), 0.0f);
                     const cgltf_mesh& mesh = *node.mesh;
                     for (std::size_t t = 0; t < names.size(); ++t) {
                         if (t < mesh.target_names_count && mesh.target_names[t] && mesh.target_names[t][0])
-                            names[t] = mesh.target_names[t];
+                            names[t] = gltf_name(mesh.target_names[t]);
                         else
                             names[t] = "target" + std::to_string(t);
                         if (t < mesh.weights_count) defaults[t] = mesh.weights[t];
@@ -812,6 +814,7 @@ public:
                 sm.skinVb = make_data_buffer(assets_.gpu_.device(), part.skin.data(),
                                              part.skin.size() * sizeof(SkinVertex), "skin", false, false, skinStorage);
                 sm.skin = part.skinIndex;
+                sm.skinJoints = part.skinJoints;
                 bytes += part.skin.size() * sizeof(SkinVertex);
             }
             if (!part.uv1.empty()) {
@@ -989,6 +992,7 @@ void Assets::set_accel_input(bool on) {
 
 void Assets::destroy_mesh(MeshAsset& m) {
     if (meshRelease_) meshRelease_(&m);
+    drop_subsets(m);
     destroy_mesh_lightmap(m);
     for (auto& p : m.parts) {
         gpu_.device().destroy_buffer(p.vb);
@@ -1039,11 +1043,19 @@ std::uint64_t Assets::upload_morph(SubMesh& sm, const char* what) {
         return 0;
     }
     const render::MorphImage img = render::morph_pack_image(d, dev.limits().maxImageSize2d);
-    if (img.dropped)
+    if (img.dropped) {
+        // The reason that applied: the renderer's own limit, or the largest image of this GPU (a dense mesh on a small one).
+        const int side = dev.limits().maxImageSize2d > 0 ? dev.limits().maxImageSize2d : 4096;
+        const std::string why =
+            img.targets >= kMorphMaxTargets
+                ? std::format("the renderer keeps at most {} per part", kMorphMaxTargets)
+                : std::format("no more fit the largest image this GPU makes ({}x{} texels, {} texels a target)", side,
+                              side, std::uint64_t(d.vertices) * std::uint64_t(img.stride));
         FA_WARN("render",
-                "'{}': a part has {} morph targets of {} vertices; the renderer keeps the first {} (at most {}, and as "
-                "many as fit one image the GPU can make). Hint: split the mesh or remove unused targets.",
-                what, d.targets, d.vertices, img.targets, kMorphMaxTargetsHard);
+                "'{}': a part has {} morph targets of {} vertices; the first {} are kept: {}. Hint: split the mesh or "
+                "remove unused targets.",
+                what, d.targets, d.vertices, img.targets, why);
+    }
     if (img.targets <= 0) return 0;
     gpu::ImageDesc desc;
     desc.width = img.width;
@@ -1095,7 +1107,22 @@ std::uint64_t Assets::trim_morph(SubMesh& sm) {
     return bytes;
 }
 
+GeoCacheMeshes* Assets::geo_caches() {
+    if (!feature_on(player_features(), Feature::Mesh3D)) return nullptr;
+    if (!geo_) {
+        geo_ = std::make_shared<GeoCacheMeshes>(gpu_, meshRelease_);
+        geo_->set_wait(geoWait_);
+    }
+    return geo_.get();
+}
+
+void Assets::set_geometry_cache_wait(bool wait) {
+    geoWait_ = wait;
+    if (geo_) geo_->set_wait(wait);
+}
+
 void Assets::clear() {
+    if (geo_) geo_->clear();
     for (auto& [k, g] : generatedNormals_)
         if (g.tex) destroy_texture(*g.tex);
     generatedNormals_.clear();
@@ -1408,7 +1435,7 @@ const ProbeBakeAsset* Assets::probe_bake(const std::string& pathIn) {
                         "' does not match the manifest's hash " + manifest->hash,
                     "The page was changed after the bake. Bake the probe again (probe.bake).");
     }
-    auto image = decode_hdr(
+    auto image = decode_float_picture(
         bytes->data(), bytes->size(),
         image_float_bytes(probe_page_width(manifest->resolution), probe_page_height(manifest->resolution), 3));
     if (!image) {
@@ -1470,6 +1497,64 @@ void Assets::upload_rgba(TextureAsset& t, const Image& img, const std::vector<Im
     t.height = img.height;
     t.format = format;
     t.enc = format == gpu::PixelFormat::Rgba8 ? TexEncoding::Raw : TexEncoding::Srgb;
+}
+
+bool Assets::upload_linear(TextureAsset& t, const ImageF& img) {
+    const gpu::PixelFormatCaps caps = gpu_.device().pixel_format_caps(gpu::PixelFormat::Rgba16F);
+    if (!caps.sample || !caps.filter) return false;
+    gpu::ImageDesc d;
+    d.width = img.width;
+    d.height = img.height;
+    d.pixelFormat = gpu::PixelFormat::Rgba16F;
+    // The mips average linear light (the values are linear); negative values read as 0 (float_to_half_bits).
+    std::vector<std::vector<std::uint16_t>> levels;
+    std::vector<float> texels = img.data;
+    int w = img.width, h = img.height;
+    for (;;) {
+        std::vector<std::uint16_t> half(texels.size());
+        for (std::size_t i = 0; i < half.size(); ++i) half[i] = float_to_half_bits(texels[i]);
+        levels.push_back(std::move(half));
+        if ((w == 1 && h == 1) || levels.size() >= std::size_t(gpu::kMaxMipmaps)) break;
+        const int nw = std::max(1, w / 2), nh = std::max(1, h / 2);
+        std::vector<float> smaller(std::size_t(nw) * std::size_t(nh) * 4);
+        for (int y = 0; y < nh; ++y) {
+            for (int x = 0; x < nw; ++x) {
+                const int x1 = std::min(x * 2 + 1, w - 1), y1 = std::min(y * 2 + 1, h - 1);
+                const auto at = [&](int px, int py, int c) {
+                    return texels[(std::size_t(py) * std::size_t(w) + std::size_t(px)) * 4 + std::size_t(c)];
+                };
+                for (int c = 0; c < 4; ++c)
+                    smaller[(std::size_t(y) * std::size_t(nw) + std::size_t(x)) * 4 + std::size_t(c)] =
+                        0.25f * (at(x * 2, y * 2, c) + at(x1, y * 2, c) + at(x * 2, y1, c) + at(x1, y1, c));
+            }
+        }
+        texels = std::move(smaller);
+        w = nw;
+        h = nh;
+    }
+    d.numMipmaps = int(levels.size());
+    t.bytes = 0;
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+        d.data.mipLevels[i] = gpu::Range{levels[i].data(), levels[i].size() * sizeof(std::uint16_t)};
+        t.bytes += levels[i].size() * sizeof(std::uint16_t);
+    }
+    d.label = t.path.c_str();
+    const gpu::Image image = gpu_.device().make_image(d);
+    if (gpu_.device().state(image) != gpu::ResourceState::Valid) {
+        gpu_.device().destroy_image(image);
+        t.bytes = 0;
+        return false;
+    }
+    t.image = image;
+    gpu::ViewDesc vd;
+    vd.texture.image = image;
+    vd.label = t.path.c_str();
+    t.view = gpu_.device().make_view(vd);
+    t.width = img.width;
+    t.height = img.height;
+    t.format = gpu::PixelFormat::Rgba16F;
+    t.enc = TexEncoding::Linear;
+    return true;
 }
 
 // Uploads transcoded KTX2 levels; false (nothing kept) when the GPU rejects them.
@@ -1930,7 +2015,7 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
         const bool decoded = colourLoaded
                                  ? (c->second->atlas ? c->second->atlas->enc : c->second->enc) == TexEncoding::Srgb
                                  : gpu_.texture_format(gpu::PixelFormat::Rgba8) != gpu::PixelFormat::Rgba8;
-        if (!decoded) {
+        if (!decoded || fs::extension(path) == ".exr") {  // half floats are never decoded: one image serves both
             // A colour load that failed is tried again here (a limit that refused it may have been raised since).
             TextureAsset* colour = c != textures_.end() && c->second->placeholder ? load_texture(path) : texture(path);
             if (colour->placeholder) {
@@ -1986,6 +2071,28 @@ TextureAsset* Assets::load_texture(const std::string& path, bool data) {
     }
     if (!fs::exists(path)) {
         return failed("texture " + missing_hint(path, fs::extension(path)), "");
+    }
+    // An .exr holds linear light past 1: uploaded as half floats, never through the 8-bit decoder.
+    if (fs::extension(path) == ".exr") {
+        auto bytes = fs::read_bytes(path);
+        if (!bytes) return failed(std::format("texture '{}' could not be loaded: {}", path, bytes.error().message), "");
+        ExrReadOptions options;
+        options.channels = 4;
+        options.maxBytes = std::min(importLimits_.maxDecompressedBytes, kMaxImageFloatBytes);
+        auto header = exr_info(bytes->data(), bytes->size(), options);
+        if (header)
+            if (auto fit = check_image_size(importLimits_, header->width, header->height, path); !fit.ok())
+                return failed(std::format("texture '{}' could not be loaded: {}", path, fit.error().message),
+                              fit.error().hint, true);
+        auto pixels = decode_exr(bytes->data(), bytes->size(), options);
+        if (!pixels)
+            return failed(std::format("texture '{}' could not be loaded: {}", path, pixels.error().message),
+                          pixels.error().hint);
+        if (!upload_linear(t, *pixels))
+            return failed(std::format("texture '{}': this GPU cannot make a half-float texture (RGBA16F) of {}x{}",
+                                      path, pixels->width, pixels->height),
+                          "Use a smaller picture, or a PNG on this device.");
+        return loaded();
     }
     auto img = load_image(path, importLimits_);
     if (!img)
@@ -2276,6 +2383,45 @@ MeshAsset* Assets::mesh(const std::string& name) {
     return load_mesh(key);
 }
 
+MeshAsset* Assets::mesh_subset(MeshAsset& src, const std::vector<int>& parts) {
+    std::vector<MeshSubset>& list = subsets_[&src];
+    MeshSubset* found = nullptr;
+    for (MeshSubset& s : list)
+        if (s.parts == parts) found = &s;
+    if (!found) {
+        found = &list.emplace_back();
+        found->parts = parts;
+        found->asset = std::make_unique<MeshAsset>();
+    }
+    MeshAsset& out = *found->asset;
+    bool current = out.parts.size() == parts.size() && out.geometryVersion == src.geometryVersion;
+    for (std::size_t i = 0; current && i < parts.size(); ++i)
+        current = out.parts[i].vb.id == src.parts[std::size_t(parts[i])].vb.id;
+    if (current) return &out;
+    if (!out.parts.empty() && meshRelease_) meshRelease_(&out);  // the source was replaced in place
+    out.key = src.key;
+    out.parts.clear();
+    out.hasWind = false;
+    for (const int i : parts) {
+        out.parts.push_back(src.parts[std::size_t(i)]);
+        out.hasWind = out.hasWind || out.parts.back().windVb.id != 0;
+    }
+    out.bmin = src.bmin;
+    out.bmax = src.bmax;
+    out.placeholder = src.placeholder;
+    out.geometryVersion = src.geometryVersion;
+    out.morphNames = src.morphNames;
+    return &out;
+}
+
+void Assets::drop_subsets(const MeshAsset& src) {
+    const auto it = subsets_.find(&src);
+    if (it == subsets_.end()) return;
+    if (meshRelease_)
+        for (const MeshSubset& s : it->second) meshRelease_(s.asset.get());
+    subsets_.erase(it);
+}
+
 // ---------------------------------------------------------------------------
 // Lightmaps (M73.4a)
 // ---------------------------------------------------------------------------
@@ -2368,9 +2514,18 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         // size alone is more than a scene may use) is refused without allocating its pixels.
         auto bytes = fs::read_bytes(fs::normalize(want.file));
         std::int64_t fileW = 0, fileH = 0;
-        if (bytes && hdr_header_size(*bytes, fileW, fileH) &&
-            (fileW != want.width || fileH != want.height ||
-             std::uint64_t(fileW) * std::uint64_t(fileH) * 8u > kLightmapMaxGpuBytes)) {
+        bool sized = false;
+        if (bytes && is_exr(bytes->data(), bytes->size())) {
+            if (auto info = float_picture_info(bytes->data(), bytes->size())) {
+                fileW = info->width;
+                fileH = info->height;
+                sized = true;
+            }
+        } else if (bytes) {
+            sized = hdr_header_size(*bytes, fileW, fileH);
+        }
+        if (sized && (fileW != want.width || fileH != want.height ||
+                      std::uint64_t(fileW) * std::uint64_t(fileH) * 8u > kLightmapMaxGpuBytes)) {
             note_failure(
                 "lightmap-page", want.file,
                 std::format("{}{}: the page '{}' is {}x{} texels but the manifest says {}x{} (a scene may use {} MB "
@@ -2383,7 +2538,7 @@ const LightmapSetAsset* Assets::lightmaps(const std::string& manifestPath) {
         // The size of the manifest is what this page may take (the header was checked against it above, and against what a
         // scene may use): a page up to kLightmapMaxPageSize square is legal, whatever the budget of an environment map is.
         Result<ImageF> img =
-            bytes ? decode_hdr(bytes->data(), bytes->size(), image_float_bytes(want.width, want.height, 3))
+            bytes ? decode_float_picture(bytes->data(), bytes->size(), image_float_bytes(want.width, want.height, 3))
                   : Result<ImageF>(bytes.error());
         if (!img) {
             note_failure("lightmap-page", want.file,
@@ -2565,6 +2720,7 @@ gpu::Buffer Assets::zero_uv1(std::size_t vertices) {
 // ---------------------------------------------------------------------------
 void Assets::destroy_procedural(ProceduralMesh& pm) {
     if (pm.asset && meshRelease_) meshRelease_(pm.asset.get());
+    if (pm.asset) drop_subsets(*pm.asset);
     for (gpu::Buffer* b : {&pm.vb, &pm.ib, &pm.vbStage, &pm.ibStage}) {
         if (b->id) gpu_.device().destroy_buffer(*b);
         *b = {};
@@ -2780,6 +2936,7 @@ void Assets::reload(const std::string& pathIn) {
     ++reloadGeneration_;
     std::string path = fs::normalize(pathIn);
     if (path.empty()) path = pathIn;
+    if (geo_ && fs::extension(path) == ".fageo") geo_->reload(path);
     {
         constexpr std::size_t kReloadLogMax = 1024;
         if (reloadLog_.size() >=
@@ -3003,6 +3160,17 @@ Json Assets::report() const {
     j["materials"] = mats;
     j["meshes"] = meshes;
     j["failures"] = fails;
+    if (geo_) {
+        const GeoCacheStats g = geo_->stats();
+        j["geometryCaches"] = Json::object({{"instances", g.instances},
+                                            {"vertices", g.vertices},
+                                            {"triangles", g.triangles},
+                                            {"gpuBytes", g.gpuBytes},
+                                            {"frameBytes", g.frameBytes},
+                                            {"peakFrameBytes", g.peakFrameBytes},
+                                            {"vertexAnimations", g.vertexAnimations},
+                                            {"vertexAnimationBytes", g.vertexAnimationBytes}});
+    }
     return j;
 }
 

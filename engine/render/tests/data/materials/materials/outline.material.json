@@ -1,0 +1,10 @@
+{
+  "format": "factoria.material/1",
+  "doc": "Test fixture: an outline 0.1 m wide.",
+  "shader": "shaders/empty.surface.glsl",
+  "outline": "world",
+  "params": {
+    "outlineWidth": { "type": "float", "default": 0.1, "min": 0.0, "max": 0.2, "doc": "Width in metres." },
+    "outlineColor": { "type": "color", "default": [1.0, 0.0, 0.0, 1.0], "doc": "Red, so the test finds it." }
+  }
+}

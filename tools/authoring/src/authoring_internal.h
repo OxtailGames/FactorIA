@@ -71,7 +71,8 @@ void register_project_secret_commands(
     Engine& engine,
     Engine::Impl& impl);  // project_secret_commands.cpp: project.create_storage_secret
 
-void register_probe_commands(Engine& engine, Engine::Impl& impl);  // probe_commands.cpp: probe.bake
+void register_probe_commands(Engine& engine, Engine::Impl& impl);       // probe_commands.cpp: probe.bake
+void register_bake_cache_commands(Engine& engine, Engine::Impl& impl);  // bake_cache_commands.cpp: model.bake_cache
 
 // big_world_commands.cpp: registers the big-world authoring commands (terrain3d_commands.cpp, foliage_commands.cpp).
 void register_big_world_commands(Engine& engine, Engine::Impl& impl);

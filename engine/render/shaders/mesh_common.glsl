@@ -290,7 +290,8 @@ layout(binding=0) uniform fa_mesh_vs_params {
     vec4 fa_weather2;           // the rain and the snow (M109): x = rain rate, y = snow rate (how hard it falls, 0..1, 0 for the other kind), zw = the steady wind's x and z in m/s
     vec4 fa_wind_a;             // the wind of the plants (M111.2b): xyz = the scene's wind in m/s (SceneSettings.wind), w = what this draw does with it: 0 = nothing (every draw
                                 // that is not a part with the wind channel drawn by the engine's own program), 1 = the trunk level only, 2 = trunk, branches and leaves
-    vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), zw not used
+    vec4 fa_wind_b;             // x = the gust amount 0..1 (SceneSettings.windGust), y = the gusts per second (SceneSettings.windGustFrequency), z = 1 for the
+                                // outline draw of a material with "outline" (FA_OUTLINE, fa_outline_hull), w not used
 };
 
 // Retro 3D (M80.4): the clip-space position of a vertex snapped to a grid of screen pixels (the grid is fa_retro.x pixels high, fa_retro.x *
@@ -441,6 +442,37 @@ VertexData fa_vertex_data(mat4 model, vec3 position, vec3 normal, vec4 tangent, 
     v.object_pos = position;
     return v;
 }
+
+#ifdef FA_OUTLINE
+// The inverted hull of a material with "outline": the vertex pushed out along its normal, by outlineWidth metres or, with
+// FA_OUTLINE_SCREEN, by that fraction of the picture's height. Only the draw that culls the near side asks for it (the main pass and
+// the depth, normal and velocity prepass). `world` goes in as the surface point and comes out pushed too for a width in metres.
+vec4 fa_outline_hull(VertexData v, vec4 clip, inout vec3 world) {
+    float width = max(outlineWidth, 0.0);
+#ifdef FA_OUTLINE_MASK
+    width *= textureLod(sampler2D(fa_vs_outlineMask, fa_vs_outlineMask_smp), v.uv, 0.0).g;
+#endif
+    float len = length(v.world_normal);
+    if (width <= 0.0 || len < 1e-6) return clip;
+    vec3 n = v.world_normal / len;
+#ifdef FA_OUTLINE_SCREEN
+    vec4 nc = fa_view_proj * vec4(n, 0.0);
+    vec2 d = nc.xy * clip.w - clip.xy * nc.w;   // the normal's direction on the screen
+    float aspect = max(fa_retro.y, 1e-3);
+    d.x *= aspect;
+    float l = length(d);
+    if (l > 1e-8) {
+        vec2 off = d / l * width * 2.0;
+        off.x /= aspect;
+        clip.xy += off * clip.w;
+    }
+    return clip;
+#else
+    world = v.world_pos + n * width;
+    return fa_view_proj * vec4(world, 1.0);
+#endif
+}
+#endif
 @end
 
 // The joint palette of a skinned draw is read from an RGBA32F image with texelFetch in the vertex stage (view 30, sampler 11): a joint is
@@ -464,7 +496,9 @@ vec4 fa_pal_texel(int t) {
     return texelFetch(sampler2D(fa_pal_tex, fa_pal_smp), ivec2(t & 1023, t >> 10), 0);
 }
 
-// The blend of up to four joint matrices (joint indices are bytes, normalized: x255, clamped to 127. A joint index past the end of the skin's own palette has weight 0 but still reads a texel: the first texels of the NEXT palette in the image, or the zero padding after the last one; 0 times a finite value adds nothing).
+// The blend of up to four joint matrices. A joint index is 9 bits (up to 512 joints a skin): the low 8 in the vertex byte, normalized (x255),
+// and the ninth in the sign of its weight (negative = 256 more; the weight is the magnitude; SkinVertex in render_internal.h). An influence
+// of weight 0 still reads three texels, and 0 times a finite value adds nothing.
 // `base` is the first texel of the instance's palette of skin 0 (FA_INST_SKIN_BASE: its own, per instance; -1 = none), and the draw's part
 // adds fa_skin_info.x, the offset of the palette of its skin from that one (0 for skin 0).
 mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
@@ -472,8 +506,8 @@ mat4 fa_skin_matrix(vec4 joints, vec4 weights, int base) {
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
-        float w = weights[i];
+        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
+        float w = abs(weights[i]);
         r0 += fa_pal_texel(t) * w;
         r1 += fa_pal_texel(t + 1) * w;
         r2 += fa_pal_texel(t + 2) * w;
@@ -498,8 +532,8 @@ mat4 fa_prev_skin_matrix(vec4 joints, vec4 weights, int base) {
     base += int(fa_skin_info.x);
     vec4 r0 = vec4(0.0), r1 = vec4(0.0), r2 = vec4(0.0);
     for (int i = 0; i < 4; ++i) {
-        int t = base + min(int(joints[i] * 255.0 + 0.5), 127) * 3;
-        float w = weights[i];
+        int t = base + (int(joints[i] * 255.0 + 0.5) + (weights[i] < 0.0 ? 256 : 0)) * 3;
+        float w = abs(weights[i]);
         r0 += fa_prev_pal_texel(t) * w;
         r1 += fa_prev_pal_texel(t + 1) * w;
         r2 += fa_prev_pal_texel(t + 2) * w;
@@ -521,8 +555,17 @@ layout(binding=31) uniform texture2D fa_morph_tex;
 vec4 fa_morph_texel(int t, int width) {
     return texelFetch(sampler2D(fa_morph_tex, fa_pal_smp), ivec2(t % width, t / width), 0);
 }
-void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
+// A GeometryCache that plays from the GPU is a morphed mesh whose entities draw instanced, each at its own time:
+// fa_skin_info.y (and .z) = -2 says the header texel is in the INSTANCE data, where the palettes of a skinned instance
+// are. The vertex shader's main sets these two from it before anything reads them.
+int fa_anim_header = -1;
+int fa_anim_prev = -1;
+int fa_morph_header() {
     int h = int(fa_skin_info.y);
+    return h == -2 ? fa_anim_header : h;
+}
+void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, bool shading) {
+    int h = fa_morph_header();
     if (h < 0) return;
     vec4 info = fa_pal_texel(h);
     int count = min(int(info.x), 64);
@@ -549,6 +592,11 @@ void fa_morph_blend(inout vec3 position, inout vec3 normal, inout vec4 tangent, 
     position += dp;
     normal += dn;
     tangent.xyz += dt;
+    // A geometry cache's picture is the streamed one's, which makes unit vectors of the blend of two frames.
+    if (shading && int(fa_skin_info.y) == -2) {
+        normal *= inversesqrt(max(dot(normal, normal), 1e-20));
+        if ((flags & 2) != 0) tangent.xyz *= inversesqrt(max(dot(tangent.xyz, tangent.xyz), 1e-20));
+    }
 }
 void fa_morph(inout vec3 position, inout vec3 normal, inout vec4 tangent) {
     fa_morph_blend(position, normal, tangent, true);
@@ -580,7 +628,15 @@ void fa_shade_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec2 
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-    vec4 clip = fa_retro_snap(fa_view_proj * wp);
+    vec4 clip = fa_view_proj * wp;
+#ifdef FA_OUTLINE
+    if (fa_wind_b.z > 0.5) {
+        vec3 pushed = v.world_pos;  // fog and lights keep the surface point (the hull is flat colour)
+        clip = fa_outline_hull(v, clip, pushed);
+        fa_vertex_color = vec4(outlineColor.rgb, -1.0);  // the alpha tells the fragment stage that this is the hull
+    }
+#endif
+    clip = fa_retro_snap(clip);
     fa_uv = fa_retro_uv_out(v.uv, clip);
     gl_Position = clip;
 }
@@ -824,6 +880,13 @@ void fa_lod_dither() {
     }
 }
 #endif
+// A colour as params give it (sRGB, like every colour picked) in the space the scene shades in: linear light in a linear
+// scene. Part of the snippet contract (docs/SHADERS.md, "Engine values").
+vec3 fa_param_color(vec3 c) {
+    vec3 v = max(c, vec3(0.0));
+    vec3 lin = mix(pow((v + 0.055) / 1.055, vec3(2.4)), v / 12.92, step(v, vec3(0.04045)));
+    return fa_retro.z > 0.5 ? lin : c;
+}
 @end
 
 @block fa_fs_rest
@@ -1680,6 +1743,10 @@ void main() {
     i.world_tangent = fa_world_tangent;
     i.uv = fa_retro_uv(fa_uv);
     i.vertex_color = fa_vertex_color;
+#ifdef FA_OUTLINE
+    bool fa_outline = fa_vertex_color.a < -0.5;  // the hull (fa_shade_vertex): flat, in the colour the varying carries
+    if (fa_outline) { i.vertex_color = vec4(1.0); }
+#endif
     i.view_dir = normalize(fa_camera_pos.xyz - fa_world_pos);
     fa_cluster_begin(fa_world_pos);
     Surface s = fa_standard_surface(i);
@@ -1711,6 +1778,11 @@ void main() {
         fa_sss_depth = dot(fa_ct_fwd.xyz, i.world_pos) + fa_ct_fwd.w;
         if (scene.a < 0.5 || abs(fa_sss_depth - scene.r) > 0.02 + 0.01 * fa_sss_depth) { fa_sss_on = 0.0; }
     }
+#endif
+#ifdef FA_OUTLINE
+    if (fa_outline) {
+        result = fa_retro.z > 0.5 ? fa_srgb_to_linear(fa_vertex_color.rgb) : fa_vertex_color.rgb;  // z: a linear scene
+    } else
 #endif
     if (fa_emissive.w > 0.5) {
 #ifdef FA_SSS
@@ -1762,6 +1834,9 @@ void main() {
         result = lit;
     }
 #ifndef FA_SSS
+#ifdef FA_OUTLINE
+    if (!fa_outline)
+#endif
     result += s.emission;
     result = fa_shadow_debug(result, i.world_pos);
 #endif
@@ -2019,10 +2094,18 @@ void fa_prepass_vertex(mat4 model, vec3 position, vec3 normal, vec4 tangent, vec
     fa_world_normal = v.world_normal;
     fa_world_tangent = v.world_tangent;
     fa_vertex_color = v.color;
-    vec4 clip = fa_retro_snap(fa_view_proj * wp);  // the same snap as the colour pass, so the depth matches
+    vec4 clip = fa_view_proj * wp;
+    vec3 seen = v.world_pos;  // the point whose depth the pixel gets
+#ifdef FA_OUTLINE
+    if (fa_wind_b.z > 0.5) {  // the hull of the main pass, so its pixels have its depth and not what is behind it
+        clip = fa_outline_hull(v, clip, seen);
+        fa_vertex_color = vec4(1.0);  // as the colour pass gives surface() for the hull (alpha clip)
+    }
+#endif
+    clip = fa_retro_snap(clip);  // the same snap as the colour pass, so the depth matches
     fa_uv = fa_retro_uv_out(v.uv, clip);
     // The camera looks down -z in view space: the depth is the distance along the view axis, positive in front.
-    fa_pre_depth = -(view * wp).z;
+    fa_pre_depth = -(view * vec4(seen, 1.0)).z;
     fa_pre_r0 = vec3(view[0].x, view[1].x, view[2].x);
     fa_pre_r1 = vec3(view[0].y, view[1].y, view[2].y);
     fa_pre_r2 = vec3(view[0].z, view[1].z, view[2].z);

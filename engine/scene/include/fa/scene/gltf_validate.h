@@ -24,7 +24,7 @@
 //   degenerate             warning  triangles with no area, or that repeat a vertex
 //   mirrored_node          warning  a node with a negative scale (mirrored: its triangles wind the other way)
 //   units                  warning  the whole model is smaller than 2 cm or larger than 100 m
-//   skin_joints            warning  a skin with more than 128 joints (the renderer draws that mesh in bind pose)
+//   skin_joints            warning  a skin with more than 512 joints (the renderer draws that mesh in bind pose)
 //   tangents_missing       info     a normal-mapped material on a primitive without TANGENT (the loader computes them)
 //   skin_joints_heavy      info     a skin with more than 64 joints
 //   root_scale             info     a root node that scales its model (the file was probably exported in other units)

@@ -286,7 +286,8 @@ texture). When any of them changes the `.glb` is stale: `model.info` says so, `p
 
 A document can carry `morphs`: whole-mesh shapes (a smile, a wider body) that the baked `.glb` writes as glTF morph targets, so the
 `MorphWeights` component and weight tracks of a clip drive them (docs/animation/ANIMATION_3D.md, "Morph targets"). Each entry is
-`{name, from, defaultWeight?}` (name unique, 1 to 64 characters, `defaultWeight` 0 to 1, at most 64 entries). `from` has exactly one source:
+`{name, from, defaultWeight?}` (name unique, 1 to 64 characters, `defaultWeight` 0 to 1, at most 256 entries, the targets the renderer keeps of a mesh; one draw blends at most 64 of them, those with the
+largest weights). `from` has exactly one source:
 
 - `{"knobs": {"width": 2}}`: the model evaluated with those knob values over the document's own.
 - `{"doc": "assets/models/other.model.json"}`: another model document of the project, evaluated with its defaults.

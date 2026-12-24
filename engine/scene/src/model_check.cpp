@@ -120,7 +120,7 @@ const std::vector<ModelCheckKind>& model_check_kinds() {
          "under a graphics "
          "preset's maxActiveMorphTargets: the renderer drops the smallest weights there."},
         {"morph_too_many", "warning",
-         "A glTF mesh has more morph targets than the renderer keeps (64): the extra ones are dropped."},
+         "A glTF mesh has more morph targets than the renderer keeps (256): the extra ones are dropped."},
         {"morph_over_budget", "warning",
          "More morph targets, or morphed vertices (targets x vertices), than a platform's budget."},
         {"morph_no_normals", "info",

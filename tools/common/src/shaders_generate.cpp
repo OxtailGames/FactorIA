@@ -683,6 +683,12 @@ GeneratedShader generate_material_shader(const MaterialDef& material, std::strin
     if (custom && g.hasLighting) g.defines.push_back("FA_HAS_LIGHTING");
     // A sprite is blended by the engine: alphaMode "clip" (the mesh template's alpha test) adds nothing to it.
     if (clip && material.kind == "mesh") g.defines.push_back("FA_ALPHA_CLIP");
+    if (!material.outline.empty()) {
+        g.defines.push_back("FA_OUTLINE");
+        if (material.outline == "screen") g.defines.push_back("FA_OUTLINE_SCREEN");
+        for (const MaterialTexture& texture : material.textures)
+            if (texture.name == kMaterialOutlineMask) g.defines.push_back("FA_OUTLINE_MASK");
+    }
     // The instance data and the declared mesh channels (the template declares the matching vertex attributes after the
     // instance matrix, see mesh_common.glsl): flags, since a #define inside fa_user would come after the declarations.
     if (instLayout.vec4Count > 0) g.defines.push_back("FA_INST_" + std::to_string(std::min(instLayout.vec4Count, 3)));

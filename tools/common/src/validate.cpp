@@ -25,6 +25,7 @@
 #include "fa/render/hdri.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
+#include "fa/scene/geo_cache.h"
 #include "fa/runtime/plugins.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/mesh_geometry.h"
@@ -336,14 +337,16 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
         auto seen = c.hdriProblems.find(path);
         if (seen == c.hdriProblems.end()) {
             std::string problem;
-            if (to_lower(stdfs::path(path).extension().generic_string()) != ".hdr") {
+            const std::string extension = to_lower(stdfs::path(path).extension().generic_string());
+            if (extension != ".hdr" && extension != ".exr") {
                 problem = "'" + path +
-                          "' is not a .hdr file: only Radiance .hdr panoramas are read. Hint: Convert it to an "
-                          "equirectangular .hdr and import it with assets.import.";
+                          "' is not a .hdr or .exr file: only Radiance .hdr and OpenEXR panoramas are read. Hint: "
+                          "Convert it to an equirectangular .hdr or .exr and import it with assets.import.";
             } else {
                 // The header is all hdri_check reads: not the whole panorama, which can be hundreds of megabytes.
                 std::ifstream in(stdfs::path(c.dir) / stdfs::path(path), std::ios::binary);
-                std::vector<char> head(16384);  // hdr_info's own header limit
+                // hdr_info's own header limit; an .exr header may be larger (comments, many channels or parts).
+                std::vector<char> head(extension == ".exr" ? std::size_t(1) << 20 : 16384);
                 in.read(head.data(), std::streamsize(head.size()));
                 auto check =
                     hdri_check(reinterpret_cast<const std::uint8_t*>(head.data()), std::size_t(in.gcount()), path);
@@ -354,8 +357,9 @@ void check_asset_value(Ctx& c, const std::string& file, const std::string& point
             seen = c.hdriProblems.emplace(path, problem).first;
         }
         if (!seen->second.empty())
-            c.error(file, pointer, "The environment map cannot be used: " + seen->second,
-                    "Import an equirectangular .hdr with assets.import (a panorama twice as wide as it is tall).");
+            c.error(
+                file, pointer, "The environment map cannot be used: " + seen->second,
+                "Import an equirectangular .hdr or .exr with assets.import (a panorama twice as wide as it is tall).");
     }
     if (f.assetType == "video") {  // it exists: can the engine play it? (a renamed .mp4 is the usual mistake)
         auto seen = c.videoProblems.find(path);
@@ -711,6 +715,47 @@ void check_material_colors(Ctx& c, const std::string& file, const std::string& p
     }
 }
 
+// MeshRenderer.materials: each key a material name of the entity's glTF model, each value a .material.json that exists.
+void check_part_materials(Ctx& c, const std::string& file, const std::string& pointer, const Json& fields) {
+    if (!fields.is_object() || !fields.contains("materials")) return;
+    const Json& materials = fields["materials"];
+    const std::string base = pointer + "/materials";
+    if (!materials.is_object()) {
+        c.error(file, base, "materials must be an object keyed by glTF material name.",
+                "Write {\"Hair\": \"materials/hair.material.json\"}.");
+        return;
+    }
+    for (auto it = materials.begin(); it != materials.end(); ++it) {
+        const std::string path = it->is_string() ? it->get<std::string>() : std::string();
+        if (!path.ends_with(".material.json"))
+            c.error(file, base + "/" + it.key(),
+                    "The material of '" + it.key() + "' must be the path of a .material.json file.",
+                    "Example: \"materials/hair.material.json\".");
+        else if (!stdfs::exists(fs::os_path(fs::path_from_utf8(c.dir) / fs::path_from_utf8(path))))
+            c.error(file, base + "/" + it.key(), "Material '" + path + "' does not exist.",
+                    "Create it (material.toon writes a toon one) or fix the path.");
+    }
+    if (materials.empty()) return;
+    const std::string mesh =
+        fields.contains("mesh") && fields["mesh"].is_string() ? fields["mesh"].get<std::string>() : "cube";
+    if (MeshStore::is_id(mesh)) return;
+    const std::string lower = to_lower(mesh);
+    if (!lower.ends_with(".gltf") && !lower.ends_with(".glb")) {
+        c.warn(file, base, "materials only applies to a glTF model, and mesh '" + mesh + "' is a built-in shape.",
+               "Use `material` for a built-in shape.");
+        return;
+    }
+    if (!stdfs::exists(stdfs::path(c.dir) / mesh)) return;  // reported as a missing asset
+    auto names = gltf_material_names(mesh, c.importLimits);
+    if (!names.ok()) return;
+    for (auto it = materials.begin(); it != materials.end(); ++it) {
+        if (std::find(names->begin(), names->end(), it.key()) != names->end()) continue;
+        c.error(file, base + "/" + it.key(), "Model '" + mesh + "' has no material named '" + it.key() + "'.",
+                names->empty() ? "The model's materials have no names; give them names in the modelling tool."
+                               : did_you_mean(it.key(), *names));
+    }
+}
+
 // A Panel with `fit` that is larger than the screen at the design size (text size 100 %, texts measured by the approximation
 // the engine uses without a renderer): part of the menu would be off screen. The runtime logs the same at the player's text size.
 void check_fit_panels(Ctx& c, const std::string& file, World& world) {
@@ -880,8 +925,10 @@ void check_entity_assets(Ctx& c, const std::string& file, const std::string& poi
                 it.value()["texture"].is_string() && !it.value()["texture"].get<std::string>().empty())
                 c.spriteTextures.insert(it.value()["texture"].get<std::string>());
             if (it.key() == "Camera") collect_camera_tags(c, file, pointer + "/components/Camera", it.value());
-            if (it.key() == "MeshRenderer")
+            if (it.key() == "MeshRenderer") {
                 check_material_colors(c, file, pointer + "/components/MeshRenderer", it.value());
+                check_part_materials(c, file, pointer + "/components/MeshRenderer", it.value());
+            }
             if (it.key() == "Tilemap") {
                 check_tilemap_tileset(c, file, pointer + "/components/Tilemap", it.value());
                 collect_tilemap_values(c, it.value());
@@ -1606,6 +1653,25 @@ void check_assets_manifest(Ctx& c) {
     }
 }
 
+// A .fageo geometry cache that does not open (cut short, edited, not one): only its header and tables are read.
+void check_geometry_caches(Ctx& c) {
+    std::vector<std::pair<std::string, stdfs::path>> files;
+    std::error_code ec;
+    stdfs::recursive_directory_iterator it(stdfs::path(c.dir) / "assets",
+                                           stdfs::directory_options::skip_permission_denied, ec),
+        end;
+    for (; !ec && it != end; it.increment(ec)) {
+        std::error_code type;
+        if (!it->is_regular_file(type) || to_lower(fs::path_to_utf8(it->path().extension())) != ".fageo") continue;
+        files.emplace_back(fs::path_to_utf8(it->path().lexically_relative(stdfs::path(c.dir))), it->path());
+    }
+    std::sort(files.begin(), files.end());
+    for (const auto& [rel, path] : files) {
+        auto cache = GeoCache::open(fs::path_to_utf8(path));
+        if (!cache.ok()) c.error(rel, "", cache.error().message, cache.error().hint);
+    }
+}
+
 // assets.json "style": mistakes the schema cannot see (a number out of range, a palette that is not one), and mixer buses
 // style.audio names that the project does not have. The rules themselves are judged after the scenes are loaded.
 void check_style_section(Ctx& c) {
@@ -1697,6 +1763,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
     check_skills(c);
     check_feedback_file(c, feedbackFile);
     check_assets_manifest(c);
+    check_geometry_caches(c);
     check_style_section(c);
     for (ValidationIssue& w : check_audio_loudness(c.dir)) c.report.warnings.push_back(std::move(w));
     assets_detail::check_shipped_assets(c.dir, c.report.warnings);

@@ -28,7 +28,7 @@ that draws. `render.probes` shows what the renderer holds. How it is built: docs
   with the reason, and it is tried again after 30 frames. When the scene is reloaded or another one is loaded, every realtime probe
   captures the new scene from the start (an `onDemand` one included), keeping the atlas. A frame with no probe in the scene costs
   nothing.
-- **Baked.** `probe.bake {"entity": "lobby"}` captures once, at full speed, and writes a Radiance page `<scene>.<entity>.probe.<hash>.hdr`
+- **Baked.** `probe.bake {"entity": "lobby"}` captures once, at full speed, and writes a Radiance page `<scene>.<entity>.probe.<hash>.hdr` (`"format": "exr"`: an OpenEXR page, `.exr`)
   and a manifest `<scene>.<entity>.probe.json` next to the scene (an id with a character a file name cannot hold, such as `a.b`, is written `a_b-<8 hex digits of its hash>` so two ids never share a file; `path` picks another manifest, which must end in `.probe.json`;
   `apply: false` leaves `bakedMap` alone). Without `apply: false` the probe's `bakedMap` is set at once and the renderer reads the pair
   (keep it with `scene.save`). The same scene gives the same bytes; a changed one gives a new page and the old one is deleted. Rebaking

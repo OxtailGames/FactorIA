@@ -186,6 +186,12 @@ bool Gpu::scene_has_alpha() const { return sceneFormat_ != gpu::PixelFormat::Rg1
 bool Gpu::scene_is_float() const {
     return sceneFormat_ == gpu::PixelFormat::Rgba16F || sceneFormat_ == gpu::PixelFormat::Rg11B10F;
 }
+bool Gpu::linear_scene_is_float() const {
+    const SceneChain& c = sceneChain_[1];
+    if (c.count <= 0) return scene_is_float();
+    const gpu::PixelFormat f = c.formats[std::min(c.at, c.count - 1)];
+    return f == gpu::PixelFormat::Rgba16F || f == gpu::PixelFormat::Rg11B10F;
+}
 
 gpu::PixelFormat Gpu::texture_format(gpu::PixelFormat unorm) const {
     if (!linear_) return unorm;
@@ -839,12 +845,13 @@ bool Gpu::gbuffer_wind_ready() {
 }
 
 gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
-                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph) {
+                                 gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph,
+                                 bool hull) {
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
     a2c = a2c && shader.id && !blended && format.samples > 1;
     morph = morph && !shader.id;  // the engine's programs only (a material's morph variant comes as its own `shader`)
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u),
+                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (hull ? 0x80u : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     if (shader.id)
@@ -886,6 +893,8 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
     // A blended mesh draws both faces (no depth write: the order inside it is the index order); a glass mesh (transmission) only the faces that
     // look at the camera unless it is double sided, because its back faces would refract the picture again over the front ones.
     d.cullMode = (doubleSided || (blended && !glass)) ? gpu::CullMode::None : gpu::CullMode::Back;
+    if (hull)
+        d.cullMode = gpu::CullMode::Front;  // only the far side of the pushed-out mesh shows, around the silhouette
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.alphaToCoverageEnabled = a2c;
     d.label = "mesh";

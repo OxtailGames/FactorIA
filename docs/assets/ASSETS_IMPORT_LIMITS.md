@@ -89,7 +89,8 @@ deflate bound, which is not one of this table's limits) makes the importer fall 
 warning, like any layer that cannot be read; a layer over `maxImagePixels`, `maxImageSide` or `maxDecompressedBytes` is
 refused. The names of the layers and files are put in the error only when there is one.
 
-Not part of this table, with fixed bounds of their own: the `.hdr` reader (its own constants), the `.cube` and `.ies`
+Not part of this table, with fixed bounds of their own: the `.hdr` and `.exr` readers (their own constants; an `.exr`
+import or texture also keeps to `maxImageSide`, `maxImagePixels` and `maxDecompressedBytes`), the `.cube` and `.ies`
 readers, MIDI, SoundFont and font files (out of scope: they are not project picture, model or terrain imports), and the save
 files of a game (`storage.*`: a fixed bound, the default 1 GiB, so that lowering `importLimits` for art never makes a player's
 saves unreadable; its error names the key and suggests `storage.remove` or restoring a backup). The readers that decode something without a project in reach

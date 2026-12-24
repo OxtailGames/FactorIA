@@ -6,6 +6,7 @@
 #include <format>
 
 #include "fa/core/fs.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 
 #include "render_internal.h"
@@ -56,14 +57,15 @@ std::string hdri_layout_problem(int width, int height, std::string_view name) {
     return std::format(
         "{} is {} x {} ({}), but only equirectangular (latitude-longitude) panoramas are read, which are twice as wide "
         "as "
-        "they are tall. Hint: convert it to an equirectangular .hdr (for example 2048 x 1024 or 4096 x 2048) in the "
+        "they are tall. Hint: convert it to an equirectangular .hdr or .exr (for example 2048 x 1024 or 4096 x 2048) "
+        "in the "
         "program that made it, or set SceneSettings.environmentMap to a different file.",
         who, width, height, what);
 }
 
 Result<HdriCheck> hdri_check(const std::uint8_t* data, std::size_t size, std::string_view name) {
     const std::string who(name);
-    auto info = hdr_info(data, size);
+    auto info = float_picture_info(data, size);
     if (!info) return make_error(who + ": " + info.error().message, info.error().hint);
     if (const std::string problem = hdri_layout_problem(info->width, info->height, name); !problem.empty())
         return make_error(problem);
@@ -87,7 +89,7 @@ Result<HdriImage> hdri_from_bytes(const std::uint8_t* data, std::size_t size, st
     auto check = hdri_check(data, size, name);
     if (!check) return check.error();
     // The platform's pixel budget is also the decoder's memory limit (3 floats a pixel): a file cannot make it take more.
-    auto decoded = decode_hdr(data, size, hdri_decode_pixel_budget() * 12u);
+    auto decoded = decode_float_picture(data, size, hdri_decode_pixel_budget() * 12u);
     if (!decoded) return make_error(std::string(name) + ": " + decoded.error().message, decoded.error().hint);
     ImageF level = std::move(*decoded);
     // NaN and negative values are 0; a huge value keeps its place but cannot overflow the filter.

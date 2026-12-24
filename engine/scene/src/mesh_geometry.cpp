@@ -11,6 +11,7 @@
 #include <mutex>
 
 #include "fa/core/fs.h"
+#include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/gltf_file.h"
 
@@ -182,6 +183,15 @@ bool is_primitive_mesh(const std::string& name) {
 
 std::string mesh_key(const std::string& mesh) { return is_primitive_mesh(mesh) ? to_lower(mesh) : mesh; }
 
+std::string gltf_name(const char* raw) {
+    if (!raw) return {};
+    std::string name = raw;
+    if (name.find('\\') == std::string::npos) return name;
+    // nlohmann joins surrogate pairs, which cgltf_decode_string does not.
+    const Json decoded = Json::parse("\"" + name + "\"", nullptr, false);
+    return decoded.is_string() ? decoded.get<std::string>() : name;
+}
+
 Result<std::vector<std::string>> gltf_material_names(const std::string& path, const ImportLimits& limits) {
     auto bytes = fs::read_bytes(path);
     if (!bytes)
@@ -204,8 +214,9 @@ Result<std::vector<std::string>> gltf_material_names(const std::string& path, co
         const cgltf_mesh& mesh = *data->nodes[ni].mesh;
         for (cgltf_size pi = 0; pi < mesh.primitives_count; ++pi) {
             const cgltf_material* m = mesh.primitives[pi].material;
-            if (m && m->name && *m->name && std::find(names.begin(), names.end(), m->name) == names.end())
-                names.push_back(m->name);
+            std::string name = m ? gltf_name(m->name) : std::string();
+            if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end())
+                names.push_back(std::move(name));
         }
     }
     return names;

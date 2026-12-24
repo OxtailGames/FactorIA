@@ -6,6 +6,7 @@
 
 #include "asset_test_helpers.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/serialize.h"
@@ -29,6 +30,76 @@ std::string hdr_file(int w, int h) {
         }
     const auto bytes = encode_hdr(img);
     return std::string(bytes.begin(), bytes.end());
+}
+
+std::string exr_file(int w, int h) {
+    const std::string hdr = hdr_file(w, h);
+    auto img = decode_hdr(reinterpret_cast<const std::uint8_t*>(hdr.data()), hdr.size());
+    REQUIRE(img.ok());
+    auto bytes = encode_exr(*img);
+    REQUIRE(bytes.ok());
+    return std::string(bytes->begin(), bytes->end());
+}
+
+// An uncompressed float .exr whose only colour is in the layer "diffuse" (the engine's writer makes no layers).
+std::string layered_exr(int w, int h) {
+    std::string s;
+    auto u32 = [](std::string& out, std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(char((v >> (8 * i)) & 0xffu));
+    };
+    auto f32 = [&](std::string& out, float v) {
+        std::uint32_t bits = 0;
+        std::memcpy(&bits, &v, 4);
+        u32(out, bits);
+    };
+    auto attr = [&](const char* name, const char* type, const std::string& value) {
+        s += name;
+        s.push_back('\0');
+        s += type;
+        s.push_back('\0');
+        u32(s, std::uint32_t(value.size()));
+        s += value;
+    };
+    u32(s, 20000630u);
+    u32(s, 2u);
+    std::string channels;
+    for (const char* n : {"diffuse.B", "diffuse.G", "diffuse.R"}) {
+        channels += n;
+        channels.push_back('\0');
+        u32(channels, 2u);  // float
+        u32(channels, 0u);  // pLinear and the reserved bytes
+        u32(channels, 1u);
+        u32(channels, 1u);
+    }
+    channels.push_back('\0');
+    std::string box, one;
+    u32(box, 0);
+    u32(box, 0);
+    u32(box, std::uint32_t(w - 1));
+    u32(box, std::uint32_t(h - 1));
+    f32(one, 1.0f);
+    attr("channels", "chlist", channels);
+    attr("compression", "compression", std::string(1, '\0'));
+    attr("dataWindow", "box2i", box);
+    attr("displayWindow", "box2i", box);
+    attr("lineOrder", "lineOrder", std::string(1, '\0'));
+    attr("pixelAspectRatio", "float", one);
+    attr("screenWindowCenter", "v2f", std::string(8, '\0'));
+    attr("screenWindowWidth", "float", one);
+    s.push_back('\0');
+    const std::size_t lineBytes = std::size_t(w) * 12;
+    const std::size_t first = s.size() + std::size_t(h) * 8;
+    for (int y = 0; y < h; ++y) {
+        u32(s, std::uint32_t(first + std::size_t(y) * (8 + lineBytes)));
+        u32(s, 0u);
+    }
+    for (int y = 0; y < h; ++y) {
+        u32(s, std::uint32_t(y));
+        u32(s, std::uint32_t(lineBytes));
+        for (const float v : {0.1f, 0.2f, 0.7f})  // B, G, R
+            for (int x = 0; x < w; ++x) f32(s, v);
+    }
+    return s;
 }
 
 std::string art(AssetsProject& p, const std::string& name, const std::string& bytes) {
@@ -120,4 +191,65 @@ TEST_CASE("validate: SceneSettings.environmentMap names an existing equirectangu
     const auto notes = problems("assets/hdri/notes.txt");
     REQUIRE(notes.size() == 1);
     CHECK(notes[0].message.find("not a .hdr") != std::string::npos);
+}
+
+TEST_CASE("assets.import: an equirectangular .exr lands in assets/hdri/ like an .hdr, copied as it is") {
+    AssetsProject p;
+    const std::string bytes = exr_file(64, 32);
+    const Json r = p.ok("assets.import", {{"source", art(p, "Studio.EXR", bytes)}, {"license", "CC0"}});
+    CHECK(r["path"] == "assets/hdri/Studio.exr");
+    CHECK(r["details"]["width"] == 64);
+    CHECK(r["details"]["height"] == 32);
+    CHECK(r["details"]["pixelType"] == "half");
+    CHECK(r["details"]["environmentMap"] == true);
+    CHECK(r["written"][0]["kind"] == "hdri");
+    CHECK(read_all(p.file("assets/hdri/Studio.exr")) == bytes);
+    CHECK(asset_type_of("assets/hdri/Studio.exr") == "hdri");
+
+    CommandResult cut = p.call("assets.import", {{"source", art(p, "cut.exr", bytes.substr(0, bytes.size() / 2))}});
+    REQUIRE_FALSE(cut.ok);
+    CHECK(cut.error["message"].get<std::string>().find("cut.exr") != std::string::npos);
+    CHECK_FALSE(p.exists("assets/hdri/cut.exr"));
+}
+
+TEST_CASE("assets.import: `layer` writes that layer of an .exr as a plain picture") {
+    AssetsProject p;
+    const std::string source = art(p, "passes.exr", layered_exr(8, 4));
+    CommandResult wrong = p.call("assets.import", {{"source", source}, {"layer", "difuse"}});
+    REQUIRE_FALSE(wrong.ok);
+    CHECK(wrong.error.dump().find("diffuse") != std::string::npos);
+    const Json r = p.ok("assets.import", {{"source", source}, {"layer", "diffuse"}});
+    auto img = load_exr(p.file("assets/hdri/passes.exr").string());
+    REQUIRE_MESSAGE(img.ok(), img.error().message);
+    CHECK(img->width == 8);
+    CHECK(img->channels == 3);
+    CHECK(img->data[0] == doctest::Approx(0.7f).epsilon(0.01));
+    CHECK(img->data[2] == doctest::Approx(0.1f).epsilon(0.01));
+    CHECK(r["details"]["width"] == 8);
+    // Only an .exr has layers.
+    CommandResult hdr = p.call("assets.import", {{"source", art(p, "s.hdr", hdr_file(64, 32))}, {"layer", "diffuse"}});
+    REQUIRE_FALSE(hdr.ok);
+    CHECK(hdr.error.dump().find("/layer") != std::string::npos);
+}
+
+TEST_CASE("validate: SceneSettings.environmentMap accepts an equirectangular .exr and teaches what is wrong with one") {
+    TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "3d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    write_all(dir / "assets/hdri/good.exr", exr_file(64, 32));
+    write_all(dir / "assets/hdri/ball.exr", exr_file(32, 32));
+    auto problems = [&](const char* map) {
+        auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+        REQUIRE(scene.ok());
+        (*scene)["settings"]["environmentMap"] = map;
+        REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+        std::vector<ValidationIssue> out;
+        for (const ValidationIssue& i : validate_project(dir.string()).errors)
+            if (i.pointer == "/settings/environmentMap") out.push_back(i);
+        return out;
+    };
+    CHECK(problems("assets/hdri/good.exr").empty());
+    const auto ball = problems("assets/hdri/ball.exr");
+    REQUIRE(ball.size() == 1);
+    CHECK(ball[0].message.find("ball.exr") != std::string::npos);
 }

@@ -16,6 +16,10 @@
 // change its default, range or doc. The snippet reads it like any param and the engine discards below it after
 // surface().
 //
+// Outline: `"outline": "world" | "screen"` draws the mesh a second time as an inverted hull (front faces culled, vertices
+// pushed out along the normal), flat in `outlineColor`, `outlineWidth` wide; a texture declared as `outlineMask` scales
+// the width by its green channel (a grey mask works). No extra programs: the draw tells the material's own program which hull it is.
+//
 // Per-instance params and vertex channels: a param with `"instanced": true` is left out of the uniform block and
 // travels in the instance buffer (instance_layout: at most kMaterialMaxInstanceVec4 vec4, floats and small vectors
 // packed first-fit in alphabetical order), so entities with different values still share one draw; the snippet reads it
@@ -110,6 +114,11 @@ inline constexpr int kMaterialPostHistoryView = kMaterialPostFirstView + kMateri
 inline constexpr const char* kMaterialFormat = "factoria.material/1";
 inline constexpr const char* kShaderTwinFormat = "factoria.shader/1";
 inline constexpr const char* kMaterialAlphaCutoff = "alphaCutoff";
+// "outline": "world" | "screen" (mesh materials): the implicit params of the inverted-hull pass, and the texture that, when the
+// material declares it, scales the outline's width by its green channel.
+inline constexpr const char* kMaterialOutlineWidth = "outlineWidth";
+inline constexpr const char* kMaterialOutlineColor = "outlineColor";
+inline constexpr const char* kMaterialOutlineMask = "outlineMask";
 
 // ---------------------------------------------------------------------------------------------------------------
 // The material file
@@ -210,6 +219,10 @@ struct MaterialDef {
     std::string lighting = "pbr";      // "pbr" | "unlit" | "custom" (a mesh material whose snippet defines light())
     std::string alphaMode = "opaque";  // "opaque" | "clip" | "blend"
     bool doubleSided = false;
+    // Kind "mesh" snippet materials: "" (none) | "world" (outlineWidth in metres) | "screen" (outlineWidth as a fraction of the
+    // picture's height): the mesh is drawn a second time, its front faces culled and its vertices pushed out along the normal,
+    // in outlineColor.
+    std::string outline;
     std::vector<MaterialParam> params;  // alphabetical (the packing order of the uniform block); includes implicit ones
     std::vector<MaterialTexture> textures;  // alphabetical (view bindings 6.., sampler bindings 2..)
     // Kind "mesh" only. true = "mode": "full": the file holds the vertex and the fragment stage (`@common`, `@vertex`,

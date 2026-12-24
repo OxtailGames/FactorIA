@@ -7,7 +7,7 @@ bounces between surfaces, so a static level looks lit by global illumination for
 commands compute it (see "Baking" below); the renderer draws it (the rest of this section).
 
 **What you set.** `SceneSettings.lightmaps` is the project path of a manifest (`scenes/level.lightmap.json`). It lists, for each entity
-(by its stable id), the mesh it was baked for, the page (a Radiance `.hdr` next to it) and the rectangle of the page that is its
+(by its stable id), the mesh it was baked for, the page (a Radiance `.hdr` or OpenEXR `.exr` next to it) and the rectangle of the page that is its
 lightmap. The renderer loads it with the scene and reads it again when a file changes on disk, so a new bake shows up without a restart.
 An entity is lit by its lightmap when it is listed, has `MeshRenderer.receiveGI` on and `lightmapScale` above 0, and is not skinned.
 
@@ -27,7 +27,7 @@ build. A project that ships to several platforms should give its meshes their ow
 unwrapped: give it one or use a lower-poly mesh for the bake. The unwrap splits vertices along the seams of its charts, so a
 lightmapped entity is drawn from vertices of its own, and it is not batched with other entities.
 
-**Files.** The manifest is JSON (`version`, `uvVersion`, `settingsHash`, `pages`, `entities`); a page is a Radiance `.hdr` whose first row
+**Files.** The manifest is JSON (`version`, `uvVersion`, `settingsHash`, `pages`, `entities`); a page is a Radiance `.hdr` or an `.exr` whose first row
 is the top, with page uv (0, 0) at the top-left; a texel is the irradiance divided by pi (what a white diffuse surface shows) in linear
 colour. The page uv of a lightmap uv is `uv * (sx, sy) + (ox, oy)` of the entity's `scaleOffset`. Mistakes are named with the file and the
 JSON pointer, with what to change, and the scene is drawn without the lightmap: an unknown key, a page that is missing, an entry whose
@@ -66,7 +66,7 @@ lightmaps); only those with `receiveGI` on, `lightmapScale` above 0 and no `unli
 `color` (and `emissive`). A skinned mesh is baked in its bind pose.
 
 **Where it goes.** `path` (default: the scene's name with `.lightmap.json`, `scenes/main.lightmap.json`) names the manifest; the pages are
-`<name>.lightmap.<hash>.<n>.hdr` next to it, written first (a page with the same bytes is not written again), the manifest last. A file that is
+`<name>.lightmap.<hash>.<n>.hdr` (`"format": "exr"`: `.exr`, half floats with ZIP, [ASSETS_EXR.md](../assets/ASSETS_EXR.md)) next to it, written first (a page with the same bytes is not written again), the manifest last. A file that is
 being written fails with the path and what to close (a Windows file open in another program cannot be replaced; close it and call again,
 or pass another `path`); the files of a failed bake are removed. After a good bake the pages of the same name that the new manifest no
 longer uses are deleted. The entities' squares are packed into pages of at most `maxPageSize` texels (up to 256 pages), `texelsPerMeter`

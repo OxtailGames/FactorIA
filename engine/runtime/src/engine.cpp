@@ -6,6 +6,8 @@
 
 #include "engine_impl.h"
 #include "fa/audio/snapshots.h"
+#include "fa/core/image_exr.h"
+#include "fa/core/image_float.h"
 #include "fa/core/fs.h"
 #include "fa/core/player_slot.h"
 #include "fa/core/image_tools.h"
@@ -900,6 +902,7 @@ bool Engine::Impl::reload_asset_file(const std::string& p) {
         return true;
     }
     if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);  // the triangles rays are cast against
+    if (has_ext(p, {".fageo"})) geoCaches.forget(p);
     if (ends_with(p, ".song.json")) {
         FA_INFO("hotreload", "Song {} changed, the players that play it crossfade to the new version", p);
         audio.reload_song(p);
@@ -907,7 +910,7 @@ bool Engine::Impl::reload_asset_file(const std::string& p) {
     }
     if (ends_with(p, ".material.json") || ends_with(p, ".lightmap.json") ||
         has_ext(p, {".glsl", ".shader", ".png", ".jpg", ".jpeg", ".tga", ".bmp", ".ktx2", ".ttf", ".otf", ".obj",
-                    ".gltf", ".glb", ".cube", ".hdr", ".ies"})) {
+                    ".gltf", ".glb", ".cube", ".hdr", ".exr", ".ies", ".fageo"})) {
         // A material, a snippet or a compiled twin (the renderer rebuilds every material using it), a texture, font or model.
         if (renderer) renderer->reload_asset(p);
         return true;
@@ -1046,6 +1049,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                                               graphicsLimits.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
+            if (feature_on(player_features(), Feature::Mesh3D))
+                update_geometry_caches(world, geoCaches, float(fixedDt * scale));
             // The motion matchers pick the frame of their database and pose their Animators (and hand their movement to Animator.rootDelta)
             // on top of what update_animators wrote; the root motion below then moves the entities by it.
             if (feature_on(player_features(), Feature::Mesh3D)) update_motion_matchers(world, float(fixedDt * scale));
@@ -1576,6 +1581,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->set_upscaler(I.self->upscaler());  // the same: apply_project_settings ran before the renderer
             I.renderer->set_ray_tracing(I.rayTracing);     // the same
             I.renderer->set_path_tracer(I.pathTracer);     // the same
+            // A game in a window never waits for a geometry cache's frame; everything else gets the exact one.
+            I.renderer->set_geometry_cache_wait(!I.windowed || I.cfg.editorMode);
             // The low-latency setting: a window the game draws into only (the editor's own loop and a headless run have no display to pace).
             if (I.windowed && !config.editorMode) I.renderer->set_latency(I.latency);
             if (I.windowed && !config.editorMode) I.renderer->set_frame_generation(I.frameGeneration);
@@ -2158,6 +2165,7 @@ void Engine::reload_assets(const std::vector<std::string>& paths) {
         const std::string p = fs::normalize(path);
         if (p.empty()) continue;
         if (has_ext(p, {".glb", ".gltf"})) forget_mesh_surface(p);
+        if (has_ext(p, {".fageo"})) I.geoCaches.forget(p);
         if (I.renderer) I.renderer->reload_asset(p);
         // (read now: the poll must not read it a second time)
         if (I.watchSeeded && fs::exists(p)) I.watched[p] = fs::modified_time(p);
@@ -2187,6 +2195,15 @@ std::string Engine::set_language(std::string_view language) {
 ScriptSystem& Engine::scripts() { return impl_->scripts; }
 
 bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
+    return capture_picture(scale, &img, nullptr, error);
+}
+
+bool Engine::capture_linear(ImageF& out, double scale, std::string* error) {
+    return capture_picture(scale, nullptr, &out, error);
+}
+
+// One of `display` (the picture as shown) and `linear` (the scene's light) is filled.
+bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error) {
     Impl& I = *impl_;
     auto fail = [&](const std::string& m) {
         if (error) *error = m;
@@ -2217,7 +2234,7 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
                 I.renderStale = true;
             }
         }
-    } guard{I, scale != I.heldScale};
+    } guard{I, scale != I.heldScale || linear};  // linear: the scene target itself, so never an upscaled one
     if (guard
             .on) {  // new images: the picture must be drawn again. A screenshot at another scale is that many pixels, not upscaled
         I.renderer->begin_resolution_update();  // low resolution off and the new scale: the targets are made once
@@ -2228,11 +2245,32 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
         I.renderer->set_render_scale(float(scale));
         I.renderer->end_resolution_update();
     }
+    if (linear && I.inFrame)
+        return fail("A scene-linear picture cannot be drawn from inside a frame: ask from a tool.");
+    struct ItemsGuard {  // the interface is left out of a linear picture, for this capture only
+        Renderer* r;
+        ~ItemsGuard() {
+            if (r) r->set_screen_items(true);
+        }
+    } items{linear ? I.renderer.get() : nullptr};
+    if (linear) {
+        I.renderer->set_screen_items(false);
+        I.renderStale = true;
+    }
     const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
+    // A game window does not wait for GeometryCache frames while it plays, a picture that is asked for does: it shows the
+    // cache frame of `time`, drawn again when what is on screen is older (never from inside a frame).
+    struct CacheWaitGuard {
+        Renderer& r;
+        bool before;
+        ~CacheWaitGuard() { r.set_geometry_cache_wait(before); }
+    } caches{*I.renderer, I.renderer->geometry_cache_wait()};
+    const bool cachesBehind = !I.inFrame && I.renderer->geometry_caches_behind();
+    I.renderer->set_geometry_cache_wait(true);
     if (I.renderStale) I.draw(I.lastRenderDt);  // OnDemand: draw the state of the current frame
     // Also show changes made since the last draw without stepping (a test or script_eval opening a panel right after an
     // earlier screenshot). A game window presents its own frames: there only the initial state is drawn here.
-    else if (canDraw)
+    else if (canDraw || cachesBehind)
         I.draw(0.0);
     // The terrain's layer pictures and the foliage's meshes are built by jobs and adopted by the next draw: a capture right after
     // a load waits for them and draws again, so the picture is the finished one (not the neutral layers). Three rounds at most:
@@ -2246,7 +2284,9 @@ bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
         I.draw(0.0);
     }
     std::string cerr;
-    if (!I.renderer->capture(img, &cerr)) return fail("Screenshot capture failed: " + cerr);
+    if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
+        return fail("Screenshot capture failed: " + cerr);
+    if (linear) I.renderStale = true;  // the next picture has the interface again
     return true;
 }
 
@@ -2352,6 +2392,23 @@ bool Engine::screenshot_simulated(std::string_view path, double scale, std::stri
             return false;
         }
         mode = *parsed;
+    }
+    if (fs::extension(path) == ".exr") {  // the name asks for float: never 8 bits under it
+        if (mode != ColorSimulation::None) {
+            if (error)
+                *error =
+                    "simulate converts the display picture, and an .exr holds scene light: save a .png to simulate";
+            return false;
+        }
+        ImageF linear;
+        if (!capture_linear(linear, scale, error)) return false;
+        ExrWriteOptions write;
+        write.comments = kExrScreenshotHolds;
+        if (auto w = save_exr(linear, path, write); !w.ok()) {
+            if (error) *error = w.error().to_string();
+            return false;
+        }
+        return true;
     }
     Image img;
     if (!capture_scaled(img, scale, error)) return false;
@@ -3043,6 +3100,15 @@ Json Engine::device_info() const {
                          {"handheld", steamDeck || form != "desktop"}});
 }
 
+bool Engine::geometry_cache_box(Entity e, Vec3& lo, Vec3& hi) {
+    Impl& I = *impl_;
+    if (!feature_on(player_features(), Feature::Mesh3D)) return false;
+    const GeometryCache* gc = I.world.get<GeometryCache>(e);
+    if (!gc) return false;
+    const std::shared_ptr<const GeoCache> cache = I.geoCaches.get(gc->cache);
+    return cache && geometry_cache_bounds(*gc, *cache, lo, hi);
+}
+
 Json Engine::render_stats_now() {
     Impl& I = *impl_;
     if (!I.renderer) return Json();
@@ -3149,7 +3215,10 @@ ProfMemory Engine::profile_memory() {
     m.peakProcessBytes = peak_memory_bytes();
     m.entities = int(I.world.entity_count());
     m.jsHeapBytes = std::uint64_t(I.scripts.stats().value("memoryBytes", 0LL));
-    if (I.renderer) m.textureBytes = I.renderer->texture_bytes();
+    if (I.renderer) {
+        m.textureBytes = I.renderer->texture_bytes();
+        m.geometryCacheBytes = I.renderer->stats(false).geometryCacheBytes;
+    }
     const Json audio = I.audio.stats();
     m.audioDecodedBytes = std::uint64_t(audio.value("decodedBytes", 0LL));
     m.musicBytes = std::uint64_t(audio.value("musicBytes", 0LL));

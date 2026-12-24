@@ -15,6 +15,8 @@
 # ---- engine core (engine/core/tests)
 # test_video.cpp: the playable profile has no MPEG video playback
 file: test_video.cpp
+# test_image_exr.cpp: the playable profile reads and writes no .exr (Feature::Mesh3D)
+file: test_image_exr.cpp
 
 # ---- engine scene (engine/scene/tests)
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
@@ -78,7 +80,7 @@ case: retro3d fields: a value out of range or a wrong name is a teaching error a
 case: skins: every mesh keeps its own skin and the Animator writes one palette per skin
 # test_serialize.cpp: 1 of 27 cases
 case: scene: errors carry pointers and suggestions, loading continues
-# test_spring_bones.cpp: 17 of 20 cases
+# test_spring_bones.cpp: 18 of 23 cases
 case: spring bones: both components are registered, every field has a doc string
 case: spring bones: defaults, ranges and adding one to an entity
 case: spring bones: a chain with no stiffness sags to hang under gravity and then sleeps
@@ -96,6 +98,7 @@ case: spring bones: the mirrored strands of one chain are two strands that sag o
 case: spring bones: chains name chains or bones, with teaching issues for the rest
 case: spring bones: changing a parameter keeps the swinging chain (a slider dragged in the editor)
 case: spring bones: deactivating the entity gives the animated pose back
+case: spring bones: capsule colliders follow their bone, checked and drawn from the same fields
 # test_terrain.cpp: 5 of 25 cases
 case: terrain_sample: through the transform of the entity, with the normal of the surface
 case: encode_terrain_heightmap and save_terrain_files: the files hold the planes and read back the same
@@ -541,3 +544,5 @@ file: world_streaming_tests.cpp
 file: buoyancy_tests.cpp
 # voxel_runtime_tests.cpp: the voxel.* game commands and script API edit a VoxelVolume, a 3D component (Feature::Mesh3D)
 file: voxel_runtime_tests.cpp
+# geo_cache_play_test.cpp: draws GeometryCache, a 3D component (Feature::Mesh3D)
+file: geo_cache_play_test.cpp

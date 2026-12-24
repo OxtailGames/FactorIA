@@ -320,7 +320,7 @@ Result<void> validate_impl(const BakeScene& scene, const BakeSettings& st, bool 
         for (float v : img.rgb)
             if (!std::isfinite(v) || v < 0)
                 return make_error("sky image (/sky/image/rgb) holds a negative or non-finite value",
-                                  "a Radiance .hdr holds none; clamp the image before the bake");
+                                  "light is never negative; clamp the image before the bake");
     }
     return {};
 }

@@ -1,5 +1,5 @@
 // The files of a baked lightmap (M73.4a, docs/design/ARCHITECTURE_RENDERING_LIGHTING.md, "Lightmaps"): one JSON manifest next to the scene
-// (`SceneSettings.lightmaps` names it, e.g. "scenes/level.lightmap.json") and the Radiance .hdr page images it lists. The manifest says which
+// (`SceneSettings.lightmaps` names it, e.g. "scenes/level.lightmap.json") and the page images (.hdr or .exr) it lists. The manifest says which
 // entity is lit by which rectangle of which page; the renderer reads both with the scene and reloads them when a file changes, the
 // `lightmap.bake` command writes them. GPU-free: parsing and checking only.
 //
@@ -19,7 +19,7 @@
 //     "probes": { "file": "scenes/level.lightmap.3fa2b1c0.probes", "count": 220, "invalid": 4 }   // optional (M73.4d): fa/scene/light_probes.h
 //   }
 //
-// Orientation: a page is a Radiance .hdr whose first row is the top of the image, and page uv (0, 0) is the top-left, so the baker's row 0
+// Orientation: a page is a .hdr or .exr whose first row is the top of the image, and page uv (0, 0) is the top-left, so the baker's row 0
 // (v = 0) is the file's first row. Texel values are what a white diffuse surface shows (irradiance / pi, lightmap_bake.h), linear.
 #pragma once
 
@@ -38,7 +38,7 @@ inline constexpr int kLightmapMaxPages = 256;
 inline constexpr int kLightmapMaxPageSize = 8192;  // texels per side of a page
 
 struct LightmapPage {
-    std::string file;  // project-relative path of the .hdr
+    std::string file;  // project-relative path of the .hdr or .exr
     int width = 0, height = 0;
 };
 
@@ -75,7 +75,7 @@ private:
 };
 
 // Reads and checks a manifest. `file` names it in the errors, which carry the JSON pointer ("/entities/3/page"), what is wrong, how to fix it,
-// and a "did you mean" for a misspelled key. Checks: object, version, known keys, page list (sizes, a .hdr file), per entity the id (not
+// and a "did you mean" for a misspelled key. Checks: object, version, known keys, page list (sizes, a .hdr or .exr file), per entity the id (not
 // empty, not twice), the page index, a finite scaleOffset that stays inside the page uv range 0..1 (+ a tiny tolerance), the uv kind and the
 // hash spelling. A uvVersion other than kLightmapUvVersion is an error that says to bake again.
 Result<LightmapManifest> parse_lightmap_manifest(const Json& json, const std::string& file);

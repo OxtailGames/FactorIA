@@ -38,7 +38,7 @@ inline int skin_slot(const Animator& a, int skin) {
     return skin > 0 && std::size_t(skin) < a.skinPalettes.size() ? skin : 0;
 }
 // The palettes of an animator are placed one after the other in the palette image, each 3 texels per joint (a joint is the three rows of its 3x4
-// matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 384 of 128 joints.
+// matrix; at least one joint, at most kMaxSkinJoints): a 2-joint skin takes 6 texels, not the 3 * kMaxSkinJoints of the largest one.
 inline int skin_palette_texels(std::size_t paletteSize) {
     return 3 * int(std::clamp<std::size_t>(paletteSize, 1, std::size_t(kMaxSkinJoints)));
 }
@@ -119,7 +119,9 @@ struct MeshItem {
     std::uint64_t skinLayout =
         0;  // skin_layout_key(anim) when set by the gatherer (0 = not computed: layout_of computes it)
     const MorphWeights* morphW = nullptr;  // the entity's MorphWeights (null = none: the mesh's default weights)
-    bool morph = false;  // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
+    bool morph = false;          // a part blends a morph target (M108.1, mesh_cull_bounds): never batched with another
+    bool geoCache = false;       // a slot of a GeometryCache (geo_cache_draw.h): not in the ray tracing scene
+    GeoAnim* geoAnim = nullptr;  // ... one that plays from the GPU: its frames are picked per instance
     Vec3 bmin{0, 0, 0}, bmax{0, 0, 0};  // model-space bounds used for culling (the mesh's, or the skinned ones)
     bool visible = true;                // inside the camera frustum: drawn in the main pass
     bool casts = false;                 // inside a shadow map's frustum and castShadows: drawn in the shadow pass
@@ -189,6 +191,15 @@ inline Color part_base_color(const MeshRenderer& mr, const SubMesh& part, bool* 
         }
     }
     return part.baseColor;
+}
+
+// The path of the material a part is drawn with: MeshRenderer.materials by the part's material name, else MeshRenderer.material.
+inline const std::string& part_material_path(const MeshRenderer& mr, const SubMesh& part) {
+    if (!part.materialName.empty() && mr.materials.is_object()) {
+        const auto it = mr.materials.find(part.materialName);
+        if (it != mr.materials.end() && it->is_string()) return it->get_ref<const std::string&>();
+    }
+    return mr.material;
 }
 
 // What the decal pass of the shader needs to know of a mesh (MeshRenderer.receiveDecals / decalLayer): 0 = it receives none, else

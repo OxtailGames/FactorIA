@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "fa/core/image_exr.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/scene/lightmap_uv.h"
@@ -121,11 +122,11 @@ Result<LightmapManifest> parse_lightmap_manifest(const Json& json, const std::st
         const auto f = p.find("file");
         if (f == p.end() || !f->is_string() || f->get<std::string>().empty())
             return err(file, ptr + "/file", "\"file\" is missing or not a path",
-                       "Give the project-relative path of the Radiance .hdr page.");
+                       "Give the project-relative path of the page (.hdr or .exr).");
         page.file = f->get<std::string>();
-        if (fs::extension(page.file) != ".hdr")
-            return err(file, ptr + "/file", "the page '" + page.file + "' is not a .hdr file",
-                       "Pages are Radiance .hdr images (lightmap.bake writes them).");
+        if (!is_float_picture_path(page.file))
+            return err(file, ptr + "/file", "the page '" + page.file + "' is not a .hdr or .exr file",
+                       "Pages are Radiance .hdr or OpenEXR images (lightmap.bake writes them).");
         if (!read_int(p, "width", page.width) || !read_int(p, "height", page.height) || page.width < 1 ||
             page.height < 1 || page.width > kLightmapMaxPageSize || page.height > kLightmapMaxPageSize)
             return err(file, ptr,

@@ -241,6 +241,7 @@ Json plan_to_json(const Plan& plan) {
                                                    {"maxPageSize", o.maxPageSize},
                                                    {"sky", int(o.sky)},
                                                    {"device", int(o.device)},
+                                                   {"exrPages", o.exrPages},
                                                    {"settings", settings_json(o.settings)}})},
                          {"scene", plan.scene},
                          {"manifestAbs", plan.manifestAbs},
@@ -269,6 +270,7 @@ Result<Plan> plan_from_json(const Json& j) {
         op.maxPageSize = r.i(*o, "/options", "maxPageSize");
         op.sky = SkyChoice(r.en(*o, "/options", "sky", int(SkyChoice::None)));
         op.device = DeviceChoice(r.en(*o, "/options", "device", int(DeviceChoice::Auto)));
+        op.exrPages = r.b(*o, "/options", "exrPages");
         if (const Json* s = r.member(*o, "/options", "settings"); s)
             op.settings = settings_from(r, *s, "/options/settings");
     }

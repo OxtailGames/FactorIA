@@ -2913,6 +2913,13 @@ static void register_meshes_and_lights(TypeRegistry& r) {
             "validate` checks them and suggests the right one for a typo. Ignored by built-in shapes. Entities that "
             "differ "
             "only in materialColors are drawn in separate batches.")
+        .field("materials", &MeshRenderer::materials,
+               "Materials per part of a glTF model, an object keyed by glTF material name: {\"Hair\": "
+               "\"materials/hair.material.json\"}. The sub-meshes of a named material are drawn with that "
+               "*.material.json, the others with `material`. Each distinct file is a draw of its own, and "
+               "`materialParams` applies to all of them. Not lightmapped. An entry that is not a text, a \"sprite\", "
+               "\"sky\", \"post\" or \"compute\" material, or a material with buffers is drawn with the engine's "
+               "shader. `factoria validate` checks the names and the files. Ignored by built-in shapes.")
         .field("lods", &MeshRenderer::lods,
                "Lower-detail meshes the renderer swaps in with distance, an array ordered from the nearest: "
                "[{\"mesh\": \"assets/models/lamp.lod1.glb\", \"distance\": 12}, {\"mesh\": "
@@ -3485,10 +3492,11 @@ static void register_lighting3d(TypeRegistry& r) {
                     "probes of the other kinds (use it for one or two probes). timeSliced (default): the probes take "
                     "turns, the more important and the longest ago captured first. onDemand: captured when the probe "
                     "appears and then only when the command render.probe_refresh asks for it.")
-        .asset_field("bakedMap", &ReflectionProbe::bakedMap, "any",
-                     "Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr "
-                     "pages next to it). Empty = not baked. A baked probe whose file is missing or older than its "
-                     "format logs one warning and stays empty; the file is watched and reloaded when it changes.")
+        .asset_field(
+            "bakedMap", &ReflectionProbe::bakedMap, "any",
+            "Project-relative path of the .probe.json that probe.bake wrote for this probe (it lists the .hdr or .exr "
+            "pages next to it). Empty = not baked. A baked probe whose file is missing or older than its "
+            "format logs one warning and stays empty; the file is watched and reloaded when it changes.")
         .field("intensity", &ReflectionProbe::intensity,
                "0..100: multiplies what the probe reflects and the diffuse light it gives. Default 1.")
         .range(0, 100)
@@ -3762,6 +3770,67 @@ static void register_animator(TypeRegistry& r) {
 }
 
 // Feature::Mesh3D
+static void register_geometry_cache(TypeRegistry& r) {
+    r.add<GeometryCache>(
+         "GeometryCache",
+         "Plays a deforming mesh animation imported as a geometry cache (.fageo: cloth, fluids, simulations, "
+         "anything a skeleton cannot describe; docs/assets/ASSETS_GEOMETRY_CACHE.md). The entity needs no "
+         "MeshRenderer: this component draws the cache, with shadows, picking and motion vectors, placed by the "
+         "entity's Transform. The clock runs in the fixed step (game.paused and time.scale apply); frames are read "
+         "from the file as they are needed. A non-looping one sends the `geocache.finished` event when it stops.",
+         "3D")
+        .asset_field("cache", &GeometryCache::cache, "geometryCache",
+                     "Project-relative path of the .fageo (assets.import makes one from an Alembic file).")
+        .field("track", &GeometryCache::track,
+               "Name of the one track (mesh) of the cache to draw. Empty = all of them. assets.inspect lists them.")
+        .asset_field("material", &GeometryCache::material, "material",
+                     "A *.material.json used by every material slot `materials` does not name. Empty = the standard "
+                     "material with `color`, `texture`, `metallic`, `roughness` and `normalMap`.")
+        .field("materials", &GeometryCache::materials,
+               "Materials by slot name of the cache: {\"cloth\": \"materials/cloth.material.json\"}. assets.inspect "
+               "lists the slot names of each track.")
+        .asset_field("texture", &GeometryCache::texture, "texture", "Base color texture. Empty = none.")
+        .asset_field("normalMap", &GeometryCache::normalMap, "texture",
+                     "Tangent-space normal map (glTF convention, +Y up). Needs a cache with UVs.")
+        .field("color", &GeometryCache::color, "Base color, multiplied with the texture and the cache's vertex colors.")
+        .field("metallic", &GeometryCache::metallic, "0 = dielectric, 1 = metal.")
+        .range(0, 1)
+        .field("roughness", &GeometryCache::roughness, "0 = mirror, 1 = matte.")
+        .range(0, 1)
+        .field("time", &GeometryCache::time,
+               "Seconds from the first frame of the cache: what is shown. Advances while `playing`; assignable to "
+               "seek or scrub (a timeline or an animation clip can drive it, with `playing` false).")
+        .field("speed", &GeometryCache::speed,
+               "Playback speed multiplier: 1 = as authored, 0 = frozen, negative = backwards.")
+        .range(-100, 100)
+        .field("playing", &GeometryCache::playing, "false = `time` stays where it is.")
+        .enum_field("loop", &GeometryCache::loop, {"once", "loop", "pingpong"},
+                    "At the end of the range: once = stop there, set `playing` false and send `geocache.finished` "
+                    "(set `time` back to play it again); loop = start over; pingpong = play back and forth.")
+        .field("backwards", &GeometryCache::backwards,
+               "Set by the clock: a pingpong is on its returning half. Leave it alone.")
+        .field("startTime", &GeometryCache::startTime, "First second of the range that plays.")
+        .range(0, 1000000)
+        .field("endTime", &GeometryCache::endTime, "Last second of the range that plays. 0 = the last frame.")
+        .range(0, 1000000)
+        .field("interpolate", &GeometryCache::interpolate,
+               "Blend between frames (tracks whose topology changes move by their velocities instead). false = hold "
+               "each frame until the next.")
+        .field("castShadows", &GeometryCache::castShadows, "Cast shadows from shadow-casting lights.")
+        .field("receiveShadows", &GeometryCache::receiveShadows, "Receive shadows from shadow-casting lights.")
+        .enum_field(
+            "playback", &GeometryCache::playback, {"auto", "stream", "gpu"},
+            "Where the frames are while it plays. stream = read from the file as they are needed, the vertices "
+            "made on the CPU: any cache, any length. gpu = every frame in a texture, sampled by the vertex "
+            "shader: no CPU work per frame and entities of one cache at different times draw instanced; needs "
+            "a track whose topology, UVs and vertex colors do not change and fits 256 MB, no Shells and "
+            "no full-shader or compute-buffer material (otherwise it streams), and room in what all the tracks "
+            "held on the GPU may take together (512 MB, 128 MB on Android, iOS and the web). auto = gpu when "
+            "the tracks the entity plays take 32 MB or less together, else stream. In a running game the frames "
+            "are read on the workers while the track streams, then it changes over. assets.inspect says which "
+            "each track gets and why.");
+}
+
 static void register_morph_weights(TypeRegistry& r) {
     r.add<MorphWeights>(
          "MorphWeights",
@@ -5786,6 +5855,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_crowd(r);
         register_motion_matcher(r);
         register_morph_weights(r);
+        register_geometry_cache(r);
     }
     register_physics2d(r);
     register_soft_body2d_components(r);  // fa/scene/soft_body2d.h (M116)
@@ -6530,7 +6600,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
                "(docs/rendering/RENDERING_LIGHTING.md, \"Contact shadows\").")
         .asset_field(
             "environmentMap", &SceneSettings::environmentMap, "hdri",
-            "An HDR image (.hdr, equirectangular: twice as wide as it is tall) of the surroundings. It lights and "
+            "An HDR image (.hdr or .exr, equirectangular: twice as wide as it is tall) of the surroundings. It lights "
+            "and "
             "reflects in every mesh (image-based lighting, baked on the GPU into the same cubes a sky uses), and "
             "it is drawn as the background too unless a skyMaterial is set or environmentBackground is off. It "
             "wins over the sky's own lighting (a skyMaterial or the physical sky) but not over a skyMaterial's "
@@ -6702,14 +6773,15 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
             "Perspective cameras only (an orthographic one keeps the cpu culling); a camera that draws into "
             "a CameraView, a render target or a capture is not culled by the pyramid (the Occluders cull it), "
             "and a reflection probe's or realtime GI capture never is. Shadows are never culled by it.")
-        .asset_field("lightmaps", &SceneSettings::lightmaps, "any",
-                     "The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, "
-                     "next to its .hdr pages) that says, per entity, which rectangle of which page lights it. The "
-                     "renderer loads it with the scene and reloads it when a file changes; an entity listed in it "
-                     "(and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient "
-                     "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
-                     "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
-                     "docs/rendering/RENDERING_LIGHTMAPS.md.")
+        .asset_field(
+            "lightmaps", &SceneSettings::lightmaps, "any",
+            "The scene's baked lightmap: a *.lightmap.json manifest (written by the lightmap.bake command, "
+            "next to its .hdr or .exr pages) that says, per entity, which rectangle of which page lights it. The "
+            "renderer loads it with the scene and reloads it when a file changes; an entity listed in it "
+            "(and with MeshRenderer.receiveGI) is lit by the baked irradiance instead of the ambient "
+            "light, and lights with mode baked stop lighting it. \"\" (default) = no lightmap. A missing "
+            "or invalid manifest is reported (render.assets) and the scene is drawn without it. "
+            "docs/rendering/RENDERING_LIGHTMAPS.md.")
         .field("wind", &SceneSettings::wind,
                "The scene's wind: the world direction it blows towards times its speed, [x, y, z] in metres per "
                "second (each component is clamped to 1000). [0, 0, 0] (default) = no wind: nothing that reads it "

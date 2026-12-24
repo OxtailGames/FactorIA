@@ -1542,6 +1542,8 @@ TEST_CASE(
     CHECK(files_under(assets) == std::vector<std::string>{"FACTORIA_NOTICES.txt", "game.pak"});
     // The APK stores it as it is, which is what lets the player map it from the APK file.
     CHECK(testing::read_all(root / "app" / "build.gradle").find("noCompress 'pak'") != std::string::npos);
+    // A geometry cache too, for an unprotected game: its frames are read from the middle of it.
+    CHECK(testing::read_all(root / "app" / "build.gradle").find("noCompress 'pak', 'fageo'") != std::string::npos);
 
     // The pack opens only with both keys.
     auto keys = load_project_keys(game, test_key_env(tmp));

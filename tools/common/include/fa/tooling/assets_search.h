@@ -48,7 +48,8 @@ inline constexpr double kMaxAudioSeconds = 10.0;           // the timbre is meas
 
 struct Options {
     std::string query;
-    std::string kind;  // "", "texture", "audio", "model", "font", "video", "hdri" (image, sound and mesh are accepted)
+    std::string
+        kind;  // "", "texture", "audio", "model", "font", "video", "hdri", "geometryCache" (also image, sound, mesh)
     int limit = kDefaultLimit;
     std::size_t maxCompute = kMaxComputePerSearch;
     bool saveCache = true;
