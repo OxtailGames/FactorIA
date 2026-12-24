@@ -262,6 +262,7 @@ private:
     void drive(const VehicleContext& context, Run& run, std::vector<WheelConstraint>& wheels);
     const EngineData& engine_data(Entity e, const Vehicle& v);
     const TyreCurve& tyre_of(Entity e, const Wheel& w);
+    float aided_angle(const World& world, const Rig& rig, const Vehicle& v, float speed, float side);
 
     std::vector<Run> runs_;
     std::map<std::uint64_t, EngineData> engines_;
@@ -294,6 +295,33 @@ const TyreCurve& WheeledFamily::tyre_of(Entity e, const Wheel& w) {
     return data.curve;
 }
 
+// The angle the steering aid gives the wheels (Vehicle::steerAssist), from the tyres of the steered wheels on the
+// ground. A vehicle with its wheels in line narrows its own steering (the bike family).
+float WheeledFamily::aided_angle(const World& world, const Rig& rig, const Vehicle& v, float speed, float side) {
+    // The handbrake turns the vehicle on purpose: the more it is pulled, the less the aid corrects.
+    const float strength = v.steerAssist * (1.0f - unit01(v.handbrake));
+    if (!(strength > 0.0f)) return v.steeringAngle;
+    bool inLine = true;
+    float grip = 0.0f, peak = 0.0f;
+    int count = 0;
+    for (const Mounted& m : rig.wheels) {
+        if (!m.active) continue;
+        inLine = inLine && std::fabs(m.centre.x) <= 0.1f;
+        const Wheel& w = *world.get<Wheel>(m.wheel);
+        if (!m.slot.steered || !w.grounded) continue;
+        const TyreCurve& tyre = tyre_of(m.wheel, w);
+        const float at = tyre_curve_peak(tyre.lateral);
+        grip += tyre_curve_at(tyre.lateral, at) * std::max(finite_or_zero(w.surfaceGrip), 0.0f) *
+                std::max(finite_or_zero(w.tyreGrip), 0.0f);
+        peak += at;
+        ++count;
+    }
+    if (inLine || count == 0) return v.steeringAngle;
+    const float each = 1.0f / static_cast<float>(count);
+    return steer_assist(v.steeringAngle, speed, side, rig.wheelbase, grip * each, peak * each, v.maxSteerAngle,
+                        strength);
+}
+
 void WheeledFamily::before_step(const VehicleContext& context, std::vector<WheelConstraint>& wheels) {
     ++tick_;
     runs_.clear();
@@ -302,13 +330,28 @@ void WheeledFamily::before_step(const VehicleContext& context, std::vector<Wheel
     std::vector<Entity> vehicles;
     world.each<Vehicle>([&](Entity e, Vehicle&) { vehicles.push_back(e); });
     std::sort(vehicles.begin(), vehicles.end(), [&](Entity a, Entity b) { return read.id_of(a) < read.id_of(b); });
+    const auto resting = [&](Entity e) {  // what is not simulated has no aid at work
+        const Vehicle& v = *read.get<Vehicle>(e);
+        if (!v.absActive && !v.tractionActive && !v.stabilityActive && !v.steerAssistActive) return;
+        Vehicle& out = *world.get<Vehicle>(e);
+        out.absActive = out.tractionActive = out.stabilityActive = out.steerAssistActive = false;
+    };
     for (const Entity e : vehicles) {
-        if (!read.active_in_hierarchy(e)) continue;
+        if (!read.active_in_hierarchy(e)) {
+            resting(e);
+            continue;
+        }
         const RigidBody3D* body = read.get<RigidBody3D>(e);
-        if (!body || body->type != BodyType::Dynamic) continue;
+        if (!body || body->type != BodyType::Dynamic) {
+            resting(e);
+            continue;
+        }
         Run run;
         run.chassis = e;
-        if (!build_rig(read, e, *read.get<Vehicle>(e), context.dt, run.rig)) continue;
+        if (!build_rig(read, e, *read.get<Vehicle>(e), context.dt, run.rig)) {
+            resting(e);
+            continue;
+        }
         drive(context, run, wheels);
         runs_.push_back(std::move(run));
     }
@@ -433,12 +476,14 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
 
     // Steering
     const float steerLimit = steering_limit(v.maxSteerAngle, v.highSpeedSteerAngle, v.steerFadeSpeed, std::fabs(speed));
-    v.steeringAngle = steering_step(v.steeringAngle, signed_unit(v.steer) * steerLimit, v.steerRate, dt);
+    v.steerInput = keys_ramp(v.steerInput, signed_unit(v.steer), v.steerRise, v.steerFall, dt);
+    v.steeringAngle = steering_step(v.steeringAngle, v.steerInput * steerLimit, v.steerRate, dt);
+    const float road = aided_angle(read, rig, v, speed, dot(velocity, rig.x));
+    v.steerAssistActive = std::fabs(road - v.steeringAngle) > 0.05f;
     for (Mounted& m : rig.wheels) {
         const Wheel& w = *read.get<Wheel>(m.wheel);
-        m.angle = m.slot.steered
-                      ? ackermann_angle(v.steeringAngle, rig.wheelbase, m.centre.x, rig.turnZ - m.centre.z, v.ackermann)
-                      : 0.0f;
+        m.angle = m.slot.steered ? ackermann_angle(road, rig.wheelbase, m.centre.x, rig.turnZ - m.centre.z, v.ackermann)
+                                 : 0.0f;
         m.angle += toe_angle(w.toe, m.slot.side);
     }
 
@@ -512,6 +557,10 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
         }
         c.angularSpeed = finite_or_zero(w.angularSpeed);
         c.tyre = tyre;
+        const float peak = tyre_curve_peak(tyre.longitudinal);
+        const bool held = m.slot.handbrake && handbrake > 0.0f;  // the handbrake is there to lock
+        c.antiLockSlip = held || pedals.brake <= 0.0f ? 0.0f : assist_slip_limit(peak, v.abs);
+        c.tractionSlip = assist_slip_limit(peak, v.tractionControl);
         c.nominalLoad = m.cornerMass * kVehicleGravity;
         c.grip = std::max(finite_or_zero(w.surfaceGrip), 0.0f) * std::max(finite_or_zero(w.tyreGrip), 0.0f) *
                  (1.0f - kWaterGripLoss * depth);
@@ -599,6 +648,7 @@ void WheeledFamily::after_step(const VehicleContext& context) {
         Rig& rig = run.rig;
         set_pose(read, e, rig);
         int grounded = 0;
+        bool antiLock = false, traction = false;
         for (std::size_t i = 0; i < rig.wheels.size(); ++i) {
             Mounted& m = rig.wheels[i];
             if (!read.alive(m.wheel) || !read.get<Wheel>(m.wheel)) continue;
@@ -609,6 +659,8 @@ void WheeledFamily::after_step(const VehicleContext& context) {
             const WheelState* s = m.active && found != states.end() ? found->second : nullptr;
             Wheel& w = *world.get<Wheel>(m.wheel);
             w.grounded = s && s->grounded;
+            antiLock = antiLock || (w.grounded && s->antiLock);
+            traction = traction || (w.grounded && s->traction);
             w.compression = s ? s->compression : m.suspension.sag;
             w.load = s ? s->load : 0.0f;
             w.slipRatio = s ? s->slipRatio : 0.0f;
@@ -640,6 +692,8 @@ void WheeledFamily::after_step(const VehicleContext& context) {
         Vehicle& v = *world.get<Vehicle>(e);
         const Vec3 velocity = read.get<RigidBody3D>(e) ? read.get<RigidBody3D>(e)->velocity : Vec3{};
         v.speed = finite_or_zero(dot(velocity, rig.z * -1.0f));
+        v.absActive = antiLock;
+        v.tractionActive = traction;
         if (run.locked) {
             const Drive drive = drive_of(rig, v);
             const float rpm = omega_to_rpm(drive_omega(read, rig, drive) * run.ratio);

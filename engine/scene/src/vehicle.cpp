@@ -612,6 +612,38 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("pitchAssist", &Vehicle::pitchAssist,
                "Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.")
         .range(0, 1)
+        .field(
+            "abs", &Vehicle::abs,
+            "Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip "
+            "of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the "
+            "handbrake holds that wheel.")
+        .range(0, 1)
+        .field("tractionControl", &Vehicle::tractionControl,
+               "Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground "
+               "plus, at 1, the slip of the tyre's most grip; less allows more spin.")
+        .range(0, 1)
+        .field("stability", &Vehicle::stability,
+               "Aids: stability control, 0 off to 1 full. Going forwards it brakes one wheel and cuts the engine when "
+               "the vehicle turns faster or slower than its steering asks. Not on a vehicle without an engine (a "
+               "trailer) or with its wheels in line (a bike).")
+        .range(0, 1)
+        .field("steerAssist", &Vehicle::steerAssist,
+               "Aids: 0 off to 1 full. Turns the steered wheels no further than the tyres can use at the speed, and "
+               "steers into a slide. Not on a vehicle with its wheels in line, which narrows its own steering.")
+        .range(0, 1)
+        .field("airControl", &Vehicle::airControl,
+               "Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose "
+               "down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same "
+               "way.")
+        .range(0, 1)
+        .field("steerRise", &Vehicle::steerRise,
+               "Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). "
+               "0 = at once. A value in between (a stick) is taken as it is.")
+        .range(0, 100)
+        .field("steerFall", &Vehicle::steerFall,
+               "Keys: how fast `steerInput` returns when `steer` goes back to exactly 0 or changes side, per second; "
+               "0 = at once.")
+        .range(0, 100)
         .field("setup", &Vehicle::setup,
                "Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the "
                "model was taken apart). The simulation does not read it; {} on a vehicle made by hand.")
@@ -640,6 +672,20 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("couplingGap", &Vehicle::couplingGap,
                "State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home.")
+        .read_only()
+        .field("steerInput", &Vehicle::steerInput,
+               "State: the steer input that turns the wheels: `steer` after steerRise and steerFall, -1 to 1.")
+        .read_only()
+        .field("absActive", &Vehicle::absActive, "State: the anti-lock brakes let off a brake in the last step.")
+        .read_only()
+        .field("tractionActive", &Vehicle::tractionActive,
+               "State: traction control held back a wheel's spin in the last step.")
+        .read_only()
+        .field("stabilityActive", &Vehicle::stabilityActive,
+               "State: stability control braked a wheel in the last step.")
+        .read_only()
+        .field("steerAssistActive", &Vehicle::steerAssistActive,
+               "State: the steering aid turned the wheels other than asked in the last step.")
         .read_only();
 
     r.add<Wheel>(

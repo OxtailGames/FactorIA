@@ -172,6 +172,22 @@ float ackermann_angle(float angle, float wheelbase, float x, float ahead, float 
 // What toe adds to a wheel's angle: `toe` degrees of toe-in turn the front of the wheel towards the middle.
 float toe_angle(float toe, int side);
 
+// ---- driving aids ---------------------------------------------------------------------------------------------------------
+
+// The steer input after `dt`: a `raw` of exactly -1, 0 or 1 (keys) is approached from `current` at `rise` per second, or
+// at `fall` when it lets go or changes side (0 = at once); any other value (a stick, a script) is taken as it is.
+float keys_ramp(float current, float raw, float rise, float fall, float dt);
+
+// The most slip ratio ABS and traction control of `strength` allow a tyre whose grip peaks at `peakSlip`: the peak at 1,
+// towards 1 (a locked wheel, or double the ground speed) as the strength goes down; 0 (no limit) when off.
+float assist_slip_limit(float peakSlip, float strength);
+
+// The road angle (degrees, positive right) the steering aid gives a steering `angle` at `speed` m/s forwards with
+// `sideSpeed` m/s to the right: no further than the tyres (friction `grip`, most side force at `peakAngle` degrees) use
+// at that speed, plus steering into a slide of more than the peak angle; never beyond `maxAngle`. Unchanged below 5 m/s, whole from 8.
+float steer_assist(float angle, float speed, float sideSpeed, float wheelbase, float grip, float peakAngle,
+                   float maxAngle, float strength);
+
 // ---- tyres ----------------------------------------------------------------------------------------------------------------
 
 // Friction against slip. The points are (slip, friction) with slip ascending, the curve starts at (0, 0), is linear between

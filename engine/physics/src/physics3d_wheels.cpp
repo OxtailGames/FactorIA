@@ -19,6 +19,8 @@ constexpr float kMaxPushSpeed = 3.0f;  // m/s the suspension may push apart: a k
 constexpr float kMaxSpin = 1e4f;       // rad/s
 constexpr float kWheelRest = 0.05f;    // m/s of tyre surface below which a wheel is at rest
 constexpr float kCastMargin = 0.02f;   // m past the full extension the cast looks
+constexpr float kAidSpeed = 1.5f;      // m/s below which the anti-lock brake lets go, so a car can stop and hold
+constexpr float kAidSideShare = 0.6f;  // of its side grip a limited tyre gives to steering before braking or driving
 
 // `v` towards 0 by at most `step`, never past it.
 float toward_zero(float v, float step) { return v > 0.0f ? std::max(v - step, 0.0f) : std::min(v + step, 0.0f); }
@@ -56,6 +58,8 @@ bool sanitize(const WheelConstraint& in, WheelConstraint& out) {
     out.angularSpeed = bounded_signed(in.angularSpeed, kMaxSpin);
     out.nominalLoad = bounded(in.nominalLoad, 1e12f);
     out.grip = bounded(in.grip, 100.0f);
+    out.antiLockSlip = bounded(in.antiLockSlip, 1.0f);
+    out.tractionSlip = bounded(in.tractionSlip, 1.0f);
     return true;
 }
 
@@ -164,6 +168,7 @@ void Physics3D::wheels_begin(const World& world) {
         w.ground = kNoBody;
         w.sumForce = {};
         w.sumLoad = w.sumLong = w.sumLat = 0.0f;
+        w.antiLock = w.traction = false;
         const auto it = index_.find(w.chassisEntity.bits());
         w.chassis = it == index_.end() ? kNoBody : it->second;
         if (w.chassis != kNoBody) {
@@ -449,6 +454,34 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
         if (w.live) wheel_push(w, w.n * w.lambdaN + w.f * w.lambdaF + w.s * w.lambdaS);
 }
 
+// The wheel's spin with `friction` (impulse along it) acting on it: the drive, the friction's reaction and the brake
+// against it, inside what ABS and traction control allow.
+float Physics3D::wheel_spin(Wheel3D& w, float friction, float h) {
+    const WheelConstraint& in = w.in;
+    const float unbraked = w.omegaFree - friction * in.radius / in.inertia;
+    float omega = toward_zero(unbraked, in.brakeTorque * h / in.inertia);
+    if (w.live && in.antiLockSlip > 0.0f && std::fabs(w.vgf) > kAidSpeed) {
+        // The brake lets off so far that the wheel keeps turning with the ground.
+        const float way = w.vgf > 0.0f ? 1.0f : -1.0f;
+        const float least = std::min(std::fabs(w.vgf) * (1.0f - in.antiLockSlip) / in.radius, way * unbraked);
+        if (way * omega < least) {
+            omega = way * least;
+            w.antiLock = true;
+        }
+    }
+    if (w.live && in.tractionSlip > 0.0f && in.driveTorque != 0.0f) {
+        // The engine gets no more of the wheel's spin than this.
+        const float way = in.driveTorque > 0.0f ? 1.0f : -1.0f;
+        const float most =
+            (std::max(way * w.vgf, 0.0f) + in.tractionSlip * std::max(std::fabs(w.vgf), 1.0f)) / in.radius;
+        if (way * omega > most) {
+            omega = way * most;
+            w.traction = true;
+        }
+    }
+    return bounded_signed(omega, kMaxSpin);
+}
+
 // Moves `impulse` (torque x time) more from the wheel `w` to the one its differential ties it to.
 void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
     Wheel3D& other = wheels_[w.lock];
@@ -456,9 +489,7 @@ void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
     w.omegaFree -= impulse / w.in.inertia;
     other.omegaFree += impulse / other.in.inertia;
     for (Wheel3D* t : {&w, &other}) {
-        const float friction = t->live ? t->lambdaF * t->in.radius / t->in.inertia : 0.0f;
-        t->omega =
-            bounded_signed(toward_zero(t->omegaFree - friction, t->in.brakeTorque * h / t->in.inertia), kMaxSpin);
+        t->omega = wheel_spin(*t, t->live ? t->lambdaF : 0.0f, h);
     }
 }
 
@@ -514,17 +545,30 @@ void Physics3D::wheels_solve(float h) {
                 if (maxS <= 0.0f) lambdaS = 0.0f;
                 const float over = u * u + t * t;
                 if (over > 1.0f) {
-                    const float scale = 1.0f / std::sqrt(over);
-                    lambdaF *= scale;
-                    lambdaS *= scale;
+                    // A brake or an engine that asks for much of what the tyre has, with an aid limiting it: the side
+                    // comes first, up to its share, so the car still steers.
+                    const float much = 0.5f * maxF * r;
+                    const bool aided = (in.antiLockSlip > 0.0f && brake > much && std::fabs(w.vgf) > kAidSpeed &&
+                                        lambdaF * w.vgf < 0.0f) ||
+                                       (in.tractionSlip > 0.0f && std::fabs(in.driveTorque) * h > much &&
+                                        lambdaF * in.driveTorque > 0.0f);
+                    if (aided) {
+                        const float side =
+                            std::min(std::fabs(t), std::max(kAidSideShare, std::sqrt(std::max(0.0f, 1.0f - u * u))));
+                        lambdaS = std::copysign(side * maxS, t);
+                        lambdaF = std::copysign(std::min(std::fabs(u), std::sqrt(1.0f - side * side)) * maxF, u);
+                    } else {
+                        const float scale = 1.0f / std::sqrt(over);
+                        lambdaF *= scale;
+                        lambdaS *= scale;
+                    }
                 }
             }
             const Vec3 push = w.f * (lambdaF - w.lambdaF) + w.s * (lambdaS - w.lambdaS);
             w.lambdaF = lambdaF;
             w.lambdaS = lambdaS;
             wheel_push(w, push);
-            w.omega = bounded_signed(toward_zero(w.omegaFree - lambdaF * in.radius / in.inertia, brake / in.inertia),
-                                     kMaxSpin);
+            w.omega = wheel_spin(w, lambdaF, h);
         }
         // Differentials: the torque that would make the two turn alike, inside what each can pass.
         for (Wheel3D& w : wheels_) {
@@ -584,6 +628,8 @@ void Physics3D::wheels_end(float dt) {
                 out.compression = w.x;
                 out.slipRatio = slip_ratio(w.omega * w.in.radius, w.vgf);
                 out.slipAngle = slip_angle(w.vgf, w.vgs);
+                out.antiLock = w.antiLock;
+                out.traction = w.traction;
                 w.groundCenter = g.center;
                 for (int i = 0; i < 3; ++i) w.groundRot[i] = g.rot[i];
             }

@@ -503,3 +503,38 @@ TEST_CASE("surfaces: the weather wets them and covers them in snow") {
     CHECK(surface_under_weather(slick, "oil", 1, 0).grip == near_to(0.2));
     CHECK(surface_under_weather(slick, "asphalt", 1, 0).grip == near_to(0.5));
 }
+
+TEST_CASE("vehicle math: driving aids, the keys' ramp, the slip limit and the steering aid") {
+    // Exactly -1, 0 and 1 are keys and move at the rates; anything between is a stick and is taken as it is.
+    CHECK(keys_ramp(0.0f, 1.0f, 4.0f, 8.0f, 0.1f) == near_to(0.4));
+    CHECK(keys_ramp(0.9f, 1.0f, 4.0f, 8.0f, 0.1f) == 1.0f);
+    CHECK(keys_ramp(1.0f, 0.0f, 4.0f, 8.0f, 0.1f) == near_to(0.2));
+    CHECK(keys_ramp(0.5f, -1.0f, 4.0f, 8.0f, 0.1f) == 0.0f);  // to the middle first, at the falling rate
+    CHECK(keys_ramp(1.0f, -1.0f, 4.0f, 8.0f, 0.1f) == near_to(0.2));
+    CHECK(keys_ramp(0.0f, 0.6f, 4.0f, 8.0f, 0.1f) == 0.6f);
+    CHECK(keys_ramp(0.0f, 1.0f, 0.0f, 8.0f, 0.1f) == 1.0f);  // no rate, no ramp
+    CHECK(keys_ramp(1.0f, 0.0f, 4.0f, 0.0f, 0.1f) == 0.0f);
+    CHECK(keys_ramp(-1.0f, 1.0f, 4.0f, 0.0f, 0.1f) == near_to(0.4));  // lets go at once, then rises
+
+    CHECK(assist_slip_limit(0.1f, 0.0f) == 0.0f);
+    CHECK(assist_slip_limit(0.1f, kNaN) == 0.0f);
+    CHECK(assist_slip_limit(0.1f, 1.0f) == near_to(0.1));
+    CHECK(assist_slip_limit(0.1f, 0.5f) == near_to(0.55));
+
+    // Below 5 m/s and switched off it is the angle asked, to the bit.
+    CHECK(steer_assist(33.0f, 4.0f, 3.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == 33.0f);
+    CHECK(steer_assist(33.0f, 30.0f, 3.0f, 2.6f, 1.0f, 8.0f, 35.0f, 0.0f) == 33.0f);
+    CHECK(steer_assist(3.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == 3.0f);
+    // atan(2.6 x 1 x 9.81 / 30^2) = 1.62 degrees, plus the 8 of the tyre's peak.
+    CHECK(steer_assist(33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(9.623));
+    CHECK(steer_assist(-33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(-9.623));
+    CHECK(steer_assist(33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 0.5f) == near_to(21.31));
+    // It comes in without a jump.
+    CHECK(steer_assist(33.0f, 5.0f, 3.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == 33.0f);
+    CHECK(std::fabs(steer_assist(35.0f, 5.05f, 0.0f, 1.0f, 0.3f, 8.0f, 35.0f, 1.0f) - 35.0f) < 1.0f);
+    // Sliding at 20 degrees to the right: the 12 past the peak are steered into it.
+    const float side = 30.0f * std::tan(20.0f * 3.14159265f / 180.0f);
+    CHECK(steer_assist(0.0f, 30.0f, side, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(12.0));
+    CHECK(steer_assist(0.0f, 30.0f, -side, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(-12.0));
+    CHECK(steer_assist(0.0f, 30.0f, 100.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == 35.0f);
+}

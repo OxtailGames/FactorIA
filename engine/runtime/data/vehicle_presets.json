@@ -224,23 +224,35 @@
   "feels": [
     {
       "name": "arcade",
-      "doc": "More grip, quicker steering that keeps more lock at speed, flatter in turns, faster gear changes.",
+      "doc": "More grip, quicker steering that keeps more lock at speed, flatter in turns, faster gear changes, every driving aid and turning in the air.",
       "scale": {
         "Vehicle": {"steerRate": 1.6, "highSpeedSteerAngle": 1.35, "shiftTime": 0.5, "engineBraking": 0.7},
         "Wheel": {"tyreGrip": 1.25, "antiRoll": 1.5, "bumpDamping": 1.15, "reboundDamping": 1.15}
+      },
+      "set": {
+        "Vehicle": {"abs": 1, "tractionControl": 1, "stability": 1, "steerAssist": 1, "airControl": 0.6,
+                    "steerRise": 5, "steerFall": 8}
       }
     },
     {
       "name": "balanced",
-      "doc": "The preset as written, with nothing scaled.",
-      "scale": {"Vehicle": {}, "Wheel": {}}
+      "doc": "The preset as written, with nothing scaled, ABS and moderate driving aids.",
+      "scale": {"Vehicle": {}, "Wheel": {}},
+      "set": {
+        "Vehicle": {"abs": 1, "tractionControl": 0.6, "stability": 0.5, "steerAssist": 0.5, "airControl": 0,
+                    "steerRise": 3.5, "steerFall": 6}
+      }
     },
     {
       "name": "simulation",
-      "doc": "A little less grip and roll stiffness, slower steering with nearly all its lock at speed, slower gear changes.",
+      "doc": "A little less grip and roll stiffness, slower steering with nearly all its lock at speed, slower gear changes, no driving aids.",
       "scale": {
         "Vehicle": {"steerRate": 0.75, "highSpeedSteerAngle": 1.8, "shiftTime": 1.35, "engineBraking": 1.2},
         "Wheel": {"tyreGrip": 0.92, "antiRoll": 0.85}
+      },
+      "set": {
+        "Vehicle": {"abs": 0, "tractionControl": 0, "stability": 0, "steerAssist": 0, "airControl": 0,
+                    "steerRise": 0, "steerFall": 0}
       }
     }
   ]

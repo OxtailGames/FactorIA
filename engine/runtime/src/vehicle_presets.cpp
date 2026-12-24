@@ -62,7 +62,8 @@ Data load_data() {
             out.presets.push_back(std::move(v));
         }
         for (const Json& f : root.at("feels"))
-            out.feels.push_back({f.at("name").get<std::string>(), f.at("doc").get<std::string>(), f.at("scale")});
+            out.feels.push_back(
+                {f.at("name").get<std::string>(), f.at("doc").get<std::string>(), f.at("scale"), f.at("set")});
     }
     return out;
 }
@@ -153,6 +154,8 @@ VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& fee
         for (const char* part : {"Wheel", "frontWheel", "rearWheel"})
             for (const auto& [key, value] : p.fields.at(part).items()) wheelNames.insert(key);
     }
+    for (const VehicleFeel& f : vehicle_feels())
+        for (const auto& [key, value] : f.set.at("Vehicle").items()) vehicleNames.insert(key);
 
     out.vehicle = base_fields(*vehicle, vehicleNames, preset.fields.at("Vehicle"), nullptr);
     out.front = base_fields(*wheel, wheelNames, preset.fields.at("Wheel"), &preset.fields.at("frontWheel"));
@@ -168,6 +171,8 @@ VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& fee
             if (point.is_array() && point.size() == 2) point[1] = vehicle_tidy(point[1].get<double>() * torque);
     for (const auto& [key, factor] : feel.scale.at("Vehicle").items())
         times(*vehicle, out.vehicle, key, factor.get<double>());
+    for (const auto& [key, value] : feel.set.at("Vehicle").items())
+        set_number(*vehicle, out.vehicle, key, value.get<double>());
     if (out.vehicle.contains("highSpeedSteerAngle") && out.vehicle.contains("maxSteerAngle"))
         set_number(
             *vehicle, out.vehicle, "highSpeedSteerAngle",

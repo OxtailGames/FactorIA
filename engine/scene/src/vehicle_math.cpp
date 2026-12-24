@@ -273,6 +273,40 @@ float ackermann_angle(float angle, float wheelbase, float x, float ahead, float 
 
 float toe_angle(float toe, int side) { return side == 0 ? 0.0f : (side < 0 ? finite(toe) : -finite(toe)); }
 
+float keys_ramp(float current, float raw, float rise, float fall, float dt) {
+    const float to = finite(raw);
+    if (to != -1.0f && to != 0.0f && to != 1.0f) return to;
+    float from = finite(current);
+    // The other side is reached through the middle: at `fall`, or at once without it and then at `rise`.
+    if (from * to < 0.0f && positive(fall) <= 0.0f) from = 0.0f;
+    const bool across = from * to < 0.0f;
+    const float rate = positive(to == 0.0f || across ? fall : rise);
+    if (rate <= 0.0f) return to;
+    const float step = rate * positive(dt);
+    return from + std::clamp((across ? 0.0f : to) - from, -step, step);
+}
+
+float assist_slip_limit(float peakSlip, float strength) {
+    if (!(strength > 0.0f)) return 0.0f;
+    const float peak = std::clamp(finite(peakSlip), 0.02f, 1.0f);
+    return peak + (1.0f - unit(strength)) * (1.0f - peak);
+}
+
+float steer_assist(float angle, float speed, float sideSpeed, float wheelbase, float grip, float peakAngle,
+                   float maxAngle, float strength) {
+    const float asked = finite(angle), pace = finite(speed), base = positive(wheelbase);
+    if (!(strength > 0.0f) || base <= 0.0f || pace < 5.0f) return asked;
+    // It comes in over 3 m/s, so passing 5 m/s does not turn the wheels at once.
+    const float s = unit(strength) * std::min((pace - 5.0f) / 3.0f, 1.0f), peak = positive(peakAngle);
+    const float hold = degrees(det::atan2(base * positive(grip) * kVehicleGravity, pace * pace)) + peak;
+    const float size = std::fabs(asked);
+    const float kept = std::copysign(size - s * std::max(size - hold, 0.0f), asked);
+    const float slide = degrees(det::atan2(finite(sideSpeed), pace));
+    const float counter = s * std::copysign(std::max(std::fabs(slide) - peak, 0.0f), slide);
+    const float most = std::max(positive(maxAngle), size);
+    return std::clamp(kept + counter, -most, most);
+}
+
 // ---- tyres ----------------------------------------------------------------------------------------------------------------
 
 bool tyre_preset(std::string_view name, TyreCurve& out) {

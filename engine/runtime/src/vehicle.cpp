@@ -18,6 +18,7 @@ using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
     make_trailer_vehicle_family,
     make_wheeled_vehicle_family,
+    make_assist_vehicle_family,
     make_bike_vehicle_family,
 };
 
@@ -119,6 +120,8 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         v->speed = 0.0f;
         v->airTime = 0.0f;
         v->upsetTime = 0.0f;
+        v->steerInput = 0.0f;
+        v->absActive = v->tractionActive = v->stabilityActive = v->steerAssistActive = false;
     }
     return {};
 }
