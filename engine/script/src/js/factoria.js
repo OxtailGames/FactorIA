@@ -2904,7 +2904,38 @@
     return new SecureNumber(value, name === undefined ? "" : name);
   };
 
+  // game.xr: the headset as this step knows it (docs/XR.md, "Controllers and hands").
+  const XR_HANDS = ["left", "right"];
+  function xrSide(side, what) {
+    const index = XR_HANDS.indexOf(side);
+    if (index < 0)
+      throw new Error(`game.xr.${what} expects the hand "left" or "right", but got ${inspect(side)}`);
+    return index;
+  }
+  const xrApi = Object.freeze({
+    get state() { return N.xrState(); },
+    get head() { return N.xrPose(0); },
+    get gaze() { return N.xrPose(1); },
+    get jointNames() { return N.xrJointNames(); },
+    hand(side) { return N.xrHand(xrSide(side, "hand(side)")); },
+    joint(side, name) {
+      const index = xrSide(side, "joint(side, name)");
+      const names = N.xrJointNames();
+      const joint = names.indexOf(name);
+      if (joint < 0) {
+        const sug = closest(String(name), names);
+        throw new Error(`game.xr.joint(side, name): there is no joint ${inspect(name)}${sug ? ` (did you mean "${sug}"?)` : ""}; game.xr.jointNames lists them`);
+      }
+      return N.xrJoint(index, joint);
+    },
+    haptic(side, amplitude, seconds, frequency) {
+      xrSide(side, "haptic(side, amplitude, seconds, frequency?)");
+      input.rumble(side, amplitude, seconds, frequency);
+    },
+  });
+
   const game = {
+    get xr() { return xrApi; },
     quit() { N.quit(); },
     get paused() { return N.timeInfo()[4] === 0; },
     set paused(v) {

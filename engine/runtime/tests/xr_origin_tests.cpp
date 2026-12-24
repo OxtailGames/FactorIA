@@ -940,3 +940,41 @@ TEST_CASE("xr replay: the hands of a recorded frame read back as they were") {
         CHECK(why.find("xr.hands") != std::string::npos);
     }
 }
+
+TEST_CASE("xr script: game.xr says where the head and the hands are in the world, and how fast") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    REQUIRE(e.scripts().eval(R"(import("factoria").then(({ game }) => { globalThis.xr = game.xr; }))").ok());
+    frames(e, 1);
+    const auto read = [&](const char* code) {
+        const auto r = e.scripts().eval(code);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        return r.value();
+    };
+    CHECK(read("[xr.state, xr.head, xr.hand('left').source]").dump() == R"(["off",null,"none"])");
+    call(e, "xr.simulate",
+         {{"hands",
+           {{"right", {{"position", {0.2, 1.3, -0.4}}, {"trigger", 0.5}, {"buttons", {"primary"}}}},
+            {"left", {{"gesture", "pinch"}, {"position", {-0.2, 1.2, -0.3}}}}}},
+          {"gaze", {{"rotation", {0, 0, 0}}}}});
+    frames(e, 2);
+    CHECK(read("xr.state").get<std::string>() == "focused");
+    CHECK(read("Math.round(xr.head.position.x * 100) / 100").get<double>() == doctest::Approx(10.0));
+    CHECK(read("Math.round(xr.hand('right').grip.position.x * 100) / 100").get<double>() == doctest::Approx(10.2));
+    CHECK(read("[xr.hand('right').trigger, xr.hand('right').buttons, xr.hand('right').palm.tracked]").dump() ==
+          R"([0.5,["primary"],true])");
+    CHECK(read("xr.gaze.forward.z").get<double>() == doctest::Approx(-1.0));
+    CHECK(read("xr.hand('left').pinch.index").get<double>() == doctest::Approx(1.0));
+    CHECK(read("xr.joint('left', 'indexTip').radius > 0").get<bool>());
+    CHECK(read("xr.joint('right', 'indexTip')").is_null());
+    CHECK(read("xr.jointNames.length").get<int>() == 26);
+    call(e, "xr.simulate", {{"path", Json::parse(R"([{"step": 60, "hands": {"right": {"position": [1.2, 1.3, -0.4]}}}])")}});
+    frames(e, 10);
+    CHECK(read("xr.hand('right').grip.velocity.x").get<double>() == doctest::Approx(1.0).epsilon(0.02));
+    read("xr.haptic('left', 0.5, 0.1); 1");
+    CHECK(e.input().haptic_requests().back().hand == 0);
+    const auto bad = e.scripts().eval("xr.joint('left', 'indexTp')");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().to_string().find("indexTip") != std::string::npos);
+    CHECK_FALSE(e.scripts().eval("xr.hand('middle')").ok());
+}

@@ -3264,8 +3264,130 @@
     },
     {
      "kind": "interface",
+     "name": "XrPose",
+     "members": [
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "Where it is in the world, metres: the tracked place below the scene's XROrigin, as the last fixed step knows it."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "How it is turned in the world, degrees, like Transform.rotation."
+      },
+      {
+       "sig": "readonly forward: { x: number; y: number; z: number }",
+       "doc": "The unit vector it points along (-Z of the pose): the ray of an aim or a gaze."
+      },
+      {
+       "sig": "readonly tracked: boolean",
+       "doc": "False while the headset is guessing (a hand behind the back): good to draw, not to judge a hit by."
+      },
+      {
+       "sig": "readonly velocity: { x: number; y: number; z: number }",
+       "doc": "Metres per second in the world (all 0 when the runtime does not say): what a thrown object gets."
+      },
+      {
+       "sig": "readonly angularVelocity: { x: number; y: number; z: number }",
+       "doc": "Degrees per second around the world's axes, like RigidBody3D.angularVelocity."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrHand",
+     "members": [
+      {
+       "sig": "readonly source: \"none\" | \"controller\" | \"hand\"",
+       "doc": "What gives this hand its controls now: a controller, the tracked bare hand, or nothing (no controller in it, asleep, or the session has no focus)."
+      },
+      {
+       "sig": "readonly grip: XrPose | null",
+       "doc": "Where the hand holds: the pose of an object in the fist. null while unknown."
+      },
+      {
+       "sig": "readonly aim: XrPose | null",
+       "doc": "Where the hand points: a ray from position along forward. null while unknown."
+      },
+      {
+       "sig": "readonly palm: XrPose | null",
+       "doc": "The palm: the tracked joint, or the grip with a controller."
+      },
+      {
+       "sig": "readonly poke: XrPose | null",
+       "doc": "The point that presses a button in the air: the tip of the index finger, or the aim with a controller."
+      },
+      {
+       "sig": "readonly trigger: number",
+       "doc": "0..1. A bare hand's pinch (unless factoria.json xr.handsAsControllers is false)."
+      },
+      {
+       "sig": "readonly gripValue: number",
+       "doc": "0..1, how hard the grip button or the bare hand's fist is closed."
+      },
+      {
+       "sig": "readonly stick: { x: number; y: number }",
+       "doc": "The thumbstick, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly pad: { x: number; y: number }",
+       "doc": "The trackpad, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly buttons: string[]",
+       "doc": "The buttons held or touched: \"primary\" (A or X), \"secondary\" (B or Y), \"menu\", \"stickClick\", \"triggerTouch\", \"stickTouch\", \"padClick\", \"padTouch\", \"primaryTouch\", \"secondaryTouch\", \"thumbrestTouch\". Actions bound to XR... names (input.pressed) are the usual way to read them."
+      },
+      {
+       "sig": "readonly pinch: { index: number; middle: number }",
+       "doc": "0..1, how near the thumb tip is to the index and middle tips of a bare hand; with a controller, index is the trigger."
+      },
+      {
+       "sig": "readonly grab: number",
+       "doc": "0..1, how closed a bare hand is; with a controller, the grip."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAPI",
+     "members": [
+      {
+       "sig": "readonly state: \"off\" | \"waiting\" | \"visible\" | \"focused\" | \"stopping\" | \"lost\" | \"error\"",
+       "doc": "The headset's session as this step knows it; \"off\" without a headset. game.on(\"xrState\") says when it changes."
+      },
+      {
+       "sig": "readonly head: XrPose | null",
+       "doc": "The player's head; null without a headset."
+      },
+      {
+       "sig": "readonly gaze: XrPose | null",
+       "doc": "Where the eyes look (factoria.json xr.eyeGaze, on a headset that follows them), from the eyes along forward; null otherwise. It is personal data: recordings do not keep it, so a game whose rules depend on it does not replay."
+      },
+      {
+       "sig": "readonly jointNames: string[]",
+       "doc": "The 26 joints of a hand: \"palm\", \"wrist\", \"thumbMetacarpal\" ... \"littleTip\"."
+      },
+      {
+       "sig": "hand(side: \"left\" | \"right\"): XrHand",
+       "doc": "One hand of this step, a fresh object. Example: const right = game.xr.hand(\"right\"); if (right.aim) world.raycast(right.aim.position, right.aim.forward, 5);"
+      },
+      {
+       "sig": "joint(side: \"left\" | \"right\", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null",
+       "doc": "One joint of a tracked bare hand, in the world; null with a controller or no hand."
+      },
+      {
+       "sig": "haptic(side: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "input.rumble(side, amplitude, seconds, frequency): vibrates that hand's controller."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "GameAPI",
      "members": [
+      {
+       "sig": "readonly xr: XrAPI",
+       "doc": "The headset: its state, the head, the hands and the gaze, and the controllers' vibration (docs/XR.md, \"Controllers and hands\"). Simulation reads it from the step's input, so a replay says the same with no headset."
+      },
       {
        "sig": "quit(): void",
        "doc": "Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on(\"quit\"). In a test it only sets game.quitRequested. Example: if (input.pressed(\"quit\")) game.quit();"

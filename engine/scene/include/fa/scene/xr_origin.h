@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/math.h"
 #include "fa/core/reflect.h"
 #include "fa/core/types.h"
 
@@ -43,6 +44,11 @@ Entity xr_active_origin(const World& world);
 // The camera that is the player's head: XROrigin.camera when it is an active Camera below the origin, else the first
 // active Camera below it (depth first, children in order). kNullEntity: the origin has none.
 Entity xr_head_camera(const World& world, Entity origin);
+
+// From the headset's tracking space to the world: the origin's place, raised by XROrigin.heightWithoutFloor when the
+// runtime measures from where the headset started and not from the floor (`floorOrigin` false) and the space is not
+// local. `origin`: an entity with XROrigin.
+Mat4 xr_tracking_to_world(const World& world, Entity origin, bool floorOrigin);
 
 // What is wrong with the XROrigins of a scene (scene load and `validate` report them as warnings).
 struct XrOriginProblem {

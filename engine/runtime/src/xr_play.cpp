@@ -849,8 +849,7 @@ bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point,
 Mat4 xr_world_from_tracking(const World& world, const xr::Tracking& tracking) {
     const Entity origin = xr_active_origin(world);
     if (origin == kNullEntity) return Mat4::identity();
-    const float up = missing_floor(*world.get<XROrigin>(origin), tracking);
-    return world.world_matrix(origin) * Mat4::translate(Vec3{0, up, 0});
+    return xr_tracking_to_world(world, origin, tracking.floorOrigin);
 }
 
 void xr_apply_head(World& world, const xr::Tracking& tracking) {
