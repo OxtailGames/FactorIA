@@ -8,6 +8,7 @@
 #include <deque>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,10 +42,15 @@ public:
     // restore is left for the end of the frame and the answer is {"pending": true}.
     Result<Json> snapshot(const std::string& name);
     Result<Json> restore(const std::string& name);
-    Result<Json> restore_step(std::uint64_t step);
-    Result<Json> rewind(double seconds);
+    // keepLater: what was recorded after that step stays, so a later call can go forward again up to where the game was;
+    // it is dropped when the game runs again, which goes on from the step looked at.
+    Result<Json> restore_step(std::uint64_t step, bool keepLater = false);
+    Result<Json> rewind(double seconds, bool keepLater = false);
     Json list() const;
     Result<Json> forget(const std::string& name, bool all);
+    Result<Json> rename(const std::string& name, const std::string& to);
+    // The ring a host keeps when the project keeps none (Engine::set_host_rewind); the game does not see it.
+    void set_host(const std::optional<ProjectSettings::RewindSettings>& settings);
 
 private:
     struct Frame {
@@ -63,18 +69,27 @@ private:
         Ask ask;
         std::string name;
         double value = 0.0;
+        bool keepLater = false;
     };
 
-    bool on() const;
-    bool later(Ask ask, const std::string& name, double value);  // left for the end of the frame
-    Result<void> alone() const;                                  // refused while a network session runs
+    bool on() const;    // a ring is kept: the project's, or else the host's
+    bool seen() const;  // ... and whoever asks now may know of it (the game never sees the host's)
+    const ProjectSettings::RewindSettings& settings() const;
+    bool later(Ask ask, const std::string& name, double value,
+               bool keepLater = false);  // left for the end of the frame
+    Result<void> alone() const;          // refused while a network session runs
     void check_scene();
     void drop_ring();
     void drop_oldest();
     std::size_t ring_bytes() const;
     void forget_record();  // the scripts' record drops what no snapshot kept here needs
     Result<Json> restore_named(const std::string& name);
-    Result<Json> to_step(std::uint64_t step);
+    Result<Json> to_step(std::uint64_t step, bool keepLater);
+    Result<Json> to_present();  // back to the game kept by keepLater
+    // Drops what the recorded past holds beyond its first `frames` frames and `keys` captures; `lastSteps` >= 0: the last
+    // frame ran only that many of its steps.
+    void cut(std::size_t frames, int lastSteps, std::size_t keys);
+    void commit();  // the game goes on from the step looked at
     void replay(const Frame& frame);
     std::unique_ptr<EngineSnapshot> spare_snapshot();  // an image to capture into
     Json went_back(const Json& kept, Json result);     // kept state written back and game.on("restored")
@@ -93,7 +108,13 @@ private:
     bool restoring_ = false;
     bool warnedBudget_ = false;
     std::string unavailable_;  // why the last capture of the ring was refused
-    Input liveInput_;          // the devices of now, kept over a replay
+    std::optional<ProjectSettings::RewindSettings> host_;
+    // Looking at an earlier step with what came after it kept: the game as it was before (null when not), and which part
+    // of the record is the past of the step looked at.
+    std::unique_ptr<EngineSnapshot> present_;
+    std::size_t viewFrames_ = 0, viewKeys_ = 0;
+    int viewSteps_ = -1;
+    Input liveInput_;  // the devices of now, kept over a replay
     UiSystem liveUi_;
 };
 

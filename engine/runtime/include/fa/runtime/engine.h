@@ -322,6 +322,14 @@ public:
     // State
     bool paused() const;
     void set_paused(bool paused);
+
+    // ---- Turning the game back, for a host (the editor's time bar, docs/REWIND.md) -------------------------------------
+    // The past a host keeps when the project's runtime.rewind keeps none. It belongs to this running engine only: nothing
+    // is written anywhere, and the game does not see it (game.rewind and a play.snapshots asked from inside a frame answer
+    // as in an exported game). nullopt, or 0 seconds: none. Ignored before init() and while the project keeps its own.
+    void set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings);
+    // What play.snapshots answers, without going through the command registry.
+    Json rewind_status() const;
     // Reads again project files that a tool has just written (project-relative paths) without waiting for the hot reload
     // poll, and also when two writes fell in one step of the file system's clock (the poll compares file times): pictures,
     // models and materials of the renderer, and the CPU mesh surfaces of .glb/.gltf files. For editor tools; a running

@@ -2269,6 +2269,10 @@ void Engine::reload_scene() {
 bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBackForTrust; }
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) { impl_->playWorld = on; }
+void Engine::set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings) {
+    if (impl_->rewind) impl_->rewind->set_host(settings);
+}
+Json Engine::rewind_status() const { return impl_->rewind ? impl_->rewind->list() : Json::object(); }
 bool Engine::paused() const { return impl_->paused; }
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;

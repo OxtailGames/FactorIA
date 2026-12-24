@@ -800,3 +800,140 @@ TEST_CASE("rewind ring: part of a frame that a rewind stopped in is replayed by 
     CHECK(state_of(e).physics == physics);
     CHECK(position_of_game(e) == position);
 }
+
+// ---- What a host (the editor's time bar) does ------------------------------------------------------------------------
+
+namespace {
+
+// Asks the game's own questions about the past in the middle of a step: what it is told must be what an exported game is.
+const char* kAsking = R"JS(
+import { Behaviour, fa, game, rng } from "factoria";
+export default class Asking extends Behaviour {
+    onStart() { this.steps = 0; this.answer = 0; }
+    onFixedUpdate() {
+        this.steps++;
+        if (this.steps === 70) {
+            try { game.rewind(0.5); this.answer = 1; } catch (e) { this.answer = 2; }
+            if (fa.call("play.snapshots", {}).rewind.enabled) this.answer += 10;
+        }
+        this.entity.position = { x: this.steps * 0.01, y: rng.range(0, 1), z: this.answer };
+    }
+}
+)JS";
+
+ProjectSettings::RewindSettings host_ring(double seconds = 30.0) {
+    ProjectSettings::RewindSettings s;
+    s.present = true;
+    s.seconds = seconds;
+    return s;
+}
+
+// The restored event a scrub leaves for the next frame is not part of what the steps made.
+void drop_restored_events(Engine& e) {
+    std::erase_if(e.world().events().game, [](const GameEvent& ev) { return ev.name == "app.restored"; });
+}
+
+}  // namespace
+
+TEST_CASE("rewind: a host's ring changes nothing of the game, and the game does not see it") {
+    const auto edit = [](const RewindProject& p) { p.write("game.js", kAsking); };
+    Game plain("", edit);
+    Game hosted("", edit);
+    hosted.e.set_host_rewind(host_ring());
+    for (int i = 0; i < 200; ++i) {
+        run_frame(plain.e, i, true);
+        run_frame(hosted.e, i, true);
+        // World and crowd: two engines of one process give their physics bodies different handles, which its hash holds.
+        const State a = state_of(plain.e), b = state_of(hosted.e);
+        WorldSnapshot wa, wb;
+        capture(plain.e.world(), wa);
+        capture(hosted.e.world(), wb);
+        REQUIRE_MESSAGE((a.world == b.world && a.crowd == b.crowd), "frame " << i << ": world '"
+                                                                             << first_difference(wa, wb) << "', crowd "
+                                                                             << a.crowd << " / " << b.crowd);
+    }
+    CHECK(position_of_game(hosted.e) == position_of_game(plain.e));
+    CHECK(plain.e.rewind_status()["rewind"]["enabled"] == false);
+    const Json ring = hosted.e.rewind_status()["rewind"];
+    CHECK(ring["enabled"] == true);
+    CHECK(ring["captures"].get<int>() > 5);
+    CHECK(ring["bytes"].get<std::uint64_t>() > 0);
+    // Turned off: what it held goes with it.
+    hosted.e.set_host_rewind(std::nullopt);
+    CHECK(hosted.e.rewind_status()["rewind"]["enabled"] == false);
+    CHECK(refused(hosted.e, "play.restore", Json::object({{"secondsAgo", 1}})).find("rewind is off") !=
+          std::string::npos);
+    hosted.e.set_host_rewind(host_ring());
+    CHECK_FALSE(hosted.e.rewind_status()["rewind"].contains("oldestStep"));
+}
+
+TEST_CASE("rewind: keepLater goes back and forth, and the game goes on from the step looked at") {
+    Game g;
+    Engine& e = g.e;
+    e.set_host_rewind(host_ring());
+    // The state right after the frame that reached each step: where a restore to that step stops (a later frame with no
+    // step still moves timers on).
+    std::map<std::uint64_t, State> seen;
+    for (int i = 0; i < 100; ++i) {
+        run_frame(e, i, true);
+        seen.emplace(e.fixed_step_index(), state_of(e));
+    }
+    const std::uint64_t end = e.fixed_step_index();
+    // An edit made while the game stands still is part of where it was.
+    e.set_paused(true);
+    call_ok(e, "scene.set_component",
+            Json::object({{"id", "b0"}, {"component", "Transform"}, {"fields", {{"position", {1, 9, 1}}}}}));
+    const State edited = state_of(e);
+    CHECK(edited.world != seen[end].world);
+
+    const auto look = [&e](std::uint64_t step) {
+        const Json r = call_ok(e, "play.restore", Json::object({{"step", step}, {"keepLater", true}}));
+        CHECK(r["step"] == step);
+        drop_restored_events(e);
+        REQUIRE(e.fixed_step_index() == step);
+    };
+    // Steps the uneven frames ended on: the recorded states.
+    const std::uint64_t early = std::next(seen.begin(), 20)->first, mid = std::next(seen.begin(), 45)->first;
+    look(mid);
+    CHECK(state_of(e).world == seen[mid].world);
+    CHECK(e.rewind_status()["rewind"]["latestStep"] == end);
+    look(early);
+    CHECK(state_of(e).world == seen[early].world);
+    CHECK(state_of(e).physics == seen[early].physics);
+    look(mid);  // forward again
+    CHECK(state_of(e).world == seen[mid].world);
+    CHECK(state_of(e).physics == seen[mid].physics);
+    look(end);
+    CHECK(state_of(e).world == edited.world);
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("latestStep"));
+    CHECK(refused(e, "play.restore", Json::object({{"step", end + 1}, {"keepLater", true}})).find("not happened") !=
+          std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object({{"name", "x"}, {"keepLater", true}})).find("keepLater") !=
+          std::string::npos);
+
+    // The game runs again from the step looked at: what came after it is gone.
+    look(mid);
+    e.set_paused(false);
+    e.step(1);
+    CHECK(e.fixed_step_index() == mid + 1);
+    CHECK_FALSE(e.rewind_status()["rewind"].contains("latestStep"));
+    CHECK(refused(e, "play.restore", Json::object({{"step", end}})).find("not happened") != std::string::npos);
+    call_ok(e, "play.restore", Json::object({{"step", early}}));
+    drop_restored_events(e);
+    CHECK(state_of(e).world == seen[early].world);
+}
+
+TEST_CASE("play.rename: another name for a snapshot, and what it refuses") {
+    Game g;
+    Engine& e = g.e;
+    e.step(10);
+    call_ok(e, "play.snapshot", Json::object({{"name", "one"}}));
+    e.step(10);
+    call_ok(e, "play.snapshot", Json::object({{"name", "two"}}));
+    call_ok(e, "play.rename", Json::object({{"name", "one"}, {"to", "start"}}));
+    CHECK(call_ok(e, "play.restore", Json::object({{"name", "start"}}))["step"] == 10);
+    CHECK(refused(e, "play.rename", Json::object({{"name", "tow"}, {"to", "x"}})).find("two") != std::string::npos);
+    CHECK(refused(e, "play.rename", Json::object({{"name", "two"}, {"to", "start"}})).find("already") !=
+          std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object({{"name", "one"}})).find("no snapshot") != std::string::npos);
+}

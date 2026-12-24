@@ -39,7 +39,26 @@ struct Resimulation {
 };
 }  // namespace
 
-bool PlayRewind::on() const { return I.project.rewind.seconds > 0.0; }
+const ProjectSettings::RewindSettings& PlayRewind::settings() const {
+    return I.project.rewind.seconds > 0.0 || !host_ ? I.project.rewind : *host_;
+}
+
+bool PlayRewind::on() const { return settings().seconds > 0.0; }
+
+bool PlayRewind::seen() const {
+    if (I.project.rewind.seconds > 0.0) return true;
+    // Inside a frame or a script it is the game that asks, and it must find what an exported game finds.
+    return on() && !I.inFrame && !ScriptSnapshotAccess::running(I.scripts);
+}
+
+void PlayRewind::set_host(const std::optional<ProjectSettings::RewindSettings>& settings) {
+    host_ = settings;
+    warnedBudget_ = false;
+    if (!on()) {
+        drop_ring();
+        unavailable_.clear();
+    }
+}
 
 Result<void> PlayRewind::alone() const {
     const std::string why = net::rewind_refusal(*I.self);
@@ -61,6 +80,24 @@ void PlayRewind::drop_ring() {
     frames_.clear();
     firstFrame_ = 0;
     captureDue_ = false;
+    present_.reset();
+}
+
+void PlayRewind::cut(std::size_t frames, int lastSteps, std::size_t keys) {
+    frames_.resize(frames);  // the frames that are still this game's past
+    if (lastSteps >= 0 && !frames_.empty()) {
+        // The step asked for is inside this frame: what stays of it in the game's past is the steps run.
+        frames_.back()->steps = lastSteps;
+        frames_.back()->partial = true;
+    }
+    keys_.resize(keys);
+    captureDue_ = true;
+}
+
+void PlayRewind::commit() {
+    if (!present_) return;
+    spareSnapshot_ = std::move(present_);
+    cut(viewFrames_, viewSteps_, viewKeys_);
 }
 
 void PlayRewind::broken() {
@@ -75,7 +112,8 @@ void PlayRewind::frame_starts() {
         unavailable_ = ok.error().message;
         return;
     }
-    const auto every = static_cast<std::uint64_t>(I.project.rewind.every);
+    commit();  // the game runs: from the step looked at, if one was
+    const auto every = static_cast<std::uint64_t>(settings().every);
     const bool edited = !keys_.empty() && I.world.revision() != revision_;
     captureDue_ = captureDue_ || edited;
     if (!captureDue_ && !keys_.empty() && I.fixedStep < keys_.back().snapshot->step() + every) return;
@@ -141,9 +179,9 @@ void PlayRewind::frame_ran() {
     if (I.resimulating) return;
     check_scene();
     if (on() && keys_.size() > 1) {
-        const auto window = static_cast<std::uint64_t>(std::llround(I.project.rewind.seconds / I.fixedDt));
+        const auto window = static_cast<std::uint64_t>(std::llround(settings().seconds / I.fixedDt));
         const std::uint64_t cutoff = I.fixedStep > window ? I.fixedStep - window : 0;
-        const auto budget = static_cast<std::size_t>(I.project.rewind.memoryMB * 1024.0 * 1024.0);
+        const auto budget = static_cast<std::size_t>(settings().memoryMB * 1024.0 * 1024.0);
         bool dropped = false;
         while (keys_.size() > 1) {
             const bool old = keys_[1].snapshot->step() <= cutoff;
@@ -151,8 +189,13 @@ void PlayRewind::frame_ran() {
             if (!old && !full) break;
             if (full && !warnedBudget_) {
                 warnedBudget_ = true;
-                FA_WARN("rewind", "the ring is full before runtime.rewind.seconds: it reaches back less. Raise "
-                                  "runtime.rewind.memoryMB or \"every\".");
+                if (I.project.rewind.seconds > 0.0)
+                    FA_WARN("rewind", "the ring is full before runtime.rewind.seconds: it reaches back less. Raise "
+                                      "runtime.rewind.memoryMB or \"every\".");
+                else  // the host's choice, not something wrong with the game
+                    FA_INFO("rewind",
+                            "the kept past is full before its seconds: it reaches back less. Its memory limit "
+                            "is a setting of the host (the editor's time bar).");
             }
             drop_oldest();
             dropped = true;
@@ -174,13 +217,13 @@ void PlayRewind::frame_ran() {
     for (const Request& r : asked) {
         Result<Json> done = r.ask == Ask::Snapshot  ? snapshot(r.name)
                             : r.ask == Ask::Restore ? restore_named(r.name)
-                            : r.ask == Ask::Step    ? to_step(static_cast<std::uint64_t>(r.value))
-                                                    : rewind(r.value);
+                            : r.ask == Ask::Step    ? to_step(static_cast<std::uint64_t>(r.value), r.keepLater)
+                                                    : rewind(r.value, r.keepLater);
         if (!done) FA_ERROR("rewind", "{} ({})", done.error().message, done.error().hint);
     }
 }
 
-bool PlayRewind::later(Ask ask, const std::string& name, double value) {
+bool PlayRewind::later(Ask ask, const std::string& name, double value, bool keepLater) {
     if (!I.inFrame && !ScriptSnapshotAccess::running(I.scripts)) return false;
     // In a replayed frame the request is the one of the first time, which was carried out then.
     if (I.resimulating) return true;
@@ -188,7 +231,7 @@ bool PlayRewind::later(Ask ask, const std::string& name, double value) {
     std::erase_if(requests_, [&](const Request& r) {
         return back ? r.ask != Ask::Snapshot : (r.ask == Ask::Snapshot && r.name == name);
     });
-    if (requests_.size() < kMaxNamed) requests_.push_back({ask, name, value});
+    if (requests_.size() < kMaxNamed) requests_.push_back({ask, name, value, keepLater});
     return true;
 }
 
@@ -294,15 +337,31 @@ void PlayRewind::replay(const Frame& f) {
     }
 }
 
-Result<Json> PlayRewind::to_step(std::uint64_t step) {
+Result<Json> PlayRewind::to_present() {
+    const Json kept = ScriptSnapshotAccess::kept_state(I.scripts);
+    restoring_ = true;
+    RestoreOptions options;
+    options.devices = false;
+    const Result<void> ok = I.self->restore(*present_, options);
+    restoring_ = false;
+    if (!ok) return ok.error();
+    spareSnapshot_ = std::move(present_);
+    captureDue_ = true;  // it may hold edits no capture of the ring has
+    Json answer = went_back(kept, Json::object({{"step", I.fixedStep}, {"time", round4(I.world.time())}}));
+    answer["replayed"] = 0;
+    return answer;
+}
+
+Result<Json> PlayRewind::to_step(std::uint64_t step, bool keepLater) {
     check_scene();
     if (!on())
         return Error{"rewind is off: this project keeps no past to go back to",
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json, or take a point with "
                      "play.snapshot and go back to it by name"};
     if (Result<void> ok = alone(); !ok) return ok.error();
-    if (step > I.fixedStep)
-        return Error{std::format("step {} has not happened yet (the game is at {})", step, I.fixedStep),
+    const std::uint64_t latest = present_ ? present_->step() : I.fixedStep;
+    if (step > latest)
+        return Error{std::format("step {} has not happened yet (the game is at {})", step, latest),
                      "rewind goes back only"};
     if (keys_.empty() || step < keys_.front().snapshot->step())
         return Error{std::format("the ring does not reach back to step {}", step),
@@ -310,7 +369,22 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
                          ? "it holds nothing yet" + (unavailable_.empty() ? "" : ": " + unavailable_)
                          : std::format("the oldest step it can return to is {} (runtime.rewind.seconds and memoryMB)",
                                        keys_.front().snapshot->step())};
-    if (step == I.fixedStep) return Json::object({{"step", step}, {"time", round4(I.world.time())}, {"replayed", 0}});
+    if (step == I.fixedStep) {
+        if (!keepLater) commit();
+        return Json::object({{"step", step}, {"time", round4(I.world.time())}, {"replayed", 0}});
+    }
+    if (present_ && step == latest) return to_present();
+
+    // The game as it is, edits and all, so that coming forward again loses nothing.
+    const bool keepNow = keepLater && !present_;
+    if (keepNow) {
+        std::unique_ptr<EngineSnapshot> shot = spare_snapshot();
+        if (Result<void> ok = I.self->capture(*shot); !ok) {
+            spareSnapshot_ = std::move(shot);
+            return ok.error();
+        }
+        present_ = std::move(shot);
+    }
 
     std::size_t at = keys_.size() - 1;
     while (keys_[at].snapshot->step() > step) --at;
@@ -324,27 +398,37 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
     restoring_ = false;
     if (!ok) {
         I.audio.set_replaying(false);
+        if (keepNow) spareSnapshot_ = std::move(present_);
         return ok.error();
     }
 
     const std::uint64_t from = I.fixedStep;
     std::size_t i = static_cast<std::size_t>(keys_[at].frame - firstFrame_);
+    int lastSteps = -1;
     {
         const Resimulation again(I);
         while (I.fixedStep < step && i < frames_.size()) {
-            Frame& f = *frames_[i++];
+            const Frame& f = *frames_[i++];
             const std::uint64_t left = step - I.fixedStep;
             if (!f.bare && left < static_cast<std::uint64_t>(f.steps)) {
-                // The step asked for is inside this frame: what stays of it in the game's past is the steps run now.
-                f.steps = static_cast<int>(left);
-                f.partial = true;
+                // The step asked for is inside this frame: only the steps up to it run (the record keeps the rest).
+                Frame part = f;
+                part.steps = lastSteps = static_cast<int>(left);
+                part.partial = true;
+                replay(part);
+            } else {
+                replay(f);
             }
-            replay(f);
         }
     }
-    frames_.resize(i);  // the frames that are still this game's past
-    keys_.resize(at + 1);
-    captureDue_ = true;
+    if (keepLater) {
+        viewFrames_ = i;
+        viewSteps_ = lastSteps;
+        viewKeys_ = at + 1;
+    } else {
+        if (present_) spareSnapshot_ = std::move(present_);
+        cut(i, lastSteps, at + 1);
+    }
     I.input = liveInput_;
     I.ui.copy_state_from(liveUi_);
     I.input.discard_pending_edges();
@@ -358,26 +442,31 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
     return answer;
 }
 
-Result<Json> PlayRewind::restore_step(std::uint64_t step) {
+Result<Json> PlayRewind::restore_step(std::uint64_t step, bool keepLater) {
     if (Result<void> ok = alone(); !ok) return ok.error();
-    if (later(Ask::Step, {}, static_cast<double>(step))) return Json::object({{"step", step}, {"pending", true}});
-    return to_step(step);
+    if (!seen())
+        return Error{"rewind is off: this project keeps no past to go back to",
+                     "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json, or take a point with "
+                     "play.snapshot and go back to it by name"};
+    if (later(Ask::Step, {}, static_cast<double>(step), keepLater))
+        return Json::object({{"step", step}, {"pending", true}});
+    return to_step(step, keepLater);
 }
 
-Result<Json> PlayRewind::rewind(double seconds) {
+Result<Json> PlayRewind::rewind(double seconds, bool keepLater) {
     if (!(seconds >= 0.0) || !std::isfinite(seconds))
         return Error{"the seconds to go back are a number, 0 or more", "e.g. game.rewind(2)"};
-    if (!on())
+    if (!seen())
         return Error{"rewind is off: this project keeps no past to go back to",
                      "add \"runtime\": {\"rewind\": {\"seconds\": 10}} to factoria.json"};
     if (Result<void> ok = alone(); !ok) return ok.error();
-    if (later(Ask::Rewind, {}, seconds)) return Json::object({{"pending", true}});
+    if (later(Ask::Rewind, {}, seconds, keepLater)) return Json::object({{"pending", true}});
     check_scene();
     const double steps = std::min(std::round(seconds / I.fixedDt), static_cast<double>(I.fixedStep));
     std::uint64_t target = I.fixedStep - static_cast<std::uint64_t>(steps);
     const bool clamped = !keys_.empty() && target < keys_.front().snapshot->step();
     if (clamped) target = keys_.front().snapshot->step();
-    Result<Json> done = to_step(target);
+    Result<Json> done = to_step(target, keepLater);
     if (done && clamped) done.value()["clamped"] = true;
     return done;
 }
@@ -395,11 +484,13 @@ Json PlayRewind::list() const {
             shots.push_back(std::move(j));
         }
     }
-    Json ring = Json::object({{"enabled", on()}, {"step", I.fixedStep}});
-    if (on()) {
-        ring["seconds"] = I.project.rewind.seconds;
-        ring["every"] = I.project.rewind.every;
-        ring["memoryMB"] = I.project.rewind.memoryMB;
+    const bool kept = seen();
+    Json ring = Json::object({{"enabled", kept}, {"step", I.fixedStep}});
+    if (kept) {
+        ring["seconds"] = settings().seconds;
+        ring["every"] = settings().every;
+        ring["memoryMB"] = settings().memoryMB;
+        if (present_ && scene_ == I.sceneSerial) ring["latestStep"] = present_->step();
         const bool reaches = !keys_.empty() && scene_ == I.sceneSerial;
         if (reaches) {
             ring["oldestStep"] = keys_.front().snapshot->step();
@@ -407,10 +498,35 @@ Json PlayRewind::list() const {
                 round4(static_cast<double>(I.fixedStep - keys_.front().snapshot->step()) * I.fixedDt);
         }
         ring["captures"] = reaches ? keys_.size() : 0;
-        ring["bytes"] = reaches ? ring_bytes() : 0;
+        ring["bytes"] = reaches ? ring_bytes() + (present_ ? present_->bytes() : 0) : 0;
         if (!unavailable_.empty()) ring["unavailable"] = unavailable_;
     }
     return Json::object({{"snapshots", std::move(shots)}, {"rewind", std::move(ring)}});
+}
+
+Result<Json> PlayRewind::rename(const std::string& name, const std::string& to) {
+    if (to.empty() || to.size() > kMaxNameLength)
+        return Error{std::format("a snapshot name is 1 to {} characters", kMaxNameLength),
+                     "e.g. play.rename {\"name\": \"default\", \"to\": \"before_jump\"}"};
+    // A replayed frame asks what it asked the first time, which was done then.
+    Json result = Json::object({{"name", to}});
+    if (I.resimulating) return result;
+    check_scene();
+    const auto at = named_.find(name);
+    if (at == named_.end()) {
+        std::vector<std::string> names;
+        for (const auto& [n, s] : named_) names.push_back(n);
+        return Error{"there is no snapshot named '" + name + "'",
+                     names.empty() ? std::string("there is none to rename")
+                                   : did_you_mean(name, names) + " play.snapshots lists them."};
+    }
+    if (to == name) return result;
+    if (named_.count(to))
+        return Error{"there is already a snapshot named '" + to + "'", "pick another name, or play.forget that one"};
+    std::unique_ptr<EngineSnapshot> shot = std::move(at->second);
+    named_.erase(at);
+    named_.emplace(to, std::move(shot));
+    return result;
 }
 
 Result<Json> PlayRewind::forget(const std::string& name, bool all) {
