@@ -399,6 +399,7 @@ void Replication::after_step() {
     if (s_->role != SessionRole::Server) return;
     ++s_->tick;
     s_->processing = true;
+    s_->server->hits.record(s_->world(), s_->tick, s_->tick_rate());
     server_tick(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
@@ -457,6 +458,7 @@ void Replication::scene_loaded() {
     if (s_->role == SessionRole::Client && s_->prediction) s_->prediction->scene_loaded();
     State& s = *s_;
     if (s.role == SessionRole::Off) return;
+    if (s.role == SessionRole::Server) s.server->hits.clear();
     const bool nested = std::exchange(s.processing, true);
     if (s.role == SessionRole::Server)
         server_scene_loaded(s);

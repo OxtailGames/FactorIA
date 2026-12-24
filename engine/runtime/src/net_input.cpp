@@ -158,7 +158,7 @@ PeerInput::PeerInput(const Input& base, const std::vector<std::string>& names)
     devices.make_framed(names);
 }
 
-void PeerInput::receive(std::uint64_t seq, const InputState& state) {
+void PeerInput::receive(std::uint64_t seq, const InputState& state, std::uint64_t drawnAt) {
     if (seq == 0 || seq >= kMaxInputSeq) return;
     if (started && seq + 2 * kInputSlots < next) {  // the client numbers its steps anew
         started = false;
@@ -182,6 +182,7 @@ void PeerInput::receive(std::uint64_t seq, const InputState& state) {
     }
     slot.seq = seq;
     slot.state = state;
+    slot.view = drawnAt;
     newest = std::max(newest, seq);
 }
 
@@ -201,6 +202,7 @@ void PeerInput::step() {
         current = InputState{};
         current.actions.resize(actions);
         devices.write_state(current);
+        view = 0;
         started = false;
         newest = 0;
         for (InputSlot& s : slots) s.seq = 0;
@@ -209,8 +211,10 @@ void PeerInput::step() {
     const InputSlot& slot = slots[next % kInputSlots];
     if (slot.seq == next) {
         current = slot.state;
+        view = slot.view;
     } else {
         current.clear_edges();
+        if (view) view += kViewSteps;  // the time it draws goes on
         ++underruns;
     }
     used = next++;

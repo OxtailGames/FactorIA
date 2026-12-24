@@ -17,6 +17,8 @@ inline constexpr std::size_t kInputSlots = 64;   // frames kept on both ends
 inline constexpr std::size_t kInputFrames = 32;  // most in one message
 inline constexpr std::uint64_t kMaxInputSeq = 1ull << 48;
 inline constexpr int kAdjustCooldown = 16;  // acks (about half a second)
+inline constexpr int kViewSteps = 8;        // InputSlot::view counts in eighths of a server tick
+inline constexpr std::uint64_t kMaxView = 1ull << 52;
 
 std::uint32_t input_actions_hash(const std::vector<std::string>& actions);
 
@@ -28,6 +30,8 @@ bool decode_input(BitReader& in, InputState& out, const InputState* previous, st
 struct InputSlot {
     std::uint64_t seq = 0;  // 0: empty
     InputState state;
+    // The server time the client was drawing the others at when it took it, in 1/kViewSteps ticks; 0 = unknown.
+    std::uint64_t view = 0;
 };
 
 // The server's end: a small jitter buffer that hands one frame to each step.
@@ -44,8 +48,9 @@ struct PeerInput {
     InputState current;
     InputState missed;  // presses of frames that came too late for their step: the next one has them
     std::uint64_t underruns = 0, late = 0, skipped = 0;
+    std::uint64_t view = 0;  // InputSlot::view of the frame in use
 
-    void receive(std::uint64_t seq, const InputState& state);
+    void receive(std::uint64_t seq, const InputState& state, std::uint64_t drawnAt = 0);
     void step();
 };
 

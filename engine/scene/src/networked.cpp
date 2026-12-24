@@ -253,6 +253,11 @@ void register_networked_components(TypeRegistry& r) {
                "and is corrected when the server disagrees. For the character or vehicle a player controls, and what "
                "that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "
                "\"Your own character without delay\").")
+        .field("rewindHits", &Networked::rewindHits,
+               "true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for "
+               "the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity "
+               "sees them where that player's machine drew them. For what players aim at; false (default) otherwise "
+               "(docs/MULTIPLAYER.md, \"Who judges a hit\").")
         .field(
             "precision", &Networked::precision,
             "Quantization steps by field, e.g. {\"Transform.position\": 0.01}; 0 = exact. Defaults: position and scale "

@@ -17,6 +17,7 @@
 #include "fa/runtime/internal/net_hooks.h"
 #include "fa/runtime/replication.h"
 #include "net_history.h"
+#include "net_hits.h"
 #include "net_input.h"
 #include "fa/scene/net_codec.h"
 #include "fa/scene/serialize.h"
@@ -217,6 +218,8 @@ struct ServerState {
     PrefabBaseCache prefabs;
     std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
     bool warnedActions = false;
+    HitHistory hits;             // where the colliders of Networked.rewindHits were (net_hits.h)
+    std::vector<PastPose> past;  // scratch of Replication::past_begin
     std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
     std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
@@ -287,6 +290,7 @@ struct Remote {
 struct ClientState {
     // Input and prediction (net_predict.h). `input` is shared: what a correction takes back does not include it.
     std::shared_ptr<ClientInput> input;
+    double viewAt = 0;  // the server time the others are drawn at, in ticks; 0 = unknown
     bool owns = false;        // some entity is this peer's
     bool predicting = false;  // and some entity is predicted here
     bool unpredictable = false;  // this game cannot be taken back (a streamed world): nothing is predicted

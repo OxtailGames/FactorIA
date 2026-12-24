@@ -761,6 +761,7 @@ void client_apply(State& s) {
     c.owns = c.predicting = false;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
+    c.viewAt = c.haveOffset ? at : 0;
     World& world = s.world();
     // A cell loaded from its file holds what the server has destroyed since: that is switched off, not destroyed, for
     // the server may read the cell again before this client does.

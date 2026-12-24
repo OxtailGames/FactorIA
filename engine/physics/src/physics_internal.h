@@ -62,6 +62,13 @@ struct WorldPose {
 WorldPose world_pose(const World& world, Entity e);
 // True if `e` is `ignore` or one of its descendants (false when ignore is null).
 bool entity_or_ancestor_is(const World& world, Entity e, Entity ignore);
+// Whether RaycastOptions::only / without keep a query from seeing `e`.
+inline bool left_out(const RaycastOptions& opt, Entity e) {
+    if (!opt.only.is_null() && e != opt.only) return true;
+    return !opt.without.empty() &&
+           std::binary_search(opt.without.begin(), opt.without.end(), e,
+                              [](Entity a, Entity b) { return a.bits() < b.bits(); });
+}
 
 // ------------------------------------------------------------------ 2D ----
 // Box2D's task system on fa::jobs (physics2d_tasks.cpp). Box2D splits a step into tasks (broad-phase pairs, contact

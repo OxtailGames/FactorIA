@@ -209,6 +209,10 @@ public:
     virtual bool net_predicts(Entity) const { return false; }
     // A behaviour of `by` made `e`.
     virtual void script_spawned(Entity, Entity /*by*/) {}
+    // Around a physics query a behaviour of `by` makes: a server judges it where `by`'s player saw the others
+    // (docs/MULTIPLAYER.md, "Who judges a hit"). Only called while routes_input().
+    virtual void query_begin(Entity /*by*/) {}
+    virtual void query_end() {}
     // {localPeer, peers, joined, dedicated}
     virtual Json net_status() const {
         return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}, {"dedicated", false}});

@@ -440,6 +440,8 @@ public:
     Input& input_for(Entity e) override;
     bool net_predicts(Entity e) const override;
     void script_spawned(Entity e, Entity by) override;
+    void query_begin(Entity by) override;
+    void query_end() override;
     bool net_replaces(Entity e, std::string_view component, std::string_view field) const override;
     bool net_owns(Entity e) const override;
     Json net_status() const override;

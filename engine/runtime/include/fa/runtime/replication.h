@@ -127,6 +127,8 @@ public:
     void spawned(Entity e, Entity by) override;
     // Whether `e` and its behaviours are predicted on this machine (Networked.predict).
     bool predicts(Entity e) const;
+    void past_begin(Entity by) override;
+    void past_end() override;
 
     struct State;  // internal
 

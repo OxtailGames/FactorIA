@@ -203,6 +203,20 @@ Input& read_input(Impl& I) {
     return e.is_null() ? I.host->input() : I.host->input_for(e);
 }
 
+// Around a physics query of a behaviour: in a network session a server judges it where the player of the behaviour's
+// entity saw the others (Networked.rewindHits).
+struct PastQuery {
+    explicit PastQuery(Impl& I) : host(I.host->routes_input() ? I.host : nullptr) {
+        if (host) host->query_begin(running_entity(I));
+    }
+    ~PastQuery() {
+        if (host) host->query_end();
+    }
+    PastQuery(const PastQuery&) = delete;
+    PastQuery& operator=(const PastQuery&) = delete;
+    ScriptHost* host;
+};
+
 // Whether this machine may not make a Networked entity now: a client, outside a behaviour it predicts.
 std::string_view spawn_refusal(Impl& I, Entity by) {
     const std::string_view why = client_refusal(I);
@@ -4585,6 +4599,7 @@ JSValue hit_to_js(JSContext* ctx, const std::optional<RaycastHit>& hit) {
 
 NATIVE(raycast2d) {
     SETUP;
+    const PastQuery past(*I);
     Vec2 a{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     Vec2 b{static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     RaycastOptions o;
@@ -4595,6 +4610,7 @@ NATIVE(raycast2d) {
 }
 NATIVE(raycast3d) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 o{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 3)), static_cast<float>(arg_num(ctx, argc, argv, 4)),
@@ -4614,6 +4630,7 @@ JSValue hits_to_js(JSContext* ctx, const std::vector<RaycastHit>& hits) {
 }
 NATIVE(raycast2dAll) {
     SETUP;
+    const PastQuery past(*I);
     Vec2 a{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     Vec2 b{static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     RaycastOptions o;
@@ -4625,6 +4642,7 @@ NATIVE(raycast2dAll) {
 }
 NATIVE(raycast3dAll) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 o{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     Vec3 d{static_cast<float>(arg_num(ctx, argc, argv, 3)), static_cast<float>(arg_num(ctx, argc, argv, 4)),
@@ -4649,6 +4667,7 @@ bool cast_shape_arg(Impl* I, JSContext* ctx, int argc, JSValueConst* argv, bool 
 }
 NATIVE(shapeCast2d) {  // (shape, fromX, fromY, toX, toY, mask, ignore, ignoreTriggers)
     SETUP;
+    const PastQuery past(*I);
     CastShape shape;
     JSValue exc = JS_UNDEFINED;
     if (!cast_shape_arg(I, ctx, argc, argv, false, shape, exc)) return exc;
@@ -4662,6 +4681,7 @@ NATIVE(shapeCast2d) {  // (shape, fromX, fromY, toX, toY, mask, ignore, ignoreTr
 }
 NATIVE(shapeCast3d) {  // (shape, fromX, fromY, fromZ, toX, toY, toZ, mask, ignore, ignoreTriggers)
     SETUP;
+    const PastQuery past(*I);
     CastShape shape;
     JSValue exc = JS_UNDEFINED;
     if (!cast_shape_arg(I, ctx, argc, argv, true, shape, exc)) return exc;
@@ -4947,6 +4967,7 @@ NATIVE(navBake) {  // (mesh)
 }
 NATIVE(overlapCircle) {
     SETUP;
+    const PastQuery past(*I);
     return entities_array(
         ctx, I->host->physics().overlap_circle2d(
                  W, {static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))},
@@ -4955,6 +4976,7 @@ NATIVE(overlapCircle) {
 }
 NATIVE(overlapBox) {
     SETUP;
+    const PastQuery past(*I);
     Rect r{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2)), static_cast<float>(arg_num(ctx, argc, argv, 3))};
     return entities_array(
@@ -4962,6 +4984,7 @@ NATIVE(overlapBox) {
 }
 NATIVE(overlapSphere) {
     SETUP;
+    const PastQuery past(*I);
     Vec3 c{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     return entities_array(

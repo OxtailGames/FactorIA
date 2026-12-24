@@ -156,6 +156,14 @@ bool Engine::net_predicts(Entity e) const {
     return session && session->predicts(e);
 }
 
+void Engine::query_begin(Entity by) {
+    if (impl_->netSession) impl_->netSession->past_begin(by);
+}
+
+void Engine::query_end() {
+    if (impl_->netSession) impl_->netSession->past_end();
+}
+
 void Engine::script_spawned(Entity e, Entity by) {
     if (impl_->netSession) impl_->netSession->spawned(e, by);
 }

@@ -1,6 +1,7 @@
 #include "net_predict.h"
 
 #include <chrono>
+#include <cmath>
 
 #include "fa/scene/components.h"
 #include "fa/scene/interpolation.h"
@@ -99,10 +100,14 @@ bool server_input(Replication::State& s, Peer& peer, BitReader& in) {
         return true;
     }
     InputState frames[2];
+    std::uint64_t view = 0;
     for (std::uint64_t i = 0; i < n; ++i) {
         InputState& frame = frames[i & 1];
         if (!decode_input(in, frame, i ? &frames[(i ^ 1) & 1] : nullptr, input.actions)) return false;
-        input.receive(first + i, frame);
+        // The time it drew at: usually one tick after the frame before.
+        view = in.flag() ? (view ? view + kViewSteps : 0) : in.count(kMaxView);
+        if (!in.ok()) return false;
+        input.receive(first + i, frame, view);
     }
     return true;
 }
@@ -271,6 +276,7 @@ void ClientPrediction::before_step() {
             input.acked = 0;
         }
         s_.game.input.read_state(slot.state, input.names);
+        slot.view = c.viewAt > 0 ? static_cast<std::uint64_t>(std::llround(c.viewAt * kViewSteps)) : 0;
         slot.seq = seq;
         input.newest = seq;
     }
@@ -286,10 +292,15 @@ void ClientPrediction::before_step() {
     out.varuint(first);
     out.varuint(seq - first + 1);
     const InputState* previous = nullptr;
+    std::uint64_t view = 0;
     for (std::uint64_t q = first; q <= seq; ++q) {
-        const InputState& state = input.slots[q % kInputSlots].state;
-        encode_input(out, state, previous);
-        previous = &state;
+        const InputSlot& frame = input.slots[q % kInputSlots];
+        encode_input(out, frame.state, previous);
+        previous = &frame.state;
+        const bool follows = frame.view == (view ? view + kViewSteps : 0);
+        out.flag(follows);
+        if (!follows) out.varuint(frame.view);
+        view = frame.view;
     }
     s_.send(s_.links.front(), c.server, out, Delivery::Unreliable, kStateChannel);
 }

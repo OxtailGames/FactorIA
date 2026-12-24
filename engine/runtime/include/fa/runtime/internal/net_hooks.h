@@ -25,6 +25,9 @@ public:
     virtual int adjust_steps(int steps) = 0;               // the client's clock: a step more or less, rarely
     virtual void frame_ran(double dt) = 0;  // the frame's poses are about to be drawn
     virtual void spawned(Entity e, Entity by) = 0;  // a script of `by` made `e`
+    // Around a physics query of `by`'s behaviour: a server judges it in the past (Networked.rewindHits).
+    virtual void past_begin(Entity by) = 0;
+    virtual void past_end() = 0;
 };
 
 }  // namespace fa::net
