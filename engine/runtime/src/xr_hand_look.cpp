@@ -351,11 +351,15 @@ void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints) {
     }
     const MeshRenderer* shown = std::as_const(world).get<MeshRenderer>(entity);
     if (shown && shown->mesh == id) return;
-    if (!shown) {
-        MeshRenderer& added = world.add<MeshRenderer>(entity);
-        added.color = {0.85f, 0.68f, 0.56f, 1.0f};
-        added.roughness = 0.7f;
-    }
+    // What the entity had is remembered, so no file keeps this look (xr_own_mesh, xr_added_component).
+    hand->madeRenderer = !shown;
+    hand->ownMesh = shown ? shown->mesh : std::string();
+    if (!shown)
+        world.unedited([&] {
+            MeshRenderer& added = world.add<MeshRenderer>(entity);
+            added.color = {0.85f, 0.68f, 0.56f, 1.0f};
+            added.roughness = 0.7f;
+        });
     world.get<MeshRenderer>(entity)->mesh = id;
 }
 

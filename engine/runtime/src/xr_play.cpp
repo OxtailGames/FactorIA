@@ -240,6 +240,9 @@ xr::HandState hand_state(const SimHand& s, int side, bool focused) {
     const xr::Pose grip{s.position, from_degrees(s.rotation), true, true, s.tracked};
     if (s.source == xr::HandSource::Hand) {
         out.joints = xr::make_hand(static_cast<xr::Hand>(side), grip, s.gesture, s.amount);
+        // It points as a simulated controller does, along its rotation; a tracked one's ray follows its fingers.
+        out.aim.pose = {xr::hand_aim(out.joints).position, grip.orientation, true, true, s.tracked};
+        if (s.aim) out.aim.pose = {s.aim->first, from_degrees(s.aim->second), true, true, s.tracked};
         return out;
     }
     out.controls = {s.buttons, s.trigger, s.grip, s.stick, s.pad};
@@ -653,7 +656,8 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     // rounded to what a recording keeps.
     for (std::size_t h = 0; h < data_.hands.size(); ++h) {
         xr::HandState& hand = data_.hands[h];
-        xr::complete_hand(hand, handsAsControllers_ && t.state == xr::SessionState::Focused);
+        xr::complete_hand(hand, h == 0 ? xr::Hand::Left : xr::Hand::Right,
+                          handsAsControllers_ && t.state == xr::SessionState::Focused);
         derive_velocity(hand.grip, previous_[h][0], dt);
         derive_velocity(hand.aim, previous_[h][1], dt);
         t.hands[h] = hand;
@@ -912,17 +916,35 @@ void xr_apply_head(World& world, const xr::Tracking& tracking) {
 
 void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
     const World& read = world;
-    if (tracking.state == xr::SessionState::Off || (!read.any<XRTracked>() && !read.any<XRHand>())) return;
+    if (!read.any<XRTracked>() && !read.any<XRHand>()) return;
     const Entity origin = xr_active_origin(world);
     if (origin == kNullEntity) return;
+    const bool off = tracking.state == xr::SessionState::Off;
     const float up = missing_floor(*read.get<XROrigin>(origin), tracking);
     for (Entity e : tracked_below(read, origin)) {
+        const XRTracked* followed = read.get<XRTracked>(e);
+        const XRHand* drawn = read.get<XRHand>(e);
+        const bool placed = (followed && followed->placed) || (drawn && drawn->placed);
+        // A session that ended takes every pose with it, once. A game that never had a headset loses nothing.
+        if (off && !placed) continue;
+        const bool hidden = xr_hid(read, e);
         xr::Pose pose;
         XrWhenLost whenLost = XrWhenLost::Hold;
         xr::HandJoints joints;
         const bool known = followed_pose(read, e, tracking, pose, whenLost, joints);
-        if (whenLost == XrWhenLost::Hide) {
-            if (read.info(e).active != known) world.set_active(e, known);
+        const auto note = [&world, e](bool placedNow, bool hiddenNow) {
+            if (XRTracked* t = world.get<XRTracked>(e)) t->placed = placedNow, t->hiddenByXr = hiddenNow;
+            if (XRHand* h = world.get<XRHand>(e)) h->placed = placedNow, h->hiddenByXr = hiddenNow;
+        };
+        // Only what this switched off comes back: an entity the game switched off stays off (World::set_active).
+        if (known && hidden) {
+            world.unedited([&] { world.set_active(e, true); });
+            note(true, false);
+        } else if (!known && whenLost == XrWhenLost::Hide && read.info(e).active) {
+            world.unedited([&] { world.set_active(e, false); });
+            note(false, true);
+        } else if (placed != known) {
+            note(known, hidden);
         }
         if (!known) continue;
         Vec3 position = pose.position + Vec3{0, up, 0};

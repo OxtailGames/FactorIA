@@ -254,11 +254,17 @@ void forget_instance() {
 // ---------------------------------------------------------------------------
 // Poses
 // ---------------------------------------------------------------------------
+// "quatPercent" (100): the length of every quaternion located, since a runtime's are not quite of length 1.
+XrQuaternionf sized(const XrQuaternionf& q) {
+    const float s = static_cast<float>(option("quatPercent", 100)) / 100.0f;
+    return {q.x * s, q.y * s, q.z * s, q.w * s};
+}
+
 XrPosef head_in_space(XrReferenceSpaceType space) {
     const float frame = static_cast<float>(g.frames > 0 ? g.frames - 1 : 0);
     const float yaw = (g.yaw + g.yawPerFrame * frame) * 3.14159265f / 180.0f;
     XrPosef pose{};
-    pose.orientation = {0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)};
+    pose.orientation = sized({0.0f, std::sin(yaw * 0.5f), 0.0f, std::cos(yaw * 0.5f)});
     pose.position = {g.position[0] + g.perFrame[0] * frame, g.position[1] + g.perFrame[1] * frame,
                      g.position[2] + g.perFrame[2] * frame};
     if (space == XR_REFERENCE_SPACE_TYPE_LOCAL) pose.position.y -= kEyeHeight;  // the origin is where the head began

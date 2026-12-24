@@ -80,13 +80,13 @@ TEST_CASE("xr hands: pinch, grab, what feeds the controls and the short form of 
     xr::HandState hand;
     hand.source = xr::HandSource::Hand;
     hand.joints = pinched;
-    xr::complete_hand(hand, true);
+    xr::complete_hand(hand, xr::Hand::Right, true);
     CHECK(hand.controls.trigger == doctest::Approx(1.0f));
     CHECK(hand.controls.down(xr::Button::TriggerTouch));
     CHECK(hand.grip.pose.tracked);
-    CHECK(near(hand.grip.pose.position, {0, 0, -0.04f}));
+    CHECK(near(hand.grip.pose.position, {0, -0.008f, -0.04f}));  // the skin of the palm, its radius below the joint
     CHECK(near(hand.aim.pose.position, pinched.joints[7].position));
-    xr::complete_hand(hand, false);  // a game that keeps hands apart from controllers
+    xr::complete_hand(hand, xr::Hand::Right, false);  // a game that keeps hands apart from controllers
     CHECK(hand.controls.trigger == 0.0f);
     CHECK(hand.controls.buttons == 0);
 
@@ -95,7 +95,7 @@ TEST_CASE("xr hands: pinch, grab, what feeds the controls and the short form of 
     held.source = xr::HandSource::Controller;
     held.controls.trigger = 0.3f;
     held.joints = closed;
-    xr::complete_hand(held, true);
+    xr::complete_hand(held, xr::Hand::Right, true);
     CHECK(held.controls.trigger == doctest::Approx(0.3f));
     CHECK_FALSE(held.grip.pose.positionValid);
 
@@ -332,7 +332,7 @@ TEST_CASE("xr input: tracked hands give joints, and win over the controller a ru
     REQUIRE(data.hands[1].joints.active);
     CHECK(near(data.hands[1].joints.joints[10].position, {-0.02f, 0.0f, -0.15f}));
     CHECK(data.hands[1].joints.joints[10].radius == doctest::Approx(0.01f));
-    CHECK(near(data.hands[1].grip.pose.position, {0, 0, -0.04f}));  // the palm: nothing else places the hand
+    CHECK(near(data.hands[1].grip.pose.position, {0, -0.01f, -0.04f}));  // the palm: nothing else places the hand
     CHECK(near(data.hands[1].grip.velocity, {0.0f, 0.0f, -3.0f}));
     CHECK(data.hands[0].source == xr::HandSource::None);
     CHECK_FALSE(data.hands[0].joints.active);
@@ -352,6 +352,36 @@ TEST_CASE("xr input: tracked hands give joints, and win over the controller a ru
     data = frame(session);
     CHECK(data.hands[1].source == xr::HandSource::None);
     CHECK_FALSE(data.hands[1].joints.active);
+}
+
+TEST_CASE("xr input: a runtime's quaternions that are not of length 1 are made so") {
+    Fake fake;
+    xr::Session session;
+    xr::SessionOptions options = fake.options();
+    options.eyeGaze = true;
+    SUBCASE("short") { fake.runtime.set("quatPercent", 98); }
+    SUBCASE("long") { fake.runtime.set("quatPercent", 102); }
+    fake.runtime.extension("XR_EXT_eye_gaze_interaction", 1);
+    fake.start(session, options);
+    const std::vector<float> hand = open_hand();
+    fake.runtime.profile(0, kTouch);
+    fake.runtime.joints(1, hand.data());
+    session.poll();
+    fake.place(0, {-0.2f, 1.2f, -0.4f}, 30);
+    fake.place(2, {}, 10);  // the eyes
+    const xr::FrameData data = frame(session);
+    const auto length = [](const Quat& q) { return std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w); };
+    CHECK(length(data.head.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    for (const xr::Eye& eye : data.eyes)
+        CHECK(length(eye.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(length(data.hands[0].grip.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(length(data.hands[0].aim.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    REQUIRE(data.gaze.orientationValid);
+    CHECK(length(data.gaze.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    REQUIRE(data.hands[1].joints.active);
+    for (const xr::Joint& joint : data.hands[1].joints.joints)
+        CHECK(length(joint.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    CHECK(length(data.hands[1].grip.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
 }
 
 TEST_CASE("xr input: a headset without hand tracking, and a game that does not ask for it") {

@@ -4,6 +4,7 @@
 
 #include "fa/scene/components.h"
 #include "fa/scene/follow_camera.h"
+#include "fa/scene/mesh_store.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -58,6 +59,35 @@ Entity xr_head_camera(const World& world, Entity origin) {
     if (!xrOrigin) return kNullEntity;
     if (usable_camera(world, xrOrigin->camera) && below(world, xrOrigin->camera, origin)) return xrOrigin->camera;
     return first_camera_below(world, origin);
+}
+
+namespace {
+
+// The XRHand of an entity whose MeshRenderer draws the hand of capsules, whose mesh the engine keeps under its index.
+const XRHand* capsule_hand_of(const World& world, Entity entity) {
+    const XRHand* hand = world.get<XRHand>(entity);
+    if (!hand) return nullptr;
+    const MeshRenderer* shown = world.get<MeshRenderer>(entity);
+    return shown && shown->mesh == MeshStore::keyed_id(entity.index) ? hand : nullptr;
+}
+
+}  // namespace
+
+bool xr_hid(const World& world, Entity entity) {
+    const XRTracked* tracked = world.get<XRTracked>(entity);
+    const XRHand* hand = world.get<XRHand>(entity);
+    return (tracked && tracked->hiddenByXr) || (hand && hand->hiddenByXr);
+}
+
+bool xr_added_component(const World& world, Entity entity, const TypeInfo& type) {
+    if (type.name != "MeshRenderer") return false;
+    const XRHand* hand = capsule_hand_of(world, entity);
+    return hand && hand->madeRenderer;
+}
+
+const std::string* xr_own_mesh(const World& world, Entity entity) {
+    const XRHand* hand = capsule_hand_of(world, entity);
+    return hand && !hand->madeRenderer ? &hand->ownMesh : nullptr;
 }
 
 std::vector<XrOriginProblem> xr_origin_problems(const World& world) {

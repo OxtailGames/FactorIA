@@ -1110,12 +1110,11 @@ void Engine::Impl::simulate_step() {
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
         if (netSession) netSession->before_step();
         // The head camera takes the headset's pose first, so everything below (and the scripts) reads it there.
-        if (input.xr_tracking().state != xr::SessionState::Off) {
-            xr_update_hold();
-            if (!cfg.editorMode || playWorld) {
-                xr_apply_head(world, input.xr_tracking());
-                xr_apply_tracked(world, input.xr_tracking());
-            }
+        const bool headsetOn = input.xr_tracking().state != xr::SessionState::Off;
+        if (headsetOn) xr_update_hold();
+        if (!cfg.editorMode || playWorld) {
+            if (headsetOn) xr_apply_head(world, input.xr_tracking());
+            xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.

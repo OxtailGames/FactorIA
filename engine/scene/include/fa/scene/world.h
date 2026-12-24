@@ -106,6 +106,15 @@ public:
     // increment, no allocation. A caller that writes component memory itself on behalf of an edit calls bump_revision(e).
     std::uint64_t entity_revision(Entity e) const;
     void bump_revision(Entity e);
+    // Runs `change` without moving any revision: for what the engine itself makes and takes back for a headset (the hand
+    // it draws, hiding what has no pose), which is no edit of the scene.
+    template <class F>
+    void unedited(F&& change) {
+        const bool was = set_unedited(true);
+        change();
+        set_unedited(was);
+    }
+    bool set_unedited(bool on);  // returns what it was
     // The last edit revision the world handed out: it moves when an entity is created and when any entity_revision() moves,
     // not when one is destroyed (entity_count() does). With scene_generation() it keys a cache of something read from the
     // whole scene, without walking it.

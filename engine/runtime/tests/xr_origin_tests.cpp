@@ -747,6 +747,36 @@ TEST_CASE("xr hands: XRTracked entities follow a grip, an aim and the gaze below
     CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
 }
 
+TEST_CASE("xr hands: a bare hand's grip is turned as a controller's is, so what is held there lies the same") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    const Json place = {{"position", {0.2, 1.3, -0.4}}, {"rotation", {25, -40, 70}}};
+    for (const char* side : {"left", "right"}) {
+        const xr::Hand hand = side[0] == 'l' ? xr::Hand::Left : xr::Hand::Right;
+        CAPTURE(side);
+        xr::Pose held;
+        for (const char* source : {"controller", "hand"}) {
+            CAPTURE(source);
+            Json one = place;
+            one["source"] = source;
+            call(e, "xr.simulate", hands({{side, one}}));
+            frames(e, 2);
+            const xr::Pose grip = hand_of(e, hand).grip.pose;
+            const Quat wanted = Quat::from_euler_deg({25, -40, 70});
+            const float same = std::fabs(grip.orientation.x * wanted.x + grip.orientation.y * wanted.y +
+                                         grip.orientation.z * wanted.z + grip.orientation.w * wanted.w);
+            CHECK(same == doctest::Approx(1.0f).epsilon(2e-4));
+            CHECK_VEC(grip.position, 0.2, 1.3, -0.4);
+            if (held.positionValid) {
+                CHECK_VEC(grip.position, held.position.x, held.position.y, held.position.z);
+                CHECK_VEC(grip.orientation.to_euler_deg(), held.orientation.to_euler_deg().x,
+                          held.orientation.to_euler_deg().y, held.orientation.to_euler_deg().z);
+            }
+            held = grip;
+        }
+    }
+}
+
 TEST_CASE("xr hands: a path moves them, and the poses say how fast") {
     XrGame game(kHanded, kHandedProject);
     XR_INIT(e, game);

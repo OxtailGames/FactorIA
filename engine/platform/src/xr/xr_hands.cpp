@@ -17,6 +17,12 @@ constexpr float kStraight = 0.85f, kFolded = 0.45f;         // a finger's end-to
 
 float unit(float v) { return v > 0.0f ? std::min(v, 1.0f) : 0.0f; }  // a NaN is 0
 
+// What turns a palm joint's axes into the grip pose's: +X becomes +Y (right hand) or -Y (left), +Y becomes +Z.
+Quat palm_to_grip(Hand side) {
+    const float mirror = side == Hand::Right ? 1.0f : -1.0f;
+    return Quat::axis_angle_deg({0, 0, 1}, 90.0f * mirror) * Quat::axis_angle_deg({1, 0, 0}, 90.0f);
+}
+
 float round_to(float v, double steps) {
     if (!std::isfinite(v)) return 0.0f;
     return static_cast<float>(std::round(static_cast<double>(v) * steps) / steps);
@@ -109,11 +115,18 @@ std::string_view to_string(Gesture gesture) {
     return kNames[static_cast<std::size_t>(gesture) & 3u];
 }
 
+Pose grip_from_palm(Hand side, const Pose& palm, float radius) {
+    Pose out = palm;
+    const Quat turned = normalize(palm.orientation);
+    if (palm.positionValid && palm.orientationValid) out.position += turned.rotate(Vec3{0, -radius, 0});
+    if (palm.orientationValid) out.orientation = normalize(turned * palm_to_grip(side));
+    return out;
+}
+
 HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount) {
-    // Built palm down with the fingers towards -Z, then rolled so the palm faces inwards with the thumb up, which is how
-    // a hand holds the grip pose.
+    // Built palm down with the fingers towards -Z, around its palm joint, which the grip pose places and turns.
     const float mirror = side == Hand::Right ? 1.0f : -1.0f;
-    const Quat frame = normalize(grip.orientation * Quat::axis_angle_deg({0, 0, 1}, -90.0f * mirror));
+    const Quat frame = normalize(grip.orientation * palm_to_grip(side).conjugate());
     const float t = unit(amount);
     // How far each finger bends (1: 85 degrees at each of its joints): thumb unused, index, middle, ring, little.
     float curl[kFingers] = {0, 0.1f, 0.1f, 0.12f, 0.15f};
@@ -125,9 +138,11 @@ HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount)
 
     HandJoints hand;
     hand.active = true;
+    constexpr float kPalmRadius = 0.028f;
+    const Vec3 palm{-0.003f * mirror, 0, 0.006f};
     const auto place = [&](int joint, const Vec3& local, const Quat& turn, float radius) {
         Joint& out = hand.joints[static_cast<std::size_t>(joint)];
-        out.position = grip.position + frame.rotate(local);
+        out.position = grip.position + frame.rotate(local - palm + Vec3{0, kPalmRadius, 0});
         out.orientation = normalize(frame * turn);
         out.radius = radius;
     };
@@ -164,11 +179,11 @@ HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount)
     for (int i = 0; i < 4; ++i)
         place(finger_first_joint(0) + i, lerp(root, tip, kThumbAt[i]), turn, 0.018f - 0.0035f * static_cast<float>(i));
     place(kWrist, {0, 0, 0.065f}, Quat{}, 0.024f);
-    place(kPalm, {kAcross[1] * mirror, 0, 0.006f}, Quat{}, 0.028f);
+    place(kPalm, palm, Quat{}, kPalmRadius);
     return hand;
 }
 
-void complete_hand(HandState& hand, bool asControllers) {
+void complete_hand(HandState& hand, Hand side, bool asControllers) {
     if (hand.source != HandSource::Hand) return;
     hand.controls = ControllerState{};
     if (asControllers) {
@@ -178,7 +193,7 @@ void complete_hand(HandState& hand, bool asControllers) {
     }
     if (!hand.grip.pose.positionValid && hand.joints.active) {
         const Joint& palm = hand.joints.joints[kPalm];
-        hand.grip.pose = Pose{palm.position, normalize(palm.orientation), true, true, true};
+        hand.grip.pose = grip_from_palm(side, {palm.position, palm.orientation, true, true, true}, palm.radius);
     }
     if (!hand.aim.pose.positionValid) hand.aim.pose = hand_aim(hand.joints);
 }

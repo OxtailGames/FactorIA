@@ -20,6 +20,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/water.h"
 #include "fa/scene/weather.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/ui_rect.h"
 #include "snapshot_world.h"
@@ -104,6 +105,7 @@ Mat4 compose_bone_frame(const Mat4& target, const World::BoneFrame& f, const Fee
 struct World::Impl {
     using Slot = WorldSlot;
     std::uint64_t revClock = 0;
+    bool unedited = false;  // World::unedited
 
     // The hierarchy cache (docs/design/ARCHITECTURE_CORE.md, "The hierarchy cache"): per entity index, the world matrix and the
     // "active in hierarchy" answer, each with a valid bit. Invariant: a valid entry has valid ancestors, so an
@@ -393,8 +395,10 @@ bool World::alive(Entity e) const { return impl_->alive(e); }
 std::uint64_t World::entity_revision(Entity e) const { return impl_->alive(e) ? impl_->slots[e.index].revision : 0; }
 
 void World::bump_revision(Entity e) {
-    if (impl_->alive(e)) impl_->slots[e.index].revision = ++impl_->revClock;
+    if (impl_->alive(e) && !impl_->unedited) impl_->slots[e.index].revision = ++impl_->revClock;
 }
+
+bool World::set_unedited(bool on) { return std::exchange(impl_->unedited, on); }
 
 bool World::pending_destroy(Entity e) const { return impl_->pending_destroy(e); }
 
@@ -536,6 +540,9 @@ void World::set_active(Entity e, bool active) {
     if (!alive(e)) return;
     const bool changed = impl_->info(e).active != active;
     impl_->info(e).active = active;
+    // The game's word on `active` is final: what a headset hid is no longer the engine's to bring back.
+    if (XRTracked* tracked = get<XRTracked>(e)) tracked->hiddenByXr = false;
+    if (XRHand* hand = get<XRHand>(e)) hand->hiddenByXr = false;
     impl_->dirty_active(e);
     if (changed) bump_revision(e);
 }

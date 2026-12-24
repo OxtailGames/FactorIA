@@ -227,6 +227,10 @@ xr.simulate {"path": [{"step": 30, "hands": {"right": {"position": [0.2, 1.5, -0
 xr.simulate {"gaze": {"lookAt": [0, 1, -2]}}
 ```
 
+A hand's `position` and `rotation` are those of its grip pose as OpenXR defines it, with a controller and bare alike: at
+`[0, 0, 0]` the palm faces inwards, the thumb points forward and the fingers down. A simulated hand points along its
+rotation unless `aim` says otherwise.
+
 ## Recordings, replays and rewind
 
 The pose of the head is an input of the game, like a key, and so are the controls, poses, velocities and joints of the

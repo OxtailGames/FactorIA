@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "fa/core/log.h"
+#include "fa/platform/xr_hands.h"
 
 namespace fa::xr {
 
@@ -47,8 +48,9 @@ Pose pose_from(const XrPosef& p, XrFlags64 flags) {
         pose.position = position;
         pose.positionValid = true;
     }
+    // Runtimes give quaternions that are a little off unit length, which would scale what is turned by them.
     if ((flags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0 && std::isfinite(length) && length > 0.5f) {
-        pose.orientation = orientation;
+        pose.orientation = normalize(orientation);
         pose.orientationValid = true;
     }
     pose.tracked = pose.positionValid && pose.orientationValid &&
@@ -483,7 +485,8 @@ bool SessionInput::locate_joints(Runtime& rt, int hand, XrSpace origin, XrTime t
     }
     MovingPose& grip = out.grip;
     if (!grip.pose.positionValid) {  // no controller places the hand: the palm does
-        grip.pose = pose_from(joints[0].pose, joints[0].locationFlags);
+        grip.pose = grip_from_palm(hand == 0 ? Hand::Left : Hand::Right,
+                                   pose_from(joints[0].pose, joints[0].locationFlags), out.joints.joints[0].radius);
         grip.velocityValid = (velocities[0].velocityFlags & XR_SPACE_VELOCITY_LINEAR_VALID_BIT) != 0;
         grip.angularValid = (velocities[0].velocityFlags & XR_SPACE_VELOCITY_ANGULAR_VALID_BIT) != 0;
         grip.velocity = grip.velocityValid ? vec(velocities[0].linearVelocity) : Vec3{};

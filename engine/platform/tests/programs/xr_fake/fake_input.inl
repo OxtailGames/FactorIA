@@ -367,7 +367,7 @@ XrResult FA_XRAPI_CALL fakeCreateActionSpace(XrSession session, const XrActionSp
 XrPosef fake_pose(const float position[3], float yawDegrees) {
     const float half = yawDegrees * 3.14159265f / 360.0f;
     XrPosef pose{};
-    pose.orientation = {0.0f, std::sin(half), 0.0f, std::cos(half)};
+    pose.orientation = sized({0.0f, std::sin(half), 0.0f, std::cos(half)});
     pose.position = {position[0], position[1], position[2]};
     return pose;
 }

@@ -107,7 +107,14 @@ ComponentStates register_states() {
     Registration<XRHand>(s, "XRHand")
         .keep<&XRHand::laid>("laid")
         .keep<&XRHand::meshVersion>("meshVersion")
-        .member<&XRHand::warned>("warned");
+        .member<&XRHand::warned>("warned")
+        .member<&XRHand::placed>("placed")
+        .member<&XRHand::hiddenByXr>("hiddenByXr")
+        .member<&XRHand::madeRenderer>("madeRenderer")
+        .member<&XRHand::ownMesh>("ownMesh");
+    Registration<XRTracked>(s, "XRTracked")
+        .member<&XRTracked::placed>("placed")
+        .member<&XRTracked::hiddenByXr>("hiddenByXr");
     Registration<Text>(s, "Text")
         .member<&Text::revealSeen>("revealSeen")
         .member<&Text::revealAnnounced>("revealAnnounced")
