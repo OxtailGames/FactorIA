@@ -196,8 +196,10 @@ destroys the swapchains with the session and the game goes on flat; `xr.start` m
 ### The window
 
 The window shows the mirror. While the headset paces the frames it must not wait for the monitor or slow a hidden
-window: vsync is off (`app_set_vsync`, and `Renderer::set_window_vsync` for the swapchains of Direct3D 12 and Vulkan;
-the flip model of Direct3D 11 presents with `DXGI_PRESENT_DO_NOT_WAIT`), and a minimised window does not sleep.
+window: vsync is off and a minimised window does not sleep. A window of the platform's own swapchain gets
+`app_set_vsync(false)` (the flip model of Direct3D 11 then presents with `DXGI_PRESENT_DO_NOT_WAIT`). A window of
+Direct3D 12 or Vulkan has the device's swapchain, which `app_set_vsync` does not reach and is not asked to:
+`Renderer::set_window_vsync` remakes it without vsync while the headset paces and with the game's setting afterwards.
 Closing the window quits the game, which ends the session.
 
 ## The simulated runtime

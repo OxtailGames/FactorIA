@@ -105,7 +105,9 @@ XrPlay::~XrPlay() {
 
 void XrPlay::pace(bool headsetFrame) {
     paced_ = headsetFrame;
-    if (!ownsWindow_) return;
+    // A D3D12 or Vulkan device presents with a swapchain of its own, which app_set_vsync does not reach (it only warns):
+    // Engine::Impl::xr_after_runtime tells the renderer, from paced().
+    if (!ownsWindow_ || app_window_presenter() == WindowPresenter::Device) return;
     if (headsetFrame && app_vsync()) {
         restoreVsync_ = app_set_vsync(false) || restoreVsync_;
     } else if (!headsetFrame && restoreVsync_) {
