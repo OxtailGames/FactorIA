@@ -193,9 +193,9 @@ public:
         (void)e;
         return true;
     }
-    // {localPeer, peers, joined}
+    // {localPeer, peers, joined, dedicated}
     virtual Json net_status() const {
-        return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}});
+        return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}, {"dedicated", false}});
     }
     // "host", "join", "leave", "info", "set_owner", "set_team", "set_view" or "call", with its arguments; `e` is the
     // entity it is about, or none. Answers the result, or the error for the script layer to throw.

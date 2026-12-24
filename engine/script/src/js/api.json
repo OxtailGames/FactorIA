@@ -6343,6 +6343,10 @@
        "doc": "Whether this machine decides the world: the server, or no session."
       },
       {
+       "sig": "readonly dedicated: boolean",
+       "doc": "Whether this run is a dedicated server: nobody plays at it, so no player of its own is spawned."
+      },
+      {
        "sig": "readonly localPeer: number",
        "doc": "A client's peer number; 0 on the server and with no session."
       },

@@ -3020,6 +3020,7 @@
     },
     get role() { return NET_ROLES[netRole()]; },
     get isServer() { return netRole() !== 2; },
+    get dedicated() { return N.netStatus().dedicated === true; },
     get localPeer() { return N.netStatus().localPeer; },
     get peers() { return Object.freeze(N.netStatus().peers); },
     get joined() { return N.netStatus().joined; },

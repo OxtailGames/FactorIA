@@ -358,6 +358,7 @@ int main() {
 // Desktop
 // ------------------------------------------------------------------------------------------------
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -524,6 +525,47 @@ void attach_parent_console() {
 }
 #endif
 
+// The dedicated server (--server, or fa::kServerMarkerFile next to the player): Ctrl+C, SIGINT and SIGTERM ask it to
+// end, and asked twice the process ends at once.
+std::atomic<bool> g_serverStop{false};
+std::atomic<bool> g_serverDone{false};
+
+#if defined(_WIN32)
+BOOL WINAPI on_server_console(DWORD event) {
+    if (g_serverStop.exchange(true)) return FALSE;
+    // The window closing, a log off, a shutdown: the process ends when this returns, so the server stops first.
+    if (event != CTRL_C_EVENT && event != CTRL_BREAK_EVENT)
+        for (int i = 0; i < 400 && !g_serverDone.load(); ++i) Sleep(10);
+    return TRUE;
+}
+#else
+extern "C" void on_server_signal(int sig) {
+    g_serverStop.store(true);
+    std::signal(sig, SIG_DFL);
+}
+#endif
+
+int serve(const fa::EngineConfig& cfg, fa::ServerRunOptions options) {
+    // A server's log is its standard output (and log.txt, as in a game).
+    fa::add_log_sink([](const fa::LogEntry& entry) {
+        const std::string line = fa::format_log_line(entry) + "\n";
+        std::fwrite(line.data(), 1, line.size(), stdout);
+        std::fflush(stdout);
+    });
+    fa::set_log_stderr_filter([](const fa::LogEntry&) { return false; });
+#if defined(_WIN32)
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCtrlHandler(on_server_console, TRUE);
+#else
+    std::signal(SIGINT, on_server_signal);
+    std::signal(SIGTERM, on_server_signal);
+#endif
+    options.stop = &g_serverStop;
+    const int code = fa::run_server(cfg, options);
+    g_serverDone.store(true);
+    return code;
+}
+
 // An error before the game starts (there is no log file yet): on stderr, and in a message box when nobody sees stderr.
 int startup_error(const std::string& text) {
     std::fprintf(stderr, "%s", text.c_str());
@@ -561,7 +603,7 @@ void print_usage() {
     std::puts(
         "factoria_player [projectDir | game.pak] [--scene <scene path>] [--fullscreen] [--frames N]\n"
         "                [--input <replay.json>] [--dump-state <file>] [--screenshot <file>] [--persist-storage]\n"
-        "                [--version] [--help]\n"
+        "                [--server [--port N] [--address A] [--max-peers N]] [--version] [--help]\n"
 #if defined(FA_PLAYER_LIVE)
         "                [--live <pairing file>] [--headless]\n"
         "  --live F    the development player: the pairing file of the computer (`project.live` writes it in the "
@@ -593,6 +635,12 @@ void print_usage() {
         "--headless\n"
         "              --frames N`, so a shipped build can be checked by script and compared with the editor's run;\n"
         "              exit 0, 1 when a script failed, 2 for a missing or bad file\n"
+        "  --server    a dedicated server: no window, no GPU, no sound; it hosts the multiplayer session with "
+        "factoria.json\n"
+        "              \"net\": {\"server\"}, logs to stdout and ends cleanly on Ctrl+C or SIGTERM. --port, --address "
+        "(default\n"
+        "              \"*\": every address), --max-peers and --scene win over the project; --frames N stops after N "
+        "steps.\n"
         "  --version   print the engine version (the one `factoria version` prints) and exit");
 }
 
@@ -613,6 +661,9 @@ int main(int argc, char** argv) {
     int frames = 0;
     std::string inputArg, dumpStateArg, screenshotArg;
     bool persistStorage = false;
+    bool serverFlag = false;
+    fa::ServerRunOptions server;
+    server.host = fa::Json::object();
 #if defined(FA_PLAYER_LIVE)
     std::string liveArg;
     bool headlessLive = false;
@@ -639,6 +690,26 @@ int main(int argc, char** argv) {
                 return 2;
             }
 #endif
+        } else if (a == "--server") {
+            serverFlag = true;
+        } else if (a == "--port" || a == "--max-peers") {
+            const bool port = a == "--port";
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            char* end = nullptr;
+            const long n = std::strtol(value.c_str(), &end, 10);
+            if (value.empty() || *end != 0 || n < (port ? 0 : 1) || n > (port ? 65535 : 256)) {
+                std::fprintf(stderr, "error: %s needs a whole number from %s, e.g. %s\n", a.c_str(),
+                             port ? "0 to 65535" : "1 to 256", port ? "--port 7777" : "--max-peers 16");
+                return 2;
+            }
+            server.host[port ? "port" : "maxPeers"] = static_cast<int>(n);
+        } else if (a == "--address") {
+            const std::string value = i + 1 < argc ? argv[++i] : "";
+            if (value.empty()) {
+                std::fprintf(stderr, "error: --address needs a value, e.g. --address 127.0.0.1\n");
+                return 2;
+            }
+            server.host["address"] = value;
         } else if (a == "--scene") {
             if (i + 1 >= argc) {
                 std::fprintf(stderr, "error: --scene needs a value, e.g. --scene scenes/main.scene.json\n");
@@ -752,6 +823,17 @@ int main(int argc, char** argv) {
     const stdfs::path exeDir = executable_dir();
     const bool inBundle = in_macos_bundle(exeDir);
     const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
+    const bool serverMode = serverFlag || (!exeDir.empty() && stdfs::is_regular_file(exeDir / fa::kServerMarkerFile, ec));
+    if (!serverMode && !server.host.empty()) {
+        std::fprintf(stderr, "error: --port, --address and --max-peers belong to a dedicated server.\nhint: e.g. "
+                             "factoria_player --server --port 7777\n");
+        return 2;
+    }
+    if (serverMode && (checkRun || fullscreen)) {
+        std::fprintf(stderr, "error: a dedicated server has no window: --input, --dump-state, --screenshot and "
+                             "--fullscreen are not for it.\nhint: e.g. factoria_player --server --frames 600\n");
+        return 2;
+    }
     stdfs::path nextToExe, nextToExePlugins;
     if (exeDir.empty()) {
         // The executable's folder is unknown: no pack, game folder or plugin beside it can be told from the current folder's.
@@ -813,14 +895,15 @@ int main(int argc, char** argv) {
         // Printed once the run is settled (flush_ignored below): the Vulkan player may still hand the game to the OpenGL
         // one, which prints them itself.
         if (!projectArg.empty()) ignored.push_back(std::string(why) + " (the argument '" + projectArg + "')");
-        if (!scene.empty()) ignored.push_back(std::string(why) + " (--scene " + scene + ")");
+        // A server's operator owns it: the scene it runs is theirs to choose, among those of the pack.
+        if (!scene.empty() && !serverMode) ignored.push_back(std::string(why) + " (--scene " + scene + ")");
         if (has_project(exeDir / "game") || (inBundle && has_project(resources / "game")))
             ignored.push_back(std::string(why) + " (the loose game folder next to it)");
         packFile = nextToExe;
         projectDir = nextToExe.parent_path() / "game";
         pluginDir = nextToExePlugins;
         fromExport = true;
-        scene.clear();
+        if (!serverMode) scene.clear();
     } else if (!projectArg.empty()) {
         if (stdfs::is_regular_file(projectArg, ec)) {  // factoria_player path/to/game.pak
             packFile = projectArg;
@@ -901,11 +984,12 @@ int main(int argc, char** argv) {
         // OpenGL backend, so its state and pixels match that run byte for byte; FA_GPU_BACKEND=vulkan (or the game's
         // renderBackend) still checks the Vulkan path.
         cfg.gpuBackendAuto = checkRun ? fa::GpuBackend::Default : fa::GpuBackend::Vulkan;
-        const stdfs::path glPlayer = fa::gl_player_path();
+        const stdfs::path glPlayer = serverMode ? stdfs::path() : fa::gl_player_path();  // a server draws nothing
         const std::vector<std::string> args(argv, argv + argc);
         std::string vulkanFailure;
         const fa::GpuLaunchDecision launch =
-            vulkan_player_decision(cfg, *proj, !glPlayer.empty(), checkRun, &vulkanFailure);
+            serverMode ? fa::GpuLaunchDecision{}
+                       : vulkan_player_decision(cfg, *proj, !glPlayer.empty(), checkRun, &vulkanFailure);
         bool execFailed = false;
         if (launch.action != fa::GpuLaunchAction::Stay) {
             const bool fallback = launch.action == fa::GpuLaunchAction::FallBackToGl;
@@ -937,6 +1021,10 @@ int main(int argc, char** argv) {
             return startup_error(said + "\n");
         }
         return startup_error("error: " + proj.error().to_string() + "\n");
+    }
+    if (serverMode) {
+        server.frames = frames;
+        return serve(cfg, std::move(server));
     }
     if (checkRun) {
         // The same path as `factoria run --headless --frames N` (tools/cli/src/common.cpp apply_headless_config): the same

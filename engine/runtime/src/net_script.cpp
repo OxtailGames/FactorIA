@@ -157,10 +157,14 @@ bool Engine::net_owns(Entity e) const {
 
 Json Engine::net_status() const {
     const net::Replication* session = running(*this);
-    if (!session) return ScriptHost::net_status();
+    Json status = ScriptHost::net_status();
+    status["dedicated"] = impl_->cfg.dedicatedServer;
+    if (!session) return status;
     const bool server = session->role() == net::SessionRole::Server;
-    return Json::object(
-        {{"localPeer", session->local_peer()}, {"peers", session->peers()}, {"joined", server || session->joined()}});
+    status["localPeer"] = session->local_peer();
+    status["peers"] = session->peers();
+    status["joined"] = server || session->joined();
+    return status;
 }
 
 Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e) {

@@ -381,6 +381,45 @@ Result<void> read_double(const Json& obj, const char* key, std::string_view ptr,
         if (!r_.ok()) return r_.error();                                                                               \
     } while (0)
 
+// "net": {"server": {...}}: net.host's options and the scene of a dedicated server, checked here so that a wrong one is
+// found before the server is exported or started. The ranges are net.host's own.
+template <class At>
+Result<void> check_net_server(const Json& server, const At& where) {
+    const std::string base = "/net/server";
+    if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
+    static const std::vector<std::string> keys = {"port",    "address", "radius",  "maxPeers", "kilobytesPerSecond",
+                                                  "sendRate", "scene"};
+    static constexpr struct {
+        const char* key;
+        double min, max;
+        bool whole;
+    } numbers[] = {{"port", 0, 65535, true},
+                   {"radius", 0, 1'000'000, false},
+                   {"maxPeers", 1, 256, true},
+                   {"kilobytesPerSecond", 1, 100'000, true},
+                   {"sendRate", 1, 120, true}};
+    for (auto e = server.begin(); e != server.end(); ++e) {
+        const std::string ptr = base + "/" + e.key();
+        if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
+            return make_error(where(ptr) + ": there is no setting '" + e.key() + "'",
+                              did_you_mean(e.key(), keys));
+        if (e.key() == "address" || e.key() == "scene") {
+            if (!e->is_string() || e->template get<std::string>().empty())
+                return field_error(ptr, "a non-empty string", *e);
+            continue;
+        }
+        for (const auto& n : numbers) {
+            if (e.key() != n.key) continue;
+            const double d = e->is_number() ? e->template get<double>() : std::nan("");
+            if (!(d >= n.min && d <= n.max) || (n.whole && d != std::floor(d)))
+                return field_error(ptr,
+                                   std::format("a{} number from {} to {}", n.whole ? " whole" : "", n.min, n.max), *e,
+                                   "Remove the field to use net.host's default.");
+        }
+    }
+    return {};
+}
+
 // "world": {"floatingOrigin": {...}} (docs/BIG_WORLDS.md): a number in a range, a name that fits, else an error with the pointer.
 Result<void> read_floating_origin(const Json& fo, FloatingOriginSettings& out) {
     const std::string base = "/world/floatingOrigin";
@@ -871,6 +910,17 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 "Do not write it by hand: delete the field and run `factoria call "
                 "project.create_storage_secret` for a random one (saves written with the old secret cannot "
                 "be opened afterwards).");
+    }
+    if (auto it = j.find("net"); it != j.end() && !it->is_null()) {
+        if (!it->is_object()) return field_error("/net", "an object like {\"server\": {\"port\": 7777}}", *it);
+        for (auto e = it->begin(); e != it->end(); ++e)
+            if (e.key() != "server")
+                return make_error(at("/net/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                                  did_you_mean(e.key(), std::vector<std::string>{"server"}));
+        if (auto server = it->find("server"); server != it->end() && !server->is_null()) {
+            FA_TRY(check_net_server(*server, [](std::string_view p) { return at(p); }));
+            s.netServer = *server;
+        }
     }
     if (auto it = j.find("runtime"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/runtime", "an object like {\"jobThreads\": \"auto\"}", *it);
@@ -1922,6 +1972,27 @@ constexpr const char* kSchemaText =
               "default": "camera",
               "description": "What is measured from the origin: \"camera\" (the active 3D camera) or \"entity:<id>\" (the entity with that id, e.g. \"entity:player\"). Default \"camera\"."
             }
+          }
+        }
+      }
+    },
+    "net": {
+      "type": "object",
+      "description": "Multiplayer (docs/MULTIPLAYER.md).",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "What a player started as a dedicated server hosts with: net.host's options and the scene. Command-line arguments win over these.",
+          "additionalProperties": false,
+          "properties": {
+            "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "UDP port (default 7777, 0 takes a free one)."},
+            "address": {"type": "string", "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."},
+            "radius": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."},
+            "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
+            "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
+            "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},
+            "scene": {"type": "string", "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."}
           }
         }
       }
