@@ -24,7 +24,8 @@ HRESULT guarded(const Call& c) {
 #if defined(_MSC_VER)
     __try {
         return c.compile(c.source, c.size, c.name, nullptr, nullptr, c.entry, c.target, c.flags, 0, c.code, c.messages);
-    } __except (GetExceptionCode() == EXCEPTION_STACK_OVERFLOW ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+    } __except (GetExceptionCode() == EXCEPTION_STACK_OVERFLOW ? EXCEPTION_EXECUTE_HANDLER
+                                                               : EXCEPTION_CONTINUE_SEARCH) {
         // The thread ends right after this, so its spent guard page needs no reset. What the compiler had allocated is lost.
         return kD3dCompileOverflow;
     }
@@ -56,11 +57,11 @@ HRESULT d3d_compile(D3dCompileFn compile, const std::string& source, const char*
     call.flags = (flags & ~UINT(D3DCOMPILE_OPTIMIZATION_LEVEL3)) | D3DCOMPILE_SKIP_OPTIMIZATION;
     hr = on_own_thread(call, stackBytes);
     log(LogLevel::Warn, "render",
-        hr == kD3dCompileOverflow
-            ? std::string("the HLSL compiler ran out of stack on a ") + target +
-                  " shader, with and without its optimizer. Hint: make the shader simpler (fewer nested loops and calls)."
-            : std::string("the HLSL compiler ran out of stack optimizing a ") + target +
-                  " shader; it was compiled without the optimizer.");
+        hr == kD3dCompileOverflow ? std::string("the HLSL compiler ran out of stack on a ") + target +
+                                        " shader, with and without its optimizer. Hint: make the shader simpler (fewer "
+                                        "nested loops and calls)."
+                                  : std::string("the HLSL compiler ran out of stack optimizing a ") + target +
+                                        " shader; it was compiled without the optimizer.");
     return hr;
 }
 
