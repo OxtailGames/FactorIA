@@ -348,11 +348,16 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         a.trimRoll = trimR;
         const float brakeP = clamp(2.5f * forwards, -tilt, tilt) * handsP;
         const float brakeR = clamp(2.5f * sideways, -tilt, tilt) * handsR;
+        // Short of the thrust that carries the weight, the aid eases the stick off: it gives up speed, not height.
+        const float weight = b.mass * b.gravity;
+        const float reach =
+            weight > 0.0f ? saturate((total * std::max(b.up.y, 0.0f) / weight - 1.05f) / 0.2f) : 1.0f;
+        const float lean = tilt * lerp(1.0f, reach, aid);
         float level = 0.0f;  // the bank that carries the push of the tail rotor
         if (tail && arm > 0.1f && b.gravity > 0.0f)
             level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
-        const float pitchError = (p * tilt + brakeP + trimP - theta) * kDegToRad;
-        const float rollError = (r * tilt - brakeR - trimR + level - phi) * kDegToRad;
+        const float pitchError = (p * lean + brakeP + trimP - theta) * kDegToRad;
+        const float rollError = (r * lean - brakeR - trimR + level - phi) * kDegToRad;
         const float turnRate = -dot(b.spin, b.up);
         const float wantPitch = b.inertia.x * (6.0f * pitchError - 4.5f * dot(b.spin, b.right));
         const float wantRoll = b.inertia.z * (6.0f * rollError - 4.5f * dot(b.spin, b.forward));
