@@ -1317,17 +1317,21 @@ constexpr const char* kVehicleReplayHash = "cd25a84277f5ed41";
 
 struct VehicleReplay {
     std::string hash;
-    int airSteps = 0;      // steps with no wheel on the ground
+    int airSteps = 0;  // steps with no wheel on the ground
     float topSpeed = 0.0f;
     float endSpeed = 0.0f;
-    float turned = 0.0f;   // how far right of its start line it ended
+    float turned = 0.0f;  // how far right of its start line it ended
 };
 
 VehicleReplay vehicle_replay() {
     Car spec;
-    spec.vehicle = Json::object(
-        {{"abs", 1}, {"tractionControl", 0.6}, {"stability", 0.5}, {"steerAssist", 0.5}, {"airControl", 0.6},
-         {"steerRise", 3.5}, {"steerFall", 6}});
+    spec.vehicle = Json::object({{"abs", 1},
+                                 {"tractionControl", 0.6},
+                                 {"stability", 0.5},
+                                 {"steerAssist", 0.5},
+                                 {"airControl", 0.6},
+                                 {"steerRise", 3.5},
+                                 {"steerFall", 6}});
     // A ramp of 8 degrees whose low edge is at the ground, 26 m ahead of the car (-Z is forwards and uphill).
     const Json ramp = Json::object(
         {{"id", "ramp"},
