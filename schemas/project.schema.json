@@ -150,6 +150,58 @@
         }
       }
     },
+    "surfaces": {
+      "type": "object",
+      "description": "Ground surfaces a wheel can roll on, by name: changes to the built-ins (asphalt, dirt, grass, sand, gravel, snow, ice and their wet forms, as wetAsphalt) and new ones. Collider3D.surface and a Terrain layer's surface name them (docs/VEHICLES.md, \"Surfaces\").",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The built-in surface the entry starts from. Default: the built-in of the same name, else asphalt."
+          },
+          "grip": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Times the friction of the tyre."
+          },
+          "rollingResistance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Force against the roll, as a share of the load on the wheel."
+          },
+          "loose": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much a tyre's loose-ground factor counts on it."
+          },
+          "dust": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much dust or spray a rolling wheel raises."
+          },
+          "dustColor": {
+            "description": "Color of the dust: \"#rrggbb\" or [r, g, b, a]."
+          },
+          "markColor": {
+            "description": "Color of a skid mark, alpha = how much it shows: \"#rrggbbaa\" or [r, g, b, a]."
+          },
+          "sound": {
+            "type": "string",
+            "description": "The family of its tyre sound (tarmac, gravel, mud, grass, sand, snow, ice) or a sound file."
+          },
+          "wet": {
+            "type": "string",
+            "description": "The surface this one becomes in the rain; \"\" = the weather does not wet it."
+          }
+        }
+      }
+    },
     "physics": {
       "type": "object",
       "description": "Simulation settings.",

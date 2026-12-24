@@ -58,6 +58,8 @@ void register_data_authoring_commands(
         impl);  // data_commands.cpp: data.create, data.set, data.add, data.remove, data.rename_row, data.import_csv, ...
 void register_bones_commands(Engine& engine, Engine::Impl& impl);    // bones_commands.cpp: bones.create, skin.*
 void register_ragdoll_commands(Engine& engine, Engine::Impl& impl);  // ragdoll_commands.cpp: ragdoll.create
+void register_vehicle_commands(Engine& engine,
+                               Engine::Impl& impl);  // vehicle_commands.cpp: vehicle.create, vehicle.apply_preset
 void register_soft_body_commands(Engine& engine,
                                  Engine::Impl& impl);  // soft_body_commands.cpp: softbody.outline_from_sprite
 void register_vfx_review_commands(Engine& engine,

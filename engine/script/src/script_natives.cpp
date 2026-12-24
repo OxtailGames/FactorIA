@@ -4929,6 +4929,14 @@ NATIVE(physicsForceAt) {  // (entity, fx, fy, fz, px, py, pz)
     return JS_UNDEFINED;
 }
 
+NATIVE(physicsSleeping) {  // (entity)
+    SETUP;
+    Entity e;
+    JSValue exc = JS_UNDEFINED;
+    if (!need_entity(I, ctx, argc > 0 ? argv[0] : JS_UNDEFINED, e, exc)) return exc;
+    return JS_NewBool(ctx, I->host->physics().sleeping(e));
+}
+
 NATIVE(
     moveCharacter) {  // (entity, dx, dy, dz) -> { position, moved, isGrounded, groundNormal, ground, hitWall, hitCeiling }
     SETUP;
@@ -6891,6 +6899,7 @@ const Reg kRegs[] = {
     R(overlapBox, 5),
     R(physicsApply, 5),
     R(physicsForceAt, 7),
+    R(physicsSleeping, 1),
     R(cameraMain, 0),
     R(cameraAll, 0),
     R(cameraAt, 2),

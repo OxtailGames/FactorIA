@@ -2198,6 +2198,21 @@ TEST_CASE("3d continuous collision: two spheres at 60 m/s head-on never pass thr
     }
 }
 
+TEST_CASE("3d sleep: a kinematic body wakes and pushes a sleeping box when no other dynamic body is awake") {
+    for (const float speed : {1.0f, 40.0f}) {
+        Sim s;
+        add_box3(s.world, "floor", {0, -0.5f, 0}, {100, 1, 20}, BodyType::Static, true);
+        Entity box = add_box3(s.world, "box", {0, 0.5f, 0}, {1, 1, 1}, BodyType::Dynamic, true);
+        s.run(120);
+        REQUIRE(s.physics.sleeping3d(box));
+        Entity pusher = add_box3(s.world, "pusher", {-4, 0.5f, 0}, {0.2f, 0.8f, 0.8f}, BodyType::Kinematic, true);
+        s.world.get<RigidBody3D>(pusher)->velocity = {speed, 0, 0};
+        s.run(speed > 10.0f ? 12 : 240);
+        CHECK(pos_of(s.world, box).x > 0.2f);
+        CHECK(pos_of(s.world, box).x > pos_of(s.world, pusher).x + 0.4f);  // in front of it, never passed through
+    }
+}
+
 TEST_CASE("3d continuous collision: a kinematic wall at 40 m/s pushes a resting sphere and never ends up behind it") {
     for (int i = 0; i < 200; ++i) {
         Sim s;

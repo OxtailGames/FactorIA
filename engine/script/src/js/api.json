@@ -667,6 +667,10 @@
        "doc": "Single-tile access to this entity's Tilemap component (getTile, setTile, width, height) and the cell <-> world conversion for both projections (cellAt, cellToWorld). Throws if the entity has no Tilemap; entity.get(\"Tilemap\") answers null instead."
       },
       {
+       "sig": "readonly vehicle: VehicleAPI",
+       "doc": "Drives this entity's Vehicle component (throttle, brake, steer, speed, gear, events). Throws if the entity has no Vehicle; entity.get(\"Vehicle\") answers null instead."
+      },
+      {
        "sig": "readonly video: VideoAPI",
        "doc": "Playback of this entity's Video component (play, pause, stop, seek, time, duration, the \"ended\" event). Throws if the entity has no Video; entity.get(\"Video\") answers null instead."
       },
@@ -1929,11 +1933,15 @@
       },
       {
        "sig": "applyForceAtPoint(entity: Entity, force: Vec3Like, point: Vec3Like): void",
-       "doc": "Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it."
+       "doc": "Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre of mass) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it."
       },
       {
        "sig": "applyTorque(entity: Entity, torque: Vec3Like): void",
        "doc": "Torque (newton metres, world axes) on a dynamic 3D body for the current step. Bodies that do not turn (lockRotation, a rolling sphere) and 2D bodies ignore it."
+      },
+      {
+       "sig": "isSleeping(entity: Entity): boolean",
+       "doc": "Whether the dynamic body (2D or 3D) of the entity is asleep: at rest, not simulated until something moves, hits or wakes it. False for an entity without a dynamic body."
       },
       {
        "sig": "setVelocity(entity: Entity, v: Vec3Like): void",
@@ -6243,6 +6251,85 @@
      "name": "i18n",
      "type": "I18nAPI",
      "doc": "Localization: t(key, args), number, duration, language, setLanguage, languages, systemLanguages, on(\"change\") (docs/LOCALIZATION.md)."
+    },
+    {
+     "kind": "interface",
+     "name": "VehicleAPI",
+     "doc": "Drives an entity with a Vehicle component and its Wheel children (entity.vehicle; docs/VEHICLES.md). The engine simulates it in the fixed step with the 3D physics. Write the inputs from a script, or name input actions in Vehicle.inputActions. Example: `const car = world.find(\"car\").vehicle; car.throttle = 1; car.steer = -0.3; car.on(\"landed\", (e) => audio.play(\"assets/thud.wav\"));`",
+     "members": [
+      {
+       "sig": "throttle: number",
+       "doc": "Accelerator, 0..1. It stays until written again; an action named in Vehicle.inputActions overwrites it from the player's device every step."
+      },
+      {
+       "sig": "brake: number",
+       "doc": "Brake pedal, 0..1. An automatic with autoReverse: held while stopped it engages reverse, and then it is the accelerator backwards."
+      },
+      {
+       "sig": "steer: number",
+       "doc": "-1 full left .. 1 full right. The wheels turn at Vehicle.steerRate, and less at speed."
+      },
+      {
+       "sig": "handbrake: number",
+       "doc": "Handbrake, 0..1, on the wheels that take it."
+      },
+      {
+       "sig": "clutch: number",
+       "doc": "Clutch pedal, 0..1 (1 = pressed, the engine turns free)."
+      },
+      {
+       "sig": "gear: number",
+       "doc": "The gear asked for: -1 reverse, 0 neutral, 1 and up (an automatic: 1 = drive)."
+      },
+      {
+       "sig": "readonly speed: number",
+       "doc": "Speed along the vehicle's forward axis, m/s; negative backwards."
+      },
+      {
+       "sig": "readonly speedKmh: number",
+       "doc": "speed in km/h."
+      },
+      {
+       "sig": "readonly rpm: number",
+       "doc": "Engine speed."
+      },
+      {
+       "sig": "readonly currentGear: number",
+       "doc": "The gear engaged now (during a shift, the one it left or 0)."
+      },
+      {
+       "sig": "readonly grounded: boolean",
+       "doc": "Whether any wheel touched the ground in the last fixed step."
+      },
+      {
+       "sig": "info(): Record<string, any>",
+       "doc": "What the vehicle.info command says: speed, rpm, gear, inputs, sleeping, each wheel (surface, load, slip) and `why`, the reasons a still vehicle does not move."
+      },
+      {
+       "sig": "resetUpright(yaw?: number): void",
+       "doc": "Puts the vehicle back on its wheels, still, keeping its heading unless `yaw` (degrees) is given."
+      },
+      {
+       "sig": "teleport(position: Vec3Like, yaw?: number): void",
+       "doc": "Moves it to a world position, upright and still. Its models do not interpolate across the jump."
+      },
+      {
+       "sig": "setWheelEnabled(wheel: Entity | string, enabled: boolean): void",
+       "doc": "Takes a wheel off (it carries, drives and brakes nothing) or puts it back."
+      },
+      {
+       "sig": "hitch(options?: { other?: Entity | string; range?: number }): { trailer: string; tractor: string; hitch: string; distance: number }",
+       "doc": "Couples this vehicle (a trailer or a tractor) with the nearest free hitch within `range` metres (1 by default, at most 5), or with `other`, without a jump. Throws when nothing is in range or the trailer is turned past its joint's limits. See vehicle.hitch."
+      },
+      {
+       "sig": "unhitch(): string[]",
+       "doc": "Uncouples this vehicle from what pulls it, or every trailer coupled to it when nothing does; returns the ids of the trailers."
+      },
+      {
+       "sig": "on(event: 'gear' | 'landed' | 'upset', fn: (data: any) => void): () => void",
+       "doc": "This vehicle's events, in the fixed step: gear {id, from, gear}; landed {id, airTime, impact} after all wheels were off the ground for 0.25 s or more (impact: downward speed, m/s); upset {id} after 1 s nearly still on its side or roof. Returns a function that stops listening. world.on('vehicle.landed', ...) hears every vehicle."
+      }
+     ]
     },
     {
      "kind": "interface",

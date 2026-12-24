@@ -340,7 +340,8 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
                     "Terrain.layers has " + std::to_string(t.layers.size()) + " layers, but the most is " +
                         std::to_string(kMaxTerrainLayers),
                     "Merge layers: a terrain paints up to 8, 4 per splat map.");
-        const std::vector<std::string> known = {"albedo", "normal", "tileSize", "roughness", "metallic", "normalScale"};
+        const std::vector<std::string> known = {"albedo",   "normal",      "tileSize", "roughness",
+                                                "metallic", "normalScale", "surface"};
         for (std::size_t i = 0; i < t.layers.size(); ++i) {
             const Json& l = t.layers[i];
             const std::string at = "/layers/" + std::to_string(i), what = "Terrain.layers[" + std::to_string(i) + "]";
@@ -361,6 +362,10 @@ std::vector<WorldProblem> terrain_problems(const Terrain3D& t) {
             check_number(out, l, "roughness", at, 0.0, 1.0, what);
             check_number(out, l, "metallic", at, 0.0, 1.0, what);
             check_number(out, l, "normalScale", at, 0.0, 4.0, what);
+            if (l.contains("surface") && !l["surface"].is_string())
+                problem(out, true, at + "/surface",
+                        what + " \"surface\" must be the name of a surface, got " + describe_json_value(l["surface"]),
+                        "Write for example \"surface\": \"grass\" (docs/VEHICLES.md).");
             unknown_keys(out, l, at, known, what);
         }
         if (t.splatMaps.is_array() && !t.splatMaps.empty() && t.layers.size() > 4 * t.splatMaps.size())
@@ -768,7 +773,9 @@ static void register_terrain_components(TypeRegistry& r) {
                "\"terrain/grass_n.png\", \"tileSize\": 4, \"roughness\": 0.9, \"metallic\": 0, \"normalScale\": 1}. "
                "`albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of "
                "the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); "
-               "normalScale 0..4 (default 1). All the albedo textures must share one size (at most 4096 x 4096), and "
+               "normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... "
+               "as Collider3D.surface; none = asphalt). "
+               "All the albedo textures must share one size (at most 4096 x 4096), and "
                "so must all "
                "the normal textures: the layers are packed into texture arrays (8 layers of separate textures would "
                "need more than the 16 sampler pairs a shader stage can read). A size that differs from the first "

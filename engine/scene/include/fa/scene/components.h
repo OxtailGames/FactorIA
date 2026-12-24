@@ -2632,6 +2632,8 @@ struct RigidBody3D {
     float angularDamping = 0.0f;    // rotation drag (>= 0): angularVelocity decays by 1 / (1 + dt * damping) per step
     bool lockRotation = false;      // contacts never spin the body (characters, upright crates, sliding balls)
     float chainDrag = 1.0f;         // extra damping (1/s) of a dynamic body in a chain of 3+ jointed bodies; 0 = off
+    Vec3 centerOfMass{0, 0, 0};  // of a dynamic body, from the centre of the collider, on the entity's axes (x scale)
+    Vec3 inertiaScale{1, 1, 1};  // multiplies the inertia about each of the body's own axes (0.001..1000)
 };
 
 // Box and Sphere are the primitive shapes; Capsule is a segment along the entity's local Y plus a radius; Convex is the
@@ -2654,6 +2656,7 @@ struct Collider3D {
     bool navObstacle = false;    // left out of the NavMesh3D bake; blocks the cells it covers while it is there
     bool navWalkable = false;    // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
     std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
+    std::string surface;         // what a wheel meets on it (fa/scene/surface.h); "" = asphalt
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with
@@ -2983,6 +2986,7 @@ struct SceneSettings {
     SceneFilter retro3dFilter = SceneFilter::Linear;  // sampler of the base texture of meshes
     std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
+    std::int32_t skidMarkPoints = 4000;               // M122: points of all the vehicles' skid marks together; 0 = none
 };
 
 // M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with

@@ -16,9 +16,11 @@
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/scene/follow_camera.h"
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
+#include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/voxel_grid.h"
@@ -4529,7 +4531,17 @@ static void register_physics3d(TypeRegistry& r) {
                "jointed dynamic bodies, so that a rope bridge settles. Such a body falls and swings slower than a free "
                "one (at about 10 m/s at most with 1). 0 turns it off: use it for ragdolls and chains that must swing "
                "or fall at full speed. Default 1; no effect outside such a chain.")
-        .range(0, 1000);
+        .range(0, 1000)
+        .field("centerOfMass", &RigidBody3D::centerOfMass,
+               "Where the centre of mass is, as an offset from the centre of the Collider3D on the entity's own axes, "
+               "multiplied by Transform.scale (like the collider's offset). 0,0,0 (default) is the centre of the "
+               "collider. A dynamic body turns about it: forces, contacts and joints act around it. Lower it to keep a "
+               "vehicle from rolling over. linearVelocity is the velocity of this point. No effect on a body physics "
+               "does not turn (kinematic, static, a character, lockRotation without joints, a rollWithMotion sphere).")
+        .field("inertiaScale", &RigidBody3D::inertiaScale,
+               "Multiplies the inertia about each of the body's own axes (x, y, z), which the collider and the mass "
+               "give: 2 takes twice the torque to spin up about that axis. Default 1,1,1; each is limited to "
+               "0.001..1000.");
 
     r.add<Collider3D>(
          "Collider3D",
@@ -4587,6 +4599,12 @@ static void register_physics3d(TypeRegistry& r) {
                "between them, whatever their layer and mask say (the bones of one ragdoll, the parts of one machine). "
                "Raycasts, shape casts and overlap queries still find them. A CharacterController3D has no group: keep "
                "it off its own bone colliders with layer and mask. Empty = no group.")
+        .field(
+            "surface", &Collider3D::surface,
+            "The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet "
+            "forms (wetAsphalt...) or one of \"surfaces\" in factoria.json (docs/VEHICLES.md). It sets grip, rolling "
+            "resistance, dust and marks; it is not derived from friction and does not change how bodies slide. "
+            "Empty = asphalt.")
         .field("navObstacle", &Collider3D::navObstacle,
                "true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): "
                "it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the "
@@ -6619,6 +6637,9 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
     register_water_components(r, fs);            // fa/scene/water.h (M109): Water needs Mesh3D, Buoyancy Physics3D
+    register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
+    if (feature_on(fs, Feature::Mesh3D))
+        register_follow_camera_components(r);  // fa/scene/follow_camera.h (M122): a 3D camera
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
@@ -7195,7 +7216,11 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 8)
         .field("retro3dColorDither", &SceneSettings::retro3dColorDither,
                "Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth "
-               "quantises. false (default) = none. Only matters where the colour depth is above 0.");
+               "quantises. false (default) = none. Only matters where the colour depth is above 0.")
+        .field("skidMarkPoints", &SceneSettings::skidMarkPoints,
+               "Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. "
+               "4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, \"Feel\").")
+        .range(0, 20000);
 
     // M103.4: fog-of-war memory of one viewer.
     r.add<TileMemory>(

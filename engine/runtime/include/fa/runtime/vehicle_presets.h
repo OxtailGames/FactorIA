@@ -1,0 +1,63 @@
+// Vehicle presets: the numbers of a kind of vehicle (engine, gearbox, suspension, brakes, tyres, and the size of a
+// plain stand-in) and three feels that retune any of them. They are data (engine/runtime/data/vehicle_presets.json),
+// embedded in the binary; vehicle.create and vehicle.apply_preset (tools/authoring) write them into the Vehicle and
+// Wheel components. docs/VEHICLES.md.
+#pragma once
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/core/math.h"
+
+namespace fa {
+
+// One box of the stand-in vehicle.create builds when there is no model.
+struct VehicleBox {
+    std::string name;
+    Vec3 size{};
+    Vec3 centre{};  // from the middle of the vehicle on the ground
+};
+
+struct VehiclePreset {
+    std::string name, doc;
+    Vec3 size{};  // width, height from the ground, length of the vehicle the numbers were written for
+    float clearance = 0, wheelRadius = 0, wheelWidth = 0, rearWheelWidth = 0;
+    float track = 0;           // between the wheel centres of an axle; 0 = one wheel on the centre line
+    std::vector<float> axles;  // position of each axle along the vehicle, front (negative) first
+    float mass = 0, comHeight = 0, frontWeight = 0.5f;
+    float hitchHeight = 0;  // height of the `hitch` entity at the back; 0 = none
+    std::vector<VehicleBox> boxes;
+    Json fields;  // {"Vehicle": {...}, "Wheel": {...}, "frontWheel": {...}, "rearWheel": {...}}
+};
+
+struct VehicleFeel {
+    std::string name, doc;
+    Json scale;  // {"Vehicle": {field: factor}, "Wheel": {field: factor}}
+};
+
+const std::vector<VehiclePreset>& vehicle_presets();
+const std::vector<VehicleFeel>& vehicle_feels();
+const VehiclePreset* find_vehicle_preset(std::string_view name);
+const VehicleFeel* find_vehicle_feel(std::string_view name);
+std::vector<std::string> vehicle_preset_names();
+std::vector<std::string> vehicle_feel_names();
+
+// The values a preset and a feel give a vehicle whose body weighs `massRatio` times the preset's and whose wheels are
+// `radiusRatio` times as big: every Vehicle field and every Wheel field that some preset or feel sets (a preset that
+// does not name one gives the component's default), so applying one preset after another leaves nothing behind.
+// Torques follow mass x radius, stiffness of the anti-roll bar follows mass, travel follows the radius (but never
+// less than the spring sags). Values are clamped to each field's range and rounded to five digits.
+struct VehicleTuning {
+    Json vehicle;  // Vehicle fields
+    Json front;    // Wheel fields of the front axle
+    Json rear;     // Wheel fields of every other axle
+};
+VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& feel, double massRatio,
+                             double radiusRatio);
+
+// `v` to five significant digits, the same on every CPU: what a mass, a torque or a length of a vehicle is worth.
+double vehicle_tidy(double v);
+
+}  // namespace fa

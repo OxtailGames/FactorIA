@@ -58,7 +58,95 @@ struct Group {
 
 }  // namespace
 
-Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits) {
+namespace {
+
+// The bytes of `path` as a checked glTF with its buffers loaded and decompressed; the caller frees it (cgltf_free).
+Result<cgltf_data*> load_checked(const std::vector<std::uint8_t>& bytes, const std::string& path,
+                                 const ImportLimits& limits) {
+    if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
+    cgltf_options opts{};
+    gltf_use_fs(opts);
+    cgltf_data* data = nullptr;
+    if (cgltf_parse(&opts, bytes.data(), bytes.size(), &data) != cgltf_result_success)
+        return make_error(
+            std::format("cgltf could not parse '{}'", path),
+            "The file must be a valid glTF 2.0 (.gltf or .glb) file; export it again from the tool that made it.");
+    struct Guard {
+        cgltf_data* d;
+        ~Guard() {
+            if (d) cgltf_free(d);
+        }
+    } guard{data};
+    if (auto sizes = gltf_check_buffer_sizes(data, path); !sizes) return sizes.error();
+    if (cgltf_load_buffers(&opts, data, path.c_str()) != cgltf_result_success)
+        return make_error(std::format("cannot load the buffers of '{}'", path),
+                          "External .bin files must sit next to the .gltf and inside the project.");
+    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
+    if (auto sound = gltf_check(data, path); !sound) return sound.error();
+    guard.d = nullptr;
+    return data;
+}
+
+}  // namespace
+
+Result<std::vector<GltfNode>> read_gltf_nodes(const std::string& path, const ImportLimits& limits) {
+    const std::string lower = to_lower(path);
+    if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf"))
+        return make_error(std::format("'{}' is not a .glb or .gltf file", path),
+                          "Give a glTF 2.0 file, e.g. \"assets/models/car.glb\".");
+    auto bytes = fs::read_bytes(path);
+    if (!bytes)
+        return make_error(std::format("cannot read '{}': {}", path, bytes.error().message),
+                          "Give a project-relative path to a file that exists, e.g. \"assets/models/car.glb\".");
+    auto loaded = load_checked(*bytes, path, limits);
+    if (!loaded) return loaded.error();
+    cgltf_data* data = *loaded;
+    struct Guard {
+        cgltf_data* d;
+        ~Guard() { cgltf_free(d); }
+    } guard{data};
+    std::vector<GltfNode> out(data->nodes_count);
+    std::size_t total = 0;
+    for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
+        const cgltf_node& node = data->nodes[ni];
+        out[ni].name = gltf_name(node.name);
+        out[ni].parent = node.parent ? static_cast<int>(node.parent - data->nodes) : -1;
+        if (!node.mesh) continue;
+        float w[16];
+        cgltf_node_transform_world(&node, w);
+        for (cgltf_size pi = 0; pi < node.mesh->primitives_count; ++pi) {
+            const cgltf_primitive& prim = node.mesh->primitives[pi];
+            if (prim.type != cgltf_primitive_type_triangles) continue;
+            const cgltf_accessor* pos = nullptr;
+            for (cgltf_size a = 0; a < prim.attributes_count; ++a)
+                if (prim.attributes[a].type == cgltf_attribute_type_position && prim.attributes[a].index == 0)
+                    pos = prim.attributes[a].data;
+            if (!pos || pos->count == 0) continue;
+            if (pos->count > kMaxProceduralVertices - total)
+                return make_error(
+                    std::format("'{}' has more than the {} vertices a mesh can hold once every node is placed", path,
+                                kMaxProceduralVertices),
+                    "Decimate it in the tool that made it, or split it into several files.");
+            total += pos->count;
+            out[ni].points.reserve(out[ni].points.size() + pos->count);
+            for (cgltf_size i = 0; i < pos->count; ++i) {
+                float p[3] = {0, 0, 0};
+                cgltf_accessor_read_float(pos, i, p, 3);
+                const Vec3 q{w[0] * p[0] + w[4] * p[1] + w[8] * p[2] + w[12],
+                             w[1] * p[0] + w[5] * p[1] + w[9] * p[2] + w[13],
+                             w[2] * p[0] + w[6] * p[1] + w[10] * p[2] + w[14]};
+                if (!std::isfinite(q.x) || !std::isfinite(q.y) || !std::isfinite(q.z))
+                    return make_error(std::format("'{}' places a vertex at a position that is not finite", path),
+                                      "Export it again from the tool that made it.");
+                out[ni].points.push_back(q);
+            }
+        }
+    }
+    return out;
+}
+
+Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& limits,
+                                const std::vector<std::uint8_t>* keep) {
     const std::string lower = to_lower(path);
     if (!ends_with(lower, ".glb") && !ends_with(lower, ".gltf"))
         return make_error(
@@ -68,7 +156,7 @@ Result<GltfMesh> read_gltf_mesh(const std::string& path, const ImportLimits& lim
     if (!bytes)
         return make_error(std::format("cannot read '{}': {}", path, bytes.error().message),
                           "Give a project-relative path to a file that exists, e.g. \"assets/models/robot.glb\".");
-    return read_gltf_mesh_bytes(*bytes, path, limits);
+    return read_gltf_mesh_bytes(*bytes, path, limits, keep);
 }
 
 Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits& limits) {
@@ -133,26 +221,14 @@ Result<GltfBounds> read_gltf_bounds(const std::string& path, const ImportLimits&
 }
 
 Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, const std::string& path,
-                                      const ImportLimits& limits) {
-    if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
-    cgltf_options opts{};
-    gltf_use_fs(opts);
-    cgltf_data* data = nullptr;
-    if (cgltf_parse(&opts, bytes.data(), bytes.size(), &data) != cgltf_result_success)
-        return make_error(
-            std::format("cgltf could not parse '{}'", path),
-            "The file must be a valid glTF 2.0 (.gltf or .glb) file; export it again from the tool that made it.");
+                                      const ImportLimits& limits, const std::vector<std::uint8_t>* keep) {
+    auto loaded = load_checked(bytes, path, limits);
+    if (!loaded) return loaded.error();
+    cgltf_data* data = *loaded;
     struct Guard {
         cgltf_data* d;
         ~Guard() { cgltf_free(d); }
     } guard{data};
-    if (auto sizes = gltf_check_buffer_sizes(data, path); !sizes) return sizes.error();
-    if (cgltf_load_buffers(&opts, data, path.c_str()) != cgltf_result_success)
-        return make_error(std::format("cannot load the buffers of '{}'", path),
-                          "External .bin files must sit next to the .gltf and inside the project.");
-
-    if (auto packed = gltf_decode_compressed(data, path, limits); !packed) return packed.error();
-    if (auto sound = gltf_check(data, path); !sound) return sound.error();
     GltfMesh out;
     const std::string dir = directory_of(fs::normalize(path));
 
@@ -313,7 +389,7 @@ Result<GltfMesh> read_gltf_mesh_bytes(const std::vector<std::uint8_t>& bytes, co
     std::vector<const cgltf_mesh*> morphSeen;  // the glTF meshes with targets already summarised (nodes may share one)
     for (cgltf_size ni = 0; ni < data->nodes_count; ++ni) {
         const cgltf_node& node = data->nodes[ni];
-        if (!node.mesh) continue;
+        if (!node.mesh || (keep && (ni >= keep->size() || !(*keep)[ni]))) continue;
         ++out.meshNodes;
         if (node.skin) ++skinned;
         if (node.mesh->primitives_count > 0 && node.mesh->primitives[0].targets_count > 0) {

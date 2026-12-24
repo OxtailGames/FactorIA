@@ -30,6 +30,7 @@
 #include "fa/runtime/project.h"
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/vehicle.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/serialize.h"
@@ -838,6 +839,27 @@ void check_start_overlaps(Ctx& c, const std::string& file, World& world) {
 
 void check_rich_text_use(Ctx& c, const std::string& file, const std::string& pointer, const std::string& typeName,
                          const Json& fields);
+
+// Vehicles against the rest of the scene and the project (fa/scene/vehicle.h): wheels without a vehicle, a suspension too
+// stiff for physics.fixedHz, surface names that do not exist.
+void check_vehicles(Ctx& c, const std::string& file, World& world, bool prefab) {
+    if (!world.any<Vehicle>() && !world.any<Wheel>() && !world.any<Collider3D>() && !world.any<Terrain3D>()) return;
+    SurfaceTable surfaces;
+    float fixedHz = 60.0f;
+    if (c.projectFileRead) {
+        auto project = load_project(c.dir);
+        if (!project.ok()) return;  // reported by check_project_file; its surfaces are unknown until then
+        surfaces = surface_table(project->surfaces);
+        if (project->fixedHz > 0) fixedHz = static_cast<float>(project->fixedHz);
+    }
+    for (const VehicleSceneProblem& p : vehicle_scene_problems(world, surfaces, 1.0f / fixedHz, prefab)) {
+        const std::string message = "Entity '" + p.entity + "': " + p.message;
+        if (p.error)
+            c.error(file, "", message, p.hint);
+        else
+            c.warn(file, "", message, p.hint);
+    }
+}
 
 // SpriteAnimator.clip must be a clip of the `sheet` entry of the texture of the Sprite on the same entity. An entity that
 // gets its Sprite from a prefab is not checked here (the prefab file is). The VFS root is the project.
@@ -1813,6 +1835,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_fit_panels(c, rel, world);
             check_offscreen_widgets(c, rel, world);
             check_start_overlaps(c, rel, world);
+            check_vehicles(c, rel, world, false);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);
@@ -1876,6 +1899,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                 validate_detail::check_spring_bones(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_bone_constraints(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_puppet2d(rel, prefabWorld, parsed.value(), c.report);
+                check_vehicles(c, rel, prefabWorld, true);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
                 if (!prefabShapes.empty() && !prefabRoot.is_null() && pj.is_object() && pj.contains("entity") &&

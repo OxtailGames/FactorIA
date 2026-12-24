@@ -11,6 +11,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
+#include "fa/scene/ground_fx.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/ui_rect.h"
 #include "frame.h"
@@ -441,6 +442,24 @@ void Scene2D::gather_particles(World& world, Frame& f) {
         steps.push_back({e.index, int(items.size())});
         items.push_back(std::move(item));
     });
+    // The dust and spray of the vehicles' wheels (ground_fx.h): soft dots in world space that are no entity's component.
+    if (f.wantWorld)
+        for (const auto& spray : world.ground_fx().sprays) {
+            const Entity owner = spray->owner;
+            if (spray->state.sim.empty() || !world.alive(owner) || !f.mask.draws(world, owner) ||
+                !entity_active(world, f, owner))
+                continue;
+            DrawItem item;
+            item.e = owner;
+            item.em = &spray->emitter;
+            item.st = &spray->state;
+            item.groupTex.assign(std::size_t(spray->state.sim.group_count()), f.assets->white());
+            item.count = int(spray->state.sim.particles.size());
+            f.stats->particles += item.count;
+            weights.push_back(spray->state.sim.particles.size() + kEmitterWeight);
+            steps.push_back({owner.index, int(items.size())});
+            items.push_back(std::move(item));
+        }
     work_.emittersCopied += int(copies);
     if (steps.empty()) return;
     static const std::vector<Color> kNoStylePalette;

@@ -288,7 +288,7 @@ Bytes piz(const Bytes& raw, const std::vector<PizShape>& shapes, const std::vect
 
     std::vector<std::uint8_t> bitmap(8192, 0);
     for (std::uint16_t w : words) bitmap[w >> 3] = std::uint8_t(bitmap[w >> 3] | (1 << (w & 7)));
-    bitmap[0] &= std::uint8_t(~1);
+    bitmap[0] &= std::uint8_t(0xFE);
     std::vector<std::uint16_t> packedOf(65536, 0);
     int present = 0;
     for (int v = 0; v < 65536; ++v)

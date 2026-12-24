@@ -1258,7 +1258,7 @@ A prefab describes the reusable thing, not this instance, so the file does NOT c
 
 ## `ragdoll.create` (modifies state)
 
-Not released yet (on main after 0.78.0).
+Since 0.79.0.
 
 Give a character with a skeleton its ragdoll: bodies and joints on its bones.
 

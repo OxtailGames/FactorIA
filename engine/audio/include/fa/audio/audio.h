@@ -315,6 +315,9 @@ public:
     // straight line over that time of audio. A voice that plays gets a "setVoiceVolume" entry in the play log unless `log` is false (the engine's own
     // per-frame calls, like a Video's level).
     void set_voice_volume(VoiceId voice, float volume, float fadeSeconds = 0.0f, bool log = true);
+    // A looping voice that moves and changes pitch with its source (a vehicle's engine): the volume, pan and pitch it has
+    // now at `position`, silent from `range` on. Not logged; call it every step.
+    void set_voice_at(World& world, VoiceId voice, Vec3 position, float volume, float pitch, float range);
     // Every change of a bus moves its gain in a short ramp (about 10 ms) so it never clicks; with fadeSeconds > 0 it moves in a
     // straight line over that time. An unknown bus logs an error with a "did you mean".
     void set_bus_volume(std::string_view bus, float volume, float fadeSeconds = 0.0f);
