@@ -309,6 +309,7 @@ TEST_CASE("xr editor: a simulated headset moves the camera only in Play, and Sto
     frames(e, 2);
     CHECK_VEC(local(e, "head").position, 0.0, 0.0, 0.0);  // editing: the scene stays as authored
     e.set_play_world(true);
+    e.set_paused(false);  // what the editor's Play does: an edited scene is paused
     frames(e, 2);
     CHECK_VEC(local(e, "head").position, 1.0, 1.7, 0.0);
     e.set_play_world(false);
