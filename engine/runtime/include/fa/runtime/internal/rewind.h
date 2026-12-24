@@ -67,7 +67,7 @@ private:
 
     bool on() const;
     bool later(Ask ask, const std::string& name, double value);  // left for the end of the frame
-    Result<void> alone() const;  // refused while a network session runs
+    Result<void> alone() const;                                  // refused while a network session runs
     void check_scene();
     void drop_ring();
     void drop_oldest();

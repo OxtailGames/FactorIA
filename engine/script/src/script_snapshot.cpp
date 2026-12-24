@@ -106,9 +106,10 @@ Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
     const auto head = [what] { return std::string("cannot ") + what + " the scripts: "; };
     if (!I.initialized) return Error{head() + "they are not initialized", "call ScriptSystem::init first"};
     if (!I.arena)
-        return Error{head() + "their heap cannot be copied in this run",
-                     "on the web and on phones add \"runtime\": { \"rewind\": {} } to factoria.json, so the scripts know before "
-                     "they start (from C++: ScriptSystem::set_snapshots(true) before init)"};
+        return Error{
+            head() + "their heap cannot be copied in this run",
+            "on the web and on phones add \"runtime\": { \"rewind\": {} } to factoria.json, so the scripts know before "
+            "they start (from C++: ScriptSystem::set_snapshots(true) before init)"};
     if (I.debugger) return Error{head() + "a debugger is attached", "it holds values of the heap: run without it"};
     if (!I.guards.empty() || I.frameDepth != 0) return Error{head() + "a script is running", "do it between frames"};
     return {};

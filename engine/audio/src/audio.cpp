@@ -2056,9 +2056,10 @@ void Audio::restore(const AudioImage& image, const std::vector<VoiceId>& keep) {
         for (const AudioImage::Loop& l : image.loops) known = known || im.resolve(l.id) == id;
         if (!known) extra.push_back(id);
     }
-    if (im.replaying)
-        im.parked = std::move(extra);
-    else
+    // The image's own loops never take one of these up: it could be another sound of the same clip that the played-again
+    // steps start. They are parked once the image's loops are there.
+    im.parked.clear();
+    if (!im.replaying)
         for (const VoiceId id : extra) im.hard_stop(id, false);
     for (const AudioImage::Loop& l : image.loops) {
         const VoiceId now = im.resolve(l.id);
@@ -2101,6 +2102,7 @@ void Audio::restore(const AudioImage& image, const std::vector<VoiceId>& keep) {
             im.shots.push_back(std::move(sh));
         }
     }
+    if (im.replaying) im.parked = std::move(extra);
     // Who asked to hear of an end asks again: what is pending belongs to the time being left, and a voice that is gone
     // now is reported as ended.
     im.ended.clear();

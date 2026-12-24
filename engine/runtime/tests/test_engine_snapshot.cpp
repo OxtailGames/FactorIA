@@ -349,7 +349,8 @@ void rewind_at_random(bool uneven) {
         CHECK(back["step"] == target);
         REQUIRE(e.fixed_step_index() == target);
         // The one thing a rewind adds to the game: the "restored" event, until the next frame hands it to the scripts.
-        CHECK(std::erase_if(e.world().events().game, [](const GameEvent& ev) { return ev.name == "app.restored"; }) == 1);
+        CHECK(std::erase_if(e.world().events().game, [](const GameEvent& ev) { return ev.name == "app.restored"; }) ==
+              1);
         CHECK(state_of(e).world == state.world);
         CHECK(state_of(e).physics == state.physics);
         CHECK(state_of(e).crowd == state.crowd);
