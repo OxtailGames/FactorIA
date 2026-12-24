@@ -1,0 +1,69 @@
+// The transport of our own over UDP: encrypted, with a server that proves who it is, reliable and unreliable channels and
+// limits against a hostile peer. The wire format is docs/design/NETWORK_PROTOCOL.md; how to use it,
+// docs/NETWORKING_REALTIME.md.
+#pragma once
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/crypto.h"
+#include "fa/platform/net/datagram.h"
+#include "fa/platform/net/transport.h"
+
+namespace fa::net {
+
+// A server's own Ed25519 key: clients that know the public key cannot be talked into another server. It is not a release
+// key: keep the seed with the server, ship only the public key.
+struct NetIdentity {
+    crypto::Ed25519Seed seed{};
+    crypto::Ed25519PublicKey publicKey{};
+
+    static Result<NetIdentity> generate();
+    static NetIdentity from_seed(const crypto::Ed25519Seed& seed);
+};
+
+struct UdpConfig {
+    std::string gameVersion;  // up to 32 bytes; both ends must run the same one
+    double timeoutSeconds = 10;    // silence that ends a connection, and the longest a client waits to get one
+    double keepAliveSeconds = 1;   // something is sent at least this often
+    std::size_t maxQueuedBytes = 8u << 20;  // per peer: send() fails beyond it
+    u32 rekeyAfterPackets = 1u << 24;       // new keys after this many datagrams
+    // The limits of a server.
+    int maxConnections = 64;
+    int maxConnectionsPerAddress = 4;  // per IP address
+    int maxPacketsPerSecond = 4000;    // from one peer; more are dropped
+    int maxHandshakesPerSecond = 100;  // connections started per second, all addresses together
+};
+
+class UdpTransport : public Transport {
+public:
+    // A server on `sockets` (one per address family, or several ports).
+    static Result<std::unique_ptr<UdpTransport>> listen(std::vector<std::unique_ptr<DatagramSocket>> sockets,
+                                                        const NetIdentity& identity, const UdpConfig& config);
+    // A client of the server at `server`. With `serverKey` only the holder of that key is accepted; without it any
+    // server is (someone on the path can then put itself in the middle).
+    static Result<std::unique_ptr<UdpTransport>> connect(std::unique_ptr<DatagramSocket> socket, const Address& server,
+                                                         const std::optional<crypto::Ed25519PublicKey>& serverKey,
+                                                         const UdpConfig& config);
+
+    virtual std::vector<Address> local_addresses() const = 0;
+    // Server: handshakes answered whose client has not spoken yet.
+    virtual std::size_t pending_count() const = 0;
+};
+
+// A server on real UDP sockets, one per address: Address::any(IPv4, port) and Address::any(IPv6, port) for both families.
+Result<std::unique_ptr<UdpTransport>> listen_udp(const std::vector<Address>& addresses, const NetIdentity& identity,
+                                                 const UdpConfig& config);
+// A client on a real UDP socket. `server` is "host:port", "1.2.3.4:port" or "[::1]:port"; a name is resolved on a thread
+// of its own, so this returns at once and a name that does not resolve is a Disconnected event (Failed).
+Result<std::unique_ptr<UdpTransport>> connect_udp(std::string_view server,
+                                                  const std::optional<crypto::Ed25519PublicKey>& serverKey,
+                                                  const UdpConfig& config);
+
+// < 0, 0 or > 0 as version `a` is older than, equal to or newer than `b` (numbers compare as numbers: 1.9 < 1.10).
+int compare_versions(std::string_view a, std::string_view b);
+
+}  // namespace fa::net

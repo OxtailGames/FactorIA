@@ -1,0 +1,201 @@
+// One encrypted connection: packet protection and replay window, acknowledgements, resending, the channels, fragments,
+// congestion and pacing, MTU probing, keep-alive, timeout and close. It sees datagrams and a clock, never a socket.
+#pragma once
+
+#include <array>
+#include <deque>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "fa/platform/net/transport.h"
+#include "wire.h"
+
+namespace fa::net {
+
+struct ConnectionConfig {
+    u64 timeoutUs = 10'000'000;
+    u64 keepAliveUs = 1'000'000;
+    std::size_t maxQueuedBytes = 8u << 20;
+    u32 rekeyAfterPackets = 1u << 24;
+};
+
+// The events of a transport, with the bytes they hold.
+struct EventQueue {
+    std::deque<Event> events;
+    std::size_t bytes = 0;
+    void push(Event&& e) {
+        bytes += e.data.size();
+        events.push_back(std::move(e));
+    }
+};
+
+class Connection {
+public:
+    // Gets every datagram to put on the wire.
+    struct Sender {
+        virtual void datagram(std::span<const u8> data) = 0;
+
+    protected:
+        ~Sender() = default;
+    };
+
+    Connection(PeerId peer, const crypto::Key& sendKey, const crypto::Key& receiveKey, const ConnectionConfig& config,
+               u64 nowUs);
+    ~Connection();
+    Connection(const Connection&) = delete;
+    Connection& operator=(const Connection&) = delete;
+
+    // A DATA datagram. False when it is not authentic, was seen before or is too old: nothing happened.
+    bool receive(std::span<const u8> datagram, u64 nowUs, EventQueue& events, Sender& out);
+    // The frames of one authentic datagram. False when they break the protocol (the connection is then dead).
+    bool handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQueue& events);
+    // Sends what is due: acknowledgements, messages, resends, probes, keep-alives, the close. Checks the timeout.
+    void update(u64 nowUs, Sender& out);
+
+    Result<void> send(std::span<const u8> data, const SendOptions& options, u64 nowUs);
+    // Sends what is queued as reliable (for up to 2 s), then tells the peer.
+    void close(std::string_view text, u64 nowUs);
+    // Tells the peer now, once, without waiting for anything: the end of the transport, or a broken protocol.
+    void abort(DisconnectReason code, std::string_view text, u64 nowUs, Sender& out);
+    // Asks for a PING every 200 ms until the first datagram of the peer arrives (the client's confirmation).
+    void confirm() { confirming_ = true; }
+
+    bool closing() const { return closing_; }
+    bool dead() const { return dead_; }
+    DisconnectReason reason() const { return reason_; }
+    const std::string& reason_text() const { return reasonText_; }
+    PeerStats stats(u64 nowUs) const;
+    double pressure() const;
+    u32 send_epoch() const { return sendEpoch_; }
+
+private:
+    struct OutMessage {
+        Delivery delivery{};
+        u8 channel = 0;
+        u8 priority = 1;
+        u64 seq = 0;     // within its delivery and channel; the wire carries the low 32 bits
+        u64 offset = 0;  // reliable bytes queued before it
+        u64 queuedUs = 0;
+        std::vector<u8> data;
+        u16 fragments = 1;
+        std::vector<bool> acked;
+        u16 ackedCount = 0;
+        bool done = false;  // left the queue's accounting
+    };
+    struct Pending {
+        std::shared_ptr<OutMessage> message;
+        u16 index = 0;
+    };
+    struct Sent {
+        u64 counter = 0;
+        u64 sentUs = 0;
+        u32 bytes = 0;
+        u32 epoch = 0;
+        u16 probeMtu = 0;  // not 0: an MTU probe
+        std::vector<Pending> reliable;
+    };
+    struct Assembly {
+        std::vector<u8> data;
+        std::vector<bool> have;
+        u16 count = 1;
+        u16 received = 0;
+        std::size_t lastSize = 0;
+    };
+    struct InStream {
+        u64 next = 0;                     // reliable: every message below was delivered
+        std::map<u64, Assembly> pending;  // partial, or complete and waiting for its turn
+        std::set<u64> delivered;          // unordered: delivered above `next`
+    };
+    struct OutStream {
+        u64 nextSeq = 0;
+        std::map<u64, std::shared_ptr<OutMessage>> unacked;  // reliable
+    };
+
+    static bool is_reliable(Delivery d) {
+        return d == Delivery::ReliableOrdered || d == Delivery::ReliableUnordered;
+    }
+    static std::size_t stream_of(u8 delivery, u8 channel) { return std::size_t(delivery) * kChannels + channel; }
+
+    void die(DisconnectReason reason, std::string text);
+    void fail(const char* what);
+    bool on_ack(const wire::Frame& f, u64 nowUs);
+    bool on_message(const wire::Frame& f, EventQueue& events);
+    bool add_fragment(Assembly& a, const wire::Frame& f, std::size_t& heldBytes);
+    void deliver(const wire::Frame& f, std::vector<u8>&& data, EventQueue& events);
+    void rtt_sample(u64 sampleUs);
+    void lost(Sent& packet, u64 nowUs);
+    void detect_losses(u64 nowUs);
+    u64 probe_timeout() const;
+    void write_ack(std::vector<u8>& frames, u64 nowUs);
+    u64 seal(const std::vector<u8>& frames, u64 nowUs, Sender& out, std::size_t padTo);
+    void finish(OutMessage& m);
+    bool window_blocks(const OutMessage& m) const;
+    bool sent_and_received_close(u64 nowUs, Sender& out);
+
+    PeerId peer_;
+    ConnectionConfig config_;
+    u64 startUs_;
+
+    crypto::Key sendKey_, receiveKey_, previousReceiveKey_{};
+    u32 sendEpoch_ = 0, receiveEpoch_ = 0;
+    u64 sentInEpoch_ = 0;
+    bool epochAcked_ = false;
+    u64 receiveEpochStart_ = 0;
+
+    u64 nextCounter_ = 0;
+    u64 highest_ = 0;
+    bool receivedAny_ = false;
+    std::array<u64, 16> window_{};  // bit i of the whole array = counter highest_ - i was received
+    u64 highestReceivedUs_ = 0;
+    bool ackPending_ = false;
+    u32 elicitingSinceAck_ = 0;
+
+    std::deque<Sent> sent_;  // ack-eliciting datagrams not yet acknowledged, by counter
+    u64 largestAcked_ = 0;
+    bool anyAcked_ = false;
+    u64 inFlight_ = 0;
+    u64 lastElicitingUs_ = 0;
+    u32 probeTimeouts_ = 0;
+    bool sendProbe_ = false;
+
+    std::array<OutStream, 4 * kChannels> outStreams_;
+    std::array<InStream, 4 * kChannels> inStreams_;
+    std::array<u64, kChannels> latestSequencedOut_{}, latestSequencedIn_{};
+    std::array<std::deque<Pending>, kPriorities> queues_;
+    u64 reliableOffset_ = 0;
+    std::size_t queuedBytes_ = 0;
+    std::size_t heldReliableBytes_ = 0;
+    std::map<std::pair<std::size_t, u64>, Assembly> unreliableParts_;
+    std::size_t heldUnreliableBytes_ = 0;
+
+    double srttUs_ = 100'000, rttVarUs_ = 50'000, latestRttUs_ = 100'000, jitterUs_ = 0;
+    bool haveRtt_ = false;
+    double cwnd_ = 12'000, ssthresh_ = 1e12, tokens_ = 24'000;
+    u64 recoveryStartUs_ = 0;
+    bool anyRecovery_ = false;
+    u64 pacedUs_;
+
+    u16 mtu_ = u16(wire::kBaseMtu);
+    u8 probeStep_ = 0;
+    u8 probeTries_ = 0;
+    bool probeOut_ = false;
+
+    u64 lastReceivedUs_, lastSentUs_;
+    bool confirming_ = false;
+    bool heard_ = false;
+
+    bool closing_ = false, dead_ = false, abortDue_ = false;
+    u64 closeDeadlineUs_ = 0, nextCloseUs_ = 0;
+    u8 closeSends_ = 0;
+    std::string closeText_;
+    DisconnectReason reason_ = DisconnectReason::Local;
+    std::string reasonText_;
+
+    PeerStats counters_;
+    std::vector<u8> scratch_, plain_;
+};
+
+}  // namespace fa::net
