@@ -866,6 +866,15 @@ bool followed_pose(const World& world, Entity e, const xr::Tracking& tracking, x
     return xr_tracked_pose(tracking, tracked.track, tracked.pose, pose);
 }
 
+// What was switched off for lack of a pose and is no longer below the origin comes back: nothing would look at it again.
+void give_back_strays(World& world, Entity origin) {
+    const World& read = world;
+    std::vector<Entity> with = read.entities_with<XRTracked>();
+    for (Entity e : read.entities_with<XRHand>()) with.push_back(e);
+    for (Entity e : with)
+        if (xr_hid(read, e) && (origin == kNullEntity || !below(read, e, origin))) xr_give_back(world, e);
+}
+
 bool same(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
 // Writes only a change, so an entity held still is not marked as edited every step.
@@ -919,10 +928,18 @@ void xr_apply_head(World& world, const xr::Tracking& tracking) {
     write_pose(world, head, position, rotation);
 }
 
+void xr_give_back(World& world, Entity e) {
+    if (!xr_hid(world, e)) return;
+    world.unedited([&] { world.set_active(e, true); });  // forgets who switched it off
+    if (XRTracked* t = world.get<XRTracked>(e)) t->placed = false;
+    if (XRHand* h = world.get<XRHand>(e)) h->placed = false;
+}
+
 void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
     const World& read = world;
     if (!read.any<XRTracked>() && !read.any<XRHand>()) return;
     const Entity origin = xr_active_origin(world);
+    give_back_strays(world, origin);
     if (origin == kNullEntity) return;
     const bool off = tracking.state == xr::SessionState::Off;
     const float up = missing_floor(*read.get<XROrigin>(origin), tracking);

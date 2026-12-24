@@ -366,6 +366,11 @@ void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints) {
 }
 
 void xr_release_hand(World& world, Entity entity) {
+    // The look the entity had before: its own mesh, or none in the MeshRenderer this added.
+    const XRHand* hand = std::as_const(world).get<XRHand>(entity);
+    const MeshRenderer* shown = std::as_const(world).get<MeshRenderer>(entity);
+    if (hand && shown && shown->mesh == MeshStore::keyed_id(entity.index))
+        world.get<MeshRenderer>(entity)->mesh = hand->ownMesh;
     const std::string id = MeshStore::keyed_id(entity.index);
     if (world.meshes().find(id)) (void)world.meshes().destroy(id);
 }

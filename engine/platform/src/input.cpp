@@ -1208,7 +1208,13 @@ float Input::xr_value(const Binding& b, bool previous) const {
     const auto hand = static_cast<std::size_t>(n.hand);
     const xr::ControllerState& c = previous ? xrEdges_[active_].prev[hand] : xr_.hands[hand].controls;
     const float dz = deadzone_;
-    const auto pull = [dz](float t) { return t <= dz ? 0.0f : std::min(1.0f, (t - dz) / (1.0f - dz)); };
+    // A bare hand's gestures already rest at 0 and cross the press where they start and end (xr_hands.cpp, `gated`): a
+    // deadzone would move those points, and a trembling hand would press again.
+    const bool gesture = xr_.hands[hand].source == xr::HandSource::Hand;
+    const auto pull = [dz, gesture](float t) {
+        if (gesture) return std::clamp(t, 0.0f, 1.0f);
+        return t <= dz ? 0.0f : std::min(1.0f, (t - dz) / (1.0f - dz));
+    };
     const auto push = [&](const Vec2& v, bool x) {
         return std::max(0.0f, static_cast<float>(n.sign) * deadzoned(v.x, v.y, x, dz));
     };

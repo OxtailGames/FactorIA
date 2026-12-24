@@ -1174,6 +1174,38 @@ TEST_CASE("xr hands: whenLost gives back only what it switched off, across a rew
     CHECK(shown(e, "mine"));
 }
 
+TEST_CASE("xr hands: an entity that leaves the headset's control gets back what the headset took") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"moved","components":{"Transform":{},"XRHand":{"whenLost":"hide"}}},
+        {"id":"bare","components":{"Transform":{},"XRTracked":{"track":"rightHand","whenLost":"hide"}}},
+        {"id":"own","components":{"Transform":{},"XRHand":{"whenLost":"hide"},"MeshRenderer":{"mesh":"cube"}}}]})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}}));
+    e.step(2);
+    const Entity own = find(e, "own");
+    const std::string made = MeshStore::keyed_id(own.index);
+    REQUIRE(std::as_const(e.world()).get<MeshRenderer>(own)->mesh == made);
+    call(e, "xr.simulate", hands({{"right", false}}));
+    e.step(2);
+    for (const char* id : {"moved", "bare", "own"}) {
+        CAPTURE(id);
+        CHECK_FALSE(shown(e, id));
+    }
+    // Out of the origin's tree nothing looks for its pose any more.
+    e.world().set_parent(find(e, "moved"), kNullEntity);
+    e.step(2);
+    CHECK(shown(e, "moved"));
+    CHECK_FALSE(shown(e, "bare"));
+    // Without the component that hid it.
+    e.world().remove<XRTracked>(find(e, "bare"));
+    CHECK(shown(e, "bare"));
+    e.world().remove<XRHand>(own);
+    CHECK(shown(e, "own"));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(own)->mesh == "cube");
+    CHECK_FALSE(e.world().meshes().find(made));
+}
+
 TEST_CASE("xr hands: what the engine makes to show a hand is in no file and counts as no edit") {
     XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
         {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},

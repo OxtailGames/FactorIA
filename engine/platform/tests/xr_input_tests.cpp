@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/platform/input.h"
 #include "fa/platform/xr_hands.h"
 
 using namespace fa;
@@ -145,12 +146,26 @@ TEST_CASE("xr hands: a pinch that trembles where it starts is pressed once, and 
     }
     int presses = 0;
     bool down = false;
+    // The same through an action: its deadzone does not move the points where a gesture starts and ends.
+    Input in;
+    in.bind("fire", {"XRRightTrigger"});
+    int fired = 0;
     for (const float metres : {0.030f, 0.022f, 0.019f, 0.022f, 0.019f, 0.023f, 0.018f, 0.027f, 0.019f, 0.040f}) {
-        const bool now = apart(metres).trigger >= 0.5f;
+        const xr::ControllerState controls = apart(metres);
+        const bool now = controls.trigger >= 0.5f;
         if (now && !down) ++presses;
         down = now;
+        xr::Tracking tracking;
+        tracking.state = xr::SessionState::Focused;
+        tracking.hands[1].source = xr::HandSource::Hand;
+        tracking.hands[1].controls = controls;
+        in.on_xr_tracking(tracking);
+        in.begin_frame();
+        CHECK(in.down("fire") == down);
+        if (in.pressed("fire")) ++fired;
     }
     CHECK(presses == 1);
+    CHECK(fired == 1);
     CHECK_FALSE(down);
 }
 

@@ -110,9 +110,12 @@ public:
     // it draws, hiding what has no pose), which is no edit of the scene.
     template <class F>
     void unedited(F&& change) {
-        const bool was = set_unedited(true);
+        struct Back {
+            World& world;
+            bool was;
+            ~Back() { world.set_unedited(was); }
+        } const back{*this, set_unedited(true)};
         change();
-        set_unedited(was);
     }
     bool set_unedited(bool on);  // returns what it was
     // The last edit revision the world handed out: it moves when an entity is created and when any entity_revision() moves,

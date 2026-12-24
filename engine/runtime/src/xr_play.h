@@ -109,6 +109,9 @@ void xr_apply_head(World& world, const xr::Tracking& tracking);
 
 // The same for every XRTracked entity below the active XROrigin, and hides or shows the ones that ask for it.
 void xr_apply_tracked(World& world, const xr::Tracking& tracking);
+// Switches back on an entity that is off only because its pose was lost: it is about to lose its XRTracked or XRHand, or
+// is no longer below the origin.
+void xr_give_back(World& world, Entity entity);
 
 // The pose `point` of `track` has in tracking space; false when it is not known.
 bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point, xr::Pose& out);
