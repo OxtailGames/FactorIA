@@ -41,7 +41,8 @@ parse_rig_doc, parse_string_table, parse_calendar_date, parse_iso_utc_ms; byte 0
 (parse_signature_file, ed25519_check, verify_detached) and `live` (the live link: both sides of the handshake, a sealed
 frame with and without a valid MAC, parse_pairing and apply_scene_patch; byte 0 picks the reader). `udp_transport`
 (the handshake and the frames of the real-time transport), `relay_protocol` (relay::decode and a re-encode), `relay` (a
-relay server fed by a stranger) and `lan` (the questions and answers of LAN discovery). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/`
+relay server fed by a stranger and by peers that shake hands, and a peer's link fed by a hostile relay) and `lan` (the
+questions and answers of LAN discovery). `ubsan_ignorelist.txt` keeps UBSan quiet inside `external/`
 (ASan is not); `.github/workflows/fuzz-weekly.yml` is the long run.
 
 Two builds, one source:

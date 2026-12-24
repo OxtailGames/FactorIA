@@ -1,7 +1,8 @@
 // A room on a relay, for a host and clients that cannot reach each other: both connect out to a relay (`net.serve_relay`,
 // `factoria relay`), the host is given a code, clients join with it, and the relay passes their datagrams on. What passes
-// is the protocol of udp_transport.h: the relay cannot read or change it. Over UDP the two ends then try to reach each
-// other straight (hole punching) and use the relay only while that does not work. docs/NETWORKING_REALTIME.md.
+// is the protocol of udp_transport.h: a client that pins the host's key (serverKey) knows the relay can neither read nor
+// change it. Over UDP the two ends then try to reach each other straight (hole punching) and use the relay only while
+// that does not work. docs/NETWORKING_REALTIME.md.
 #pragma once
 
 #include <functional>

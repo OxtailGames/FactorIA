@@ -5,6 +5,7 @@
 #include <deque>
 #include <map>
 
+#include "fa/core/log.h"
 #include "fa/platform/websocket_codec.h"
 #include "wire.h"
 
@@ -151,6 +152,13 @@ private:
         (void)stream.write(std::span<const u8>(reinterpret_cast<const u8*>(answer.data()), answer.size()));
     }
 
+    // Loopback or a private range: where a proxy of one's own connects from.
+    static bool inside(const Address& a) {
+        if (a.is_loopback()) return true;
+        if (a.family == Address::Family::IPv6) return (a.ip[0] & 0xfe) == 0xfc;
+        return a.ip[0] == 10 || (a.ip[0] == 172 && (a.ip[1] & 0xf0) == 16) || (a.ip[0] == 192 && a.ip[1] == 168);
+    }
+
     void accept_new() {
         for (auto& listener : listeners_) {
             for (std::size_t n = 0; n < kAcceptsPerUpdate; ++n) {
@@ -164,6 +172,14 @@ private:
                 }
                 if (!proxy && connections_of(from, nullptr) >= options_.maxConnectionsPerAddress) {
                     refuse(*stream, 429, "Too Many Requests");
+                    // A terminator nobody named counts as one player: said once, where its owner looks.
+                    if (!toldProxy_ && inside(from)) {
+                        toldProxy_ = true;
+                        log(LogLevel::Warn, "net",
+                            "refused a WebSocket connection: " + from.to_string() +
+                                " holds as many as one address may. If it is a TLS terminator in front, name it in "
+                                "trustedProxies (factoria relay --trusted-proxies).");
+                    }
                     continue;
                 }
                 auto link = std::make_unique<Link>();
@@ -316,6 +332,7 @@ private:
     std::deque<std::pair<Address, std::vector<u8>>> incoming_;
     std::size_t incomingBytes_ = 0;
     std::vector<Address> closed_;
+    bool toldProxy_ = false;
     std::vector<u8> read_;
     std::vector<ws::Event> events_;
     u64 now_ = 0;

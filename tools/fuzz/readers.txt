@@ -139,5 +139,6 @@ reader:decode_handshake                 udp_transport
 reader:parse_frame                      udp_transport
 reader:relay::decode                    relay_protocol
 reader:RelayServer                      relay
+reader:RelayTransport                   relay
 reader:lan::Host                        lan
 reader:lan::Browser                     lan

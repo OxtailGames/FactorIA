@@ -229,9 +229,10 @@ void register_relay_commands(CommandRegistry& registry) {
     info.readOnly = false;
     info.summary = "Run a relay: rooms by code for games whose host and players cannot reach each other.";
     info.description =
-        "Starts the relay of docs/NETWORKING_REALTIME.md (\"The relay\") in this process. A host makes a room and is "
+        "Starts the relay of docs/NETWORKING_REALTIME.md (\"A relay\") in this process. A host makes a room and is "
         "given a code; clients join with it; the relay passes on their datagrams, which are sealed between host and "
-        "client: it cannot read or change them. Two entrances share the rooms: UDP (desktop and mobile games, which "
+        "client: when the client pins the host's key (serverKey), the relay cannot read or change them. Two entrances "
+        "share the rooms: UDP (desktop and mobile games, which "
         "also try a straight path to each other: hole punching) and WebSocket (web games, and networks without UDP). "
         "The WebSocket one is plain ws: put a TLS terminator in front of it for wss. Returns {running, host, port, "
         "webPort, tokenRequired, warnings, rooms, peers, forwardedBytes, droppedOverLimit, refused}. {stop:true} stops "

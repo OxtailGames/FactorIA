@@ -17,7 +17,7 @@ It needs sockets (platform code) and the crypto of `fa_core`, and replication, w
 | `src/net/connection.cpp` | one connection after the handshake |
 | `src/net/udp_transport.cpp` | handshake, server and client, limits |
 | `src/udp_socket_posix.cpp`, `_win32`, `_web` | the sockets |
-| `include/fa/platform/net/stream.h`, `src/net/stream_socket_*.cpp`, `memory_stream.cpp` | TCP streams, real and in memory |
+| `include/fa/platform/net/stream.h`, `src/stream_socket_*.cpp`, `src/net/memory_stream.cpp` | TCP streams, real and in memory |
 | `src/net/websocket_transport.cpp` | WebSocket server and client as datagram sockets |
 | `include/fa/platform/net/relay_protocol.h`, `src/net/relay_link.cpp` | the relay's messages and a peer's link to it |
 | `tools/common/src/relay_server.cpp` | the relay server |
@@ -119,6 +119,8 @@ The subprotocol is `factoria.net.v1`; each datagram above is one binary message.
 (`broken`) and which of its addresses closed (`take_closed`): the protocol then ends that peer without waiting for its
 timeout. A server's addresses are the client's IP with a number of the connection as its port. A datagram is refused
 (as lost) while the unwritten bytes of its connection pass the soft limit, and at the hard limit the connection is closed.
+A connection is also closed when it has sent no message 10 s after it opened and, in a relay, when it has been in no room
+for 15 s (`DatagramSocket::claim` says which are).
 
 ## Relay
 
@@ -130,11 +132,13 @@ a datagram of the protocol above, which the relay copies without reading. The re
 | A stranger | `HELLO` (padded to 512 bytes) → `CHALLENGE`: a cookie, the HMAC of the address, nonce and a time slot under a key of this run. Nothing is kept yet |
 | Host | `CREATE` with the cookie and, when the relay has a token, HMAC-SHA256(token, cookie, nonce) → `WELCOME` or `DENIED`. The token is never sent |
 | Client | `JOIN` with the cookie and the room's code → `WELCOME` or `DENIED` |
-| Living | `PING` every second (`PONG` to a client); `PEERS` tells the host who is in the room; `LEAVE` |
-| Hole punching | each side is told the address the relay sees the other at and a token; both send `PUNCH` (token, nonce) there and answer `PUNCHACK` with the same nonce. A side sends its data straight only after its own nonce came back |
+| Living | `PING` every second (`PONG` to a client); `PEERS` tells the host who is in the room, in parts of at most 16 clients (list number, part, parts) so that no datagram needs IP fragments; the host applies a list once it has every part; `LEAVE` |
+| Hole punching | each side is told the address the relay sees the other at and a token; both send `PUNCH` (token, nonce) there and answer `PUNCHACK` with the same nonce. A side sends its data straight only after its own nonce came back, from the host it punched (the port may differ). Offered only between two addresses of one family |
 
 The relay keeps a session per peer by its number, which only that peer was told, and checks that it comes from the same
-address. A peer that lost the relay greets again with the same `member` id and gets its place back.
+address. A peer that lost the relay greets again with the same `member` id and gets its place back; nothing it had is
+removed before the new request has passed every check. An update that comes more than a second late counts as one second
+of silence, and a straight path that went quiet for 3 s is punched again.
 
 ## LAN discovery
 

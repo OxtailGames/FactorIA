@@ -99,14 +99,17 @@ The server limits connections (256), connections per address (8), the time to fi
 a client that does not read may leave unsent (1 MiB, then it is disconnected); it pings every 10 s and closes a
 connection silent for 30 s. It speaks plain `ws://`. A page served over `https` can only open `wss://`: put a TLS
 terminator (your web server or load balancer) in front, and list its address in `trustedProxies` so that the limits per
-address count the client's (`X-Forwarded-For`) and not the terminator's. A native client may use `ws://` or `wss://`.
+address count the client's (`X-Forwarded-For`) and not the terminator's: without it every web player shares the 8 places
+of one address, and the log says so when that happens to a loopback or private one. A native client may use `ws://` or
+`wss://`. A connection that has sent no message 10 s after it opened is closed, whatever pings it answers.
 
 ## A relay
 
 Two players behind home routers usually cannot reach each other. A relay is a program on a public address that both
 connect out to: the host asks it for a room and gets a code of 6 letters and digits, the players join with that code, and
-the relay passes their datagrams on. It cannot read or change them: what passes is the transport's own encryption, so
-give the clients the host's public key as with a direct connection.
+the relay passes their datagrams on. What passes is the transport's own encryption: give the clients the host's public
+key (`serverKey`), as with a direct connection, and the relay cannot read or change it. A client that does not pin the
+key accepts whoever answers as the host, and a dishonest relay could put itself in between.
 
 ```cpp
 #include "fa/platform/net/relay.h"
@@ -126,7 +129,11 @@ NAT on either side), it keeps going through it. `route(peer)` says which, and so
 peer is always relayed. Punching shows each player the other's IP address: `holePunching = false` keeps them hidden.
 
 If the relay stops answering, both ends try again for `reconnectSeconds` (30) and get their room and their place back
-when it returns, also after a restart. Peers that reach each other straight stay connected without it.
+when it returns, also after a restart. The connection between the players is the transport's, and ends after
+`timeoutSeconds` (10) with nothing from the other end: that one rules. A relay back within it goes unnoticed by the game;
+after a longer outage the players have been disconnected, the host still has the room with its code, and they join again
+with `join_via_relay`. Peers that reach each other straight stay connected without the relay. A hitch of one end (a long
+load) is not counted as the others' silence.
 
 ### Hosting a relay
 
@@ -138,14 +145,23 @@ FACTORIA_RELAY_TOKEN="a long random text" factoria relay --host "*" --origins ht
 `net.serve_relay` (and stops it with `{"stop": true}`). It listens on 127.0.0.1 unless `host` says otherwise. It is a
 tool of the engine: no game ships with it.
 
-- Open UDP 7778 in the firewall. For the web, put TLS in front of port 7779 (`wss://`).
+- Open UDP 7778 in the firewall. For the web, put TLS in front of port 7779 (`wss://`) and say where the terminator
+  connects from. One on the same machine:
+
+  ```
+  factoria relay --host "*" --origins https://game.example --trusted-proxies 127.0.0.1,::1
+  ```
+
+  Without `--trusted-proxies`, on a relay that listens beyond 127.0.0.1, every web player counts as the terminator's
+  address and they share its 8 places.
 - With a token (`--token-env`, `--token-file` or `FACTORIA_RELAY_TOKEN`), only a host that knows it makes rooms; joining
   needs the code only. The token is never printed. A game that lets its players host has to carry the token, so anyone
   who takes it out of the game can make rooms on your relay: it keeps strangers out, not determined ones. Change it if it
   is abused.
 - Limits, all adjustable: 100 rooms, 16 players per room (at most 32), 8 hosts and clients per address, 1 MiB/s passed on
-  per room, 30 attempts per minute from one address (so that codes cannot be guessed by trying), 30 s of silence before a
-  peer leaves. A room ends when its host leaves.
+  per room (one client gets half of it while others send), 30 attempts per minute from one address, an IPv6 one counted
+  by its /64 (so that codes cannot be guessed by trying; a player coming back to their own place is not counted), 30 s of
+  silence before a peer leaves. A WebSocket connection in no room for 15 s is closed. A room ends when its host leaves.
 
 ## On the local network
 

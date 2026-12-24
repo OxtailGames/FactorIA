@@ -7,6 +7,7 @@
 #include <string>
 #include <thread>
 
+#include "fa/core/log.h"
 #include "fa/platform/net/simulator.h"
 #include "fa/platform/net/websocket_transport.h"
 #include "fa/platform/websocket_codec.h"
@@ -394,7 +395,14 @@ TEST_CASE("net: a WebSocket server limits connections per address, behind a prox
     auto b = open("10.0.0.2:0", "");
     CHECK(a.second == yes);
     CHECK(b.second == yes);
+    // Once, and only for an address a terminator of one's own could have, the log says what to do if it is one.
+    int told = 0;
+    const int sink = add_log_sink(
+        [&](const LogEntry& e) { told += e.message.find("trustedProxies") != std::string::npos ? 1 : 0; });
     CHECK(open("10.0.0.2:0", "").second == tooMany);
+    CHECK(open("10.0.0.2:0", "").second == tooMany);
+    remove_log_sink(sink);
+    CHECK(told == 1);
     // What the client writes first in the header is its own claim: the proxy's entry, the last, counts.
     auto c = open("10.0.0.9:0", "X-Forwarded-For: 1.2.3.4, 10.0.0.2\r\n");
     CHECK(c.second == tooMany);
