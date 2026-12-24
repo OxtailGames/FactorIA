@@ -687,8 +687,13 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
     }
     for (const HapticRequest& r : requests) {
         const xr::Hand hand = r.hand == 0 ? xr::Hand::Left : xr::Hand::Right;
-        session_->haptic(hand, r.amplitude, r.seconds, r.frequency);
-        if (r.seconds > 0) vibrating_ = true;
+        // 0 seconds (input.stopRumble, an amplitude of 0) ends what plays; it is not the shortest pulse.
+        if (r.seconds > 0) {
+            session_->haptic(hand, r.amplitude, r.seconds, r.frequency);
+            vibrating_ = true;
+        } else {
+            session_->stop_haptics(hand);
+        }
     }
 }
 

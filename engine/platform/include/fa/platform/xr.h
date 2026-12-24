@@ -193,6 +193,7 @@ public:
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
     void haptic(Hand hand, float amplitude, float seconds, float frequency = 0.0f);
     void stop_haptics();  // both hands
+    void stop_haptics(Hand hand);
 
     SessionState state() const;
     bool running() const;  // the runtime wants frames

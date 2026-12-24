@@ -376,8 +376,8 @@ public:
         if (rt_ && state_ == SessionState::Focused) input_.haptic(*rt_, hand, amplitude, seconds, frequency);
     }
 
-    void stop_haptics() override {
-        if (rt_ && running_) input_.stop_haptics(*rt_);
+    void stop_haptics(Hand hand) override {
+        if (rt_ && running_) input_.stop_haptics(*rt_, hand);
     }
 
     SessionState state() const override { return state_; }
@@ -765,7 +765,12 @@ void Session::haptic(Hand hand, float amplitude, float seconds, float frequency)
 }
 
 void Session::stop_haptics() {
-    if (backend_) backend_->stop_haptics();
+    stop_haptics(Hand::Left);
+    stop_haptics(Hand::Right);
+}
+
+void Session::stop_haptics(Hand hand) {
+    if (backend_) backend_->stop_haptics(hand);
 }
 
 Frame Session::begin_frame() {

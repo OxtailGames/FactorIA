@@ -28,7 +28,7 @@ public:
     bool sample(Runtime& rt, openxr::XrSpace origin, openxr::XrTime time, FrameData& data, openxr::XrResult& lost);
     void read_profiles(Runtime& rt, Info& info);  // after XrEventDataInteractionProfileChanged
     void haptic(Runtime& rt, Hand hand, float amplitude, float seconds, float frequency);
-    void stop_haptics(Runtime& rt);
+    void stop_haptics(Runtime& rt, Hand hand);
 
 private:
     enum Action : int {

@@ -555,14 +555,12 @@ void SessionInput::haptic(Runtime& rt, Hand hand, float amplitude, float seconds
     if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrApplyHapticFeedback", r).message);
 }
 
-void SessionInput::stop_haptics(Runtime& rt) {
+void SessionInput::stop_haptics(Runtime& rt, Hand hand) {
     if (!attached_) return;
-    for (int hand = 0; hand < kHandCount; ++hand) {
-        XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, actions_[kHaptic],
-                                handPaths_[static_cast<std::size_t>(hand)]};
-        const XrResult r = fn_.xrStopHapticFeedback(session_, &info);
-        if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrStopHapticFeedback", r).message);
-    }
+    XrHapticActionInfo info{XR_TYPE_HAPTIC_ACTION_INFO, nullptr, actions_[kHaptic],
+                            handPaths_[static_cast<std::size_t>(hand)]};
+    const XrResult r = fn_.xrStopHapticFeedback(session_, &info);
+    if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrStopHapticFeedback", r).message);
 }
 
 }  // namespace fa::xr

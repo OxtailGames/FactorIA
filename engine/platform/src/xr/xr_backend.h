@@ -17,7 +17,7 @@ public:
     virtual bool begin_frame(FrameData& data, u64& serial) = 0;
     virtual Result<void> end_frame(u64 serial) = 0;
     virtual void haptic(Hand hand, float amplitude, float seconds, float frequency) = 0;
-    virtual void stop_haptics() = 0;
+    virtual void stop_haptics(Hand hand) = 0;
     virtual SessionState state() const = 0;
     virtual bool running() const = 0;
     virtual Error error() const = 0;
