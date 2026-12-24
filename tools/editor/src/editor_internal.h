@@ -43,6 +43,7 @@
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
 #include "vehicle_panel_model.h"
+#include "timebar_model.h"
 #include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -334,6 +335,18 @@ public:
     void session_end();
     void session_frame(double dt, std::uint64_t frameBefore);  // after Engine::frame while Playing
     void mark_problem();                                       // F9: pause, screenshot, ask for a note
+    // The time bar (timebar.cpp): the engine keeps the past of a game played here (timebar_host, before the frame),
+    // timebar_apply does the one restore the bar asked for, timebar_read reads what there is to show.
+    void timebar_host();
+    void timebar_apply();
+    void timebar_read();
+    void timebar_step_back();  // F8
+    void timebar_keep_moment();
+    void timebar_toggle_keep();
+    void draw_timebar();
+    void draw_timebar_slider(float width);
+    void draw_timebar_popup(bool withBar);
+    void draw_timebar_mark_row(const TimebarMark& mark);
     void mark_finish(bool save);
     void draw_mark_popup();
     void ai_attach_session(const std::string& name, const std::string& note);  // summary + mark pictures of one session
@@ -1853,6 +1866,13 @@ public:
     PlayMark markPending_;
     std::string playNotice_;  // offered in the AI panel after Stop when the session has marks or errors ("" = none)
     int stepPending_ = 0;
+    TimebarModel timebar_;
+    TimebarPrefs timebarPrefs_;                  // kept in the layout file
+    std::vector<std::string> timebarSelected_;   // what was selected when Play started
+    std::string timebarRename_, timebarForget_;  // the moment being renamed, or waiting for the second click
+    char timebarRenameText_[65] = {};
+    float timebarRestW_ = 0.0f;  // the width of the toolbar's buttons after the bar
+    bool timebarDragging_ = false, timebarJumped_ = false;
     // A long AI command (game.step with many frames, project.test) run one slice per UI frame; returns true when done.
     std::function<bool()> slicedJob_;
     std::function<void()>
@@ -2750,6 +2770,7 @@ public:
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
+    void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);

@@ -348,6 +348,17 @@ menu::MainMenu Editor::build_main_menu(bool native) {
         "camera looks (Shift+F5).\nRight click a surface in the viewport to start from that one instead. The player "
         "is the Level's guide entity, else the first CharacterController3D, else the entity tagged Player. Stop gives "
         "the scene back as it was."));
+    playMenu.push_back(
+        with(menu::action(
+                 "Step back (F8)", [this] { timebar_step_back(); }, have && play_ != PlayState::Edit),
+             "menu:play-step-back",
+             "Pauses the game and shows it one fixed step earlier (the bar next to Stop drags further back)."));
+    menu::Item keepPast =
+        with(menu::action("Keep the past while playing", [this] { timebar_toggle_keep(); }), "menu:play-keep-past",
+             "While the game plays here, what happened stays reachable: the bar next to Stop takes the "
+             "game back.\nAn editor preference: factoria.json and the exported game do not change.");
+    keepPast.checked = timebarPrefs_.keep;
+    playMenu.push_back(std::move(keepPast));
     playMenu.push_back(with(menu::action(
                                 "Let the AI Play", [this] { start_auto_play(); }, editing && !autoPlay_.running()),
                             "menu:play-auto",

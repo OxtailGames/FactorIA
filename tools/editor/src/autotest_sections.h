@@ -114,6 +114,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"J3", "3D joints in the viewport: a selected hinge shows its handles, a drag of its upper limit is ONE undo step that leaves the other limit, the anchor and the reference pose alone, Ctrl snaps to 15 degrees and Esc leaves no step, the anchor, a ball's cone and a slider's stop drag too, View > Show joints draws every joint (a broken one as broken), and while the game runs they are drawn without handles"},
     {"VH", "Vehicle window: View > Vehicle on the selected car, graphs, wheels and curves of a run, a value tuned while driving applied to the scene after Stop as one undo step, Check vehicle, closing it stops the recording, and the vehicle overlay of the viewport"},
     {"AG", "Animation graph tab: the Animator's graph field opens it, nodes and arrows are drawn, a click selects, a drag moves a node as one undo step that Undo takes back byte for byte, N adds a state and Delete removes it, a drag from a state's dot makes a transition, a condition that does not parse is not written, a blend point is dragged, a machine opens with a double click, a parameter is added, anim.check marks a state nothing reaches, the running machine is watched, a file changed outside is read again, and a graph of 200 states draws"},
+    {"TB", "Time bar: the game played in the editor is taken back by dragging, by F8 and by a named moment, renamed and forgotten, Play goes on from there, and the preference turns it off"},
 };
 // clang-format on
 
