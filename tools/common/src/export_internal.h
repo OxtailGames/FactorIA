@@ -235,6 +235,10 @@ Result<void> stage_storage_secret_strip(Project& p, const std::string& platform)
 // from the project's file; the project's own file is never changed. Does nothing when the pack has no Steam plugin
 // (p.shipsSteamPlugin false). Call it after stage_storage_secret_strip.
 Result<void> stage_steam_settings(Project& p, const std::string& platform);
+// (export_protect.cpp) When a scene or a prefab of `files` has Networked.predict true and factoria.json says nothing
+// of "network".prediction, stages (p.staged) a copy of factoria.json that sets it true: phones and the web copy the
+// scripts' memory, which prediction needs, only when asked. Call it last of the three.
+Result<void> stage_network_prediction(Project& p, const std::vector<std::string>& files, const std::string& platform);
 // The secret scan reads the project's factoria.json, whose "encryptionSecret" line is not what ships when the secret leaves the
 // pack: drops that one finding (and no other) from `found`.
 void forget_stripped_secret_findings(SecretScanResult& found, const ExportOptions& options, const Project& p);

@@ -1840,6 +1840,10 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
         remove_output(outRoot, kept, ec);
         return steam.error();
     }
+    if (auto prediction = stage_network_prediction(p, files, platform); !prediction.ok()) {
+        remove_output(outRoot, kept, ec);
+        return prediction.error();
+    }
 
     report_packed_sizes(p, files, report);
     report_tool_only_calls(p, projectFiles, report);
