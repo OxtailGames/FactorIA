@@ -62,6 +62,14 @@ public:
     bool receive(Address& from, std::vector<u8>& data) override;
     void flush() override;
     void advance(u64 nowUs) override;
+    std::string_view transport_kind() const override { return inner_->transport_kind(); }
+    std::string describe(const Address& peer) const override { return inner_->describe(peer); }
+    std::string broken() const override { return inner_->broken(); }
+    void take_closed(std::vector<Address>& out) override {
+        if (incoming_.empty()) inner_->take_closed(out);  // what is held still has to arrive
+    }
+    std::vector<Address> local_addresses() const override { return inner_->local_addresses(); }
+    void claim(const Address& peer) override { inner_->claim(peer); }
 
 private:
     struct Held {

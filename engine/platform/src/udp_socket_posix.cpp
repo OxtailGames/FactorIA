@@ -6,6 +6,8 @@
 #endif
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <ifaddrs.h>
+#include <net/if.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -165,12 +167,13 @@ public:
     }
 #endif
 
-    Result<void> join_multicast(const Address& group) override {
+    Result<void> join_multicast(const Address& group, const Address& via) override {
         int rc = -1;
         if (group.family != local_.family) return make_error("udp: the group is not of the socket's address family");
         if (group.family == Address::Family::IPv4) {
             ip_mreq m{};
             std::memcpy(&m.imr_multiaddr, group.ip.data(), 4);
+            if (via.family == Address::Family::IPv4) std::memcpy(&m.imr_interface, via.ip.data(), 4);
             rc = ::setsockopt(fd_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &m, sizeof m);
         } else {
             ipv6_mreq m{};
@@ -275,6 +278,21 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
 #endif
 #endif
     }
+    if (options.sharePort) {
+        set_int(fd, SOL_SOCKET, SO_REUSEADDR, 1);
+#if defined(SO_REUSEPORT)
+        set_int(fd, SOL_SOCKET, SO_REUSEPORT, 1);
+#endif
+    }
+    if (options.multicastInterface.valid()) {
+        if (v4) {
+            in_addr via{};
+            std::memcpy(&via, options.multicastInterface.ip.data(), 4);
+            (void)::setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &via, sizeof via);
+        } else {
+            set_int(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, int(options.multicastInterface.scope));
+        }
+    }
     sockaddr_storage address;
     const socklen_t size = to_sockaddr(bind, address);
     sockaddr_storage bound{};
@@ -286,6 +304,42 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
         return make_error(message, "Another program may use the port; port 0 takes a free one.");
     }
     return std::unique_ptr<UdpSocket>(std::make_unique<PosixUdpSocket>(fd, from_sockaddr(bound)));
+}
+
+std::vector<NetworkInterface> network_interfaces() {
+    std::vector<NetworkInterface> out;
+    ifaddrs* list = nullptr;
+    if (::getifaddrs(&list) != 0) return out;
+    for (const ifaddrs* a = list; a; a = a->ifa_next) {
+        if (!a->ifa_addr || !(a->ifa_flags & IFF_UP)) continue;
+        NetworkInterface n;
+        n.loopback = (a->ifa_flags & IFF_LOOPBACK) != 0;
+        n.index = a->ifa_name ? ::if_nametoindex(a->ifa_name) : 0;
+        const int family = a->ifa_addr->sa_family;
+        if (family == AF_INET) {
+            sockaddr_storage copy{};
+            std::memcpy(&copy, a->ifa_addr, sizeof(sockaddr_in));
+            n.address = from_sockaddr(copy);
+            if ((a->ifa_flags & IFF_BROADCAST) && a->ifa_broadaddr) {
+                std::memcpy(&copy, a->ifa_broadaddr, sizeof(sockaddr_in));
+                copy.ss_family = AF_INET;  // some systems leave it unset
+                n.broadcast = from_sockaddr(copy);
+            }
+        } else if (family == AF_INET6) {
+            sockaddr_storage copy{};
+            std::memcpy(&copy, a->ifa_addr, sizeof(sockaddr_in6));
+            n.address = from_sockaddr(copy);
+            if (!(n.address.ip[0] == 0xfe && (n.address.ip[1] & 0xc0) == 0x80)) continue;
+            // BSD keeps the index inside the address too: it belongs in the scope only.
+            n.address.ip[2] = n.address.ip[3] = 0;
+            n.address.scope = n.index;
+        } else {
+            continue;
+        }
+        out.push_back(n);
+    }
+    ::freeifaddrs(list);
+    return out;
 }
 
 Result<std::vector<Address>> resolve_blocking(const std::string& host, u16 port) {

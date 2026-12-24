@@ -141,3 +141,8 @@ reader:decode_layout                    net_codec
 reader:decode_value                     net_codec
 reader:client_message                   net_session
 reader:server_message                   net_session
+reader:relay::decode                    relay_protocol
+reader:RelayServer                      relay
+reader:RelayTransport                   relay
+reader:lan::Host                        lan
+reader:lan::Browser                     lan

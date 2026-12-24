@@ -216,6 +216,10 @@ std::string macos_plist(const Project& p, const std::string& exeName, bool hasIc
              xml_escape(m.category) + "</string>\n";
     if (!m.copyright.empty())
         plist += "\t<key>NSHumanReadableCopyright</key><string>" + xml_escape(m.copyright) + "</string>\n";
+    // macOS asks the player before an app talks to the local network (network.lan).
+    if (const NetworkPolicy network = project_network(p.dir); network.lan)
+        plist += "\t<key>NSLocalNetworkUsageDescription</key><string>" + xml_escape(local_network_reason(network)) +
+                 "</string>\n";
     return plist + "</dict>\n</plist>\n";
 }
 
@@ -776,6 +780,12 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
                                 "-macos.pkg, which publish.appstore uploads (export.macos.buildNumber / "
                                 "usesNonExemptEncryption / entitlements are the store's settings; "
                                 "docs/EXPORTING.md, \"Mac App Store\")"};
+        if (const NetworkPolicy network = project_network(p.dir); network.declared() || network.lan)
+            report.nextSteps.push_back(
+                std::string("The Mac App Store sandbox cuts the network off unless the signature asks for it: ") +
+                "sign.macos with \"distribution\":\"appStore\" adds com.apple.security.network.client" +
+                (network.lan ? " and com.apple.security.network.server (factoria.json network.lan)"
+                             : " (factoria.json network.hosts)"));
         if (!entitlementsFile.empty()) {
             std::vector<std::string> names;
             for (auto it = entitlements.begin(); it != entitlements.end(); ++it) names.push_back(it.key());
