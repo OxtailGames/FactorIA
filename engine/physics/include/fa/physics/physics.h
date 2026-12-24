@@ -324,6 +324,8 @@ struct StartOverlap {
     std::string message;  // one teaching sentence naming both entities, the depth and the fix
 };
 
+struct PhysicsSnapshotAccess;
+
 class Physics {
 public:
     Physics();
@@ -486,6 +488,7 @@ public:
     struct Impl;
 
 private:
+    friend struct PhysicsSnapshotAccess;  // the snapshot prototype (src/physics_snapshot.h)
     std::unique_ptr<Impl> impl_;
 };
 

@@ -5,6 +5,7 @@
 
 #include "fa/core/features.h"
 #include "physics_internal.h"
+#include "physics_snapshot.h"
 
 namespace fa {
 
@@ -66,6 +67,8 @@ struct Physics::Impl {
     // Made by Physics() only when the profile has Physics3D (a run-time profile is read once, there); null in the slim player.
     std::unique_ptr<detail::Physics3D, Delete3D> p3d;
 };
+
+detail::Physics2D& PhysicsSnapshotAccess::backend2d(Physics& physics) { return physics.impl_->p2d; }
 
 Physics::Physics() : impl_(std::make_unique<Impl>()) {
     if constexpr (physics3d_possible())

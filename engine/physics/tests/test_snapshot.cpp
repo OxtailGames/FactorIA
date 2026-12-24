@@ -6,10 +6,14 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <vector>
 
 #include "../src/b2_image.h"
+#include "../src/physics_snapshot.h"
 #include "box2d/box2d.h"
+#include "fa/scene/soft_body2d.h"
+#include "fa/scene/tilemap.h"
 
 using namespace fa;
 using fa::detail::B2WorldImage;
@@ -456,4 +460,281 @@ TEST_CASE("snapshot box2d: other worlds are untouched, and a destroyed world is 
     b2DestroyWorld(w);
     b2DestroyWorld(o);
     CHECK_FALSE(fa::detail::b2_image_restore(w, image));
+}
+
+// ---- the engine's 2D physics: Physics2D around the world -------------------------------------------------------------------
+
+namespace {
+
+Entity make(World& w, const char* id, Vec2 pos) {
+    Entity e = w.create(id, id);
+    w.get<Transform>(e)->position = {pos.x, pos.y, 0};
+    return e;
+}
+
+Entity solid(World& w, const char* id, Vec2 pos, Vec2 size, BodyType type, ColliderShape shape = ColliderShape::Box) {
+    Entity e = make(w, id, pos);
+    Collider2D& c = w.add<Collider2D>(e);
+    c.shape = shape;
+    c.size = size;
+    c.radius = size.x * 0.5f;
+    if (type != BodyType::Static) w.add<RigidBody2D>(e).type = type;
+    return e;
+}
+
+template <class T>
+void feed(Fnv& f, const T& value) {
+    f.bytes(&value, sizeof value);
+}
+
+struct EngineScene {
+    World world;
+    Physics physics;
+    std::vector<Entity> boxes;
+    std::vector<Entity> spares;  // entities with no physics until spawn_burst()
+    Entity platform, rider, pendulum, spring, slider, welded, soft;
+    int step = 0;
+
+    EngineScene() {
+        physics.init(PhysicsSettings{});
+        solid(world, "floor", {0, -300}, {2000, 40}, BodyType::Static);
+        solid(world, "left", {-700, 0}, {40, 700}, BodyType::Static);
+        solid(world, "right", {700, 0}, {40, 700}, BodyType::Static);
+        Entity map = make(world, "map", {-640, -120});
+        Tilemap& tm = world.add<Tilemap>(map);
+        tm.tileSize = {16, 16};
+        tm.width = 12;
+        tm.height = 2;
+        Json tiles = Json::array();
+        for (int i = 0; i < 24; ++i) tiles.push_back(i < 12 && i % 5 != 0 ? -1 : 1);
+        set_tilemap_tiles(tm, tiles);
+        tm.solidTiles = Json::array({1});
+        for (int y = 0; y < 6; ++y)
+            for (int x = 0; x < 8; ++x)
+                boxes.push_back(solid(world, ("b" + std::to_string(y * 8 + x)).c_str(),
+                                      {-200.0f + x * 34.0f + (y % 2) * 7.0f, -250.0f + y * 34.0f}, {30, 30},
+                                      BodyType::Dynamic, x % 3 == 0 ? ColliderShape::Circle : ColliderShape::Box));
+        for (int i = 0; i < 6; ++i)  // falls onto the tiles
+            boxes.push_back(solid(world, ("t" + std::to_string(i)).c_str(), {-630.0f + i * 25.0f, 0.0f + i * 20.0f},
+                                  {14, 14}, BodyType::Dynamic));
+        platform = solid(world, "platform", {300, -150}, {160, 20}, BodyType::Kinematic);
+        rider = solid(world, "rider", {300, -110}, {24, 48}, BodyType::Dynamic, ColliderShape::Capsule);
+        world.get<RigidBody2D>(rider)->fixedRotation = true;
+        Entity oneWay = solid(world, "oneway", {150, 60}, {140, 12}, BodyType::Static);
+        world.get<Collider2D>(oneWay)->oneWay = true;
+        solid(world, "jumper", {150, -40}, {20, 20}, BodyType::Dynamic);
+        world.get<RigidBody2D>(world.find("jumper"))->velocity = {0, 620};
+        Entity zone = solid(world, "zone", {0, -200}, {300, 80}, BodyType::Static);
+        world.get<Collider2D>(zone)->isTrigger = true;
+
+        pendulum = solid(world, "pendulum", {420, 120}, {24, 24}, BodyType::Dynamic);
+        Joint2D& j1 = world.add<Joint2D>(pendulum);
+        j1.anchor = {-120, 0};
+        j1.connectedAnchor = {300, 120};
+        spring = solid(world, "spring", {-420, 120}, {24, 24}, BodyType::Dynamic);
+        Joint2D& j2 = world.add<Joint2D>(spring);
+        j2.type = JointType2D::Distance;
+        j2.connectedAnchor = {-420, 260};
+        j2.length = 100;
+        j2.enableSpring = true;
+        j2.springHertz = 2;
+        j2.dampingRatio = 0.2f;
+        slider = solid(world, "slider", {-300, 200}, {40, 20}, BodyType::Dynamic);
+        Joint2D& j3 = world.add<Joint2D>(slider);
+        j3.type = JointType2D::Prismatic;
+        j3.axis = {1, -0.2f};
+        welded = solid(world, "welded", {470, 120}, {20, 20}, BodyType::Dynamic);
+        Joint2D& j4 = world.add<Joint2D>(welded);
+        j4.type = JointType2D::Weld;
+        j4.connected = pendulum;
+
+        soft = make(world, "soft", {40, 220});
+        world.add<SoftBody2D>(soft).radius = 30;
+        for (int i = 0; i < 600; ++i)
+            spares.push_back(make(world, ("spare" + std::to_string(i)).c_str(), {-500.0f + i % 50 * 20.0f, 500.0f}));
+    }
+
+    // Many bodies at once: the maps of Physics2D and the arrays of the Box2D world grow.
+    void spawn_burst() {
+        for (const Entity e : spares) {
+            world.add<Collider2D>(e).size = {8, 8};
+            world.add<RigidBody2D>(e);
+        }
+        for (int i = 0; i < 3; ++i) play();
+    }
+    void drop_burst() {
+        for (const Entity e : spares) world.remove<Collider2D>(e), world.remove<RigidBody2D>(e);
+        world.flush();
+    }
+
+    // One game step: what a script would do, a pure function of the step number and the world, then the physics.
+    void play() {
+        ++step;
+        world.events().clear();
+        RigidBody2D* pv = world.get<RigidBody2D>(platform);
+        pv->velocity = {(step / 60) % 2 ? -90.0f : 90.0f, 0};
+        if (step % 47 == 0) world.get<RigidBody2D>(rider)->velocity = {0, 300};
+        if (step % 90 == 0) world.get<RigidBody2D>(boxes[static_cast<std::size_t>(step / 90 % 40)])->velocity = {200, 500};
+        if (step == 130)  // several bodies destroyed in one sync
+            for (std::size_t i = 3; i < 40; i += 4) world.remove<Collider2D>(boxes[i]), world.remove<RigidBody2D>(boxes[i]);
+        if (step == 150) world.remove<Joint2D>(pendulum), world.remove<Joint2D>(spring);
+        if (step == 180) world.settings().gravity2D = {120, -700};  // wakes every dynamic body
+        if (step == 220)
+            for (std::size_t i = 3; i < 40; i += 4) {
+                world.add<Collider2D>(boxes[i]).size = {26, 26};
+                world.add<RigidBody2D>(boxes[i]);
+            }
+        if (step == 240) {
+            Joint2D& j = world.add<Joint2D>(spring);
+            j.type = JointType2D::Distance;
+            j.connectedAnchor = {-420, 260};
+        }
+        if (step == 260) world.get<SoftBody2D>(soft)->velocity = {-150, 400};
+        physics.step(world, kStep);
+        world.advance_clock(kStep);
+        world.flush();
+    }
+
+    std::uint64_t hash() {
+        Fnv f;
+        auto all = [&](Entity e) {
+            const Transform* t = world.get<Transform>(e);
+            feed(f, t->position);
+            feed(f, t->rotation);
+            if (const RigidBody2D* rb = world.get<RigidBody2D>(e)) {
+                feed(f, rb->velocity);
+                feed(f, rb->angularVelocity);
+            }
+        };
+        for (const Entity e : boxes) all(e);
+        for (const Entity e : {platform, rider, pendulum, spring, slider, welded, soft}) all(e);
+        for (const Vec2 p : world.get<SoftBody2D>(soft)->rt.points) feed(f, p);
+        for (const CollisionEvent& c : world.events().collisions) {
+            feed(f, c.phase);
+            feed(f, c.a.bits());
+            feed(f, c.b.bits());
+            feed(f, c.point);
+            feed(f, c.normal);
+            feed(f, c.impulse);
+        }
+        return f.h;
+    }
+};
+
+// What the World snapshot (another piece) has to give back, here only the components these scenes change.
+struct Components {
+    struct Of {
+        Entity e;
+        Transform transform;
+        std::optional<RigidBody2D> body;
+        std::optional<Collider2D> collider;
+        std::optional<Joint2D> joint;
+        std::optional<SoftBody2D> soft;
+    };
+    std::vector<Of> entities;
+    Vec2 gravity{};
+    int step = 0;
+
+    template <class T>
+    static std::optional<T> copy(World& w, Entity e) {
+        const T* c = w.get<T>(e);
+        return c ? std::optional<T>(*c) : std::nullopt;
+    }
+    template <class T>
+    static void put(World& w, Entity e, const std::optional<T>& saved) {
+        if (!saved) {
+            w.remove<T>(e);
+        } else if (T* c = w.get<T>(e)) {
+            *c = *saved;
+        } else {
+            w.add<T>(e) = *saved;
+        }
+    }
+    void save(EngineScene& s) {
+        entities.clear();
+        std::vector<Entity> list = s.boxes;
+        list.insert(list.end(), {s.platform, s.rider, s.pendulum, s.spring, s.slider, s.welded, s.soft,
+                                 s.world.find("jumper")});
+        for (const Entity e : list)
+            entities.push_back({e, *s.world.get<Transform>(e), copy<RigidBody2D>(s.world, e),
+                                copy<Collider2D>(s.world, e), copy<Joint2D>(s.world, e), copy<SoftBody2D>(s.world, e)});
+        gravity = s.world.settings().gravity2D;
+        step = s.step;
+    }
+    void load(EngineScene& s) const {
+        for (const Of& of : entities) {
+            *s.world.get<Transform>(of.e) = of.transform;
+            put(s.world, of.e, of.body);
+            put(s.world, of.e, of.collider);
+            put(s.world, of.e, of.joint);
+            put(s.world, of.e, of.soft);
+        }
+        s.world.flush();
+        s.world.settings().gravity2D = gravity;
+        s.step = step;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and capturing changes nothing before it") {
+    auto run = [](EngineScene& s, int steps) {
+        std::vector<std::uint64_t> hashes;
+        for (int i = 0; i < steps; ++i) {
+            s.play();
+            hashes.push_back(s.hash());
+        }
+        return hashes;
+    };
+    auto first_difference = [](const std::vector<std::uint64_t>& a, const std::vector<std::uint64_t>& b) {
+        for (std::size_t i = 0; i < a.size() && i < b.size(); ++i)
+            if (a[i] != b[i]) return static_cast<int>(i);
+        return a.size() == b.size() ? -1 : static_cast<int>(std::min(a.size(), b.size()));
+    };
+
+    EngineScene s;
+    run(s, 100);
+    Components world;
+    world.save(s);
+    auto image = PhysicsSnapshotAccess::make_image();
+    PhysicsSnapshotAccess::capture(s.physics, *image);
+    REQUIRE(PhysicsSnapshotAccess::box2d_bytes(*image) > 0);
+    const std::vector<std::uint64_t> original = run(s, 300);
+
+    for (int round = 0; round < 2; ++round) {
+        world.load(s);
+        REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+        CHECK(first_difference(original, run(s, 300)) == -1);
+    }
+
+    // back to the capture across a burst of spawns: the maps and arrays are now bigger than they were
+    world.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    s.spawn_burst();
+    s.drop_burst();
+    world.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    CHECK(first_difference(original, run(s, 300)) == -1);
+
+    // a capture half way through a restored run, and a restore back to it
+    world.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    run(s, 77);
+    Components later;
+    later.save(s);
+    auto second = PhysicsSnapshotAccess::make_image();
+    PhysicsSnapshotAccess::capture(s.physics, *second);
+    run(s, 150);
+    later.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *second));
+    const std::vector<std::uint64_t> tail(original.begin() + 77, original.end());
+    CHECK(first_difference(tail, run(s, 223)) == -1);
+
+    // a snapshot is not a copy of nothing: without the physics restore the same components step differently
+    world.load(s);
+    CHECK(first_difference(original, run(s, 300)) != -1);
+
+    // a physics with no Box2D world yet refuses
+    EngineScene fresh;
+    CHECK_FALSE(PhysicsSnapshotAccess::restore(fresh.physics, *image));
 }

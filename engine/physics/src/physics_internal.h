@@ -95,6 +95,10 @@ public:
     // The world's origin moved (World::rebase ran): every Box2D body moves by -offset (world units; Box2D works in metres) with its
     // sleeping state, velocity and contacts kept (physics2d.cpp).
     void origin_shifted(World& world, Vec3 offset);
+    // The snapshot prototype (physics_snapshot.h; physics2d_snapshot.cpp).
+    struct Image;
+    void capture(Image& out);
+    bool restore(const Image& image);
 
 private:
     struct LocalShape {
@@ -269,6 +273,22 @@ private:
     Soft2D soft_;  // SoftBody2D bodies, solved after b2World_Step (soft2d.h)
     Vec2 lastGravity_{1e30f, 1e30f};
     std::vector<Entity> order_;  // entity iteration order of the last sync (for stable debug output)
+    // Set by the first snapshot. The order of Box2D calls decides ids and wake order, and a restored hash map need not
+    // iterate as the original did: from then on the walks that make such calls go by key.
+    bool ordered_ = false;
+    // fn(value) for every entry: in key order once ordered_.
+    template <class Map, class Fn>
+    void for_each_in_order(Map& map, Fn fn) {
+        if (!ordered_) {
+            for (auto& [key, value] : map) fn(value);
+            return;
+        }
+        std::vector<std::uint64_t> keys;
+        keys.reserve(map.size());
+        for (const auto& entry : map) keys.push_back(entry.first);
+        std::sort(keys.begin(), keys.end());
+        for (const std::uint64_t k : keys) fn(map.find(k)->second);
+    }
 };
 
 // ------------------------------------------------------------------ 3D ----

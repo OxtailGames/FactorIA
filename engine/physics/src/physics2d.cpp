@@ -1219,9 +1219,9 @@ void Physics2D::sync(World& world) {
     Vec2 g = world.settings().gravity2D;
     if (g.x != lastGravity_.x || g.y != lastGravity_.y) {
         b2World_SetGravity(world_, {g.x * inv, g.y * inv});
-        for (auto& [k, body] : bodies_) {
+        for_each_in_order(bodies_, [](Body& body) {
             if (body.type == BodyType::Dynamic && body.enabled) b2Body_SetAwake(body.body, true);
-        }
+        });
         lastGravity_ = g;
     }
 
@@ -1236,23 +1236,21 @@ void Physics2D::sync(World& world) {
     }
     sync_tilemaps(world);
     // sweep: destroyed entities / removed components
-    for (auto it = bodies_.begin(); it != bodies_.end();) {
-        if (it->second.seen != stepCounter_ || !live(world, it->second.e)) {
-            destroy_body(it->second);
-            it = bodies_.erase(it);
-        } else {
-            ++it;
-        }
+    std::vector<std::uint64_t> gone;
+    for (const auto& [key, b] : bodies_)
+        if (b.seen != stepCounter_ || !live(world, b.e)) gone.push_back(key);
+    if (ordered_) std::sort(gone.begin(), gone.end());
+    for (const std::uint64_t k : gone) {
+        destroy_body(bodies_.find(k)->second);
+        bodies_.erase(k);
     }
-    for (auto it = tiles_.begin(); it != tiles_.end();) {
-        if (it->second.seen != stepCounter_ || !live(world, it->second.e)) {
-            std::uint64_t k = it->first;
-            ++it;
-            destroy_tile_body(k);
-            tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
-        } else {
-            ++it;
-        }
+    gone.clear();
+    for (const auto& [key, tb] : tiles_)
+        if (tb.seen != stepCounter_ || !live(world, tb.e)) gone.push_back(key);
+    if (ordered_) std::sort(gone.begin(), gone.end());
+    for (const std::uint64_t k : gone) {
+        destroy_tile_body(k);
+        tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
     }
     // The notes of a Tilemap that never had a body: dropped once the map is not visited any more (destroyed).
     std::erase_if(tileNoBody_, [&](const auto& kv) { return kv.second.seen != stepCounter_; });
@@ -1270,8 +1268,8 @@ void Physics2D::sync(World& world) {
 // script sets) PLUS the platform's, so friction sees no relative motion and `velocity.x = 0` means "stand still on it".
 void Physics2D::apply_carry(World& world) {
     const float inv = 1.0f / settings_.pixelsPerMeter;
-    for (auto& [key, b] : bodies_) {
-        if (!b.enabled || !b.hasRigid || b.type != BodyType::Dynamic) continue;
+    for_each_in_order(bodies_, [&](Body& b) {
+        if (!b.enabled || !b.hasRigid || b.type != BodyType::Dynamic) return;
         b2Vec2 cv{0, 0};
         auto ci = b.carrier.is_null() ? bodies_.end() : bodies_.find(b.carrier.bits());
         if (ci != bodies_.end() && ci->second.enabled && ci->second.type == BodyType::Kinematic) {
@@ -1279,13 +1277,13 @@ void Physics2D::apply_carry(World& world) {
         } else {
             b.carrier = Entity{};
         }
-        if (cv.x == 0.0f && cv.y == 0.0f && b.carryVel.x == 0.0f && b.carryVel.y == 0.0f) continue;
+        if (cv.x == 0.0f && cv.y == 0.0f && b.carryVel.x == 0.0f && b.carryVel.y == 0.0f) return;
         RigidBody2D* rb = world.get<RigidBody2D>(b.e);
-        if (!rb) continue;
+        if (!rb) return;
         b2Body_SetLinearVelocity(b.body, {rb->velocity.x * inv + cv.x, rb->velocity.y * inv + cv.y});
         if (cv.x != 0.0f || cv.y != 0.0f) b2Body_SetAwake(b.body, true);
         b.carryVel = cv;
-    }
+    });
 }
 
 void Physics2D::find_carriers() {
@@ -1514,15 +1512,11 @@ void Physics2D::sync_joints(World& world) {
             b2Joint_WakeBodies(id);
         }
     }
-    for (auto it = joints_.begin(); it != joints_.end();) {  // component removed, entity destroyed
-        if (it->second.seen != stepCounter_) {
-            const std::uint64_t k = it->first;
-            ++it;
-            destroy_joint(k);
-        } else {
-            ++it;
-        }
-    }
+    std::vector<std::uint64_t> gone;  // component removed, entity destroyed
+    for (const auto& [key, rec] : joints_)
+        if (rec.seen != stepCounter_) gone.push_back(key);
+    if (ordered_) std::sort(gone.begin(), gone.end());
+    for (const std::uint64_t k : gone) destroy_joint(k);
 }
 
 void Physics2D::read_joints(World& world) {
@@ -2062,22 +2056,20 @@ void Physics2D::origin_shifted(World& world, Vec3 offset) {
     const b2Vec2 off{offset.x * inv, offset.y * inv};
     // SetTransform leaves a sleeping body asleep and wakes nothing around it (unlike a gameplay teleport, which wakes the
     // bodies touching it): every body moves, so nothing needs waking and the contacts stay as they are.
-    for (auto& [key, b] : bodies_) {
-        (void)key;
-        if (B2_IS_NULL(b.body) || !b2Body_IsValid(b.body)) continue;
+    for_each_in_order(bodies_, [&](Body& b) {
+        if (B2_IS_NULL(b.body) || !b2Body_IsValid(b.body)) return;
         const b2Vec2 p = b2Body_GetPosition(b.body);
         b2Body_SetTransform(b.body, {p.x - off.x, p.y - off.y}, b2Body_GetRotation(b.body));
         b.lastB2Pos = b2Body_GetPosition(b.body);
         if (world.alive(b.e))
             b.lastPos = world_pose(world, b.e).position;  // what the next sync compares the Transform with
-    }
-    for (auto& [key, tb] : tiles_) {
-        (void)key;
-        if (B2_IS_NULL(tb.body) || !b2Body_IsValid(tb.body) || !world.alive(tb.e)) continue;
+    });
+    for_each_in_order(tiles_, [&](TileBody& tb) {
+        if (B2_IS_NULL(tb.body) || !b2Body_IsValid(tb.body) || !world.alive(tb.e)) return;
         const WorldPose pose = world_pose(world, tb.e);
         b2Body_SetTransform(tb.body, {pose.position.x * inv, pose.position.y * inv}, b2MakeRot(radians(pose.rotZ)));
         tb.pos = pose.position;
-    }
+    });
     // A joint pinned to the world holds the world point `connectedAnchor`, which moved with the origin: the static ground
     // stays at Box2D's origin, so the joint's anchor on it moves instead, and the joint is not rebuilt.
     for (auto& [key, rec] : joints_) {
