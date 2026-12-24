@@ -17,6 +17,21 @@ constexpr float kStraight = 0.85f, kFolded = 0.45f;         // a finger's end-to
 
 float unit(float v) { return v > 0.0f ? std::min(v, 1.0f) : 0.0f; }  // a NaN is 0
 
+// The strengths at which a bare hand's gesture starts and ends, and under which the hand is relaxed.
+struct Gate {
+    float rest, leave, enter;
+};
+constexpr Gate kPinchGate{0.45f, 0.6f, 0.85f};  // the tips 3.4, 2.9 and 2 cm apart
+constexpr Gate kGrabGate{0.35f, 0.55f, 0.8f};
+constexpr float kTouchLeave = 0.45f, kTouchEnter = 0.6f;  // of the pinch
+
+// The control a strength makes: 0 relaxed, and 0.5 (what presses an action) or more only while the gesture is held.
+float gated(const Gate& gate, float strength, bool& held) {
+    held = strength >= (held ? gate.leave : gate.enter);
+    if (held) return 0.5f + 0.5f * unit((strength - gate.leave) / (1.0f - gate.leave));
+    return 0.49f * unit((strength - gate.rest) / (gate.enter - gate.rest));
+}
+
 // What turns a palm joint's axes into the grip pose's: +X becomes +Y (right hand) or -Y (left), +Y becomes +Z.
 Quat palm_to_grip(Hand side) {
     const float mirror = side == Hand::Right ? 1.0f : -1.0f;
@@ -183,13 +198,16 @@ HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount)
     return hand;
 }
 
-void complete_hand(HandState& hand, Hand side, bool asControllers) {
+void complete_hand(HandState& hand, Hand side, bool asControllers, HandGestures& gestures) {
+    if (hand.source != HandSource::Hand || !asControllers) gestures = {};
     if (hand.source != HandSource::Hand) return;
     hand.controls = ControllerState{};
     if (asControllers) {
-        hand.controls.trigger = pinch_strength(hand.joints, 1);
-        hand.controls.grip = grab_strength(hand.joints);
-        if (hand.controls.trigger > 0.0f) hand.controls.buttons |= button_bit(Button::TriggerTouch);
+        const float pinch = pinch_strength(hand.joints, 1);
+        hand.controls.trigger = gated(kPinchGate, pinch, gestures.pinching);
+        hand.controls.grip = gated(kGrabGate, grab_strength(hand.joints), gestures.grabbing);
+        gestures.touching = pinch >= (gestures.touching ? kTouchLeave : kTouchEnter);
+        if (gestures.touching) hand.controls.buttons |= button_bit(Button::TriggerTouch);
     }
     if (!hand.grip.pose.positionValid && hand.joints.active) {
         const Joint& palm = hand.joints.joints[kPalm];

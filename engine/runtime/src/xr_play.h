@@ -15,6 +15,7 @@
 #include "fa/core/types.h"
 #include "fa/platform/input.h"
 #include "fa/platform/xr.h"
+#include "fa/platform/xr_hands.h"
 #include "fa/scene/xr_origin.h"
 
 namespace fa {
@@ -93,6 +94,7 @@ private:
     bool eyeGaze_ = false;
     bool vibrating_ = false;                                          // a controller may still be vibrating
     std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
+    std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
     bool restoreVsync_ = false;
     bool paced_ = false;
 };

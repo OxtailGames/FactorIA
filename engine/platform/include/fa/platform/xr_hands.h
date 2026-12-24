@@ -39,9 +39,16 @@ enum class Gesture : u8 { Open, Pinch, Fist, Point };
 std::string_view to_string(Gesture gesture);  // "open", "pinch", "fist", "point"
 HandJoints make_hand(Hand side, const Pose& grip, Gesture gesture, float amount = 1);
 
+// The gestures a tracked hand is in. Each starts at one strength and ends at a lower one, so that tracking which
+// trembles presses once. It comes from the samples alone, in their order.
+struct HandGestures {
+    bool pinching = false, grabbing = false, touching = false;
+};
+
 // Fills what a tracked hand (source Hand) does not get from the runtime: with `asControllers`, pinching is the trigger
-// and closing the hand the grip (and without, the controls stay at zero); grip and aim poses from the joints.
-void complete_hand(HandState& hand, Hand side, bool asControllers);
+// and closing the hand the grip (and without, the controls stay at zero); grip and aim poses from the joints. A relaxed
+// hand's trigger and grip are 0, and they reach 0.5 only while `gestures` holds the gesture.
+void complete_hand(HandState& hand, Hand side, bool asControllers, HandGestures& gestures);
 
 // Rounds a hand to the precision a recording keeps, which is far below what tracking sees: what the game reads is then
 // exactly what a replay of it reads.

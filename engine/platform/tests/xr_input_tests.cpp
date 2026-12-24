@@ -80,13 +80,14 @@ TEST_CASE("xr hands: pinch, grab, what feeds the controls and the short form of 
     xr::HandState hand;
     hand.source = xr::HandSource::Hand;
     hand.joints = pinched;
-    xr::complete_hand(hand, xr::Hand::Right, true);
+    xr::HandGestures gestures;
+    xr::complete_hand(hand, xr::Hand::Right, true, gestures);
     CHECK(hand.controls.trigger == doctest::Approx(1.0f));
     CHECK(hand.controls.down(xr::Button::TriggerTouch));
     CHECK(hand.grip.pose.tracked);
     CHECK(near(hand.grip.pose.position, {0, -0.008f, -0.04f}));  // the skin of the palm, its radius below the joint
     CHECK(near(hand.aim.pose.position, pinched.joints[7].position));
-    xr::complete_hand(hand, xr::Hand::Right, false);  // a game that keeps hands apart from controllers
+    xr::complete_hand(hand, xr::Hand::Right, false, gestures);  // a game that keeps hands apart from controllers
     CHECK(hand.controls.trigger == 0.0f);
     CHECK(hand.controls.buttons == 0);
 
@@ -95,7 +96,7 @@ TEST_CASE("xr hands: pinch, grab, what feeds the controls and the short form of 
     held.source = xr::HandSource::Controller;
     held.controls.trigger = 0.3f;
     held.joints = closed;
-    xr::complete_hand(held, xr::Hand::Right, true);
+    xr::complete_hand(held, xr::Hand::Right, true, gestures);
     CHECK(held.controls.trigger == doctest::Approx(0.3f));
     CHECK_FALSE(held.grip.pose.positionValid);
 
@@ -124,6 +125,33 @@ TEST_CASE("xr hands: pinch, grab, what feeds the controls and the short form of 
     xr::HandState twice = once;
     xr::quantise_hand(twice);
     CHECK(once == twice);
+}
+
+TEST_CASE("xr hands: a pinch that trembles where it starts is pressed once, and a relaxed hand is nothing") {
+    const xr::HandJoints open = joints_of(open_hand());
+    xr::HandGestures gestures;
+    const auto apart = [&](float metres) {  // thumb and index tips
+        xr::HandState hand;
+        hand.source = xr::HandSource::Hand;
+        hand.joints = open;
+        hand.joints.joints[5].position = hand.joints.joints[10].position + Vec3{metres, 0, 0};
+        xr::complete_hand(hand, xr::Hand::Right, true, gestures);
+        return hand.controls;
+    };
+    for (const float metres : {0.043f, 0.037f, 0.046f, 0.036f, 0.044f}) {
+        const xr::ControllerState controls = apart(metres);
+        CHECK(controls.trigger == 0.0f);
+        CHECK(controls.buttons == 0);
+    }
+    int presses = 0;
+    bool down = false;
+    for (const float metres : {0.030f, 0.022f, 0.019f, 0.022f, 0.019f, 0.023f, 0.018f, 0.027f, 0.019f, 0.040f}) {
+        const bool now = apart(metres).trigger >= 0.5f;
+        if (now && !down) ++presses;
+        down = now;
+    }
+    CHECK(presses == 1);
+    CHECK_FALSE(down);
 }
 
 #if defined(FA_XR_FAKE_MANIFEST)

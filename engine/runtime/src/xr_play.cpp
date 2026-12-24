@@ -657,7 +657,7 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     for (std::size_t h = 0; h < data_.hands.size(); ++h) {
         xr::HandState& hand = data_.hands[h];
         xr::complete_hand(hand, h == 0 ? xr::Hand::Left : xr::Hand::Right,
-                          handsAsControllers_ && t.state == xr::SessionState::Focused);
+                          handsAsControllers_ && t.state == xr::SessionState::Focused, gestures_[h]);
         derive_velocity(hand.grip, previous_[h][0], dt);
         derive_velocity(hand.aim, previous_[h][1], dt);
         t.hands[h] = hand;
