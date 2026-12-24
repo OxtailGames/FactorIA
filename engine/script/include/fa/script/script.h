@@ -189,6 +189,11 @@ public:
     // machine's own and a request is refused.
     virtual ScriptNetRole net_role() const { return ScriptNetRole::Off; }
     // Whether this machine is the one `e` belongs to: always without a session or without a Networked component.
+    // A script of this machine writes `component`.`field` of `e` (field "" = the component): true when the server's
+    // value will replace it, a client writing a replicated field.
+    virtual bool net_replaces(Entity, std::string_view /*component*/, std::string_view /*field*/) const {
+        return false;
+    }
     virtual bool net_owns(Entity e) const {
         (void)e;
         return true;

@@ -436,6 +436,7 @@ public:
     Result<int> background_load_start(int kind, const std::vector<std::string>& paths, const Json* props) override;
     bool background_load_cancel(int id) override;
     ScriptNetRole net_role() const override;
+    bool net_replaces(Entity e, std::string_view component, std::string_view field) const override;
     bool net_owns(Entity e) const override;
     Json net_status() const override;
     Result<Json> net_request(std::string_view op, const Json& args, Entity e) override;

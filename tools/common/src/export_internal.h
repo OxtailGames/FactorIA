@@ -567,9 +567,22 @@ struct ExportAssets {
 
 // Runs the asset steps on `files` (what collect_game_files found) and records the converted files in p.staged.
 // `liveIndex` (a live export): adds fa-live-assets.json, the hashes of the assets as the project has them.
+// `server` (a dedicated server's export): the shader, texture and audio conversions are left out and the pictures and
+// sounds only a client draws or plays become stand-ins (export_server.cpp).
 Result<void> prepare_game_assets(Project& p, const std::string& platform, std::vector<std::string>& files,
                                  ExportReport& report, const SetupContext& setup, bool vulkan = false,
-                                 bool liveIndex = false);
+                                 bool liveIndex = false, bool server = false);
+
+// ---- a dedicated server (export_server.cpp) ----------------------------------------------------------
+
+// Swaps each picture and sound only a client needs for a stand-in of the same size or length, and records what it did
+// in ExportReport::server.
+Result<void> stand_in_client_assets(ExportAssets& ea);
+// Marks a Windows player as a console program (its PE Subsystem), so that a terminal gets its output and Ctrl+C
+// reaches it. A file that is no PE image is left as it is, with a warning.
+Result<void> make_console_program(const stdfs::path& exe, ExportReport& report, bool& signatureRemoved);
+// The text of the marker file (fa::kServerMarkerFile) beside a server's player.
+std::string server_marker_text(const Project& p, const std::string& exeName);
 
 // Custom materials (export_shaders.cpp): every shipped *.material.json gets <material>.json.<slang>.shader for each dialect
 // of the platform, and the snippets they name are not shipped. A material that does not compile fails the export.

@@ -155,6 +155,24 @@ bool Engine::net_owns(Entity e) const {
     return session->local_peer() != 0 && n->owner == static_cast<std::int32_t>(session->local_peer());
 }
 
+bool Engine::net_replaces(Entity e, std::string_view component, std::string_view field) const {
+    if (net_role() != ScriptNetRole::Client) return false;
+    const World& w = const_cast<Engine&>(*this).world();
+    const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
+    if (!n) return false;
+    if (!n->fields.is_array() || n->fields.empty())
+        return component == "Transform" && (field == "position" || field == "rotation");
+    for (const Json& entry : n->fields) {
+        if (!entry.is_string()) continue;
+        std::string_view name = entry.get_ref<const std::string&>();
+        if (name == component) return true;
+        if (!name.starts_with(component) || name.size() <= component.size() || name[component.size()] != '.') continue;
+        name.remove_prefix(component.size() + 1);
+        if (name == "*" || name == field) return true;
+    }
+    return false;
+}
+
 Json Engine::net_status() const {
     const net::Replication* session = running(*this);
     Json status = ScriptHost::net_status();

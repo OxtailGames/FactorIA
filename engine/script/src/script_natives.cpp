@@ -176,6 +176,18 @@ std::string_view client_refusal(Impl& I) {
                : "";
 }
 
+// On a client, a replicated field is the server's: a script that writes it is told once per field, with the way to do it.
+void note_server_field(Impl& I, Entity e, std::string_view component, std::string_view field) {
+    if (e.is_null() || !I.host->net_replaces(e, component, field)) return;
+    const std::string name = std::string(component) + "." + std::string(field);
+    if (!I.netWriteWarned.insert(name).second) return;
+    FA_WARN("script",
+            "this client changed '{}' of '{}', which is replicated: the server's value replaces it. Change it on the "
+            "server (this.call(\"name\", args) runs a method there, or static runsOn = \"server\"), or leave it out "
+            "of Networked.fields.",
+            name, I.host->world().id_of(e));
+}
+
 #define NATIVE(name) JSValue n_##name(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv)
 #define SETUP                                                                                                          \
     Impl* I = impl_of(ctx);                                                                                            \
@@ -1643,6 +1655,7 @@ NATIVE(setWorldPos) {
             }
             JS_FreeValue(ctx, x);
         }
+        note_server_field(*I, e, "Transform", "position");
         W.set_world_position(e, {v[0], v[1], v[2]});
         W.bump_revision(e);  // set_world_position is also the physics' write: it does not count as an edit itself
     }
@@ -2990,6 +3003,7 @@ NATIVE(addComp) {
     Json fields = argc > 2 ? I->to_json(argv[2]) : Json::object();
     if (fields.is_null()) fields = Json::object();
     if (!fields.is_object()) return throw_err(ctx, "entity.add(name, fields): fields must be an object");
+    for (const auto& item : fields.items()) note_server_field(*I, e, t->name, item.key());
     auto r = patch_component(W, e, *t, fields);
     if (!r) return throw_err(ctx, r.error().to_string());
     if (t->name == "Script") I->construct_for({e});
@@ -3137,6 +3151,7 @@ NATIVE(fsetn) {
                                           s.str().empty() ? "an empty value" : "'" + s.str() + "'"));
     }
     JS_ToFloat64(ctx, &d, argv[4]);
+    note_server_field(*I, e, t->name, f.name);
     static_cast<float*>(f.ptr(obj))[k] = static_cast<float>(d);
     return JS_UNDEFINED;
 }
@@ -3162,6 +3177,7 @@ NATIVE(fset) {
                                           JS_IsUndefined(v) ? "undefined" : "'" + s.str() + "'"));
     };
     void* p = f.ptr(obj);
+    note_server_field(*I, e, t->name, f.name);
     // EntityInfo.id must go through World::set_id (lookup tables).
     if (t->name == "EntityInfo" && !e.is_null()) {
         if (f.name == "id") {
