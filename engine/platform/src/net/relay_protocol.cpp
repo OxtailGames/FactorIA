@@ -100,8 +100,11 @@ void encode(const Message& m, std::vector<u8>& out) {
         case Type::Leave: w.u64_(m.session); break;
         case Type::Peers:
             w.u64_(m.session);
-            w.u8_(u8(std::min(m.peers.size(), kMaxRoomPeers)));
-            for (std::size_t i = 0; i < m.peers.size() && i < kMaxRoomPeers; ++i) {
+            w.u32_(m.list);
+            w.u8_(m.part);
+            w.u8_(m.parts);
+            w.u8_(u8(std::min(m.peers.size(), kPeersPerPart)));
+            for (std::size_t i = 0; i < m.peers.size() && i < kPeersPerPart; ++i) {
                 const PeerEntry& p = m.peers[i];
                 w.u16_(p.slot);
                 w.bytes(p.member);
@@ -171,8 +174,11 @@ bool decode(std::span<const u8> bytes, Message& m) {
         case Type::Leave: m.session = r.u64_(); break;
         case Type::Peers: {
             m.session = r.u64_();
+            m.list = r.u32_();
+            m.part = r.u8_();
+            m.parts = r.u8_();
             const std::size_t count = r.u8_();
-            if (count > kMaxRoomPeers) return false;
+            if (m.parts == 0 || m.parts > kMaxPeerParts || m.part >= m.parts || count > kPeersPerPart) return false;
             for (std::size_t i = 0; i < count && r.ok; ++i) {
                 PeerEntry p;
                 p.slot = r.u16_();

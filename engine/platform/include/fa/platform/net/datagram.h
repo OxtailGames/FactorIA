@@ -45,6 +45,8 @@ public:
     virtual void take_closed(std::vector<Address>& out) { (void)out; }
     // Every address the socket listens on.
     virtual std::vector<Address> local_addresses() const { return {local_address()}; }
+    // The owner says this peer is somebody to it: see WebSocketServerOptions::unclaimedSeconds.
+    virtual void claim(const Address& peer) { (void)peer; }
 };
 
 struct UdpSocketOptions {

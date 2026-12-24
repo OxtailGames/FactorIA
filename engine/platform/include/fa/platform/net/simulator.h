@@ -69,6 +69,7 @@ public:
         if (incoming_.empty()) inner_->take_closed(out);  // what is held still has to arrive
     }
     std::vector<Address> local_addresses() const override { return inner_->local_addresses(); }
+    void claim(const Address& peer) override { inner_->claim(peer); }
 
 private:
     struct Held {

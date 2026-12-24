@@ -55,8 +55,8 @@ struct Link {
     std::unique_ptr<ws::Session> session;
     std::vector<u8> input;  // the HTTP head
     std::string out;        // not written yet
-    u64 sinceUs = 0, heardUs = 0, pingedUs = 0, closingUs = 0;
-    bool open = false, closing = false, dead = false, proxied = false;
+    u64 sinceUs = 0, openedUs = 0, claimedUs = 0, heardUs = 0, pingedUs = 0, closingUs = 0;
+    bool open = false, spoke = false, closing = false, dead = false, proxied = false;
 };
 
 class WebSocketServerSocket final : public DatagramSocket {
@@ -83,6 +83,10 @@ public:
     std::string describe(const Address& peer) const override {
         const auto it = open_.find(peer);
         return it == open_.end() ? peer.to_string() : it->second->remote.to_string();
+    }
+
+    void claim(const Address& peer) override {
+        if (const auto it = open_.find(peer); it != open_.end()) it->second->claimedUs = now_;
     }
 
     bool send(const Address& to, std::span<const u8> data) override {
@@ -222,7 +226,7 @@ private:
         link.session = std::make_unique<ws::Session>(session);
         link.out += ws::build_server_response(*request, named ? kWebSocketSubprotocol : std::string_view{});
         link.open = true;
-        link.heardUs = link.pingedUs = now_;
+        link.openedUs = link.claimedUs = link.heardUs = link.pingedUs = now_;
         open_[link.address] = &link;
         const std::vector<u8> rest(link.input.begin() + std::ptrdiff_t(end), link.input.end());
         std::vector<u8>().swap(link.input);
@@ -236,6 +240,7 @@ private:
         for (const ws::Event& e : events_) {
             link.heardUs = now_;
             if (e.type == ws::Event::Type::Binary && !link.closing && !e.data.empty()) {
+                link.spoke = true;
                 incomingBytes_ += e.data.size() + kDatagramOverhead;
                 incoming_.emplace_back(link.address, std::vector<u8>(e.data.begin(), e.data.end()));
             } else if (e.type == ws::Event::Type::Text) {
@@ -267,8 +272,14 @@ private:
             }
         }
         if (link.open && !link.closing) {
+            // Answering pings costs nothing: a place is held by somebody who sends, or whom the owner knows.
+            const bool mute = !link.spoke && now_ - link.openedUs >= us(options_.firstMessageSeconds);
+            const bool nobody = options_.unclaimedSeconds > 0 && now_ - link.claimedUs >= us(options_.unclaimedSeconds);
             if (now_ - link.heardUs >= us(options_.silenceSeconds)) {
                 (void)link.session->close(1001, "silent for too long");
+                close_soon(link);
+            } else if (mute || nobody) {
+                (void)link.session->close(1008, mute ? "no message was sent" : "in no room");
                 close_soon(link);
             } else if (now_ - link.pingedUs >= us(options_.pingSeconds)) {
                 link.pingedUs = now_;

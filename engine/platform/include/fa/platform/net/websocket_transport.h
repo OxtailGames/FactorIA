@@ -35,6 +35,9 @@ struct WebSocketServerOptions {
     // X-Forwarded-For, which is what the limits per address count.
     std::vector<Address> trustedProxies;
     double handshakeTimeoutSeconds = 10;
+    double firstMessageSeconds = 10;  // an open connection that has sent no datagram by then is closed
+    // Above 0: one the owner has not claimed (DatagramSocket::claim) for this long is closed too (a relay: in no room).
+    double unclaimedSeconds = 0;
     double pingSeconds = 10;
     double silenceSeconds = 30;               // nothing heard for this long: the connection is closed
     std::size_t softQueueBytes = 256u << 10;  // unwritten bytes beyond which datagrams are dropped

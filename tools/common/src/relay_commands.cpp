@@ -142,6 +142,7 @@ Json start(const Json& args) {
     web.origins = strings_of(args, "origins");
     web.maxConnectionsPerAddress = std::size_t(config.maxConnectionsPerAddress);
     web.maxConnections = std::size_t(std::min(config.maxRooms * (config.maxPeersPerRoom + 1), 4096));
+    web.unclaimedSeconds = 15;  // a web page that is in no room does not hold one of those
     for (const std::string& text : strings_of(args, "trustedProxies")) {
         auto proxy = net::Address::parse(text.find(':') != std::string::npos ? "[" + text + "]" : text);
         if (!proxy.ok())

@@ -1,6 +1,6 @@
 // The bytes between a relay and the two ends of a room (docs/design/NETWORK_PROTOCOL.md, "Relay"): what the peers' link
-// (relay.h) and the relay server of the tools share. What the peers say to each other is inside Data, sealed: a relay
-// cannot read it. Everything here reads hostile input.
+// (relay.h) and the relay server of the tools share. What the peers say to each other is inside Data, sealed by the
+// transport: a relay cannot read it when the clients pin the host's key (serverKey). Everything here reads hostile input.
 #pragma once
 
 #include <array>
@@ -19,6 +19,9 @@ using Id = std::array<u8, 16>;
 inline constexpr std::size_t kPaddedHello = 512;  // the relay never answers a stranger with more than it received
 inline constexpr std::size_t kMaxCodeBytes = 8;
 inline constexpr std::size_t kMaxRoomPeers = 32;  // clients of one room
+// The host's list of them goes in parts, each a datagram that no path has to fragment.
+inline constexpr std::size_t kPeersPerPart = 16;
+inline constexpr std::size_t kMaxPeerParts = (kMaxRoomPeers + kPeersPerPart - 1) / kPeersPerPart;
 inline constexpr std::size_t kDataOverhead = 14;  // what Data adds to the datagram inside
 // The letters a room's code is made of: none that reads like another.
 inline constexpr std::string_view kCodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -34,7 +37,7 @@ enum class Type : u8 {
     Data,       // both ways: session, peer slot, payload
     Ping,       // peer -> relay: session, direct
     Pong,       // relay -> client: session
-    Peers,      // relay -> host: session, the clients of the room
+    Peers,      // relay -> host: session, list, part, parts, some of the clients of the room
     Leave,      // peer -> relay: session
     Punch,      // peer -> peer, straight: token, nonce
     PunchAck,   // the answer to Punch: token and the same nonce, which proves the asker receives at its address
@@ -73,7 +76,9 @@ struct Message {
     Address seen;         // Welcome: the peer's address as the relay sees it
     Address other;        // Welcome (to a client): where to punch; no family = no punching
     Id token{};           // Welcome, Punch, PunchAck
-    std::vector<PeerEntry> peers;
+    u32 list = 0;         // Peers: which list this is a part of; a later one has a higher number
+    u8 part = 0, parts = 1;
+    std::vector<PeerEntry> peers;  // Peers: at most kPeersPerPart
     std::span<const u8> payload;  // Data: points into the decoded bytes
 };
 

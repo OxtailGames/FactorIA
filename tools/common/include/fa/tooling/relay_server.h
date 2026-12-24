@@ -1,6 +1,6 @@
 // A relay for the real-time transport: rooms by code, where a host and clients that cannot reach each other meet. It
-// passes on what they send, sealed between them (it cannot read it), and tells each end where the other is seen from, so
-// that they can try a straight path (hole punching). The wire format is fa/platform/net/relay_protocol.h; `net.serve_relay`
+// passes on what they send, sealed between them (it cannot read it when the clients pin the host's key), and tells each
+// end where the other is seen from, so that they can try a straight path (hole punching). The wire format is fa/platform/net/relay_protocol.h; `net.serve_relay`
 // and `factoria relay` run it, and no player contains it. docs/NETWORKING_REALTIME.md says how to host one.
 #pragma once
 
@@ -22,7 +22,8 @@ struct RelayConfig {
     int maxRooms = 100;
     int maxPeersPerRoom = 16;                 // clients of one room, at most net::relay::kMaxRoomPeers
     int maxConnectionsPerAddress = 8;         // per IPv4 address or IPv6 /64, hosts and clients together
-    u64 maxBytesPerSecondPerRoom = 1u << 20;  // of what is passed on; more is dropped
+    u64 maxBytesPerSecondPerRoom = 1u << 20;  // of what is passed on; more is dropped, and one client gets half of it
+                                              // while the others send
     int maxPacketsPerSecond = 4000;           // from one peer
     int maxTriesPerMinute = 30;               // rooms made or joined, or tried, per address
     double idleSeconds = 30;                  // a peer not heard from for this long leaves; a room goes with its host
@@ -64,13 +65,15 @@ private:
         u64 heardUs = 0;
         u16 slot = 0;
         bool host = false, punch = false, direct = false;
-        Bucket packets;
+        u64 sentUs = 0;  // its last Data
+        Bucket packets, bytes;
     };
     struct Room {
         u64 host = 0;              // session
         std::vector<u64> clients;  // sessions
         int maxPeers = 0;
         u16 nextSlot = 1;
+        u32 lists = 0;  // how many lists of clients its host was sent
         Bucket bytes;
     };
 
@@ -83,7 +86,10 @@ private:
     void reply(std::size_t entrance, const net::Address& to, const net::relay::Message& message);
     void deny(std::size_t entrance, const net::Address& to, const net::relay::Id& nonce, net::relay::Denial reason);
     void welcome(u64 id);
-    void tell_host(const Room& room);
+    void tell_host(Room& room);
+    void claim(const Session& session);
+    bool may_try(const net::Address& from);
+    bool others_send(const Room& room, const Session& but) const;
     void remove(u64 id);
     void close_room(const std::string& code);
     bool punching(const Session& host, const Session& client) const;

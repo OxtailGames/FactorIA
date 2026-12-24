@@ -18,6 +18,8 @@ constexpr u64 kLostUs = 3'000'000;  // no word from the relay, or straight from 
 constexpr u64 kAskUs = 3'000'000;   // no answer to Create or Join: greet again (the cookie may have expired)
 constexpr u64 kPunchEveryUs = 200'000;
 constexpr u64 kPunchForUs = 3'000'000;
+constexpr u64 kHitchUs = 1'000'000;  // the most silence one late update counts as
+constexpr u64 kDeniedWaitUs = 500'000, kDeniedMaxWaitUs = 5'000'000;
 constexpr std::size_t kMaxMembers = 256;  // what a host remembers, those who left included
 constexpr std::size_t kEarly = 4;
 
@@ -25,7 +27,8 @@ constexpr std::size_t kEarly = 4;
 Address relayed_host() { return Address::loopback(Address::Family::IPv4, 2); }
 
 struct Punching {
-    Address at;         // where the other end is, straight: what the relay said, then where its punches come from
+    Address given;      // where the relay saw the other end
+    Address at;         // where the other end is, straight: `given`, then where its punches come from
     Address confirmed;  // where it answered from with our nonce: it receives there
     relay::Id token{};  // all zero = none
     relay::Id mine{};
@@ -109,14 +112,31 @@ public:
     }
 
     void advance(u64 nowUs) override {
+        const u64 last = now_;
         now_ = std::max(now_, nowUs);
         if (!error_.empty()) return;
         if (startUs_ == 0) startUs_ = now_;
+        // While this end was not updating (a long load, a window being dragged) it neither read nor asked: that time is
+        // no sign that the others are gone.
+        if (last != 0 && now_ - last > kHitchUs) {
+            const u64 skipped = now_ - last - kHitchUs;
+            for (u64* since : {&startUs_, &lostUs_, &heardUs_, &directHeardUs_})
+                if (*since != 0) *since += skipped;
+            for (auto& [id, m] : members_) m.directHeardUs += skipped;
+        }
         // A straight path that went quiet is no path: without this a player who left would keep the host from ever
-        // noticing that the relay, or its own socket, is gone.
-        if (direct_ && now_ - directHeardUs_ >= kLostUs) direct_ = false;
-        for (auto& [id, m] : members_)
-            if (m.direct && now_ - m.directHeardUs >= kLostUs) m.direct = false;
+        // noticing that the relay, or its own socket, is gone. It is punched again: the silence may have been a hitch of
+        // the other end.
+        if (direct_ && now_ - directHeardUs_ >= kLostUs) {
+            direct_ = false;
+            punch_.untilUs = now_ + kPunchForUs;
+        }
+        for (auto& [id, m] : members_) {
+            if (m.direct && now_ - m.directHeardUs >= kLostUs) {
+                m.direct = false;
+                m.punch.untilUs = now_ + kPunchForUs;
+            }
+        }
         if (!inner_ && !dial()) return give_up_if_late();
         inner_->advance(now_);
         const std::string why = inner_->broken();
@@ -244,7 +264,7 @@ private:
     void aim(Punching& p, const Address& at, const relay::Id& token) {
         if (!options_.holePunching || !at.valid() || p.token == token) return;
         if (!crypto::random_bytes(p.mine).ok()) return;
-        p.at = at;
+        p.given = p.at = at;
         p.token = token;
         p.untilUs = now_ + kPunchForUs;
         p.nextUs = now_;
@@ -288,6 +308,8 @@ private:
                 heardUs_ = now_;
                 nextSendUs_ = now_ + (host_ ? 0 : kPingUs);
                 lostUs_ = 0;
+                deniedWaitUs_ = kDeniedWaitUs;
+                list_ = partsHeld_ = 0;
                 if (!host_) aim(punch_, in_.other, in_.token);
                 for (const auto& d : early_) send(relayed_host(), d);
                 early_.clear();
@@ -300,8 +322,12 @@ private:
                     fail(lastDenial_);
                 } else {
                     // The relay came back and the room is not there yet, or the host left: ask again for a while.
+                    // Less often each time (every try counts against the address), and not in step with others.
                     lose();
-                    nextSendUs_ = now_ + 500'000;
+                    u8 r = 0;
+                    (void)crypto::random_bytes(std::span<u8>(&r, 1));
+                    nextSendUs_ = now_ + deniedWaitUs_ + deniedWaitUs_ / 4 * r / 255;
+                    deniedWaitUs_ = std::min(deniedWaitUs_ * 2, kDeniedMaxWaitUs);
                 }
                 return false;
             }
@@ -309,7 +335,7 @@ private:
                 if (!host_ && in_.session == session_) heardUs_ = now_;
                 return false;
             case relay::Type::Peers:
-                if (host_ && state_ == State::Joined && in_.session == session_) peers_of_room();
+                if (host_ && state_ == State::Joined && in_.session == session_) part_of_list();
                 return false;
             case relay::Type::Data: {
                 if (state_ != State::Joined) return false;
@@ -331,10 +357,25 @@ private:
         }
     }
 
-    void peers_of_room() {
+    // The list of clients arrives in parts and is applied when it is whole. A lost part means waiting for the next list.
+    void part_of_list() {
         heardUs_ = now_;
+        if (in_.list < list_) return;
+        if (in_.list > list_) {
+            list_ = in_.list;
+            partsHeld_ = 0;
+            listed_.clear();
+        }
+        const u32 part = 1u << in_.part;
+        if (partsHeld_ & part) return;
+        partsHeld_ |= part;
+        listed_.insert(listed_.end(), in_.peers.begin(), in_.peers.end());
+        if (partsHeld_ == (1u << in_.parts) - 1) peers_of_room();
+    }
+
+    void peers_of_room() {
         for (auto& [id, m] : members_) m.present = false;
-        for (const relay::PeerEntry& e : in_.peers) {
+        for (const relay::PeerEntry& e : listed_) {
             auto it = members_.find(e.member);
             if (it == members_.end()) {
                 if (members_.size() >= kMaxMembers) {
@@ -374,7 +415,8 @@ private:
             if (in_.type == relay::Type::Punch) {
                 say(relay::Type::PunchAck, p->token, in_.nonce, source);
                 p->at = source;  // a NAT may show another port to each destination
-            } else if (in_.nonce == p->mine) {
+            } else if (in_.nonce == p->mine && (source.same_host(p->given) || source.same_host(p->at))) {
+                // A NAT changes the port, not the host: from any other one it is somebody who read a punch on the way.
                 p->confirmed = source;
                 if (!host_) {
                     direct_ = true;  // it got there and back
@@ -416,6 +458,10 @@ private:
     bool joined_ = false;  // at least once
     u64 session_ = 0;
     u64 now_ = 0, startUs_ = 0, heardUs_ = 0, askedUs_ = 0, nextSendUs_ = 0, intervalUs_ = 200'000, lostUs_ = 0;
+    u64 deniedWaitUs_ = kDeniedWaitUs;
+    // A host's list of clients, as its parts arrive.
+    u32 list_ = 0, partsHeld_ = 0;
+    std::vector<relay::PeerEntry> listed_;
     // A client's straight path to the host.
     Punching punch_;
     bool direct_ = false;
@@ -511,7 +557,7 @@ Result<RelayDialer> system_dialer(const std::string& server) {
         lookup->started = lookup->done = true;
         lookup->address = *numeric;
     }
-    dialer.open = [lookup, host = target->host,
+    dialer.open = [lookup, named = !numeric.ok(), host = target->host,
                    port = target->port](Address& relayAt, std::string& why) -> std::unique_ptr<DatagramSocket> {
         {
             const std::lock_guard<std::mutex> lock(lookup->mutex);
@@ -536,6 +582,11 @@ Result<RelayDialer> system_dialer(const std::string& server) {
             if (!lookup->done) return nullptr;
             why = lookup->error;
             relayAt = lookup->address;
+            // The next dial (after a loss) asks for the name again: a relay may have moved.
+            if (named) {
+                lookup->started = lookup->done = false;
+                lookup->error.clear();
+            }
         }
         if (!why.empty()) return nullptr;
         const Address bind =

@@ -457,8 +457,10 @@ TEST_CASE("net: a WebSocket server drops hostile and silent clients and keeps se
         (void)door.answer(*s, many);
         CHECK_FALSE(door.socket->receive(from, data));
     }
-    {  // silence
+    {  // silence, after a message: who never sends one is closed sooner (below)
         auto s = open();
+        (void)door.answer(*s, frame(2, "once"));
+        REQUIRE(door.socket->receive(from, data));
         door.tick(11);
         std::vector<u8> back;
         (void)s->read(back, 1000);
@@ -494,6 +496,47 @@ TEST_CASE("net: a WebSocket server drops hostile and silent clients and keeps se
     (void)s->read(back, 1000);
     CHECK(text(back) == std::string("\x82\x04pong"));
     CHECK_FALSE(door.socket->send(at("10.9.9.9:1"), bytes("nobody")));
+}
+
+TEST_CASE("net: answering pings does not hold a WebSocket open") {
+    WebSocketServerOptions options;
+    options.unclaimedSeconds = 15;
+    Door door(options);
+    Address from;
+    std::vector<u8> data;
+    const auto open = [&](const char* at) {
+        auto s = door.dial(at);
+        REQUIRE(status_of(door.answer(*s, Door::request())) == "HTTP/1.1 101 Switching Protocols");
+        return s;
+    };
+    auto mute = open("10.0.0.2:0"), stranger = open("10.0.0.3:0"), known = open("10.0.0.4:0");
+    (void)door.answer(*stranger, frame(2, "hello"));
+    REQUIRE(door.socket->receive(from, data));
+    (void)door.answer(*known, frame(2, "hello"));
+    Address knownAt;
+    REQUIRE(door.socket->receive(knownAt, data));
+    const auto run = [&](int seconds) {
+        for (int i = 0; i < seconds; ++i) {
+            door.socket->claim(knownAt);
+            for (StreamSocket* s : {mute.get(), stranger.get(), known.get()}) {
+                const std::string pong = frame(10, "");
+                (void)s->write(span_of(pong));
+                std::vector<u8> back;
+                (void)s->read(back, 1u << 20);
+            }
+            door.tick(1);
+        }
+    };
+    run(8);
+    CHECK_FALSE(Door::ended(*mute));
+    run(4);  // ten seconds without a message
+    CHECK(Door::ended(*mute));
+    CHECK_FALSE(Door::ended(*stranger));
+    run(5);  // fifteen that nobody claimed it
+    CHECK(Door::ended(*stranger));
+    CHECK_FALSE(Door::ended(*known));
+    run(30);
+    CHECK_FALSE(Door::ended(*known));
 }
 
 TEST_CASE("net: a WebSocket server and client talk over the loopback") {

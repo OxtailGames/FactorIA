@@ -80,6 +80,7 @@ private:
 struct End {
     std::unique_ptr<RelayTransport> t;
     std::vector<Event> events;
+    bool stalled = false;  // its process does not run
 
     std::size_t count(Event::Type type) const {
         return std::size_t(std::count_if(events.begin(), events.end(), [&](const Event& e) { return e.type == type; }));
@@ -149,7 +150,7 @@ struct World {
         now += kStepUs;
         if (relay) relay->update(now);
         for (auto& end : ends) {
-            if (!end->t) continue;
+            if (!end->t || end->stalled) continue;
             end->t->update(now);
             Event e;
             while (end->t->poll(e)) end->events.push_back(e);
@@ -165,9 +166,9 @@ struct World {
         }
         return done();
     }
-    std::string code_of(End& host) {
-        REQUIRE(until([&] { return !host.t->room_code().empty(); }));
-        return host.t->room_code();
+    std::string code_of(End& server) {
+        REQUIRE(until([&] { return !server.t->room_code().empty(); }));
+        return server.t->room_code();
     }
     // The host's `n`th client, once the host knows it (the client learns first that it is connected).
     PeerId seen(End& server, std::size_t n = 0) {
@@ -182,7 +183,393 @@ struct World {
     }
 };
 
+// A peer made of datagrams written by hand: it shakes hands with the relay and asks, as relay_link does.
+struct Raw {
+    World& w;
+    Address address;
+    std::unique_ptr<DatagramSocket> socket;
+    u64 asked = 0;
+
+    Raw(World& world, const std::string& from) : w(world), address(at(from.c_str())), socket(world.net.open(address)) {
+        REQUIRE(socket != nullptr);
+    }
+    void say(const relay::Message& m) {
+        std::vector<u8> out;
+        relay::encode(m, out);
+        socket->send(w.relayAt, out);
+        w.relay->update(w.now);
+    }
+    // What has arrived, decoded; `sizes` takes the length of each datagram.
+    std::vector<relay::Message> read(std::vector<std::size_t>* sizes = nullptr) {
+        std::vector<relay::Message> out;
+        Address from;
+        std::vector<u8> raw;
+        relay::Message m;
+        while (socket->receive(from, raw)) {
+            if (!relay::decode(raw, m)) continue;
+            out.push_back(m);
+            if (sizes) sizes->push_back(raw.size());
+        }
+        return out;
+    }
+    // The Welcome or Denied that answers a Create or a Join with a nonce of its own.
+    relay::Message ask(relay::Type type, const std::string& code, u8 member, bool punch = false, int maxPeers = 32) {
+        relay::Message hello;
+        hello.type = relay::Type::Hello;
+        ++asked;
+        for (std::size_t i = 0; i < 8; ++i) hello.nonce[i] = u8(asked >> (8 * i));
+        hello.nonce[8] = member;
+        hello.nonce[9] = u8(address.port);
+        say(hello);
+        relay::Message m;
+        for (const relay::Message& answer : read())
+            if (answer.type == relay::Type::Challenge) m = answer;
+        REQUIRE(m.type == relay::Type::Challenge);
+        m.type = type;
+        m.code = code;
+        m.member.fill(member);
+        m.punch = punch;
+        m.maxPeers = u16(maxPeers);
+        say(m);
+        for (const relay::Message& answer : read())
+            if (answer.type == relay::Type::Welcome || answer.type == relay::Type::Denied) return answer;
+        FAIL("the relay did not answer");
+        return {};
+    }
+};
+
+relay::Denial refusal(const relay::Message& m) {
+    REQUIRE(m.type == relay::Type::Denied);
+    return relay::Denial(m.reason);
+}
+
 }  // namespace
+
+TEST_CASE("relay: a hitch of seconds keeps the room, the places and the direct path") {
+    World w;
+    End& server = w.host();
+    const std::string code = w.code_of(server);
+    End& client = w.join(code);
+    REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+    const PeerId peer = w.seen(server);
+    REQUIRE(w.until([&] {
+        return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct;
+    }));
+    w.run(2);
+    const auto kept = [&] {
+        CHECK(server.t->room_code() == code);
+        CHECK(server.count(Event::Type::Disconnected) == 0);
+        CHECK(client.count(Event::Type::Disconnected) == 0);
+        CHECK(server.t->peers() == std::vector<PeerId>{peer});
+        CHECK(w.relay->counts().rooms == 1);
+        CHECK(w.relay->counts().peers == 1);
+        CHECK(w.relay->counts().refused == 0);
+    };
+
+    // Everything stops at once, and nothing that was on its way is lost.
+    w.now += 5'000'000;
+    w.step();
+    CHECK(server.t->route(peer) == RelayRoute::Direct);
+    CHECK(client.t->route(1) == RelayRoute::Direct);
+    w.run(1);
+    CHECK(server.t->route(peer) == RelayRoute::Direct);
+    CHECK(client.t->route(1) == RelayRoute::Direct);
+    kept();
+
+    // Only the host stops: the client hears nothing for five seconds and goes back through the relay, and both find the
+    // straight path again.
+    for (End* stopped : {&server, &client}) {
+        stopped->stalled = true;
+        w.run(5);
+        stopped->stalled = false;
+        CHECK(w.until(
+            [&] {
+                return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct;
+            },
+            3));
+        w.run(1);
+        CHECK(w.talk(server, client, peer, stopped == &server ? "after the host" : "after the client"));
+        kept();
+    }
+}
+
+TEST_CASE("relay: a request that is refused, or asked again, leaves the room alone") {
+    World w;
+    RelayConfig config;
+    config.token = "a token of the relay";
+    w.start(config);
+    Raw host(w, "10.1.0.1:4000"), client(w, "10.2.0.1:4000"), other(w, "10.3.0.1:4000");
+    const auto create = [&](Raw& from, const std::string& code, u8 member, const std::string& token) {
+        relay::Message hello;
+        hello.type = relay::Type::Hello;
+        hello.nonce.fill(u8(++from.asked));
+        from.say(hello);
+        const auto challenge = from.read();
+        REQUIRE(challenge.size() == 1);
+        relay::Message m = challenge[0];
+        m.type = relay::Type::Create;
+        m.code = code;
+        m.member.fill(member);
+        m.maxPeers = 8;
+        m.proof = relay::create_proof(token, m.cookie, m.nonce);
+        from.say(m);
+        std::vector<relay::Message> answers;
+        for (const relay::Message& a : from.read())
+            if (a.type != relay::Type::Peers) answers.push_back(a);
+        return answers;
+    };
+    const auto made = create(host, "", 1, config.token);
+    REQUIRE(made.size() == 1);
+    const std::string code = made[0].code;
+    REQUIRE(client.ask(relay::Type::Join, code, 2).type == relay::Type::Welcome);
+    REQUIRE(create(other, "BCDFG", 3, config.token).size() == 1);
+    host.read();
+
+    // From the host's own address: a wrong token, the code of another room, and a join of its own room.
+    auto answer = create(host, code, 1, "not the token");
+    REQUIRE(answer.size() == 1);
+    CHECK(refusal(answer[0]) == relay::Denial::BadToken);
+    answer = create(host, "BCDFG", 1, config.token);
+    REQUIRE(answer.size() == 1);
+    CHECK(refusal(answer[0]) == relay::Denial::CodeTaken);
+    CHECK(refusal(host.ask(relay::Type::Join, code, 1)) == relay::Denial::NoRoom);
+    CHECK(w.relay->counts().rooms == 2);
+    CHECK(w.relay->counts().peers == 1);
+    CHECK(client.read().empty());
+
+    // The host asks again from where it is, with and without the code it has: its room, its player still in it.
+    for (const std::string& asked : {code, std::string()}) {
+        answer = create(host, asked, 1, config.token);
+        REQUIRE(answer.size() == 1);
+        CHECK(answer[0].type == relay::Type::Welcome);
+        CHECK(answer[0].code == code);
+        CHECK(w.relay->counts().rooms == 2);
+        CHECK(w.relay->counts().peers == 1);
+        CHECK(client.read().empty());
+    }
+}
+
+TEST_CASE("relay: a player who comes back is not refused for what others behind its router tried") {
+    World w;
+    RelayConfig config;
+    config.maxTriesPerMinute = 3;
+    w.start(config);
+    Raw host(w, "10.1.0.1:4000"), player(w, "10.2.0.1:4000");
+    const relay::Message made = host.ask(relay::Type::Create, "", 1);
+    REQUIRE(made.type == relay::Type::Welcome);
+    REQUIRE(player.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
+    Raw neighbour(w, "10.2.0.1:4001");
+    for (int i = 0; i < 2; ++i)
+        CHECK(refusal(neighbour.ask(relay::Type::Join, "BCDFG", 9)) == relay::Denial::NoRoom);
+    CHECK(refusal(neighbour.ask(relay::Type::Join, made.code, 9)) == relay::Denial::TooManyTries);
+    Raw again(w, "10.2.0.1:4002");
+    CHECK(again.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
+    CHECK(w.relay->counts().peers == 1);
+}
+
+TEST_CASE("relay: a long list of clients goes to the host in parts that need no fragments") {
+    World w;
+    RelayConfig config;
+    config.maxPeersPerRoom = int(relay::kMaxRoomPeers);
+    config.maxTriesPerMinute = 100;
+    w.start(config);
+    Raw host(w, "10.1.0.1:4000");
+    const relay::Message made = host.ask(relay::Type::Create, "", 1);
+    REQUIRE(made.type == relay::Type::Welcome);
+    std::vector<std::unique_ptr<Raw>> clients;
+    for (std::size_t i = 0; i < relay::kMaxRoomPeers; ++i) {
+        clients.push_back(std::make_unique<Raw>(w, "10.2." + std::to_string(i) + ".1:4000"));
+        REQUIRE(clients.back()->ask(relay::Type::Join, made.code, u8(i + 2), true).type == relay::Type::Welcome);
+    }
+    host.read();
+    relay::Message ping;
+    ping.type = relay::Type::Ping;
+    ping.session = made.session;
+    host.say(ping);
+    std::vector<std::size_t> sizes;
+    const auto parts = host.read(&sizes);
+    REQUIRE(parts.size() == relay::kMaxPeerParts);
+    std::set<u16> slots;
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        CHECK(parts[i].type == relay::Type::Peers);
+        CHECK(parts[i].list == parts[0].list);
+        CHECK(parts[i].part == i);
+        CHECK(parts[i].parts == parts.size());
+        CHECK(sizes[i] <= 1232);  // what every IPv6 path carries in one piece
+        for (const relay::PeerEntry& e : parts[i].peers) slots.insert(e.slot);
+    }
+    CHECK(slots.size() == relay::kMaxRoomPeers);
+
+    // A part that is none of the list's is not read.
+    std::vector<u8> out;
+    relay::Message bad = parts[0], in;
+    bad.parts = u8(relay::kMaxPeerParts + 1);
+    relay::encode(bad, out);
+    CHECK_FALSE(relay::decode(out, in));
+    bad.parts = 1;
+    bad.part = 1;
+    relay::encode(bad, out);
+    CHECK_FALSE(relay::decode(out, in));
+}
+
+TEST_CASE("relay: it says which of its connections are in a room") {
+    // An entrance that closes connections nobody claims (WebSocket) is told about each sender that has a session.
+    struct Claims final : DatagramSocket {
+        std::unique_ptr<DatagramSocket> inner;
+        std::vector<Address>* claimed = nullptr;
+        Address local_address() const override { return inner->local_address(); }
+        bool send(const Address& to, std::span<const u8> data) override { return inner->send(to, data); }
+        bool receive(Address& from, std::vector<u8>& data) override { return inner->receive(from, data); }
+        void claim(const Address& peer) override { claimed->push_back(peer); }
+    };
+    World w;
+    std::vector<Address> claimed;
+    auto entrance = std::make_unique<Claims>();
+    entrance->claimed = &claimed;
+    w.relay.reset();
+    entrance->inner = w.net.open(w.relayAt);
+    std::vector<std::unique_ptr<DatagramSocket>> entrances;
+    entrances.push_back(std::move(entrance));
+    auto made = RelayServer::make({}, std::move(entrances));
+    REQUIRE(made.ok());
+    w.relay = std::move(*made);
+
+    Raw host(w, "10.1.0.1:4000"), client(w, "10.2.0.1:4000"), stranger(w, "10.3.0.1:4000");
+    const relay::Message room = host.ask(relay::Type::Create, "", 1);
+    const relay::Message place = client.ask(relay::Type::Join, room.code, 2);
+    CHECK(refusal(stranger.ask(relay::Type::Join, "BCDFG", 3)) == relay::Denial::NoRoom);
+    CHECK(claimed == std::vector<Address>{host.address, client.address});
+    claimed.clear();
+    relay::Message ping;
+    ping.type = relay::Type::Ping;
+    ping.session = place.session;
+    client.say(ping);
+    ping.session = room.session;
+    host.say(ping);
+    stranger.say(ping);  // somebody else's session
+    std::vector<u8> out;
+    relay::encode_data(place.session, 0, std::vector<u8>(10, 1), out);
+    client.socket->send(w.relayAt, out);
+    w.relay->update(w.now);
+    CHECK(claimed == std::vector<Address>{client.address, host.address, client.address});
+}
+
+TEST_CASE("relay: a host puts the parts of the list together") {
+    World w;
+    RelayConfig config;
+    config.maxPeersPerRoom = 24;
+    w.start(config);
+    RelayOptions relayed;
+    relayed.holePunching = false;
+    relayed.maxPeers = 24;
+    End& server = w.host(relayed);
+    const std::string code = w.code_of(server);
+    std::vector<End*> players;
+    for (std::size_t i = 0; i < relay::kPeersPerPart + 2; ++i) players.push_back(&w.join(code, Nat::Open, relayed));
+    REQUIRE(w.until([&] { return server.t->peers().size() == players.size(); }));
+    for (End* player : players) REQUIRE(player->t->send(1, bytes("here"), {}).ok());
+    REQUIRE(w.until([&] {
+        return std::size_t(std::count_if(server.events.begin(), server.events.end(), [](const Event& e) {
+                   return e.type == Event::Type::Message;
+               })) == players.size();
+    }));
+    for (const PeerId peer : server.t->peers()) REQUIRE(server.t->send(peer, bytes("all"), {}).ok());
+    CHECK(w.until([&] {
+        return std::all_of(players.begin(), players.end(), [](const End* e) { return e->has("all"); });
+    }));
+}
+
+TEST_CASE("relay: a client refused while its host is away asks less and less often") {
+    World w;
+    RelayOptions relayed;
+    relayed.holePunching = false;
+    End& server = w.host(relayed);
+    End& client = w.join(w.code_of(server), Nat::Symmetric, relayed);
+    REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+    server.stalled = true;
+    w.start();  // a relay that knows nothing: there is no room to join
+    w.run(9);
+    CHECK(w.relay->counts().refused >= 2);
+    CHECK(w.relay->counts().refused <= 6);
+}
+
+TEST_CASE("relay: hole punching is offered within one address family") {
+    World w;
+    Raw host(w, "10.1.0.1:4000");
+    const relay::Message made = host.ask(relay::Type::Create, "", 1, true);
+    Raw same(w, "10.2.0.1:4000"), other(w, "[2001:db8::7]:4000");
+    const relay::Message v4 = same.ask(relay::Type::Join, made.code, 2, true);
+    const relay::Message v6 = other.ask(relay::Type::Join, made.code, 3, true);
+    REQUIRE(v4.type == relay::Type::Welcome);
+    REQUIRE(v6.type == relay::Type::Welcome);
+    CHECK(v4.token != relay::Id{});
+    CHECK(v6.token == relay::Id{});
+    CHECK_FALSE(v6.other.valid());
+}
+
+TEST_CASE("relay: one client does not spend what its room may carry") {
+    World w;
+    RelayConfig config;
+    config.maxBytesPerSecondPerRoom = 100'000;
+    w.start(config);
+    Raw host(w, "10.1.0.1:4000"), loud(w, "10.2.0.1:4000"), quiet(w, "10.3.0.1:4000");
+    const relay::Message made = host.ask(relay::Type::Create, "", 1);
+    const relay::Message a = loud.ask(relay::Type::Join, made.code, 2);
+    const relay::Message b = quiet.ask(relay::Type::Join, made.code, 3);
+    REQUIRE(b.type == relay::Type::Welcome);
+    host.read();
+    const std::vector<u8> big(1000, 1), small(400, 2);
+    std::size_t sent = 0, fromLoud = 0, fromQuiet = 0;
+    std::vector<u8> out;
+    for (int i = 0; i < 500; ++i) {
+        w.now += kStepUs;
+        relay::encode_data(a.session, 0, big, out);
+        loud.socket->send(w.relayAt, out);
+        relay::encode_data(b.session, 0, small, out);
+        quiet.socket->send(w.relayAt, out);
+        ++sent;
+        w.relay->update(w.now);
+        for (const relay::Message& m : host.read()) {
+            if (m.type != relay::Type::Data) continue;
+            (m.payload.size() == big.size() ? fromLoud : fromQuiet) += 1;
+        }
+    }
+    CHECK(fromQuiet == sent);  // 40 000 bytes a second of the 100 000
+    CHECK(fromLoud >= 250);    // half of them, and the burst
+    CHECK(fromLoud <= 320);
+}
+
+TEST_CASE("relay: an answer to a punch counts only from the host that was punched") {
+    World w;
+    // Somebody on the way who reads every punch and answers it from somewhere else, while the real answers are lost.
+    const Address elsewhere = at("192.0.2.66:6666");
+    auto away = w.net.open(elsewhere);
+    int forged = 0;
+    w.net.set_intercept([&](const Address& from, const Address&, std::vector<u8>& data) {
+        relay::Message m;
+        if (from == elsewhere || !relay::decode(data, m)) return true;
+        if (m.type == relay::Type::Punch) {
+            relay::Message ack;
+            ack.type = relay::Type::PunchAck;
+            ack.token = m.token;
+            ack.nonce = m.nonce;
+            std::vector<u8> out;
+            relay::encode(ack, out);
+            ++forged;
+            w.net.inject(elsewhere, from, out);
+        }
+        return m.type != relay::Type::PunchAck;
+    });
+    End& server = w.host({}, Nat::Open);
+    End& client = w.join(w.code_of(server), Nat::Open);
+    REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+    const PeerId peer = w.seen(server);
+    w.run(2);
+    CHECK(forged > 0);
+    CHECK(client.t->route(1) == RelayRoute::Relayed);
+    CHECK(server.t->route(peer) == RelayRoute::Relayed);
+    CHECK(w.talk(server, client, peer, "still"));
+}
 
 TEST_CASE("relay: a host and its clients meet by code and talk through the relay") {
     World w;
