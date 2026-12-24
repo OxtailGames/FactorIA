@@ -1102,3 +1102,33 @@ TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever wa
     CHECK(length(at(map[8]) - at(map[7])) == doctest::Approx(0.03).epsilon(0.01));
     CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"))->mesh == "hand.glb");
 }
+
+TEST_CASE("xr rewind: going back gives the hands of that step again, and their mesh is built again") {
+    XrGame game(kShownHands, R"("runtime":{"rewind":{"seconds":30,"every":20}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    const auto length_of_hand = [&e] {
+        const MeshRenderer* shownMesh = std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"));
+        REQUIRE(shownMesh);
+        const MeshStore::Entry* entry = e.world().meshes().find(shownMesh->mesh);
+        REQUIRE(entry);
+        return entry->data.bmax.z - entry->data.bmin.z;
+    };
+    std::string at90;
+    float open = 0;
+    for (int i = 0; i < 130; ++i) {
+        e.step(1);
+        if (e.fixed_step_index() != 90) continue;
+        at90 = call(e, "game.state_hash").at("hash").get<std::string>();
+        open = length_of_hand();
+        call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}}));
+    }
+    CHECK(length_of_hand() < open * 0.8f);
+    call(e, "play.restore", {{"step", 90}});
+    CHECK(call(e, "game.state_hash").at("hash").get<std::string>() == at90);
+    // The mesh is the engine's own and no snapshot holds it: the next step lays it again, though the hand it gets is the
+    // one the restored component remembers.
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    e.step(1);
+    CHECK(length_of_hand() == doctest::Approx(open).epsilon(0.02));
+}
