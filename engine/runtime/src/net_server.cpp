@@ -377,9 +377,12 @@ bool make_spawn(State& s, ServerEntity& ent) {
     ent.spawnTick = s.tick;
     ServerState& server = *s.server;
     World& world = s.world();
-    std::unordered_set<std::string> apart;
-    for (const auto& [netId, other] : server.entities)
-        if (other.root == 0 && netId != ent.netId) apart.insert(world.id_of(other.e));
+    if (server.apartTick != s.tick) {  // once a tick: a client that joins spawns many
+        server.apartTick = s.tick;
+        server.apart.clear();
+        for (const auto& [netId, other] : server.entities)
+            if (other.root == 0) server.apart.insert(world.id_of(other.e));
+    }
     ent.spawnPrefab.clear();
     Json json;
     const EntityInfo* info = world.get<EntityInfo>(ent.e);
@@ -396,7 +399,7 @@ bool make_spawn(State& s, ServerEntity& ent) {
         }
     }
     if (ent.spawnPrefab.empty()) json = entity_to_json(world, ent.e);
-    prune_children(json, apart);
+    prune_children(json, server.apart);  // only what is below the root
     ent.spawnJson = json.dump(-1, ' ', false, Json::error_handler_t::replace);
     if (ent.spawnJson.size() > kMaxSpawnJson) {
         warn_once(server, world.id_of(ent.e) + " is not replicated: spawning it takes more than " +

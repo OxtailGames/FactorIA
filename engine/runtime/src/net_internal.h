@@ -163,6 +163,8 @@ struct ServerState {
     std::uint32_t nextNetId = 1;
     std::uint32_t generation = 1;
     PrefabBaseCache prefabs;
+    std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
+    std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
 };
 

@@ -58,6 +58,8 @@ struct Project {
         write("factoria.json", kProject);
         write("scenes/arena.scene.json", kArena);
         write("scripts/hero.js", kHero);
+        write("scenes/cave.scene.json", R"({"format":"factoria.scene/1","entities":[
+          {"id":"bat","components":{"Transform":{"position":[2,3,0]},"Networked":{"relevance":"always"}}}]})");
         write("prefabs/bullet.prefab.json", kBullet);
     }
     ~Project() {
@@ -455,6 +457,27 @@ TEST_CASE("replication: a hostile client is dropped and harms nobody") {
     CHECK(rig.server->net->peers() == std::vector<std::uint32_t>{good.net->local_peer()});
     rig.server->at("crate").position = {7, 7, 0};
     CHECK(rig.until([&] { return near(good.at("crate").position, {7, 7, 0}); }, 100));
+}
+
+TEST_CASE("replication: the server's scene change takes the clients along, and a session refuses a rewind") {
+    Rig rig;
+    CHECK(rewind_refusal(rig.server->engine).empty());
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    CHECK(rewind_refusal(rig.server->engine).find("net.leave") != std::string::npos);
+    CHECK(rewind_refusal(client.engine).find("net.leave") != std::string::npos);
+    rig.server->engine.request_scene_change("scenes/cave.scene.json");
+    REQUIRE(rig.until([&] { return client.find("bat") != kNullEntity && client.net->joined(); }));
+    CHECK(client.find("crate") == kNullEntity);
+    rig.server->at("bat").position = {6, 1, 0};
+    CHECK(rig.until([&] { return near(client.at("bat").position, {6, 1, 0}); }, 100));
+    CHECK(client.count(NetEvent::Type::Disconnected) == 0);
+    // A client that goes its own way is out of the session.
+    client.engine.request_scene_change("scenes/arena.scene.json");
+    rig.step(5);
+    CHECK(client.net->role() == SessionRole::Off);
+    CHECK(client.count(NetEvent::Type::Disconnected) == 1);
+    CHECK(rig.server->net->peers().empty());
 }
 
 TEST_CASE("replication: the net commands host and join over UDP on this machine") {
