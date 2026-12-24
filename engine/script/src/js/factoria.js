@@ -2970,7 +2970,7 @@
       if (item.k === "call") netRun(item.name, item.args, item.from, h);
       else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
       else if (item.type === "joined") {
-        if (netRole() === 2 && netJoinWait) {
+        if (netRole() === 2 && netJoinWait && !item.stale) {
           const wait = netJoinWait;
           netJoinWait = null;
           wait.resolve(Object.freeze({ peer: item.peer }));
@@ -2986,9 +2986,9 @@
         netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onOwnerChanged", [item.peer]);
       } else if (item.type === "disconnected") {
-        netJoinFailed(item.text);
+        if (!item.stale) netJoinFailed(item.text);
         netEmit("netDisconnected", { reason: item.text });
-      } else if (item.type === "closed") netJoinFailed("the session was left before the server answered");
+      } else if (item.type === "closed" && !item.stale) netJoinFailed("the session was left before the server answered");
     }
   }
   // The declarations of the call `name` about the entity `h`, for the session: { from, perSecond, maxBytes } or null.

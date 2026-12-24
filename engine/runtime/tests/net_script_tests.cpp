@@ -2,10 +2,12 @@
 // network simulator, on a clock the test moves. The game is all in the scripts, the same on every machine.
 #include <doctest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "fa/core/fs.h"
@@ -521,4 +523,21 @@ TEST_CASE("net example: gem scrum on a dedicated server seats nobody of its own"
     CHECK(a.number("world.findByTag('player').length") == 1);
     CHECK(rig.server->number("world.findByTag('player').length") == 1);
     CHECK(a.number("world.findByTag('player')[0].behaviour.slot") == 0);
+}
+
+TEST_CASE("net scripts: leaving and joining again in one frame waits for the new server's answer") {
+    Rig rig;
+    Node& a = rig.connect();
+    REQUIRE(rig.until([&] { return a.eval("net.joined") == true; }));
+    // net.join takes an address, so the second session goes over the loopback.
+    const std::string address =
+        rig.server->eval("net.host({ port: 0, address: '127.0.0.1' }).addresses[0]").get<std::string>();
+    a.eval("session.peer = 0; session.why = ''; net.leave(); net.join('" + address +
+           "').then((r) => { session.peer = r.peer; }, (e) => { session.why = e.message; })");
+    REQUIRE(rig.until([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));  // real packets
+        return a.eval("session.peer !== 0 || session.why !== ''") == true;
+    }));
+    CHECK(a.eval("session.why") == "");
+    CHECK(a.number("session.peer") > 0);
 }

@@ -176,6 +176,8 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport) {
     if (s.role != SessionRole::Off)
         return Error{"a session is already running on this engine", "Call net.leave first, then join."};
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
+    // What the last session still has to tell the scripts is no answer to this join (a leave and a join in one frame).
+    for (Json& event : s.scriptEvents) event["stale"] = true;
     s.client = std::make_unique<ClientState>();
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
