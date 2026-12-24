@@ -419,6 +419,10 @@ public:
     void drop_script_background_loads() override;
     Result<int> background_load_start(int kind, const std::vector<std::string>& paths, const Json* props) override;
     bool background_load_cancel(int id) override;
+    ScriptNetRole net_role() const override;
+    bool net_owns(Entity e) const override;
+    Json net_status() const override;
+    Result<Json> net_request(std::string_view op, const Json& args, Entity e) override;
     void background_loads_reset() override;
     void request_scene_change(std::string_view scenePath) override;
     void request_scene_change_with_props(std::string_view scenePath, const Json& props) override;

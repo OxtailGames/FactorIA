@@ -77,6 +77,39 @@ void bind(State& s, Remote& r) {
     if (r.bound) r.stateDirty = r.parentDirty = true;
 }
 
+// A replicated field of a script. A value that changed here since it was last written was changed by a script of this
+// machine, which the server's value replaces: that is said once per script and field. A change the server made is told
+// to the behaviour (onReplicated); the first value it gets is what onStart reads.
+void write_script_field(State& s, Remote& r, const std::string& field, const Json& value) {
+    ScriptSystem& scripts = s.game.scripts;
+    if (r.scriptsOf != r.e) {
+        r.scriptsOf = r.e;
+        r.scriptValues.clear();
+    }
+    const auto last = r.scriptValues.find(field);
+    Json now;
+    const bool written = last != r.scriptValues.end();
+    if (written && scripts.instance_field(r.e, field, now) && now != last->second) {
+        const Script* script = s.world().get<Script>(r.e);
+        const std::string path = script ? script->path : std::string();
+        if (s.client->warnedWrites.insert(path + "#" + field).second)
+            FA_WARN("net",
+                    "{}: this machine changed the replicated field '{}', which the server owns: the server's value is "
+                    "back. Change it on the server (this.call(\"name\", args) runs a method there).",
+                    path, field);
+    }
+    if (!scripts.set_instance_field(r.e, field, value)) return;
+    Json after;
+    if (!scripts.instance_field(r.e, field, after)) return;
+    if (!written) {
+        r.scriptValues.emplace(field, std::move(after));
+    } else if (after != last->second) {
+        last->second = std::move(after);
+        std::vector<std::string>& names = s.scriptChanged[r.e.bits()];
+        if (std::find(names.begin(), names.end(), field) == names.end()) names.push_back(field);
+    }
+}
+
 void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double t) {
     World& world = s.world();
     const RefToEntity refs = [&s](const NetRef& ref, Entity& out) { return find_ref(s, ref, out); };
@@ -94,7 +127,7 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
             value = &blended;
         }
         if (field.script()) {
-            s.game.scripts.set_instance_field(r.e, field.name, value->json);
+            write_script_field(s, r, field.name, value->json);
         } else if (void* component = world.get(r.e, *field.type)) {
             apply_field(field, component, *value, refs, origin);
         }
@@ -561,17 +594,22 @@ bool on_server_call(State& s, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return false;
-    const CallEntry* entry = s.find_call(name);
-    if (!entry || text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;  // not one of ours
-    const Json args = parse_json_lenient(text);
-    if (args.is_discarded()) return false;
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
     if (!find_ref(s, about, e) && !about.null()) {
         FA_WARN("net", "the call '{}' is about an entity this client does not have: not run", name);
         return true;
     }
-    s.run_call(name, args, 0, e);
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, e, scratch);
+    if (!entry) {
+        scratch = script_sink(s);
+        entry = &scratch;
+    }
+    if (text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;
+    const Json args = parse_json_lenient(text);
+    if (args.is_discarded()) return false;
+    s.run_call(*entry, name, args, 0, e);
     return true;
 }
 

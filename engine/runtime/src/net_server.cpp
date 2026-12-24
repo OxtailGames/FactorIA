@@ -177,7 +177,6 @@ void on_call(State& s, Peer& peer, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return violation(s, peer, "a call cut short");
-    const CallEntry* entry = s.find_call(name);
     Entity entity = kNullEntity;
     std::int32_t owner = 0;
     if (about.netId != 0)
@@ -186,6 +185,8 @@ void on_call(State& s, Peer& peer, BitReader& in) {
                 entity = it->second.e;
                 if (const Networked* n = s.world().get<Networked>(entity)) owner = n->owner;
             }
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, entity, scratch);
     const bool allowed =
         entry && text.size() <= std::min(entry->spec.maxBytes, kMaxCallBytes) &&
         (entry->spec.permission == CallPermission::Any ||
@@ -198,7 +199,7 @@ void on_call(State& s, Peer& peer, BitReader& in) {
     }
     const Json args = parse_json_lenient(text);
     if (args.is_discarded()) return violation(s, peer, "arguments that are not JSON");
-    s.run_call(name, args, peer.id, entity);
+    s.run_call(*entry, name, args, peer.id, entity);
 }
 
 // ------------------------------------------------------------------------------------------------------------- tracking

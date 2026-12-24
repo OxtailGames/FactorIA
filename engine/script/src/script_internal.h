@@ -99,6 +99,7 @@ struct Behaviour {
     bool faulted = false;  // timed out; skipped until reloaded
     bool ending = false;   // destroy_behaviour is running: its onDisable / onDestroy get no behaviour context
     bool dead = false;
+    std::uint8_t runsOn = 0;  // `static runsOn`: 0 everywhere, 1 server, 2 owner
 };
 
 // The sentence that says how a person trusts the project (script_tools.cpp).
@@ -607,6 +608,7 @@ struct ScriptSystem::Impl {
     void create_behaviour(Entity e, const std::string& path, const Json& props);
     void start_behaviour(Behaviour& b);
     bool is_active(const Behaviour& b);
+    bool runs_here(const Behaviour& b) const;  // `static runsOn` against this machine's part in a session
     bool update_activation(Behaviour& b);
     // Constructs behaviours for Script components of these entities that have none yet (spawn, scene load).
     void construct_for(const std::vector<Entity>& entities);

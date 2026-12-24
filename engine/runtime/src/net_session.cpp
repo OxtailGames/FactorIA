@@ -98,17 +98,19 @@ void Replication::State::teardown() {
     links.clear();
     server.reset();
     client.reset();
+    if (lastDisconnect.empty())  // left, not lost: a net.join that still waits is told
+        scriptEvents.push_back(Json::object({{"k", "event"}, {"type", "closed"}}));
 }
 
-const CallEntry* Replication::State::find_call(std::string_view name) const {
-    const auto it = calls.find(name);
-    return it != calls.end() ? &it->second : fallback.get();
+const CallEntry* Replication::State::find_call(std::string_view name, Entity e, CallEntry& scratch) {
+    if (const auto it = calls.find(name); it != calls.end()) return &it->second;
+    if (script_call(*this, name, e, scratch)) return &scratch;
+    return fallback.get();
 }
 
 bool Replication::State::allow(std::map<std::string, Bucket, std::less<>>& buckets, const std::string& name,
                                double perSecond) {
-    // A call nobody registered shares one bucket, so that made-up names cost no memory.
-    Bucket& b = buckets[calls.count(name) ? name : std::string()];
+    Bucket& b = buckets[name];  // only names that something declares get here, so made-up ones cost no memory
     const double capacity = std::max(1.0, perSecond);
     if (!b.used) {
         b = {capacity, tick, true};
@@ -121,10 +123,10 @@ bool Replication::State::allow(std::map<std::string, Bucket, std::less<>>& bucke
     return true;
 }
 
-void Replication::State::run_call(const std::string& name, const Json& args, std::uint32_t from, Entity e) {
-    const CallEntry* entry = find_call(name);
-    if (!entry || !entry->handler) return;
-    const CallHandler handler = entry->handler;  // the handler may register over itself
+void Replication::State::run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from,
+                                  Entity e) {
+    if (!entry.handler) return;
+    const CallHandler handler = entry.handler;  // the handler may register over itself
     handler(RemoteCall{name, args, from, e});
 }
 
@@ -133,7 +135,10 @@ Replication::~Replication() = default;
 
 Replication& Replication::of(Engine& engine) {
     Engine::Impl& game = engine.runtime_impl();
-    if (!game.netSession) game.netSession.reset(new Replication(std::unique_ptr<State>(new State{engine, game})));
+    if (!game.netSession) {
+        game.netSession.reset(new Replication(std::unique_ptr<State>(new State{engine, game})));
+        attach_scripts(*static_cast<Replication*>(game.netSession.get())->s_);
+    }
     return *static_cast<Replication*>(game.netSession.get());
 }
 
@@ -245,7 +250,8 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
     if (name.empty() || name.size() > kMaxNetName)
         return Error{"a call needs a name of 1 to " + std::to_string(kMaxNetName) + " bytes", ""};
     const std::string text = args.dump(-1, ' ', false, Json::error_handler_t::replace);
-    const CallEntry* entry = s.find_call(name);
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, entity, scratch);
     const std::size_t cap = std::min(entry ? entry->spec.maxBytes : kMaxCallBytes, kMaxCallBytes);
     if (text.size() > cap)
         return Error{"the arguments of '" + std::string(name) + "' take " + std::to_string(text.size()) +
@@ -272,14 +278,14 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
 
     ServerState& server = *s.server;
     if (target == CallTarget::Server) {
-        s.run_call(callName, args, 0, entity);
+        if (entry) s.run_call(*entry, callName, args, 0, entity);
         return {};
     }
     if (target == CallTarget::Owner) {
         const Networked* n = s.world().alive(entity) ? s.world().get<Networked>(entity) : nullptr;
         if (!n) return Error{"a call to the owner needs an entity with Networked", "Pass the entity."};
         if (n->owner == 0) {
-            s.run_call(callName, args, 0, entity);
+            if (entry) s.run_call(*entry, callName, args, 0, entity);
             return {};
         }
         peer = static_cast<std::uint32_t>(n->owner);
@@ -324,7 +330,7 @@ Json Replication::info() const {
 
 void Replication::receive() {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return;
+    if (s.role == SessionRole::Off) return flush_scripts(s);  // what a session that has just ended still has to say
     s.processing = true;
     Event event;
     for (std::size_t i = 0; i < s.links.size() && !s.leaving; ++i) {
@@ -352,6 +358,7 @@ void Replication::receive() {
     if (s.role == SessionRole::Client && !s.leaving) client_flush(s);
     s.processing = false;
     if (s.leaving) s.teardown();
+    flush_scripts(s);
 }
 
 void Replication::before_step() {
@@ -361,6 +368,7 @@ void Replication::before_step() {
     client_apply(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
+    flush_scripts(*s_);
 }
 
 void Replication::after_step() {
@@ -370,6 +378,7 @@ void Replication::after_step() {
     server_tick(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
+    flush_scripts(*s_);
 }
 
 void Replication::scene_loaded() {

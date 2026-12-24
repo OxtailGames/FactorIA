@@ -231,6 +231,8 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
+    Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
+    std::map<std::string, Json> scriptValues;  // each replicated script field as this client last wrote it
     bool stateDirty = false;  // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
@@ -271,6 +273,7 @@ struct ClientState {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     bool looseScene = false;  // the server's world did not come from the file it names
+    std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
 };
@@ -279,6 +282,16 @@ struct Link {
     std::string name;  // in the engine's NetHub
     Transport* transport = nullptr;
 };
+
+// net_script.cpp: the session's side of the scripts' `net`.
+void attach_scripts(Replication::State& s);
+bool script_call(Replication::State& s, std::string_view name, Entity e, CallEntry& out);
+CallEntry script_sink(Replication::State& s);  // a call from the server nothing here declares yet: the scripts hear it
+void flush_scripts(Replication::State& s);
+
+// net.host and net.join, for the commands and the scripts: the same options and errors. They throw CommandError.
+Json host_session(Engine& engine, const Json& args);
+Json join_session(Engine& engine, const Json& args);
 
 struct Replication::State {
     Engine& engine;
@@ -294,6 +307,10 @@ struct Replication::State {
     bool leaving = false;
     std::string leaveReason;
     std::string lastDisconnect;  // why the last session ended on its own (net.info while off)
+    // What the scripts hear at the end of this phase (net_script.cpp): events and calls in order, then which fields of
+    // which entity the server changed.
+    Json scriptEvents = Json::array();
+    std::map<std::uint64_t, std::vector<std::string>> scriptChanged;
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
 
@@ -308,8 +325,10 @@ struct Replication::State {
     void lost(std::string why);
     void teardown();
     // Runs a call somebody made: permission is the caller's to have checked.
-    void run_call(const std::string& name, const Json& args, std::uint32_t from, Entity e);
-    const CallEntry* find_call(std::string_view name) const;
+    // The handler of `name`: what register_call named, else what a script declares for `e` (written into `scratch`),
+    // else the fallback; null when there is none.
+    const CallEntry* find_call(std::string_view name, Entity e, CallEntry& scratch);
+    void run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from, Entity e);
     bool allow(std::map<std::string, Bucket, std::less<>>& buckets, const std::string& name, double perSecond);
 };
 

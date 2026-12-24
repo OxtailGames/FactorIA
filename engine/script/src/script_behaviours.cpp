@@ -146,6 +146,16 @@ void Impl::create_behaviour(Entity e, const std::string& path, const Json& props
         }
     }
     JS_FreeValue(ctx, nameV);
+    JSValue runsOn = JS_GetPropertyStr(ctx, cls, "runsOn");
+    if (JS_IsString(runsOn)) {
+        if (const char* s = JS_ToCString(ctx, runsOn)) {
+            b->runsOn = std::string_view(s) == "server" ? 1 : std::string_view(s) == "owner" ? 2 : 0;
+            JS_FreeCString(ctx, s);
+        }
+    } else if (JS_IsException(runsOn)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    }
+    JS_FreeValue(ctx, runsOn);
 
     JSValue propsV = from_json(props.is_object() ? props : Json::object());
     JSValue hv = JS_NewFloat64(ctx, static_cast<double>(e.bits()));
@@ -176,11 +186,17 @@ void Impl::start_behaviour(Behaviour& b) {
     JS_FreeValue(ctx, r);
 }
 
+bool Impl::runs_here(const Behaviour& b) const {
+    if (b.runsOn == 0) return true;
+    if (b.runsOn == 1) return host->net_role() != ScriptNetRole::Client;
+    return host->net_owns(b.entity);
+}
+
 bool Impl::is_active(const Behaviour& b) {
     World& W = host->world();
     if (b.dead || b.loadFailed || JS_IsUndefined(b.instance.get()) || !W.alive(b.entity)) return false;
     const Script* s = W.get<Script>(b.entity);
-    return s && s->enabled && W.active_in_hierarchy(b.entity);
+    return s && s->enabled && W.active_in_hierarchy(b.entity) && runs_here(b);
 }
 
 // Brings one behaviour up to date with its entity's activation: onStart on the first activation, then onEnable /
@@ -383,7 +399,7 @@ void Impl::dispatch(const char* method, Entity self, std::initializer_list<JSVal
     if (b && !b->dead && !b->faulted && !b->loadFailed && !JS_IsUndefined(b->instance.get())) {
         World& W = host->world();
         const Script* s = W.get<Script>(self);
-        if (s && s->enabled && W.active_in_hierarchy(self)) {
+        if (s && s->enabled && W.active_in_hierarchy(self) && runs_here(*b)) {
             update_activation(*b);
             if (b->dead) {
                 for (JSValue a : args) JS_FreeValue(ctx, a);

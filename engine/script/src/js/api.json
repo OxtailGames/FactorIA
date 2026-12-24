@@ -683,7 +683,7 @@
     {
      "kind": "class",
      "name": "Behaviour",
-     "doc": "Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props.",
+     "doc": "Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props. Multiplayer (docs/MULTIPLAYER.md): every script runs on every machine; `static runsOn = \"server\"` or `\"owner\"` narrows where its lifecycle and update methods run, and `static calls = { fire: { from: \"owner\", perSecond: 10, maxBytes: 1024, reliable: false } }` declares which of its methods other machines may call.",
      "members": [
       {
        "sig": "readonly entity: Entity",
@@ -700,6 +700,14 @@
       {
        "sig": "runWhilePaused: boolean",
        "doc": "Default false. While time.scale is 0 (game.paused) the engine calls onUpdate and onLateUpdate only on behaviours whose runWhilePaused is true, with the REAL frame time as dt (time.dt is 0 then; time.unscaledDt is the real one). Set it as a class field (`runWhilePaused = true;`) on pause menus and anything else that must react while gameplay is frozen. onFixedUpdate never runs while paused. ui events and world.on listeners are delivered either way."
+      },
+      {
+       "sig": "readonly isMine: boolean",
+       "doc": "Multiplayer: whether this machine owns the entity (Networked.owner is its peer, or 0 on the server). Always true with no session."
+      },
+      {
+       "sig": "call(name: string, args?: any, options?: { to?: NetTarget; reliable?: boolean }): void",
+       "doc": "Multiplayer: runs the call `name` of this entity on another machine, by default the server (`to`). The class declares it in `static calls`, or net.on registers it. The handler gets (args, { from, entity }); args travel as JSON. On the server and with no session a call to the server runs at once. Throws when nothing declares the name, or when this machine may not call it."
       },
       {
        "sig": "after(seconds: number, fn: () => void): TimerHandle",
@@ -768,6 +776,18 @@
       {
        "sig": "onEvent?(name: string, data: any, source: Entity | null): void",
        "doc": "Any world.emit event."
+      },
+      {
+       "sig": "onSpawnRemote?(): void",
+       "doc": "Multiplayer, on a client: the server gave this machine the entity (spawned during play, or back in interest). After onStart."
+      },
+      {
+       "sig": "onOwnerChanged?(owner: number): void",
+       "doc": "Multiplayer, on the server and on clients: the entity has a new owner (a peer number, 0 the server). this.isMine already says so."
+      },
+      {
+       "sig": "onReplicated?(fields: readonly string[]): void",
+       "doc": "Multiplayer, on a client: fields of this script that the server changed, once per step, after the values are written. Not for the values an entity arrives with: onStart reads those."
       }
      ]
     },
@@ -3313,6 +3333,30 @@
       {
        "sig": "on(event: \"originShifted\", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void",
        "doc": "Listens for the floating origin moving (factoria.json floatingOrigin when the player or the camera gets far from the zero, or the world.rebase command). fn gets { offset, origin }: offset is how far the origin moved, in doubles (every position of a root entity, the physics, the audio and the particles already moved by -offset when fn runs) and origin is the new origin. Fires once per rebase, on the fixed step that rebased. Positions a script keeps in variables (a Vec3 copied from worldPosition, a waypoint list, a timer's target) are NOT shifted: subtract offset from them here, or keep entity.absolutePosition and convert when you use it. Running tweens of a root entity's position follow the shift on their own. Listeners end with the scene, like world.on. Example: game.on(\"originShifted\", ({ offset }) => { waypoint.x -= offset[0]; waypoint.y -= offset[1]; waypoint.z -= offset[2]; });"
+      },
+      {
+       "sig": "on(event: \"netJoined\", fn: (e: { readonly peer: number }) => void): () => void",
+       "doc": "Multiplayer: on the server a client has the world and may be given entities; on a client, this machine has joined (peer is its own number). Register in onStart."
+      },
+      {
+       "sig": "on(event: \"netLeft\", fn: (e: { readonly peer: number }) => void): () => void",
+       "doc": "Multiplayer, on the server: a client left or was dropped."
+      },
+      {
+       "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
+       "doc": "Multiplayer, on a client: the server gave this machine an entity (new, or back in interest)."
+      },
+      {
+       "sig": "on(event: \"netDespawn\", fn: (e: { readonly entity: Entity; readonly id: string; readonly irrelevant: boolean }) => void): () => void",
+       "doc": "Multiplayer, on a client: the server took an entity away, destroyed (irrelevant false) or only too far to matter (true). The handle may be dead: id is its id."
+      },
+      {
+       "sig": "on(event: \"netOwner\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
+       "doc": "Multiplayer, on the server and on clients: an entity has a new owner."
+      },
+      {
+       "sig": "on(event: \"netDisconnected\", fn: (e: { readonly reason: string }) => void): () => void",
+       "doc": "Multiplayer, on a client: the connection was lost or the server refused it."
       },
       {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",
@@ -6227,6 +6271,112 @@
      "name": "http",
      "type": "HttpAPI",
      "doc": "http.fetch(url, options): HTTP requests to the hosts declared in factoria.json \"network\" (docs/NETWORKING.md)."
+    },
+    {
+     "kind": "alias",
+     "name": "NetTarget",
+     "doc": "Where a call goes: the server, whoever owns the entity, every client and the server, or one peer by number.",
+     "type": "\"server\" | \"owner\" | \"all\" | number"
+    },
+    {
+     "kind": "interface",
+     "name": "NetCallOptions",
+     "doc": "Who may call a name and how often; the receiver checks it.",
+     "members": [
+      {
+       "sig": "from?: \"server\" | \"owner\" | \"any\"",
+       "doc": "Who may call: only the server (default), the peer that owns the entity (or the server), or any client."
+      },
+      {
+       "sig": "perSecond?: number",
+       "doc": "Calls a second accepted from one peer (default 20, at most 1000); more are dropped."
+      },
+      {
+       "sig": "maxBytes?: number",
+       "doc": "Size of the arguments as JSON (default 8192, at most 65536)."
+      },
+      {
+       "sig": "reliable?: boolean",
+       "doc": "true (default): arrives once, in order. false: may be lost; for what the next call replaces."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetAPI",
+     "doc": "Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.",
+     "members": [
+      {
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number }): { role: \"server\"; addresses: string[]; publicKey: string }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only."
+      },
+      {
+       "sig": "join(address: string, options?: { serverKey?: string }): Promise<{ readonly peer: number }>",
+       "doc": "Joins a server (\"192.168.1.20:7777\"), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called."
+      },
+      {
+       "sig": "leave(): void",
+       "doc": "Leaves the session (a server drops its clients)."
+      },
+      {
+       "sig": "readonly role: \"off\" | \"server\" | \"client\"",
+       "doc": "This machine's part in the session."
+      },
+      {
+       "sig": "readonly isServer: boolean",
+       "doc": "Whether this machine decides the world: the server, or no session."
+      },
+      {
+       "sig": "readonly localPeer: number",
+       "doc": "A client's peer number; 0 on the server and with no session."
+      },
+      {
+       "sig": "readonly peers: readonly number[]",
+       "doc": "On the server, the clients connected, ascending."
+      },
+      {
+       "sig": "readonly joined: boolean",
+       "doc": "A client has the world; true on the server."
+      },
+      {
+       "sig": "owns(entity: Entity | string): boolean",
+       "doc": "Whether this machine owns the entity; always true with no session."
+      },
+      {
+       "sig": "setOwner(entity: Entity | string, peer: number): void",
+       "doc": "Server: gives an entity with Networked to a peer (0 takes it back)."
+      },
+      {
+       "sig": "setTeam(peer: number, team: number): void",
+       "doc": "Server: the team of a peer, for entities replicated to their team only."
+      },
+      {
+       "sig": "setView(point: Vec2 | Vec3 | readonly number[]): void",
+       "doc": "Client: a point of the world it wants to hear about besides its own entities (a spectator's camera)."
+      },
+      {
+       "sig": "call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void",
+       "doc": "Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first)."
+      },
+      {
+       "sig": "on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",
+       "doc": "Handles the call `name` when no behaviour of its entity declares it. One handler per name; only the server may call it. Ends with the behaviour that registered it, or the scene. Returns a function that removes it."
+      },
+      {
+       "sig": "on(name: string, options: NetCallOptions, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",
+       "doc": "The same, saying who may call it and how often."
+      },
+      {
+       "sig": "info(): any",
+       "doc": "Peers, entities and the bytes each has cost, like the command net.info."
+      }
+     ]
+    },
+    {
+     "kind": "const",
+     "name": "net",
+     "type": "NetAPI",
+     "doc": "Multiplayer: host, join, ownership and remote calls."
     },
     {
      "kind": "const",
