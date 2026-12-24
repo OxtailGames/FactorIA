@@ -155,12 +155,25 @@ void server_spawn_keys(Replication::State& s, Peer& peer) {
         out.varuint(k.seq);
         out.varuint(k.ordinal);
         out.varuint(k.spawner);
+        out.str(k.what);
         if (const Networked* n = world.get<Networked>(k.e);
             n && n->predict && peer.predictedSpawns.size() < kMaxAckEntities)
             peer.predictedSpawns.push_back(netId);
     }
     s.send(s.links[peer.link], peer.remote, out, Delivery::ReliableOrdered, kWorldChannel);
 }
+
+namespace {
+
+// What two machines must agree on to call two spawns the same one. Each kind is counted apart, so that what only one of
+// them makes (behind `if (net.isServer)`) does not shift the others.
+std::string spawn_kind(const World& world, Entity e) {
+    const Networked* n = world.get<Networked>(e);
+    const EntityInfo* info = world.get<EntityInfo>(e);
+    return std::string(n && n->predict ? "+" : "-") + (info ? info->prefab : std::string());
+}
+
+}  // namespace
 
 void server_spawned(Replication::State& s, Entity e, Entity by) {
     World& world = s.world();
@@ -170,9 +183,11 @@ void server_spawned(Replication::State& s, Entity e, Entity by) {
     if (!peer || !peer->input || peer->input->used == 0 || peer->spawnKeys.size() >= kMaxProvisional) return;
     if (peer->spawnSeq != peer->input->used) {
         peer->spawnSeq = peer->input->used;
-        peer->spawnOrdinal = 0;
+        peer->spawnOrdinals.clear();
     }
-    peer->spawnKeys.push_back({peer->spawnSeq, peer->spawnOrdinal++, n->netId, e});
+    std::string what = spawn_kind(world, e);
+    const std::uint32_t ordinal = peer->spawnOrdinals[what]++;
+    peer->spawnKeys.push_back({peer->spawnSeq, ordinal, n->netId, std::move(what), e});
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -203,7 +218,9 @@ void ClientPrediction::frame_starts(double dt, int steps) {
     // What was made ahead of the server and never confirmed goes away.
     if (c.input)
         std::erase_if(c.provisional, [&](const SpawnKey& k) {
-            if (k.seq + kConfirmSteps > c.input->acked) return false;
+            // By the clock too: a client that owns nothing any more sends no input, and `acked` stands still.
+            const bool waited = k.seq + 2 * kConfirmSteps <= s_.game.fixedStep;
+            if (!waited && k.seq + kConfirmSteps > c.input->acked) return false;
             if (world.alive(k.e)) world.destroy(k.e);
             return true;
         });
@@ -659,6 +676,7 @@ bool ClientPrediction::on_spawn_keys(BitReader& in) {
         key.seq = in.count(kMaxInputSeq);
         key.ordinal = static_cast<std::uint32_t>(in.count(0xffffffffu));
         key.spawner = static_cast<std::uint32_t>(in.count(0xffffffffu));
+        key.what = in.str(kMaxPrefabText + 1);
         if (c.spawnKeys.size() >= kMaxProvisional) c.spawnKeys.erase(c.spawnKeys.begin());
         c.spawnKeys[netId] = key;
     }
@@ -682,23 +700,29 @@ void ClientPrediction::spawned(Entity e, Entity by) {
     const std::uint64_t seq = s_.game.fixedStep + 1;
     if (c.spawnSeq != seq) {
         c.spawnSeq = seq;
-        c.spawnOrdinal = 0;
+        c.spawnOrdinals.clear();
     }
     const Networked* n = networked_of(world, by);
-    c.provisional.push_back({seq, c.spawnOrdinal++, n ? n->netId : 0, e});
+    std::string what = spawn_kind(world, e);
+    const std::uint32_t ordinal = c.spawnOrdinals[what]++;
+    c.provisional.push_back({seq, ordinal, n ? n->netId : 0, std::move(what), e});
 }
 
-Entity ClientPrediction::adopt(std::uint32_t netId) {
+Entity ClientPrediction::adopt(std::uint32_t netId, bool& gone) {
+    gone = false;
     ClientState& c = *s_.client;
     const auto key = c.spawnKeys.find(netId);
     if (key == c.spawnKeys.end()) return kNullEntity;
     const SpawnKey wanted = key->second;
     c.spawnKeys.erase(key);
     for (auto it = c.provisional.begin(); it != c.provisional.end(); ++it) {
-        if (it->seq != wanted.seq || it->ordinal != wanted.ordinal || it->spawner != wanted.spawner) continue;
+        if (it->seq != wanted.seq || it->ordinal != wanted.ordinal || it->spawner != wanted.spawner ||
+            it->what != wanted.what)
+            continue;
         const Entity e = it->e;
         c.provisional.erase(it);
-        return s_.world().alive(e) ? e : kNullEntity;
+        gone = !s_.world().alive(e);
+        return gone ? kNullEntity : e;
     }
     return kNullEntity;
 }

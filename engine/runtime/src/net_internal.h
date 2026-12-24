@@ -61,6 +61,7 @@ inline constexpr std::size_t kMaxRemotes = 65536;
 inline constexpr std::size_t kMaxInflight = 1024;
 inline constexpr int kMaxViolations = 8;
 inline constexpr std::size_t kMaxAckEntities = 64;  // predicted entities of one peer
+inline constexpr std::size_t kMaxPrefabText = 256;
 inline constexpr std::uint8_t kWorldChannel = 0;
 inline constexpr std::uint8_t kStateChannel = 1;
 
@@ -69,6 +70,7 @@ inline constexpr std::uint8_t kStateChannel = 1;
 struct CallEntry {
     CallSpec spec;
     CallHandler handler;
+    bool replayed = false;  // a script's: a correction took back what it changed, so it runs again
 };
 struct Bucket {
     double tokens = 0;
@@ -162,6 +164,7 @@ struct SpawnKey {
     std::uint64_t seq = 0;
     std::uint32_t ordinal = 0;
     std::uint32_t spawner = 0;  // the net id of the entity whose behaviour made it
+    std::string what;           // '+' when it is predicted ('-' when not) and the prefab it came from
     Entity e = kNullEntity;
 };
 
@@ -170,7 +173,7 @@ struct Peer {
     std::vector<SpawnKey> spawnKeys;             // made by its predicted behaviours, not told yet
     std::vector<std::uint32_t> predictedSpawns;  // net ids of those told that are predicted
     std::uint64_t spawnSeq = 0;
-    std::uint32_t spawnOrdinal = 0;
+    std::map<std::string, std::uint32_t> spawnOrdinals;  // of this step, by SpawnKey::what
     std::uint32_t id = 0;
     std::size_t link = 0;
     PeerId remote = 0;
@@ -301,7 +304,7 @@ struct ClientState {
     std::vector<SpawnKey> provisional;  // made here ahead of the server
     std::map<std::uint32_t, SpawnKey> spawnKeys;  // by net id: what the server is about to spawn that may be one
     std::uint64_t spawnSeq = 0;
-    std::uint32_t spawnOrdinal = 0;
+    std::map<std::string, std::uint32_t> spawnOrdinals;  // of this step, by SpawnKey::what
     bool helloSent = false;
     bool welcomed = false;
     bool awaitingScene = false;

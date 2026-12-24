@@ -49,6 +49,9 @@ const char* kBulletPrefab = R"({"format":"factoria.prefab/1","entity":{"name":"b
   "Script":{"path":"scripts/bullet.js"},
   "Networked":{"fields":["Transform.position"],"relevance":"always","predict":true}}}})";
 
+const char* kSmokePrefab = R"({"format":"factoria.prefab/1","entity":{"name":"smoke","components":{"Transform":{},
+  "Networked":{"relevance":"always"}}}})";
+
 const char* kBullet = R"JS(
 import { Behaviour } from "factoria";
 export default class Bullet extends Behaviour {
@@ -130,6 +133,8 @@ export default class Walker extends Behaviour {
         this.every(0.105, () => { this.beats++; });
         this.tween(this, { slide: 1000 }, { duration: 1000 });
       }
+      // The server's alone, ahead of the bullet in the same step.
+      if (this.entity.id === "walker" && net.isServer) world.spawnPrefab("prefabs/smoke.prefab.json");
       if (this.entity.id === "walker") world.spawnPrefab("prefabs/bullet.prefab.json", { position: [x, 1, 0] });
       if (this.entity.id === "walker") this.after(0.1, () => { if (input.down("right")) this.held += 1000; });
     }
@@ -198,6 +203,7 @@ struct Project {
         write("scripts/walker.js", kWalker);
         write("prefabs/bullet.prefab.json", kBulletPrefab);
         write("scripts/bullet.js", kBullet);
+        write("prefabs/smoke.prefab.json", kSmokePrefab);
         write("scenes/boxes.scene.json", kBoxes);
         write("scripts/box.js", kBox);
         write("scenes/yard.scene.json", kYard);
@@ -851,4 +857,59 @@ TEST_CASE("prediction: net.leave and net.join in a step played again wait for th
     CHECK(client.net->role() == SessionRole::Client);
     CHECK_FALSE(client.net->joined());
     CHECK_FALSE(client.world().get<Networked>(client.find("walker"))->remote);
+}
+
+TEST_CASE(
+    "prediction: the server's own spawns leave the predicted ones alone, and a destroyed one does not come back") {
+    Rig rig;
+    Node& client = rig.connect(bad_link(0.0), 46);
+    rig.own(client);
+    const std::string bullets = "world.findAll('bullet').length";
+    const std::string smokes = "world.findAll('smoke').length";
+    client.hold("fire");
+    rig.step(2);
+    client.hold("fire", false);
+    client.eval("world.findAll('bullet')[0].destroy(), 0");  // before the server has said anything of it
+    rig.step(90);
+    CHECK(rig.server->eval(bullets) == 1);
+    CHECK(client.eval(bullets) == 0);
+    CHECK(client.eval(smokes) == 1);
+    client.hold("fire");
+    rig.step(2);
+    client.hold("fire", false);
+    rig.step(90);
+    CHECK(client.eval(bullets) == 1);
+    CHECK(client.eval(smokes) == 2);
+    CHECK(client.stat("provisional") == 0);
+}
+
+TEST_CASE("prediction: a spawn of a client that owns nothing any more still goes away") {
+    Rig rig;
+    Node& client = rig.connect(bad_link(0.0), 47);
+    rig.own(client);
+    client.hold("ghost");
+    rig.step(2);
+    client.hold("ghost", false);
+    CHECK(client.eval("world.findAll('bullet').length") == 1);
+    REQUIRE(rig.server->net->set_owner(rig.server->find("walker"), 0));
+    rig.step(300);
+    CHECK(client.eval("world.findAll('bullet').length") == 0);
+}
+
+TEST_CASE("prediction: a C++ handler runs once for each call, corrections or not") {
+    Rig rig;
+    Node& client = rig.connect(bad_link(0.0), 48);
+    int heard = 0;
+    client.net->register_call("ping", {}, [&heard](const RemoteCall&) { ++heard; });
+    rig.own(client);
+    client.hold("right");
+    const int before = client.stat("corrections");
+    for (int i = 0; i < 40; ++i) {
+        REQUIRE(rig.server->net->call("ping", Json::object(), CallTarget::All));
+        if (i % 10 == 5) rig.server->at("walker").position.y += 1;
+        rig.step();
+    }
+    rig.step(60);
+    CHECK(client.stat("corrections") > before);
+    CHECK(heard == 40);
 }

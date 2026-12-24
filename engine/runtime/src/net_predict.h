@@ -45,8 +45,8 @@ public:
     bool on_input_ack(BitReader& in);
     bool on_spawn_keys(BitReader& in);
     void spawned(Entity e, Entity by);
-    // The entity made here that is the server's `netId`, or null.
-    Entity adopt(std::uint32_t netId);
+    // The entity made here that is the server's `netId`, or null. `gone`: it was made here and has been destroyed.
+    Entity adopt(std::uint32_t netId, bool& gone);
     bool predicts(Entity e) const;  // its behaviours are predicted on this machine
 
     Json info() const;

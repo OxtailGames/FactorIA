@@ -134,7 +134,7 @@ bool Replication::State::allow(Bucket& b, double perSecond) {
 
 void Replication::State::run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from,
                                   Entity e) {
-    if (!entry.handler) return;
+    if (!entry.handler || (game.resimulating && !entry.replayed)) return;
     const CallHandler handler = entry.handler;  // the handler may register over itself
     handler(RemoteCall{name, args, from, e});
 }

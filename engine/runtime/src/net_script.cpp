@@ -55,13 +55,14 @@ bool script_call(Replication::State& s, std::string_view name, Entity e, CallEnt
     out.spec.perSecond = spec.value("perSecond", 20.0);
     out.spec.maxBytes = static_cast<std::size_t>(spec.value("maxBytes", 8192.0));
     out.handler = [&s](const RemoteCall& call) { queue_call(s, call); };
+    out.replayed = true;
     return true;
 }
 
 CallEntry script_sink(Replication::State& s) {
     CallSpec spec;
     spec.maxBytes = kMaxCallBytes;
-    return {spec, [&s](const RemoteCall& call) { queue_call(s, call); }};
+    return {spec, [&s](const RemoteCall& call) { queue_call(s, call); }, true};
 }
 
 void flush_scripts(Replication::State& s) {

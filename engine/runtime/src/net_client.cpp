@@ -14,7 +14,6 @@ using State = Replication::State;
 
 constexpr std::size_t kMaxSamples = 32;
 constexpr std::size_t kMaxSceneText = 512;
-constexpr std::size_t kMaxPrefabText = 256;
 constexpr double kNow = std::numeric_limits<double>::infinity();  // a render tick: take the newest sample
 
 void send_to_server(State& s, const BitWriter& message, Delivery delivery, std::uint8_t channel) {
@@ -368,14 +367,15 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
             const Json json = parse_json_lenient(text);
             if (json.is_discarded() || !json.is_object()) return false;
             // Made here already by a predicted behaviour: that entity becomes the server's.
-            const Entity ahead = s.prediction ? s.prediction->adopt(netId) : kNullEntity;
+            bool gone = false;  // ... and destroyed here since: the server is about to say the same
+            const Entity ahead = s.prediction ? s.prediction->adopt(netId, gone) : kNullEntity;
             if (r.e != kNullEntity && r.e != ahead && s.world().alive(r.e)) s.world().destroy(r.e);
             r.adopted = ahead != kNullEntity;
-            r.e = r.adopted ? ahead : make_entity(s, kind, prefab, json);
+            r.e = r.adopted || gone ? ahead : make_entity(s, kind, prefab, json);
             r.tree.clear();
             if (r.e != kNullEntity) collect_tree(s.world(), r.e, r.tree);
             r.bound = true;
-            made = !r.adopted;
+            made = !r.adopted && !gone;
             break;
         }
     }
