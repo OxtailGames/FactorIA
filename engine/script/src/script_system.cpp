@@ -37,7 +37,21 @@
 #include "script_internal.h"
 #include "script_stack.h"
 
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+
 namespace fa {
+
+// The heap goes in the arena without being asked for where reserving address space is free.
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE) ||                     \
+    defined(__SANITIZE_ADDRESS__)
+constexpr bool kArenaByDefault = false;  // ASan: the ordinary allocator keeps its checks
+#elif defined(__has_feature)
+constexpr bool kArenaByDefault = !__has_feature(address_sanitizer);
+#else
+constexpr bool kArenaByDefault = true;
+#endif
 
 std::string_view embedded_script(std::string_view name) {
     for (const auto& f : script_js::files())
@@ -1300,16 +1314,33 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
     }
     // In 64 bits and saturated: a 32-bit size_t (the web build) cannot hold more than 4095 MB.
     const std::uint64_t memoryBytes = static_cast<std::uint64_t>(memoryLimitMB * 1024.0 * 1024.0);
-    // The snapshot prototype: the whole runtime (JSRuntime included) in an arena of ours when asked (script_snapshot.h).
-    const char* arenaEnv = std::getenv("FA_SCRIPT_ARENA");
-    if (useArena || (arenaEnv && std::string_view(arenaEnv) == "1")) {
-        // Room for the cap's fragmentation; only address space until it is used.
-        const std::uint64_t reserve = memoryBytes + memoryBytes / 2 + (16u << 20);
-        arena = ScriptArena::create(static_cast<std::size_t>(std::min<std::uint64_t>(reserve, SIZE_MAX / 2)));
+    // Snapshots (fa/script/snapshot.h): the whole runtime (JSRuntime included) in an arena of ours, so that it can be
+    // copied. FA_SCRIPT_ARENA=1 / 0 is for the engine's own tests and measurements: an exported game does not read it.
+    bool wantArena = snapshotsWanted || kArenaByDefault;
+    if (const char* env = exportedPlayer ? nullptr : std::getenv("FA_SCRIPT_ARENA")) {
+        if (std::string_view(env) == "1") wantArena = true;
+        if (std::string_view(env) == "0") wantArena = snapshotsWanted;
+    }
+    if (wantArena) {
+        // Room for the cap's fragmentation; only address space (web: blocks taken as needed) until it is used.
+        const std::uint64_t capacity = memoryBytes + memoryBytes / 2 + (16u << 20);
+        arena = ScriptArena::create(static_cast<std::size_t>(std::min<std::uint64_t>(capacity, SIZE_MAX / 2)));
+        // The system gave less address space than the scripts may use: a game that asked for no snapshots keeps its memory.
+        const bool small = arena && arena->capacity() < memoryBytes;
+        if (small && !snapshotsWanted) arena.reset();
+        if (small && snapshotsWanted)
+            log(LogLevel::Warn, "script",
+                "the script heap can only grow to " + std::to_string(arena->capacity() >> 20) +
+                    " MB: the system has no room for the project's limit in one piece "
+                    "(lower runtime.scriptMemoryMB in factoria.json)");
         if (arena) {
             navRegistry = std::make_unique<NavRegistry>();
             static std::atomic<std::uint64_t> serials{0};
             runtimeSerial = ++serials;
+        } else {
+            log(LogLevel::Warn, "script",
+                "no memory for the script heap arena: the game runs, but its scripts cannot be captured or restored "
+                "(lower runtime.scriptMemoryMB in factoria.json)");
         }
     }
     rt = arena ? JS_NewRuntime2(&ScriptArena::functions(), arena.get()) : JS_NewRuntime();
@@ -1467,6 +1498,11 @@ void ScriptSystem::Impl::shutdown() {
     wfcJobIds.clear();
     assembleJobIds.clear();
     websockets.clear();  // the connections end with the context that held their handlers
+    futureSockets.clear();
+    releasedSockets.clear();
+    readingSceneLoads.clear();
+    inbox.clear();
+    orphansLogged.clear();
     if (host) host->commands().set_before_call({});
     if (host && observerId >= 0) host->world().remove_observer(observerId);
     observerId = -1;
@@ -1515,6 +1551,7 @@ ScriptSystem::~ScriptSystem() {
 
 void ScriptSystem::set_debugger(std::shared_ptr<ScriptDebugger> debugger) { impl_->debugger = std::move(debugger); }
 void ScriptSystem::set_exported_player(bool exported) { impl_->exportedPlayer = exported; }
+void ScriptSystem::set_snapshots(bool wanted) { impl_->snapshotsWanted = wanted; }
 void ScriptSystem::set_game_role(GameRole role) { impl_->set_game_role(role); }
 CapabilitySet ScriptSystem::game_capabilities() const { return impl_->gameCaps; }
 void ScriptSystem::set_callback_limit(double seconds) { impl_->callbackLimit = seconds; }
@@ -1555,13 +1592,9 @@ void ScriptSystem::on_scene_loaded() {
 void ScriptSystem::deliver_background_loads(const Json& updates) {
     Impl& I = *impl_;
     if (!I.initialized || !updates.is_array() || updates.empty()) return;
-    JSValue lv = I.from_json(updates);
-    JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "preloadDeliver");
-    JSValue r = I.call("background load progress", "", fn, I.hooks.get(), {lv});
-    JS_FreeValue(I.ctx, r);
-    JS_FreeValue(I.ctx, fn);
-    JS_FreeValue(I.ctx, lv);
-    I.run_jobs();
+    for (const Json& u : updates)
+        if (u.value("finished", false)) I.readingSceneLoads.erase(u.value("id", 0));
+    I.deliver({InboxKind::Preload, updates, {}});
 }
 
 Json platform_answer_json(const PlatformAnswer& a) {
@@ -1578,80 +1611,189 @@ Json platform_answer_json(const PlatformAnswer& a) {
 // connection's pending list, and a connection is polled again only when its list is empty, so a game that is slow to
 // consume leaves the rest in the connection's own queue, which is capped (fa/platform/websocket.h).
 void ScriptSystem::Impl::deliver_websockets() {
-    if (websockets.empty()) return;
+    if (websockets.empty() && futureSockets.empty()) return;
     constexpr std::size_t kMaxEvents = 256, kMaxBytes = 8u * 1024 * 1024;
+    InboxDelivery batch{InboxKind::WebSocket, {}, {}};
     std::vector<WebSocketEvent> fresh;
-    for (auto& [id, entry] : websockets) {
-        if (!entry.pending.empty()) continue;
-        fresh.clear();
-        entry.ws->poll(fresh);
-        for (WebSocketEvent& e : fresh) entry.pending.push_back(std::move(e));
-    }
-    JSValue list = JS_NewArray(ctx);
-    std::uint32_t count = 0;
     std::size_t bytes = 0;
-    for (auto it = websockets.begin(); it != websockets.end();) {
-        WebSocketEntry& entry = it->second;
-        bool ended = false;
-        while (!entry.pending.empty() && count < kMaxEvents &&
-               (bytes == 0 || bytes + entry.pending.front().data.size() <= kMaxBytes)) {
-            WebSocketEvent e = std::move(entry.pending.front());
-            entry.pending.pop_front();
-            bytes += e.data.size();
-            JSValue o = JS_NewObject(ctx);
-            JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, it->first));
-            switch (e.type) {
-                case WebSocketEvent::Type::Open:
-                    JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "open"));
-                    JS_SetPropertyStr(ctx, o, "subprotocol",
-                                      JS_NewStringLen(ctx, e.subprotocol.data(), e.subprotocol.size()));
-                    break;
-                case WebSocketEvent::Type::Text:
-                    JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "text"));
-                    JS_SetPropertyStr(ctx, o, "data", JS_NewStringLen(ctx, e.data.data(), e.data.size()));
-                    break;
-                case WebSocketEvent::Type::Binary: {
-                    static const std::uint8_t kNone = 0;  // an empty ArrayBuffer still needs a pointer
-                    JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "binary"));
-                    JS_SetPropertyStr(
-                        ctx, o, "data",
-                        JS_NewArrayBufferCopy(
-                            ctx, e.data.empty() ? &kNone : reinterpret_cast<const std::uint8_t*>(e.data.data()),
-                            e.data.size()));
+    // futureSockets: connections a restore set aside are still open, and what they receive is recorded like the rest.
+    for (auto* sockets : {&websockets, &futureSockets})
+        for (auto& [id, entry] : *sockets) {
+            if (entry.pending.empty()) {
+                fresh.clear();
+                entry.ws->poll(fresh);
+                for (WebSocketEvent& e : fresh) entry.pending.push_back(std::move(e));
+            }
+            while (!entry.pending.empty() && batch.socket.size() < kMaxEvents &&
+                   (bytes == 0 || bytes + entry.pending.front().data.size() <= kMaxBytes)) {
+                WebSocketEvent e = std::move(entry.pending.front());
+                entry.pending.pop_front();
+                bytes += e.data.size();
+                const bool ended = e.type == WebSocketEvent::Type::Close;
+                batch.socket.emplace_back(id, std::move(e));
+                if (ended) {
+                    entry.pending.clear();  // nothing follows a Close
                     break;
                 }
-                case WebSocketEvent::Type::Error:
-                    JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "error"));
-                    JS_SetPropertyStr(ctx, o, "message", JS_NewStringLen(ctx, e.error.data(), e.error.size()));
-                    JS_SetPropertyStr(ctx, o, "hint", JS_NewStringLen(ctx, e.hint.data(), e.hint.size()));
-                    JS_SetPropertyStr(ctx, o, "httpStatus", JS_NewInt32(ctx, e.httpStatus));
-                    break;
-                case WebSocketEvent::Type::Close:
-                    JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "close"));
-                    JS_SetPropertyStr(ctx, o, "code", JS_NewInt32(ctx, e.code));
-                    JS_SetPropertyStr(ctx, o, "reason", JS_NewStringLen(ctx, e.reason.data(), e.reason.size()));
-                    JS_SetPropertyStr(ctx, o, "wasClean", JS_NewBool(ctx, e.wasClean));
-                    ended = true;
-                    break;
             }
-            JS_SetPropertyUint32(ctx, list, count++, o);
-            if (ended) break;
         }
-        if (ended)
-            it = websockets.erase(it);  // nothing follows a Close
-        else
-            ++it;
+    if (!batch.socket.empty()) deliver(std::move(batch));
+}
+
+void ScriptSystem::Impl::hand_over_sockets(const std::vector<std::pair<int, WebSocketEvent>>& events) {
+    JSValue list = JS_NewArray(ctx);
+    std::uint32_t count = 0;
+    for (const auto& [id, e] : events) {
+        if (orphaned(InboxKind::WebSocket, static_cast<std::uint64_t>(id))) continue;
+        JSValue o = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, id));
+        switch (e.type) {
+            case WebSocketEvent::Type::Open:
+                JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "open"));
+                JS_SetPropertyStr(ctx, o, "subprotocol",
+                                  JS_NewStringLen(ctx, e.subprotocol.data(), e.subprotocol.size()));
+                break;
+            case WebSocketEvent::Type::Text:
+                JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "text"));
+                JS_SetPropertyStr(ctx, o, "data", JS_NewStringLen(ctx, e.data.data(), e.data.size()));
+                break;
+            case WebSocketEvent::Type::Binary: {
+                static const std::uint8_t kNone = 0;  // an empty ArrayBuffer still needs a pointer
+                JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "binary"));
+                JS_SetPropertyStr(ctx, o, "data",
+                                  JS_NewArrayBufferCopy(
+                                      ctx,
+                                      e.data.empty() ? &kNone : reinterpret_cast<const std::uint8_t*>(e.data.data()),
+                                      e.data.size()));
+                break;
+            }
+            case WebSocketEvent::Type::Error:
+                JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "error"));
+                JS_SetPropertyStr(ctx, o, "message", JS_NewStringLen(ctx, e.error.data(), e.error.size()));
+                JS_SetPropertyStr(ctx, o, "hint", JS_NewStringLen(ctx, e.hint.data(), e.hint.size()));
+                JS_SetPropertyStr(ctx, o, "httpStatus", JS_NewInt32(ctx, e.httpStatus));
+                break;
+            case WebSocketEvent::Type::Close:
+                JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "close"));
+                JS_SetPropertyStr(ctx, o, "code", JS_NewInt32(ctx, e.code));
+                JS_SetPropertyStr(ctx, o, "reason", JS_NewStringLen(ctx, e.reason.data(), e.reason.size()));
+                JS_SetPropertyStr(ctx, o, "wasClean", JS_NewBool(ctx, e.wasClean));
+                websockets.erase(id);  // nothing follows a Close
+                futureSockets.erase(id);
+                break;
+        }
+        JS_SetPropertyUint32(ctx, list, count++, o);
     }
-    if (count == 0) {
-        JS_FreeValue(ctx, list);
-        return;
-    }
-    JSValue fn = JS_GetPropertyStr(ctx, hooks.get(), "websocketDeliver");
-    JSValue r = call("websocket events", "", fn, hooks.get(), {list});
+    if (count > 0) call_hook("websocket events", "websocketDeliver", {list});
+    JS_FreeValue(ctx, list);
+}
+
+void ScriptSystem::Impl::call_hook(const char* label, const char* hook, std::initializer_list<JSValue> args) {
+    JSValue fn = JS_GetPropertyStr(ctx, hooks.get(), hook);
+    JSValue r = call(label, "", fn, hooks.get(), args);
     JS_FreeValue(ctx, r);
     JS_FreeValue(ctx, fn);
-    JS_FreeValue(ctx, list);
     run_jobs();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What arrives from outside (script_inbox.h): straight to the scripts, or through the record when snapshots are in use.
+// ---------------------------------------------------------------------------------------------------------------------
+void ScriptSystem::Impl::deliver(InboxDelivery what) {
+    if (!inbox.active()) return hand_over(what);
+    inbox.push(std::move(what));
+    drain_inbox();
+}
+
+void ScriptSystem::Impl::drain_inbox() {
+    InboxDelivery due;
+    while (inbox.take_due(due)) hand_over(due);
+}
+
+bool ScriptSystem::Impl::orphaned(InboxKind kind, std::uint64_t id) {
+    const std::uint64_t request = inbox_request(kind, id);
+    if (!inbox.abandoned_request(request)) return false;
+    if (orphansLogged.size() >= 4096) orphansLogged.clear();
+    if (orphansLogged.insert(request).second)
+        log(LogLevel::Debug, "script",
+            "snapshot restore: the answer to request " + std::to_string(id) +
+                " is dropped, the restored game has not made that request");
+    return true;
+}
+
+// The entries of a list of {id, ...} whose request the restored game still has.
+Json ScriptSystem::Impl::without_orphans(InboxKind kind, const Json& list) {
+    Json kept = Json::array();
+    for (const Json& item : list)
+        if (!item.is_object() || !item.contains("id") || !item["id"].is_number_integer() ||
+            !orphaned(kind, item["id"].get<std::uint64_t>()))
+            kept.push_back(item);
+    return kept;
+}
+
+void ScriptSystem::Impl::hand_over(const InboxDelivery& what) {
+    switch (what.kind) {
+        case InboxKind::WebSocket: hand_over_sockets(what.socket); return;
+        case InboxKind::Generate: {
+            JSValue budget = JS_NewFloat64(ctx, what.data.get<double>());
+            call_hook("tilemap.generate", "generateTick", {budget});
+            JS_FreeValue(ctx, budget);
+            return;
+        }
+        case InboxKind::Preload: {
+            const Json list = without_orphans(InboxKind::Preload, what.data);
+            if (list.empty()) return;
+            JSValue lv = from_json(list);
+            call_hook("background load progress", "preloadDeliver", {lv});
+            JS_FreeValue(ctx, lv);
+            return;
+        }
+        case InboxKind::StorageDone: {
+            const Json list = without_orphans(InboxKind::StorageDone, what.data);
+            if (list.empty()) return;
+            JSValue lv = from_json(list);
+            call_hook("storage.setAsync", "storageDeliver", {lv});
+            JS_FreeValue(ctx, lv);
+            return;
+        }
+        case InboxKind::Platform: {
+            const Json answers = without_orphans(InboxKind::Platform, what.data["answers"]);
+            const Json& events = what.data["events"];
+            if (answers.empty() && events.empty()) return;
+            JSValue av = from_json(answers), ev = from_json(events);
+            call_hook("platform answers", "platformDeliver", {av, ev});
+            JS_FreeValue(ctx, av);
+            JS_FreeValue(ctx, ev);
+            return;
+        }
+    }
+}
+
+void ScriptSystem::Impl::begin_inbox_step() {
+    if (!inbox.active()) return;
+    drain_inbox();
+    // The replay is over: what it did not ask again is dropped.
+    for (const std::uint64_t request : inbox.begin_step()) {
+        const std::uint64_t id = request & ((std::uint64_t{1} << 56) - 1);
+        if (!orphaned(InboxKind(static_cast<std::uint8_t>((request >> 56) - 1)), id)) continue;
+        if (request == inbox_request(InboxKind::WebSocket, id)) futureSockets.erase(static_cast<int>(id));
+        if (request == inbox_request(InboxKind::Preload, id)) host->background_load_cancel(static_cast<int>(id));
+    }
+}
+
+void ScriptSystem::Impl::pause_for_suspend() {
+    const Json settings = host->project_settings();
+    const bool pauseOnSuspend = !settings.is_object() || !settings.contains("pauseOnSuspend") ||
+                                !settings["pauseOnSuspend"].is_boolean() || settings["pauseOnSuspend"].get<bool>();
+    if (!pauseOnSuspend || timeScale <= 0.0) return;
+    scaleBeforeSuspend = timeScale;
+    timeScale = 0.0;
+    pausedBySuspend = true;
+}
+
+void ScriptSystem::Impl::end_suspend_pause() {
+    if (pausedBySuspend && timeScale == 0.0) timeScale = scaleBeforeSuspend;
+    pausedBySuspend = false;
 }
 
 // The storage.setAsync writes that finished: tells the scripts (their promises settle) and runs what that wakes. True when
@@ -1680,13 +1822,7 @@ bool ScriptSystem::Impl::deliver_storage_done() {
                                      {"reason", storage_files::reason_name(j.reason)},
                                      {"bytes", j.bytes}}));
     }
-    JSValue lv = I.from_json(list);
-    JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "storageDeliver");
-    JSValue r = I.call("storage.setAsync", "", fn, I.hooks.get(), {lv});
-    JS_FreeValue(I.ctx, r);
-    JS_FreeValue(I.ctx, fn);
-    JS_FreeValue(I.ctx, lv);
-    I.run_jobs();
+    I.deliver({InboxKind::StorageDone, std::move(list), {}});
     return true;
 }
 
@@ -1697,16 +1833,12 @@ void ScriptSystem::dispatch_platform() {
     I.storageWriter
         .pump();  // storage.setAsync without a worker thread (the web, memory storage): its writes run here, between frames
     const Impl::FrameScope frameScope(I);  // the answers and loads below are script time of this frame
+    I.drain_inbox();                       // what a restore put back and is due now
     I.deliver_storage_done();
-    if (I.generateJobs > 0) {  // tilemap.generate and level.assemble: this frame's share of the work
-        JSValue budget = JS_NewFloat64(I.ctx, I.host->preload_time_budget_ms());
-        JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "generateTick");
-        JSValue r = I.call("tilemap.generate", "", fn, I.hooks.get(), {budget});
-        JS_FreeValue(I.ctx, r);
-        JS_FreeValue(I.ctx, fn);
-        JS_FreeValue(I.ctx, budget);
-        I.run_jobs();
-    }
+    // tilemap.generate and level.assemble: this frame's share of the work. A fixed amount while snapshots record, so a replay
+    // finishes at the same step; a replay takes its shares from the record.
+    if (I.generateJobs > 0 && !I.inbox.replaying())
+        I.deliver({InboxKind::Generate, I.inbox.active() ? 0.0 : I.host->preload_time_budget_ms(), {}});
     I.deliver_websockets();
     PlatformServices* services = I.host->platform_services();
     if (!services) return;
@@ -1724,14 +1856,9 @@ void ScriptSystem::dispatch_platform() {
     Json answersJson = Json::array(), eventsJson = Json::array();
     for (const PlatformAnswer& a : answers) answersJson.push_back(platform_answer_json(a));
     for (const PlatformEvent& e : events) eventsJson.push_back(Json::object({{"name", e.name}, {"data", e.data}}));
-    JSValue av = I.from_json(answersJson), ev = I.from_json(eventsJson);
-    JSValue fn = JS_GetPropertyStr(I.ctx, I.hooks.get(), "platformDeliver");
-    JSValue r = I.call("platform answers", "", fn, I.hooks.get(), {av, ev});
-    JS_FreeValue(I.ctx, r);
-    JS_FreeValue(I.ctx, fn);
-    JS_FreeValue(I.ctx, av);
-    JS_FreeValue(I.ctx, ev);
-    I.run_jobs();
+    I.deliver({InboxKind::Platform,
+               Json::object({{"answers", std::move(answersJson)}, {"events", std::move(eventsJson)}}),
+               {}});
 }
 
 void ScriptSystem::dispatch_back() {
@@ -1791,6 +1918,7 @@ void ScriptSystem::update(float dt) {
 void ScriptSystem::fixed_update(float dt) {
     if (!impl_->initialized) return;
     const Impl::FrameScope frameScope(*impl_);
+    impl_->begin_inbox_step();
     const double scale = time_scale();
     impl_->sync();
     if (scale > 0.0) impl_->run_callbacks("onFixedUpdate", static_cast<float>(dt * scale), false);
@@ -2050,24 +2178,16 @@ void ScriptSystem::app_event(AppLifecycle event) {
             I.storage_drain();  // a storage.setAsync still waiting is on disk before the app can be killed (or the web page hidden)
             I.service_call("serviceSuspend", {});  // sends the analytics events that wait
             const Json settings = I.host->project_settings();
-            const bool pauseOnSuspend = !settings.is_object() || !settings.contains("pauseOnSuspend") ||
-                                        !settings["pauseOnSuspend"].is_boolean() ||
-                                        settings["pauseOnSuspend"].get<bool>();
-            if (pauseOnSuspend) {
-                if (I.timeScale > 0.0) {
-                    I.scaleBeforeSuspend = I.timeScale;
-                    I.timeScale = 0.0;
-                    I.pausedBySuspend = true;
-                }
+            I.pause_for_suspend();
+            if (!settings.is_object() || !settings.contains("pauseOnSuspend") ||
+                !settings["pauseOnSuspend"].is_boolean() || settings["pauseOnSuspend"].get<bool>())
                 I.host->audio().set_paused(true);
-            }
             break;
         }
         case AppLifecycle::Resume:
             if (!I.appSuspended) return;
             I.appSuspended = false;
-            if (I.pausedBySuspend && I.timeScale == 0.0) I.timeScale = I.scaleBeforeSuspend;
-            I.pausedBySuspend = false;
+            I.end_suspend_pause();
             I.host->audio().set_paused(false);
             send("app.resume");
             break;

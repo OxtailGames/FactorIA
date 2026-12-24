@@ -1,5 +1,5 @@
 // What a nav.createGrid / nav.flowField object of a script points at: the only C++ memory a script object owns. With the
-// heap arena on (script_snapshot.h) the handles are also listed here, so that a snapshot can keep one alive past its
+// heap arena on (fa/script/snapshot.h) the handles are also listed here, so that a snapshot can keep one alive past its
 // finalizer (a restore brings the object, and its pointer, back) and put the grid's and field's contents back.
 #pragma once
 

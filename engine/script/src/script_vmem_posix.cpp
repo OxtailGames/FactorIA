@@ -12,7 +12,7 @@
 
 namespace fa::vmem {
 
-std::size_t page_size() {
+std::size_t granularity() {
     const long n = ::sysconf(_SC_PAGESIZE);
     return n > 0 ? static_cast<std::size_t>(n) : 4096;
 }

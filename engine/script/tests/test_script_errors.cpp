@@ -270,3 +270,27 @@ TEST_CASE("a development run: the read check sits behind the object, so members 
     // the objects the game keeps for itself are not checked
     CHECK(eval_ok(h, "session.lives === undefined && Object.getPrototypeOf(session) === Object.prototype").get<bool>());
 }
+
+// Every entity with the broken script imports it again, and QuickJS links the same module again each time: the imports it
+// had already bound must be released then, or closing the runtime aborts (JS_FreeRuntime, objects still alive).
+TEST_CASE("a module that imports a missing name can be imported again and again, and the runtime still closes") {
+    TestHost h("err_relink");
+    h.file("scripts/dep.js", "export const a = 1;");
+    h.file("scripts/hub.js", "export * as space from './dep.js';");
+    h.file("scripts/mover.js", R"JS(
+        import { Behaviour, world } from "factoria";
+        import { space } from "./hub.js";
+        import { a } from "./dep.js";
+        import { nope } from "./dep.js";
+        export default class Mover extends Behaviour {}
+    )JS");
+    h.file("scripts/user.js", "import M from './mover.js'; export default M;");
+    for (const char* name : {"a", "b", "c"}) h.w.add<Script>(h.w.create(name)).path = "scripts/mover.js";
+    h.w.add<Script>(h.w.create("d")).path = "scripts/user.js";  // links the broken module as a dependency
+    h.start();
+    h.scripts.on_scene_loaded();
+    REQUIRE_FALSE(h.scripts.errors().empty());
+    CHECK(h.scripts.errors().front().message.find("nope") != std::string::npos);
+    CHECK_FALSE(h.scripts.eval("import('scripts/mover.js')").ok());
+    CHECK_FALSE(h.scripts.eval("import('scripts/user.js')").ok());
+}

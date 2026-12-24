@@ -561,6 +561,9 @@ public:
     // not have throws with a "did you mean" and the member list); a player has none, so it costs nothing there. And only a
     // player can be older than the engine the game was made with, so only its errors say so.
     void set_exported_player(bool exported);
+    // Asks, before init, for scripts that can be captured and restored (fa/script/snapshot.h). Desktop builds can without
+    // asking; the web and phones copy their heap only when this was set.
+    void set_snapshots(bool wanted);
     // Who the game's scripts are, for the commands they call (`fa.call` and the library helpers built on it; capability.h):
     // Player (the default: `factoria run`, an exported player, headless runs, `factoria call`) gives them
     // capability_sets::game_player(), EditorPlay (the editor's Play) capability_sets::editor_play(). Every command a behaviour,
@@ -796,7 +799,7 @@ public:
     struct Impl;
 
 private:
-    friend struct ScriptSnapshotAccess;  // the snapshot prototype (src/script_snapshot.h)
+    friend struct ScriptSnapshotAccess;  // fa/script/snapshot.h
     std::unique_ptr<Impl> impl_;
 };
 
