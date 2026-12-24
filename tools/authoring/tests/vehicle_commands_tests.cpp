@@ -1341,7 +1341,14 @@ TEST_CASE("vehicle.create makes a small model aeroplane that does not rest on it
     Fixture f;
     add_runway(f);
     const Json r = f.ok("vehicle.create", {{"preset", "lightPlane"}, {"scale", 0.15}, {"position", {0, 0, 0}}});
-    CHECK_MESSAGE(r["warnings"].dump().find("bump stop") == std::string::npos, r["warnings"].dump());
+    CHECK_MESSAGE(r["warnings"].dump().find("too stiff") == std::string::npos, r["warnings"].dump());
+    const Entity root = f.find(r["entity"].get<std::string>());
+    for (const char* name : {"noseWheel", "mainWheelR", "mainWheelL"}) {
+        const Wheel* wheel = f.world().get<Wheel>(f.child(root, name));
+        REQUIRE(wheel != nullptr);
+        const auto problems = wheel_problems(*wheel);  // what `validate` says of it
+        CHECK_MESSAGE(problems.empty(), (problems.empty() ? std::string() : problems.front().message));
+    }
 }
 
 TEST_CASE("vehicle.create reads a drone's propellers as its rotors, in a plus too") {

@@ -63,8 +63,9 @@ std::vector<Found> places(const std::vector<Part>& parts, Kind kind, Vec3 centre
 
 Json wheel_fields(float radius, float mass) {
     const float torque = round3(mass * 0.5f * radius / 0.3f);
-    // A spring sags g / (2 pi f)^2 standing still: small wheels, with little travel, need a quicker one.
-    const float frequency = clamp(std::sqrt(kGravity / (0.22f * std::max(radius, 1e-3f))) / (2.0f * kPi), 2.0f, 20.0f);
+    // A spring sags g / (2 pi f)^2 standing still: small wheels, with little travel, need a quicker one,
+    // short of the 6.75 Hz that is too stiff for a 60 Hz physics step.
+    const float frequency = clamp(std::sqrt(kGravity / (0.22f * std::max(radius, 1e-3f))) / (2.0f * kPi), 2.0f, 6.5f);
     return Json{{"radius", round3(radius)},
                 {"width", round3(radius * 0.6f)},
                 {"inertia", round3(std::max(0.02f, mass * 0.0008f))},
