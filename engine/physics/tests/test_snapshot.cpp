@@ -463,6 +463,29 @@ TEST_CASE("snapshot box2d: other worlds are untouched, and a destroyed world is 
     CHECK(fa::detail::b2_image_restore(w, image) != B2Restore::Done);
 }
 
+TEST_CASE("snapshot box2d: going back and forth across a sleep keeps Box2D's memory level") {
+    const int before = b2GetByteCount();
+    Scene s;
+    const b2WorldId w = build(s);
+    run(w, s, 20);
+    const Scene atCapture = s;
+    B2WorldImage image;
+    fa::detail::b2_image_capture(w, image);
+    int level = 0;
+    for (int round = 0; round < 12; ++round) {
+        CAPTURE(round);
+        s = atCapture;
+        // (islands fall asleep in the run below, each into a solver set the capture does not have)
+        REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
+        run(w, s, 300);
+        CHECK(s.mostAsleep > 0);
+        if (round == 2) level = b2GetByteCount();
+        if (round > 2) CHECK(b2GetByteCount() == level);
+    }
+    b2DestroyWorld(w);
+    CHECK(b2GetByteCount() == before);
+}
+
 // ---- the engine's 2D physics: Physics2D around the world -------------------------------------------------------------------
 
 namespace {
