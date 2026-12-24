@@ -34,12 +34,16 @@ import { Behaviour, game, net, world } from "factoria";
 
 export default class Rules extends Behaviour {
   static runsOn = "server";   // a client's copy of this script never starts
+  seated = new Set();
   onStart() {
     if (!net.dedicated) this.seat(0);   // the player at this screen
     for (const peer of net.peers) this.seat(peer);   // those who joined before this scene
     game.on("netJoined", ({ peer }) => this.seat(peer));
+    game.on("netLeft", ({ peer }) => this.seated.delete(peer));
   }
   seat(peer) {
+    if (this.seated.has(peer)) return;   // after a change of scene a peer can come both ways
+    this.seated.add(peer);
     const player = world.spawnPrefab("prefabs/player.prefab.json");   // appears on every client
     if (peer !== 0) net.setOwner(player, peer);
   }
