@@ -1,15 +1,17 @@
 # Real-time connections
 
-The engine has a transport of its own over UDP for the traffic that a real-time game sends many times a second: a
-connection stays open between a server and its clients, everything in it is encrypted, and each message is sent either so
-that it arrives or so that it is never late. It uses no external library. For web requests and WebSocket connections see
-[NETWORKING.md](NETWORKING.md).
+The engine has a transport of its own for the traffic that a real-time game sends many times a second: a connection
+stays open between a server and its clients, everything in it is encrypted, and each message is sent either so that it
+arrives or so that it is never late. It runs over UDP, over WebSocket (which a web build has) or through a relay that
+brings together players behind routers, and hosts on the same network can be found without typing an address. It uses no
+external library. For web requests and plain WebSocket connections see [NETWORKING.md](NETWORKING.md).
 
 **In this version it is C++ engine code.** Game scripts cannot open a connection, and nothing in the engine opens one by
 itself. What scripts and tools can use today are the two commands [below](#seeing-and-breaking-the-network), which act on
 the connections the engine holds (none, until some engine code adds one).
 
 This page: [what it gives](#what-it-gives) | [using it from C++](#using-it-from-c)
+| [over WebSocket](#over-websocket) | [a relay](#a-relay) | [on the local network](#on-the-local-network)
 | [seeing and breaking the network](#seeing-and-breaking-the-network) | [platforms](#platforms) | [limits](#limits).
 
 ## What it gives
@@ -43,7 +45,8 @@ The [wire format](design/NETWORK_PROTOCOL.md) is a design document (repository o
 ## Using it from C++
 
 Code that moves messages works with a `fa::net::Transport` (`fa/platform/net/transport.h`) and does not know which one
-it has: UDP, a pair joined in memory (`make_memory_pair()`), or either of them behind a simulated bad network.
+it has: UDP, WebSocket, a room on a relay, a pair joined in memory (`make_memory_pair()`), or any of them behind a
+simulated bad network.
 
 ```cpp
 #include "fa/platform/net/udp_transport.h"
@@ -71,6 +74,121 @@ if (serverPeer != 0)
 that does not answer arrives as a `Disconnected` event. `send` fails when the peer's queue is full (8 MiB by default); `pressure(peer)` says how full it is, from 0 to 1, so that what can wait is
 held back before that.
 
+## Over WebSocket
+
+A web build has no UDP. The same protocol (handshake, encryption, server key, channels, messages) also runs over
+WebSocket, one datagram in each binary message, with a server of the engine's own:
+
+```cpp
+#include "fa/platform/net/websocket_transport.h"
+
+fa::net::WebSocketServerOptions web;
+web.origins = {"https://game.example"};  // the pages that may connect; none = only pages of this computer
+auto server = fa::net::listen_websocket({fa::net::Address::any(fa::net::Address::Family::IPv4, 7779)}, web, *identity,
+                                        config);
+auto client = fa::net::connect_websocket("wss://game.example/play", identity->publicKey, config);  // web too
+```
+
+**What TCP changes.** Everything written arrives, in order, so nothing is lost on the way; it is delayed behind the older
+bytes. To keep that delay short, old unreliable messages are dropped from the sender's own queue before they are written:
+while the connection takes no more, the transport treats it as a full path, slows down, and an unreliable message not sent
+within half a second is thrown away, as over UDP. A lost packet on the real path still holds everything behind it, so use
+UDP wherever there is one.
+
+The server limits connections (256), connections per address (8), the time to finish the handshake (10 s) and the bytes
+a client that does not read may leave unsent (1 MiB, then it is disconnected); it pings every 10 s and closes a
+connection silent for 30 s. It speaks plain `ws://`. A page served over `https` can only open `wss://`: put a TLS
+terminator (your web server or load balancer) in front, and list its address in `trustedProxies` so that the limits per
+address count the client's (`X-Forwarded-For`) and not the terminator's. A native client may use `ws://` or `wss://`.
+
+## A relay
+
+Two players behind home routers usually cannot reach each other. A relay is a program on a public address that both
+connect out to: the host asks it for a room and gets a code of 6 letters and digits, the players join with that code, and
+the relay passes their datagrams on. It cannot read or change them: what passes is the transport's own encryption, so
+give the clients the host's public key as with a direct connection.
+
+```cpp
+#include "fa/platform/net/relay.h"
+
+fa::net::RelayOptions options;
+options.server = "relay.example.com:7778";  // UDP; "wss://relay.example.com" on the web
+auto server = fa::net::host_via_relay(options, *identity, config);
+// (*server)->room_code() once it is there: show it to the player who hosts.
+
+options.code = "K7PQ2M";  // what the other player typed
+auto client = fa::net::join_via_relay(options, hostPublicKey, config);
+```
+
+Over UDP the two ends also try to reach each other straight (hole punching: the relay tells each the address it sees the
+other at, and both send to it). Where the routers allow it the traffic leaves the relay; where they do not (a symmetric
+NAT on either side), it keeps going through it. `route(peer)` says which, and so does the `address` in `net.stats`. A web
+peer is always relayed. Punching shows each player the other's IP address: `holePunching = false` keeps them hidden.
+
+If the relay stops answering, both ends try again for `reconnectSeconds` (30) and get their room and their place back
+when it returns, also after a restart. Peers that reach each other straight stay connected without it.
+
+### Hosting a relay
+
+```
+FACTORIA_RELAY_TOKEN="a long random text" factoria relay --host "*" --origins https://game.example
+```
+
+`factoria relay` listens on UDP 7778 and WebSocket 7779 until Ctrl+C or SIGTERM; a script or an AI runs the command
+`net.serve_relay` (and stops it with `{"stop": true}`). It listens on 127.0.0.1 unless `host` says otherwise. It is a
+tool of the engine: no game ships with it.
+
+- Open UDP 7778 in the firewall. For the web, put TLS in front of port 7779 (`wss://`).
+- With a token (`--token-env`, `--token-file` or `FACTORIA_RELAY_TOKEN`), only a host that knows it makes rooms; joining
+  needs the code only. The token is never printed. A game that lets its players host has to carry the token, so anyone
+  who takes it out of the game can make rooms on your relay: it keeps strangers out, not determined ones. Change it if it
+  is abused.
+- Limits, all adjustable: 100 rooms, 16 players per room (at most 32), 8 hosts and clients per address, 1 MiB/s passed on
+  per room, 30 attempts per minute from one address (so that codes cannot be guessed by trying), 30 s of silence before a
+  peer leaves. A room ends when its host leaves.
+
+## On the local network
+
+A host can be listed by the others on the same network, with no server and no address to type:
+
+```cpp
+#include "fa/platform/net/lan.h"
+
+fa::net::lan::Advert advert;
+advert.name = "Ana's race";
+advert.version = "1.2.0";
+advert.players = 1;
+advert.maxPlayers = 4;
+advert.port = 7777;  // where listen_udp listens
+auto host = fa::net::lan::Host::open("com.example.race", advert);  // the `id` of factoria.json
+(*host)->update(fa::net::clock_us());                              // once a frame
+
+auto browser = fa::net::lan::Browser::open("com.example.race");  // when the list opens; drop it when it closes
+(*browser)->update(fa::net::clock_us());
+for (const fa::net::lan::FoundHost& found : (*browser)->hosts())
+    show(found.advert.name, found.address.to_string());  // connect_udp takes the address
+```
+
+The browser asks every second by multicast and broadcast on every network card, over IPv4 and IPv6 (UDP port 47777), and
+forgets a host silent for 5 s. A host announces nothing on its own: it answers questions for its game's id, only to
+private and link-local addresses, about 20 answers per second at most and never with more bytes than the question. A name is at
+most 64 bytes, a version 32 and `extra` 256; text with control characters or bad UTF-8 is refused. **A list entry is what
+a stranger on the network says**: it proves nothing about who runs that server. To be sure, ship the server's public key
+or exchange it some other way.
+
+In `factoria.json`, a game that does this says so:
+
+```json
+"network": { "lan": true }
+```
+
+That makes an Android export ask for `INTERNET` and `CHANGE_WIFI_MULTICAST_STATE`, and an iOS or macOS export say why the
+game looks on the local network (`NSLocalNetworkUsageDescription`: `network.purpose` when there is one). On iOS it also
+asks for the entitlement `com.apple.developer.networking.multicast`, which Apple grants on request for one App ID: a
+device build signed without the grant fails. `"lanIosMulticast": false` leaves it out, and then an iOS device neither
+finds nor is found (a player can still type an address or a relay code). Guest networks and some routers stop multicast
+and broadcast between devices: offer a way in by address or code too. A web build cannot do any of this.
+
 ## Seeing and breaking the network
 
 A transport added to the engine's `NetHub` (`engine.net_hub().add("game", std::move(transport))`) is measured and can be
@@ -94,14 +212,18 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 
 ## Platforms
 
-| Platform | UDP transport | What the game needs |
-|---|---|---|
-| Windows, macOS, Linux | yes | A server: the system's firewall may ask the player, and the port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen). |
-| Android | yes | The `INTERNET` permission: the export adds it to a game that declares `network.hosts`, otherwise list it in `export.android.permissions`. |
-| iOS | yes | Talking to a device on the same network asks the player, and needs `NSLocalNetworkUsageDescription` in Info.plist: the export does not write it for this transport (a plugin's `infoPlist` can). iOS can take the socket of an app in the background away, and the transport does not notice: when the app comes back, create the transport again. |
-| Web | no | A browser has no UDP: opening a socket returns an error that says so. Use [WebSocket](NETWORKING.md#8-websocket). |
+| Platform | UDP | WebSocket | Relay | LAN discovery | What the game needs |
+|---|---|---|---|---|---|
+| Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen). |
+| Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts` or `network.lan`, otherwise list it in `export.android.permissions`. |
+| iOS | yes | client and server | UDP or WebSocket | yes, with Apple's grant | Talking to a device on the same network asks the player (`NSLocalNetworkUsageDescription`, written for `network.lan`). |
+| Web | no | client | WebSocket only, always relayed | no | A server or relay reachable by `wss://` when the page is `https`. |
 
-`network.hosts` of `factoria.json` governs `http.fetch` and `websocket`; this transport does not read it.
+iOS can take the sockets of an app in the background away. A connection over WebSocket or a relay then ends or is made
+again (a relay gets the room back); a UDP socket opened by `connect_udp` or `listen_udp` is not reopened: when the app
+comes back, create the transport again.
+
+`network.hosts` of `factoria.json` governs `http.fetch` and `websocket`; these transports do not read it.
 
 ## Limits
 
@@ -110,5 +232,5 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 - A client whose address changes (Wi-Fi to mobile data) is not followed: it connects again.
 - On a path that loses much (30 %), the congestion window shrinks to its floor of 8 datagrams per round trip, about
   96 KB/s at 100 ms. Keep real-time traffic well under that.
-- There is no discovery of servers on the local network, no relay and no hole punching: the client needs an address it
-  can reach.
+- There is no list of public games, no accounts and no matchmaking: a relay knows rooms by their code and nothing else.
+- There is no WebRTC: web players reach a host through WebSocket, over TCP.

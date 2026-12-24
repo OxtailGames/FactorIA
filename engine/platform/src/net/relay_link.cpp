@@ -124,7 +124,17 @@ public:
         if (direct_ && now_ - directHeardUs_ >= kLostUs) direct_ = false;
         if (state_ == State::Joined) {
             if (now_ - heardUs_ >= kLostUs) {
+                // The socket itself may be dead (iOS takes away those of an app in the background) without saying so: a new
+                // one, unless a straight path lives on this one.
+                const bool straightPath =
+                    direct_ ||
+                    std::any_of(members_.begin(), members_.end(), [](const auto& m) { return m.second.direct; });
+                if (!straightPath) inner_.reset();
                 lose();
+                if (!inner_) {
+                    nextSendUs_ = now_;  // dialled again at the next update
+                    return;
+                }
             } else if (now_ >= nextSendUs_) {
                 relay::Message m;
                 m.type = relay::Type::Ping;
