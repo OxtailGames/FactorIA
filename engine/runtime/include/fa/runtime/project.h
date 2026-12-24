@@ -211,7 +211,7 @@ struct ProjectSettings {
         double memoryMB = 128.0;  // what the ring may hold; the oldest goes first
     };
     RewindSettings rewind;
-    // "net": {"server": {...}} (docs/MULTIPLAYER.md, "A server of its own"): what a player started as a server hosts
+    // "net": {"server": {...}} (docs/EXPORTING.md, "A server of its own"): what a player started as a server hosts
     // with. The keys are net.host's, plus "scene" (the scene the server runs). Null without the section.
     Json netServer;
     // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.

@@ -1010,6 +1010,27 @@
         }
       }
     },
+    "net": {
+      "type": "object",
+      "description": "Multiplayer (docs/MULTIPLAYER.md).",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "What a player started as a dedicated server hosts with: net.host's options and the scene. Command-line arguments win over these.",
+          "additionalProperties": false,
+          "properties": {
+            "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "UDP port (default 7777, 0 takes a free one)."},
+            "address": {"type": "string", "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."},
+            "radius": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."},
+            "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
+            "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
+            "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},
+            "scene": {"type": "string", "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."}
+          }
+        }
+      }
+    },
     "budgets": {
       "type": "object",
       "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them; assets.validate_model, project.validate and the mobile exports compare the skinned models with the skin ones. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",

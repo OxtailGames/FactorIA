@@ -127,7 +127,7 @@ passes it as `serverKey` (`net.join(address, { serverKey })`) accepts no other s
   (`Text.text`, button and widget labels, tooltips, `keyArgs`). A string inside a JSON field (`Script.props`) may be a chat
   command (`/help`), a web address or any text: there only what reads as a file outside the project (`/etc/passwd`,
   `C:/a.txt`, `file://...`, `../a.png`) is refused. What the project's own prefab files say is always used. Script fields
-  (`Script.score`) are the script's own data and are not checked.
+  (`this.score`) are the script's own data and are not checked.
 
 ## What runs where
 
@@ -184,10 +184,10 @@ A call has a name, JSON arguments and a receiver. Declare it where it is handled
 ```js
 class Player extends Behaviour {
   static calls = { fire: { from: "owner", perSecond: 10, reliable: false } };
-  fire(args, { from, entity }) { ... }      // on the server
+  fire(args, { from, entity }) { }          // runs on the server
 }
 // What belongs to no entity:
-net.on("chat", { from: "any", perSecond: 2, maxBytes: 200 }, (args, { from }) => ...);
+net.on("chat", { from: "any", perSecond: 2, maxBytes: 200 }, (args, { from }) => console.log(from, args.text));
 net.call("chat", { text: "hello" });
 ```
 
