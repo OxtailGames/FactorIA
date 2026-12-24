@@ -35,7 +35,7 @@ enum class Msg : std::uint8_t {
     Joined = 20,
     ServerCall = 21,
 };
-enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5 };
+enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
@@ -43,6 +43,8 @@ inline constexpr std::uint32_t kNetProtocol = 1;
 inline constexpr std::size_t kStatePacketBytes = 1100;           // fits a datagram: a lost fragment loses no more
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;    // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;    // a structural message is closed beyond this
+// Entities of streamed cells the server remembers as destroyed, so that a client that loads their cell drops them too.
+inline constexpr std::size_t kMaxGoneCells = 4096;
 inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
 inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values: past it, only the newest are kept
 inline constexpr std::size_t kMaxNewestBytes = 256u * 1024 * 1024;  // past it the client leaves
@@ -81,6 +83,7 @@ struct ServerEntity {
     std::uint32_t part = 0;  // its place in that tree, root first, depth first
     SpawnKind kind = SpawnKind::Roster;
     std::string sceneId;  // ById
+    std::string cell;     // of a streamed cell's entity: the id of the cell's root
     // The Networked settings, read again before each send.
     bool hasNetworked = false;
     Json fieldNames;
@@ -162,6 +165,7 @@ struct Peer {
     std::unordered_map<std::uint32_t, PeerEntity> entities;
     std::set<std::uint32_t> layouts;  // told to it
     std::set<std::uint32_t> gone;     // roster net ids it was told are destroyed
+    bool toldGone = false;            // and it has the list of the streamed cells' destroyed entities
     std::deque<Inflight> inflight;
     std::deque<std::pair<std::uint32_t, std::uint64_t>> givenUp;  // sequence and tick of late packets: a late ack still
                                                                   // measures the round trip
@@ -191,6 +195,10 @@ struct ServerState {
     std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
     std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
+    // Streamed cells: their entities keep the net id across an unload, and those gameplay destroyed are remembered.
+    std::map<std::string, std::uint32_t> cellIds;
+    std::set<std::string> goneCells;
+    std::vector<std::pair<std::string, bool>> cellNews;  // changes of goneCells not told yet: (id, destroyed)
 };
 
 // Client.
@@ -273,6 +281,8 @@ struct ClientState {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     bool looseScene = false;  // the server's world did not come from the file it names
+    // Entities of streamed cells the server destroyed, by id: whether the one of this client's cell was switched off.
+    std::map<std::string, bool> goneIds;
     std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);

@@ -48,8 +48,10 @@ bool find_ref(State& s, const NetRef& ref, Entity& out) {
 
 // Finds the entity of a remote that has none yet.
 void bind(State& s, Remote& r) {
-    if (r.bound) return;
     World& world = s.world();
+    // An entity found by its id is looked for again after it went: its cell was unloaded and is loaded once more.
+    if (r.bound && !(r.kind == SpawnKind::ById && !world.alive(r.e))) return;
+    r.bound = false;
     switch (r.kind) {
         case SpawnKind::Roster:
             r.e = roster_entity(s, r.netId);
@@ -58,6 +60,7 @@ void bind(State& s, Remote& r) {
         case SpawnKind::ById:
             r.e = world.find_by_id(r.sceneId);  // its cell may not be loaded yet
             r.bound = r.e != kNullEntity;
+            r.hidden = false;
             break;
         case SpawnKind::Part: {
             const auto root = s.client->remotes.find(r.root);
@@ -309,7 +312,10 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     DVec3 at;
     switch (kind) {
         case SpawnKind::Roster: break;
-        case SpawnKind::ById: r.sceneId = in.str(kMaxNetEntityId); break;
+        case SpawnKind::ById:
+            r.sceneId = in.str(kMaxNetEntityId);
+            c.goneIds.erase(r.sceneId);
+            break;
         case SpawnKind::Part:
             r.root = static_cast<std::uint32_t>(in.count(0xffffffffu));
             r.part = static_cast<std::uint32_t>(in.count(kMaxRemotes));
@@ -450,6 +456,19 @@ bool on_world(State& s, BitReader& in) {
             case Op::Update: ok = on_update(s, in, seq, tick); break;
             case Op::Despawn: ok = on_despawn(s, in); break;
             case Op::Detach: ok = on_detach(s, in); break;
+            case Op::Gone: {
+                const std::string id = in.str(kMaxNetEntityId);
+                const bool destroyedThere = in.flag();
+                ok = in.ok() && !id.empty() && c.goneIds.size() < kMaxGoneCells;
+                if (ok && destroyedThere) c.goneIds.emplace(id, false);
+                const auto back = ok && !destroyedThere ? c.goneIds.find(id) : c.goneIds.end();
+                if (back != c.goneIds.end()) {  // the server read its cell again, and it is there once more
+                    const Entity e = back->second ? s.world().find_by_id(id) : kNullEntity;
+                    if (e != kNullEntity) s.world().set_active(e, true);
+                    c.goneIds.erase(back);
+                }
+                break;
+            }
         }
         if (!ok) return false;
     }
@@ -562,6 +581,7 @@ bool on_welcome(State& s, BitReader& in) {
     c.ready = c.joined = false;
     c.layouts.clear();
     c.remotes.clear();
+    c.goneIds.clear();
     if (scene.empty()) {
         send_ready(s);
     } else {
@@ -689,9 +709,27 @@ void client_flush(State& s) {
 void client_apply(State& s) {
     ClientState& c = *s.client;
     ++c.localTick;
+    if (s.game.streamer) {  // this machine streams around itself: its camera, what it owns and where it looks
+        WorldStreamer::Session session;
+        session.client = true;
+        session.localPeer = static_cast<std::int32_t>(c.localPeer);
+        if (c.hasView) session.points.push_back(c.view);
+        s.game.streamer->set_session(std::move(session));
+    }
     if (!c.ready) return;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
+    World& world = s.world();
+    // A cell loaded from its file holds what the server has destroyed since: that is switched off, not destroyed, for
+    // the server may read the cell again before this client does.
+    if (s.game.streamer)
+        for (auto& [id, hidden] : c.goneIds) {
+            const Entity e = world.find_by_id(id);
+            const EntityInfo* info = e != kNullEntity ? world.get<EntityInfo>(e) : nullptr;
+            if (!info || !info->active || s.game.streamer->cell_of(e) == kNullEntity) continue;
+            world.set_active(e, false);
+            hidden = true;
+        }
     for (auto& [netId, r] : c.remotes) apply(s, r, at);
 }
 

@@ -13,6 +13,7 @@
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
+#include "fa/scene/networked.h"
 
 using namespace fa;
 using namespace fa::net;
@@ -123,6 +124,11 @@ struct Node {
         INFO(code);
         CHECK_FALSE(r.ok);
         return r.error.dump();
+    }
+    int networked() {
+        int count = 0;
+        engine.world().each<Networked>([&](Entity, Networked&) { ++count; });
+        return count;
     }
     int number(const std::string& code) { return static_cast<int>(eval(code).get<double>()); }
     Json log_of(const std::string& id) { return eval("world.find('" + id + "').behaviour.log"); }
@@ -338,4 +344,84 @@ TEST_CASE("net scripts: with no session this machine is the server, so one code 
     auto unknown = only.engine.commands().call("net.call", Json::object({{"name", "sai"}}));
     CHECK_FALSE(unknown.ok);
     CHECK(unknown.error.dump().find("did you mean 'say'") != std::string::npos);
+}
+
+namespace {
+
+// A world of cells 10 m wide along x, each with one entity that moves only where the server says so.
+void write_cells(const Project& project) {
+    std::string cells;
+    for (int i = 0; i < 12; ++i) {
+        const std::string n = std::to_string(i);
+        if (i > 0) cells += ",";
+        cells += R"({"coord":[)" + n + R"(,0],"scene":"worlds/c)" + n + R"(.scene.json","bounds":{"min":[)" +
+                 std::to_string(i * 10) + R"(,0,0],"max":[)" + std::to_string(i * 10 + 10) + R"(,5,10]}})";
+        project.write("worlds/c" + n + ".scene.json",
+                      R"({"format":"factoria.scene/1","entities":[{"id":"coin)" + n +
+                          R"(","components":{"Transform":{"position":[)" + std::to_string(i * 10 + 5) +
+                          R"(,0,5]},"Networked":{"fields":["Transform"]}}}]})");
+    }
+    project.write("worlds/row.world.json",
+                  R"({"format":"factoria.world/1","version":1,"dimension":"3d","cellSize":10,"cells":[)" + cells + "]}");
+    const std::string player = R"({"Transform":{"position":[%X,0,5]},"StreamingAnchor":{"loadRadius":6,"unloadRadius":8},
+        "Networked":{"fields":["Transform"],"relevance":"always"}})";
+    const auto at = [&player](int x) {
+        std::string text = player;
+        return text.replace(text.find("%X"), 2, std::to_string(x));
+    };
+    project.write("scenes/arena.scene.json",
+                  R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}},
+        {"id":"world","components":{"StreamedWorld":{"world":"worlds/row.world.json","maxAppliesPerFrame":8}}},
+        {"id":"p1","components":)" +
+                      at(5) + R"(},{"id":"p2","components":)" + at(105) + "}]}");
+    project.write("scripts/rules.js", "");
+}
+
+// The entity is there and switched on.
+bool has(Node& n, const std::string& id) { return n.eval("world.find('" + id + "')?.active === true") == true; }
+
+}  // namespace
+
+TEST_CASE("net scripts: with a streamed world the server keeps the cells of every player and each client its own") {
+    Rig rig;
+    write_cells(rig.project);
+    rig.server = rig.start();
+    Node& server = *rig.server;
+    Node& a = rig.connect();
+    Node& b = rig.connect({}, 2);
+    REQUIRE(rig.until([&] { return server.number("net.peers.length") == 2 && a.eval("net.joined") == true &&
+                                   b.eval("net.joined") == true; }));
+    server.eval("net.setOwner('p1', net.peers[0]); net.setOwner('p2', net.peers[1])");
+    REQUIRE(rig.until([&] {
+        return has(server, "coin0") && has(server, "coin10") && has(a, "coin0") && has(b, "coin10");
+    }));
+    rig.step(60);
+    CHECK_FALSE(has(server, "coin5"));
+    CHECK_FALSE(has(a, "coin10"));
+    CHECK_FALSE(has(b, "coin0"));
+
+    // The server moves a coin: the client that has the cell sees it, once.
+    server.eval("world.find('coin0').transform.position.y = 3");
+    REQUIRE(rig.until([&] { return a.eval("world.find('coin0').transform.position.y") == 3.0; }));
+    CHECK(a.networked() == 4);  // the two players and the coins of the two cells: none of them twice
+
+    // One taken while the other player is far: it is not there when its cell is loaded.
+    server.eval("world.find('coin0').destroy()");
+    REQUIRE(rig.until([&] { return !has(a, "coin0"); }));
+    server.eval("world.find('p2').transform.position.x = 8");
+    REQUIRE(rig.until([&] { return b.eval("world.find('cell_0_0') !== null") == true && !has(b, "coin0"); }));
+    rig.step(60);
+    CHECK_FALSE(has(b, "coin0"));
+
+    // Both leave and come back: the cell is read from its file again, everywhere, with one of each.
+    server.eval("world.find('p1').transform.position.x = 105; world.find('p2').transform.position.x = 105");
+    REQUIRE(rig.until([&] { return !has(server, "coin1") && !has(a, "coin1") && !has(b, "coin1"); }));
+    rig.step(30);
+    server.eval("world.find('p1').transform.position.x = 8; world.find('p2').transform.position.x = 8");
+    REQUIRE(rig.until([&] { return has(server, "coin0") && has(a, "coin0") && has(b, "coin0"); }));
+    rig.step(60);
+    for (Node* n : {&a, &b}) {
+        CHECK(has(*n, "coin0"));
+        CHECK(n->networked() == 4);
+    }
 }

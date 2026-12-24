@@ -98,6 +98,7 @@ void Replication::State::teardown() {
     links.clear();
     server.reset();
     client.reset();
+    if (game.streamer) game.streamer->set_session({});
     if (lastDisconnect.empty())  // left, not lost: a net.join that still waits is told
         scriptEvents.push_back(Json::object({{"k", "event"}, {"type", "closed"}}));
 }

@@ -43,6 +43,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -85,6 +86,21 @@ public:
     // True while a cell is loading, waiting to be applied or to be unloaded, or a proxy is prepared: the engine ticks the streamer even when
     // the loader is idle.
     bool busy() const { return !tracked_.empty() || !proxies_.empty(); }
+
+    // What a network session adds to what is streamed (replication sets it every step; by default nothing).
+    struct Session {
+        bool client = false;  // a StreamingAnchor on a Networked entity counts only where this machine owns the entity
+        std::int32_t localPeer = 0;
+        std::vector<DVec3> points;  // absolute points streamed around besides the anchors: what the peers need
+        // The radius of those points; 0 = StreamedWorld.cameraLoadRadius, or else the largest loadRadius of an anchor.
+        double radius = 0;
+    };
+    void set_session(Session session) { session_ = std::move(session); }
+    // The root of the streamed cell whose file `e` came from (null = it did not come from one).
+    Entity cell_of(Entity e) const {
+        const auto found = cellOf_.find(e.bits());
+        return found == cellOf_.end() ? Entity{} : found->second;
+    }
 
     // world.cells: the cells of the index with their state (`stateFilter` "" = all), sorted by distance to the nearest anchor (cells
     // with no anchor last), at most `limit`. Throws nothing: {error} fields tell what is wrong.
@@ -141,6 +157,8 @@ private:
     void cancel_cell(std::size_t idx);
     void do_apply(std::size_t idx);
     void do_unload(std::size_t idx);
+    void note_cell_entities(Entity at, Entity root);    // every entity under `at` came with the cell of `root`
+    void forget_cell_entities(Entity at, Entity root);  // those still under it are about to go with it
     void send_event(const char* name, const WorldCell& cell, Json extra, Entity source);
     std::vector<std::size_t> candidates(double a, double b, double radius) const;
     void update_proxies(const std::vector<Anchor>& anchors);  // fixed tick: which proxies are wanted, start their loads
@@ -161,6 +179,8 @@ private:
     std::set<std::size_t>
         proxies_;  // cells whose proxy is not None (a Failed one stays until its retry or until the cell is out of range)
     Settings settings_;
+    Session session_;
+    std::unordered_map<std::uint64_t, Entity> cellOf_;  // entity bits -> the root of the cell it came with
     std::int64_t minI_ = 0, maxI_ = -1, minJ_ = 0, maxJ_ = -1;  // the coordinate range of the index
     std::string lastError_;
     std::string

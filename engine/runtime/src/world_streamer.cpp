@@ -1,4 +1,5 @@
 // The world streamer: see fa/runtime/internal/world_streamer.h.
+#include "fa/scene/networked.h"
 #include "fa/runtime/internal/world_streamer.h"
 
 #include <algorithm>
@@ -100,6 +101,8 @@ std::vector<WorldStreamer::Anchor> WorldStreamer::gather_anchors(const Settings&
     std::vector<Anchor> out;
     world_.each<StreamingAnchor>([&](Entity e, StreamingAnchor& a) {
         if (!a.enabled || !world_.active_in_hierarchy(e)) return;
+        if (session_.client)  // another player's entity: its owner streams around it, not this machine
+            if (const Networked* n = world_.get<Networked>(e); n && n->owner != session_.localPeer) return;
         Anchor an;
         absolute_plane_position(index_, world_.origin(), world_.world_position(e), an.a, an.b);
         if (!std::isfinite(an.a) || !std::isfinite(an.b))
@@ -130,7 +133,35 @@ std::vector<WorldStreamer::Anchor> WorldStreamer::gather_anchors(const Settings&
             if (std::isfinite(an.a) && std::isfinite(an.b)) out.push_back(an);
         }
     }
+    if (!session_.points.empty()) {
+        double radius = session_.radius > 0 ? session_.radius : double(s.cameraLoad);
+        if (radius <= 0)
+            world_.each<StreamingAnchor>(
+                [&](Entity, StreamingAnchor& a) { radius = std::max(radius, double(a.loadRadius)); });
+        for (const DVec3& point : session_.points) {
+            Anchor an;
+            an.a = point.x;
+            an.b = index_.dimension == WorldDimension::D3 ? point.z : point.y;
+            an.loadRadius = radius;
+            an.unloadRadius = std::max(radius * 1.25, double(s.cameraUnload));
+            if (radius > 0 && std::isfinite(an.a) && std::isfinite(an.b)) out.push_back(an);
+        }
+    }
     return out;
+}
+
+void WorldStreamer::note_cell_entities(Entity at, Entity root) {
+    for (const Entity child : world_.children(at)) {
+        cellOf_[child.bits()] = root;
+        note_cell_entities(child, root);
+    }
+}
+
+void WorldStreamer::forget_cell_entities(Entity at, Entity root) {
+    for (const Entity child : world_.children(at)) {
+        if (cell_of(child) == root) cellOf_.erase(child.bits());
+        forget_cell_entities(child, root);
+    }
 }
 
 void WorldStreamer::load_index(const std::string& path) {
@@ -260,6 +291,7 @@ void WorldStreamer::do_apply(std::size_t idx) {
         lastErrorCell_.clear();
     }
     st.root = root;
+    note_cell_entities(root, root);
     st.entities = count_subtree(world_, root) - 1;
     st.doc.reset();
     if (st.job != 0) loader_.cancel(st.job, nullptr);  // gives back the files the load kept warm
@@ -274,7 +306,10 @@ void WorldStreamer::do_unload(std::size_t idx) {
     CellState& st = cells_[idx];
     const WorldCell& cell = index_.cells[idx];
     const std::int64_t entities = st.entities;
-    if (world_.alive(st.root)) world_.destroy(st.root);
+    if (world_.alive(st.root)) {
+        forget_cell_entities(st.root, st.root);
+        world_.destroy(st.root);
+    }
     st.root = Entity{};
     st.entities = 0;
     set_state(idx, State::Unloaded);
@@ -301,6 +336,7 @@ void WorldStreamer::drop_everything(bool sendEvents) {
     tracked_.clear();
     failed_.clear();
     cells_.clear();
+    cellOf_.clear();
     index_ = WorldIndex{};
     indexPath_.clear();
     minI_ = 0;
@@ -320,6 +356,7 @@ void WorldStreamer::reset() {
     tracked_.clear();
     failed_.clear();
     cells_.clear();
+    cellOf_.clear();
     index_ = WorldIndex{};
     indexPath_.clear();
     failedPath_.clear();
