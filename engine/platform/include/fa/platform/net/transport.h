@@ -79,6 +79,7 @@ struct PeerStats {
     u64 congestionWindowBytes = 0;
     u32 mtu = 0;  // the largest datagram payload found to pass
     double connectedSeconds = 0;
+    bool dataChannel = false;  // datagrams to this peer go by a WebRTC data channel now
 };
 
 class Transport {

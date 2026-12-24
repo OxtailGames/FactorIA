@@ -74,6 +74,13 @@ public:
     // Asks for a PING every 200 ms until the first datagram of the peer arrives (the client's confirmation).
     void confirm() { confirming_ = true; }
 
+    // The signalling of a data channel: frames of their own, only for a peer whose handshake said it takes them
+    // (wire::kFeatureDataChannel). Sent once; whoever signals repeats what is not answered. A few wait at most.
+    void send_signal(std::vector<u8> signal);
+    bool take_signal(std::vector<u8>& out);
+    // The largest datagram to build while it may go by a data channel; 0: what MTU probing found.
+    void limit_datagram(u16 bytes) { limit_ = bytes; }
+
     bool closing() const { return closing_; }
     bool dead() const { return dead_; }
     DisconnectReason reason() const { return reason_; }
@@ -219,6 +226,8 @@ private:
 
     PeerStats counters_;
     std::vector<u8> scratch_, plain_;
+    std::deque<std::vector<u8>> signalsIn_, signalsOut_;
+    u16 limit_ = 0;
 };
 
 }  // namespace fa::net

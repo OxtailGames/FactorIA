@@ -41,11 +41,18 @@ inline constexpr u8 kPadding = 0x00;  // the rest of the datagram is padding
 inline constexpr u8 kAck = 0x01;
 inline constexpr u8 kPing = 0x02;
 inline constexpr u8 kClose = 0x03;
+inline constexpr u8 kSignal = 0x04;    // signalling of a data channel; only to a peer whose handshake said it takes it
 inline constexpr u8 kMessage = 0x10;   // + delivery (0..3)
 inline constexpr u8 kFragment = 0x14;  // + delivery (0..3)
 
 inline constexpr std::size_t kMaxAckBytes = 32;
 inline constexpr std::size_t kMaxCloseText = 200;
+inline constexpr std::size_t kMaxSignal = 1024;
+
+// What an end says of itself in its handshake (Handshake::features). Not signed: all it can change is whether a data
+// channel is tried.
+inline constexpr u8 kFeatureDataChannel = 0x01;  // takes kSignal frames and can open a WebRTC data channel
+inline constexpr u8 kFeatureBrowser = 0x02;      // runs in a browser
 
 using Nonce16 = std::array<u8, 16>;
 
@@ -116,6 +123,7 @@ struct Handshake {
     crypto::Ed25519PublicKey identity{};   // ACCEPT
     crypto::Ed25519Signature signature{};  // ACCEPT
     u8 code = 0;                           // REJECT
+    u8 features = 0;                       // HELLO, CONNECT, ACCEPT: kFeature..., 0 from an end that predates them
 };
 
 // False when the datagram is not a whole handshake message of this magic. HELLO and CONNECT shorter than
@@ -124,12 +132,12 @@ bool decode_handshake(std::span<const u8> datagram, Handshake& out);
 void encode_handshake(const Handshake& message, std::vector<u8>& out);
 
 struct Frame {
-    u8 type = 0;  // kAck, kPing, kClose, kMessage or kFragment (the delivery is apart)
+    u8 type = 0;  // kAck, kPing, kClose, kSignal, kMessage or kFragment (the delivery is apart)
     u8 delivery = 0;
     u8 channel = 0;
     u32 seq = 0;
     u16 index = 0, count = 1;
-    std::span<const u8> data;  // a message or fragment, or the text of a close
+    std::span<const u8> data;  // a message or fragment, a signal, or the text of a close
     u64 largest = 0;           // ACK
     u32 ackDelayUs = 0;        // ACK
     std::span<const u8> bits;  // ACK

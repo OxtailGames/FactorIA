@@ -3,6 +3,7 @@
 // docs/NETWORKING_REALTIME.md.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -36,6 +37,14 @@ struct UdpConfig {
     int maxConnectionsPerAddress = 4;  // per IPv4 address, or per /64 of IPv6 (a link-local address counts alone)
     int maxPacketsPerSecond = 4000;    // from one peer; more are dropped
     int maxHandshakesPerSecond = 100;  // connections started per second, all addresses together
+    // A WebRTC data channel beside a connection with an end in a browser (docs/NETWORKING_REALTIME.md): datagrams go by
+    // it while it works, else by the socket as before. Both ends must allow it.
+    bool webrtc = true;
+    std::vector<std::string> iceServers;  // "stun:host:port" (a browser also takes "turn:..."), none by default
+    // For tests: the sockets a native end opens for the channel (default: real UDP on a port of its own), and the
+    // channel also between two native ends.
+    std::function<std::vector<std::unique_ptr<DatagramSocket>>()> webrtcSockets;
+    bool webrtcBetweenNatives = false;
 };
 
 class UdpTransport : public Transport {
