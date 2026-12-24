@@ -186,8 +186,11 @@ by the pelvis (or while getting up) the character goes limp. `strength` (0) is w
   `ragdoll.recover` lets go of every hold as soon as it is asked, also when there then turns out to be no room.
 - A character that is destroyed, made inactive or loses its `Ragdoll` lets go first: every hold ends, the joints and
   the weight the muscles changed are given back and the free parts of a partial ragdoll are held again.
-- A duplicate or a prefab instance of a character takes none of the original's holds and leaves their joints alone; its
-  own joints go back to the values the original's had before its muscles.
+- A duplicate or a prefab instance of a character takes none of the original's holds and leaves their joints alone, as
+  it does with a joint of the game's own on an entity that happens to have the name of the original's. It sends no
+  `ragdoll.released` for them. Its own joints go back to the values the original's had before its muscles.
+- A hold whose joint is not there when the character is loaded is forgotten without an event. Undoing a `scene.destroy`
+  in the editor brings the holds back with their joints.
 
 What is in flight (hits, holds, the joints' own values) is in `Ragdoll.reactions`, saved with the scene and hashed. It is
 the engine's to write: an entry it cannot read is dropped.
@@ -202,6 +205,11 @@ The scene setting `ragdollBudget` (16; 0 = no limit) is how many may keep simula
 first and are at rest (slow pelvis, no body faster than 0.5 m/s) are put to sleep at once. A falling one is never
 frozen, and neither the camera nor the clock takes part. Only limp ragdolls count: an animated character with
 `physicalFrom`, or one being hit or held, is never frozen and takes none of the budget.
+
+What to expect (Apple M5, Release, ragdolls of 18 bodies on a flat floor, time per physics step of the whole engine
+without graphics): 20 simulating ones cost 5 to 6 ms on one thread and 3 to 4 ms with the job threads (each ragdoll is
+solved apart from the others), 50 about 14 to 16 ms and 7 to 10 ms. Asleep, 20 cost about 0.5 ms, and 20 animated ones
+(bodies that only follow the animation) about 1.2 ms. `fa_bench --filter ragdoll` measures the simulating cases.
 
 The state, the velocities and the step a get-up is at are saved with the scene and hashed. `Ragdoll` belongs to the 3D
 physics feature: a player built without it says so when it loads one.

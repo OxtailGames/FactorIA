@@ -233,6 +233,7 @@
 //     ball stops quickly.
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <span>
@@ -483,7 +484,14 @@ public:
         float lower = 0.0f, upper = 0.0f;  // hinge (degrees), slider and distance (meters), the smaller one first
         float swingLimit1 = 180.0f, swingLimit2 = 180.0f;  // ball; 180 = free
         float twistLower = -180.0f, twistUpper = 180.0f;   // ball; -180 and 180 = free
-        std::string problem;                               // "" = none; the joint_problems3d() message of the joint
+        // sixDof: the joint's axes X, Y, Z as the connected body carries them, and for the three translations along
+        // them (0..2, meters) and the three rotations about them (3..5, degrees) what each may do and its limits, the
+        // smaller one first. `angle` is then the turn about the axis `twistAxis`.
+        std::array<Vec3, 3> axes{};
+        std::array<JointMotion3D, 6> motion{};
+        std::array<float, 6> dofLower{}, dofUpper{};
+        int twistAxis = 2;
+        std::string problem;  // "" = none; the joint_problems3d() message of the joint
     };
     // Nothing when the entity has no Joint3D or the build has no 3D physics. Poses are the Transforms of now; the
     // problem is as of the last sync() or step(), so sync first after editing a scene that is not being stepped.

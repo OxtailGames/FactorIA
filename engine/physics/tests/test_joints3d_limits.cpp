@@ -860,3 +860,38 @@ TEST_CASE("3d joints: a hinge, a ball and a fixed joint hold a body of a hundred
         CHECK(length(s.world.world_position(e) - Vec3{0, -1.5f, 0}) < 0.05f);
     }
 }
+
+TEST_CASE("3d joint frames: a sixDof's axes, motions and limits, with those of an edit before a sync") {
+    Sim s;
+    const Entity box = add_box(s.world, "box", {0, -1, 0}, {0.2f, 0.2f, 0.2f}, true);
+    Joint3D& jt = s.world.add<Joint3D>(box);
+    jt.type = JointType3D::SixDof;
+    jt.linearY = JointMotion3D::Limited;
+    jt.linearLower = {0, 0.5f, 0};
+    jt.linearUpper = {0, -0.25f, 0};  // the wrong way round: read swapped
+    jt.angularZ = JointMotion3D::Limited;
+    jt.angularLower = {0, 0, -30};
+    jt.angularUpper = {0, 0, 45};
+    s.physics.sync(s.world);
+    auto f = s.physics.joint_frame3d(s.world, box);
+    REQUIRE(f.has_value());
+    CHECK(length(f->axes[0] - Vec3{1, 0, 0}) < 1e-4f);
+    CHECK(length(f->axes[1] - Vec3{0, 1, 0}) < 1e-4f);
+    CHECK(length(f->axes[2] - Vec3{0, 0, 1}) < 1e-4f);
+    CHECK(f->motion[0] == JointMotion3D::Locked);
+    CHECK(f->motion[1] == JointMotion3D::Limited);
+    CHECK(f->motion[5] == JointMotion3D::Limited);
+    CHECK(f->dofLower[1] == doctest::Approx(-0.25f));
+    CHECK(f->dofUpper[1] == doctest::Approx(0.5f));
+    CHECK(f->dofLower[5] == doctest::Approx(-30.0f));
+    CHECK(f->dofUpper[5] == doctest::Approx(45.0f));
+    CHECK(f->twistAxis == 2);
+    CHECK(f->angle == doctest::Approx(0.0f));
+
+    s.world.get<Joint3D>(box)->angularX = JointMotion3D::Free;
+    s.world.get<Joint3D>(box)->angularZ = JointMotion3D::Locked;
+    f = s.physics.joint_frame3d(s.world, box);
+    CHECK(f->motion[3] == JointMotion3D::Free);
+    CHECK(f->motion[5] == JointMotion3D::Locked);
+    CHECK(f->twistAxis == 0);  // the only rotation left is measured as a turn about X
+}

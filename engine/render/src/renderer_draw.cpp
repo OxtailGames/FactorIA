@@ -5038,8 +5038,9 @@ void Renderer::Impl::shadow_views(DrawContext& ctx, gpu::CommandList& cl, int vi
                     // A light's view never mirrors. The engine's shadow program culls nothing and does not ask which side it
                     // draws; a material's own may (gl_FrontFacing).
                     const render::Gpu::MirroredDraw winding(gpu, prog && rep.mirrored);
-                    cl.set_pipeline(prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
-                                         : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
+                    cl.set_pipeline(
+                        prog ? gpu.shadow_pipeline(skin_kind(p, skinned), prog->shader, true, pd.mat->extras())
+                             : gpu.shadow_pipeline(skin_kind(p, skinned), {}, false, {}, morphed, wind));
                     gpu::Bindings b;
                     b.vertexBuffers[0] = p.vb;
                     b.vertexBuffers[1] = shadowInst;
@@ -5792,8 +5793,9 @@ void Renderer::Impl::debug_view_pass(DrawContext& ctx, const Target& t) {
                 PartDraw bind = pd0;
                 bind.mat = nullptr;  // the engine's program has no material textures
                 const render::Gpu::MirroredDraw winding(gpu, render::winds_backwards(mi, ctx.fr.cam.view));
-                const gpu::Pipeline pipe = gpu.debug_view_pipeline(
-                    pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided), skin_kind(part, skinned), additive, morphed);
+                const gpu::Pipeline pipe =
+                    gpu.debug_view_pipeline(pd.format, part.doubleSided || (pd0.mat && pd0.mat->doubleSided),
+                                            skin_kind(part, skinned), additive, morphed);
                 if (!pipe.id) continue;
                 cl.set_pipeline(pipe);
                 gpu::Bindings b;

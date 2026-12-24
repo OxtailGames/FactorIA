@@ -35,6 +35,20 @@ std::vector<Vec3> joint_rail(const JointFrame& f, float half);
 // The point at `length` meters from the connected anchor towards this body's anchor (down when the two coincide).
 Vec3 joint_distance_point(const JointFrame& f, float length);
 
+// Where a sixDof joint is along its translation `axis` (0..2), in meters from the connected anchor.
+float joint_sixdof_position(const JointFrame& f, int axis);
+// What is drawn of one of a sixDof joint's six degrees of freedom: for a translation (0..2) the two ends of its rail,
+// the stops when limited, else two radii to each side of the present position; for a rotation (3..5) its arc about the
+// joint's axis, between the limits or a whole turn. Empty when it is locked. The arcs of X, Y and Z have radii of
+// their own (joint_sixdof_radius), so that they do not lie on each other.
+std::vector<Vec3> joint_sixdof_line(const JointFrame& f, int dof, float radius);
+float joint_sixdof_radius(int axis, float radius);
+// The point the arc of rotation `axis` turns around, and the direction its angle 0 points in.
+Vec3 joint_sixdof_center(const JointFrame& f, int axis);
+Vec3 joint_sixdof_zero(const JointFrame& f, int axis);
+// The axis that arc turns about: the present one for a twist about Z, else the connected body's.
+Vec3 joint_sixdof_about(const JointFrame& f, int axis);
+
 enum class JointHandle { Anchor, ConnectedAnchor, Lower, Upper, Swing1, Swing2 };
 const char* joint_handle_name(JointHandle h);
 struct JointHandlePoint {

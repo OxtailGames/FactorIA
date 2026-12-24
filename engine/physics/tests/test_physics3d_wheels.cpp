@@ -399,7 +399,8 @@ TEST_CASE("wheels: a sleeping vehicle wakes when its ground goes, moves or is pu
     SUBCASE("destroyed") {
         Sim s;
         add_floor(s);
-        const Car& c = add_car(s, CarSetup{});
+        const CarSetup setup;
+        const Car& c = add_car(s, setup);
         s.run(5.0f);
         REQUIRE(s.physics.sleeping3d(c.chassis));
         const float y = s.position(c.chassis).y;
@@ -811,7 +812,8 @@ TEST_CASE("wheels: kerbs, seams of a heightfield, a rebase, a teleport and a dis
     SUBCASE("teleport of a sleeping car, then a disabled chassis") {
         Sim s;
         add_floor(s);
-        const Car& c = add_car(s, CarSetup{});
+        const CarSetup setup;
+        const Car& c = add_car(s, setup);
         s.run(8.0f);
         REQUIRE(s.physics.sleeping(c.chassis));
         s.world.get<Transform>(c.chassis)->position.y += 2.0f;

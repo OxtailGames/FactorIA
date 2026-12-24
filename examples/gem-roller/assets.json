@@ -1,6 +1,60 @@
 {
   "format": "factoria.assets/1",
   "assets": {
+    "assets/anim/scout_get_up_back.anim.json": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "anim3d",
+        "provider": "factoria anim3d.generate",
+        "license": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Generated from assets/models/scout.rig.glb: get_up_back.",
+        "date": "2026-12-23",
+        "recipe": {
+          "command": "anim3d.generate",
+          "args": {
+            "rig": "assets/models/scout.rig.glb",
+            "kind": "get_up_back",
+            "out": "assets/anim/scout_get_up_back.anim.json",
+            "params": {}
+          },
+          "inputs": [
+            {
+              "path": "assets/models/scout.rig.glb",
+              "sha256": "84c9fb4d0bab0b0c81cb7dac92fb6c964f883676bda104139bbbf19fdb25ad6d"
+            }
+          ]
+        }
+      }
+    },
+    "assets/anim/scout_get_up_front.anim.json": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "anim3d",
+        "provider": "factoria anim3d.generate",
+        "license": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Generated from assets/models/scout.rig.glb: get_up_front.",
+        "date": "2026-12-23",
+        "recipe": {
+          "command": "anim3d.generate",
+          "args": {
+            "rig": "assets/models/scout.rig.glb",
+            "kind": "get_up_front",
+            "out": "assets/anim/scout_get_up_front.anim.json",
+            "params": {}
+          },
+          "inputs": [
+            {
+              "path": "assets/models/scout.rig.glb",
+              "sha256": "84c9fb4d0bab0b0c81cb7dac92fb6c964f883676bda104139bbbf19fdb25ad6d"
+            }
+          ]
+        }
+      }
+    },
     "assets/anim/scout_idle.anim.json": {
       "provenance": {
         "origin": "original",

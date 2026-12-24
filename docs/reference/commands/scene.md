@@ -1256,6 +1256,24 @@ A prefab describes the reusable thing, not this instance, so the file does NOT c
 | `path` | string | yes | Project-relative output path ending in .prefab.json, e.g. prefabs/enemy.prefab.json. Inside the project; the managed folders (.git, .factoria/ except .factoria/tmp) are refused. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `overwrite` | boolean | no | Replace the file when it already exists. Without it an existing file is an error. Default false. |
 
+## `ragdoll.create` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Give a character with a skeleton its ragdoll: bodies and joints on its bones.
+
+Capabilities: read, state
+
+Adds one child entity per bone that matters, named ragdoll_<bone>, with RigidBody3D, a capsule or box Collider3D fitted to the vertices the bone moves, a Joint3D to the body above it with the limits of its role (knees and elbows are hinges that do not bend backwards) and a BoneAttachment, so the bodies follow the animation as kinematic hit boxes. They do not collide with each other. The entity also gets a Ragdoll component (one it has keeps its settings), so ragdoll.activate makes it go limp and ragdoll.recover gets it up. A rig.create skeleton is read by its roles; other skeletons by their bone names. Chain bones (hair, a cape, a skirt) get no body unless `bones` asks for one. `bones` overrides by role or bone name: "skip", "box" or "capsule". Without `mass` it comes from the size. A second run needs `replace`, which keeps what you hung from the old bodies (`kept`). The result lists bodies, joints, masses, merged bones and warnings; `undo` holds the calls that take it back. Example: ragdoll.create {"entity": "hero", "mass": 75, "bones": {"hand": "skip"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a skinned glTF model: its Animator model or MeshRenderer mesh. |
+| `mass` | number | no | Mass of the whole body in kg. Default: the volume of the fitted shapes, in world size, as flesh (985 kg/m3). |
+| `bones` | object | no | Per role ("hand", "spine") or bone name: "skip" (no body, it goes with its parent), "box" or "capsule". A bone name wins over its role. |
+| `replace` | boolean | no | Swap the bodies an earlier ragdoll.create made; other children stay, and what hangs from an old body moves to the new body of its bone (or to the entity) without moving in the world. Default false. |
+| `dryRun` | boolean | no | Only say what it would make. |
+
 ## `scene.ascii_edit` (modifies state)
 
 Since 0.2.0.

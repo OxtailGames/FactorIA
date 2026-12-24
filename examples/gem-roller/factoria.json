@@ -47,6 +47,15 @@
       ],
       "restart": [
         "R"
+      ],
+      "push": [
+        "P"
+      ],
+      "door": [
+        "F"
+      ],
+      "strong": [
+        "Shift"
       ]
     }
   },

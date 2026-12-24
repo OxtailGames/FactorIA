@@ -64,8 +64,31 @@ case: anim blend: a clip of no length fires its start once, in a blend as alone
 # test_anim_graph.cpp: 2 of 15 cases
 case: anim graph: a warm step of the skeleton allocates nothing
 case: anim graph: a graph assigned to a started Animator is entered, on a skeleton
-# test_anim_identity.cpp: 1 of 2 cases (the other one plays 2D clips only)
+# test_anim_identity.cpp: 2 of 3 cases (the other one plays 2D clips only)
 case: anim identity: the skeleton runtime gives the recorded bits (fades, interruptions, root motion, events)
+case: anim identity: a graph file with a blend gives the recorded bits
+# test_anim_machine.cpp: 21 of 24 cases animate a glTF rig (the others play 2D clips or only check the graph)
+case: anim machine: substates, entry, exit and paths on a skeleton
+case: anim machine: history re-enters where the machine was left
+case: anim machine: onEnter and onExit fire once each through an interruption
+case: anim machine: exitTime counts cycles of the state, the same at 60 and 144 steps a second
+case: anim machine: exitTime and `when` both have to hold
+case: anim machine: a fade follows its curve
+case: anim machine: a frozen fade starts from the pose as it was
+case: anim machine: offset starts the new state part of the way in
+case: anim machine: interrupt says whose transitions may cut a fade
+case: anim machine: an interruption can be interrupted
+case: anim machine: a speed that follows a parameter, and one that runs backwards
+case: anim machine: a fade ends when the clip that comes in has already ended
+case: anim machine: a script names states by their path
+case: anim machine: a save in the middle goes on as the game did
+case: anim machine: a load in the middle of a frozen fade holds the clip it came from
+case: anim machine: a load knows which way the state played when its first step leaves it
+case: anim machine: the same state hashes with 0, 1 and 3 job threads
+case: anim machine: a warm step of a machine allocates nothing
+case: anim machine: a graph file that loses the open substate
+case: anim machine: play of the state that plays leaves it alone
+case: anim machine: states without length are passed one a step, and said once
 # test_animation.cpp: 13 of 18 cases
 case: skeleton: a missing file and a missing clip teach
 case: animator: plays a clip in the fixed step and writes the palette

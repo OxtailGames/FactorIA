@@ -477,7 +477,77 @@ std::vector<Vec3> drop_dolls(int threads) {
     return out;
 }
 
+// Twenty chains of five links of every joint type, most with a motor at work, hung from one static post or one moving
+// kinematic bar (which the chains of a kind share) over a floor. Each chain is a group of its own that the job threads
+// solve apart. Every link's world matrix after two seconds.
+std::vector<Mat4> drop_motor_chains(int threads) {
+    Pool pool(threads);
+    Sim s;
+    add_box(s.world, "floor", {10, -0.5f, 0}, {60, 1, 20}, false);
+    const Entity post = add_box(s.world, "post", {10, 6, -2}, {22, 0.2f, 0.2f}, false);
+    const Entity bar = add_box(s.world, "bar", {10, 4, 2}, {22, 0.2f, 0.2f}, true);
+    s.world.get<RigidBody3D>(bar)->type = BodyType::Kinematic;
+    s.world.get<RigidBody3D>(bar)->velocity = {0.2f, 0, 0};
+    const JointType3D types[] = {JointType3D::Ball, JointType3D::Hinge, JointType3D::Fixed, JointType3D::SixDof,
+                                 JointType3D::Distance};
+    std::vector<Entity> all;
+    for (int c = 0; c < 20; ++c) {
+        const bool still = c % 2 == 0;
+        Entity last = still ? post : bar;
+        for (int i = 0; i < 5; ++i) {
+            const Entity e = add_box(s.world, std::format("c{}_{}", c, i),
+                                     {float(c), still ? 6.0f : 4.0f, (still ? -1.7f : 2.3f) + float(i) * 0.45f},
+                                     {0.2f, 0.2f, 0.4f}, true);
+            s.world.get<Collider3D>(e)->noCollideGroup = std::format("chain{}", c);
+            if (i == 2) s.world.get<RigidBody3D>(e)->centerOfMass = {0.05f, -0.03f, 0.1f};  // off its middle
+            Joint3D& j = s.world.add<Joint3D>(e);
+            j.type = types[std::size_t(c + i) % std::size(types)];
+            j.connected = last;
+            j.anchor = {0, 0, -0.22f};
+            j.axis = {1, 0, 0};
+            if (j.type == JointType3D::Hinge) {
+                j.useLimits = true;
+                j.useMotor = true;
+                j.motorSpeed = c % 4 < 2 ? 60.0f : -60.0f;
+            } else if (j.type == JointType3D::Ball) {
+                j.swingLimit = 40.0f;
+                j.twistLowerLimit = -20.0f;
+                j.twistUpperLimit = 20.0f;
+                j.useMotor = true;
+                j.motorHertz = 4.0f;
+                j.targetRotation = {15, 0, 0};
+                j.maxMotorTorque = 50.0f;
+            } else if (j.type == JointType3D::Distance) {
+                j.length = 0.1f;
+            }
+            last = e;
+            all.push_back(e);
+        }
+    }
+    s.run(120);
+    std::vector<Mat4> out;
+    for (const Entity e : all) {
+        out.push_back(s.world.world_matrix(e));
+        const JointType3D type = s.world.get<Joint3D>(e)->type;
+        if (type == JointType3D::SixDof || type == JointType3D::Distance) continue;
+        const auto frame = s.physics.joint_frame3d(s.world, e);
+        REQUIRE(frame.has_value());
+        CHECK(length(frame->anchor - frame->connectedAnchor) < 0.02f);
+    }
+    return out;
+}
+
 }  // namespace
+
+TEST_CASE("3d ragdoll: motor chains on shared anchors are the same inline and with 0, 1 and 3 job threads") {
+    const std::vector<Mat4> inline_ = drop_motor_chains(-1);
+    for (const int threads : {0, 1, 3}) {
+        CAPTURE(threads);
+        const std::vector<Mat4> got = drop_motor_chains(threads);
+        REQUIRE(got.size() == inline_.size());
+        CHECK(std::memcmp(got.data(), inline_.data(), got.size() * sizeof(Mat4)) == 0);
+    }
+}
 
 TEST_CASE("3d ragdoll: a heap of grouped chains is the same inline and with 1 and 8 job threads") {
     const std::vector<Vec3> inline_ = drop_dolls(-1);

@@ -7,6 +7,8 @@
 #include <cmath>
 #include <set>
 
+#include "fa/core/det_math.h"
+
 namespace fa::ragdoll_fit {
 
 namespace {
@@ -128,7 +130,7 @@ int facing(const Placed& me, const Placed& other) {
             const float r = std::fabs(along(local, k)) / std::max(along(me.shape.half, k), 1e-9f);
             if (r > most) most = r, axis = k;
         }
-    } else if (std::fabs(local.y) < 0.5f * std::hypot(local.x, local.z)) {
+    } else if (std::fabs(local.y) < 0.5f * det::hypot(local.x, local.z)) {
         axis = 0;
     }
     return 2 * axis + (along(local, axis) < 0.0f ? 1 : 0);
@@ -203,7 +205,7 @@ Shape fit(const std::vector<Vec3>& points, float length, Choice choice, float sm
     }
     std::vector<float> radial;
     radial.reserve(points.size());
-    for (const Vec3& p : points) radial.push_back(std::hypot(p.x - s.center.x, p.z - s.center.z));
+    for (const Vec3& p : points) radial.push_back(det::hypot(p.x - s.center.x, p.z - s.center.z));
     std::sort(radial.begin(), radial.end());
     s.radius = std::max(at_fraction(radial, 0.9f), smallest);
     // The round ends reach half a radius past the vertices, into the neighbour at the joint.

@@ -187,3 +187,85 @@ Like physics.raycast, but the shape has size: use it to ask whether a character 
 | `ignore` | string | no | Entity id or name whose colliders (and its children's) are skipped, usually the caster. |
 | `ignoreTriggers` | boolean | no | Skip trigger colliders; false hits them too. Default true. |
 
+## `ragdoll.activate` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Make a character with a Ragdoll go limp, with an optional shove.
+
+Capabilities: read, state
+
+Its bodies leave their bones with the pose and the speed they have, in the next fixed step, and its model follows them. `impulse` (N*s, world axes) is shared by the bodies as one change of speed, or goes to the body of `bone` only. Animated root motion, IK3D and the character controller of that character stop until it has got up; ragdoll.recover gets it up. The same as `ragdoll.activate(entity, opts)` in a script. The entity needs the Ragdoll component and bodies: ragdoll.create makes both. Example: ragdoll.activate {"entity": "hero", "impulse": [0, 60, -150], "bone": "spine_02"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Ragdoll component. |
+| `impulse` | array | no | [x, y, z] in newton seconds, world axes. |
+| `bone` | string | no | The bone whose body takes the whole impulse. Default: every body, by its mass. |
+
+## `ragdoll.grab` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Hold a bone of a character with a joint, to drag it, carry it or hang it.
+
+Capabilities: read, state
+
+A ball joint from the body of `bone` to a world point, or to another entity: a body without a joint of its own is tied both ways (a crate, a hook), anything else is followed (a hand bone, a moving marker). The held part goes physical; held by the pelvis the character goes limp. Grabbing the same bone again moves the hold, so dragging is this command with a new `to`. A limp character does not get up while it is held. A hold with `breakForce` lets go over it. Every end of a hold (ragdoll.release, ragdoll.recover, breakForce, losing what it holds, the character going away) emits ragdoll.released {id, bone, broken}; moving a hold does not. The same as `ragdoll.grab(entity, opts)` in a script. Example: ragdoll.grab {"entity": "hero", "bone": "hand_r", "to": [0, 1.5, 0]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | A character with a Ragdoll, or one of its bodies (id or name). |
+| `bone` | string | no | The bone held. Default: the body `entity` names. |
+| `to` | any | yes | [x, y, z] in the world, or the entity (id or name) to hold on to. |
+| `breakForce` | number | no | Newtons over which the hold lets go (default 0: never). Loaded joints do not break in their first 0.2 s. |
+| `strength` | number | no | Muscles of the held part (default 0: it hangs loose). |
+
+## `ragdoll.hit` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Hit a character with a Ragdoll: the struck part gives, then returns to the animation.
+
+Capabilities: read, state
+
+The struck bone and everything below it goes physical in the next fixed step, takes `impulse` as one change of speed (with spin when `point` is given), is left with `strength` of its muscles and gets them and the animation back over `duration`; hits overlap, and a character at Ragdoll.power 0 holds itself too. The legs of an arm hit never leave the animation. An impulse of at least Ragdoll.fallImpulse knocks the whole character down instead. `entity` may be the character or one of its bodies: pass what a raycast hit, with its point. The same as `ragdoll.hit(entity, opts)` in a script. Example: ragdoll.hit {"entity": "hero", "bone": "head", "impulse": [0, 0, -20]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | A character with a Ragdoll, or one of its bodies (id or name). |
+| `impulse` | array | yes | [x, y, z] in newton seconds, world axes. |
+| `bone` | string | no | The bone struck. Default: the body `entity` names, else the body nearest to `point`. |
+| `point` | array | no | [x, y, z] in the world where it was struck. |
+| `duration` | number | no | Seconds to recover (default 0.6). |
+| `strength` | number | no | What is left of the muscles at the blow (default 0.1; 0 = fully loose). |
+
+## `ragdoll.recover` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Get a limp character up.
+
+Capabilities: read, state
+
+In the next fixed step the pose of its bodies is compared with the first pose of each get-up clip (Ragdoll.getUpClips), the character is placed and turned as it lies, and it blends into the nearest clip. It needs ground under its pelvis and room to stand: without them it stays down, tries again every Ragdoll.settleTime and the event ragdoll.state says why (`blocked`: "air" or "room"). Every hold of ragdoll.grab is let go as soon as this is asked, with ragdoll.released, also if it then has to wait. The same as `ragdoll.recover(entity)` in a script. Example: ragdoll.recover {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Ragdoll component that is limp. |
+
+## `ragdoll.release` (modifies state)
+
+Not released yet (on main after 0.78.0).
+
+Let go of what ragdoll.grab holds.
+
+Capabilities: read, state
+
+Takes away the joint of the hold on `bone`, or every hold without it. The part keeps its speed, then blends back into the animation over Ragdoll.blendTime; a limp character stays limp. The same as `ragdoll.release(entity, opts)` in a script. Example: ragdoll.release {"entity": "hero"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | A character with a Ragdoll, or one of its bodies (id or name). |
+| `bone` | string | no | The held bone to let go of. Default: the body `entity` names, else all. |
+

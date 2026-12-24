@@ -16,6 +16,9 @@ Older versions, one file per minor version with its patch releases: [0.77](chang
   the model follows them and the entity follows the pelvis. `ragdoll.recover` (or `autoGetUp`) places the character as
   it lies and blends into the nearest get-up clip. Event `ragdoll.state`. `ragdoll.create` adds the component.
   Ragdolls at rest sleep, and the scene setting `ragdollBudget` (16) bounds how many keep simulating.
+- **Ragdolls cost less.** 20 simulating ragdolls take about 5 ms a physics step on one thread instead of 6, and 3 ms
+  with job threads (ragdolls are solved apart from each other, with the same results); animated and sleeping crowds
+  cost about a third less (Apple M5, Release).
 - Fixed: a `Joint3D` inside a prefab that names another entity of the prefab now joins the one of its own instance; in
   a second instance it used to join the first instance's.
 - Fixed: a 3D collider with an offset on a body turned exactly half a turn had its offset left unturned.
@@ -70,6 +73,15 @@ Older versions, one file per minor version with its patch releases: [0.77](chang
   and script functions. Hinge joints now have the orientation motor (`Joint3D.motorHertz`) too.
 - `ragdoll.create` refuses a character that is not scaled the same on every axis (it used to make capsules that did not
   fit it).
+- **Ragdoll yard and a recipe.** The Gem Roller example has a second scene, `scenes/ragdoll_yard.scene.json`: characters
+  you can shoot, push, drag and knock down the stairs, that get up by themselves, with a sliding door and a chain that
+  breaks. The AI guide shows how to take a character with a skeleton to "falls and gets up" in one batch of commands.
+- **Ragdoll benchmarks.** `fa_bench` measures 1, 20 and 50 ragdolls, powered and limp (`ragdoll.*`).
+- The editor draws the limits of a `sixDof` joint: which translations and rotations are locked, free or limited.
+- **Fixed: copies of a character that holds something.** A prefab or copy of a character with an active hold, made where
+  the original is not, no longer removes a joint of the game's own when it is released or destroyed, and sends no
+  `ragdoll.released` for a hold it never had. Undoing a `scene.destroy` of such a character in the editor brings the
+  holds back with their joints.
 
 ## 0.78.0
 

@@ -18,7 +18,8 @@
 using namespace fa;
 namespace stdfs = std::filesystem;
 
-TEST_CASE("bone constraints engine: the step constrains the clip's pose, the attached entity follows, off gives it back") {
+TEST_CASE(
+    "bone constraints engine: the step constrains the clip's pose, the attached entity follows, off gives it back") {
     if (!player_features().has(Feature::Mesh3D)) return;
     // Bones Root (node 1) and Tip (node 2); the clip Bend turns Tip about Z. Here Root copies that turn.
     const stdfs::path dir = fs::make_temp_dir("fa_bone_constraints").value();
@@ -26,8 +27,7 @@ TEST_CASE("bone constraints engine: the step constrains the clip's pose, the att
     const auto write = [&](const char* rel, const std::string& text) {
         std::ofstream(dir / rel, std::ios::binary | std::ios::trunc) << text;
     };
-    std::ifstream model(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf",
-                        std::ios::binary);
+    std::ifstream model(stdfs::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf", std::ios::binary);
     std::stringstream bytes;
     bytes << model.rdbuf();
     write("assets/rig.gltf", bytes.str());

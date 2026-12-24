@@ -162,4 +162,17 @@ TEST_CASE(
     REQUIRE(assets::update_manifest([](Json& doc) { doc["style"]["palette"] = "palettes/night.png"; }).ok());
     CHECK(assets::manifest_version() != first);
     CHECK(assets::style_palette() == Json("palettes/night.png"));
+    // Held, the file is looked at once; released (the outer of two), it is looked at again.
+    const std::uint64_t before = assets::manifest_version();
+    {
+        const assets::VersionHold outer;
+        const std::uint64_t held = assets::manifest_version();
+        {
+            const assets::VersionHold inner;
+            REQUIRE(assets::update_manifest([](Json& doc) { doc["style"]["palette"] = "palettes/day.png"; }).ok());
+        }
+        CHECK(assets::manifest_version() == held);
+    }
+    CHECK(assets::manifest_version() != before);
+    CHECK(assets::style_palette() == Json("palettes/day.png"));
 }

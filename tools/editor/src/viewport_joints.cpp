@@ -136,6 +136,40 @@ void draw_joint(ImDrawList* dl, const JointCanvas& c, const JointFrame& f, float
             }
             break;
         }
+        case JointType3D::SixDof: {
+            // Each translation and rotation that is not locked: limited as a stretch or a sector with its ends, free as
+            // a thin line or circle; in `now`, where the joint is along it.
+            for (int i = 0; i < 6; ++i) {
+                const auto line = joint_sixdof_line(f, i, radius);
+                if (line.empty()) continue;
+                const bool limited = f.motion[static_cast<std::size_t>(i)] == JointMotion3D::Limited;
+                const float thick = limited ? 2.0f : 1.0f;
+                const int axis = i % 3;
+                const Vec3 dir = f.axes[static_cast<std::size_t>(axis)];
+                if (i < 3) {
+                    c.line(dl, line.front(), line.back(), col, thick);
+                    if (limited)
+                        for (const Vec3& stop : line) tick(stop, dir, col);
+                    tick(f.connectedAnchor + dir * joint_sixdof_position(f, axis), dir, now);
+                    continue;
+                }
+                const Vec3 centre = joint_sixdof_center(f, axis);
+                if (limited) {
+                    c.sector(dl, centre, line, col);
+                    c.line(dl, centre, line.front(), col);
+                    c.line(dl, centre, line.back(), col);
+                }
+                c.lines(dl, line, col, thick);
+                if (axis == f.twistAxis)
+                    c.line(dl, centre,
+                           joint_arc_point(centre, joint_sixdof_about(f, axis), joint_sixdof_zero(f, axis), f.angle,
+                                           joint_sixdof_radius(axis, radius)),
+                           now, 2.0f);
+            }
+            // The Z axis as it is now: where it has swung to.
+            c.line(dl, f.anchor, f.anchor + f.axis * (radius * 1.3f), now, 2.0f);
+            break;
+        }
         default: break;  // fixed: the anchors say it all (a new joint type draws its own lines here)
     }
     // This body's anchor is a filled dot, the other end a ring around it.
