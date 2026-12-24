@@ -60,7 +60,9 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
     const std::string internal = code_of("src/physics_internal.h");
     const std::string two = body_of(internal, "Physics2D"), three = body_of(internal, "Physics3D");
 
-    check_members("Physics", body_of(code_of("src/physics.cpp"), "Physics::Impl"), "p2d p3d settings");
+    // past and pastEntities live only inside one query (Physics::set_query_past): nothing to snapshot.
+    check_members("Physics", body_of(code_of("src/physics.cpp"), "Physics::Impl"),
+                  "p2d p3d past pastEntities settings");
     check_members(
         "Physics2D", two,
         "bodies_ deadNow_ deadPrev_ ground_ inited_ jointWarned_ joints_ keys_ lastGravity_ lastWorld_ order_ "
