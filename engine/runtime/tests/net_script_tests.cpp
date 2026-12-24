@@ -379,14 +379,16 @@ void write_cells(const Project& project) {
         if (i > 0) cells += ",";
         cells += R"({"coord":[)" + n + R"(,0],"scene":"worlds/c)" + n + R"(.scene.json","bounds":{"min":[)" +
                  std::to_string(i * 10) + R"(,0,0],"max":[)" + std::to_string(i * 10 + 10) + R"(,5,10]}})";
-        project.write("worlds/c" + n + ".scene.json",
-                      R"({"format":"factoria.scene/1","entities":[{"id":"coin)" + n +
-                          R"(","components":{"Transform":{"position":[)" + std::to_string(i * 10 + 5) +
-                          R"(,0,5]},"Networked":{"fields":["Transform"]}}}]})");
+        project.write("worlds/c" + n + ".scene.json", R"({"format":"factoria.scene/1","entities":[{"id":"coin)" + n +
+                                                          R"(","components":{"Transform":{"position":[)" +
+                                                          std::to_string(i * 10 + 5) +
+                                                          R"(,0,5]},"Networked":{"fields":["Transform"]}}}]})");
     }
     project.write("worlds/row.world.json",
-                  R"({"format":"factoria.world/1","version":1,"dimension":"3d","cellSize":10,"cells":[)" + cells + "]}");
-    const std::string player = R"({"Transform":{"position":[%X,0,5]},"StreamingAnchor":{"loadRadius":6,"unloadRadius":8},
+                  R"({"format":"factoria.world/1","version":1,"dimension":"3d","cellSize":10,"cells":[)" + cells +
+                      "]}");
+    const std::string player =
+        R"({"Transform":{"position":[%X,0,5]},"StreamingAnchor":{"loadRadius":6,"unloadRadius":8},
         "Networked":{"fields":["Transform"],"relevance":"always"}})";
     const auto at = [&player](int x) {
         std::string text = player;
@@ -430,12 +432,12 @@ TEST_CASE("net scripts: with a streamed world the server keeps the cells of ever
     Node& server = *rig.server;
     Node& a = rig.connect();
     Node& b = rig.connect({}, 2);
-    REQUIRE(rig.until([&] { return server.number("net.peers.length") == 2 && a.eval("net.joined") == true &&
-                                   b.eval("net.joined") == true; }));
-    server.eval("net.setOwner('p1', net.peers[0]); net.setOwner('p2', net.peers[1])");
     REQUIRE(rig.until([&] {
-        return has(server, "coin0") && has(server, "coin10") && has(a, "coin0") && has(b, "coin10");
+        return server.number("net.peers.length") == 2 && a.eval("net.joined") == true && b.eval("net.joined") == true;
     }));
+    server.eval("net.setOwner('p1', net.peers[0]); net.setOwner('p2', net.peers[1])");
+    REQUIRE(rig.until(
+        [&] { return has(server, "coin0") && has(server, "coin10") && has(a, "coin0") && has(b, "coin10"); }));
     rig.step(60);
     CHECK_FALSE(has(server, "coin5"));
     CHECK_FALSE(has(a, "coin10"));
@@ -504,8 +506,8 @@ TEST_CASE("net example: gem scrum, a host that plays and two players who collect
     // A gem scores on every screen, and the round's end reaches the rules of a client, which do not run there.
     rig.server->eval(of(slotB) + ".behaviour.score = 9");
     rig.server->eval("world.findByTag('gem')[0].transform.position = " + of(slotB) + ".transform.position");
-    REQUIRE(rig.until(
-        [&] { return a.eval("world.find('rules').behaviour.banner.includes('takes round 1')") == true; }));
+    REQUIRE(
+        rig.until([&] { return a.eval("world.find('rules').behaviour.banner.includes('takes round 1')") == true; }));
     CHECK(a.number(of(slotB) + ".behaviour.score") == 0);
 
     // Who leaves goes on as a game of one; the others stop seeing its player.

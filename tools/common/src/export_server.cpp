@@ -115,8 +115,7 @@ std::vector<std::uint8_t> stand_in(const std::string& ext, const std::vector<std
     if (is_picture(ext)) {
         const auto size = image_size(bytes.data(), bytes.size());
         if (!size.ok() || size->width <= 0 || size->height <= 0) return {};
-        const std::uint64_t pixels =
-            static_cast<std::uint64_t>(size->width) * static_cast<std::uint64_t>(size->height);
+        const std::uint64_t pixels = static_cast<std::uint64_t>(size->width) * static_cast<std::uint64_t>(size->height);
         if (pixels > kMaxStandInPixels) return {};
         const std::vector<std::uint8_t> black(static_cast<std::size_t>(pixels), 0);
         // PNG under any of the names: the engine reads a picture by its bytes, not by its extension.

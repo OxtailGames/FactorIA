@@ -40,9 +40,9 @@ enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
 inline constexpr std::uint32_t kNetProtocol = 1;
-inline constexpr std::size_t kStatePacketBytes = 1100;           // fits a datagram: a lost fragment loses no more
-inline constexpr std::size_t kMaxClientMessage = 128u * 1024;    // anything longer from a client is hostile
-inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;    // a structural message is closed beyond this
+inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
+inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
+inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
 // Entities of streamed cells the server remembers as destroyed, so that a client that loads their cell drops them too.
 inline constexpr std::size_t kMaxGoneCells = 4096;
 inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
@@ -239,9 +239,9 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
-    Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
+    Entity scriptsOf = kNullEntity;            // the entity `scriptValues` is about
     std::map<std::string, Json> scriptValues;  // each replicated script field as this client last wrote it
-    bool stateDirty = false;  // active, owner and netId have to be written
+    bool stateDirty = false;                   // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
     bool orphaned = false;  // moved out from under a parent that left; keeps its place until the parent is told

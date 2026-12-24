@@ -121,7 +121,7 @@ struct ScriptSystem::Impl {
     std::shared_ptr<ScriptDebugger> debugger;  // debug mode (set_debugger); null for a normal run
     bool exportedPlayer =
         false;  // set_exported_player: no read checks on the API objects; errors may blame an old player
-    std::set<std::string> caseWarned;  // component names already warned about for a wrong case (find_type)
+    std::set<std::string> caseWarned;      // component names already warned about for a wrong case (find_type)
     std::set<std::string> netWriteWarned;  // "Component.field" a client's script wrote over the server's value
     std::map<std::string, const TypeInfo*>
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search

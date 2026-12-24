@@ -1900,14 +1900,16 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
             "installs it and gives it the pairing of project.live. Never publish it.");
     // A server is a bare program: only keys written into it (a protected release) break the signature it came with.
     if (platform == "macos" && options.server && report.protect.active()) {
-        const std::string exe = desktop_exe_name(slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-'), platform);
+        const std::string exe =
+            desktop_exe_name(slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-'), platform);
         if (std::string why = sign_app_ad_hoc(outRoot / exe); !why.empty())
             report.warnings.push_back("The server's program is not signed (" + why +
                                       "), and Apple silicon kills a program whose signature does not match. On the "
                                       "Mac: codesign --force --sign - " +
                                       exe);
     }
-    if (platform == "macos" && !options.server) {  // last: the signature seals every file of the bundle, the notices too
+    if (platform == "macos" &&
+        !options.server) {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
             report.warnings.push_back(

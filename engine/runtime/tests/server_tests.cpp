@@ -22,8 +22,9 @@ struct Project {
     stdfs::path dir;
     explicit Project(const std::string& settings) {
         dir = fs::make_temp_dir("fa_server").value();
-        write("factoria.json", R"({"format":"factoria.project/1","name":"Server","mainScene":"scenes/menu.scene.json")" +
-                                   settings + "}");
+        write("factoria.json",
+              R"({"format":"factoria.project/1","name":"Server","mainScene":"scenes/menu.scene.json")" + settings +
+                  "}");
         for (const char* scene : {"menu", "arena"})
             write(std::string("scenes/") + scene + ".scene.json",
                   std::string(R"({"format":"factoria.scene/1","entities":[{"id":")") + scene +
@@ -64,7 +65,8 @@ int logged(std::uint64_t after, const std::string& text) {
 }  // namespace
 
 TEST_CASE("server: hosts by itself with the project's settings, and the command line wins") {
-    const Project project(R"(,"net":{"server":{"port":0,"address":"127.0.0.1","maxPeers":4,"scene":"scenes/arena.scene.json"}})");
+    const Project project(
+        R"(,"net":{"server":{"port":0,"address":"127.0.0.1","maxPeers":4,"scene":"scenes/arena.scene.json"}})");
 
     const std::uint64_t first = log_last_seq();
     ServerRunOptions options;

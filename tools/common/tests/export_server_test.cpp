@@ -71,7 +71,8 @@ TEST_CASE("export server: a plain folder with stand-ins for what only a client d
     f.write("assets/theme.wav", wav);
     f.write("assets/sky.hdr", "#?RADIANCE\n\n-Y 1 +X 1\n\x80\x80\x80\x80");
     f.write("data/land.json", R"({"Terrain": {"heightmap": "assets/heights.png"}})");
-    f.write("scripts/dig.js", "// sets another heightmap while the game runs\nexport const next = 'assets/late.png';\n");
+    f.write("scripts/dig.js",
+            "// sets another heightmap while the game runs\nexport const next = 'assets/late.png';\n");
 
     auto report = export_project(f.options("linux"));
     REQUIRE_MESSAGE(report.ok(), (report.ok() ? "" : report.error().to_string()));
@@ -100,8 +101,8 @@ TEST_CASE("export server: a plain folder with stand-ins for what only a client d
     REQUIRE(decoded.ok());
     REQUIRE(decoded->channels == 1);
     CHECK(static_cast<double>(decoded->samples.size()) / decoded->rate == doctest::Approx(2.0).epsilon(0.01));
-    CHECK(std::all_of(decoded->samples.begin(), decoded->samples.end(),
-                      [](float s) { return s > -0.01f && s < 0.01f; }));
+    CHECK(
+        std::all_of(decoded->samples.begin(), decoded->samples.end(), [](float s) { return s > -0.01f && s < 0.01f; }));
     CHECK_FALSE(stdfs::exists(game / "assets/sky.hdr"));
 
     REQUIRE(report->server.is_object());

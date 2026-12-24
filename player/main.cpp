@@ -823,7 +823,8 @@ int main(int argc, char** argv) {
     const stdfs::path exeDir = executable_dir();
     const bool inBundle = in_macos_bundle(exeDir);
     const stdfs::path resources = inBundle ? exeDir.parent_path() / "Resources" : stdfs::path();
-    const bool serverMode = serverFlag || (!exeDir.empty() && stdfs::is_regular_file(exeDir / fa::kServerMarkerFile, ec));
+    const bool serverMode =
+        serverFlag || (!exeDir.empty() && stdfs::is_regular_file(exeDir / fa::kServerMarkerFile, ec));
     if (!serverMode && !server.host.empty()) {
         std::fprintf(stderr, "error: --port, --address and --max-peers belong to a dedicated server.\nhint: e.g. "
                              "factoria_player --server --port 7777\n");

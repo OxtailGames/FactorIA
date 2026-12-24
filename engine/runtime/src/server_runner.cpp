@@ -76,8 +76,7 @@ int run_server(const EngineConfig& configIn, const ServerRunOptions& options) {
             next = now;
     }
     // The clients are told the session is over, and the game gets its "quit".
-    if (net::Replication* session = net::Replication::find(engine);
-        session && session->role() != net::SessionRole::Off)
+    if (net::Replication* session = net::Replication::find(engine); session && session->role() != net::SessionRole::Off)
         session->leave();
     FA_INFO("server", "stopped");
     engine.end_app();

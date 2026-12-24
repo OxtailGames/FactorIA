@@ -180,7 +180,7 @@ private:
         proxies_;  // cells whose proxy is not None (a Failed one stays until its retry or until the cell is out of range)
     Settings settings_;
     Session session_;
-    std::unordered_map<std::uint64_t, Entity> cellOf_;  // entity bits -> the root of the cell it came with
+    std::unordered_map<std::uint64_t, Entity> cellOf_;          // entity bits -> the root of the cell it came with
     std::int64_t minI_ = 0, maxI_ = -1, minJ_ = 0, maxJ_ = -1;  // the coordinate range of the index
     std::string lastError_;
     std::string

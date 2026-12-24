@@ -9,12 +9,12 @@ namespace fa::net {
 namespace {
 
 void queue_call(Replication::State& s, const RemoteCall& call) {
-    s.scriptEvents.push_back(Json::object({{"k", "call"},
-                                           {"name", call.name},
-                                           {"args", call.args},
-                                           {"from", call.from},
-                                           {"entity", call.entity == kNullEntity ? Json(nullptr)
-                                                                                 : Json(call.entity.bits())}}));
+    s.scriptEvents.push_back(
+        Json::object({{"k", "call"},
+                      {"name", call.name},
+                      {"args", call.args},
+                      {"from", call.from},
+                      {"entity", call.entity == kNullEntity ? Json(nullptr) : Json(call.entity.bits())}}));
 }
 
 std::string_view event_name(NetEvent::Type type) {
@@ -35,13 +35,13 @@ std::string_view event_name(NetEvent::Type type) {
 void attach_scripts(Replication::State& s) {
     s.listeners.emplace_back([&s](const NetEvent& event) {
         const bool here = event.entity != kNullEntity && s.world().alive(event.entity);
-        s.scriptEvents.push_back(Json::object(
-            {{"k", "event"},
-             {"type", std::string(event_name(event.type))},
-             {"peer", event.peer},
-             {"entity", event.entity == kNullEntity ? Json(nullptr) : Json(event.entity.bits())},
-             {"id", here ? s.world().id_of(event.entity) : std::string()},
-             {"text", event.text}}));
+        s.scriptEvents.push_back(
+            Json::object({{"k", "event"},
+                          {"type", std::string(event_name(event.type))},
+                          {"peer", event.peer},
+                          {"entity", event.entity == kNullEntity ? Json(nullptr) : Json(event.entity.bits())},
+                          {"id", here ? s.world().id_of(event.entity) : std::string()},
+                          {"text", event.text}}));
     });
 }
 

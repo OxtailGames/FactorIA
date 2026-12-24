@@ -724,8 +724,9 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
     }
     // Native plugins: their build folder (the library and the ones it needs) next to the executable, where the player
     // looks for them; inside a macOS app that is Contents/Frameworks.
-    const stdfs::path libDest =
-        platform == "macos" && !options.server ? exeDest.parent_path().parent_path() / "Frameworks" : exeDest.parent_path();
+    const stdfs::path libDest = platform == "macos" && !options.server
+                                    ? exeDest.parent_path().parent_path() / "Frameworks"
+                                    : exeDest.parent_path();
     std::vector<NamedManifest> manifests;
     for (const Project::Plugin& plugin : p.plugins) {
         stdfs::create_directories(os_path(libDest), ec);

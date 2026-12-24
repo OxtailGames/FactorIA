@@ -281,9 +281,10 @@ Command make_export_command() {
     c.name = "export";
     c.summary =
         "Package the game for a platform (desktop bundle, Android APK/AAB, iOS project, web page, playable ad).";
-    c.usage = "[project] [--platform P] [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release "
-              "[--allow-debug-key]] [--live] [--server] [--allow-player-mismatch] [--allow-missing-plugins] [--single-file "
-              "[--single-file-max-mb N]] [--platform playable [--network ID] [--store-url URL] ...]";
+    c.usage =
+        "[project] [--platform P] [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release "
+        "[--allow-debug-key]] [--live] [--server] [--allow-player-mismatch] [--allow-missing-plugins] [--single-file "
+        "[--single-file-max-mb N]] [--platform playable [--network ID] [--store-url URL] ...]";
     c.maxPositional = 1;
     c.flags = {
         {"project", "DIR", "Project folder (alternative to the positional argument)."},
@@ -318,7 +319,8 @@ Command make_export_command() {
          "(docs/LIVE_EDITS.md). devices.deploy (the editor's View > Devices, `factoria mcp`, `factoria session`) "
          "exports, installs and pairs it in one go."},
         {"server", "",
-         "Desktop (linux, windows, macos): a dedicated server, <slug>-<platform>-server/: no window, graphics or sound, "
+         "Desktop (linux, windows, macos): a dedicated server, <slug>-<platform>-server/: no window, graphics or "
+         "sound, "
          "stand-ins for the pictures and sounds only a client needs (docs/EXPORTING.md, \"A server of its own\")."},
         {"allow-debug-key", "",
          "Android --release without export.android.signing: sign with the debug key instead of failing. Fine for "

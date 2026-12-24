@@ -387,7 +387,7 @@ template <class At>
 Result<void> check_net_server(const Json& server, const At& where) {
     const std::string base = "/net/server";
     if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
-    static const std::vector<std::string> keys = {"port",    "address", "radius",  "maxPeers", "kilobytesPerSecond",
+    static const std::vector<std::string> keys = {"port",     "address", "radius", "maxPeers", "kilobytesPerSecond",
                                                   "sendRate", "scene"};
     static constexpr struct {
         const char* key;
@@ -401,8 +401,7 @@ Result<void> check_net_server(const Json& server, const At& where) {
     for (auto e = server.begin(); e != server.end(); ++e) {
         const std::string ptr = base + "/" + e.key();
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
-            return make_error(where(ptr) + ": there is no setting '" + e.key() + "'",
-                              did_you_mean(e.key(), keys));
+            return make_error(where(ptr) + ": there is no setting '" + e.key() + "'", did_you_mean(e.key(), keys));
         if (e.key() == "address" || e.key() == "scene") {
             if (!e->is_string() || e->template get<std::string>().empty())
                 return field_error(ptr, "a non-empty string", *e);
@@ -412,9 +411,8 @@ Result<void> check_net_server(const Json& server, const At& where) {
             if (e.key() != n.key) continue;
             const double d = e->is_number() ? e->template get<double>() : std::nan("");
             if (!(d >= n.min && d <= n.max) || (n.whole && d != std::floor(d)))
-                return field_error(ptr,
-                                   std::format("a{} number from {} to {}", n.whole ? " whole" : "", n.min, n.max), *e,
-                                   "Remove the field to use net.host's default.");
+                return field_error(ptr, std::format("a{} number from {} to {}", n.whole ? " whole" : "", n.min, n.max),
+                                   *e, "Remove the field to use net.host's default.");
         }
     }
     return {};
