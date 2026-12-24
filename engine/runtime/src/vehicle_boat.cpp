@@ -124,10 +124,11 @@ std::vector<Entity> sorted_with(World& world) {
     return out;
 }
 
-// The vehicles the wheeled family does not drive: no wheel below, something here to push them (or a boat).
+// The vehicles the wheeled family does not drive: no wheel below, something here to push them (or a boat or
+// hovercraft).
 bool drives_without_wheels(const World& world, Entity e) {
     const Vehicle* v = world.get<Vehicle>(e);
-    return v && !wheels_below(world, e) && (v->kind == VehicleKind::Boat || carries_thrust(world, e));
+    return v && !wheels_below(world, e) && (v->kind != VehicleKind::Wheeled || carries_thrust(world, e));
 }
 
 void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelConstraint>&) {
@@ -276,7 +277,7 @@ void BoatFamily::after_step(const VehicleContext& context) {
     World& world = context.world;
     const World& read = world;
     for (const Entity e : sorted_with<Vehicle>(world)) {
-        if (read.get<Vehicle>(e)->kind != VehicleKind::Boat || wheels_below(read, e)) continue;
+        if (read.get<Vehicle>(e)->kind == VehicleKind::Wheeled || wheels_below(read, e)) continue;
         const std::optional<Hull> hull = hull_of(read, e);
         if (!hull || hull->entity != e) continue;
         const float speed = finite_or_zero(dot(hull->velocity, hull->forward));
@@ -286,9 +287,9 @@ void BoatFamily::after_step(const VehicleContext& context) {
 
 bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, Json& out) const {
     const Vehicle* v = world.get<Vehicle>(e);
-    if (!v || v->kind != VehicleKind::Boat) return false;
+    if (!v || v->kind == VehicleKind::Wheeled) return false;
     const auto round3 = [](float x) { return std::round(static_cast<double>(x) * 1000.0) / 1000.0; };
-    out["kind"] = "boat";
+    out["kind"] = v->kind == VehicleKind::Boat ? "boat" : "hovercraft";
     out["speed"] = round3(v->speed);
     out["speedKmh"] = round3(v->speed * 3.6f);
     out["inputs"] = {
@@ -326,7 +327,7 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
     const RigidBody3D* body = world.get<RigidBody3D>(e);
     if (!world.active_in_hierarchy(e)) why.push_back("the entity is inactive");
     if (!body)
-        why.push_back("the entity has no RigidBody3D: add a dynamic one with the boat's mass");
+        why.push_back("the entity has no RigidBody3D: add a dynamic one with the vehicle's mass");
     else if (body->type != BodyType::Dynamic)
         why.push_back("RigidBody3D.type is not \"dynamic\"");
     if (propellers.empty() && sails.empty()) why.push_back("nothing pushes it: add a child with a Propeller or a Sail");

@@ -12,6 +12,7 @@
 #include "fa/physics/physics.h"
 #include "fa/physics/wheels.h"
 #include "fa/runtime/vehicle.h"
+#include "fa/scene/tracks.h"
 #include "fa/scene/components.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/vehicle_math.h"
@@ -66,6 +67,7 @@ float steering_base(const World& world, const Vehicle& v, std::span<const WheelC
 bool stabilise(const World& world, const Vehicle& v, const RigidBody3D& body, const Frame& f,
                std::span<WheelConstraint> wheels) {
     // Not on what has no engine (a trailer follows what pulls it), a bike, or a driver sliding on the handbrake.
+    // (A tracked vehicle is kept off where this is called: it steers by the speeds of its sides.)
     if (!(v.stability > 0.0f) || v.torqueCurve.empty() || v.handbrake > 0.0f) return false;
     const float speed = dot(body.velocity, f.forward);
     if (!(speed >= kStabilitySpeed) || f.up.y < 0.5f || f.rear - f.front < 0.3f || f.rightmost - f.leftmost < 0.2f)
@@ -155,7 +157,7 @@ public:
             bool acted = false;
             if (v->stability > 0.0f || v->airControl > 0.0f) {
                 const Frame f = frame_of(read, e, own);
-                acted = stabilise(read, *v, *body, f, own);
+                acted = !read.get<Tracks>(e) && stabilise(read, *v, *body, f, own);
                 steer_in_the_air(context, e, *v, *body, f);
             }
             if (acted != v->stabilityActive) world.get<Vehicle>(e)->stabilityActive = acted;

@@ -8,6 +8,7 @@
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
 #include "fa/scene/components.h"
+#include "fa/scene/hover.h"
 #include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 
@@ -17,8 +18,8 @@ namespace {
 // The families of vehicle, in the order they run.
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
-    make_trailer_vehicle_family, make_wheeled_vehicle_family, make_assist_vehicle_family,
-    make_bike_vehicle_family,    make_boat_vehicle_family,
+    make_trailer_vehicle_family, make_wheeled_vehicle_family, make_tracked_vehicle_family, make_assist_vehicle_family,
+    make_bike_vehicle_family,    make_boat_vehicle_family,    make_hover_vehicle_family,
 };
 
 }  // namespace
@@ -45,9 +46,10 @@ void VehicleSystem::before_step(World& world, Physics& physics, const Input& inp
     handed_ = wheels_.size();
 }
 
-void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt) {
+void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt,
+                               bool drawn) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_};
+    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_, drawn};
     for (const auto& family : families_) family->after_step(context);
     if (!telemetry_.empty()) telemetry_.sample(world, physics, static_cast<float>(dt));
 }
@@ -116,6 +118,8 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
             p->power = 0.0f;
             p->thrust = 0.0f;
         }
+        if (HoverCushion* cushion = world.get<HoverCushion>(cur))  // a craft put back is as it was running
+            cushion->inflation = clamp(std::isfinite(cushion->lift) ? cushion->lift : 0.0f, 0.0f, 1.0f);
         if (Sail* sail = world.get<Sail>(cur)) {
             sail->boomAngle = 0.0f;
             sail->force = 0.0f;

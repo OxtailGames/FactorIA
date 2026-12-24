@@ -7,7 +7,9 @@
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
+#include "fa/scene/hover.h"
 #include "fa/scene/thrust.h"
+#include "fa/scene/tracks.h"
 
 namespace fa {
 namespace {
@@ -350,7 +352,8 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
     const std::string id = world.id_of(e);
     const RigidBody3D* body = world.get<RigidBody3D>(e);
     // A vehicle with no wheel that is a boat, or that something pushes, needs nothing of what follows the body.
-    const bool hull = wheels.empty() && (vehicle.kind == VehicleKind::Boat || carries_thrust(world, e));
+    const bool hull = wheels.empty() && (vehicle.kind != VehicleKind::Wheeled || carries_thrust(world, e) ||
+                                         world.get<HoverCushion>(e) != nullptr);
     if (!body)
         out.push_back({true, id, "Vehicle has no RigidBody3D, so it cannot move",
                        "Add a RigidBody3D (dynamic, with the car's mass) and a Collider3D to the same entity."});
@@ -470,6 +473,8 @@ std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, cons
         check_vehicle(out, world, vehicles[i], *world.get<Vehicle>(vehicles[i]), wheels[i], fixedDt);
     }
     thrust_scene_problems(out, world, part);
+    track_scene_problems(out, world);
+    hover_scene_problems(out, world, part);
     return out;
 }
 
@@ -480,7 +485,8 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
     r.add<Vehicle>(
          "Vehicle",
          "A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child "
-         "entities with a Wheel component (kind wheeled) or with Propeller and Sail components (kind boat). It holds "
+         "entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with "
+         "Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). It holds "
          "what the driver asks (throttle, brake, steer...), the engine, the "
          "gearbox, which wheels are driven and through which differentials, the steering and the air, and the state "
          "the "
@@ -488,10 +494,11 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
          "(give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.",
          "3D")
         .enum_field(
-            "kind", &Vehicle::kind, {"wheeled", "boat"},
+            "kind", &Vehicle::kind, {"wheeled", "boat", "hovercraft"},
             "The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and "
             "Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, "
-            "brake, steer, gear and inputActions, and writes speed.")
+            "brake, steer, gear and inputActions, and writes speed. `hovercraft`: carried by its HoverCushion "
+            "and pushed by Propeller children in air; reads and writes what a boat does.")
         .field("throttle", &Vehicle::throttle, "Input: the accelerator pedal, 0 released to 1 floored.")
         .range(0, 1)
         .field(

@@ -1065,7 +1065,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                 }
                 physics.step(world, float(fixedDt * scale));
                 if (feature_on(player_features(), Feature::Physics3D)) {
-                    vehicles.after_step(world, physics, input, buoyancy.cache(world), fixedDt * scale);
+                    vehicles.after_step(world, physics, input, buoyancy.cache(world), fixedDt * scale,
+                                        renderer != nullptr);
                     vehiclePresentation.step(world, physics, input, &audio, vehicles.surfaces(), vehicleEvents,
                                              float(fixedDt * scale));
                 }

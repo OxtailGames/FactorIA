@@ -21,8 +21,8 @@
 namespace fa {
 
 // Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel. Boat: Propeller and Sail children push it
-// (fa/scene/thrust.h).
-enum class VehicleKind : std::int32_t { Wheeled, Boat };
+// (fa/scene/thrust.h). Hovercraft: a HoverCushion carries it (fa/scene/hover.h) and they push it.
+enum class VehicleKind : std::int32_t { Wheeled, Boat, Hovercraft };
 enum class WheelCast : std::int32_t { Ray, Sphere };
 // What holds up a two-wheeled vehicle that is standing still.
 enum class VehicleStand : std::int32_t { Auto, Rider, None };

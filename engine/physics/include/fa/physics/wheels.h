@@ -57,6 +57,12 @@ struct WheelConstraint {
     Entity lockPartner;
     float lockTorque =
         0.0f;  // Nm >= 0: the most the differential moves from one to the other to keep them turning alike
+    // rad/s: how much faster than its lockPartner the differential turns this wheel (a tracked vehicle's steering).
+    float lockSpeed = 0.0f;
+    // Wheels of one chassis that name the same wheel here (that wheel names itself) turn as one, like the wheels under
+    // a track: their inertias, drive and brakes add up, what any of them grips acts on all, and each tyre grips along
+    // and across its wheel apart (no friction ellipse; ABS and traction control do not apply). Null: its own spin.
+    Entity spinPartner;
     float driveTorque = 0.0f;  // Nm, positive drives forwards
     // Nm >= 0, against the spin whichever way it goes: the brakes, and any drag that stops at standstill.
     float brakeTorque = 0.0f;
