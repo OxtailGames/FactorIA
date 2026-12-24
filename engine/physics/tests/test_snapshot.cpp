@@ -472,7 +472,11 @@ TEST_CASE("snapshot box2d: going back and forth across a sleep keeps Box2D's mem
     const int before = b2GetByteCount();
     Scene s;
     const b2WorldId w = build(s);
-    run(w, s, 20);
+    run(w, s, 300);
+    REQUIRE(s.mostAsleep > 0);
+    // waking what slept leaves free solver sets behind, so the capture has slots that later sleeps fill again
+    for (const b2BodyId b : s.bodies)
+        if (b2Body_IsValid(b) && b2Body_GetType(b) == b2_dynamicBody) b2Body_SetAwake(b, true);
     const Scene atCapture = s;
     B2WorldImage image;
     fa::detail::b2_image_capture(w, image);
@@ -480,7 +484,7 @@ TEST_CASE("snapshot box2d: going back and forth across a sleep keeps Box2D's mem
     for (int round = 0; round < 12; ++round) {
         CAPTURE(round);
         s = atCapture;
-        // (islands fall asleep in the run below, each into a solver set the capture does not have)
+        s.mostAsleep = 0;
         REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
         run(w, s, 300);
         CHECK(s.mostAsleep > 0);
