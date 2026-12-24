@@ -53,7 +53,8 @@ struct WindowedState {
     bool contextOpened =
         false;  // d.init opened the graphics context (Renderer::open_context): d.cleanup closes it if still open
     // The run asks for D3D12 or Vulkan on a window that can take their swapchain: d.init opened no sokol context and
-    // made no platform swapchain, the engine claims the window (Engine::init).
+    // made no platform swapchain, the engine claims the window (Engine::init). Also Direct3D 11 with "xr": {"start"}:
+    // the engine makes the platform's swapchain, on the headset's GPU.
     bool deviceWindow = false;
     bool firstGameFrame = true;
     bool startupLogged = false;
@@ -277,6 +278,12 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
                 choose_gpu_backend(make_gpu_backend_inputs(st->cfg.gpuBackend, !st->cfg.memoryStorage,
                                                            st->cfg.gpuBackendAuto, st->project.renderBackend, nullptr));
             st->deviceWindow = chosen && !gpu_backend_on_context(chosen->backend) && app_native_window().busy.empty();
+#if defined(_WIN32)
+            // A headset is plugged into one GPU: the window's D3D11 device is made once the runtime has said which
+            // (Engine::init), so no context is opened here either.
+            if (chosen && st->project.xr.start != "off" && render::xr_api_of(chosen->backend) == render::XrApi::D3d11)
+                st->deviceWindow = true;
+#endif
         }
         std::string err;
         // The wall clock is read here and in refresh_clock_date only: the player's date goes into the config like the

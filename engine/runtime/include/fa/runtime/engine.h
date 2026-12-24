@@ -50,6 +50,10 @@
 
 namespace fa {
 
+namespace render {
+enum class XrApi : std::uint8_t;  // fa/render/xr_graphics.h
+}
+
 struct ImageF;
 namespace net {
 class NetHub;
@@ -228,6 +232,9 @@ struct EngineConfig {
     std::function<bool()> projectTrusted;
     // Tests: factoria.json "xr": {"start"} also starts a headset session in a game without a window.
     bool xrWithoutWindow = false;
+    // Tests: the headset gets the renderer's images through the structures of this API, also in a game without a window
+    // (the simulated runtime takes the images of any backend).
+    std::optional<render::XrApi> xrImagesApi;
     // Engine::set_replay_headset from the start of init, so that no script of the game runs before it holds.
     std::optional<bool> replayHeadset;
 };

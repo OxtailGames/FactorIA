@@ -754,6 +754,10 @@ public:
     // swapchain the device destroyed itself (Vulkan: VK_ERROR_SURFACE_LOST_KHR) is made again the same way on the window
     // it had. Nothing on the sokol backends (sokol_app owns their swapchain) or headless.
     void set_native_window(const void* window);
+    // D3D12 and Vulkan in a window: the present mode of the window's swapchain from the next present(), which makes it
+    // again. A headset that paces the game turns vsync off, so that the window's present waits for no monitor. Nothing
+    // on the sokol backends (app_set_vsync) or headless.
+    void set_window_vsync(bool on);
     // Letterbox mapping used by present(): framebuffer pixel -> design pixel.
     Vec2 framebuffer_to_design(Vec2 fbPos, int framebufferWidth, int framebufferHeight, ScaleMode mode) const;
     // The same mapping the other way: design pixel -> framebuffer (window) pixel.

@@ -1379,7 +1379,10 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         }
     }
     inFrame = false;
-    if (xrPlay && !resimulating) xrPlay->frame_end();
+    if (xrPlay && !resimulating) {
+        xrPlay->frame_end();
+        xr_after_runtime();
+    }
     if (profiled && renderer && Profiler::on())
         Profiler::get().set_latency_ms(
             renderer->take_latency_ms());  // this frame's input-to-present (M78), -1 when none
@@ -1596,6 +1599,11 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // The fonts of the start language, for the CPU measurer of a run with no renderer (the renderer gets them below).
     I.apply_fallback_fonts();
 
+    // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame. Known before
+    // the graphics, whose device goes on the headset's GPU.
+    I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
+                       (I.windowed || config.xrWithoutWindow);
+
     // Graphics.
     if (config.graphics) {
         RendererDesc rd;
@@ -1634,6 +1642,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         auto start = [&](GpuBackend backend) -> std::string {
             RendererDesc d = rd;
             d.backend = backend;
+            I.xr_prepare(backend, d);  // before any device is made, the window's D3D11 included
             GfxEnvironment env = I.windowed ? *gfx : I.gpu->environment();
             if (I.windowed && !gpu_backend_on_context(backend)) {
                 if (config.editorMode)
@@ -1676,10 +1685,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     Renderer* renderer = I.renderer.get();
                     app_set_native_window_listener([renderer](const void* w) { renderer->set_native_window(w); });
                 }
+                if (I.xrGraphics) I.xrGraphics->attach(I.renderer.get());
                 return "";
             }
             I.renderer->shutdown();
             I.renderer.reset();
+            I.xr_release_images();
             if (why.empty()) why = "Renderer::init failed";
             release_window(why);  // the renderer destroyed its swapchain: the window is free again
             return why;
@@ -1711,6 +1722,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                 "Graphics unavailable (" + gerr + "); running with graphics=false: no rendering or screenshots.";
             FA_WARN("engine", "{}", msg);
             I.startupProblems.push_back(msg);
+            I.xr_release_images();
             if (I.renderer) I.renderer->shutdown();
             I.renderer.reset();
             if (I.gpu) I.gpu->shutdown();
@@ -1964,9 +1976,6 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string serr;
     I.rewind = std::make_unique<PlayRewind>(I);
     I.xrReplay = config.replayHeadset;
-    // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame.
-    I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
-                       (I.windowed || config.xrWithoutWindow);
     // The web and phones copy the script heap only when asked before the scripts start.
     I.scripts.set_snapshots(I.project.rewind.present);
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);
@@ -2105,6 +2114,7 @@ void Engine::shutdown() {
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
     I.xrPlay.reset();           // the headset's session ends while the window and the renderer are still there
+    I.xr_release_images();
     I.netSession.reset();
     I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
@@ -2254,7 +2264,10 @@ void Engine::frame(double dt) {
         if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
-        if (I.xrPlay) I.xrPlay->idle();  // the headset keeps getting frames
+        if (I.xrPlay) {
+            I.xrPlay->idle();  // the headset keeps getting frames
+            I.xr_after_runtime();
+        }
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;

@@ -24,6 +24,10 @@ struct SwapchainImageFake {
 // "xrGetFakeGraphicsRequirementsFA": like a real graphics extension, a session is refused until it has been called.
 inline constexpr const char* kRequirementsFunction = "xrGetFakeGraphicsRequirementsFA";
 
+// The test's own image for one swapchain image: its native handle (a texture pointer or name, a VkImage).
+using SwapchainImageMaker = std::uint64_t (*)(void* context, std::int64_t format, std::uint32_t width,
+                                              std::uint32_t height);
+
 // Everything a test says to the runtime. Events reach the program through xrPollEvent, in order.
 struct Control {
     // Back to the defaults: a connected headset, OpenXR 1.1, XR_MND_headless, the head at (0, 1.6, 0).
@@ -50,6 +54,21 @@ struct Control {
     int (*liveHandles)();                      // instances, sessions, spaces and swapchains not destroyed
     const char* (*applicationName)();          // of the last instance
     std::int64_t (*requestedApiVersion)();     // of the last xrCreateInstance that succeeded
+
+    // Real graphics APIs (XR_KHR_D3D11_enable, ..._D3D12_enable, ..._vulkan_enable, ..._vulkan_enable2,
+    // ..._opengl_enable, offered with extension()).
+    void (*adapter)(std::uint32_t low, std::int32_t high);  // the GPU the Direct3D requirements name
+    // The swapchain formats of a session with a real API, in the runtime's order (none given: an unorm format first,
+    // then the sRGB one the engine takes).
+    void (*formats)(const std::int64_t* list, int count);
+    // Asked once per image of each swapchain made from then on. Null (the default): numbers.
+    void (*images)(SwapchainImageMaker make, void* context);
+    // The image released last into the swapchain of a view of the last frame's projection layer (0: no layer).
+    std::uint64_t (*shown)(int view);
+    // Vulkan: what xrGetVulkanInstance/DeviceExtensionsKHR answer (space separated), and the VkPhysicalDevice of
+    // xrGetVulkanGraphicsDeviceKHR (null: the first one of the instance made through this runtime).
+    void (*vulkanExtensions)(const char* instance, const char* device);
+    void (*vulkanPhysicalDevice)(void* device);
 };
 
 using ControlFunction = const Control* (*)();

@@ -18,6 +18,7 @@
 
 #include "fake_runtime.h"
 #include "fa/platform/openxr.h"
+#include "fa/platform/openxr_graphics.h"
 
 #if defined(_WIN32)
 #define FA_XR_FAKE_EXPORT extern "C" __declspec(dllexport)
@@ -41,9 +42,13 @@ struct Object {
     XrReferenceSpaceType space = XR_REFERENCE_SPACE_TYPE_LOCAL;
     // Of a swapchain.
     std::uint32_t width = 0, height = 0, layers = 0, next = 0;
-    int acquired = -1;
+    int acquired = -1, last = -1;  // last: the image released last
     bool waited = false, released = false;
+    std::vector<std::uint64_t> images;  // handles, in the order enumerated
 };
+
+// The API of a session: none (headless), the fake one or a real one.
+enum class Api { None, Fake, D3d11, D3d12, Vulkan, OpenGL };
 
 struct Scheduled {
     int frames = 0;
@@ -77,6 +82,15 @@ struct State {
     bool requirementsAsked = false, headless = false;
     bool frameWaited = false, frameBegun = false;
     XrTime predicted = 0;
+    Api api = Api::None;
+    XrAdapterLuid adapter{};
+    std::vector<std::int64_t> formats;
+    fa_xr_fake::SwapchainImageMaker makeImage = nullptr;
+    void* makeContext = nullptr;
+    std::uint64_t shown[2] = {0, 0};
+    std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
+    void* vulkanPhysicalDevice = nullptr;
+    PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
     int frames = 0;  // xrWaitFrame calls of this session
 
     // What the test reads.
@@ -212,6 +226,8 @@ void forget_session() {
     g.session = 0;
     g.sessionState = XR_SESSION_STATE_UNKNOWN;
     g.running = g.exitRequested = g.frameWaited = g.frameBegun = g.headless = false;
+    g.api = Api::None;
+    g.shown[0] = g.shown[1] = 0;
     g.events.clear();
     g.frames = 0;
 }
@@ -421,6 +437,144 @@ XrResult FA_XRAPI_CALL fakeGetFakeGraphicsRequirements(XrInstance instance, XrSy
     return XR_SUCCESS;
 }
 
+// ---------------------------------------------------------------------------
+// Real graphics APIs
+// ---------------------------------------------------------------------------
+XrResult FA_XRAPI_CALL fakeGetD3DRequirements(XrInstance instance, XrSystemId system, void* requirements) {
+    FA_XR_ENTER("xrGetD3DGraphicsRequirementsKHR");
+    if (!system_ok(instance, system, "xrGetD3DGraphicsRequirementsKHR")) return XR_ERROR_SYSTEM_INVALID;
+    auto* out = static_cast<XrGraphicsRequirementsD3DKHR*>(requirements);
+    out->adapterLuid = g.adapter;
+    out->minFeatureLevel = 0xb000;
+    g.requirementsAsked = true;
+    return XR_SUCCESS;
+}
+
+// Vulkan (and OpenGL, of the same layout): a lowest version and no highest.
+XrResult FA_XRAPI_CALL fakeGetVersionRequirements(XrInstance instance, XrSystemId system, void* requirements) {
+    FA_XR_ENTER("xrGetGraphicsRequirementsKHR");
+    if (!system_ok(instance, system, "xrGetGraphicsRequirementsKHR")) return XR_ERROR_SYSTEM_INVALID;
+    auto* out = static_cast<XrGraphicsRequirementsVulkanKHR*>(requirements);
+    out->minApiVersionSupported = make_version(1, static_cast<std::uint32_t>(option("vulkanMinMinor", 0)), 0);
+    out->maxApiVersionSupported = make_version(9, 0, 0);
+    g.requirementsAsked = true;
+    return XR_SUCCESS;
+}
+
+XrResult give_text(const std::string& text, std::uint32_t capacity, std::uint32_t* count, char* names) {
+    *count = static_cast<std::uint32_t>(text.size() + 1);
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < text.size() + 1) return XR_ERROR_SIZE_INSUFFICIENT;
+    std::memcpy(names, text.c_str(), text.size() + 1);
+    return XR_SUCCESS;
+}
+
+XrResult FA_XRAPI_CALL fakeGetVulkanInstanceExtensions(XrInstance, XrSystemId, std::uint32_t capacity,
+                                                       std::uint32_t* count, char* names) {
+    FA_XR_ENTER("xrGetVulkanInstanceExtensionsKHR");
+    return give_text(g.vulkanInstanceExtensions, capacity, count, names);
+}
+XrResult FA_XRAPI_CALL fakeGetVulkanDeviceExtensions(XrInstance, XrSystemId, std::uint32_t capacity,
+                                                     std::uint32_t* count, char* names) {
+    FA_XR_ENTER("xrGetVulkanDeviceExtensionsKHR");
+    return give_text(g.vulkanDeviceExtensions, capacity, count, names);
+}
+
+// The few Vulkan calls the runtime makes, declared as the loader takes them.
+using VkGetProc = PFN_fa_vkVoidFunction(FA_XRAPI_PTR*)(const void* instance, const char* name);
+using VkCreateInstance = std::int32_t(FA_XRAPI_PTR*)(const void* info, const void* allocator, void** instance);
+using VkCreateDevice = std::int32_t(FA_XRAPI_PTR*)(void* physical, const void* info, const void* allocator,
+                                                   void** device);
+using VkEnumeratePhysicalDevices = std::int32_t(FA_XRAPI_PTR*)(void* instance, std::uint32_t* count, void** devices);
+
+template <class F>
+F vk_function(const void* instance, const char* name) {
+    return reinterpret_cast<F>(reinterpret_cast<VkGetProc>(g.vulkanLoader)(instance, name));
+}
+
+void* g_vulkanInstance = nullptr;  // the one the runtime made
+
+XrResult FA_XRAPI_CALL fakeCreateVulkanInstance(XrInstance instance, const XrVulkanInstanceCreateInfoKHR* info,
+                                                void** out, std::int32_t* result) {
+    FA_XR_ENTER("xrCreateVulkanInstanceKHR");
+    if (!system_ok(instance, info->systemId, "xrCreateVulkanInstanceKHR")) return XR_ERROR_SYSTEM_INVALID;
+    typed(info->type, XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR, "XrVulkanInstanceCreateInfoKHR");
+    if (!g.requirementsAsked) violation("requirements_missing");
+    g.vulkanLoader = info->pfnGetInstanceProcAddr;
+    const auto create = vk_function<VkCreateInstance>(nullptr, "vkCreateInstance");
+    if (!create) return XR_ERROR_VALIDATION_FAILURE;
+    *result = create(info->vulkanCreateInfo, info->vulkanAllocator, out);
+    g_vulkanInstance = *result == 0 ? *out : nullptr;
+    return XR_SUCCESS;
+}
+
+void* first_physical_device(void* instance) {
+    if (g.vulkanPhysicalDevice) return g.vulkanPhysicalDevice;
+    if (!g.vulkanLoader) return nullptr;
+    const auto enumerate_devices = vk_function<VkEnumeratePhysicalDevices>(instance, "vkEnumeratePhysicalDevices");
+    std::uint32_t count = 0;
+    if (!enumerate_devices || enumerate_devices(instance, &count, nullptr) < 0 || count == 0) return nullptr;
+    std::vector<void*> devices(count, nullptr);
+    if (enumerate_devices(instance, &count, devices.data()) < 0) return nullptr;
+    return devices[0];
+}
+
+XrResult FA_XRAPI_CALL fakeGetVulkanGraphicsDevice(XrInstance, XrSystemId, void* vkInstance, void** out) {
+    FA_XR_ENTER("xrGetVulkanGraphicsDeviceKHR");
+    *out = first_physical_device(vkInstance);
+    return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE;
+}
+XrResult FA_XRAPI_CALL fakeGetVulkanGraphicsDevice2(XrInstance, const XrVulkanGraphicsDeviceGetInfoKHR* info,
+                                                    void** out) {
+    FA_XR_ENTER("xrGetVulkanGraphicsDevice2KHR");
+    typed(info->type, XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR, "XrVulkanGraphicsDeviceGetInfoKHR");
+    *out = first_physical_device(info->vulkanInstance);
+    return *out ? XR_SUCCESS : XR_ERROR_RUNTIME_FAILURE;
+}
+
+XrResult FA_XRAPI_CALL fakeCreateVulkanDevice(XrInstance, const XrVulkanDeviceCreateInfoKHR* info, void** out,
+                                              std::int32_t* result) {
+    FA_XR_ENTER("xrCreateVulkanDeviceKHR");
+    typed(info->type, XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR, "XrVulkanDeviceCreateInfoKHR");
+    const auto create = vk_function<VkCreateDevice>(g_vulkanInstance, "vkCreateDevice");
+    if (!create) return XR_ERROR_VALIDATION_FAILURE;
+    *result = create(info->vulkanPhysicalDevice, info->vulkanCreateInfo, info->vulkanAllocator, out);
+    return XR_SUCCESS;
+}
+
+// The session's API from its binding structure; None when it is not one of an enabled extension.
+Api binding_api(const void* next) {
+    const XrStructureType type = *static_cast<const XrStructureType*>(next);
+    const auto enabled = [](const char* name) { return g.enabled.count(name) != 0; };
+    if (type == XR_TYPE_GRAPHICS_BINDING_D3D11_KHR && enabled(XR_KHR_D3D11_ENABLE_EXTENSION_NAME))
+        return static_cast<const XrGraphicsBindingD3D11KHR*>(next)->device ? Api::D3d11 : Api::None;
+    if (type == XR_TYPE_GRAPHICS_BINDING_D3D12_KHR && enabled(XR_KHR_D3D12_ENABLE_EXTENSION_NAME)) {
+        const auto* binding = static_cast<const XrGraphicsBindingD3D12KHR*>(next);
+        return binding->device && binding->queue ? Api::D3d12 : Api::None;
+    }
+    if (type == XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR &&
+        (enabled(XR_KHR_VULKAN_ENABLE_EXTENSION_NAME) || enabled(XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME))) {
+        const auto* binding = static_cast<const XrGraphicsBindingVulkanKHR*>(next);
+        return binding->instance && binding->physicalDevice && binding->device ? Api::Vulkan : Api::None;
+    }
+    if ((type == XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR || type == XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR) &&
+        enabled(XR_KHR_OPENGL_ENABLE_EXTENSION_NAME))
+        return Api::OpenGL;
+    return Api::None;
+}
+
+std::vector<std::int64_t> session_formats() {
+    if (g.api == Api::None) return {};
+    if (g.api == Api::Fake) return {fa_xr_fake::kSwapchainFormat};
+    if (!g.formats.empty()) return g.formats;
+    switch (g.api) {
+        case Api::D3d11:
+        case Api::D3d12: return {28, 29};
+        case Api::Vulkan: return {37, 43};
+        default: return {0x8058, 0x8C43};
+    }
+}
+
 XrResult FA_XRAPI_CALL fakeCreateSession(XrInstance instance, const XrSessionCreateInfo* info, XrSession* out) {
     FA_XR_ENTER("xrCreateSession");
     if (!find(to_id(instance), Kind::Instance, "xrCreateSession")) return XR_ERROR_HANDLE_INVALID;
@@ -431,12 +585,25 @@ XrResult FA_XRAPI_CALL fakeCreateSession(XrInstance instance, const XrSessionCre
         return XR_ERROR_LIMIT_REACHED;
     }
     bool headless = false;
+    Api api = Api::Fake;
     if (info->next == nullptr) {
         if (g.enabled.count("XR_MND_headless") == 0) {
             violation("session_without_binding");
             return XR_ERROR_GRAPHICS_DEVICE_INVALID;
         }
         headless = true;
+        api = Api::None;
+    } else if (*static_cast<const XrStructureType*>(info->next) !=
+               static_cast<XrStructureType>(fa_xr_fake::kGraphicsBindingType)) {
+        api = binding_api(info->next);
+        if (api == Api::None) {
+            violation("session_binding_wrong");
+            return XR_ERROR_GRAPHICS_DEVICE_INVALID;
+        }
+        if (!g.requirementsAsked) {
+            violation("requirements_missing");
+            return XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING;
+        }
     } else {
         const auto* binding = static_cast<const fa_xr_fake::GraphicsBindingFake*>(info->next);
         if (binding->type != fa_xr_fake::kGraphicsBindingType || g.enabled.count(fa_xr_fake::kGraphicsExtension) == 0) {
@@ -450,6 +617,7 @@ XrResult FA_XRAPI_CALL fakeCreateSession(XrInstance instance, const XrSessionCre
     }
     g.session = make_object(Kind::Session);
     g.headless = headless;
+    g.api = api;
     *out = to_handle<XrSession>(g.session);
     if (option("auto", 1) != 0) {
         push_state(XR_SESSION_STATE_IDLE);
@@ -720,12 +888,21 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     if (info->displayTime != g.predicted) violation("end_frame_wrong_time");
     const int blend = static_cast<int>(info->environmentBlendMode);
     if (blend != (option("additive", 0) != 0 ? 2 : 1)) violation("end_frame_blend_mode");
+    g.shown[0] = g.shown[1] = 0;
     for (std::uint32_t i = 0; i < info->layerCount; ++i) {
         ++g.calls["layer"];
         if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
         ++g.calls["projectionLayer"];
-        const XrResult r = check_projection(*reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]));
+        const auto& layer = *reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
+        const XrResult r = check_projection(layer);
         if (r != XR_SUCCESS) return r;
+        for (std::uint32_t v = 0; v < layer.viewCount && v < 2; ++v) {
+            const auto it = g.objects.find(to_id(layer.views[v].subImage.swapchain));
+            if (it == g.objects.end() || it->second.last < 0) continue;
+            const Object& chain = it->second;
+            if (static_cast<std::size_t>(chain.last) < chain.images.size())
+                g.shown[v] = chain.images[static_cast<std::size_t>(chain.last)];
+        }
     }
     for (auto it = g.scheduled.begin(); it != g.scheduled.end();) {
         if (--it->frames > 0) {
@@ -742,16 +919,16 @@ XrResult FA_XRAPI_CALL fakeEnumerateSwapchainFormats(XrSession session, std::uin
                                                      std::int64_t* out) {
     FA_XR_ENTER("xrEnumerateSwapchainFormats");
     if (!session_ok(session, "xrEnumerateSwapchainFormats")) return XR_ERROR_HANDLE_INVALID;
-    std::vector<std::int64_t> formats;
-    if (!g.headless) formats.push_back(fa_xr_fake::kSwapchainFormat);
-    return enumerate(formats, capacity, count, out);
+    return enumerate(session_formats(), capacity, count, out);
 }
 
 XrResult FA_XRAPI_CALL fakeCreateSwapchain(XrSession session, const XrSwapchainCreateInfo* info, XrSwapchain* out) {
     FA_XR_ENTER("xrCreateSwapchain");
     if (!session_ok(session, "xrCreateSwapchain")) return XR_ERROR_HANDLE_INVALID;
     typed(info->type, XR_TYPE_SWAPCHAIN_CREATE_INFO, "XrSwapchainCreateInfo");
-    if (g.headless || info->format != fa_xr_fake::kSwapchainFormat) return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
+    const std::vector<std::int64_t> formats = session_formats();
+    if (std::find(formats.begin(), formats.end(), info->format) == formats.end())
+        return XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED;
     if (info->width == 0 || info->width > 4096 || info->height == 0 || info->height > 4096 || info->faceCount != 1 ||
         info->arraySize == 0 || info->mipCount != 1 || info->sampleCount != 1) {
         violation("swapchain_size");
@@ -762,6 +939,10 @@ XrResult FA_XRAPI_CALL fakeCreateSwapchain(XrSession session, const XrSwapchainC
     made.width = info->width;
     made.height = info->height;
     made.layers = info->arraySize;
+    for (std::uint32_t i = 0; i < kImages; ++i)
+        made.images.push_back(g.makeImage
+                                  ? g.makeImage(g.makeContext, info->format, info->width, info->height)
+                                  : 100 + i);
     *out = to_handle<XrSwapchain>(id);
     return XR_SUCCESS;
 }
@@ -773,22 +954,48 @@ XrResult FA_XRAPI_CALL fakeDestroySwapchain(XrSwapchain swapchain) {
     return XR_SUCCESS;
 }
 
-XrResult FA_XRAPI_CALL fakeEnumerateSwapchainImages(XrSwapchain swapchain, std::uint32_t capacity, std::uint32_t* count,
-                                                    XrSwapchainImageBaseHeader* out) {
-    FA_XR_ENTER("xrEnumerateSwapchainImages");
-    if (!find(to_id(swapchain), Kind::Swapchain, "xrEnumerateSwapchainImages")) return XR_ERROR_HANDLE_INVALID;
-    *count = kImages;
-    if (capacity == 0) return XR_SUCCESS;
-    if (capacity < kImages) return XR_ERROR_SIZE_INSUFFICIENT;
-    auto* images = reinterpret_cast<fa_xr_fake::SwapchainImageFake*>(out);
-    for (std::uint32_t i = 0; i < kImages; ++i) {
-        if (images[i].type != fa_xr_fake::kSwapchainImageType) {
+// Fills the images the caller typed, in the structure of the session's API.
+template <class Structure, class Fill>
+XrResult give_images(XrSwapchainImageBaseHeader* out, XrStructureType type, const Object& chain, Fill fill) {
+    auto* images = reinterpret_cast<Structure*>(out);
+    for (std::size_t i = 0; i < chain.images.size(); ++i) {
+        if (static_cast<XrStructureType>(images[i].type) != type) {
             violation("type_wrong:SwapchainImage");
             return XR_ERROR_VALIDATION_FAILURE;
         }
-        images[i].image = 100 + i;
+        fill(images[i], chain.images[i]);
     }
     return XR_SUCCESS;
+}
+
+XrResult FA_XRAPI_CALL fakeEnumerateSwapchainImages(XrSwapchain swapchain, std::uint32_t capacity, std::uint32_t* count,
+                                                    XrSwapchainImageBaseHeader* out) {
+    FA_XR_ENTER("xrEnumerateSwapchainImages");
+    const Object* object = find(to_id(swapchain), Kind::Swapchain, "xrEnumerateSwapchainImages");
+    if (!object) return XR_ERROR_HANDLE_INVALID;
+    *count = kImages;
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < kImages) return XR_ERROR_SIZE_INSUFFICIENT;
+    const auto pointer = [](auto& image, std::uint64_t handle) {
+        image.texture = reinterpret_cast<void*>(static_cast<std::uintptr_t>(handle));
+    };
+    const auto number = [](auto& image, std::uint64_t handle) {
+        image.image = static_cast<decltype(image.image)>(handle);
+    };
+    switch (g.api) {
+        case Api::D3d11:
+            return give_images<XrSwapchainImageD3D11KHR>(out, XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR, *object, pointer);
+        case Api::D3d12:
+            return give_images<XrSwapchainImageD3D12KHR>(out, XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR, *object, pointer);
+        case Api::Vulkan:
+            return give_images<XrSwapchainImageVulkanKHR>(out, XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, *object, number);
+        case Api::OpenGL:
+            return give_images<XrSwapchainImageOpenGLKHR>(out, XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR, *object, number);
+        case Api::None:
+        case Api::Fake: break;
+    }
+    return give_images<fa_xr_fake::SwapchainImageFake>(
+        out, static_cast<XrStructureType>(fa_xr_fake::kSwapchainImageType), *object, number);
 }
 
 XrResult FA_XRAPI_CALL fakeAcquireSwapchainImage(XrSwapchain swapchain, const XrSwapchainImageAcquireInfo*,
@@ -828,6 +1035,7 @@ XrResult FA_XRAPI_CALL fakeReleaseSwapchainImage(XrSwapchain swapchain, const Xr
         violation("swapchain_release_order");
         return XR_ERROR_CALL_ORDER_INVALID;
     }
+    object->last = object->acquired;
     object->acquired = -1;
     object->released = true;
     return XR_SUCCESS;
@@ -887,6 +1095,29 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     FA_XR_GIVE(WaitSwapchainImage)
     FA_XR_GIVE(ReleaseSwapchainImage)
 #undef FA_XR_GIVE
+    // The extension functions of the real graphics APIs, given when their extension is enabled.
+    const auto give = [&](const char* extension, const char* function, auto* made) {
+        if (wanted != function || g.enabled.count(extension) == 0) return false;
+        *out = reinterpret_cast<PFN_xrVoidFunction>(made);
+        return true;
+    };
+    const char* d3d11 = XR_KHR_D3D11_ENABLE_EXTENSION_NAME;
+    const char* d3d12 = XR_KHR_D3D12_ENABLE_EXTENSION_NAME;
+    const char* vulkan1 = XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
+    const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
+    const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
+    if (give(d3d11, "xrGetD3D11GraphicsRequirementsKHR", &fakeGetD3DRequirements) ||
+        give(d3d12, "xrGetD3D12GraphicsRequirementsKHR", &fakeGetD3DRequirements) ||
+        give(gl, "xrGetOpenGLGraphicsRequirementsKHR", &fakeGetVersionRequirements) ||
+        give(vulkan1, "xrGetVulkanGraphicsRequirementsKHR", &fakeGetVersionRequirements) ||
+        give(vulkan1, "xrGetVulkanInstanceExtensionsKHR", &fakeGetVulkanInstanceExtensions) ||
+        give(vulkan1, "xrGetVulkanDeviceExtensionsKHR", &fakeGetVulkanDeviceExtensions) ||
+        give(vulkan1, "xrGetVulkanGraphicsDeviceKHR", &fakeGetVulkanGraphicsDevice) ||
+        give(vulkan2, "xrGetVulkanGraphicsRequirements2KHR", &fakeGetVersionRequirements) ||
+        give(vulkan2, "xrCreateVulkanInstanceKHR", &fakeCreateVulkanInstance) ||
+        give(vulkan2, "xrCreateVulkanDeviceKHR", &fakeCreateVulkanDevice) ||
+        give(vulkan2, "xrGetVulkanGraphicsDevice2KHR", &fakeGetVulkanGraphicsDevice2))
+        return XR_SUCCESS;
     if (wanted == fa_xr_fake::kRequirementsFunction && g.enabled.count(fa_xr_fake::kGraphicsExtension) != 0) {
         *out = reinterpret_cast<PFN_xrVoidFunction>(&fakeGetFakeGraphicsRequirements);
         return XR_SUCCESS;
@@ -935,6 +1166,32 @@ void control_bounds(float width, float depth) {
     std::lock_guard lock(g_mutex);
     g.boundsWidth = width;
     g.boundsDepth = depth;
+}
+void control_adapter(std::uint32_t low, std::int32_t high) {
+    std::lock_guard lock(g_mutex);
+    g.adapter = {low, high};
+}
+void control_formats(const std::int64_t* list, int count) {
+    std::lock_guard lock(g_mutex);
+    g.formats.assign(list, list + count);
+}
+void control_images(fa_xr_fake::SwapchainImageMaker make, void* context) {
+    std::lock_guard lock(g_mutex);
+    g.makeImage = make;
+    g.makeContext = context;
+}
+std::uint64_t control_shown(int view) {
+    std::lock_guard lock(g_mutex);
+    return view == 0 || view == 1 ? g.shown[view] : 0;
+}
+void control_vulkan_extensions(const char* instance, const char* device) {
+    std::lock_guard lock(g_mutex);
+    g.vulkanInstanceExtensions = instance;
+    g.vulkanDeviceExtensions = device;
+}
+void control_vulkan_physical_device(void* device) {
+    std::lock_guard lock(g_mutex);
+    g.vulkanPhysicalDevice = device;
 }
 const char* control_violations() {
     static std::string out;
@@ -1006,6 +1263,12 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_history,
                                              control_live_handles,
                                              control_application_name,
-                                             control_requested_api_version};
+                                             control_requested_api_version,
+                                             control_adapter,
+                                             control_formats,
+                                             control_images,
+                                             control_shown,
+                                             control_vulkan_extensions,
+                                             control_vulkan_physical_device};
     return &control;
 }

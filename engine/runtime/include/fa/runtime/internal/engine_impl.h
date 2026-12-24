@@ -29,6 +29,7 @@
 #include "fa/scene/networked.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
+#include "fa/render/xr_graphics.h"
 #include "fa/runtime/character_appearance.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/footprints.h"
@@ -380,7 +381,18 @@ struct Engine::Impl {
     std::string xrRequiredFailure;  // "xr": {"start": "required"} found no headset: what the player is told
     // Set while a replay feeds the input: whether the recording has "xr" entries (Engine::set_replay_headset).
     std::optional<bool> xrReplay;
-    Result<void> xr_start();  // a real session (xr.start and the project setting); Ok with a simulated headset on
+    // The headset's images (fa/render/xr_graphics.h): the binding of the renderer that started, null where no runtime
+    // takes its images (Metal, OpenGL ES, a game without a window), and the session then has no pictures.
+    std::shared_ptr<render::XrGraphics> xrGraphics;
+    std::shared_ptr<xr::PreparedRuntime> xrPrepared;  // opened before the device was made, for the first session
+    std::optional<render::XrApi> xrImagesApi;         // the API the renderer can give a headset images through
+    std::optional<render::XrApi> xr_images_for(GpuBackend backend) const;
+    xr::SessionOptions xr_session_options() const;
+    // Before the renderer of `backend` makes its device: asks the runtime which GPU the headset is on (`desc`).
+    void xr_prepare(GpuBackend backend, RendererDesc& desc);
+    void xr_release_images();  // before the renderer goes
+    void xr_after_runtime();   // after a frame's calls of the runtime: the GL state, the window's vsync and waits
+    Result<void> xr_start();   // a real session (xr.start and the project setting); Ok with a simulated headset on
     void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
     void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
     void xr_drop();                                  // the headset is off at once, and nothing is told to the game

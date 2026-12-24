@@ -17,6 +17,9 @@
 #include "gpu/types.h"
 
 namespace fa {
+namespace gpu {
+class Device;
+}
 namespace render {
 
 class Gpu;
@@ -96,6 +99,7 @@ struct RendererTestAccess {
     static void geo_cache_anim_limits(Renderer& r, std::uint64_t total, std::uint64_t keepBuilds);
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
+    static gpu::Device* device(Renderer& r);  // null before init
     // M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h): its state, and the switch that makes the frames behave as on a GPU without compute shaders.
     static render::OceanFft* ocean_fft(Renderer& r);
     static const render::FrameGraph* frame_graph(Renderer& r);

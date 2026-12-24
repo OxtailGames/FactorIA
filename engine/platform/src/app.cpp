@@ -890,6 +890,7 @@ bool app_set_window_size(int width, int height) {
 }
 
 bool app_vsync() { return app_is_mobile() || g.vsync; }  // a phone's display always syncs
+void app_set_minimised_wait(bool on) { fa_sapp_set_minimised_wait(on); }
 bool app_set_vsync(bool on) {
     // A D3D12 or Vulkan device presents into the window with its own swapchain's present mode: the platform's vsync
     // switch does not reach it.

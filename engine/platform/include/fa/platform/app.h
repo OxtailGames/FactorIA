@@ -269,6 +269,9 @@ bool app_vsync();
 // iOS, a Linux driver without GLX_EXT_swap_control). macOS only stops presents from waiting for the display: the frame
 // rate stays at the display's.
 bool app_set_vsync(bool on);
+// Windows: a minimised window slows the loop to about 60 Hz; false while a headset paces the frames, which go on at its
+// rate. True (the default) gives the wait back. Nothing on other platforms.
+void app_set_minimised_wait(bool on);
 // Mouse lock: the pointer is hidden and held in the window, and Input::mouse_delta() reports raw movement. The window
 // system may unlock it by itself (focus lost), so the caller asks again when the window regains focus.
 void app_lock_mouse(bool lock);

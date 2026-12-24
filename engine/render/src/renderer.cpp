@@ -1560,6 +1560,9 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+gpu::Device* RendererTestAccess::device(Renderer& r) {
+    return r.impl_ && r.impl_->gpu.has_device() ? &r.impl_->gpu.device() : nullptr;
+}
 void RendererTestAccess::geo_cache_limits(Renderer& r, std::uint64_t perCache, std::uint64_t total) {
     if (!r.impl_ || !r.impl_->assets) return;
     if (auto* geo = r.impl_->assets->geo_caches()) geo->stream().set_limits(perCache, total);
@@ -2788,6 +2791,16 @@ void Renderer::Impl::render(World& world, float dt) {
     gpuTimer.end();  // closes the query begun above even if the profiler was switched off meanwhile
     auto t1 = std::chrono::steady_clock::now();
     stats.cpuMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+}
+
+void Renderer::set_window_vsync(bool on) {
+    if (!initialized() || !impl_->windowManaged || impl_->windowDesc.vsync == on) return;
+    Impl& im = *impl_;
+    if (feature_on(player_features(), Feature::Upscalers))
+        im.framegen.set_swapchain(render::FrameGenSwapchain{im.gpu.device().backend(), 0, 0, on});
+    im.gpu.device().destroy_swapchain();
+    im.windowDesc.vsync = on;
+    im.windowRemakeFailed = false;  // present() makes the swapchain again
 }
 
 void Renderer::set_native_window(const void* window) {

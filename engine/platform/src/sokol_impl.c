@@ -911,6 +911,20 @@ void fa_sapp_gl_surface_set_window_listener(void (*listener)(void* window, void*
 void fa_sapp_window_claimed(void) {}
 void fa_sapp_window_returned(void) {}
 
+void fa_sapp_set_minimised_wait(bool on) {
+#if defined(_SAPP_WIN32)
+    static int interval = 1;  // the one the window was made with
+    if (!on && _sapp.desc.swap_interval != 0) {
+        interval = _sapp.desc.swap_interval;
+        _sapp.desc.swap_interval = 0;
+    } else if (on && _sapp.desc.swap_interval == 0) {
+        _sapp.desc.swap_interval = interval;
+    }
+#else
+    (void)on;
+#endif
+}
+
 // Windows (FA_SOKOL_APP_NOAPI): the swapchain is the engine's, so are vsync and its kind (d3d11_present_win32.cpp).
 #if !defined(FA_SOKOL_APP_NOAPI)
 bool fa_sapp_set_vsync(bool on) {

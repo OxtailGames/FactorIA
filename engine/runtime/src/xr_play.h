@@ -40,6 +40,7 @@ public:
     void frame_begin(Input& input, u64 step, double dt);
     void frame_end();  // hands the headset's frame back
     void idle();       // a frame of a paused engine: the session is kept alive and nothing is fed
+    bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
 
@@ -73,6 +74,7 @@ private:
     bool done_ = false;
     bool ownsWindow_ = false;  // the window's vsync is the session's to turn off
     bool restoreVsync_ = false;
+    bool paced_ = false;
 };
 
 // Writes the head's pose into the local Transform of the head camera of the active XROrigin: what scripts, sounds and

@@ -104,6 +104,7 @@ XrPlay::~XrPlay() {
 }
 
 void XrPlay::pace(bool headsetFrame) {
+    paced_ = headsetFrame;
     if (!ownsWindow_) return;
     if (headsetFrame && app_vsync()) {
         restoreVsync_ = app_set_vsync(false) || restoreVsync_;
@@ -452,18 +453,73 @@ Result<void> Engine::Impl::xr_start() {
         xrPlay.reset();       // ending, or the runtime went away: start again
         xrOffPending = true;  // the game hears that the old one ended, even if the new one does not start
     }
+    xr::SessionOptions options = xr_session_options();
+    if (renderer && xrImagesApi) {
+        if (!xrGraphics) xrGraphics = render::make_xr_graphics(*xrImagesApi);
+        xrGraphics->attach(renderer.get());
+        options.graphics = xrGraphics;
+        options.prepared = std::move(xrPrepared);
+    }
+    xrPrepared.reset();
+    auto play = std::make_unique<XrPlay>();
+    if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) return started.error();
+    xrPlay = std::move(play);
+    xr_after_runtime();
+    return {};
+}
+
+std::optional<render::XrApi> Engine::Impl::xr_images_for(GpuBackend backend) const {
+    if (cfg.xrImagesApi) return cfg.xrImagesApi;
+    if (!windowed || cfg.editorMode) return std::nullopt;
+    return render::xr_api_of(backend);
+}
+
+xr::SessionOptions Engine::Impl::xr_session_options() const {
     xr::SessionOptions options;
     if (!project.name.empty()) options.applicationName = project.name;
     if (const Entity origin = xr_active_origin(world); origin != kNullEntity) {
-        const XrSpace space = std::as_const(world).get<XROrigin>(origin)->space;
+        const XrSpace space = world.get<XROrigin>(origin)->space;
         options.origin = space == XrSpace::Local   ? xr::OriginSpace::Local
                          : space == XrSpace::Stage ? xr::OriginSpace::Stage
                                                    : xr::OriginSpace::Floor;
     }
-    auto play = std::make_unique<XrPlay>();
-    if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) return started.error();
-    xrPlay = std::move(play);
-    return {};
+    return options;
+}
+
+void Engine::Impl::xr_prepare(GpuBackend backend, RendererDesc& desc) {
+    xr_release_images();
+    xrImagesApi = xr_images_for(backend);
+    if (!xrImagesApi || !xrStartPending) return;
+    xrGraphics = render::make_xr_graphics(*xrImagesApi);
+    xr::SessionOptions options = xr_session_options();
+    options.graphics = xrGraphics;
+    Result<std::shared_ptr<xr::PreparedRuntime>> prepared = xr::prepare(options);
+    if (!prepared) {
+        // The first frame tries again and says why there is no headset (or that the game needs one).
+        FA_INFO("xr", "no headset before the graphics device was made: {}", prepared.error().message);
+        xrGraphics.reset();
+        return;
+    }
+    xrPrepared = std::move(*prepared);
+    desc.gpuAdapter = xrGraphics->adapter_request();
+    if (windowed)
+        if (const auto luid = xrGraphics->adapter_luid()) app_set_gpu_luid(luid->first, luid->second);
+}
+
+void Engine::Impl::xr_release_images() {
+    xrPrepared.reset();
+    if (xrGraphics) xrGraphics->attach(nullptr);  // destroys what it made with the renderer's device
+    xrGraphics.reset();
+    xrImagesApi.reset();
+}
+
+void Engine::Impl::xr_after_runtime() {
+    if (xrGraphics) xrGraphics->restore_state();
+    if (!windowed || cfg.editorMode) return;
+    const bool paced = xrPlay && xrPlay->paced();
+    app_set_minimised_wait(!paced);
+    // A D3D12 or Vulkan window has a swapchain of its own, out of app_set_vsync's reach.
+    if (windowClaimed && renderer) renderer->set_window_vsync(!paced && app_vsync());
 }
 
 void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
@@ -485,10 +541,12 @@ void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
     if (!xrPlay) return;
     xrPlay->frame_begin(input, fixedStep + static_cast<std::uint64_t>(std::max(fixedSteps, 0)), dt);
     if (xrPlay->done()) xrPlay.reset();
+    xr_after_runtime();
 }
 
 void Engine::Impl::xr_drop() {
     xrPlay.reset();
+    xr_after_runtime();
     xrOffPending = false;
     input.on_xr_tracking({});
     input.take_xr_events();

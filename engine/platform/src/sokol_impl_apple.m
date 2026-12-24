@@ -440,3 +440,6 @@ const void* fa_sg_mtl_command_buffer(void) {
     return (__bridge const void*)_sg.mtl.cmd_buffer;
 }
 #endif
+
+// Windows only (sokol_impl.c): a minimised window waits for nothing here.
+void fa_sapp_set_minimised_wait(bool on) { (void)on; }
