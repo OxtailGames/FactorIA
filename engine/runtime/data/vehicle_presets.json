@@ -388,7 +388,7 @@
         "Vehicle": {
           "torqueCurve": [[800, 500], [1400, 650], [2200, 500]],
           "idleRpm": 800, "maxRpm": 2200, "engineInertia": 1.2, "engineBraking": 200, "transmission": "automatic",
-          "gears": [2.0, 1.0], "reverseRatio": 2.0, "finalDrive": 40, "shiftUpRpm": 1800, "shiftDownRpm": 900,
+          "gears": [2.0, 1.0], "reverseRatio": 2.0, "finalDrive": 40, "shiftUpRpm": 1800, "shiftDownRpm": 850,
           "shiftTime": 0.3, "autoReverse": true, "clutchTorque": 1400, "drive": "all", "frontShare": 0.5,
           "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3, "rearDifferential": "open",
           "rearDiffPreload": 50, "rearDiffLock": 0.3, "maxSteerAngle": 30, "highSpeedSteerAngle": 30,

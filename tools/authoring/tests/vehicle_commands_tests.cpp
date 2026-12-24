@@ -20,6 +20,8 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/vehicle_presets.h"
+#include "fa/scene/hover.h"
+#include "fa/scene/tracks.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
 #include "vehicle_fit.h"
@@ -523,6 +525,81 @@ TEST_CASE("vehicle.create builds every preset in every feel out of shapes, with 
             f.undo(r);
         }
     CHECK(f.entities() == 0);
+}
+
+TEST_CASE("vehicle.create builds the tracked presets, from shapes and from a model, and apply_preset moves the tracks") {
+    REQUIRE(tracked_presets().size() == 2);
+    for (const VehiclePreset& preset : tracked_presets())
+        for (const VehicleFeel& feel : vehicle_feels()) {
+            CAPTURE(preset.name);
+            CAPTURE(feel.name);
+            Fixture f;
+            const Json r = f.ok("vehicle.create", {{"preset", preset.name}, {"feel", feel.name}});
+            CHECK(r["warnings"].empty());
+            CHECK(r["wheels"].size() == 2 * preset.axles.size());
+            const Entity root = f.find(r["entity"]);
+            REQUIRE(f.world().get<Tracks>(root) != nullptr);
+            CHECK(vehicle_problems(*f.world().get<Vehicle>(root)).empty());
+            const double corner = preset.mass / double(r["wheels"].size());
+            for (const Json& row : r["wheels"]) {
+                const Wheel& w = *f.world().get<Wheel>(f.find(row["id"]));
+                CHECK(wheel_problems(w).empty());
+                const double omega = 6.283185307 * w.suspensionFrequency;
+                CHECK((omega * omega + 2.0 * w.antiRoll / corner) / 3600.0 < 0.5);
+                CHECK(9.81 / (omega * omega) < w.suspensionTravel - w.bumpStop);
+            }
+            f.undo(r);
+            CHECK(f.entities() == 0);
+        }
+
+    Fixture f;
+    std::vector<Node> hull = {{"hull", false, {0, 1.1f, 0}, {2.2f, 1.0f, 5.6f}}};
+    int i = 0;
+    for (float z : {2.2f, 0.75f, -0.75f, -2.2f})
+        for (float x : {1.4f, -1.4f})
+            hull.push_back({"wheel" + std::to_string(++i), true, {x, 0.35f, z}, {0.45f, 0.7f, 0.7f}});
+    f.p.write("assets/tank.gltf", gltf(hull));
+    const Json r = f.ok("vehicle.create", {{"model", "assets/tank.gltf"}, {"preset", "tank"}, {"forward", "+z"}});
+    CHECK(r["wheels"].size() == 8);
+    CHECK(r["warnings"].empty());
+    const Entity root = f.find(r["entity"]);
+    REQUIRE(f.world().get<Tracks>(root) != nullptr);
+
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "offRoad"}});
+    CHECK(f.world().get<Tracks>(root) == nullptr);
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}});
+    REQUIRE(f.world().get<Tracks>(root) != nullptr);
+    // The same preset again leaves a track field you set as it is.
+    f.world().get<Tracks>(root)->turnRate = 12.0f;
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}});
+    CHECK(f.world().get<Tracks>(root)->turnRate == 12.0f);
+}
+
+TEST_CASE("vehicle.create builds a hovercraft: it rides its cushion over land and gets under way") {
+    REQUIRE(hover_presets().size() == 1);
+    Fixture f;
+    f.ok("scene.spawn", {{"id", "ground"},
+                         {"components",
+                          {{"Transform", {{"position", {0, -0.5, 0}}}},
+                           {"Collider3D", {{"shape", "box"}, {"size", {4000, 1, 4000}}}}}}});
+    const BoatPreset& preset = hover_presets().front();
+    const Json r = f.ok("vehicle.create", {{"preset", preset.name}});
+    CHECK(r["warnings"].empty());  // no Water is needed
+    const Entity root = f.find(r["entity"]);
+    CHECK(f.world().get<Vehicle>(root)->kind == VehicleKind::Hovercraft);
+    REQUIRE(f.world().get<HoverCushion>(root) != nullptr);
+    f.e.step(60 * 5);
+    CHECK(f.at(root).y > 0.3f * f.world().get<HoverCushion>(root)->height);
+    f.world().get<Vehicle>(root)->throttle = 1.0f;
+    f.e.step(60 * 5);
+    CHECK(f.world().get<Vehicle>(root)->speed > 1.0f);
+    CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.98f);
+
+    for (const char* refused : {"vehicle.apply_preset", "vehicle.create"}) {
+        CAPTURE(refused);
+        const std::string error = f.err(refused, {{"entity", r["entity"]}, {"preset", "cityCar"}});
+        CHECK(error.find("is a hovercraft") != std::string::npos);
+    }
 }
 
 TEST_CASE("vehicle.apply_preset tunes, keeps what it is told to and reports hand edits") {
