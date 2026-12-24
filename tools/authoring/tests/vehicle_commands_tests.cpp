@@ -1357,6 +1357,10 @@ TEST_CASE("vehicle.create builds every aircraft preset in every feel: it stands,
                 }
                 CHECK(up_of(f, root) > 0.9f);
             }
+            if (std::string(preset) == "lightPlane") {  // round tyres on legs, not blocks floating under it
+                CHECK(f.world().get<MeshRenderer>(f.child(root, "noseWheelTyre"))->mesh == "cylinder");
+                CHECK(f.child(root, "mainWheelRLeg") != kNullEntity);
+            }
             f.undo(r);
             CHECK(f.entities() == before);
         }

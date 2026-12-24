@@ -2257,9 +2257,9 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
                      {"parent", id},
                      {"tags", Json::array({kPartTag})},
                      {"components",
-                      {{"Transform", transform(s.centre * per, {0, 0, 0}, s.size * per)},
+                      {{"Transform", transform(s.centre * per, s.rotation, s.size * per)},
                        {"MeshRenderer",
-                        {{"mesh", "cube"}, {"color", Json::array({s.color.x, s.color.y, s.color.z, 1.0})}}}}}});
+                        {{"mesh", s.mesh}, {"color", Json::array({s.color.x, s.color.y, s.color.z, 1.0})}}}}}});
         }
     } catch (const CommandError&) {  // all or nothing
         j.roll_back();
