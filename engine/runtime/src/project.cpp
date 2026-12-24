@@ -1898,7 +1898,8 @@ constexpr const char* kSchemaText =
             }
           ]
         },
-        "vertexInfluences": {
+)JSON"
+    R"JSON(        "vertexInfluences": {
           "description": "Joints one vertex of a skinned mesh follows (skin_influences_heavy over it). Default 8 on desktop, 4 on phones and the web. A number, or one number per platform.",
           "oneOf": [
             { "type": "number", "minimum": 1, "maximum": 8 },

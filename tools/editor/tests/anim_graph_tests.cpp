@@ -61,6 +61,7 @@ struct Project {
         c.headless = true;
         c.hotReload = false;
         c.editorMode = true;
+        c.graphics = false;  // two of these are open at once in some cases, and one engine per process may draw
         std::string err;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
     }

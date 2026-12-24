@@ -103,7 +103,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 160  # a cold build took 100 min in M103 (fa/core/command.h changed) and the suite ~30: cancelled at 130 with 180 of 187 tests run
+    timeout-minutes: 240  # a cold-ccache build took 135 min in 0.78.0 and the suite ~35: cancelled at 160 with 85 of 203 tests run
     permissions:
       contents: read
       actions: write  # "Delete this ref's older ccaches" (gh cache delete)
