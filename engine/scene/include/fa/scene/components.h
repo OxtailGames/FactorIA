@@ -2986,6 +2986,7 @@ struct SceneSettings {
     SceneFilter retro3dFilter = SceneFilter::Linear;  // sampler of the base texture of meshes
     std::int32_t retro3dColorDepth = 0;               // 0 = off, else bits per colour channel 1..8
     bool retro3dColorDither = false;                  // 4x4 ordered dither of the colour depth
+    std::int32_t skidMarkPoints = 4000;               // M122: points of all the vehicles' skid marks together; 0 = none
 };
 
 // M103.4: which cells of a Tilemap one viewer has seen (fog of war). Written by tilemap.fov with `memory`; read with

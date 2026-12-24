@@ -157,6 +157,47 @@ Json Vehicle::default_torque_curve() {
 
 Json Vehicle::default_gears() { return Json::array({3.6, 2.1, 1.45, 1.1, 0.9, 0.75}); }
 
+std::vector<WorldProblem> vehicle_effects_problems(const VehicleEffects& e) {
+    std::vector<WorldProblem> out;
+    const char* how = "For example [{\"clip\": \"assets/engine_low.wav\", \"rpm\": 1500}]: 1 to 4 loops.";
+    const Json& loops = e.engineLoops;
+    if (loops.is_null()) return out;
+    if (!loops.is_array()) {
+        problem(&out, true, "/engineLoops",
+                "VehicleEffects.engineLoops must be a list of {\"clip\", \"rpm\"}, got " + describe_json_value(loops),
+                how);
+        return out;
+    }
+    if (loops.size() > kVehicleMaxEngineLoops)
+        problem(&out, true, "/engineLoops",
+                "VehicleEffects.engineLoops has " + std::to_string(loops.size()) + " loops, more than " +
+                    std::to_string(kVehicleMaxEngineLoops),
+                "The first ones would sound alone. Keep up to 4, spread over the engine's speeds.");
+    static const std::vector<std::string> keys = {"clip", "rpm"};
+    for (std::size_t i = 0; i < loops.size(); ++i) {
+        const std::string at = "/engineLoops/" + std::to_string(i);
+        const std::string name = "VehicleEffects.engineLoops[" + std::to_string(i) + "]";
+        const Json& loop = loops[i];
+        if (!loop.is_object()) {
+            problem(&out, true, at, name + " must be {\"clip\", \"rpm\"}, got " + describe_json_value(loop), how);
+            continue;
+        }
+        const auto clip = loop.find("clip"), rpm = loop.find("rpm");
+        if (clip == loop.end() || !clip->is_string() || clip->get<std::string>().empty())
+            problem(&out, true, at + "/clip", name + " has no clip, so it does not sound",
+                    "Give the path of a sound that loops without a click.");
+        if (rpm == loop.end() || !rpm->is_number() || !(rpm->get<double>() > 0.0))
+            problem(&out, true, at + "/rpm", name + " has no rpm above 0, so it does not sound",
+                    "Give the engine speed the recording was made at: the pitch follows from it.");
+        for (auto it = loop.begin(); it != loop.end(); ++it)
+            if (it.key() != "clip" && it.key() != "rpm")
+                problem(&out, false, at + "/" + it.key(),
+                        name + " has an unknown key \"" + it.key() + "\", which is ignored",
+                        did_you_mean(it.key(), keys));
+    }
+    return out;
+}
+
 std::vector<WorldProblem> vehicle_problems(const Vehicle& v) {
     std::vector<WorldProblem> out;
     const std::vector<Vec2> curve = read_torque_curve(v.torqueCurve, &out);
@@ -700,6 +741,37 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("waterDepth", &Wheel::waterDepth, "State: metres of water over the bottom of the tyre; 0 when dry.")
         .read_only();
+    r.add<VehicleEffects>(
+         "VehicleEffects",
+         "Skid marks, dust, sound and rumble of a Vehicle, on the same entity. Presentation only: it never changes how "
+         "the vehicle drives. Without it a vehicle has marks, dust and rumble, and no sound (vehicle.create adds one "
+         "with sounds of its own). docs/VEHICLES.md, \"Feel\".",
+         "3D")
+        .field("skidMarks", &VehicleEffects::skidMarks,
+               "The wheels leave marks: when they slide, and always on loose ground (dirt, sand, snow). Only on what "
+               "does not move.")
+        .field("markSeconds", &VehicleEffects::markSeconds,
+               "Seconds a mark lasts; it fades over the last third. 0 = until the scene's skidMarkPoints takes it.")
+        .range(0, 3600)
+        .field("dust", &VehicleEffects::dust,
+               "The wheels throw dust, snow or water, by the surface's dust and dustColor and the water on it.")
+        .field("dustAmount", &VehicleEffects::dustAmount, "Times the particles of the dust; 1 = normal.")
+        .range(0, 4)
+        .field("rumble", &VehicleEffects::rumble,
+               "Shake the gamepad on wheel slip, kerbs and hard landings, when the vehicle reads a player's "
+               "inputActions.")
+        .field("rumbleStrength", &VehicleEffects::rumbleStrength, "Times the strength of the rumble, 0..1.")
+        .range(0, 1)
+        .field("volume", &VehicleEffects::volume, "Times the volume of every sound below, 0..1.")
+        .range(0, 1)
+        .field("engineLoops", &VehicleEffects::engineLoops,
+               "The engine: 1 to 4 loops, each {\"clip\": \"assets/x.wav\", \"rpm\": 3000} where rpm is the engine "
+               "speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows.")
+        .field("squealSound", &VehicleEffects::squealSound, "Loop heard while a tyre slides on hard ground.")
+        .field("gravelSound", &VehicleEffects::gravelSound, "Loop heard while the wheels roll on loose ground.")
+        .field("windSound", &VehicleEffects::windSound, "Loop that grows with speed, from 15 m/s.")
+        .field("gearSound", &VehicleEffects::gearSound, "Played at each gear change.")
+        .field("impactSound", &VehicleEffects::impactSound, "Played at a hard landing.");
 }
 
 }  // namespace fa

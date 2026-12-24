@@ -870,6 +870,8 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         if (feature_on(player_features(), Feature::Physics3D)) {
             if (const Vehicle* ve = world_.get<Vehicle>(e)) world_problems("Vehicle", vehicle_problems(*ve));
             if (const Wheel* wh = world_.get<Wheel>(e)) world_problems("Wheel", wheel_problems(*wh));
+            if (const VehicleEffects* vf = world_.get<VehicleEffects>(e))
+                world_problems("VehicleEffects", vehicle_effects_problems(*vf));
         }
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));

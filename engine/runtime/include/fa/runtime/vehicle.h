@@ -81,6 +81,8 @@ public:
                      double dt);
     void after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt);
     void clear();
+    // The project's surfaces as the last step read them (for the skid marks and sounds, vehicle_feel.h).
+    const SurfaceTable& surfaces() const { return surfaces_; }
 
     // What vehicle.info answers for the vehicle on `e`.
     Json describe(const World& world, const Physics& physics, Entity e) const;

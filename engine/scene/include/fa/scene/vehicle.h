@@ -4,6 +4,7 @@
 // ground surfaces in fa/scene/surface.h. docs/VEHICLES.md.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -137,9 +138,30 @@ struct Wheel {
     float waterDepth = 0.0f;
 };
 
+inline constexpr std::size_t kVehicleMaxEngineLoops = 4;
+
+// What a vehicle looks, sounds and feels like (M122): presentation only, nothing here changes how it drives. A vehicle
+// without one gets the defaults (marks, dust and rumble, no sound). See the doc strings in vehicle.cpp.
+struct VehicleEffects {
+    bool skidMarks = true;
+    float markSeconds = 90.0f;  // 0 = they stay until the cap takes them
+    bool dust = true;
+    float dustAmount = 1.0f;
+    bool rumble = true;
+    float rumbleStrength = 1.0f;
+    float volume = 1.0f;
+    Json engineLoops = Json::array();  // [{"clip": "assets/...", "rpm": 2000}], 1 to 4
+    std::string squealSound;
+    std::string gravelSound;
+    std::string windSound;
+    std::string gearSound;
+    std::string impactSound;
+};
+
 // What is wrong in the data of one component (pointers relative to it, like water_problems).
 std::vector<WorldProblem> vehicle_problems(const Vehicle& vehicle);
 std::vector<WorldProblem> wheel_problems(const Wheel& wheel);
+std::vector<WorldProblem> vehicle_effects_problems(const VehicleEffects& effects);
 
 // The lists of the components as numbers. A value vehicle_problems reports as an error is left out (a curve stops being
 // read at the bad point), so these never fail.

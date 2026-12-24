@@ -23,6 +23,12 @@ file: test_image_exr.cpp
 file: test_anim_layers.cpp
 # test_vehicle.cpp: every case but the Terrain one builds a Vehicle and its Wheels, which are Feature::Physics3D
 file: test_vehicle.cpp
+# vehicle_feel_tests.cpp: every case drives a Vehicle (Feature::Physics3D)
+file: vehicle_feel_tests.cpp
+# follow_camera_tests.cpp: the FollowCamera is a 3D component (Feature::Mesh3D)
+file: follow_camera_tests.cpp
+# ground_fx_render_tests.cpp: skid marks and sprays are 3D meshes and particles (Feature::Mesh3D)
+file: ground_fx_render_tests.cpp
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
