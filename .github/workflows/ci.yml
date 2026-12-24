@@ -2484,6 +2484,17 @@ jobs:
           key: ccache-${{ runner.os }}-linux-coverage-${{ github.run_id }}
           restore-keys: ccache-${{ runner.os }}-linux-coverage-
 
+      # GitHub lost the runner of three builds in a row (0.77.0, 0.78.0) near step 2,570 of 3,090: `factoria` links there
+      # while three more instrumented files compile. As in the ASan job, 8 GB of swap turn that peak into a slower minute.
+      - name: Swap file
+        run: |
+          sudo fallocate -l 8G /swapfile-coverage
+          sudo chmod 600 /swapfile-coverage
+          sudo mkswap /swapfile-coverage
+          sudo swapon /swapfile-coverage
+          free -m
+          df -h .
+
       - name: Configure and build (Clang, Debug, FA_COVERAGE)
         id: build
         run: |
