@@ -657,8 +657,10 @@ bool on_welcome(State& s, BitReader& in) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
         return true;
     }
+    // In a running match the game is here and goes on: only the inputs that are missing travel again.
+    const bool resumed = c.resume.reconnecting && s.match && s.match->running();
     // Back after a lost connection: what the old one left here goes, and the world is told again from the start.
-    if (c.resume.reconnecting) client_release(s);
+    if (c.resume.reconnecting && !resumed) client_release(s);
     c.resume.seconds = seconds;
     c.resume.token = secret;
     c.localPeer = peer;
@@ -671,7 +673,14 @@ bool on_welcome(State& s, BitReader& in) {
     c.layouts.clear();
     c.remotes.clear();
     c.goneIds.clear();
-    if (scene.empty()) {
+    if (resumed) {
+        c.ready = true;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::Ready));
+        out.varuint(c.generation);
+        out.bits(c.rosterHash, 64);
+        send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
+    } else if (scene.empty()) {
         send_ready(s);
     } else {
         c.awaitingScene = true;

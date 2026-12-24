@@ -58,6 +58,15 @@ std::uint64_t project_data_hash();
 std::string describe_difference(const std::string& id, const Json& mine, const Json& theirs, const std::string& mineName,
                                 const std::string& theirName);
 
+// What a machine has to take the place of a host that left (NetMatch::handover), for host migration to be written on.
+struct MatchHandover {
+    MatchOptions options;         // as the match is played: the seed is in them
+    std::uint64_t settled = 0;    // steps whose inputs are kept: the new host starts from the lowest of everybody's
+    std::vector<int> players;     // who is still in
+    std::size_t logBytes = 0;     // of those steps, from the start: what a spectator or a late player is sent
+    bool complete = false;        // the log reaches back to the start and was not cut at its size limit
+};
+
 class NetMatch {
 public:
     // `watching`: this machine is no player of it, a spectator or a recording that is played.
@@ -84,6 +93,13 @@ public:
     // ---- the session ----
     void message(std::uint32_t peer, BitReader& in);  // of the host from a client, of a client from the host
     void player_left(std::uint32_t peer);             // host: its connection closed
+    // A connection that was lost and not closed: whether the other end can take the match up where it left it. The host
+    // for a player of a running match, a client for itself. The match waits for it as for one that lags.
+    bool can_return(std::uint32_t peer) const;
+    bool can_reconnect() const { return phase_ == Phase::Running && !watching_ && !over_; }
+    void player_back(std::uint32_t peer);  // host: it did, and is told what it missed
+    // Nothing migrates a match yet: the session ends when the host leaves. This is what a new host would need.
+    MatchHandover handover() const;
     Result<void> command(std::string_view name, const Json& args);
     Json info() const;
 

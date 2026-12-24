@@ -633,6 +633,7 @@ void NetMatch::watch_players() {
         if (const auto it = s_.server->peers.find(peer); it != s_.server->peers.end())
             s_.links[it->second.link].transport->disconnect(it->second.remote, "dropped: too far behind the match");
         remotes_.erase(peer);
+        s_.server->away.erase(peer);  // one that lost its connection is not taken back any more
     }
 }
 
@@ -670,6 +671,39 @@ void NetMatch::player_left(std::uint32_t peer) {
         return;
     }
     drop_player(player, tracks_[static_cast<std::size_t>(player)].have());
+}
+
+bool NetMatch::can_return(std::uint32_t peer) const {
+    return host() && phase_ == Phase::Running && !over_ && remotes_.contains(peer);
+}
+
+void NetMatch::player_back(std::uint32_t peer) {
+    Remote* r = remote_of(peer);
+    if (!r) return;
+    r->heardUs = 0;
+    tracks_[static_cast<std::size_t>(r->player)].advancedUs = s_.now();
+    // Who left while it was away: said on a connection that was gone.
+    for (int p = 0; p < options_.players; ++p) {
+        const Track& t = tracks_[static_cast<std::size_t>(p)];
+        if (t.dropStep == kNever || p == r->player) continue;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::MatchData));
+        out.u8(static_cast<std::uint8_t>(Sub::Drop));
+        out.u8(static_cast<std::uint8_t>(p));
+        out.varuint(t.dropStep);
+        send_to(peer, out, Delivery::ReliableOrdered);
+    }
+}
+
+MatchHandover NetMatch::handover() const {
+    MatchHandover out;
+    out.options = options_;
+    out.settled = logEnds_.size();
+    for (int p = 0; p < options_.players; ++p)
+        if (tracks_[static_cast<std::size_t>(p)].dropStep == kNever) out.players.push_back(p);
+    out.logBytes = log_.size();
+    out.complete = !logFull_;
+    return out;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

@@ -672,3 +672,132 @@ TEST_CASE("net match: a game too large for a snapshot at every step goes back th
         CHECK(rig.server->x("p1") == doctest::Approx(client.x("p1")));
     }
 }
+
+namespace {
+
+// A memory transport whose cable can be cut: nothing passes any more, and this end is told its connection timed out,
+// as a UDP one that hears nothing is.
+struct Cable {
+    bool cut = false;
+    std::unique_ptr<Transport> kept;  // what a cut end let go of: destroying it would say goodbye
+};
+class Cuttable final : public Transport {
+public:
+    Cuttable(std::unique_ptr<Transport> inner, std::shared_ptr<Cable> cable)
+        : inner_(std::move(inner)), cable_(std::move(cable)) {}
+    ~Cuttable() override {
+        if (cable_->cut) cable_->kept = std::move(inner_);
+    }
+    std::string_view kind() const override { return inner_->kind(); }
+    void update(u64 nowUs) override {
+        if (!cable_->cut) inner_->update(nowUs);
+    }
+    bool poll(Event& out) override {
+        if (!cable_->cut) return inner_->poll(out);
+        if (told_) return false;
+        told_ = true;
+        out = {};
+        out.type = Event::Type::Disconnected;
+        out.peer = 1;
+        out.reason = DisconnectReason::Timeout;
+        out.text = "nothing heard from the peer";
+        return true;
+    }
+    Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
+        if (cable_->cut) return {};
+        return inner_->send(peer, data, options);
+    }
+    void disconnect(PeerId peer, std::string_view text) override {
+        if (!cable_->cut) inner_->disconnect(peer, text);
+    }
+    void close(std::string_view text) override {
+        if (!cable_->cut) inner_->close(text);
+    }
+    std::vector<PeerId> peers() const override { return inner_->peers(); }
+    std::optional<PeerStats> stats(PeerId peer) const override { return inner_->stats(peer); }
+    double pressure(PeerId peer) const override { return inner_->pressure(peer); }
+
+private:
+    std::unique_ptr<Transport> inner_;
+    std::shared_ptr<Cable> cable_;
+    bool told_ = false;
+};
+
+// A client that connects again by itself, over cables the test cuts.
+struct Wired {
+    Rig& rig;
+    Node* node = nullptr;
+    bool reachable = true;
+    std::vector<std::pair<std::shared_ptr<Cable>, std::shared_ptr<Cable>>> cables;
+
+    std::unique_ptr<Transport> plug() {
+        auto [a, b] = make_memory_pair();
+        cables.emplace_back(std::make_shared<Cable>(), std::make_shared<Cable>());
+        ServerOptions options;
+        options.match = rig.match;
+        REQUIRE(rig.server->net->host(std::make_unique<Cuttable>(std::move(a), cables.back().first), options));
+        return std::make_unique<Cuttable>(std::move(b), cables.back().second);
+    }
+    Node& connect() {
+        rig.clients.push_back(rig.start());
+        node = rig.clients.back().get();
+        const TransportFactory again = [this]() -> Result<std::unique_ptr<Transport>> {
+            if (!reachable) return make_error("the network is off");
+            return plug();
+        };
+        REQUIRE(node->net->join(plug(), again));
+        return *node;
+    }
+    void cut() {
+        cables.back().first->cut = true;
+        cables.back().second->cut = true;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("net match: a player whose connection drops comes back and takes the match up where it was") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Rig rig(mode);
+        Wired wire{rig};
+        Node& client = wire.connect();
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        play(rig, client, 200);
+        wire.reachable = false;
+        wire.cut();
+        const int before = rig.server->stat("step");
+        play(rig, client, 120);  // two seconds: both wait
+        CHECK(rig.server->stat("step") < before + 40);
+        CHECK(rig.server->info().value("dropped", Json::array()).empty());
+        wire.reachable = true;
+        play(rig, client, 300);
+        rig.step(120);
+        INFO(rig.server->info().dump() << client.info().dump());
+        CHECK(client.net->role() == SessionRole::Client);
+        CHECK(rig.server->info().value("dropped", Json::array()).empty());
+        CHECK(rig.server->stat("step") > before + 200);
+        CHECK(client.stat("step") > before + 200);
+        rig.check_same(*rig.server, client);
+        CHECK(rig.server->x("p1") == doctest::Approx(client.x("p1")));
+    }
+}
+
+TEST_CASE("net match: a player away longer than the match waits is out, and told so when it comes back") {
+    Rig rig(SessionMode::Lockstep);
+    rig.match.dropSeconds = 2;
+    Wired wire{rig};
+    Node& client = wire.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(60);
+    wire.reachable = false;
+    wire.cut();
+    rig.step(240);
+    CHECK(rig.server->info().value("dropped", Json::array()) == Json::array({1}));
+    const int alone = rig.server->stat("step");
+    wire.reachable = true;
+    REQUIRE(rig.until([&] { return client.net->role() == SessionRole::Off; }, 600));
+    const auto info = client.engine.commands().call("net.info", Json::object());
+    CHECK(info.result.value("disconnected", "").find("does not keep a place") != std::string::npos);
+    CHECK(rig.server->stat("step") > alone);
+}

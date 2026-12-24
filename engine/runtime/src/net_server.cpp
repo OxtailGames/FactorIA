@@ -197,7 +197,10 @@ void on_ready(State& s, Peer& peer, BitReader& in) {
     if (generation != peer.generation || peer.ready) return;  // about a scene that is gone
     peer.resume.previous.reset();                             // it has the newest secret
     const bool replayed = peer.watching && s.match && s.match->owns_scene();
-    if (hash != (replayed ? s.match->start_roster() : s.game.netRoster.hash))
+    // A player that lost its connection has its game as it left it, whatever scene the match is in by now.
+    const bool rejoining = peer.resume.returning && s.match && s.match->can_return(peer.id);
+    if (rejoining) s.match->player_back(peer.id);
+    if (!rejoining && hash != (replayed ? s.match->start_roster() : s.game.netRoster.hash))
         return refuse(s, peer, "the scene '" + s.game.currentScene + "' differs between the server and the client");
     peer.ready = true;
     peer.log.full = false;  // what waits for it goes out now: the next time it is away starts with room
@@ -1084,12 +1087,13 @@ void server_disconnected(State& s, std::size_t link, PeerId from, DisconnectReas
         if (p.link != link || p.remote != from) continue;
         // A connection that went silent, not one the client closed: it may be back.
         const bool match = s.match && s.match->owns_scene();
-        if (reason == DisconnectReason::Timeout && !match && server_hold(s, id)) return;
+        if (reason == DisconnectReason::Timeout && (!match || s.match->can_return(id)) && server_hold(s, id)) return;
         return remove_peer(s, id);
     }
 }
 
 void server_left(State& s, std::uint32_t id) {
+    if (s.match && s.match->owns_scene()) return s.match->player_left(id);  // the match says it at a step of its own
     release_ownership(s, id);
     s.emit({NetEvent::Type::Left, id, kNullEntity, 0, {}});
 }
