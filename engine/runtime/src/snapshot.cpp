@@ -4,9 +4,9 @@
 // WHAT HAPPENS TO EVERYTHING THE LOOP CALLS (engine.cpp, run_frame). Captured: input, the UI's interaction state, the
 // looping sounds and music, spline followers, crowds, the wheels handed to the physics, footprints, the built columns of
 // LevelGeometry and SplineMesh, the lines of dialogue seen, the scene's props, the accumulator and the step counter.
-// Rebuilt from the World by the next step (caches): tile rules, spline curves, vehicle families, water and model bounds,
-// geometry caches, character textures. Left as it is: engine_snapshot_left() below says why, member by member, and
-// engine/runtime/tests/test_snapshot_members.cpp holds the list.
+// Also captured: which cells the tile rules were dressed for. Rebuilt from the World by the next step (caches): spline
+// curves, vehicle families, water and model bounds, geometry caches, character textures. Everything else is left as it
+// is. engine/runtime/tests/test_snapshot_members.cpp names every member and fails when one appears.
 #include <format>
 
 #include "fa/core/log.h"
@@ -49,6 +49,10 @@ struct EngineSnapshot::Data {
     std::vector<SplineJunctionState> junctions;
     std::vector<SplineMeshCache::Grave> splineGraves;
     std::uint64_t splineMeshCalls = 0;
+    // Which cells each Tilemap with rules was last dressed for: without it a restore would dress the whole map again,
+    // over the cells a script set by hand.
+    std::unordered_map<std::uint64_t, TileRulesRuntime::State> tileRules;
+    std::uint64_t tileRulesPass = 0;
 
     void take(Engine::Impl& I);
     void put(Engine::Impl& I, const RestoreOptions& options) const;
@@ -103,6 +107,8 @@ void EngineSnapshot::Data::take(Engine::Impl& I) {
     junctions = I.splineMeshes.junctions_;
     splineGraves = I.splineMeshes.graves_;
     splineMeshCalls = I.splineMeshes.calls_;
+    tileRules = I.tileRules.states_;
+    tileRulesPass = I.tileRules.pass_;
 }
 
 void EngineSnapshot::Data::put(Engine::Impl& I, const RestoreOptions& options) const {
@@ -135,6 +141,8 @@ void EngineSnapshot::Data::put(Engine::Impl& I, const RestoreOptions& options) c
     I.splineMeshes.junctions_ = junctions;
     I.splineMeshes.graves_ = splineGraves;
     I.splineMeshes.calls_ = splineMeshCalls;
+    I.tileRules.states_ = tileRules;
+    I.tileRules.pass_ = tileRulesPass;
 
     // The mouths that follow live audio start listening again; what they were told before is of another moment.
     for (auto& [key, live] : I.liveLipSync)
@@ -159,6 +167,8 @@ void EngineSnapshot::Data::put(Engine::Impl& I, const RestoreOptions& options) c
     if (I.renderer) {
         I.renderer->debug().clear();
         I.renderStale = true;
+    } else {
+        I.cpuCameras.refresh(I.world, I.camera_target());  // what camera.screenToWorld reads before the next frame
     }
 }
 
