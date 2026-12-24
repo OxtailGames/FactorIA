@@ -118,7 +118,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "Returns {installed, headset, state, tested, source, manifest, library, runtime: {name, version}, "
          "apiVersion, extensions, system: {name, vendorId, orientationTracking, positionTracking}, views: {count, "
          "width, height, maxWidth, maxHeight}, blendMode, blendModes, spaces, originSpace, floorOrigin, bounds: "
-         "{width, depth}, problem: {message, hint}, origin, camera}; a member is absent when it is not known. "
+         "{width, depth}, images: {api, gpu, format, width, height, count}, problem: {message, hint}, origin, "
+         "camera}; a member is absent when it is not known. "
          "`installed` false: no runtime. `origin` and `camera` are the scene's XROrigin and the entity that follows "
          "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
          "tracked}}. Example: xr.info {}" FA_COMMAND_DETAILS
@@ -130,8 +131,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "answers {headset, replay: true, state} of the recording and asks no runtime; xr.start then succeeds only if "
          "the recording has a headset, and xr.stop, xr.recenter and xr.simulate change nothing. "
          "`stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {\"eye\"} shows them. "
-         "Their pictures do not reach a headset's display yet, and a real session has been tried only with the "
-         "simulated runtime of its tests. See docs/XR.md.",
+         "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
+         "each eye's images and how many there are; absent in the editor, in a run with no window and on Metal, "
+         "OpenGL ES and the web. A real session has been tried only with the simulated runtime of its tests. See "
+         "docs/XR.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");
@@ -144,8 +147,11 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "camera every step and game.on(\"xrState\") hears the state. Fails, and changes nothing, when there is no "
          "runtime, no headset or the runtime cannot make the session. With xr.simulate on it succeeds and keeps the "
          "simulated headset, so a game's own start button can be tried without one. A game may also start at launch: "
-         "factoria.json \"xr\": {\"start\": \"auto\"}. Today a session needs a runtime with headless sessions "
-         "(XR_MND_headless): the engine does not draw to a headset yet. Example: xr.start {}",
+         "factoria.json \"xr\": {\"start\": \"auto\"}. A game window that draws with Direct3D 11, Direct3D 12, "
+         "Vulkan or desktop OpenGL gives the session its pictures (xr.info `images`); it fails when the headset is on "
+         "another GPU than the game draws with, which \"start\": \"auto\" avoids by asking before the graphics "
+         "device is made. Any other session (the editor's, a run with no window) draws nothing into the headset and "
+         "needs a runtime with headless sessions (XR_MND_headless). Example: xr.start {}",
          parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.start");

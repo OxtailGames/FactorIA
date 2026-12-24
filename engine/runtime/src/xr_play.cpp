@@ -402,6 +402,13 @@ Json XrPlay::describe() const {
         out["head"] = Json::object({{"position", vec_json(tracking_.head.position)},
                                     {"rotation", vec_json(tracking_.head.orientation.to_euler_deg())},
                                     {"tracked", tracking_.head.tracked}});
+    if (const xr::Info info = session_ ? session_->info() : xr::Info{}; !info.graphicsApi.empty())
+        out["images"] = Json::object({{"api", info.graphicsApi},
+                                      {"gpu", info.gpu},
+                                      {"format", info.imageFormat},
+                                      {"width", info.imageWidth},
+                                      {"height", info.imageHeight},
+                                      {"count", info.imageCount}});
     if (simulated_) {
         out["views"] = Json::object({{"count", 2}, {"width", simulated_->width}, {"height", simulated_->height}});
         out["refreshRate"] = rounded(simulated_->refreshRate);

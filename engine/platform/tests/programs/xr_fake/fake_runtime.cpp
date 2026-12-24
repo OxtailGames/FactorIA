@@ -411,10 +411,10 @@ XrResult FA_XRAPI_CALL fakeEnumerateViewConfigurationViews(XrInstance instance, 
         typed(out[i].type, XR_TYPE_VIEW_CONFIGURATION_VIEW, "XrViewConfigurationView");
     XrViewConfigurationView view{};
     view.type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
-    view.recommendedImageRectWidth = 1440;
-    view.maxImageRectWidth = 2880;
-    view.recommendedImageRectHeight = 1600;
-    view.maxImageRectHeight = 3200;
+    view.recommendedImageRectWidth = static_cast<std::uint32_t>(option("eyeWidth", 1440));
+    view.maxImageRectWidth = 2 * view.recommendedImageRectWidth;
+    view.recommendedImageRectHeight = static_cast<std::uint32_t>(option("eyeHeight", 1600));
+    view.maxImageRectHeight = 2 * view.recommendedImageRectHeight;
     view.recommendedSwapchainSampleCount = 1;
     view.maxSwapchainSampleCount = 4;
     return enumerate(std::vector<XrViewConfigurationView>(2, view), capacity, count, out);
@@ -440,9 +440,17 @@ XrResult FA_XRAPI_CALL fakeGetFakeGraphicsRequirements(XrInstance instance, XrSy
 // ---------------------------------------------------------------------------
 // Real graphics APIs
 // ---------------------------------------------------------------------------
+// One function per name, so that calls() and fail() tell them apart.
+constexpr char kD3d11Requirements[] = "xrGetD3D11GraphicsRequirementsKHR";
+constexpr char kD3d12Requirements[] = "xrGetD3D12GraphicsRequirementsKHR";
+constexpr char kVulkanRequirements[] = "xrGetVulkanGraphicsRequirementsKHR";
+constexpr char kVulkan2Requirements[] = "xrGetVulkanGraphicsRequirements2KHR";
+constexpr char kGlRequirements[] = "xrGetOpenGLGraphicsRequirementsKHR";
+
+template <const char* Name>
 XrResult FA_XRAPI_CALL fakeGetD3DRequirements(XrInstance instance, XrSystemId system, void* requirements) {
-    FA_XR_ENTER("xrGetD3DGraphicsRequirementsKHR");
-    if (!system_ok(instance, system, "xrGetD3DGraphicsRequirementsKHR")) return XR_ERROR_SYSTEM_INVALID;
+    FA_XR_ENTER(Name);
+    if (!system_ok(instance, system, Name)) return XR_ERROR_SYSTEM_INVALID;
     auto* out = static_cast<XrGraphicsRequirementsD3DKHR*>(requirements);
     out->adapterLuid = g.adapter;
     out->minFeatureLevel = 0xb000;
@@ -451,9 +459,10 @@ XrResult FA_XRAPI_CALL fakeGetD3DRequirements(XrInstance instance, XrSystemId sy
 }
 
 // Vulkan (and OpenGL, of the same layout): a lowest version and no highest.
+template <const char* Name>
 XrResult FA_XRAPI_CALL fakeGetVersionRequirements(XrInstance instance, XrSystemId system, void* requirements) {
-    FA_XR_ENTER("xrGetGraphicsRequirementsKHR");
-    if (!system_ok(instance, system, "xrGetGraphicsRequirementsKHR")) return XR_ERROR_SYSTEM_INVALID;
+    FA_XR_ENTER(Name);
+    if (!system_ok(instance, system, Name)) return XR_ERROR_SYSTEM_INVALID;
     auto* out = static_cast<XrGraphicsRequirementsVulkanKHR*>(requirements);
     out->minApiVersionSupported = make_version(1, static_cast<std::uint32_t>(option("vulkanMinMinor", 0)), 0);
     out->maxApiVersionSupported = make_version(9, 0, 0);
@@ -1106,14 +1115,14 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     const char* vulkan1 = XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
     const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
     const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
-    if (give(d3d11, "xrGetD3D11GraphicsRequirementsKHR", &fakeGetD3DRequirements) ||
-        give(d3d12, "xrGetD3D12GraphicsRequirementsKHR", &fakeGetD3DRequirements) ||
-        give(gl, "xrGetOpenGLGraphicsRequirementsKHR", &fakeGetVersionRequirements) ||
-        give(vulkan1, "xrGetVulkanGraphicsRequirementsKHR", &fakeGetVersionRequirements) ||
+    if (give(d3d11, kD3d11Requirements, &fakeGetD3DRequirements<kD3d11Requirements>) ||
+        give(d3d12, kD3d12Requirements, &fakeGetD3DRequirements<kD3d12Requirements>) ||
+        give(gl, kGlRequirements, &fakeGetVersionRequirements<kGlRequirements>) ||
+        give(vulkan1, kVulkanRequirements, &fakeGetVersionRequirements<kVulkanRequirements>) ||
         give(vulkan1, "xrGetVulkanInstanceExtensionsKHR", &fakeGetVulkanInstanceExtensions) ||
         give(vulkan1, "xrGetVulkanDeviceExtensionsKHR", &fakeGetVulkanDeviceExtensions) ||
         give(vulkan1, "xrGetVulkanGraphicsDeviceKHR", &fakeGetVulkanGraphicsDevice) ||
-        give(vulkan2, "xrGetVulkanGraphicsRequirements2KHR", &fakeGetVersionRequirements) ||
+        give(vulkan2, kVulkan2Requirements, &fakeGetVersionRequirements<kVulkan2Requirements>) ||
         give(vulkan2, "xrCreateVulkanInstanceKHR", &fakeCreateVulkanInstance) ||
         give(vulkan2, "xrCreateVulkanDeviceKHR", &fakeCreateVulkanDevice) ||
         give(vulkan2, "xrGetVulkanGraphicsDevice2KHR", &fakeGetVulkanGraphicsDevice2))
