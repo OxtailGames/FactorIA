@@ -561,7 +561,7 @@ GeoCacheMesh cache_mesh(const Posed& p, const Rgba& top) {
         m.uvs[i] = uvs[i] * p.uvScale.x;
         m.uvs[i + 1] = uvs[i + 1] * p.uvScale.y;
     }
-    m.indices = p.model.indices();
+    const std::vector<std::uint32_t>& indices = p.model.indices();
     std::vector<float> colors = p.model.colors();
     bool white = true;
     const std::vector<render::BakeSubmesh>& parts = p.model.submeshes();
@@ -573,7 +573,17 @@ GeoCacheMesh cache_mesh(const Posed& p, const Rgba& top) {
                 value *= top[c] > 0.0f ? p.colors[i][c] / top[c] : 1.0f;
                 white = white && value >= 1.0f - 0.5f / 255.0f;
             }
-        m.submeshes.push_back({p.slots[i], part.firstIndex, part.indexCount});
+        // One run of triangles per material slot, however many parts of the model share it (a car's four wheels): the
+        // format has no more submeshes than slots, and what told the parts apart is in the vertices.
+        if (std::find(p.slots.begin(), p.slots.begin() + std::ptrdiff_t(i), p.slots[i]) !=
+            p.slots.begin() + std::ptrdiff_t(i))
+            continue;
+        const std::uint32_t start = std::uint32_t(m.indices.size());
+        for (std::size_t k = i; k < parts.size(); ++k)
+            if (p.slots[k] == p.slots[i])
+                m.indices.insert(m.indices.end(), indices.begin() + std::ptrdiff_t(parts[k].firstIndex),
+                                 indices.begin() + std::ptrdiff_t(parts[k].firstIndex + parts[k].indexCount));
+        m.submeshes.push_back({p.slots[i], start, std::uint32_t(m.indices.size()) - start});
     }
     if (!white) m.colors = std::move(colors);
     return m;

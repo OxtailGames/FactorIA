@@ -91,6 +91,7 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `retro3dFilter` | enum: linear \| nearest | `"linear"` | Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear (default) = smooth, nearest = hard pixels. (since 0.46.0) |
 | `retro3dColorDepth` | int | `0` | Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8. Range 0..8. (since 0.46.0) |
 | `retro3dColorDither` | bool | `false` | Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0. (since 0.46.0) |
+| `skidMarkPoints` | int | `4000` | Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. 4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, "Feel"). Range 0..20000. (since 0.80.0) |
 
 ## Spline
 

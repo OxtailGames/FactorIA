@@ -269,3 +269,116 @@ Takes away the joint of the hold on `bone`, or every hold without it. The part k
 | `entity` | string | yes | A character with a Ragdoll, or one of its bodies (id or name). |
 | `bone` | string | no | The held bone to let go of. Default: the body `entity` names, else all. |
 
+## `vehicle.hitch` (modifies state)
+
+Since 0.80.0.
+
+Couple a trailer to a tractor that stands at it.
+
+Capabilities: read, state
+
+Joins `entity` (a trailer or a tractor) with the nearest free hitch within `range` metres, or with `other`. A tractor's hitch is a child entity named 'hitch'; a trailer's coupling is the anchor of its Joint3D (ball or sixDof, broken or connected to nothing) or a child named 'coupling', which gets a ball joint. Nothing jumps: the hitch point slides the two together. A trailer with no engine then takes the brakes of the tractor. Fails, changing nothing, when nothing is in range or the trailer is turned past its joint's limits. Example: vehicle.hitch {"entity": "truck"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle: the trailer or the tractor. |
+| `other` | string | no | The vehicle to couple it with. Default: the nearest one. |
+| `range` | number | no | Metres between hitch and coupling that still couple: 0..5, default 1. |
+
+## `vehicle.info`
+
+Since 0.80.0.
+
+What a vehicle is doing and, when it does not move, why.
+
+Capabilities: read
+
+For the vehicle on `entity`, or every vehicle of the scene without it: speed (m/s and km/h, negative backwards), rpm, gear, the inputs, whether it sleeps and each wheel (axle, whether it steers, drives and takes the handbrake, grounded, surface, load in N, slip); a boat has its propellers (power, thrust in N, immersion) and sails (boom angle, force) instead. `why` lists what keeps a still vehicle from moving (no throttle, neutral, handbrake, no driven wheel on the ground...). Ask it first when a vehicle does not move. Loads, compression and surfaces are those of the last fixed step. Example: vehicle.info {"entity": "car"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity (id or name) with a Vehicle. Default: every vehicle. |
+
+## `vehicle.set` (modifies state)
+
+Since 0.80.0.
+
+Drive a vehicle from a tool or a script, or put it back on its wheels.
+
+Capabilities: read, state
+
+Writes what the driver asks: throttle, brake, handbrake and clutch (0..1), steer (-1 left..1 right) and gear (an automatic: -1 reverse, 0 neutral, 1 drive; a manual: the gear). They stay until written again; an input that Vehicle.inputActions names is overwritten by the player's device every step (the reply lists those in `overridden`). `upright` puts it on its wheels, still, keeping its heading; `position` and `yaw` teleport it there, still. `wheel` with `enabled` takes a wheel off or puts it back. `pitch`, `roll`, `flaps`, `climb`, `engine`, `arcade`, `aimYaw` and `aimPitch` write the Aircraft component of an aircraft. Example: vehicle.set {"entity": "car", "throttle": 1, "steer": -0.3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `throttle` | number | no | 0..1. |
+| `brake` | number | no | 0..1. |
+| `steer` | number | no | -1 full left .. 1 full right. |
+| `handbrake` | number | no | 0..1. |
+| `clutch` | number | no | Clutch pedal 0..1 (1 = pressed). |
+| `gear` | integer | no | -1 reverse, 0 neutral, 1.. a gear (automatic: 1 = drive). |
+| `upright` | boolean | no | Put it back on its wheels, still, where it is. |
+| `position` | array | no | Teleport here [x, y, z] (world), upright and still. |
+| `yaw` | number | no | Heading in degrees for upright or position. |
+| `pitch` | number | no | Aircraft: -1 nose down .. 1 nose up. |
+| `roll` | number | no | Aircraft: -1 left .. 1 right. |
+| `flaps` | number | no | Aircraft: flaps 0..1. |
+| `climb` | number | no | Rotorcraft: -1 go down .. 1 go up. |
+| `engine` | boolean | no | Aircraft: false stops the rotors (they autorotate). |
+| `arcade` | boolean | no | Aircraft: the nose goes to aimYaw and aimPitch. |
+| `aimYaw` | number | no | Arcade heading in degrees. |
+| `aimPitch` | number | no | Arcade climb angle in degrees, -90..90. |
+| `wheel` | string | no | A wheel of the vehicle (id or name), with `enabled`. |
+| `enabled` | boolean | no | With `wheel`: false takes the wheel off. |
+
+## `vehicle.telemetry` (modifies state)
+
+Since 0.80.0.
+
+Record what a vehicle does, step by step, and summarise it.
+
+Capabilities: read, state
+
+The first call on `entity` starts recording (one sample per fixed step, the last `buffer` seconds kept); drive and step the game, then call it again. The reply's `summary` has top and mean speed, distance, rpm, gear changes, g, the best 0-100 km/h, braking distance, laps and per wheel load, travel, time on the bump stop or in the air and slip, so rows are rarely needed. `channels` and `format` ("json" or "csv") add them; `every` keeps one in n; `path` writes them to a project file (.csv or .json). `record`: true starts afresh, false reads and stops. Channels: speed (m/s), speedKmh, rpm, gear, throttle, brake, handbrake, clutch, steer, steeringAngle, accelLong, accelLat, x, y, z, all; per wheel: load, slipRatio, slipAngle, compression, grounded, surface, angularSpeed, wheelAngle, longitudinal, lateral (or "wheel_fl.load"). Example: vehicle.telemetry {"entity": "car", "seconds": 10, "channels": ["speedKmh", "load"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `record` | boolean | no | true starts a new recording, false reads what there is and stops. |
+| `buffer` | number | no | Seconds kept, when a recording starts (1..600, default 60; at time.scale 1). |
+| `seconds` | number | no | Only the last seconds of what is kept. |
+| `channels` | array | no | Values to return as rows (time is always one). |
+| `every` | integer | no | One row in this many (a long reply raises it by itself). |
+| `format` | string ["json","csv"] | no | Return rows as columns + rows, or as CSV text. |
+| `path` | string | no | Project file to write the rows to (.csv or .json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `lapRadius` | number | no | m: a lap is a return this close to where the window starts (default 10). |
+
+## `vehicle.tune_report`
+
+Since 0.80.0.
+
+Check how a vehicle is set up and say what to change.
+
+Capabilities: read
+
+Checks the Vehicle and Wheel values of `entity` and test-drives a copy of it on a flat road in a world of its own (yours is not touched): standing, full throttle, braking and a tightening circle. `findings` say in words what is wrong (bottoming out, top speed limited by gearing, a wheel lifting, under or oversteer, springs too stiff for the step...) with the `field` to change; `measured` has 0-100 km/h, top speed, braking distance, cornering g and balance. The road is dry asphalt and the collider of a mesh is its box. Example: vehicle.tune_report {"entity": "car"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+
+## `vehicle.unhitch` (modifies state)
+
+Since 0.80.0.
+
+Uncouple a trailer.
+
+Capabilities: read, state
+
+Uncouples `entity` from the vehicle that pulls it; when nothing pulls it, every trailer coupled to it. The joint stays on the trailer, broken, and vehicle.hitch couples it again. A trailer left with no engine holds its handbrake. Example: vehicle.unhitch {"entity": "truck"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle: the trailer or the tractor. |
+

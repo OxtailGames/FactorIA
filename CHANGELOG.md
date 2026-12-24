@@ -60,7 +60,12 @@ driving aids, telemetry and a report that says what to tune. The new `3d-racing`
 - 3D bodies: `RigidBody3D.centerOfMass` and `inertiaScale` for any body that turns; scripts read
   `physics.isSleeping(entity)` in 2D and 3D.
 - `project.validate` checks wheels without a vehicle, a suspension too stiff for the step, a vehicle that would roll
-  over and unknown surface names, and accepts the provenance that `vehicle.create` and `model.bake_cache` write.
+  over and unknown surface names.
 - A scene now loads back the read-only fields the engine saves.
+- What the engine makes out of your files says where it came from: the parts `vehicle.create` splits out of a model and
+  the caches `model.bake_cache` records carry the model's record of `assets.json` (origin, AI use, license, author,
+  attribution) into the credits and the AI disclosure. `assets.check_licenses` no longer warns about a `license` that is
+  already an SPDX id, as the engine's generators write it.
+- `model.bake_cache` records models whose parts share materials (a car's four wheels); it refused them.
 - Docs: docs/VEHICLES.md, and AI guide 9.21.4, from a model to a car that drives, sounds and races, and the same for a
   boat, a plane and a tank. New benchmarks `vehicle.driving_1`, `driving_20`, `driving_100` and `parked_100`.
