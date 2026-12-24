@@ -274,6 +274,10 @@ public:
     }
 
     std::size_t pending_count() const override { return pending_.size(); }
+    Address peer_address(PeerId peer) const override {
+        const auto it = peers_.find(peer);
+        return it == peers_.end() || it->second.reported ? Address{} : it->second.address;
+    }
 
 private:
     struct Peer {
@@ -623,6 +627,9 @@ public:
 
     std::vector<PeerId> peers() const override {
         return state_ == State::Open ? std::vector<PeerId>{1} : std::vector<PeerId>{};
+    }
+    Address peer_address(PeerId peer) const override {
+        return peer == 1 && state_ == State::Open ? server_ : Address{};
     }
     std::optional<PeerStats> stats(PeerId peer) const override {
         if (peer != 1 || state_ != State::Open) return std::nullopt;

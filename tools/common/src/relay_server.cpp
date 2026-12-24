@@ -1,0 +1,348 @@
+#include "fa/tooling/relay_server.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "fa/core/crypto.h"
+
+namespace fa {
+
+namespace relay = net::relay;
+
+namespace {
+
+constexpr u64 kCookieSlotUs = 10'000'000;
+constexpr int kDatagramsPerEntrance = 4096;  // per update
+
+u64 to_us(double seconds) { return u64(std::clamp(seconds, 1.0, 1e7) * 1e6); }
+
+}  // namespace
+
+bool RelayServer::Bucket::take(u64 nowUs, double perSecond, double burst, double amount) {
+    if (!used) {
+        tokens = burst;
+        atUs = nowUs;
+        used = true;
+    }
+    tokens = std::min(burst, tokens + perSecond * double(nowUs - atUs) / 1e6);
+    atUs = nowUs;
+    if (tokens < amount) return false;
+    tokens -= amount;
+    return true;
+}
+
+Result<std::unique_ptr<RelayServer>> RelayServer::make(const RelayConfig& config,
+                                                       std::vector<std::unique_ptr<net::DatagramSocket>> entrances) {
+    if (entrances.empty() ||
+        std::any_of(entrances.begin(), entrances.end(), [](const auto& e) { return e == nullptr; }))
+        return make_error("relay: no socket to listen on");
+    std::array<u8, 32> secret{};
+    auto random = crypto::random_bytes(secret);
+    if (!random.ok()) return random.error();
+    return std::unique_ptr<RelayServer>(new RelayServer(config, std::move(entrances), secret));
+}
+
+RelayServer::RelayServer(const RelayConfig& config, std::vector<std::unique_ptr<net::DatagramSocket>> entrances,
+                         const std::array<u8, 32>& secret)
+    : config_(config), entrances_(std::move(entrances)), secret_(secret) {
+    config_.maxPeersPerRoom = std::clamp(config_.maxPeersPerRoom, 1, int(relay::kMaxRoomPeers));
+}
+
+RelayServer::~RelayServer() {
+    for (const auto& [id, s] : sessions_) deny(s.entrance, s.address, s.nonce, relay::Denial::Busy);
+    for (auto& e : entrances_) e->flush();
+    crypto::secure_zero(secret_);
+    crypto::secure_zero(config_.token.data(), config_.token.size());
+}
+
+RelayCounts RelayServer::counts() const {
+    RelayCounts out = counts_;
+    out.rooms = rooms_.size();
+    out.peers = sessions_.size() - rooms_.size();
+    return out;
+}
+
+std::size_t RelayServer::update(u64 nowUs) {
+    now_ = std::max(now_, nowUs);
+    std::size_t arrived = 0;
+    std::vector<net::Address> gone;
+    for (std::size_t i = 0; i < entrances_.size(); ++i) {
+        entrances_[i]->advance(now_);
+        net::Address from;
+        for (int n = 0; n < kDatagramsPerEntrance && entrances_[i]->receive(from, raw_); ++n) {
+            ++arrived;
+            handle(i, from);
+        }
+        // A stream that closed keeps its place until it has been silent: its owner may come back on another.
+        gone.clear();
+        entrances_[i]->take_closed(gone);
+    }
+    if (now_ - sweptUs_ < 100'000 && sweptUs_ != 0) {
+        for (auto& e : entrances_) e->flush();
+        return arrived;
+    }
+    sweptUs_ = now_;
+    std::vector<u64> idle;
+    for (const auto& [id, s] : sessions_)
+        if (now_ - s.heardUs >= to_us(config_.idleSeconds)) idle.push_back(id);
+    for (const u64 id : idle) remove(id);
+    for (auto& e : entrances_) e->flush();
+    return arrived;
+}
+
+void RelayServer::reply(std::size_t entrance, const net::Address& to, const relay::Message& message) {
+    relay::encode(message, out_);
+    entrances_[entrance]->send(to, out_);
+}
+
+void RelayServer::deny(std::size_t entrance, const net::Address& to, const relay::Id& nonce, relay::Denial reason) {
+    relay::Message m;
+    m.type = relay::Type::Denied;
+    m.nonce = nonce;
+    m.reason = u8(reason);
+    reply(entrance, to, m);
+}
+
+relay::Id RelayServer::cookie(std::size_t entrance, const net::Address& from, const relay::Id& nonce, u32 slot) const {
+    std::vector<u8> bytes;
+    bytes.push_back(u8(entrance));
+    bytes.push_back(u8(from.family));
+    bytes.insert(bytes.end(), from.ip.begin(), from.ip.end());
+    for (int i = 0; i < 2; ++i) bytes.push_back(u8(from.port >> (8 * i)));
+    for (int i = 0; i < 4; ++i) bytes.push_back(u8(from.scope >> (8 * i)));
+    for (int i = 0; i < 4; ++i) bytes.push_back(u8(slot >> (8 * i)));
+    bytes.insert(bytes.end(), nonce.begin(), nonce.end());
+    const crypto::Digest mac = crypto::hmac_sha256(secret_, bytes);
+    relay::Id out{};
+    std::memcpy(out.data(), mac.data(), out.size());
+    return out;
+}
+
+RelayServer::Session* RelayServer::session_of(std::size_t entrance, const net::Address& from, u64 id) {
+    const auto it = sessions_.find(id);
+    if (it == sessions_.end() || it->second.entrance != entrance || it->second.address != from) return nullptr;
+    return &it->second;
+}
+
+void RelayServer::handle(std::size_t entrance, const net::Address& from) {
+    if (!relay::decode(raw_, in_)) return;
+    switch (in_.type) {
+        case relay::Type::Hello: {
+            relay::Message m;
+            m.type = relay::Type::Challenge;
+            m.nonce = in_.nonce;
+            m.cookieSlot = u32(now_ / kCookieSlotUs);
+            m.cookie = cookie(entrance, from, in_.nonce, m.cookieSlot);
+            reply(entrance, from, m);
+            return;
+        }
+        case relay::Type::Create:
+        case relay::Type::Join: ask(entrance, from); return;
+        default: break;
+    }
+    Session* s = session_of(entrance, from, in_.session);
+    if (!s) return;
+    if (in_.type == relay::Type::Data) {
+        Room& room = rooms_.at(s->code);
+        const double rate = std::max(config_.maxPacketsPerSecond, 1);
+        const double bytesRate = double(std::max<u64>(config_.maxBytesPerSecondPerRoom, 1));
+        const Session* to = nullptr;
+        if (!s->host) {
+            to = &sessions_.at(room.host);
+        } else {
+            for (const u64 id : room.clients)
+                if (sessions_.at(id).slot == in_.slot) to = &sessions_.at(id);
+        }
+        s->heardUs = now_;
+        if (!to) return;
+        if (!s->packets.take(now_, rate, rate) ||
+            !room.bytes.take(now_, bytesRate, std::max(bytesRate, 65536.0), double(in_.payload.size()))) {
+            ++counts_.droppedOverLimit;
+            return;
+        }
+        relay::encode_data(0, s->host ? u16(0) : s->slot, in_.payload, out_);
+        counts_.forwardedBytes += in_.payload.size();
+        entrances_[to->entrance]->send(to->address, out_);
+    } else if (in_.type == relay::Type::Ping) {
+        s->heardUs = now_;
+        s->direct = in_.direct;
+        if (s->host) {
+            tell_host(rooms_.at(s->code));
+        } else {
+            relay::Message m;
+            m.type = relay::Type::Pong;
+            m.session = in_.session;
+            reply(entrance, from, m);
+        }
+    } else if (in_.type == relay::Type::Leave) {
+        remove(in_.session);
+    }
+}
+
+bool RelayServer::punching(const Session& host, const Session& client) const {
+    return host.punch && client.punch && entrances_[host.entrance]->transport_kind() == "udp" &&
+           entrances_[client.entrance]->transport_kind() == "udp";
+}
+
+void RelayServer::welcome(u64 id) {
+    const Session& s = sessions_.at(id);
+    const Room& room = rooms_.at(s.code);
+    relay::Message m;
+    m.type = relay::Type::Welcome;
+    m.nonce = s.nonce;
+    m.session = id;
+    m.code = s.code;
+    m.seen = s.address;
+    if (!s.host && punching(sessions_.at(room.host), s)) {
+        m.other = sessions_.at(room.host).address;
+        m.token = s.token;
+    }
+    reply(s.entrance, s.address, m);
+}
+
+void RelayServer::tell_host(const Room& room) {
+    const Session& host = sessions_.at(room.host);
+    relay::Message m;
+    m.type = relay::Type::Peers;
+    m.session = room.host;
+    for (const u64 id : room.clients) {
+        const Session& s = sessions_.at(id);
+        relay::PeerEntry e;
+        e.slot = s.slot;
+        e.member = s.member;
+        if (punching(host, s)) {
+            e.punch = s.address;
+            e.token = s.token;
+        }
+        m.peers.push_back(e);
+    }
+    reply(host.entrance, host.address, m);
+}
+
+void RelayServer::ask(std::size_t entrance, const net::Address& from) {
+    const u32 slot = u32(now_ / kCookieSlotUs);
+    if (in_.cookieSlot != slot && in_.cookieSlot + 1 != slot) return;
+    const relay::Id expected = cookie(entrance, from, in_.nonce, in_.cookieSlot);
+    if (!crypto::constant_time_equal(expected, in_.cookie)) return;
+    // From here the sender is known to receive at this address.
+    const auto here = std::make_pair(entrance, from);
+    if (const auto known = byAddress_.find(here); known != byAddress_.end()) {
+        if (sessions_.at(known->second).nonce == in_.nonce) return welcome(known->second);  // asked again
+        remove(known->second);  // the same address starts over
+    }
+    const auto refuse = [&](relay::Denial reason) {
+        ++counts_.refused;
+        deny(entrance, from, in_.nonce, reason);
+    };
+    u64 hash = u64(from.family);
+    for (std::size_t i = 0; i < from.host_bytes(); ++i) hash = (hash ^ from.ip[i]) * 1099511628211ull;
+    const double perMinute = std::max(config_.maxTriesPerMinute, 1);
+    if (!tries_[std::size_t(hash % tries_.size())].take(now_, perMinute / 60.0, perMinute))
+        return refuse(relay::Denial::TooManyTries);
+
+    const bool host = in_.type == relay::Type::Create;
+    if (host && !config_.token.empty()) {
+        const auto proof = relay::create_proof(config_.token, in_.cookie, in_.nonce);
+        if (!crypto::constant_time_equal(proof, in_.proof)) return refuse(relay::Denial::BadToken);
+    }
+    std::string code = in_.code;
+    auto room = code.empty() ? rooms_.end() : rooms_.find(code);
+    u64 replaced = 0;
+    if (host && room != rooms_.end()) {
+        // Only the host that made it takes it back.
+        if (sessions_.at(room->second.host).member != in_.member) return refuse(relay::Denial::CodeTaken);
+        replaced = room->second.host;
+    } else if (!host) {
+        if (room == rooms_.end()) return refuse(relay::Denial::NoRoom);
+        for (const u64 id : room->second.clients)
+            if (sessions_.at(id).member == in_.member) replaced = id;
+        if (replaced == 0 && int(room->second.clients.size()) >= room->second.maxPeers)
+            return refuse(relay::Denial::RoomFull);
+    }
+    std::size_t sameHost = 0;
+    for (const auto& [id, s] : sessions_) sameHost += id != replaced && s.address.same_host(from) ? 1u : 0u;
+    if (sameHost >= std::size_t(std::max(config_.maxConnectionsPerAddress, 0))) return refuse(relay::Denial::Busy);
+    if (host && replaced == 0 && rooms_.size() >= std::size_t(std::max(config_.maxRooms, 0)))
+        return refuse(relay::Denial::Busy);
+
+    u64 id = 0;
+    std::array<u8, 8> random{};
+    Session s;
+    s.entrance = entrance;
+    s.address = from;
+    s.member = in_.member;
+    s.nonce = in_.nonce;
+    s.host = host;
+    s.punch = in_.punch;
+    s.heardUs = now_;
+    if (!crypto::random_bytes(s.token).ok()) return;
+    while (id == 0 || sessions_.count(id) != 0) {
+        if (!crypto::random_bytes(random).ok()) return;
+        std::memcpy(&id, random.data(), sizeof id);
+    }
+    while (host && code.empty()) {
+        std::array<u8, relay::kCodeLength> letters{};
+        if (!crypto::random_bytes(letters).ok()) return;
+        std::string made;
+        for (const u8 b : letters) made += relay::kCodeLetters[b % relay::kCodeLetters.size()];
+        if (rooms_.count(made) == 0) code = made;
+    }
+    s.code = code;
+    if (host) {
+        Room& made = rooms_[code];
+        if (replaced != 0) {
+            byAddress_.erase({sessions_.at(replaced).entrance, sessions_.at(replaced).address});
+            sessions_.erase(replaced);
+        }
+        made.host = id;
+        made.maxPeers = std::clamp(int(in_.maxPeers), 1, config_.maxPeersPerRoom);
+    } else {
+        Room& into = room->second;
+        if (replaced != 0) {
+            s.slot = sessions_.at(replaced).slot;
+            byAddress_.erase({sessions_.at(replaced).entrance, sessions_.at(replaced).address});
+            sessions_.erase(replaced);
+            std::erase(into.clients, replaced);
+        } else {
+            const auto used = [&](u16 n) {
+                return std::any_of(into.clients.begin(), into.clients.end(),
+                                   [&](u64 c) { return sessions_.at(c).slot == n; });
+            };
+            while (into.nextSlot == 0 || used(into.nextSlot)) ++into.nextSlot;
+            s.slot = into.nextSlot++;
+        }
+        into.clients.push_back(id);
+    }
+    sessions_.emplace(id, std::move(s));
+    byAddress_[here] = id;
+    welcome(id);
+    tell_host(rooms_.at(code));
+}
+
+void RelayServer::remove(u64 id) {
+    const auto it = sessions_.find(id);
+    if (it == sessions_.end()) return;
+    const std::string code = it->second.code;
+    if (it->second.host) return close_room(code);
+    byAddress_.erase({it->second.entrance, it->second.address});
+    sessions_.erase(it);
+    Room& room = rooms_.at(code);
+    std::erase(room.clients, id);
+    tell_host(room);
+}
+
+void RelayServer::close_room(const std::string& code) {
+    const auto it = rooms_.find(code);
+    if (it == rooms_.end()) return;
+    std::vector<u64> all = it->second.clients;
+    all.push_back(it->second.host);
+    for (const u64 id : all) {
+        const Session& s = sessions_.at(id);
+        deny(s.entrance, s.address, s.nonce, relay::Denial::NoRoom);
+        byAddress_.erase({s.entrance, s.address});
+        sessions_.erase(id);
+    }
+    rooms_.erase(it);
+}
+
+}  // namespace fa
