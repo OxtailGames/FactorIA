@@ -57,7 +57,9 @@ What it starts from:
   and builds the entity from them. The model itself is only read. Materials are kept, and the textures packed inside the
   model are written into `dir` too. A texture the model keeps in a file of its own is not copied: the new files point at
   it, and one outside the project is left out with a warning. Skins, animations, cameras and lights are not carried
-  over. Only glTF is split: any other mesh on the entity stays as it is, with a warning.
+  over. Only glTF is split: any other mesh on the entity stays as it is, with a warning. In `assets.json` each written
+  file carries the origin, AI use, license and authorship recorded for the model, and names it in `derivedFrom`; a model
+  with no record gives `imported`, with nothing else claimed about it.
 - **An entity with parts as children** (`entity` with mesh children). Nothing is written to disk: each wheel's parts move
   under a new pivot, which the `Wheel` names as its `visual`. A model that a child shows is not split from above: when
   the child shows `model`, or (with no `model`) a glTF with wheels in it, the error says which `entity` to pass.

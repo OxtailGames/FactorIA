@@ -36,7 +36,8 @@ factoria call --no-graphics play.auto '{"seconds":150}'
 
 - A lap counts when the car has gone round the whole line. The progress only moves while the car is on the road, so
   cutting across the grass or driving backwards gains nothing: the screen says "BACK TO THE TRACK".
-- The best lap is saved (`storage` key `bestLap`) and shown under the time.
+- The best lap is saved (`storage` key `bestLap:` and a short name of the circuit's shape) and shown under the time.
+  Change the `Spline` of the track and the race starts without a record; the old one stays with the old shape.
 - A rival that is stuck for four seconds is put back on the road.
 
 ## Change it

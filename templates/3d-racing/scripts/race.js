@@ -38,7 +38,10 @@ export default class Race extends Behaviour {
     /** "lights" (on the grid), "racing" or "finished" (the player crossed the line). */
     this.state = "lights";
     this.ticks = 0;
-    this.best = storage.get("bestLap", null);
+    // The record belongs to this circuit: a changed track starts without one.
+    this.recordKey = `bestLap:${this.track.key}`;
+    const saved = storage.get(this.recordKey, null);
+    this.best = Number.isFinite(saved) && saved > 0 ? saved : null;
     this.messageUntil = 0;
     /** true = something else writes the player's inputs (the bot). */
     this.autopilot = false;
@@ -124,7 +127,7 @@ export default class Race extends Behaviour {
     audio.play("assets/audio/beep.wav", { pitch: 1.5 });
     if (this.best === null || lapTime < this.best) {
       this.best = lapTime;
-      storage.set("bestLap", lapTime);
+      storage.set(this.recordKey, lapTime);
       this.message(`BEST LAP  ${clock(lapTime)}`, 2.5);
     } else {
       this.message(`LAP  ${clock(lapTime)}`, 2);

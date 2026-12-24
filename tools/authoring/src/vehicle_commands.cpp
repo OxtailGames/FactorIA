@@ -329,7 +329,7 @@ Claim claim_files(std::vector<NewFile>& files, const std::string& folder, const 
         };
         if (said("tool") != "vehicle.create")
             claim.foreign = f.path;
-        else if (said("source") != source || users.any(folder))
+        else if (said("derivedFrom") != source || users.any(folder))
             claim.other = f.path;
         else
             claim.differs = f.path;
@@ -945,8 +945,9 @@ Plan make_plan(Engine::Impl& I, const Request& r, const View& v) {
         p.localUnit = s.mode == Mode::Split ? entity : entity * float(r.scale);
         // The entity turns with the art it already shows, so that it looks as it did. A `model` it did not show (on a
         // vehicle of the simple shapes, or an empty entity) is turned to the entity's own front instead.
-        const bool shown = s.mode != Mode::Split ||
-                           (v.renderer.is_object() && v.renderer.contains("mesh") && v.renderer["mesh"] == s.path);
+        // (With fromModel, v.renderer is what the earlier run made up for the wheel search: the entity had none.)
+        const bool shown = s.mode != Mode::Split || (!setup_flag(v.setup, "fromModel") && v.renderer.is_object() &&
+                                                     v.renderer.contains("mesh") && v.renderer["mesh"] == s.path);
         p.entityTurn = p.grounded || !shown ? 0 : p.yaw;
         for (const vehicle_fit::Wheel& found : s.found.wheels) {
             PlanWheel w;
@@ -2386,19 +2387,30 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         built = build(I, j, r, v, p, out);
         for (const NewFile& f : out.sounds) {
             // Made by the engine's own code, with no model behind it: "original", as sfx.render records.
-            const Json provenance = {
-                {"origin", "original"}, {"ai", false}, {"date", assets::today()}, {"tool", "vehicle.create"}};
+            const Json provenance = {{"origin", "original"},    {"ai", false},          {"license", "CC0-1.0"},
+                                     {"licenseId", "CC0-1.0"},  {"author", "factoria"}, {"date", assets::today()},
+                                     {"tool", "vehicle.create"}};
             if (auto u = assets::update_entry(f.path, [&](Json& e) { e["provenance"] = provenance; }); !u.ok())
                 throw CommandError("failed", "assets.json was not updated: " + u.error().message, u.error().hint);
         }
+        // Split out of the user's model: what its record says about who made it holds for them too.
+        Json derived = {{"origin", "imported"},
+                        {"date", assets::today()},
+                        {"tool", "vehicle.create"},
+                        {"derivedFrom", p.source.path}};
+        if (!out.files.empty()) inherit_provenance(derived, {p.source.path});
         for (const NewFile& f : out.files) {
-            if (f.existed && f.before == f.bytes) continue;  // not written: whose it is stays as it was
-            const Json provenance = {{"origin", "original"},
-                                     {"ai", false},
-                                     {"date", assets::today()},
-                                     {"tool", "vehicle.create"},
-                                     {"source", p.source.path}};
-            if (auto u = assets::update_entry(f.path, [&](Json& e) { e["provenance"] = provenance; }); !u.ok())
+            // A file that was there already and did not change keeps its record, unless it is this command's own split
+            // of this model: then it follows what the model's record says now.
+            if (f.existed && f.before == f.bytes) {
+                const Json entry = assets::entry(f.path);
+                const auto made = entry.find("provenance");
+                if (made == entry.end() || !made->is_object() ||
+                    made->value("tool", Json()) != Json("vehicle.create") ||
+                    made->value("derivedFrom", Json()) != Json(p.source.path))
+                    continue;
+            }
+            if (auto u = assets::update_entry(f.path, [&](Json& e) { e["provenance"] = derived; }); !u.ok())
                 throw CommandError("failed", "assets.json was not updated: " + u.error().message, u.error().hint);
         }
     } catch (const CommandError&) {  // all or nothing

@@ -14,6 +14,14 @@ export class Track {
     this.points = sampled.samples.map((s) => ({ d: s.distance, x: s.position[0], z: s.position[2] }));
   }
 
+  /** A short name of the circuit's shape, to keep records by: it changes when the road does. */
+  get key() {
+    let hash = 0x811c9dc5;
+    for (const p of this.points)
+      for (const v of [p.x, p.z]) hash = Math.imul(hash ^ Math.round(v * 10), 0x01000193) >>> 0;
+    return hash.toString(16);
+  }
+
   /** A distance brought into 0..length. */
   wrap(d) {
     return ((d % this.length) + this.length) % this.length;
@@ -71,19 +79,16 @@ export class Track {
   }
 }
 
-/** The unit direction a car faces on the ground, from where its wheels are: [x, z]. */
+/**
+ * The unit direction a car faces on the ground: [x, z]. A car's front is its local -Z, whatever wheels it has. Cars are
+ * root entities here, so `rotation` (like `position`) is the world's.
+ */
 export function headingOf(car) {
-  let x = 0;
-  let z = 0;
-  for (const part of car.children) {
-    if (part.name.endsWith("_visual") || !part.name.startsWith("wheel_")) continue;
-    const front = part.name.startsWith("wheel_f") ? 1 : -1;
-    const p = part.worldPosition;
-    x += p.x * front;
-    z += p.z * front;
-  }
-  const length = Math.hypot(x, z) || 1;
-  return [x / length, z / length];
+  const radians = Math.PI / 180;
+  const r = car.transform.rotation;
+  // The same direction can be written as a half turn of pitch and roll: cos(pitch) tells the two apart.
+  const sign = Math.cos(r.x * radians) < 0 ? -1 : 1;
+  return [-Math.sin(r.y * radians) * sign, -Math.cos(r.y * radians) * sign];
 }
 
 /**

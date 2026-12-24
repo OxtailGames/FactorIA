@@ -9,6 +9,7 @@
         "provider": "factoria sfx.render",
         "seed": 0,
         "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
         "author": "factoria",
         "notes": "sound patch assets/audio/beep.sfx.json, 0.18 s, seed 0",
         "date": "2026-12-24",
@@ -38,6 +39,7 @@
         "provider": "factoria sfx.render",
         "seed": 0,
         "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
         "author": "factoria",
         "notes": "sound patch assets/audio/beep.sfx.json, 0.45 s, seed 0",
         "date": "2026-12-24",
@@ -63,6 +65,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -71,6 +76,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -79,6 +87,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -87,6 +98,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -95,6 +109,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -103,6 +120,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -111,6 +131,9 @@
       "provenance": {
         "origin": "original",
         "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
         "date": "2026-12-24",
         "tool": "vehicle.create"
       }
@@ -123,6 +146,7 @@
         "provider": "factoria assets.generate_texture",
         "seed": 5,
         "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
         "author": "factoria",
         "notes": "Procedural texture from assets.generate_texture {\"preset\":\"concrete\",\"width\":128,\"height\":128,\"seed\":5,\"scale\":1.0,\"roughness\":0.5,\"color\":\"#56585e\",\"accent\":\"#3c3e44\",\"tileable\":true}. Same arguments, same picture.",
         "date": "2026-12-24",
@@ -154,6 +178,7 @@
         "provider": "factoria assets.generate_texture",
         "seed": 3,
         "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
         "author": "factoria",
         "notes": "Procedural texture from assets.generate_texture {\"preset\":\"grass\",\"width\":128,\"height\":128,\"seed\":3,\"scale\":1.0,\"roughness\":0.5,\"color\":\"#44663a\",\"accent\":\"#2e4b29\"}. Same arguments, same picture.",
         "date": "2026-12-24",
@@ -180,6 +205,15 @@
     "assets/terrain/ground.height.png": {
       "import": {
         "compression": "none"
+      },
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Heightmap of the ground, made with terrain.create and terrain.sculpt.",
+        "date": "2026-12-24"
       }
     }
   }

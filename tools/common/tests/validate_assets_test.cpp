@@ -56,7 +56,7 @@ TEST_CASE("validate: a valid assets.json adds no issue") {
     CHECK(r.warnings.size() == before.warnings.size());
 }
 
-TEST_CASE("validate: the provenance vehicle.create and model.bake_cache write, with the command in `tool`, is valid") {
+TEST_CASE("validate: a provenance with the command in `tool` is valid") {
     testing::TempDir tmp;
     REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
     const std::string dir = tmp.sub("game");

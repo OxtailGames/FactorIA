@@ -1,7 +1,7 @@
 import { test, expect, game } from "factoria:test";
 import { fa, storage } from "factoria";
 import { session } from "../scripts/race.js";
-import { Driver } from "../scripts/track.js";
+import { Driver, Track } from "../scripts/track.js";
 
 const LIGHTS = 4 * 60; // the lights take four seconds
 
@@ -54,8 +54,9 @@ test("pause freezes the race and the Resume button goes on with it", () => {
 });
 
 test("finishing a one-lap race shows the results and saves the best lap", () => {
-  storage.remove("bestLap");
   const race = load({ laps: 1 });
+  storage.remove(race.recordKey);
+  race.best = null;
   race.autopilot = true;
   const driver = new Driver(race.track, { grip: 8, top: 40 });
   const me = race.player;
@@ -65,7 +66,7 @@ test("finishing a one-lap race shows the results and saves the best lap", () => 
   }
   expect(race.state).toBe("finished");
   expect(game.find("results_panel").active).toBe(true);
-  expect(storage.get("bestLap")).toBeCloseTo(me.bestLap, 3);
+  expect(storage.get(race.recordKey)).toBeCloseTo(me.bestLap, 3);
   // A lap of this circuit takes about half a minute.
   expect(me.bestLap).toBeGreaterThan(20);
   expect(me.bestLap).toBeLessThan(40);
@@ -82,8 +83,25 @@ test("the gas button on a touch screen drives the car", () => {
   fa.call("ui.force_touch", { enabled: false });
 });
 
+test("a saved record that is not a lap time, or of another circuit, is not shown", () => {
+  const key = load().recordKey;
+  for (const bad of ["fast", -3, 0, { time: 30 }]) {
+    storage.set(key, bad);
+    expect(load().best).toBe(null);
+  }
+  storage.set(key, 30);
+  expect(load().best).toBe(30);
+  // Move one point of the road: the record of the old shape does not count on the new one.
+  const points = fa.call("scene.get_entity", { id: "track" }).components.Spline.points;
+  points[2].position[0] += 3;
+  fa.call("scene.set_component", { id: "track", component: "Spline", fields: { points }, merge: true });
+  expect(`bestLap:${new Track("track").key}`).not.toBe(key);
+  storage.remove(key);
+});
+
 test("restart starts over from the grid", () => {
-  storage.set("bestLap", 30);
+  const key = load().recordKey;
+  storage.set(key, 30);
   load();
   game.step(LIGHTS + 120);
   game.tap("restart");
@@ -91,5 +109,5 @@ test("restart starts over from the grid", () => {
   const race = session.race;
   expect(race.state).toBe("lights");
   expect(race.best).toBe(30);
-  storage.remove("bestLap");
+  storage.remove(key);
 });
