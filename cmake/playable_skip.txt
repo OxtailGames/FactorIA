@@ -635,3 +635,5 @@ case: prefab instances: what the simulation wrote is saved with the scene and le
 case: the joints inside a prefab join the entities of their own instance
 # vehicle_trailer_bike_tests.cpp: trailers and motorbikes need the 3D physics and its joints
 file: vehicle_trailer_bike_tests.cpp
+# vehicle_telemetry_tests.cpp: the telemetry and tune report of vehicles that drive with the 3D physics
+file: vehicle_telemetry_tests.cpp
