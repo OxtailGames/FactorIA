@@ -382,6 +382,24 @@ bool has(Node& n, const std::string& id) { return n.eval("world.find('" + id + "
 
 }  // namespace
 
+TEST_CASE("net scripts: a script cannot take the game back while a session runs, and can again after leaving") {
+    Rig rig;
+    rig.server->eval("game.snapshot('before')");  // asked inside the game: carried out at the end of the frame
+    rig.step();
+    Node& a = rig.connect();
+    REQUIRE(rig.until([&] { return a.eval("net.joined") == true; }));
+    CHECK(rig.server->refused("game.restore('before')").find("a network session is running") != std::string::npos);
+    CHECK(rig.server->refused("game.snapshot('during')").find("a network session is running") != std::string::npos);
+    CHECK(a.refused("game.snapshot()").find("a network session is running") != std::string::npos);
+    rig.server->eval("net.leave()");
+    a.eval("net.leave()");
+    rig.step(2);
+    rig.server->eval("world.find('p1').behaviour.score = 7");
+    rig.server->eval("game.restore('before')");
+    rig.step();
+    CHECK(rig.server->number("world.find('p1').behaviour.score") == 0);
+}
+
 TEST_CASE("net scripts: with a streamed world the server keeps the cells of every player and each client its own") {
     Rig rig;
     write_cells(rig.project);
