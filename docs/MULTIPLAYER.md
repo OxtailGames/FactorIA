@@ -77,7 +77,7 @@ other server. Test with a bad network before anyone else does:
   (`Text.text`, button and widget labels, tooltips, `keyArgs`). A string inside a JSON field (`Script.props`) may be a chat
   command (`/help`), a web address or any text: there only what reads as a file outside the project (`/etc/passwd`,
   `C:/a.txt`, `file://...`, `../a.png`) is refused. What the project's own prefab files say is always used. Script fields
-  (`Script.score`) are the script's own data and are not checked.
+  (`"Script.score"`) are the script's own data and are not checked.
 - **Scripts run on every machine**, on a client's copies too. A script that moves or damages something should run its
   logic on the server only; scripts cannot ask which machine they are on yet.
 
