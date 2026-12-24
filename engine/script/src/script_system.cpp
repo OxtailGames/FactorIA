@@ -877,7 +877,8 @@ JSValue ScriptSystem::Impl::from_json(const Json& j) {
         }
         default: break;
     }
-    std::string text = j.dump();
+    // A string from outside (a file, the network) may not be UTF-8: replaced, never thrown.
+    std::string text = j.dump(-1, ' ', false, Json::error_handler_t::replace);
     return JS_ParseJSON(ctx, text.c_str(), text.size(), "<json>");
 }
 

@@ -109,9 +109,7 @@ const CallEntry* Replication::State::find_call(std::string_view name, Entity e, 
     return fallback.get();
 }
 
-bool Replication::State::allow(std::map<std::string, Bucket, std::less<>>& buckets, const std::string& name,
-                               double perSecond) {
-    Bucket& b = buckets[name];  // only names that something declares get here, so made-up ones cost no memory
+bool Replication::State::allow(Bucket& b, double perSecond) {
     const double capacity = std::max(1.0, perSecond);
     if (!b.used) {
         b = {capacity, tick, true};
@@ -220,9 +218,13 @@ Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
     return {};
 }
 
-void Replication::set_team(std::uint32_t peer, std::int32_t team) {
-    if (!s_->server) return;
-    if (auto it = s_->server->peers.find(peer); it != s_->server->peers.end()) it->second.team = team;
+Result<void> Replication::set_team(std::uint32_t peer, std::int32_t team) {
+    if (!s_->server) return Error{"only the server puts peers in teams", "Ask the server with a remote call."};
+    const auto it = s_->server->peers.find(peer);
+    if (it == s_->server->peers.end())
+        return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
+    it->second.team = team;
+    return {};
 }
 
 void Replication::set_radius(float radius) {

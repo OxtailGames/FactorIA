@@ -2901,12 +2901,15 @@
   }
   // Runs the one handler of a call here. `from` is the peer that sent it, 0 for the server or this machine itself.
   function netRun(name, args, from, h) {
+    if (h !== null && N.pendingDestroy(h)) return;  // an earlier call of this step destroyed it
     const found = netLookup(name, h);
     if (!found) {
       if (!netUnhandled.has(name)) N.log(3, `net: the call '${name}' came from peer ${from}, but nothing here handles it`);
       netUnhandled.add(name);
       return;
     }
+    // The engine checked the caller when the call came; an earlier one of this step may have changed who may.
+    if (from !== 0 && found.spec.from !== "any" && !(found.spec.from === "owner" && h !== null && N.netOwner(h) === from)) return;
     const info = Object.freeze({ from, entity: entityOf(h) });
     netGuarded(`call '${name}'`, h === null ? "" : N.idOf(h), found.behaviour,
       () => (found.listener ? found.listener.fn(args, info) : found.behaviour[name](args, info)));
@@ -2922,13 +2925,17 @@
       const known = b ? [...classCalls(b.constructor).keys()] : [];
       for (const [key, set] of listeners) if (key.startsWith("net:") && set.size) known.push(key.slice(4));
       throw new Error(`${what}("${name}"): nothing declares a call '${name}'${suggest(name, known)}. ` +
-        `Declare it on the entity's behaviour, static calls = { ${name}: { from: "owner" } }, or with net.on("${name}", options, handler)` +
+        `Every machine that calls or handles it declares it: on the entity's behaviour, static calls = { ${name}: { from: "owner" } }, or with net.on("${name}", options, handler)` +
         (known.length ? `. Declared: ${known.join(", ")}` : ""));
     }
     const reliable = options.reliable ?? found.spec.reliable;
     if (typeof reliable !== "boolean") throw new Error(`${what}("${name}"): reliable is true or false, but got ${inspect(reliable)}`);
     // The same plain JSON a remote machine gets, so that a handler sees no difference.
-    const data = args === undefined ? null : JSON.parse(JSON.stringify(plain(args)));
+    let data = null;
+    if (args !== undefined) {
+      try { data = JSON.parse(JSON.stringify(plain(args)) ?? "null"); }
+      catch (e) { throw new Error(`${what}("${name}"): the arguments have to be plain JSON (${e.message})`); }
+    }
     const role = netRole();
     const request = (target) => netRequest(what, "call", { name, args: data, to: target, reliable }, h);
     if (role === 2) {
@@ -2965,8 +2972,10 @@
   }
   // What the session brought since the last time, in order (the engine calls this; see ScriptSystem::deliver_net).
   function netDeliver(list) {
+    const running = netRole() !== 0;
     for (const item of list) {
       const h = item.entity ?? null;
+      if (item.k === "call" && running && netRole() === 0) continue;  // a handler of this batch left the session
       if (item.k === "call") netRun(item.name, item.args, item.from, h);
       else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
       else if (item.type === "joined") {

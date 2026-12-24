@@ -36,6 +36,7 @@ export default class Rules extends Behaviour {
   static runsOn = "server";   // a client's copy of this script never starts
   onStart() {
     if (!net.dedicated) this.seat(0);   // the player at this screen
+    for (const peer of net.peers) this.seat(peer);   // those who joined before this scene
     game.on("netJoined", ({ peer }) => this.seat(peer));
   }
   seat(peer) {
@@ -143,7 +144,8 @@ owns on the server, what the server gave it on a client.
 | `"server"` | on the server and in a game with no session |
 | `"owner"` | on the machine whose `this.isMine` is true |
 
-Remote calls and `Script.<field>` replication do not depend on `runsOn`. A script that runs everywhere guards what only
+Remote calls, `Script.<field>` replication and the methods below do not depend on `runsOn`: they reach a behaviour whose
+`onStart` has not run here (narrowed, disabled or inactive), so make what they use in the constructor or in fields. A script that runs everywhere guards what only
 the server does with `if (!net.isServer) return;`.
 
 | You want to | Where | How |
@@ -165,7 +167,7 @@ the server does with `if (!net.isServer) return;`.
 | `game.on("netDespawn", ({ entity, id, irrelevant }))` | a client | destroyed, or (`irrelevant`) too far to matter |
 | `game.on("netOwner", ({ entity, owner }))` | server and clients | the owner changed |
 | `game.on("netDisconnected", ({ reason }))` | a client | the session ended without `net.leave` |
-| method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart` |
+| method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart`, when it has run |
 | method `onOwnerChanged(peer)` | server and clients | this entity's owner changed |
 | method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values) |
 
@@ -173,13 +175,15 @@ The new values of replicated script fields are in place before that step's scrip
 
 `net.localPeer` is this machine's number (0 on the server), `net.peers` the peers connected, `net.joined` whether this
 client has the world, `net.dedicated` whether this is a server with no player. On the server, `net.setOwner(entity,
-peer)`, `net.setTeam(peer, team)` and `net.setView(point)` (a client passes its own view for spectating).
+peer)`, `net.setTeam(peer, team)` and `net.setView(point)` (a client passes its own view for spectating; the server keeps the
+cells of a streamed world around it loaded, wherever the client says it is).
 
 A session cannot follow a world that goes back: `game.snapshot` and `game.restore` throw while one runs.
 
 ## Remote calls
 
-A call has a name, JSON arguments and a receiver. Declare it where it is handled:
+A call has a name, JSON arguments and a receiver. Declare it on every machine that calls or handles it, which one script
+that runs on all of them does:
 
 ```js
 class Player extends Behaviour {
@@ -201,7 +205,7 @@ net.call("chat", { text: "hello" });
 `this.call(name, args, { to, reliable })` is about the entity; `net.call(name, args, { to, entity, reliable })` is the
 same without a behaviour. `to` is `"server"` (default), `"owner"`, `"all"` or a peer number; a client can only call the
 server, which calls the others. A call the server makes to itself (and any call with no session) runs at once. A
-handler runs once per reliable call. A name nothing declares is an error where it is called, with a suggestion; a
+handler runs once per reliable call. A name nothing on the calling machine declares is an error there, with a suggestion; a
 handler that throws is logged and the session goes on. `net.on` returns the function that removes the handler; a
 behaviour's handlers go with it.
 

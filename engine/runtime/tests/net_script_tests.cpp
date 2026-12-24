@@ -60,6 +60,7 @@ export default class Player extends Behaviour {
     fire: { from: "owner", perSecond: 1000 },
     cheer: {},
     boom: { from: "any" },
+    take: { from: "any" },
     tiny: { from: "owner", maxBytes: 16 },
   };
   score = 0;
@@ -74,6 +75,7 @@ export default class Player extends Behaviour {
   cheer(args, info) { this.log.push("cheer " + info.from); }
   boom() { throw new Error("boom in the handler"); }
   tiny() {}
+  take(args, info) { this.log.push("take " + info.from); this.entity.destroy(); globalThis.takes = (globalThis.takes ?? 0) + 1; }
 }
 )JS";
 
@@ -295,6 +297,40 @@ TEST_CASE("net scripts: who may not call is told at once, the server calls every
     a.eval("world.find('p1').behaviour.call('fire', { n: 3 })");
     REQUIRE(rig.until([&] { return server.number("world.find('p1').behaviour.score") == 3; }));
     CHECK(a.eval("net.joined") == true);
+}
+
+TEST_CASE("net scripts: what an earlier call of a step changed holds for the next one") {
+    Rig rig;
+    rig.two_players();
+    Node& a = *rig.clients[0];
+    Node& b = *rig.clients[1];
+    Node& server = *rig.server;
+    CHECK(a.refused("const o = {}; o.o = o; world.find('p1').behaviour.call('fire', o)").find("plain JSON") !=
+          std::string::npos);
+
+    // Two of one client's calls travel together: the first moves the ownership away, so the second is not run.
+    server.eval("net.on('give', { from: 'any' }, () => { net.setOwner('p1', 0); })");
+    a.eval("net.on('give', { from: 'any' }, () => {})");
+    a.eval("net.call('give', {}); world.find('p1').behaviour.call('fire', { n: 5 })");
+    REQUIRE(rig.until([&] { return a.eval("world.find('p1').behaviour.isMine") == false; }));
+    rig.step(30);
+    CHECK(server.number("world.find('p1').behaviour.score") == 0);
+
+    // Both take the same thing in the same step: one gets it.
+    a.eval("world.find('p2').behaviour.call('take', {})");
+    a.eval("world.find('p2').behaviour.call('take', {})");
+    b.eval("world.find('p2').behaviour.call('take', {})");
+    REQUIRE(rig.until([&] { return a.eval("world.find('p2') === null") == true; }));
+    rig.step(30);
+    CHECK(server.number("globalThis.takes") == 1);
+
+    // Leaving in a handler: what else came in that batch is not run on a machine that has no session any more.
+    b.eval("globalThis.heard = 0; net.on('bye', () => { globalThis.heard++; net.leave(); })");
+    a.eval("net.on('bye', () => {})");
+    server.eval("net.on('bye', () => {}); net.call('bye', {}, { to: 'all' }); net.call('bye', {}, { to: 'all' })");
+    REQUIRE(rig.until([&] { return b.number("globalThis.heard") > 0; }));
+    rig.step(10);
+    CHECK(b.number("globalThis.heard") == 1);
 }
 
 TEST_CASE("net scripts: a narrowed behaviour runs on the server, and the server alone spawns and changes scenes") {

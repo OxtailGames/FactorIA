@@ -18,6 +18,8 @@ std::string join(std::span<const std::string> parts, std::string_view sep);
 std::string replace_all(std::string s, std::string_view from, std::string_view to);
 // Well-formed UTF-8: no stray continuation byte, no overlong form, no surrogate, nothing beyond U+10FFFF, not cut short.
 bool is_valid_utf8(std::string_view s);
+// `s` with every byte that is not part of well-formed UTF-8 replaced by '?': the same length, for text from outside.
+std::string valid_utf8(std::string s);
 // Glob over forward-slash paths: `*` and `?` stay inside a folder name, `**` crosses folders ("**/" also matches none).
 bool glob_match(std::string_view pattern, std::string_view path);
 

@@ -327,6 +327,9 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
     }
     if (j.contains("version") && j["version"].is_string()) p.version = j["version"].get<std::string>();
     if (j.contains("mainScene") && j["mainScene"].is_string()) p.mainScene = j["mainScene"].get<std::string>();
+    if (const Json::json_pointer keep("/net/server/keep"); j.contains(keep) && j.at(keep).is_array())
+        for (const Json& name : j.at(keep))
+            if (name.is_string()) p.serverKeep.push_back(name.get<std::string>());
     if (j.contains("feedbackFile") && j["feedbackFile"].is_string())
         p.feedbackFile = j["feedbackFile"].get<std::string>();
     if (j.contains("display") && j["display"].is_object() && j["display"].contains("orientation") &&

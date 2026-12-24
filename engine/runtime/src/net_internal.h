@@ -45,6 +45,8 @@ inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longe
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
 // Entities of streamed cells the server remembers as destroyed, so that a client that loads their cell drops them too.
 inline constexpr std::size_t kMaxGoneCells = 4096;
+// Calls a second of one peer, all names together: a call is looked up in the scripts before its own limit is known.
+inline constexpr double kMaxCallsPerSecond = 2000;
 inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
 inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values: past it, only the newest are kept
 inline constexpr std::size_t kMaxNewestBytes = 256u * 1024 * 1024;  // past it the client leaves
@@ -174,6 +176,7 @@ struct Peer {
     double rttVar = 8;
     std::uint64_t lastStateTick = 0;
     std::map<std::string, Bucket, std::less<>> buckets;
+    Bucket allCalls;  // every call it sends, whatever its name
     int violations = 0;
     std::uint64_t refusedCalls = 0;
     std::uint64_t stateBytes = 0;
@@ -198,6 +201,7 @@ struct ServerState {
     // Streamed cells: their entities keep the net id across an unload, and those gameplay destroyed are remembered.
     std::map<std::string, std::uint32_t> cellIds;
     std::set<std::string> goneCells;
+    bool warnedGoneCells = false;
     std::vector<std::pair<std::string, bool>> cellNews;  // changes of goneCells not told yet: (id, destroyed)
 };
 
@@ -239,9 +243,13 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
-    Entity scriptsOf = kNullEntity;            // the entity `scriptValues` is about
-    std::map<std::string, Json> scriptValues;  // each replicated script field as this client last wrote it
-    bool stateDirty = false;                   // active, owner and netId have to be written
+    Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
+    struct ScriptValue {
+        Json sent;  // the server's value
+        Json here;  // what the script's field read after it was written
+    };
+    std::map<std::string, ScriptValue> scriptValues;  // each replicated script field as this client last wrote it
+    bool stateDirty = false;                          // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
     bool orphaned = false;  // moved out from under a parent that left; keeps its place until the parent is told
@@ -339,7 +347,7 @@ struct Replication::State {
     // else the fallback; null when there is none.
     const CallEntry* find_call(std::string_view name, Entity e, CallEntry& scratch);
     void run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from, Entity e);
-    bool allow(std::map<std::string, Bucket, std::less<>>& buckets, const std::string& name, double perSecond);
+    bool allow(Bucket& bucket, double perSecond);
 };
 
 // net_server.cpp

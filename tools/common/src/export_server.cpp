@@ -136,7 +136,20 @@ std::vector<std::uint8_t> stand_in(const std::string& ext, const std::vector<std
 }  // namespace
 
 Result<void> stand_in_client_assets(ExportAssets& ea) {
-    const std::set<std::string> read = simulation_pictures(ea);
+    std::set<std::string> read = simulation_pictures(ea);
+    for (std::string name : ea.project.serverKeep) {
+        if (name.starts_with("./")) name.erase(0, 2);
+        const std::string folder = name.ends_with('/') ? name : name + "/";
+        bool any = false;
+        for (const std::string& f : ea.files)
+            if (f == name || f.starts_with(folder)) {
+                read.insert(f);
+                any = true;
+            }
+        if (!any)
+            ea.report.warnings.push_back("net.server.keep in factoria.json names '" + name +
+                                         "', and the export has no file with that name nor in that folder.");
+    }
     Json standIns = Json::array(), leftOut = Json::array(), kept = Json::array();
     for (const std::string& name : read) kept.push_back(name);
     std::uint64_t saved = 0;
@@ -156,15 +169,15 @@ Result<void> stand_in_client_assets(ExportAssets& ea) {
             continue;
         }
         const std::vector<std::uint8_t> original(data->begin(), data->end());
-        const std::vector<std::uint8_t> small = stand_in(ext, original);
-        if (small.empty() || small.size() >= original.size()) continue;
-        const stdfs::path cached = ea.cacheDir / "server" / (sha256_hex(small.data(), small.size()) + ext);
+        const std::vector<std::uint8_t> standIn = stand_in(ext, original);
+        if (standIn.empty() || standIn.size() >= original.size()) continue;
+        const stdfs::path cached = ea.cacheDir / "server" / (sha256_hex(standIn.data(), standIn.size()) + ext);
         std::string e;
-        if (!write_file(cached, std::string_view(reinterpret_cast<const char*>(small.data()), small.size()), &e))
+        if (!write_file(cached, std::string_view(reinterpret_cast<const char*>(standIn.data()), standIn.size()), &e))
             return err("export: " + e);
         ea.replace(path, path, cached);
         standIns.push_back(path);
-        saved += original.size() - small.size();
+        saved += original.size() - standIn.size();
     }
     std::sort(ea.files.begin(), ea.files.end());
     ea.report.server = Json::object({{"standIns", std::move(standIns)},

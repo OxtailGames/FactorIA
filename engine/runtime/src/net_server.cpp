@@ -178,6 +178,11 @@ void on_call(State& s, Peer& peer, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return violation(s, peer, "a call cut short");
+    if (!s.allow(peer.allCalls, kMaxCallsPerSecond)) {
+        if (peer.refusedCalls++ == 0)
+            FA_WARN("net", "refused calls of peer {}: over {} a second", peer.id, static_cast<int>(kMaxCallsPerSecond));
+        return;
+    }
     Entity entity = kNullEntity;
     std::int32_t owner = 0;
     if (about.netId != 0)
@@ -192,7 +197,8 @@ void on_call(State& s, Peer& peer, BitReader& in) {
         entry && text.size() <= std::min(entry->spec.maxBytes, kMaxCallBytes) &&
         (entry->spec.permission == CallPermission::Any ||
          (entry->spec.permission == CallPermission::Owner && owner == static_cast<std::int32_t>(peer.id)));
-    if (!allowed || !s.allow(peer.buckets, name, entry->spec.perSecond)) {
+    // Only names that something declares get a bucket, so made-up ones cost no memory.
+    if (!allowed || !s.allow(peer.buckets[name], entry->spec.perSecond)) {
         if (peer.refusedCalls++ == 0)
             FA_WARN("net", "refused the call '{}' of peer {} (not registered, not allowed, too big or too often)", name,
                     peer.id);
@@ -333,8 +339,17 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
         if (dead && !ent.cell.empty()) {
             const Entity cell = world.find_by_id(ent.cell);
             cellWent = cell == kNullEntity || world.pending_destroy(cell);
-            if (!cellWent && server.goneCells.size() < kMaxGoneCells && server.goneCells.insert(ent.sceneId).second)
+            if (!cellWent && server.goneCells.size() >= kMaxGoneCells && !server.goneCells.count(ent.sceneId)) {
+                if (!std::exchange(server.warnedGoneCells, true))
+                    FA_WARN(
+                        "net",
+                        "over {} entities of streamed cells were destroyed: a client that reads the cell of the later "
+                        "ones from its own files sees them again. Spawn from prefabs what the match destroys in "
+                        "such numbers.",
+                        kMaxGoneCells);
+            } else if (!cellWent && server.goneCells.insert(ent.sceneId).second) {
                 server.cellNews.emplace_back(ent.sceneId, true);
+            }
         }
         if (cellWent)
             unloaded.push_back(ent.netId);  // out of everyone's interest, not destroyed by the game

@@ -61,6 +61,7 @@ struct Project {
     std::string mainScene = "scenes/main.scene.json";
     std::vector<std::string> platforms;
     bool hasPlatformsField = false;
+    std::vector<std::string> serverKeep;  // net.server.keep: what a server export ships whole (export_server.cpp)
     ProjectExportSettings settings;  // `icon` and `export` of factoria.json (load_export_settings), defaults filled in
     struct Plugin {
         std::string name;

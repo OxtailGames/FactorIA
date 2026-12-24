@@ -95,7 +95,7 @@ public:
 
     // Server: entities (those with Networked.owner 0 are the server's) and what each client is interested in.
     Result<void> set_owner(Entity e, std::uint32_t peer);
-    void set_team(std::uint32_t peer, std::int32_t team);
+    Result<void> set_team(std::uint32_t peer, std::int32_t team);
     void set_radius(float radius);
     // Client: a point of the world it wants to hear about besides its own entities (a spectator's camera).
     void set_view(const DVec3& absolute);

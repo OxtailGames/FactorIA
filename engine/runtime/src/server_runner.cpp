@@ -31,6 +31,7 @@ int run_server(const EngineConfig& configIn, const ServerRunOptions& options) {
     Json host = Json::object();
     if (auto project = load_project(config.projectDir); project.ok() && project->netServer.is_object())
         host = project->netServer;
+    host.erase("keep");  // for the export
     if (host.contains("scene")) {
         if (config.scene.empty()) config.scene = host["scene"].get<std::string>();
         host.erase("scene");
@@ -49,6 +50,13 @@ int run_server(const EngineConfig& configIn, const ServerRunOptions& options) {
         FA_ERROR("server", "the game could not start: {}", error);
         return 2;
     }
+    // A server with nothing in it would look healthy to whoever watches it.
+    if (Engine::Impl& game = engine.runtime_impl(); game.sceneErrorCount > 0 && engine.world().entity_count() == 0) {
+        FA_ERROR("server", "the scene did not load , so the port was not opened: {}",
+                 game.sceneIssues.empty() ? "" : game.sceneIssues.front());
+        engine.shutdown();
+        return 2;
+    }
     try {
         const Json hosting = net::host_session(engine, host);
         std::vector<std::string> addresses;
@@ -64,16 +72,26 @@ int run_server(const EngineConfig& configIn, const ServerRunOptions& options) {
     using Clock = std::chrono::steady_clock;
     const auto period = std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(engine.fixed_dt()));
     Clock::time_point next = Clock::now();
+    Clock::time_point warned = next - std::chrono::minutes(2);
     int ran = 0;
     while (!engine.quit_requested() && !(options.stop && options.stop->load())) {
         engine.step(1);
         if (options.frames > 0 && ++ran >= options.frames) break;
         next += period;
         const Clock::time_point now = Clock::now();
-        if (next > now)
+        if (next > now) {
             sleep_precise(std::chrono::duration_cast<std::chrono::nanoseconds>(next - now));
-        else if (now - next > kMaxBehind)
+        } else if (now - next > kMaxBehind) {
             next = now;
+            if (now - warned > std::chrono::seconds(60)) {
+                warned = now;
+                FA_WARN(
+                    "server",
+                    "the server cannot keep up: a step took longer than its time for {} ms, and the game ran slower. "
+                    "Use a faster machine, or make its steps cheaper (docs/PERFORMANCE.md).",
+                    std::chrono::duration_cast<std::chrono::milliseconds>(kMaxBehind).count());
+            }
+        }
     }
     // The clients are told the session is over, and the game gets its "quit".
     if (net::Replication* session = net::Replication::find(engine); session && session->role() != net::SessionRole::Off)

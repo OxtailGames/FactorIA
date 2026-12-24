@@ -6026,6 +6026,14 @@ NATIVE(netOwns) {
     return JS_NewBool(ctx, I->host->net_owns(ent_from(ctx, argc > 0 ? argv[0] : JS_NULL)));
 }
 
+NATIVE(netOwner) {  // the peer an entity belongs to, 0 for the server and for what is not Networked
+    SETUP;
+    const Entity e = ent_from(ctx, argc > 0 ? argv[0] : JS_NULL);
+    const World& w = I->host->world();
+    const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
+    return JS_NewInt32(ctx, n ? n->owner : 0);
+}
+
 NATIVE(netRequest) {  // (op, args, entity) -> {ok} | {mistake: {message, hint}}
     SETUP;
     const std::string op = arg_str(ctx, argc, argv, 0);
@@ -7078,6 +7086,7 @@ const Reg kRegs[] = {
     R(netRole, 0),
     R(netStatus, 0),
     R(netOwns, 1),
+    R(netOwner, 1),
     R(netRequest, 3),
     R(preloadStart, 3),
     R(preloadRelease, 1),

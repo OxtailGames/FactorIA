@@ -388,7 +388,7 @@ Result<void> check_net_server(const Json& server, const At& where) {
     const std::string base = "/net/server";
     if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
     static const std::vector<std::string> keys = {"port",     "address", "radius", "maxPeers", "kilobytesPerSecond",
-                                                  "sendRate", "scene"};
+                                                  "sendRate", "scene",   "keep"};
     static constexpr struct {
         const char* key;
         double min, max;
@@ -405,6 +405,13 @@ Result<void> check_net_server(const Json& server, const At& where) {
         if (e.key() == "address" || e.key() == "scene") {
             if (!e->is_string() || e->template get<std::string>().empty())
                 return field_error(ptr, "a non-empty string", *e);
+            continue;
+        }
+        if (e.key() == "keep") {
+            bool names = e->is_array();
+            if (names)
+                for (const Json& name : *e) names = names && name.is_string() && !name.get<std::string>().empty();
+            if (!names) return field_error(ptr, "a list of project files and folders like [\"assets/levels/\"]", *e);
             continue;
         }
         for (const auto& n : numbers) {
@@ -1990,7 +1997,8 @@ constexpr const char* kSchemaText =
             "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
             "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
             "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},
-            "scene": {"type": "string", "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."}
+            "scene": {"type": "string", "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."},
+            "keep": {"type": "array", "items": {"type": "string"}, "description": "Pictures and sounds the server's export ships whole because its scripts read them, as files or folders of the project (\"assets/levels/\"). The others become black or silent stand-ins, except those a Terrain or a script names."}
           }
         }
       }

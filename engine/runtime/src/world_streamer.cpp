@@ -308,6 +308,8 @@ void WorldStreamer::do_unload(std::size_t idx) {
     const std::int64_t entities = st.entities;
     if (world_.alive(st.root)) {
         forget_cell_entities(st.root, st.root);
+        // And those that were destroyed or moved out from under it.
+        std::erase_if(cellOf_, [&](const auto& entry) { return entry.second == st.root; });
         world_.destroy(st.root);
     }
     st.root = Entity{};

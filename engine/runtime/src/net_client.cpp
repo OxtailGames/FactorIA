@@ -80,9 +80,21 @@ void bind(State& s, Remote& r) {
     if (r.bound) r.stateDirty = r.parentDirty = true;
 }
 
+// Said once per script and field.
+void say_overwritten(State& s, const Remote& r, const std::string& field) {
+    const Script* script = s.world().get<Script>(r.e);
+    const std::string path = script ? script->path : std::string();
+    if (s.client->warnedWrites.insert(path + "#" + field).second)
+        FA_WARN("net",
+                "{}: this machine changed the replicated field '{}', which the server owns: the server's value is "
+                "back. Change it on the server (this.call(\"name\", args) runs a method there).",
+                path, field);
+}
+
 // A replicated field of a script. A value that changed here since it was last written was changed by a script of this
 // machine, which the server's value replaces: that is said once per script and field. A change the server made is told
-// to the behaviour (onReplicated); the first value it gets is what onStart reads.
+// to the behaviour (onReplicated); the first value it gets is what onStart reads. A value that is the same on both
+// sides is not written again, so an array or an object keeps its identity between two changes.
 void write_script_field(State& s, Remote& r, const std::string& field, const Json& value) {
     ScriptSystem& scripts = s.game.scripts;
     if (r.scriptsOf != r.e) {
@@ -92,22 +104,21 @@ void write_script_field(State& s, Remote& r, const std::string& field, const Jso
     const auto last = r.scriptValues.find(field);
     Json now;
     const bool written = last != r.scriptValues.end();
-    if (written && scripts.instance_field(r.e, field, now) && now != last->second) {
-        const Script* script = s.world().get<Script>(r.e);
-        const std::string path = script ? script->path : std::string();
-        if (s.client->warnedWrites.insert(path + "#" + field).second)
-            FA_WARN("net",
-                    "{}: this machine changed the replicated field '{}', which the server owns: the server's value is "
-                    "back. Change it on the server (this.call(\"name\", args) runs a method there).",
-                    path, field);
+    if (written && scripts.instance_field(r.e, field, now)) {
+        const bool untouched = now == last->second.here;
+        if (untouched && value == last->second.sent) return;
+        if (!untouched) say_overwritten(s, r, field);
     }
     if (!scripts.set_instance_field(r.e, field, value)) return;
     Json after;
     if (!scripts.instance_field(r.e, field, after)) return;
     if (!written) {
-        r.scriptValues.emplace(field, std::move(after));
-    } else if (after != last->second) {
-        last->second = std::move(after);
+        r.scriptValues.emplace(field, Remote::ScriptValue{value, std::move(after)});
+        return;
+    }
+    last->second.sent = value;
+    if (after != last->second.here) {
+        last->second.here = std::move(after);
         std::vector<std::string>& names = s.scriptChanged[r.e.bits()];
         if (std::find(names.begin(), names.end(), field) == names.end()) names.push_back(field);
     }
@@ -459,8 +470,9 @@ bool on_world(State& s, BitReader& in) {
             case Op::Gone: {
                 const std::string id = in.str(kMaxNetEntityId);
                 const bool destroyedThere = in.flag();
-                ok = in.ok() && !id.empty() && c.goneIds.size() < kMaxGoneCells;
-                if (ok && destroyedThere) c.goneIds.emplace(id, false);
+                ok = in.ok() && !id.empty();
+                // Past the limit a server keeps none either; one that sends more is not remembered further.
+                if (ok && destroyedThere && c.goneIds.size() < kMaxGoneCells) c.goneIds.emplace(id, false);
                 const auto back = ok && !destroyedThere ? c.goneIds.find(id) : c.goneIds.end();
                 if (back != c.goneIds.end()) {  // the server read its cell again, and it is there once more
                     const Entity e = back->second ? s.world().find_by_id(id) : kNullEntity;
@@ -752,6 +764,8 @@ void client_release(State& s) {
             world.set_active(r.e, true);
         }
     }
+    for (const auto& [id, hidden] : s.client->goneIds)
+        if (const Entity e = hidden ? world.find_by_id(id) : kNullEntity; e != kNullEntity) world.set_active(e, true);
     world.each<Networked>([](Entity, Networked& n) {
         n.netId = 0;
         n.remote = false;

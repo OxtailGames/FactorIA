@@ -119,6 +119,28 @@ TEST_CASE("export server: a plain folder with stand-ins for what only a client d
     CHECK(testing::read_all(stdfs::path(f.proj) / "assets/theme.wav") == wav);
 }
 
+TEST_CASE("export server: net.server.keep ships whole what a script names while the game runs") {
+    ServerFixture f;
+    const std::string picture = noisy_png(96, 64);
+    for (const char* name : {"levels/a", "levels/b", "one", "poster"})
+        f.write(std::string("assets/") + name + ".png", picture);
+    Json project = Json::parse(testing::read_all(stdfs::path(f.proj) / "factoria.json"));
+    project["net"]["server"]["keep"] = Json::array({"assets/levels/", "assets/one.png", "assets/two.png"});
+    f.write("factoria.json", project.dump());
+
+    auto report = export_project(f.options("linux"));
+    REQUIRE_MESSAGE(report.ok(), (report.ok() ? "" : report.error().to_string()));
+    const stdfs::path game = f.tmp.path / "out/proj-linux-server/game";
+    CHECK(testing::read_all(game / "assets/levels/a.png") == picture);
+    CHECK(testing::read_all(game / "assets/levels/b.png") == picture);
+    CHECK(testing::read_all(game / "assets/one.png") == picture);
+    CHECK(testing::read_all(game / "assets/poster.png").size() < picture.size() / 4);
+    CHECK(lists(report->server["keptForSimulation"], "assets/levels/a.png"));
+    bool told = false;
+    for (const std::string& w : report->warnings) told = told || w.find("assets/two.png") != std::string::npos;
+    CHECK(told);
+}
+
 TEST_CASE("export server: a windows player is made a console program") {
     ServerFixture f;
     f.player = f.tmp.sub("fake_player/factoria_player.exe");

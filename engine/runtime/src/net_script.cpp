@@ -218,7 +218,7 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
         const auto team = number_of(args, "team");
         if (!peer) return peer.error();
         if (!team) return team.error();
-        if (session) session->set_team(static_cast<std::uint32_t>(peer.value()), team.value());
+        if (session) return ok(session->set_team(static_cast<std::uint32_t>(peer.value()), team.value()));
         return Json(nullptr);
     }
     if (op == "set_view") {

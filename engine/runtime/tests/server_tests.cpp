@@ -110,6 +110,18 @@ TEST_CASE("server: a stop asked before the first step, and a port that is taken"
     CHECK(logged(second, "net.host:") == 1);
 }
 
+TEST_CASE("server: a scene that is not there is a failed start, not an empty match") {
+    const Project project(R"(,"net":{"server":{"port":0,"address":"127.0.0.1"}})");
+    const std::uint64_t first = log_last_seq();
+    ServerRunOptions options;
+    options.frames = 2;
+    EngineConfig config = project.config();
+    config.scene = "scenes/arenna.scene.json";
+    CHECK(run_server(config, options) == 2);
+    CHECK(logged(first, "listening on") == 0);
+    CHECK(logged(first, "the scene did not load") == 1);
+}
+
 TEST_CASE("server: net.server says where a setting is wrong") {
     const auto error_of = [](const std::string& server) {
         const Project project(",\"net\":" + server);

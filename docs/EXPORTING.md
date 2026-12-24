@@ -98,12 +98,15 @@ same server runs from a project folder while you develop: `factoria_player <proj
 - **Ports.** One **UDP** port. Open it in the machine's firewall and, behind a home router, forward it
   (`sudo ufw allow 7777/udp`; in Windows, allow the program when asked).
 - **Stopping.** Ctrl+C, SIGINT and SIGTERM (Windows: Ctrl+C, closing the console) end the session cleanly: the clients
-  are told and the log ends with `stopped`. Exit code 0; 2 when the game cannot start or the port cannot be opened.
+  are told and the log ends with `stopped`. Exit code 0; 2 when the game or its scene
+  cannot start or the port cannot be opened; 1 when `game.pak` itself cannot be read.
 - **What it leaves out.** Pictures and sounds only a client uses ship as stand-ins of the same size and length (black
   pictures, silent `.wav`, `.ogg` and `.qoa`), and `.hdr`/`.exr` skies are left out: the game's logic reads the same
   sizes and durations. The pictures a `Terrain` reads (heights, holes, splat) ship as they are, and so does `.mp3`.
   The report's `server` lists all of it (`standIns`, `leftOut`, `keptForSimulation`, `savedBytes`). Read the list once: a
-  script that reads the pixels of another picture gets black.
+  script that reads the pixels of another picture gets black, and so does a terrain whose picture a script names with
+  a text put together while the game runs (`"assets/level" + n + ".png"`). Name those files or their folder in
+  `net.server.keep`: `["assets/levels/"]`.
 - **The clients** are an ordinary export of the same project and version. A server and a client that differ refuse each
   other and say what differs.
 - **Cost.** A server steps at the game's fixed rate and sleeps in between. Measured on an Apple M5 laptop with a `-O1`

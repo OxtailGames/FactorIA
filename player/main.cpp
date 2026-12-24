@@ -559,6 +559,7 @@ int serve(const fa::EngineConfig& cfg, fa::ServerRunOptions options) {
 #else
     std::signal(SIGINT, on_server_signal);
     std::signal(SIGTERM, on_server_signal);
+    std::signal(SIGPIPE, SIG_IGN);  // whoever read the log went away: the match goes on
 #endif
     options.stop = &g_serverStop;
     const int code = fa::run_server(cfg, options);
@@ -692,19 +693,20 @@ int main(int argc, char** argv) {
 #endif
         } else if (a == "--server") {
             serverFlag = true;
-        } else if (a == "--port" || a == "--max-peers") {
-            const bool port = a == "--port";
-            const std::string value = i + 1 < argc ? argv[++i] : "";
+        } else if (const std::size_t eq = a.find('='), name = std::min(eq, a.size());
+                   a.compare(0, name, "--port") == 0 || a.compare(0, name, "--max-peers") == 0) {
+            const bool port = a[2] == 'p';
+            const std::string value = eq != std::string::npos ? a.substr(eq + 1) : (i + 1 < argc ? argv[++i] : "");
             char* end = nullptr;
             const long n = std::strtol(value.c_str(), &end, 10);
             if (value.empty() || *end != 0 || n < (port ? 0 : 1) || n > (port ? 65535 : 256)) {
-                std::fprintf(stderr, "error: %s needs a whole number from %s, e.g. %s\n", a.c_str(),
+                std::fprintf(stderr, "error: %s needs a whole number from %s, e.g. %s\n", a.substr(0, name).c_str(),
                              port ? "0 to 65535" : "1 to 256", port ? "--port 7777" : "--max-peers 16");
                 return 2;
             }
             server.host[port ? "port" : "maxPeers"] = static_cast<int>(n);
-        } else if (a == "--address") {
-            const std::string value = i + 1 < argc ? argv[++i] : "";
+        } else if (a == "--address" || a.rfind("--address=", 0) == 0) {
+            const std::string value = a != "--address" ? a.substr(10) : (i + 1 < argc ? argv[++i] : "");
             if (value.empty()) {
                 std::fprintf(stderr, "error: --address needs a value, e.g. --address 127.0.0.1\n");
                 return 2;
