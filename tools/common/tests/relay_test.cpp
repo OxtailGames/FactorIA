@@ -651,6 +651,37 @@ TEST_CASE("relay: a host and its clients meet by code and talk through the relay
     CHECK(w.until([&] { return w.relay->counts().rooms == 0; }));
 }
 
+TEST_CASE("relay: a data channel is a straight path: none without hole punching, none before the player is let in") {
+    for (const bool punching : {true, false}) {
+        CAPTURE(punching);
+        World w;
+        MemoryNetwork straight;
+        int channels = 0;
+        w.config.webrtcBetweenNatives = true;
+        w.config.webrtcOnAdmission = true;
+        w.config.webrtcSockets = [&] {
+            std::vector<std::unique_ptr<DatagramSocket>> out;
+            out.push_back(straight.open(at(("10.9." + std::to_string(++channels) + ".1:7000").c_str())));
+            return out;
+        };
+        RelayOptions options;
+        options.holePunching = punching;
+        End& server = w.host(options);
+        End& client = w.join(w.code_of(server), Nat::PortRestricted, options);
+        REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+        const PeerId peer = w.seen(server);
+        w.run(2);
+        CHECK(channels == (punching ? 1 : 0));  // the client's: it chose this server
+        CHECK_FALSE(client.t->stats(1)->dataChannel);
+        server.t->admit(peer);
+        w.run(2);
+        CHECK(server.t->stats(peer)->dataChannel == punching);
+        CHECK(client.t->stats(1)->dataChannel == punching);
+        CHECK(channels == (punching ? 2 : 0));
+        CHECK(w.talk(server, client, peer, "word"));
+    }
+}
+
 TEST_CASE("relay: net.simulate delays and loses what goes through a relay") {
     World w;
     RelayOptions relayed;
