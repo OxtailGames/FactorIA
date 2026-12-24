@@ -6,6 +6,7 @@
 
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/thrust.h"
 
@@ -350,7 +351,8 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
     const std::string id = world.id_of(e);
     const RigidBody3D* body = world.get<RigidBody3D>(e);
     // A vehicle with no wheel that is a boat, or that something pushes, needs nothing of what follows the body.
-    const bool hull = wheels.empty() && (vehicle.kind == VehicleKind::Boat || carries_thrust(world, e));
+    const bool hull =
+        wheels.empty() && (vehicle.kind == VehicleKind::Boat || carries_thrust(world, e) || carries_aircraft(world, e));
     if (!body)
         out.push_back({true, id, "Vehicle has no RigidBody3D, so it cannot move",
                        "Add a RigidBody3D (dynamic, with the car's mass) and a Collider3D to the same entity."});
@@ -470,6 +472,7 @@ std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, cons
         check_vehicle(out, world, vehicles[i], *world.get<Vehicle>(vehicles[i]), wheels[i], fixedDt);
     }
     thrust_scene_problems(out, world, part);
+    aircraft_scene_problems(out, world, part);
     return out;
 }
 

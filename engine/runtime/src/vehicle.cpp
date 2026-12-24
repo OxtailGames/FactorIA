@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
@@ -19,6 +20,7 @@ using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
     make_trailer_vehicle_family, make_wheeled_vehicle_family, make_assist_vehicle_family,
     make_bike_vehicle_family,    make_boat_vehicle_family,
+    make_air_vehicle_family,
 };
 
 }  // namespace
@@ -119,6 +121,15 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         if (Sail* sail = world.get<Sail>(cur)) {
             sail->boomAngle = 0.0f;
             sail->force = 0.0f;
+        }
+        if (AeroSurface* s = world.get<AeroSurface>(cur)) {
+            s->angleOfAttack = s->lift = s->dragForce = s->controlAngle = 0.0f;
+            s->stalled = false;
+        }
+        if (Rotor* r = world.get<Rotor>(cur)) r->speed = r->thrust = r->collective = r->spinAngle = 0.0f;
+        if (Aircraft* air = world.get<Aircraft>(cur)) {
+            air->airspeed = air->angleOfAttack = air->sideslip = air->trim = 0.0f;
+            air->stalled = air->holding = false;
         }
         for (const Entity child : world.children(cur))
             if (!std::as_const(world).get<Vehicle>(child)) open.push_back(child);

@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
@@ -6642,6 +6643,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     if (feature_on(fs, Feature::Mesh3D))
         register_follow_camera_components(r);  // fa/scene/follow_camera.h (M122): a 3D camera
     register_thrust_components(r, fs);         // fa/scene/thrust.h (M122): Propeller and Sail need Physics3D
+    register_aircraft_components(r, fs);       // fa/scene/aircraft.h (M122): AeroSurface, Rotor, Aircraft
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

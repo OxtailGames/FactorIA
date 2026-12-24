@@ -16,6 +16,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/floating_origin.h"
@@ -872,6 +873,7 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
             if (const Wheel* wh = world_.get<Wheel>(e)) world_problems("Wheel", wheel_problems(*wh));
             if (const VehicleEffects* vf = world_.get<VehicleEffects>(e))
                 world_problems("VehicleEffects", vehicle_effects_problems(*vf));
+            if (const Aircraft* ac = world_.get<Aircraft>(e)) world_problems("Aircraft", aircraft_problems(*ac));
         }
         if (const ScatterRule* sr = world_.get<ScatterRule>(e))
             world_problems("ScatterRule", scatter_rule_problems(*sr));

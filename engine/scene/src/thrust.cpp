@@ -167,10 +167,11 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
         .enum_field("medium", &Propeller::medium, {"water", "air", "any"},
                     "What it pushes in. `water`: a boat's propeller or jet, nothing out of the water; `air`: an "
                     "aircraft's or hovercraft's, nothing under water; `any`: a rocket, the same everywhere.")
-        .enum_field("control", &Propeller::control, {"vehicle", "own"},
+        .enum_field("control", &Propeller::control, {"vehicle", "own", "throttle"},
                     "What sets how hard it works. `vehicle`: the Vehicle above (throttle ahead, brake astern, gear -1 "
                     "turns the throttle astern, gear 0 none); with no Vehicle, its own `throttle`. `own`: always its "
-                    "own `throttle` (a hovercraft's lift fan).")
+                    "own `throttle` (a hovercraft's lift fan). `throttle`: the Vehicle's throttle alone, so the brake "
+                    "only brakes its wheels and the gear is not read (an aeroplane).")
         .field("throttle", &Propeller::throttle,
                "Input: -1 full astern to 1 full ahead, for `control` own or with no Vehicle above.")
         .range(-1, 1)

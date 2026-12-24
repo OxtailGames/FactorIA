@@ -58,6 +58,7 @@ std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
 std::unique_ptr<VehicleFamily> make_boat_vehicle_family();
 std::unique_ptr<VehicleFamily> make_assist_vehicle_family();  // runs after wheeled: stability and air control
 std::unique_ptr<VehicleFamily> make_bike_vehicle_family();    // runs after wheeled: it narrows the steering of bikes
+std::unique_ptr<VehicleFamily> make_air_vehicle_family();     // runs last: an aircraft's "why" is its own
 
 // Coupling in play (vehicle.hitch, vehicle.unhitch).
 struct VehicleCoupling {

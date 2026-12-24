@@ -11,6 +11,7 @@
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
 #include "fa/runtime/vehicle.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
@@ -88,6 +89,7 @@ bool wheels_below(const World& world, Entity e) {
 float command_of(const Propeller& p, const Vehicle* v) {
     if (p.control == ThrustControl::Own || !v) return clamp(finite_or_zero(p.throttle), -1.0f, 1.0f);
     const float throttle = clamp(finite_or_zero(v->throttle), 0.0f, 1.0f);
+    if (p.control == ThrustControl::Throttle) return throttle;
     if (v->gear == 0) return 0.0f;
     if (v->gear < 0) return -throttle;
     return throttle - clamp(finite_or_zero(v->brake), 0.0f, 1.0f);
@@ -173,7 +175,11 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
         const float share = thrust_medium_share(p.medium, immersion);
         const bool wet = p.medium == ThrustMedium::Water || (p.medium == ThrustMedium::Any && immersion >= 0.5f);
         const float waterRho = floats ? floats->waterDensity : kFreshWater;
-        const float rho = wet ? waterRho : kAirDensity;
+        // An aircraft's propellers and jets give less in the thin air of height.
+        float thin = 1.0f;
+        if (const Aircraft* a = wet ? nullptr : read.get<Aircraft>(hull->entity))
+            thin = air_density(a->airDensity, a->scaleHeight, pos.y + static_cast<float>(read.origin().y)) / kAirDensity;
+        const float rho = wet ? waterRho : kAirDensity * thin;
         Vec3 medium{};  // the velocity of what it works in
         if (!wet) {
             medium = wind_at(pos);
@@ -195,7 +201,7 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
 
         const float along = dot(rel, dir) * (power < 0.0f ? -1.0f : 1.0f);
         const float thrust =
-            finite_or_zero(thrust_newtons(power, p.maxThrust, p.reverse, p.zeroThrustSpeed, along) * share);
+            finite_or_zero(thrust_newtons(power, p.maxThrust, p.reverse, p.zeroThrustSpeed, along) * share * thin);
         if (thrust != 0.0f) physics.apply_force_at_point(world, hull->entity, dir * thrust, pos);
 
         if (p.rudderArea > 0.0f && share > 0.0f) {
@@ -308,7 +314,7 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
                                   {"immersion", round3(p->immersion)}});
             if (p->maxThrust > 0.0f) {  // one of 0 is a rudder
                 pushes = true;
-                driven = driven || p->control == ThrustControl::Vehicle;
+                driven = driven || p->control != ThrustControl::Own;
                 commanded = commanded || command_of(*p, v) != 0.0f;
                 inMedium = inMedium || thrust_medium_share(p->medium, p->immersion) > 0.0f;
                 inWater = inWater || p->medium == ThrustMedium::Water;
