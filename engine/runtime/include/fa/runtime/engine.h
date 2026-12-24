@@ -438,6 +438,7 @@ public:
     ScriptNetRole net_role() const override;
     bool routes_input() const override;
     Input& input_for(Entity e) override;
+    Input* input_after_await() override;
     bool net_predicts(Entity e) const override;
     void script_spawned(Entity e, Entity by) override;
     void query_begin(Entity by) override;

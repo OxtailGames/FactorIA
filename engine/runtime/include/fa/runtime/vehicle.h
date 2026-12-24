@@ -25,7 +25,6 @@
 
 namespace fa {
 
-class EntityInputs;
 class Input;
 class Physics;
 

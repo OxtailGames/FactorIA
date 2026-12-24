@@ -200,7 +200,10 @@ Entity running_entity(Impl& I) {
 Input& read_input(Impl& I) {
     if (!I.host->routes_input()) return I.host->input();
     const Entity e = running_entity(I);
-    return e.is_null() ? I.host->input() : I.host->input_for(e);
+    if (!e.is_null()) return I.host->input_for(e);
+    if (I.promiseJob > 0)
+        if (Input* other = I.host->input_after_await()) return *other;
+    return I.host->input();
 }
 
 // Around a physics query of a behaviour: in a network session a server judges it where the player of the behaviour's

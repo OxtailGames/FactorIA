@@ -664,7 +664,8 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
 }
 
 void Engine::Impl::apply_scene_change() {
-    if (!hasPendingScene) return;
+    // Not in the middle of a correction's replay: its history is of this scene. The next frame changes it.
+    if (!hasPendingScene || (netSession && netSession->replaying())) return;
     if (sceneChangeAllow && !sceneChangeAllow(pendingScene)) {
         drop_pending_async_switch();
         return;
@@ -1351,6 +1352,7 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
         poll_hot_reload();
     }
     // Edges belong to the next SIMULATED frame: a paused redraw must not eat a press injected since the last one.
+    if (simulated && netSession) netSession->input_frame_ended();
     if (simulated)
         input.begin_frame();
     else

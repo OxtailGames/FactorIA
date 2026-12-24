@@ -94,8 +94,13 @@ bool may_meet(const PastPose& p, Vec3 from, Vec3 to, float reach, bool flat) {
     return length(at - (from + d * t)) <= p.radius + reach;
 }
 
-// The distance along the ray or the sweep is the same in both: the two poses differ by a rigid motion.
-RaycastHit back_to_past(const Moved& m, RaycastHit h, bool flat) {
+// `from`-`to` is the segment as asked, `localFrom`-`localTo` what was cast. The fraction along it is the same in both;
+// the length is not when the scale changed since.
+RaycastHit back_to_past(const Moved& m, RaycastHit h, bool flat, Vec3 from, Vec3 to, Vec3 localFrom, Vec3 localTo) {
+    Vec3 asked = to - from, cast = localTo - localFrom;
+    if (flat) asked.z = cast.z = 0.0f;
+    const float local = length(cast);
+    if (local > 0.0f) h.distance *= length(asked) / local;
     h.point = m.back.transform_point(h.point);
     h.normal = normalize(m.back.transform_dir(h.normal));
     if (flat) h.point.z = 0.0f;
@@ -112,9 +117,10 @@ std::optional<RaycastHit> nearest_with_past(const World& world, std::span<const 
         if (!may_meet(p, from, to, reach, flat) || !moved_of(world, p, m)) continue;
         options.only = p.entity;
         options.without = {};
-        std::optional<RaycastHit> h = cast(options, m.into.transform_point(from), m.into.transform_point(to));
+        const Vec3 localFrom = m.into.transform_point(from), localTo = m.into.transform_point(to);
+        std::optional<RaycastHit> h = cast(options, localFrom, localTo);
         if (!h) continue;
-        const RaycastHit there = back_to_past(m, *h, flat);
+        const RaycastHit there = back_to_past(m, *h, flat, from, to, localFrom, localTo);
         if (!present || there.distance < present->distance) present = there;
     }
     return present;
@@ -129,8 +135,9 @@ std::vector<RaycastHit> all_with_past(const World& world, std::span<const PastPo
         if (!may_meet(p, from, to, 0.0f, flat) || !moved_of(world, p, m)) continue;
         options.only = p.entity;
         options.without = {};
-        for (const RaycastHit& h : cast(options, m.into.transform_point(from), m.into.transform_point(to)))
-            present.push_back(back_to_past(m, h, flat));
+        const Vec3 localFrom = m.into.transform_point(from), localTo = m.into.transform_point(to);
+        for (const RaycastHit& h : cast(options, localFrom, localTo))
+            present.push_back(back_to_past(m, h, flat, from, to, localFrom, localTo));
     }
     std::stable_sort(present.begin(), present.end(),
                      [](const RaycastHit& a, const RaycastHit& b) { return a.distance < b.distance; });

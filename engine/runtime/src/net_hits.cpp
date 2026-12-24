@@ -24,7 +24,11 @@ float collider_reach(const World& world, Entity e, const Mat4& m) {
         const float own = c->shape == ColliderShape::Circle ? c->radius : length(c->size) * 0.5f;
         reach = (own + length(c->offset)) * scale;
     }
-    if (const Collider3D* c = world.get<Collider3D>(e); c && c->enabled) {
+    if (const CharacterController3D* c = world.get<CharacterController3D>(e)) {
+        // Its capsule is what physics has for it, with or without a Collider3D.
+        const float own = std::max(c->height * 0.5f, c->radius);
+        reach = std::max(reach, (own + length(c->center)) * scale);
+    } else if (const Collider3D* c = world.get<Collider3D>(e); c && c->enabled) {
         float own = 1e9f;  // a mesh, a hull or a heightfield: every query asks it
         if (c->shape == ColliderShape3D::Box) own = length(c->size) * 0.5f;
         if (c->shape == ColliderShape3D::Sphere) own = c->radius;
@@ -111,12 +115,12 @@ void Replication::past_begin(Entity by) {
     if (it == server.peers.end() || !it->second.input || it->second.input->view == 0) return;
     const Peer& peer = it->second;
     const PeerInput& input = *peer.input;
-    // A player cannot claim it saw further back than its connection explains: the round trip measured here, what its
-    // interpolation holds back with that jitter, and the frames that wait in its buffer.
+    // A player cannot claim it saw further back than its connection explains (earliest_view).
     const int sendRate = std::max(1, server.options.sendRate);
     const double between = std::max(1, (s.tick_rate() + sendRate - 1) / sendRate);
     const double waiting = input.newest > input.used ? static_cast<double>(input.newest - input.used) : 0.0;
-    const double most = peer.rtt + 2 * peer.rttVar + between + 2 + waiting + 4;
+    const double most = longest_view_delay(peer.rttFloor.value(peer.rtt), peer.rttVar, between, waiting,
+                                           HitHistory::kSeconds * s.tick_rate());
     const auto now = static_cast<double>(s.tick);
     const double view = std::clamp(static_cast<double>(input.view) / kViewSteps, std::max(0.0, now - most), now);
     server.hits.at(view, n->owner, server.past);

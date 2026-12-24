@@ -205,6 +205,9 @@ public:
         (void)e;
         return input();
     }
+    // For input read after an `await`, where nothing says whose code runs: another device to read, or null when this
+    // machine's are right (docs/MULTIPLAYER.md, "Your own character without delay").
+    virtual Input* input_after_await() { return nullptr; }
     // Whether `e` is simulated here ahead of the server (Networked.predict), so its behaviours may spawn.
     virtual bool net_predicts(Entity) const { return false; }
     // A behaviour of `by` made `e`.

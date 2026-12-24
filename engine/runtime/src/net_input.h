@@ -52,6 +52,8 @@ struct PeerInput {
 
     void receive(std::uint64_t seq, const InputState& state, std::uint64_t drawnAt = 0);
     void step();
+    // Lets everything go and forgets the numbering: for a player that changed scene or connected again.
+    void release();
 };
 
 // The client's end.

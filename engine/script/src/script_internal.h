@@ -252,6 +252,7 @@ struct ScriptSystem::Impl {
         JSValue promise, reason;
     };  // rejected with no handler yet (owned); reported when the job queue drains
     std::vector<Rejection> pendingRejections;
+    int promiseJob = 0;  // > 0 while a promise job runs: what an `await` left for later
     void flush_rejections();
 
     // ---- watchdog cuts (ScriptSystem::watchdog_cuts): every consumer of `timedOut` that is not a debugger terminate calls

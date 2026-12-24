@@ -267,11 +267,11 @@ struct Touch {
     bool pressedLate = false;  // bookkeeping of the fixed-step view: landed since the open step began (touch_pressed())
 };
 
+struct InputState;
+
 // Told about every event the feed below receives, BEFORE it changes the state: what the input recorder (fa/runtime/input_recorder.h)
 // writes a replay from. Only the events a caller feeds are reported: the mouse a touch drives and the pad disconnects of
 // release_all() are consequences, not events, and are not (the replay reproduces them from the touch / release_all).
-struct InputState;
-
 class InputObserver {
 public:
     virtual ~InputObserver() = default;
@@ -748,7 +748,12 @@ public:
     // project stay (action names), pads, events and injection do not apply. player(0) reads the same actions.
     void make_framed(const std::vector<std::string>& actions);
     bool framed() const { return framed_; }
+    // What was pressed or released stays for the step view until the next write, and for the frame view (onUpdate)
+    // until end_framed_frame(): no edge is seen by two frames, and none is lost when a frame runs several steps.
     void write_state(const InputState& state);
+    void end_framed_frame();
+    // A framed object answers as the view `other` is in right now: a fixed step's or the frame's.
+    void view_as(const Input& other) { active_ = other.active_; }
 
 private:
     InputObserver* tap() const { return observerDepth_ == 0 ? observer_ : nullptr; }
@@ -925,9 +930,13 @@ private:
     std::array<PlayerState, kMaxPlayers> players_;
     std::unordered_map<std::string, std::vector<Binding>> actions_;
     bool framed_ = false;
-    std::unordered_map<std::string, std::size_t> framedIndex_;          // action name -> its place in framedActions_
-    std::vector<std::pair<std::uint8_t, std::uint8_t>> framedActions_;  // value 0..255, bit 0 pressed, bit 1 released
-    const std::pair<std::uint8_t, std::uint8_t>* framed_action(std::string_view action) const;
+    std::unordered_map<std::string, std::size_t> framedIndex_;  // action name -> its place in framedActions_
+    struct FramedAction {
+        std::uint8_t value = 0;                      // 0..255
+        std::uint8_t stepEdges = 0, frameEdges = 0;  // bit 0 pressed, bit 1 released
+    };
+    std::vector<FramedAction> framedActions_;
+    const FramedAction* framed_action(std::string_view action) const;
     // Action overrides: only `true` entries are stored (setting false erases and
     // hands control back to the bindings).
     std::unordered_map<std::string, bool> overrides_;

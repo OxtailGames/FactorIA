@@ -89,6 +89,11 @@ bool server_input(Replication::State& s, Peer& peer, BitReader& in) {
     const std::uint64_t n = in.count(kInputFrames);
     if (!in.ok() || first == 0 || n == 0) return false;
     if (!peer.joined) return true;
+    if (peer.inputTick != s.tick) {
+        peer.inputTick = s.tick;
+        peer.inputs = 0;
+    }
+    if (++peer.inputs > 8) return true;  // each message repeats every frame not heard: dropping one loses nothing
     if (!peer.input) peer.input = std::make_shared<PeerInput>(s.game.input, s.game.input.action_names());
     PeerInput& input = *peer.input;
     if (hash != input.hash) {
@@ -383,11 +388,20 @@ void ClientPrediction::say_restless(std::uint32_t netId) {
 bool ClientPrediction::on_input_ack(BitReader& in) {
     ClientState& c = *s_.client;
     const std::uint64_t used = in.count(kMaxInputSeq);
-    const std::int64_t margin = in.varint();
+    const std::int64_t margin = std::clamp<std::int64_t>(in.varint(), -1000000, 1000000);
     const std::uint64_t n = in.count(kMaxAckEntities);
     if (!in.ok() || used == 0) return false;
-    if (!c.input || used > c.input->newest) return true;  // of a numbering that is gone
-    if (used <= c.input->acked) return true;              // late
+    if (!c.input) return true;
+    if (used > c.input->newest) {
+        // Either a numbering that is gone, or this client fell behind (a stall drops steps): the server went on without
+        // its frames. Then the newest it has is one of ours, and the margin says how many steps to add.
+        if (margin < 0 && static_cast<std::int64_t>(used) + margin <= static_cast<std::int64_t>(c.input->newest)) {
+            margin_ = static_cast<int>(std::max<std::int64_t>(margin, -100));
+            c.input->margin(margin_);
+        }
+        return true;
+    }
+    if (used <= c.input->acked) return true;  // late
     c.input->acked = used;
     margin_ = static_cast<int>(std::clamp<std::int64_t>(margin, -100, 100));
     c.input->margin(margin_);

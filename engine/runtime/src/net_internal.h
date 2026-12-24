@@ -195,6 +195,9 @@ struct Peer {
     std::deque<PendingCall> calls;
     double rtt = 30;  // ticks
     double rttVar = 8;
+    RttFloor rttFloor;
+    std::uint64_t inputTick = 0;  // Msg::Input of this tick: a few are enough, each repeats what is not heard
+    int inputs = 0;
     std::uint64_t lastStateTick = 0;
     std::map<std::string, Bucket, std::less<>> buckets;
     Bucket allCalls;  // every call it sends, whatever its name
@@ -370,6 +373,8 @@ struct Replication::State {
     std::unique_ptr<ClientState> client;
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
+    Input& no_input(const Input& local);                 // that, made when first asked for
+    bool saidAwait = false;                              // input after an await was warned about
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }

@@ -1707,7 +1707,7 @@ void Input::make_framed(const std::vector<std::string>& actions) {
     write_state(InputState{});
 }
 
-const std::pair<std::uint8_t, std::uint8_t>* Input::framed_action(std::string_view action) const {
+const Input::FramedAction* Input::framed_action(std::string_view action) const {
     const auto it = framedIndex_.find(std::string(action));
     return it == framedIndex_.end() || it->second >= framedActions_.size() ? nullptr : &framedActions_[it->second];
 }
@@ -1716,36 +1716,73 @@ void Input::write_state(const InputState& state) {
     if (!framed_) return;
     for (std::size_t i = 0; i < framedActions_.size(); ++i) {
         const InputState::Action a = i < state.actions.size() ? state.actions[i] : InputState::Action{};
-        framedActions_[i] = {a.value, static_cast<std::uint8_t>((a.pressed ? 1 : 0) | (a.released ? 2 : 0))};
+        FramedAction& to = framedActions_[i];
+        to.value = a.value;
+        to.stepEdges = static_cast<std::uint8_t>((a.pressed ? 1 : 0) | (a.released ? 2 : 0));
+        to.frameEdges |= to.stepEdges;
     }
     for (std::size_t k = 0; k < keys_.size(); ++k) keys_[k] = state.keys[k];
     for (std::size_t b = 0; b < mouse_buttons_.size(); ++b) mouse_buttons_[b] = (state.mouse >> b) & 1u;
     constexpr float unit = 1.0f / InputState::kUnits;
     mouse_ = {static_cast<float>(state.x) * unit, static_cast<float>(state.y) * unit};
-    for (Layer& l : layers_) {
+    const Vec2 delta{static_cast<float>(state.dx) * unit, static_cast<float>(state.dy) * unit};
+    const float wheel = static_cast<float>(state.wheel) * unit;
+    for (std::size_t layer = 0; layer < kLayerCount; ++layer) {
+        Layer& l = layers_[layer];
+        const bool frame = layer == kFrameLayer;  // it keeps what the frame's earlier steps brought
         for (std::size_t k = 0; k < keys_.size(); ++k) {
-            l.keyPressed[k] = state.keysPressed[k];
-            l.keyReleased[k] = state.keysReleased[k];
-            l.prevKeys[k] = state.keysReleased[k] || (state.keys[k] && !state.keysPressed[k]);
+            l.keyPressed[k] = state.keysPressed[k] || (frame && l.keyPressed[k]);
+            l.keyReleased[k] = state.keysReleased[k] || (frame && l.keyReleased[k]);
+            l.prevKeys[k] = l.keyReleased[k] || (state.keys[k] && !l.keyPressed[k]);
         }
         for (std::size_t b = 0; b < mouse_buttons_.size(); ++b) {
-            l.mousePressed[b] = (state.mousePressed >> b) & 1u;
-            l.mouseReleased[b] = (state.mouseReleased >> b) & 1u;
+            l.mousePressed[b] = ((state.mousePressed >> b) & 1u) != 0 || (frame && l.mousePressed[b]);
+            l.mouseReleased[b] = ((state.mouseReleased >> b) & 1u) != 0 || (frame && l.mouseReleased[b]);
             l.prevMouse[b] = l.mouseReleased[b] || (mouse_buttons_[b] && !l.mousePressed[b]);
         }
-        l.mouseDelta = {static_cast<float>(state.dx) * unit, static_cast<float>(state.dy) * unit};
-        l.wheel = static_cast<float>(state.wheel) * unit;
+        l.mouseDelta = frame ? Vec2{l.mouseDelta.x + delta.x, l.mouseDelta.y + delta.y} : delta;
+        l.wheel = frame ? l.wheel + wheel : wheel;
         l.consumedActions.clear();
         l.consumedBindings.clear();
     }
+    std::vector<Touch> before = std::move(touches_);
     touches_.clear();
     for (const InputState::Finger& f : state.fingers) {
         Touch t;
         t.id = f.id;
         t.position = {static_cast<float>(f.x) * unit, static_cast<float>(f.y) * unit};
-        t.pressedThisFrame = t.pressedThisStep = t.pressedLate = f.pressed;
+        t.pressedThisStep = t.pressedLate = f.pressed;
+        t.pressedThisFrame = f.pressed;
+        for (const Touch& was : before)
+            if (was.id == t.id) t.pressedThisFrame = t.pressedThisFrame || was.pressedThisFrame;
         touches_.push_back(t);
     }
+    // A finger that landed and lifted between two frames: the frame still sees it land.
+    for (Touch& was : before) {
+        const bool there =
+            std::any_of(touches_.begin(), touches_.end(), [&](const Touch& t) { return t.id == was.id; });
+        if (there || !was.pressedThisFrame || endedTouches_.size() >= 64) continue;
+        was.pressedThisStep = was.pressedLate = false;
+        endedTouches_.push_back(was);
+    }
+}
+
+void Input::end_framed_frame() {
+    if (!framed_) return;
+    Layer& l = layers_[kFrameLayer];
+    l.prevKeys = keys_;
+    l.prevMouse = mouse_buttons_;
+    l.keyPressed.fill(false);
+    l.keyReleased.fill(false);
+    l.mousePressed.fill(false);
+    l.mouseReleased.fill(false);
+    l.mouseDelta = {};
+    l.wheel = 0.0f;
+    l.consumedActions.clear();
+    l.consumedBindings.clear();
+    for (FramedAction& a : framedActions_) a.frameEdges = 0;
+    for (Touch& t : touches_) t.pressedThisFrame = false;
+    endedTouches_.clear();
 }
 
 bool Input::has_action(std::string_view action) const { return actions_.count(std::string(action)) != 0; }
@@ -1807,7 +1844,7 @@ void Input::consume_action(std::string_view action) {
 float Input::action_value(std::string_view action) const {
     if (framed_) {
         const auto* a = framed_action(action);
-        return a ? static_cast<float>(a->first) / 255.0f : 0.0f;
+        return a ? static_cast<float>(a->value) / 255.0f : 0.0f;
     }
     std::string key(action);
     if (overrides_.count(key)) return 1.0f;
@@ -1828,7 +1865,7 @@ bool Input::action_pressed(std::string_view action) const {
         return false;
     if (framed_) {
         const auto* a = framed_action(action);
-        return a && (a->second & 1u) != 0;
+        return a && ((active_ == kFrameLayer ? a->frameEdges : a->stepEdges) & 1u) != 0;
     }
     bool wasDown = view.prevOverrides.count(name) != 0;
     bool edge = view.overridePressed.count(name) != 0;
@@ -1849,7 +1886,7 @@ bool Input::action_released(std::string_view action) const {
     std::string name(action);
     if (framed_) {
         const auto* a = framed_action(action);
-        return a && (a->second & 2u) != 0;
+        return a && ((active_ == kFrameLayer ? a->frameEdges : a->stepEdges) & 2u) != 0;
     }
     if (action_down(action)) return false;
     bool wasDown = L().prevOverrides.count(name) != 0;

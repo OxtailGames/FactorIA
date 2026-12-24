@@ -413,19 +413,56 @@ Input& Replication::input_for(Entity e, Input& local) {
     if (!n || n->owner <= 0) return local;
     if (s.role == SessionRole::Server) {
         const auto it = s.server->peers.find(static_cast<std::uint32_t>(n->owner));
-        if (it != s.server->peers.end() && it->second.input) return it->second.input->devices;
+        if (it != s.server->peers.end() && it->second.input) {
+            it->second.input->devices.view_as(local);  // a fixed step's edges, or the frame's
+            return it->second.input->devices;
+        }
     } else {
         const ClientState& c = *s.client;
-        if (n->owner == static_cast<std::int32_t>(c.localPeer))
+        if (n->owner == static_cast<std::int32_t>(c.localPeer)) {
             // A predicted entity reads the numbers the server gets; the rest this machine's devices, as they are.
-            return !n->remote && c.predicting && c.input ? c.input->devices : local;
+            if (n->remote || !c.predicting || !c.input) return local;
+            c.input->devices.view_as(local);
+            return c.input->devices;
+        }
     }
     // Another player's, or one the server has heard nothing from: nothing is held.
-    if (!s.noInput) {
-        s.noInput = std::make_unique<Input>(local);
-        s.noInput->make_framed(local.action_names());
+    return s.no_input(local);
+}
+
+Input& Replication::State::no_input(const Input& local) {
+    if (!noInput) {
+        noInput = std::make_unique<Input>(local);
+        noInput->make_framed(local.action_names());
     }
-    return *s.noInput;
+    return *noInput;
+}
+
+void Replication::input_frame_ended() {
+    State& s = *s_;
+    if (s.role == SessionRole::Server)
+        for (auto& [id, peer] : s.server->peers)
+            if (peer.input) peer.input->devices.end_framed_frame();
+    if (s.role == SessionRole::Client && s.client->input) s.client->input->devices.end_framed_frame();
+}
+
+bool Replication::replaying() const { return s_->prediction && s_->prediction->replaying(); }
+
+Input* Replication::input_after_await(Input& local) {
+    State& s = *s_;
+    if (s.role != SessionRole::Server) return nullptr;
+    // Only when somebody else plays here: alone, this machine's devices are the only player's.
+    bool others = false;
+    for (const auto& [id, peer] : s.server->peers) others = others || peer.joined;
+    if (!others) return nullptr;
+    if (!s.saidAwait) {
+        s.saidAwait = true;
+        FA_WARN("net",
+                "input read after an await in a multiplayer server: nothing says whose entity the code is of, so it "
+                "reads no input (never this machine's for another player's character). Read the input before the "
+                "await and keep the value, or read it in onFixedUpdate or onUpdate (docs/MULTIPLAYER.md)");
+    }
+    return &s.no_input(local);
 }
 
 bool Replication::routes_input() const { return s_->role != SessionRole::Off; }

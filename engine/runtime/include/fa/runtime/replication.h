@@ -124,6 +124,9 @@ public:
     void frame_starts(double dt, int steps) override;
     int adjust_steps(int steps) override;
     void frame_ran(double dt) override;
+    void input_frame_ended() override;
+    bool replaying() const override;
+    Input* input_after_await(Input& local) override;
     void spawned(Entity e, Entity by) override;
     // Whether `e` and its behaviours are predicted on this machine (Networked.predict).
     bool predicts(Entity e) const;

@@ -40,6 +40,7 @@ void send_welcome(State& s, Peer& peer) {
     peer.inflight.clear();
     peer.givenUp.clear();
     peer.calls.clear();
+    if (peer.input) peer.input->release();  // what it held was of the scene it had
     BitWriter out;
     out.u8(static_cast<std::uint8_t>(Msg::Welcome));
     out.varuint(peer.id);
@@ -155,6 +156,7 @@ void on_ack(State& s, Peer& peer, BitReader& in) {
         const double sample = static_cast<double>(s.tick - sentAt);
         peer.rttVar += (std::abs(sample - peer.rtt) - peer.rttVar) / 4;
         peer.rtt += (sample - peer.rtt) / 8;
+        peer.rttFloor.add(sample, s.tick, 2 * static_cast<std::uint64_t>(std::max(1, s.tick_rate())));
     };
     // A packet taken for lost and acknowledged after all: the round trip is longer than was thought.
     for (auto it = peer.givenUp.begin(); it != peer.givenUp.end(); ++it)

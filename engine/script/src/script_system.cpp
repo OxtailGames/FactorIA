@@ -413,7 +413,9 @@ void ScriptSystem::Impl::run_jobs() {
         {
             RunningScope context(*this);
             context.set(JS_NULL);  // a promise job does not say which behaviour it continues
+            ++promiseJob;
             r = JS_ExecutePendingJob(rt, &jctx);
+            --promiseJob;
         }
         pop_guard(depth);  // a job the watchdog stopped inside a JS guard (an async world.on listener) left its frame
         if (r == 0) break;

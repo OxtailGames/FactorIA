@@ -147,6 +147,10 @@ ScriptNetRole Engine::net_role() const {
 
 bool Engine::routes_input() const { return impl_->netSession && impl_->netSession->routes_input(); }
 
+Input* Engine::input_after_await() {
+    return routes_input() ? impl_->netSession->input_after_await(impl_->input) : nullptr;
+}
+
 Input& Engine::input_for(Entity e) {
     return routes_input() ? impl_->netSession->input_for(e, impl_->input) : impl_->input;
 }

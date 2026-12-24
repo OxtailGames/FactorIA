@@ -197,17 +197,7 @@ void PeerInput::step() {
         skipped += newest - 1 - next;
         next = newest - 1;
     }
-    if (next > newest + kInputSlots) {
-        // It stopped sending: everything is let go, and it starts again with what comes.
-        current = InputState{};
-        current.actions.resize(actions);
-        devices.write_state(current);
-        view = 0;
-        started = false;
-        newest = 0;
-        for (InputSlot& s : slots) s.seq = 0;
-        return;
-    }
+    if (next > newest + kInputSlots) return release();  // it stopped sending: it starts again with what comes
     const InputSlot& slot = slots[next % kInputSlots];
     if (slot.seq == next) {
         current = slot.state;
@@ -234,6 +224,18 @@ void PeerInput::step() {
     devices.write_state(current);
 }
 
+void PeerInput::release() {
+    current = InputState{};
+    current.actions.resize(actions);
+    missed = InputState{};
+    devices.write_state(current);
+    view = 0;
+    used = 0;
+    started = false;
+    newest = 0;
+    for (InputSlot& s : slots) s.seq = 0;
+}
+
 ClientInput::ClientInput(const Input& base, const std::vector<std::string>& actionNames)
     : devices(base), names(actionNames), hash(input_actions_hash(actionNames)) {
     devices.make_framed(names);
@@ -258,7 +260,7 @@ void ClientInput::margin(int value) {
         if (minMargin < 1)
             adjust = 1;
         else if (minMargin > 4)
-            adjust = -1;
+            adjust = -std::min(8, minMargin - 3);  // as fast back as it went ahead
         if (adjust != 0) cooldown = kAdjustCooldown;
         margins = 0;
         minMargin = 1 << 20;
