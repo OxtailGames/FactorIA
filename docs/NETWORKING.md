@@ -18,6 +18,9 @@ Two things built on this call have their own page, [ANALYTICS.md](ANALYTICS.md):
 player consented, and values a server serves as JSON with a cache for offline play. Their addresses are `http.fetch`
 calls, so their hosts are declared here too.
 
+The engine's own transport over UDP, for real-time traffic between a server and its clients, has a page too:
+[NETWORKING_REALTIME.md](NETWORKING_REALTIME.md).
+
 This page: [declare the hosts](#1-declare-the-hosts) | [the call](#2-the-call) | [what it never does](#3-limits-and-rules)
 | [testing without a network](#4-testing-with-the-fake) | [replays](#5-replays) | [per platform](#6-per-platform)
 | [privacy](#7-privacy-and-the-stores) | [WebSocket](#8-websocket).

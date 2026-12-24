@@ -1,0 +1,109 @@
+# The real-time protocol over UDP
+
+The wire format and the rules of the transport of `engine/platform/src/net` (version 1). How to use it:
+[NETWORKING_REALTIME.md](../NETWORKING_REALTIME.md).
+
+## Why it is in fa_platform
+
+It needs sockets (platform code) and the crypto of `fa_core`, and replication, which the runtime holds, must reach it, so
+`fa_platform` is the lowest module that fits. The namespace is `fa::net`.
+
+| File | What it holds |
+|---|---|
+| `include/fa/platform/net/transport.h` | `Transport`, the only thing replication knows |
+| `include/fa/platform/net/datagram.h`, `address.h` | `DatagramSocket`, `UdpSocket`, `MemoryNetwork`, addresses |
+| `include/fa/platform/net/hub.h` | `NetHub`: the engine's named transports, for `net.stats` and `net.simulate` |
+| `src/net/wire.h` | the layout below: the only code that reads hostile bytes before and after decryption |
+| `src/net/connection.cpp` | one connection after the handshake |
+| `src/net/udp_transport.cpp` | handshake, server and client, limits |
+| `src/udp_socket_posix.cpp`, `_win32`, `_web` | the sockets |
+
+There is no socket thread: `update()` receives, resends and sends on the caller's thread, with the caller's clock, so
+tests need no sleeps. The one thread started is the detached one that looks up a host name.
+
+## Datagrams
+
+All integers are little-endian. The first byte is the type: `HELLO` 1, `CHALLENGE` 2, `CONNECT` 3, `ACCEPT` 4,
+`REJECT` 5, `DATA` 6 (with `0x80` set in the odd key epochs). Datagrams over 2048 bytes are dropped. A text is a `u8`
+length and its bytes.
+
+## Handshake
+
+Every handshake message starts with `u8 type, u32 magic "FAU1" (0x31554146), u16 protocol, 16 bytes clientNonce`.
+
+| Message | From | Then |
+|---|---|---|
+| `HELLO` | client | text gameVersion (at most 32 bytes), zeros up to 512 bytes |
+| `CHALLENGE` | server | `u32 slot`, 16 bytes cookie |
+| `CONNECT` | client | text gameVersion, `u32 slot`, 16 bytes cookie, 32 bytes X25519 key of the client, zeros up to 512 |
+| `ACCEPT` | server | 32 bytes X25519 key of the server, 32 bytes Ed25519 identity, 64 bytes signature |
+| `REJECT` | server | `u8` reason (`DisconnectReason`), text gameVersion of the server |
+
+- **Cookie**: the first 16 bytes of `HMAC-SHA256(serverSecret, family u8 || ip 16 || port u16 || scope u32 ||
+  clientNonce || slot u32)`, where `slot` is the server's clock in steps of 10 s; the current and the previous slot are
+  accepted. The server keeps nothing for a `HELLO`, and no answer is larger than what it answers.
+- **Transcript**: `SHA-256(text "factoria udp v1" || u16 protocol || clientNonce || text gameVersion || client key ||
+  server key || identity)`.
+- **Signature**: Ed25519 by the server over `text "factoria udp v1 server" || transcript`. A client given a public key
+  ends the attempt (`BadServer`) if the identity differs; a bad signature is ignored.
+- **Keys**: `HKDF-SHA256(secret = X25519 shared, salt = transcript, info = "factoria udp v1 keys", 64 bytes)`: the first
+  32 bytes protect what goes to the server, the last 32 what goes to the client. An all-zero shared secret is refused.
+- **Versions**: a `HELLO` or `CONNECT` of another protocol version is read up to the game version and answered with
+  `REJECT` (`VersionMismatch`), as is another game version; the client says which side is older.
+- **Client**: `HELLO` is repeated after 200 ms, growing by half up to 1 s; 2 s without an `ACCEPT` goes back to `HELLO`;
+  it gives up after the timeout. After `ACCEPT` it sends `PING` every 200 ms until the server's first datagram.
+- **Server**: a valid `CONNECT` makes a pending connection that lasts 5 s (a repeated `CONNECT` gets the same
+  `ACCEPT`); its first authentic `DATA` makes it a connection. A new connection from an address that has one replaces it.
+
+## Data datagrams
+
+`u8 type, u64 counter`, then the frames sealed with ChaCha20-Poly1305. The 9 bytes of the header are authenticated; the
+nonce is 4 zero bytes and the counter. The counter never repeats under a key. A receiver remembers the last 1024
+counters and refuses one it has seen or one older than that.
+
+**Rekey.** After `rekeyAfterPackets` datagrams (2^24), and only once something of the current epoch was acknowledged,
+the sender moves to `HKDF-SHA256(key, no salt, "factoria udp v1 rekey", 32 bytes)` and flips the `0x80` bit. The
+receiver derives the next key when the bit changes, keeps it only if the datagram opens with it, and keeps the previous
+key for datagrams sent before the change.
+
+## Frames
+
+The plaintext is a list of frames; the first byte is the type.
+
+| Frame | Type | Body |
+|---|---|---|
+| `PADDING` | 0x00 | the rest of the datagram (MTU probes) |
+| `ACK` | 0x01 | `u64 largest`, `u32 delayUs`, `u8 n` (at most 32), `n` bytes: bit `i` = datagram `largest - i - 1` received |
+| `PING` | 0x02 | nothing |
+| `CLOSE` | 0x03 | `u8 reason`, text (at most 200 bytes) |
+| `MESSAGE` | 0x10 + delivery | `u8 channel` (under 8), `u32 seq`, `u16 length` (at most 1100), data |
+| `FRAGMENT` | 0x14 + delivery | `u8 channel`, `u32 seq`, `u16 index`, `u16 count` (2 or more), `u16 length`, data |
+
+Every fragment but the last carries 1100 bytes, so a message of 1 MiB has at most 954.
+
+## Sending
+
+| What | Value |
+|---|---|
+| Acknowledgement | at most 50 ms after data, and at once after 128 datagrams that ask for one |
+| Loss | 3 datagrams acknowledged after it, or older than 1.125 * max(smoothed, latest round trip) + 5 ms |
+| Probe timeout | smoothed + max(4 * variation, 1 ms) + 50 ms, doubling up to 2 s |
+| Congestion window | from 8 * 1200 bytes to 1 MiB; times 0.7 on loss |
+| Pacing | never under 100 KB/s, at most 256 datagrams per update |
+| Datagram size | 1200 bytes, then probes of 1452 and 1400; back to 1200 after 3 probe timeouts |
+| Order | by priority; within one, unreliable messages before reliable ones |
+| Close | what is reliable and queued is sent for up to 2 s; then `CLOSE` every 100 ms, up to 10 times, until the peer answers with one |
+
+## Bounds
+
+A sender keeps at most 2048 reliable messages or 2 MiB unacknowledged per connection; a receiver accepts 4096 messages
+or 6 MiB of them ahead of what it delivered, and 16 unreliable messages or 2 MiB being reassembled. A peer that breaks
+a bound or sends a frame that cannot be read is closed with `ProtocolError`. The limits of a server are in `UdpConfig`:
+connections (64), connections per IP address (4), datagrams per second from one peer (4000) and handshakes per second
+(100, plus 10 per second per group of addresses).
+
+## Testing
+
+`engine/platform/tests/test_net.cpp` runs the protocol over `MemoryNetwork` with `SimulatedSocket` and a clock of its
+own, and once over real sockets on 127.0.0.1 and ::1. `tools/fuzz/targets/udp_transport.cpp` feeds the handshake
+reader, a server and the frame handling.
