@@ -59,8 +59,8 @@ bool stabilise(const World& world, const Vehicle& v, const RigidBody3D& body, co
     int grounded = 0;
     float mu = 0.0f;
     for (const WheelConstraint& c : wheels) {
-        const Wheel& w = *world.get<Wheel>(c.wheel);
-        if (!w.grounded) continue;
+        const Wheel* w = world.get<Wheel>(c.wheel);
+        if (!w || !w->grounded) continue;
         ++grounded;
         mu += tyre_curve_at(c.tyre.lateral, tyre_curve_peak(c.tyre.lateral)) * c.grip;
     }
