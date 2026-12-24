@@ -1,7 +1,8 @@
 # Vehicles
 
 A wheeled vehicle is a `RigidBody3D` with a `Vehicle` component and one child entity with a `Wheel` component per
-wheel. This page says what the two components hold, how the numbers are used and what the ground does to them.
+wheel. This page says what the two components hold, how the numbers are used and what the ground does to them. A boat
+is a `Vehicle` too: "Boats", further down.
 
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
@@ -445,6 +446,60 @@ through `input.rumble`, so a pad that cannot rumble ignores it.
 
 For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAMERA.md)).
 
+## Boats
+
+A boat is a `Vehicle` of `kind` `boat` on a floating body: `RigidBody3D` (dynamic), `Collider3D`, `Buoyancy`
+(docs/WATER_PHYSICS.md) and children that push it, each with a `Propeller` or a `Sail`. The scene needs a `Water`.
+
+```json
+vehicle.create {"preset": "motorboat", "position": [0, 0, 0]}
+vehicle.create {"preset": "sailingBoat", "model": "assets/yacht.glb"}
+```
+
+`vehicle.create` takes `preset`, `model`, `entity`, `name`, `position`, `forward`, `scale`, `mass` and `dryRun` for a
+boat; `feel`, `wheels`, `dir`, `replace` and `sounds` are for wheeled vehicles. With a model (or an entity that shows one) the box,
+the float points and the units are sized to it, and nothing is written to disk; a model is taken to face +Z unless
+`forward` says otherwise. The hull is measured without the parts named mast, sail, boom, rigging, keel, rudder, outboard,
+oar and the like (`ignored` lists them); a single mesh much taller than a hull is measured by its lowest part, with a
+warning. An `entity` made of parts is sized to them and its bow is its own -Z. Without a model it builds the hull out of
+cubes. A new boat has its origin at the bottom of its
+hull, so at rest the origin sits its draught under the surface.
+
+| `preset` | Mass (kg) | Size w x h x l (m) | Draught (m) | Pushed by | Top speed (m/s) | Turning radius (m) |
+|---|---|---|---|---|---|---|
+| `rowingBoat` | 200 | 1.4 x 0.55 x 3.6 | 0.17 | oars (a `Propeller`, 120 N, as much astern) | 3.3 | 5 |
+| `motorboat` | 900 | 2.1 x 0.9 x 5 | 0.27 | outboard that turns, planes | 22 | 15 |
+| `ship` | 200000 | 8 x 5 x 30 | 2.0 | screw and rudder, 8 s to spool | 10.5 | 70 |
+| `sailingBoat` | 1200 | 2.4 x 1.2 x 7 | 0.42 | one sail and a rudder | 5 to 6 in an 8 m/s wind | 18 |
+| `jetSki` | 350 | 1.1 x 0.8 x 3 | 0.28 | water jet that turns, no rudder | 31 | 12 |
+
+Measured on still water, at full throttle and full steer.
+
+**Driving.** The pedals are the `Vehicle`'s: `throttle` ahead, `brake` astern, `gear` -1 turns the throttle astern and 0
+gives none (at -1 the brake does nothing), `steer` left to right. `handbrake` and `clutch` do nothing. `vehicle.info` lists each propeller (`power`,
+`thrust`, `immersion`), each sail (`boomAngle`, `force`) and `why` it does not move.
+
+**`Propeller`** is a propeller, a water jet or a fan, at its entity's position, pushing along its -Z (`pitch` up, `yaw`
+right). `medium` says what it works in (`water` pushes nothing out of the water and fades as it comes out; `air` nothing
+under it; `any`), `control` who sets it (the `vehicle` above, or its `own` `throttle`), `maxThrust`, `reverse` (share
+astern), `spoolTime` and `zeroThrustSpeed` (the speed at which the thrust has fallen to nothing; 0 = never). `steerAngle`
+turns the thrust with the steering (an outboard); `rudderArea` and `rudderAngle` put a blade behind it, which steers
+with the boat's own speed (so also coasting, and the other way backing) and, ahead, with the wash. `maxThrust` 0 is a
+rudder alone. A unit ahead of the centre of mass turns the other way, so that steering keeps its sense.
+
+**`Sail`** takes the wind of `SceneSettings.wind` as the boat feels it (less its own speed). The boom swings to leeward
+as far as the sheet lets it, from 5 degrees (`sheet` 0, hauled in) to `maxBoomAngle` (1), or `autoTrim` sets it. It needs a keel to sail across or
+towards the wind: `Buoyancy.hullDrag` high to the side. No sail pushes straight into the wind: zigzag.
+
+**Staying upright.** A wide flat hull is as stable upside down as upright, as a real one is. To have it come back, give
+`Buoyancy.points` some high up on the centre line (a deckhouse) and a low `RigidBody3D.centerOfMass`, as `sailingBoat`
+has; or call `vehicle.set {"upright": true}`.
+
+**What is not simulated.** The wake is ripples on the water, with no spray and no foam. There is no anchor
+component: a `Joint3D` of type `distance` to a fixed body holds a boat in a current. The sail and the boom are not moved
+on screen (read `Sail.boomAngle` to turn a mesh). Buoyancy does not know the water's own motion under a wave: a small
+fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at full speed in 1 m waves is).
+
 ## What `project.validate` checks
 
 - A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
@@ -455,6 +510,8 @@ For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAME
 - A vehicle so tall for its track that it rolls over before it slides hard (under 0.5 g). The centre of mass is the centre
   of the `Collider3D` plus `RigidBody3D.centerOfMass`.
 - A surface name that does not exist.
+- A `Propeller` or `Sail` with no dynamic `RigidBody3D` on it or above it; a boat with no `Buoyancy` or with nothing that
+  pushes it.
 
 ## Telemetry
 

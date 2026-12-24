@@ -29,6 +29,9 @@ file: vehicle_feel_tests.cpp
 file: follow_camera_tests.cpp
 # ground_fx_render_tests.cpp: skid marks and sprays are 3D meshes and particles (Feature::Mesh3D)
 file: ground_fx_render_tests.cpp
+# test_thrust.cpp: Propeller and Sail are Feature::Physics3D (vehicle_boat_tests.cpp is skipped for the same reason)
+file: test_thrust.cpp
+file: vehicle_boat_tests.cpp
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig

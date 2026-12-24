@@ -20,6 +20,7 @@
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
@@ -6640,6 +6641,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
     if (feature_on(fs, Feature::Mesh3D))
         register_follow_camera_components(r);  // fa/scene/follow_camera.h (M122): a 3D camera
+    register_thrust_components(r, fs);         // fa/scene/thrust.h (M122): Propeller and Sail need Physics3D
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

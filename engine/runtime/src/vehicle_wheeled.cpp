@@ -192,7 +192,9 @@ float drive_omega(const World& world, const Rig& rig, const Drive& drive) {
     return omega;
 }
 
-void read_inputs(const Input& input, Vehicle& v) {
+}  // namespace
+
+void vehicle_read_inputs(const Input& input, Vehicle& v) {
     if (!v.inputActions.is_object() || v.inputActions.empty()) return;
     int player = -1;
     if (const auto it = v.inputActions.find("player"); it != v.inputActions.end() && it->is_number())
@@ -221,6 +223,8 @@ void read_inputs(const Input& input, Vehicle& v) {
     if (pressed(action("gearUp"))) v.gear = std::min(std::max(v.gear, -1) + 1, top);
     if (pressed(action("gearDown"))) v.gear = std::max(std::min(v.gear, top) - 1, -1);
 }
+
+namespace {
 
 // What parsing the lists of a component gives, kept while the lists stay the same (a step parses nothing).
 struct EngineData {
@@ -369,7 +373,7 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     Rig& rig = run.rig;
     const float dt = context.dt;
     Vehicle& v = *world.get<Vehicle>(e);
-    read_inputs(context.input, v);
+    vehicle_read_inputs(context.input, v);
     const float throttle = unit01(v.throttle), brake = unit01(v.brake), handbrake = unit01(v.handbrake);
     const Vec3 velocity = read.get<RigidBody3D>(e)->velocity;
     const float speed = finite_or_zero(dot(velocity, rig.z * -1.0f));

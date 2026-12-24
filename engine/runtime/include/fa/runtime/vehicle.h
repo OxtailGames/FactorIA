@@ -55,6 +55,7 @@ public:
 
 std::unique_ptr<VehicleFamily> make_trailer_vehicle_family();  // runs first: it writes the inputs trailers follow
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
+std::unique_ptr<VehicleFamily> make_boat_vehicle_family();
 std::unique_ptr<VehicleFamily> make_assist_vehicle_family();  // runs after wheeled: stability and air control
 std::unique_ptr<VehicleFamily> make_bike_vehicle_family();    // runs after wheeled: it narrows the steering of bikes
 
@@ -70,6 +71,9 @@ struct VehicleCoupling {
 Result<VehicleCoupling> vehicle_hitch(World& world, Entity e, Entity other, float range);
 // Uncouples `e` from what pulls it, or, when nothing does, every trailer coupled to it; returns the trailers.
 Result<std::vector<Entity>> vehicle_unhitch(World& world, Entity e);
+
+// Fills the driver's fields of `vehicle` from its inputActions (a vehicle without them keeps what a script wrote).
+void vehicle_read_inputs(const Input& input, Vehicle& vehicle);
 
 class VehicleSystem {
 public:

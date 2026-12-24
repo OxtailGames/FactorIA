@@ -26,11 +26,16 @@ namespace {
 struct Data {
     std::vector<VehiclePreset> presets;
     std::vector<VehicleFeel> feels;
+    std::vector<BoatPreset> boats;
 };
 
 Vec3 vec3_of(const Json& j) {
     FA_ASSERT(j.is_array() && j.size() == 3, "vehicle_presets.json: expected [x, y, z]");
     return {j[0].get<float>(), j[1].get<float>(), j[2].get<float>()};
+}
+
+BoatUnit unit_of(const Json& j, const char* name) {
+    return {j.value("name", std::string(name)), vec3_of(j.at("at")), j.at("fields")};
 }
 
 Data load_data() {
@@ -64,6 +69,23 @@ Data load_data() {
         for (const Json& f : root.at("feels"))
             out.feels.push_back(
                 {f.at("name").get<std::string>(), f.at("doc").get<std::string>(), f.at("scale"), f.at("set")});
+        for (const Json& p : root.at("boats")) {
+            BoatPreset b;
+            b.name = p.at("name").get<std::string>();
+            b.doc = p.at("doc").get<std::string>();
+            b.size = vec3_of(p.at("size"));
+            b.mass = p.at("mass").get<float>();
+            b.draft = p.at("draft").get<float>();
+            b.comHeight = p.at("comHeight").get<float>();
+            for (const Json& point : p.at("points")) b.points.push_back(vec3_of(point));
+            b.buoyancy = p.at("buoyancy");
+            for (const Json& u : p.at("propellers")) b.propellers.push_back(unit_of(u, "propeller"));
+            if (p.contains("sail")) b.sails.push_back(unit_of(p.at("sail"), "sail"));
+            for (const Json& part : p.at("parts"))
+                b.parts.push_back(
+                    {part.at("name").get<std::string>(), vec3_of(part.at("size")), vec3_of(part.at("centre"))});
+            out.boats.push_back(std::move(b));
+        }
     }
     return out;
 }
@@ -109,6 +131,20 @@ void times(const TypeInfo& type, Json& fields, const std::string& name, double f
 }
 
 }  // namespace
+
+const std::vector<BoatPreset>& boat_presets() { return data().boats; }
+
+const BoatPreset* find_boat_preset(std::string_view name) {
+    for (const BoatPreset& p : boat_presets())
+        if (p.name == name) return &p;
+    return nullptr;
+}
+
+std::vector<std::string> boat_preset_names() {
+    std::vector<std::string> out;
+    for (const BoatPreset& p : boat_presets()) out.push_back(p.name);
+    return out;
+}
 
 const std::vector<VehiclePreset>& vehicle_presets() { return data().presets; }
 

@@ -15,6 +15,7 @@
 #include "fa/scene/vehicle.h"
 #include "fa/scene/postprocess.h"
 #include "fa/scene/shells.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/water.h"
 #include "fa/scene/weather.h"
@@ -53,7 +54,7 @@ TEST_CASE("components: under the full profile every built-in component type is r
         ShadowCaster2D, Shape2D, Shells, Slider, SpringBones2D, SpringBones, Sprite, SpriteAnimator, SpriteFx,
         SpriteSkin, StreamedWorld, StreamingAnchor, Terrain3D, Text, TextField, Tilemap, TileMemory, TimeOfDay,
         Timeline, Tint, Toggle, TouchButton, TouchStick, Transform, Vfx, Video, Water, Water2D, Weather, Buoyancy,
-        Crowd, MotionMatcher, FollowCamera, VehicleEffects>();
+        Crowd, MotionMatcher, FollowCamera, VehicleEffects, Propeller, Sail>();
     for (const std::string& n : missing) CHECK_MESSAGE(false, n, " is not registered under the full profile");
     CHECK(missing.empty());
 }
