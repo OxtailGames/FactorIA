@@ -244,6 +244,9 @@ Json telemetry(Engine::Impl& I, const Json& a) {
     const Entity e = need_vehicle(I.world, a);
     VehicleTelemetry& recorder = I.vehicles.telemetry();
     std::shared_ptr<VehicleRecording> recording = recorder.find(e);
+    // The editor's Vehicle window records what it shows. The first call here starts a recording of its own; one that only
+    // reads (`path`, `record` false) takes what the window has.
+    if (recording && !recording->requested && record != 0 && path.empty()) recording.reset();
     if (!path.empty()) {
         if (!recording || record == 1)
             throw CommandError(
@@ -266,6 +269,7 @@ Json telemetry(Engine::Impl& I, const Json& a) {
                     ? std::format("{} vehicles are recorded already: stop one with record:false.",
                                   kTelemetryMaxRecordings)
                     : std::string("It has no Wheel children: each wheel is a child entity with a Wheel."));
+        recording->requested = true;
         out["recording"] = true;
         out["started"] = true;
         out["samples"] = 0;
@@ -291,6 +295,8 @@ Json telemetry(Engine::Impl& I, const Json& a) {
     out["recording"] = record != 0;
     out["step"] = rounded(recording->step(), 6);
     out["bufferSeconds"] = rounded(recording->capacity() * static_cast<double>(recording->step()), 1);
+    if (has(a, "buffer"))
+        out["note"] = "`buffer` counts when a recording starts and this one was running: record:true starts afresh.";
     out["samples"] = recording->size() - first;
     out["dropped"] = recording->total() - static_cast<std::uint64_t>(recording->size());
     out["wheels"] = wheels_of(*recording);
@@ -326,7 +332,7 @@ Json telemetry(Engine::Impl& I, const Json& a) {
             out["rows"] = rows_of(*recording, first, every, columns);
         }
     }
-    if (record == 0) recorder.stop(e);
+    if (record == 0 && recording->requested) recorder.stop(e);
     return out;
 }
 
@@ -348,7 +354,7 @@ void register_vehicle_analysis_commands(Engine&, Engine::Impl& I) {
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a Vehicle."},
                "record":{"type":"boolean","description":"true starts a new recording, false reads what there is and stops."},
-               "buffer":{"type":"number","description":"Seconds kept, when a recording starts (1..600, default 60)."},
+               "buffer":{"type":"number","description":"Seconds kept, when a recording starts (1..600, default 60; at time.scale 1)."},
                "seconds":{"type":"number","description":"Only the last seconds of what is kept."},
                "channels":{"type":"array","items":{"type":"string"},"description":"Values to return as rows (time is always one)."},
                "every":{"type":"integer","description":"One row in this many (a long reply raises it by itself)."},

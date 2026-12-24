@@ -33,6 +33,9 @@ constexpr float kBrakingSpeed = 5.0f;      // m/s over which pressing the brake 
 constexpr float kAverageSeconds = 0.25f;   // the accelerations of a summary are means over this, not spikes
 constexpr int kMaxLapsReported = 100;
 
+// Further than a vehicle this fast drives in `dt`: a teleport.
+bool jumped(float moved, float speed, float dt) { return moved > 1.0f + 2.0f * std::fabs(speed) * dt; }
+
 float finite(float v) { return std::isfinite(v) ? v : 0.0f; }
 
 double rounded(double v, int decimals) {
@@ -50,6 +53,7 @@ VehicleRecording::VehicleRecording(std::vector<WheelInfo> wheels, int capacity, 
     stride_ = kVehicleValues + wheels_.size() * kWheelValues;
     data_.assign(static_cast<std::size_t>(capacity_) * stride_, 0.0f);
     times_.assign(static_cast<std::size_t>(capacity_), 0.0);
+    durations_.assign(static_cast<std::size_t>(capacity_), 0.0f);
 }
 
 float VehicleRecording::wheel_value(int i, int wheel, TelemetryWheelChannel c) const {
@@ -81,8 +85,11 @@ void VehicleRecording::sample(const World& world, const VehicleWheelStates& stat
     const Vec3 forward = normalize(origin - m.transform_point({0, 0, 1}));
     const RigidBody3D* body = world.get<RigidBody3D>(vehicle);
     const Vec3 velocity = body ? body->velocity : Vec3{};
-    const Vec3 accel = total_ > 0 ? (velocity - velocity_) * (1.0f / dt) : Vec3{};
+    const bool broken = reset_ || jumped(length(origin - position_), v->speed, dt);
+    const Vec3 accel = broken ? Vec3{} : (velocity - velocity_) * (1.0f / dt);
     velocity_ = velocity;
+    position_ = origin;
+    reset_ = false;
     clock_ += static_cast<double>(dt);
     ++total_;
 
@@ -95,6 +102,7 @@ void VehicleRecording::sample(const World& world, const VehicleWheelStates& stat
         first_ = (first_ + 1) % capacity_;
     }
     times_[static_cast<std::size_t>(at)] = clock_;
+    durations_[static_cast<std::size_t>(at)] = dt;
     float* out = data_.data() + static_cast<std::size_t>(at) * stride_;
     const auto put = [&](TelemetryChannel c, float value) { out[static_cast<std::size_t>(c)] = finite(value); };
     put(TelemetryChannel::Speed, v->speed);
@@ -149,7 +157,7 @@ std::shared_ptr<VehicleRecording> VehicleTelemetry::start(const World& world, En
     for (const VehicleWheelLayout& w : layout.wheels)
         wheels.push_back({w.wheel, world.id_of(w.wheel), w, world.info(w.wheel).name});
     const std::size_t bytes =
-        (kVehicleValues + wheels.size() * kWheelValues) * sizeof(float) + sizeof(double);  // of one sample
+        (kVehicleValues + wheels.size() * kWheelValues + 1) * sizeof(float) + sizeof(double);  // of one sample
     const double wanted = std::isfinite(seconds) ? std::ceil(std::max(seconds, 0.0) / step - 1e-3) : 0.0;
     const int most = static_cast<int>(std::min<std::size_t>(kTelemetryMaxSamples, kTelemetryMaxBytes / bytes));
     const int capacity = static_cast<int>(std::clamp(wanted, 1.0, static_cast<double>(most)));
@@ -169,6 +177,10 @@ std::shared_ptr<VehicleRecording> VehicleTelemetry::find(Entity e) const {
     for (const auto& [vehicle, recording] : rings_)
         if (vehicle == e) return recording;
     return nullptr;
+}
+
+void VehicleTelemetry::note_reset(Entity e) const {
+    if (const std::shared_ptr<VehicleRecording> recording = find(e)) recording->note_reset();
 }
 
 void VehicleTelemetry::sample(const World& world, const Physics& physics, float dt) {
@@ -204,7 +216,7 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
                         at(i, TelemetryChannel::Z) - at(i - 1, TelemetryChannel::Z)};
         const float moved = length(step);
         // A teleport (vehicle.set position, a reset) is not distance driven.
-        const bool driven = moved <= 1.0f + 2.0f * speed * static_cast<float>(time(i) - time(i - 1));
+        const bool driven = !jumped(moved, speed, r.duration(first + i));
         distance[static_cast<std::size_t>(i)] = distance[static_cast<std::size_t>(i - 1)] + (driven ? moved : 0.0f);
     }
     out["seconds"] = rounded(time(n - 1) - time(0), 3);
@@ -216,19 +228,22 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
     out["shifts"] = shifts;
 
     // Accelerations, as means over a quarter of a second.
-    const int span = std::clamp(static_cast<int>(std::lround(kAverageSeconds / std::max(r.step(), 1e-4f))), 1, n);
-    double along = 0.0, across = 0.0, gain = 0.0, loss = 0.0, side = 0.0;
+    double along = 0.0, across = 0.0, covered = 0.0, gain = 0.0, loss = 0.0, side = 0.0;
+    int oldest = 0;
+    const auto add = [&](int i, double sign) {
+        const double dt = sign * r.duration(first + i);
+        along += dt * at(i, TelemetryChannel::AccelLong);
+        across += dt * at(i, TelemetryChannel::AccelLat);
+        covered += dt;
+    };
     for (int i = 0; i < n; ++i) {
-        along += at(i, TelemetryChannel::AccelLong);
-        across += at(i, TelemetryChannel::AccelLat);
-        if (i >= span) {
-            along -= at(i - span, TelemetryChannel::AccelLong);
-            across -= at(i - span, TelemetryChannel::AccelLat);
-        }
-        if (i < span - 1) continue;
-        gain = std::max(gain, along / span);
-        loss = std::max(loss, -along / span);
-        side = std::max(side, std::fabs(across / span));
+        add(i, 1.0);
+        while (oldest < i && covered - r.duration(first + oldest) >= kAverageSeconds - 1e-4) add(oldest++, -1.0);
+        // A window shorter than the average is one mean of all of it.
+        if (covered < kAverageSeconds - 1e-4 && !(i == n - 1 && oldest == 0)) continue;
+        gain = std::max(gain, along / covered);
+        loss = std::max(loss, -along / covered);
+        side = std::max(side, std::fabs(across / covered));
     }
     out["maxAccelG"] = rounded(gain / kVehicleGravity, 2);
     out["maxBrakeG"] = rounded(loss / kVehicleGravity, 2);
@@ -304,12 +319,12 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
     for (int i = 0; i < n; ++i) {
         const float dx = at(i, TelemetryChannel::X) - at(0, TelemetryChannel::X);
         const float dz = at(i, TelemetryChannel::Z) - at(0, TelemetryChannel::Z);
-        const float far = std::sqrt(dx * dx + dz * dz);
+        const float gone = std::sqrt(dx * dx + dz * dz);
         if (!away) {
-            away = far > 3.0f * lapRadius;
-        } else if (far <= lapRadius) {
-            if (closest < 0.0f || far < closest) {
-                closest = far;
+            away = gone > 3.0f * lapRadius;
+        } else if (gone <= lapRadius) {
+            if (closest < 0.0f || gone < closest) {
+                closest = gone;
                 closestAt = time(i);
             }
         } else if (closest >= 0.0f) {
@@ -335,21 +350,22 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
             const float ratio = value(TelemetryWheelChannel::SlipRatio);
             const bool grounded = value(TelemetryWheelChannel::Grounded) > 0.5f;
             const float speed = at(i, TelemetryChannel::Speed);
+            const double lasted = r.duration(first + i);
             loadSum += load;
             maxLoad = std::max(maxLoad, load);
             maxCompression = std::max(maxCompression, compression);
             if (!grounded) {
-                air += r.step();
+                air += lasted;
                 continue;
             }
-            if (layout.travel > 0.0f && compression >= stop) bottomed += r.step();
+            if (layout.travel > 0.0f && compression >= stop) bottomed += lasted;
             if (std::fabs(speed) < 2.0f) continue;  // slip means little on a standing vehicle
             maxAngle = std::max(maxAngle, std::fabs(value(TelemetryWheelChannel::SlipAngle)));
             maxRatio = std::max(maxRatio, std::fabs(ratio));
             if (speed * ratio < 0.0f && std::fabs(ratio) > 0.9f)
-                locked += r.step();
+                locked += lasted;
             else if (speed * ratio > 0.0f && std::fabs(ratio) > 0.2f)
-                spinning += r.step();
+                spinning += lasted;
         }
         wheels.push_back(Json::object({{"id", r.wheels()[w].id},
                                        {"meanLoad", rounded(loadSum / n, 0)},

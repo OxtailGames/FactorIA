@@ -333,6 +333,9 @@ air, and slip. `channels` adds rows: `speed` (m/s), `speedKmh`, `rpm`, `gear`, `
 the wheel's name or entity id before the dot. `format` chooses `json` or `csv` (always with a point for decimals). A long reply
 keeps one row in `every`; `path` writes the rows to a `.csv` or `.json` file of the project.
 
+Times are game time: a `time.scale` under 1 takes more samples per second. `vehicle.set` with `upright` or `position`, or a
+jump, does not count as braking nor as distance.
+
 Up to 8 vehicles are recorded at once, each at most ten minutes and 8 MB. Loading a scene drops every recording.
 
 ## Tune report

@@ -378,7 +378,7 @@ TEST_CASE("vehicle.telemetry says what is wrong with its arguments") {
     CHECK(fail({{"format", "xml"}}).find("/format") != std::string::npos);
     CHECK(fail({{"path", "a.txt"}}).find(".csv or .json") != std::string::npos);
     CHECK(fail({{"path", "a.csv"}, {"format", "json"}}).find("/format") != std::string::npos);
-    CHECK(fail({{"path", "../a.csv"}}).find("error") == std::string::npos);
+    CHECK(fail({{"path", "../a.csv"}}).find("path_outside_root") != std::string::npos);
     CHECK(d.fail("vehicle.telemetry", Json::object({{"entity", "ground"}})).find("car") != std::string::npos);
     // A huge window and step are clamped, not refused.
     const Json out = d.call(
@@ -418,6 +418,57 @@ TEST_CASE("Telemetry summaries: 0 to 100 km/h, braking distance, gear changes an
     summary = d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"lapRadius", 4}}))["summary"];
     CHECK(summary["laps"]["count"].get<int>() >= 2);
     CHECK(summary["laps"]["bestSeconds"].get<double>() > 1.0);
+}
+
+TEST_CASE("Putting a vehicle somewhere else is not an acceleration") {
+    Drive d({ground_node(), car_node({})});
+    d.seconds(1.0f);
+    d.car().throttle = 1.0f;
+    d.seconds(6.0f);
+    REQUIRE(d.speed() > 10.0f);
+    d.car().throttle = 0.0f;
+    d.call("vehicle.telemetry", Json::object({{"entity", "car"}}));
+    d.step(30);
+    // Stopped where it stands, then taken 200 m away.
+    d.call("vehicle.set", Json::object({{"entity", "car"}, {"upright", true}}));
+    d.step(60);
+    d.call("vehicle.set", Json::object({{"entity", "car"}, {"position", Json::array({200, 1, 0})}}));
+    d.step(60);
+    const Json summary = d.call("vehicle.telemetry", Json::object({{"entity", "car"}}))["summary"];
+    CHECK(summary["maxBrakeG"].get<double>() < 1.0);
+    CHECK(summary["maxAccelG"].get<double>() < 1.0);
+    CHECK(summary["distance"].get<double>() < 100.0);
+}
+
+TEST_CASE("Telemetry times are game time under time.scale") {
+    Drive d({ground_node(), car_node({})});
+    d.seconds(1.0f);
+    d.call("script.eval", Json::object({{"code", "time.scale = 0.5"}}));
+    d.call("vehicle.telemetry", Json::object({{"entity", "car"}}));
+    d.call("vehicle.set", Json::object({{"entity", "car"}, {"position", Json::array({0, 30, 0})}}));
+    d.step(120);
+    const Json out = d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"channels", Json::array({"y"})}}));
+    const double span = out["rows"].back()[0].get<double>() - out["rows"][0][0].get<double>();
+    CHECK(span == doctest::Approx(1.0).epsilon(0.05));  // it is still falling: 30 m take 2.5 s
+    for (const Json& wheel : out["summary"]["wheels"])
+        CHECK(wheel["airborneSeconds"].get<double>() == doctest::Approx(1.0).epsilon(0.05));
+}
+
+TEST_CASE("vehicle.telemetry does not answer with the editor's own recording") {
+    Drive d({ground_node(), car_node({})});
+    VehicleTelemetry& recorder = d.e.runtime_impl().vehicles.telemetry();
+    const std::shared_ptr<VehicleRecording> panel = recorder.start(d.world(), d.find("car"), 30.0, 1.0f / 60.0f);
+    REQUIRE(panel);
+    d.step(30);
+    CHECK(d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"record", false}}))["samples"] == 30);
+    CHECK(recorder.find(d.find("car")) == panel);  // reading it stops nothing the panel started
+    const Json started = d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"buffer", 90}}));
+    CHECK(started["started"] == true);
+    CHECK(started["bufferSeconds"] == 90.0);
+    d.step(10);
+    const Json out = d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"buffer", 5}}));
+    CHECK(out["samples"] == 10);
+    CHECK(out["note"].get<std::string>().find("record:true") != std::string::npos);
 }
 
 TEST_CASE("vehicle.tune_report of a car as the preset makes it") {

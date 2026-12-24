@@ -127,7 +127,7 @@ void Editor::at_section_VH(AtScript& at) {
     step(3, [this, m, final_drive] {
         m->dragged = final_drive();
         at_check(m->dragged > m->finalDrive, "the drag changes the running car");
-        at_check(vehiclePanel_.edits.count() == 1, "one value is kept for after Stop");
+        at_check(vehiclePanel_.edits.begin()->second.count() == 1, "one value is kept for after Stop");
         stop();
     });
     wait_until([this] { return play_ == PlayState::Edit && at_visible("vehicle:apply"); },

@@ -159,6 +159,7 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                                                      has("yaw") ? &yaw : nullptr);
                 if (!r.ok())
                     throw CommandError("invalid_argument", "vehicle.set: " + r.error().message, r.error().hint);
+                I.vehicles.telemetry().note_reset(e);
             }
             if (!wheel.is_null()) I.world.get<Wheel>(wheel)->enabled = a["enabled"].get<bool>();
 

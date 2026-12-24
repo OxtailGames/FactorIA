@@ -471,8 +471,9 @@ Stop the last run stays on screen.
 
 **Tuning.** In Edit mode a change on the Tune tab is an ordinary undo step. While the game runs it changes the running
 vehicle at once, and Stop throws the played scene away as usual, so the window remembers what was changed: **Apply to
-scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. Values
-of entities a script spawned are not remembered.
+scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. The
+changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
+Values of entities a script spawned are not remembered.
 
 **Viewport.** With View > Show colliders on, a perspective view also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).

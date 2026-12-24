@@ -255,9 +255,8 @@ struct VehiclePanelState {
     float seconds = 10.0f;                        // the window of the graphs
     int wheelChannel = 0;
     int curveWheel = 0;
-    VehicleEdits edits;  // made while playing, for the scene of editsScene
-    std::string editsScene;
-    Json report;  // of reportOf, in reportScene
+    std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
+    Json report;                                // of reportOf, in reportScene
     std::string reportOf, reportScene;
 };
 
@@ -1525,6 +1524,7 @@ public:
     // The Vehicle window and the vehicle overlay of the viewport (vehicle_panel.cpp; the model has no ImGui).
     void draw_vehicle_panel();
     void draw_vehicle_apply();
+    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
     void draw_vehicle_graphs(const VehicleRecording* recording);
     void draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recording);
     void draw_vehicle_curves(Entity vehicle);

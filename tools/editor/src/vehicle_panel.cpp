@@ -217,8 +217,8 @@ void Editor::draw_vehicle_panel() {
     }
     const float em = ImGui::GetFontSize();
     if (vehicle.is_null()) {
-        ImGui::TextWrapped("The scene has no vehicle. Create one with Hierarchy > Create > Vehicle or the "
-                           "vehicle.create command.");
+        ImGui::TextWrapped("The scene has no vehicle. The vehicle.create command makes one, from a model or "
+                           "from nothing.");
         draw_vehicle_apply();
         ImGui::End();
         return;
@@ -271,51 +271,71 @@ void Editor::draw_vehicle_panel() {
     ImGui::End();
 }
 
+// Writes what was changed during Play in the open scene, as one undo step.
+bool Editor::apply_vehicle_edits() {
+    VehiclePanelState& vp = vehiclePanel_;
+    const auto mine = vp.edits.find(scenePath_);
+    if (mine == vp.edits.end()) return true;
+    std::string error;
+    bool failed = false;
+    for (const Json& call : mine->second.calls()) {
+        std::string why;
+        if (!edit_command("vehicle:apply", "scene.set_component", call, &why).ok && !failed) {
+            failed = true;
+            error = why;
+        }
+    }
+    if (failed)
+        notify("Not every change was applied: " + error, 2);
+    else
+        vp.edits.erase(scenePath_);
+    return !failed;
+}
+
 // The changes made while the game ran: Stop throws the played scene away, so they are written on request.
 void Editor::draw_vehicle_apply() {
     VehiclePanelState& vp = vehiclePanel_;
-    if (vp.edits.empty()) return;
-    const std::size_t count = vp.edits.count();
-    if (play_ != PlayState::Edit) {
-        ImGui::TextDisabled("%zu changed while playing: Stop, then apply them to the scene.", count);
-        return;
-    }
-    if (vp.editsScene != scenePath_) {
-        ImGui::TextDisabled("%zu changes of %s are kept: open it to apply them.", count, vp.editsScene.c_str());
-    } else {
-        if (ImGui::Button(std::format("Apply to scene ({})", count).c_str())) {
-            std::string error;
-            bool failed = false;
-            for (const Json& call : vp.edits.calls()) {
-                std::string why;
-                if (!edit_command("vehicle:apply", "scene.set_component", call, &why).ok && !failed) {
-                    failed = true;
-                    error = why;
-                }
+    std::string forget;
+    bool drop = false;
+    for (const auto& [scene, edits] : vp.edits) {
+        const bool open = scene == scenePath_;
+        const std::size_t count = edits.count();
+        if (open && play_ != PlayState::Edit) {
+            ImGui::TextDisabled("%zu changed while playing: Stop, then apply them to the scene.", count);
+            continue;
+        }
+        ImGui::PushID(scene.c_str());
+        if (open) {
+            const bool apply = ImGui::Button(std::format("Apply to scene ({})", count).c_str());
+            at_track("vehicle:apply");
+            ImGui::SetItemTooltip("Writes the values changed during Play into the scene, as one undo step.");
+            if (apply) {
+                apply_vehicle_edits();
+                ImGui::PopID();
+                break;  // the list changed: the rest of it is drawn in the next frame
             }
-            if (failed)
-                notify("Not every change was applied: " + error, 2);
-            else
-                vp.edits.clear();
+        } else {
+            ImGui::TextDisabled("%zu changes of %s are kept: open it to apply them.", count, scene.c_str());
         }
-        at_track("vehicle:apply");
-        ImGui::SetItemTooltip("Writes the values changed during Play into the scene, as one undo step.");
         ImGui::SameLine();
-    }
-    if (ImGui::Button("Discard...")) ImGui::OpenPopup("##vehicle_discard");
-    at_track("vehicle:discard");
-    ImGui::SetItemTooltip("Forgets the values changed during Play.");
-    if (ImGui::BeginPopup("##vehicle_discard")) {
-        ImGui::Text("Forget %zu changed values?", count);
-        if (ImGui::Button("Forget them")) {
-            vp.edits.clear();
-            ImGui::CloseCurrentPopup();
+        if (ImGui::Button("Discard...")) ImGui::OpenPopup("##vehicle_discard");
+        at_track(open ? std::string("vehicle:discard") : "vehicle:discard:" + scene);
+        ImGui::SetItemTooltip("Forgets the values changed during Play.");
+        if (ImGui::BeginPopup("##vehicle_discard")) {
+            ImGui::Text("Forget %zu changed values?", count);
+            if (ImGui::Button("Forget them")) {
+                forget = scene;
+                drop = true;
+                ImGui::CloseCurrentPopup();
+            }
+            at_track("vehicle:discard:yes");
+            ImGui::SameLine();
+            if (ImGui::Button("Keep")) ImGui::CloseCurrentPopup();
+            ImGui::EndPopup();
         }
-        at_track("vehicle:discard:yes");
-        ImGui::SameLine();
-        if (ImGui::Button("Keep")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
+        ImGui::PopID();
     }
+    if (drop) vp.edits.erase(forget);
 }
 
 void Editor::draw_vehicle_graphs(const VehicleRecording* recording) {
@@ -532,9 +552,7 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
             return;
         }
         if (keep) {
-            if (vp.editsScene != scenePath_) vp.edits.clear();
-            vp.editsScene = scenePath_;
-            vp.edits.set(id, component, field, value);
+            vp.edits[scenePath_].set(id, component, field, value);
         }
     };
     const auto row = [&](const VehicleTuneField& f, float current, bool differs, const std::string& track, float& out) {

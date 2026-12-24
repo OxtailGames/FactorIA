@@ -114,13 +114,14 @@ public:
     VehicleRecording(std::vector<WheelInfo> wheels, int capacity, float step);
 
     const std::vector<WheelInfo>& wheels() const { return wheels_; }
-    float step() const { return step_; }
+    float step() const { return step_; }  // the fixed step at time.scale 1; duration() is what each sample lasted
     int capacity() const { return capacity_; }
     int size() const { return size_; }
     std::uint64_t total() const { return total_; }  // samples taken, those the ring dropped included
 
     // Sample `i`, 0 the oldest kept.
-    double time(int i) const { return times_[slot(i)]; }  // s since the recording started
+    double time(int i) const { return times_[slot(i)]; }         // s since the recording started
+    float duration(int i) const { return durations_[slot(i)]; }  // s of game time since the sample before
     float value(int i, TelemetryChannel c) const { return data_[slot(i) * stride_ + static_cast<std::size_t>(c)]; }
     float wheel_value(int i, int wheel, TelemetryWheelChannel c) const;
     // The surface a value of TelemetryWheelChannel::Surface stands for ("" in the air).
@@ -128,14 +129,21 @@ public:
 
     // One sample more, taken `dt` seconds after the one before.
     void sample(const World& world, const VehicleWheelStates& states, Entity vehicle, float dt);
+    // The vehicle was put somewhere else or stopped by hand (vehicle.set): the next sample has no acceleration.
+    void note_reset() { reset_ = true; }
+
+    // vehicle.telemetry was asked for it. The editor's panel records on its own too, and what the command started is
+    // never replaced nor stopped by the panel, nor the other way round.
+    bool requested = false;
 
 private:
     std::size_t slot(int i) const { return static_cast<std::size_t>((first_ + i) % capacity_); }
     float surface_index(const std::string& name);
 
     std::vector<WheelInfo> wheels_;
-    std::vector<float> data_;    // capacity_ * stride_
-    std::vector<double> times_;  // capacity_
+    std::vector<float> data_;       // capacity_ * stride_
+    std::vector<double> times_;     // capacity_
+    std::vector<float> durations_;  // capacity_
     std::vector<std::string> surfaces_;
     std::size_t stride_ = 0;
     int capacity_ = 1;
@@ -144,7 +152,8 @@ private:
     std::uint64_t total_ = 0;
     float step_ = 0.0f;
     double clock_ = 0.0;
-    Vec3 velocity_;  // of the sample before, for the accelerations
+    Vec3 velocity_, position_;  // of the sample before, for the accelerations
+    bool reset_ = true;
 };
 
 class VehicleTelemetry {
@@ -158,6 +167,7 @@ public:
     std::shared_ptr<VehicleRecording> start(const World& world, Entity e, double seconds, float step);
     void stop(Entity e);
     std::shared_ptr<VehicleRecording> find(Entity e) const;
+    void note_reset(Entity e) const;  // VehicleRecording::note_reset of the one of `e`, if it is recorded
 
     // Called after each fixed step. A recording whose vehicle is gone is dropped.
     void sample(const World& world, const Physics& physics, float dt);
