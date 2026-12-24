@@ -2809,12 +2809,15 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netSpawn", "netDespawn", "netOwner", "netDisconnected"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
   const netCallSpecs = new WeakMap();  // behaviour class -> Map(name -> spec), from its `static calls`
   let netJoinWait = null;  // { resolve, reject } of the net.join that has no answer yet
+  let netDiscoverWait = null;  // resolve of the net.discover that is still listening
+  const netLobbyWaits = new Map();  // id -> { what, resolve, reject } of the lobby requests with no answer yet
+  let netLobbyNext = 1;
   const netUnhandled = new Set();  // names of arrived calls that nothing here handles, warned about once each
   const netRole = () => N.netRole();  // 0 off, 1 server, 2 client
   const suggest = (word, choices) => { const s = closest(String(word), choices); return s ? ` (did you mean '${s}'?)` : ""; };
@@ -2969,6 +2972,44 @@
     netJoinWait = null;
     if (wait) wait.reject(new Error(`net.join: ${why}`));
   }
+  // A lobby request: a Promise of what the server answers.
+  function netLobbyAsk(what, method, args) {
+    const id = netLobbyNext++;
+    netRequest(what, "lobby", { method, id, args: plain(args) }, null);
+    return new Promise((resolve, reject) => { netLobbyWaits.set(id, { what, resolve, reject }); });
+  }
+  function netLobbyReply(id, reply) {
+    const wait = netLobbyWaits.get(id);
+    if (!wait) return;
+    netLobbyWaits.delete(id);
+    const { op, rid, ...answer } = reply;
+    if (op === "ok") return wait.resolve(Object.freeze(answer));
+    const e = new Error(`${wait.what}: ${answer.message}` + (answer.hint ? ` (hint: ${answer.hint})` : ""));
+    e.code = answer.code;
+    e.hint = answer.hint || "";
+    wait.reject(e);
+  }
+  const lobby = {
+    create(options) {
+      return netLobbyAsk("net.lobby.create", "create",
+        netOptions(options, ["name", "maxPlayers", "public", "data", "player", "memberData", "server", "token"], "net.lobby.create"));
+    },
+    list(options) { return netLobbyAsk("net.lobby.list", "list", netOptions(options, ["filter", "limit", "server"], "net.lobby.list")); },
+    join(target, options) {
+      const o = netOptions(options, ["player", "memberData", "server"], "net.lobby.join");
+      return netLobbyAsk("net.lobby.join", "join", { ...o, [typeof target === "number" ? "id" : "code"]: target });
+    },
+    leave() { return netLobbyAsk("net.lobby.leave", "leave", {}); },
+    setData(changes) { return netLobbyAsk("net.lobby.set_data", "set_data", netOptions(changes, ["data", "name", "public"], "net.lobby.setData")); },
+    setMember(changes) { return netLobbyAsk("net.lobby.set_member", "set_member", netOptions(changes, ["name", "data", "ready"], "net.lobby.setMember")); },
+    setReady(ready = true) { return netLobbyAsk("net.lobby.set_ready", "set_ready", { ready }); },
+    kick(member) { return netLobbyAsk("net.lobby.kick", "kick", { member }); },
+    chat(text) { return netLobbyAsk("net.lobby.chat", "chat", { text }); },
+    start(options) {
+      return netLobbyAsk("net.lobby.start", "start", netOptions(options, ["relay", "token", "code", "port", "address", "advertise", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"], "net.lobby.start"));
+    },
+    info() { return netRequest("net.lobby.info", "lobby", { method: "info" }, null); },
+  };
   // What the session brought since the last time, in order (the engine calls this; see ScriptSystem::deliver_net).
   function netDeliver(list) {
     const running = netRole() !== 0;
@@ -2978,6 +3019,11 @@
       if (item.k === "call" && h !== null && N.pendingDestroy(h)) continue;  // an earlier call of this batch destroyed it
       if (item.k === "call") netRun(item.name, item.args, item.from, h);
       else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
+      else if (item.k === "lobbyReply") netLobbyReply(item.id, item.reply);
+      else if (item.type === "lobby") netEmit("netLobby", { lobby: item.lobby, you: item.you });
+      else if (item.type === "lobbyChat") netEmit("netLobbyChat", { from: item.from, name: item.name, text: item.text });
+      else if (item.type === "lobbyLeft") netEmit("netLobbyLeft", { reason: item.reason });
+      else if (item.type === "lobbyStarted") netEmit("netLobbyStarted", item.error === undefined ? {} : { error: item.error });
       else if (item.type === "joined") {
         if (netRole() === 2 && netJoinWait && !item.stale) {
           const wait = netJoinWait;
@@ -2986,6 +3032,8 @@
         }
         netEmit("netJoined", { peer: item.peer });
       } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
+      else if (item.type === "reconnecting") netEmit("netReconnecting", { peer: item.peer });
+      else if (item.type === "reconnected") netEmit("netReconnected", { peer: item.peer });
       else if (item.type === "spawned") {
         netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onSpawnRemote", []);
@@ -2994,6 +3042,11 @@
       else if (item.type === "owner") {
         netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onOwnerChanged", [item.peer]);
+      } else if (item.type === "room") netEmit("netRoom", { code: item.text });
+      else if (item.type === "discovered") {
+        const resolve = netDiscoverWait;
+        netDiscoverWait = null;
+        if (resolve) resolve(Object.freeze(item.games.map((game) => Object.freeze(game))));
       } else if (item.type === "disconnected") {
         if (!item.stale) netJoinFailed(item.text);
         netEmit("netDisconnected", { reason: item.text });
@@ -3016,7 +3069,20 @@
     }
   }
   const net = {
-    host(options) { return netRequest("net.host", "host", netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"], "net.host"), null); },
+    lobby: Object.freeze(lobby),
+    quickMatch(options) {
+      return netLobbyAsk("net.quick_match", "quick_match",
+        netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
+    },
+    host(options) {
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan"], "net.host")), null);
+    },
+    discover(options) {
+      const o = netOptions(options, ["seconds"], "net.discover");
+      if (netDiscoverWait) throw new Error("net.discover: a search is already waiting for its answer");
+      netRequest("net.discover", "discover", o, null);
+      return new Promise((resolve) => { netDiscoverWait = resolve; });
+    },
     join(target, options) {
       const o = netOptions(options, ["serverKey"], "net.join");
       if (netJoinWait) throw new Error("net.join: a join is already waiting for its answer");
@@ -3540,7 +3606,7 @@
 
   // Cross-scene game state: a plain object that survives scene loads for the whole run (reset per test file).
   const session = {};
-  function resetSession() { netJoinWait = null; netUnhandled.clear(); for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
+  function resetSession() { netJoinWait = null; netDiscoverWait = null; netLobbyWaits.clear(); netUnhandled.clear(); for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
 
   class ToolError extends Error {
     // Expected failure of a tool: `hint` says how to fix it, `data` (optional object) is reported with the error.

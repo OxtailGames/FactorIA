@@ -225,20 +225,20 @@ void ClientPrediction::frame_starts(double dt, int steps) {
             return true;
         });
     if (!c.wanted && !c.predicting) {  // nothing here asks for prediction: nothing is looked at
-        history_.clear();
+        forget();
         pending_ = 0;
         refused_ = c.unpredictable = false;
         return;
     }
     if (const std::string why = blocked(); !why.empty()) return fall_back(why);
     if (!c.predicting && !refused_) {
-        history_.clear();
+        forget();
         pending_ = 0;
         c.unpredictable = false;
         return;
     }
     if (const std::uint64_t seq = std::exchange(pending_, 0); seq != 0) correct(seq);
-    if (s_.leaving) return;  // asked for in the replay
+    if (s_.leaving || s_.game.hasPendingScene) return;  // asked for in the replay
     const int mb = s_.game.platform.network().predictionHistoryMB;
     std::size_t cap = static_cast<std::size_t>(mb > 0 ? mb : FrameHistory::kDefaultHistoryMB) << 20;
     cap -= std::min(cap, c.mirrorBytes);
@@ -277,7 +277,7 @@ void ClientPrediction::fall_back(const std::string& why) {
     World& world = s_.world();
     c.unpredictable = true;
     reason_ = why;
-    history_.clear();
+    forget();
     pending_ = 0;
     offsets_.clear();
     if (said_.contains(why)) return;
@@ -292,6 +292,11 @@ void ClientPrediction::fall_back(const std::string& why) {
                 world.id_of(r.e), why);
         return;
     }
+}
+
+void ClientPrediction::forget() {
+    history_.clear();
+    if (s_.client) s_.client->mirrorBytes = 0;
 }
 
 void ClientPrediction::count_mirrored() {
@@ -312,7 +317,7 @@ void ClientPrediction::frame_input() { history_.input_sampled(); }
 
 void ClientPrediction::scene_loaded() {
     if (replaying()) return;  // the history ends by itself: its frames are of another scene
-    history_.clear();
+    forget();
     pending_ = 0;
     starved_ = refused_ = false;
     unreached_ = 0;
@@ -686,7 +691,7 @@ void ClientPrediction::correct(std::uint64_t seq) {
                 replayed_ += now - f.step;
             },
             [&](HistoryFrame& f, bool captured) {
-                if (s_.leaving) return false;  // net.leave, or the server let go: the rest is not played
+                // A net.leave in one of them waits for the last (teardown), so that the game goes on from the present.
                 if (captured) {
                     FrameState& state = frame_state(f);
                     state.mirror = *s_.client;

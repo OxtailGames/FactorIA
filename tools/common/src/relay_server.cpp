@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "fa/core/crypto.h"
+#include "relay_lobbies.h"
 
 namespace fa {
 
@@ -39,7 +40,18 @@ Result<std::unique_ptr<RelayServer>> RelayServer::make(const RelayConfig& config
     std::array<u8, 32> secret{};
     auto random = crypto::random_bytes(secret);
     if (!random.ok()) return random.error();
-    return std::unique_ptr<RelayServer>(new RelayServer(config, std::move(entrances), secret));
+    std::unique_ptr<RelayServer> relay(new RelayServer(config, std::move(entrances), secret));
+    if (config.lobbies) {
+        lobby::Config of;
+        of.token = config.token;
+        of.maxLobbies = config.maxLobbies;
+        std::vector<net::DatagramSocket*> shared;
+        for (const auto& e : relay->entrances_) shared.push_back(e.get());
+        auto lobbies = RelayLobbies::make(of, shared, config.maxConnectionsPerAddress);
+        if (!lobbies.ok()) return lobbies.error();
+        relay->lobbies_ = std::move(lobbies.value());
+    }
+    return relay;
 }
 
 RelayServer::RelayServer(const RelayConfig& config, std::vector<std::unique_ptr<net::DatagramSocket>> entrances,
@@ -59,6 +71,10 @@ RelayCounts RelayServer::counts() const {
     RelayCounts out = counts_;
     out.rooms = rooms_.size();
     out.peers = sessions_.size() - rooms_.size();
+    if (lobbies_) {
+        out.lobbies = lobbies_->lobbies();
+        out.lobbyPlayers = lobbies_->players();
+    }
     return out;
 }
 
@@ -71,12 +87,18 @@ std::size_t RelayServer::update(u64 nowUs) {
         net::Address from;
         for (int n = 0; n < kDatagramsPerEntrance && entrances_[i]->receive(from, raw_); ++n) {
             ++arrived;
-            handle(i, from);
+            // What is not the relay's own protocol is for the lobbies, which share its entrances.
+            if (lobbies_ && !(raw_.size() >= 2 && raw_[0] == 'F' && raw_[1] == 'R'))
+                lobbies_->feed(i, from, raw_);
+            else
+                handle(i, from);
         }
         // A stream that closed keeps its place until it has been silent: its owner may come back on another.
         gone.clear();
         entrances_[i]->take_closed(gone);
+        if (lobbies_) lobbies_->closed(i, gone);
     }
+    if (lobbies_) lobbies_->update(now_);
     if (now_ - sweptUs_ < 100'000 && sweptUs_ != 0) {
         for (auto& e : entrances_) e->flush();
         return arrived;

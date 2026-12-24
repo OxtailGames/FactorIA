@@ -10,10 +10,14 @@ class Input;
 
 namespace fa::net {
 
-class SessionHooks {
+class ReceiveHook {
 public:
-    virtual ~SessionHooks() = default;
-    virtual void receive() = 0;       // once per frame, before the fixed steps: what arrived
+    virtual ~ReceiveHook() = default;
+    virtual void receive() = 0;  // once per frame, before the fixed steps: what arrived
+};
+
+class SessionHooks : public ReceiveHook {
+public:
     virtual void before_step() = 0;   // inside a fixed step, before the scripts: a client writes what it was told
     virtual void after_step() = 0;    // after a fixed step: a server sends what changed
     virtual void scene_loaded() = 0;  // a scene was just loaded, before its scripts start

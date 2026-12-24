@@ -540,6 +540,12 @@ public:
     std::vector<PlatformAnswer> take_answers();
     std::vector<PlatformEvent> take_events();
 
+    // Lobbies (net.lobby, docs/MULTIPLAYER.md) go to the backend as messages: the request "lobby.send" {message}, of a
+    // backend that offers the service "lobbies", and what comes back as the event "lobby" (fa/services/lobby.h says what
+    // the messages are). Neither reaches take_answers or take_events: the engine's lobby client reads them.
+    Result<void> lobby_send(const Json& message);
+    std::vector<Json> take_lobby_messages();
+
     // {backend, adsBackend, release, services, audience, underAge, player: {id, name, signedIn}, pending, droppedEvents, timedOut} (adsBackend: the
     // backend that answers ads.*, "none" when no backend offers ads; audience: the catalog's platform.ads.audience; underAge:
     // what platform.ads.setUnderAge said, true for a children's game, null before any answer; player: what the last signIn

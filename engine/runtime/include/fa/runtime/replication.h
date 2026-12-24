@@ -19,6 +19,8 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/net/lan.h"
+#include "fa/platform/net/relay.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/internal/net_hooks.h"
 
@@ -35,7 +37,12 @@ struct ServerOptions {
     std::size_t maxBytesPerSecond = 64u * 1024;  // state bytes per client
     int maxPeers = 32;
     int sendRate = 30;  // state packets per second at most
+    // How long the place of a client whose connection was lost is kept, its entities with it (0..600; 0 = not at all).
+    int reconnectSeconds = 20;
 };
+
+// Makes a connecting transport to the same server again (Replication::join).
+using TransportFactory = std::function<Result<std::unique_ptr<Transport>>()>;
 
 // Where a call goes. From a client only Server is possible: the server decides who else hears of it.
 enum class CallTarget : std::uint8_t { Server, Owner, All, Peer };
@@ -59,13 +66,17 @@ using CallHandler = std::function<void(const RemoteCall&)>;
 
 struct NetEvent {
     enum class Type : std::uint8_t {
-        Joined,        // server: `peer` has the world. client: this machine has it
+        Joined,        // server: `peer` has the world (again, before Reconnected, if the scene changed while it was
+                       // away). client: this machine has it
         Left,          // server: `peer` is gone
+        Reconnecting,  // the connection was lost. server: `peer`'s place is kept. client: it is connecting again
+        Reconnected,   // server: `peer` is back and has the world. client: this machine is
         Spawned,       // client: `entity` appeared
         Despawned,     // client: `entity` was destroyed on the server
         Irrelevant,    // client: `entity` is too far (or otherwise not of interest); it still lives on the server
         Owner,         // `entity` belongs to `peer` now
-        Disconnected,  // client: the session ended; `text` says why
+        Disconnected,  // the session ended; `text` says why. A server: nobody can reach it any more
+        Room,          // server: the relay gave the room its code (`text`)
     };
     Type type = Type::Joined;
     std::uint32_t peer = 0;
@@ -87,8 +98,35 @@ public:
     // Takes a listening transport: the engine is the server now, or, when it already is, has one more way in.
     Result<void> host(std::unique_ptr<Transport> transport, const ServerOptions& options = {});
     // Takes a connecting transport. The client loads the server's scene, is told the world, and is joined().
-    Result<void> join(std::unique_ptr<Transport> transport);
+    // With `again`, a client whose connection is lost connects by itself for as long as the server keeps its place.
+    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {});
     void leave(std::string_view reason = "left");
+
+    // Ways in besides an address (docs/NETWORKING_REALTIME.md).
+    // Server: a room on a relay as one more way in, or the only one. `relay` is the address it was given (net.info).
+    // At most one room a session; its code comes with NetEvent::Type::Room.
+    Result<void> host_room(std::unique_ptr<RelayTransport> transport, std::string relay,
+                           const ServerOptions& options = {});
+    // Server: answers who looks for games on the local network. The number of players is kept up to date.
+    Result<void> announce(std::unique_ptr<lan::Host> host, lan::Advert advert);
+    // Looks for games on the local network for `seconds` while the game runs; the scripts then get the list.
+    Result<void> discover(std::unique_ptr<lan::Browser> browser, double seconds);
+    // The server's key, made the first time and the same for every way in until the session ends.
+    Result<NetIdentity> identity();
+    // The options of the running server session, or null.
+    const ServerOptions* hosted_options() const;
+    // The UDP port a server listens on, told by who opened it; 0 = none.
+    void set_listen_port(std::uint16_t port);
+    std::uint16_t listen_port() const;
+    bool has_room() const;
+    // The session's clock, in microseconds (set_clock).
+    std::uint64_t now_us() const;
+    // What relay rooms and LAN discovery run on; empty = this computer's sockets (tests give their own).
+    void set_relay_dialer(RelayDialer dialer);
+    void set_lan_system(lan::System system);
+    const RelayDialer& relay_dialer() const;
+    const lan::System& lan_system() const;
+
     bool joined() const;
     std::uint32_t local_peer() const;          // 0 on the server
     std::vector<std::uint32_t> peers() const;  // server: the clients that said hello, ascending
@@ -104,7 +142,8 @@ public:
     // For calls no register_call named (a script host's).
     void set_call_fallback(const CallSpec& spec, CallHandler handler);
     // `peer` for CallTarget::Peer; `entity` for Owner (whose owner) and for calls with CallPermission::Owner. A server
-    // calling Server runs its own handler. Reliable calls arrive once and in order, the others may be lost.
+    // calling Server runs its own handler. Reliable calls arrive once and in order, the others may be lost. Those made to
+    // a client that lost its connection are kept for it (256 calls and 256 KB at most) until it is back or given up.
     Result<void> call(std::string_view name, const Json& args, CallTarget target, std::uint32_t peer = 0,
                       Entity entity = kNullEntity, bool reliable = true);
     void add_listener(NetListener listener);
@@ -137,6 +176,7 @@ public:
 
 private:
     explicit Replication(std::unique_ptr<State> state);
+    friend struct ReplicationTestAccess;
     std::unique_ptr<State> s_;
 };
 

@@ -1487,6 +1487,9 @@ void Editor::on_frame(double dt) {
         }
         const bool slicing = bool(slicedJob_);
         sync_scene_path();
+        timebar_host();
+        if (!slicing) timebar_apply();
+        if (!slicing && (stepPending_ > 0 || play_ == PlayState::Playing)) timebar_.resumed();
         if (play_ == PlayState::Edit) {
             cells_.refresh(world());
             cells_.update(world(),
@@ -1519,7 +1522,9 @@ void Editor::on_frame(double dt) {
             if (play_ == PlayState::Playing) session_frame(dt, frameBefore);
         }
         profile_tick(frameBefore);
+        timebar_read();
     }
+    timebarDragging_ = false;  // the UI below says again if the bar is still held
 
     graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
     const int fbW = sapp_width(), fbH = sapp_height();
@@ -1680,6 +1685,9 @@ void Editor::after_command(const std::string& name, const Json& args, const Comm
     if (command_runs_on_device(name, args)) return;  // what follows reads this computer's world and files
     if (engine_ && name.rfind("foliage.", 0) == 0) note_foliage_result(args, r);  // also a refusal: stale_history
     if (!r.ok || !engine_) return;
+    if (play_ != PlayState::Edit && name.rfind("play.", 0) != 0 && command_edits_scene(name, args)) {
+        if (const CommandInfo* ci = engine_->commands().info(name); ci && !ci->readOnly) timebar_.edited();
+    }
     // A tile edit (a stroke of the Tilemap tool, the Console, the AI, an Undo or a Redo) changes what the rules of a map read: the
     // rule layers run once now, so their output layers are dressed in this frame, not when the game plays.
     if (play_ == PlayState::Edit && tilemap_command_runs_rules(name, args)) {
@@ -1982,6 +1990,8 @@ void Editor::play() {
         engine_->input()
             .discard_pending_edges();  // nothing advanced the views while editing: old taps are not the first step's
         session_begin();
+        timebar_.reset();
+        timebarSelected_ = selection_.ids();
     }
     run_.skipNext = true;
     engine_->set_paused(false);
@@ -2013,6 +2023,8 @@ void Editor::step_once() {
         engine_->input().discard_pending_edges();
         play_ = PlayState::Paused;
         session_begin();
+        timebar_.reset();
+        timebarSelected_ = selection_.ids();
     } else if (play_ == PlayState::Playing) {
         pause();
     }
@@ -2034,6 +2046,8 @@ void Editor::stop() {
     engine_->set_scene_path(scenePath_);  // the game may have changed scene: the edited one is current again
     restore_scene(playSnapshot_);         // the cells loaded for editing come back from the snapshot
     playSnapshot_ = Json();
+    timebar_.reset();
+    timebarJumped_ = false;
     reset_feel_choices();
 }
 
@@ -2425,12 +2439,14 @@ void Editor::register_layout_settings() {
             ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
         else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
             ed->aiInputH_ = std::max(0.0f, h);
+        else
+            timebar_read_prefs(line, ed->timebarPrefs_);
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
         const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%llu\nAiInputHeight=%.0f\nViewportView=%s\n\n", handler->TypeName,
+        out->appendf("[%s][Panels]\nOpen=%llu\nAiInputHeight=%.0f\nViewportView=%s\n%s\n\n", handler->TypeName,
                      static_cast<unsigned long long>(ed->panels_mask()), ed->aiInputH_,
-                     debug_view_name(ed->viewportView_));
+                     debug_view_name(ed->viewportView_), timebar_prefs_line(ed->timebarPrefs_).c_str());
     };
     ImGui::AddSettingsHandler(&h);
 }
@@ -2510,6 +2526,7 @@ void Editor::build_ui() {
             else
                 play();
         }
+        if (ImGui::IsKeyPressed(ImGuiKey_F8, false)) timebar_step_back();
         if (ImGui::IsKeyPressed(ImGuiKey_F10, false)) step_once();
         if (ImGui::IsKeyPressed(ImGuiKey_F9, false)) mark_problem();
     }
@@ -2758,7 +2775,9 @@ void Editor::draw_toolbar() {
     ImGui::BeginDisabled(aiEditing);
     if (ImGui::Button(" Step ")) step_once();
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str() : "Advance exactly one fixed frame (F10)");
+    ImGui::SetItemTooltip("%s", aiEditing ? ai_editing_note().c_str()
+                                          : "Advance exactly one fixed frame (F10). While the game plays, F8 goes one "
+                                            "step back.");
     ImGui::SameLine();
     ImGui::BeginDisabled(play_ == PlayState::Edit);
     colored(ImVec4(0.62f, 0.22f, 0.20f, 1));
@@ -2767,7 +2786,13 @@ void Editor::draw_toolbar() {
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Stop and restore the scene as it was before Play");
 
+    const bool timebar = have && play_ != PlayState::Edit;
+    if (timebar) {
+        ImGui::SameLine();
+        draw_timebar();
+    }
     ImGui::SameLine();
+    const float restFrom = ImGui::GetCursorPosX();
     ImGui::TextDisabled("|");
     ImGui::SameLine();
     ImGui::BeginDisabled(play_ != PlayState::Edit);
@@ -2829,6 +2854,7 @@ void Editor::draw_toolbar() {
         gizmo_toolbar_buttons();
     }
     ImGui::EndDisabled();
+    if (timebar) timebarRestW_ = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x - restFrom;
 
     const char* label = play_ == PlayState::Edit ? "EDIT" : play_ == PlayState::Playing ? "PLAYING" : "PAUSED";
     ImVec4 col = play_ == PlayState::Edit      ? ImVec4(0.6f, 0.65f, 0.75f, 1)

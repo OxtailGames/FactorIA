@@ -3,11 +3,13 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -31,7 +33,8 @@ enum class Msg : std::uint8_t {
     Ack = 3,
     View = 4,
     Call = 5,
-    Input = 6,  // the last frames of what the client's player does (net_input.h)
+    Input = 6,      // the last frames of what the client's player does (net_input.h)
+    CallsSeen = 8,  // how many reliable calls of the server's it has had; 7 is free
     Welcome = 16,
     Reject = 17,
     World = 18,  // structure, reliable: layouts, spawns, updates, despawns
@@ -64,6 +67,38 @@ inline constexpr std::size_t kMaxAckEntities = 64;  // predicted entities of one
 inline constexpr std::size_t kMaxPrefabText = 256;
 inline constexpr std::uint8_t kWorldChannel = 0;
 inline constexpr std::uint8_t kStateChannel = 1;
+inline constexpr int kMaxReconnectSeconds = 600;
+// Reliable calls of the server's kept for a client until it says it has them, or while it is away.
+inline constexpr std::size_t kMaxKeptCalls = 256;
+inline constexpr std::size_t kMaxKeptCallBytes = 256u * 1024;
+
+// Reconnection (net_resume.cpp).
+
+// The secret a client shows to take its place back.
+using ResumeToken = std::array<std::uint8_t, 16>;
+
+struct PeerResume {             // the server's, per peer
+    std::uint32_t seconds = 0;  // how long its place is kept; 0 = not at all
+    ResumeToken token{};
+    std::optional<ResumeToken> previous;  // until the client shows it has the new one
+    bool joinedOnce = false;              // only a client that had the world is waited for
+    bool returning = false;               // it came back and does not have the world yet
+    std::uint32_t joinedGeneration = 0;   // of the scene of its last Joined
+};
+
+struct ClientResume {
+    std::uint32_t seconds = 0;  // how long the server keeps the place; 0 = not at all
+    ResumeToken token{};
+    bool joinedOnce = false;
+    bool reconnecting = false;
+    bool dropped = false;         // the link has ended: it goes once it has been read
+    std::uint32_t callsSeen = 0;  // the number of the newest reliable call of the server's
+    bool callsSeenDue = false;    // to be told to it
+    std::uint64_t leftUs = 0;     // to give up
+    std::uint64_t waitUs = 0;     // to try again
+    std::uint64_t clockUs = 0;
+    std::string why;
+};
 
 // Calls.
 
@@ -168,6 +203,20 @@ struct SpawnKey {
     Entity e = kNullEntity;
 };
 
+// A reliable call that was sent and that the client has not said it has: a client that comes back is sent it again.
+struct SentCall {
+    std::uint32_t seq = 0;
+    PendingCall call;
+};
+struct CallLog {
+    std::uint32_t seq = 0;      // of the newest reliable call sent
+    std::uint32_t seen = 0;     // by the client
+    std::deque<SentCall> sent;  // oldest first
+    std::uint32_t lost = 0;     // the newest sent that did not fit: gone if the client does not say it has it
+    std::string lostName;
+    bool full = false;  // while the client is away: a call did not fit, and the later ones go too
+};
+
 struct Peer {
     std::shared_ptr<PeerInput> input;            // once it has sent any
     std::vector<SpawnKey> spawnKeys;             // made by its predicted behaviours, not told yet
@@ -209,6 +258,14 @@ struct Peer {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     std::uint64_t resentFields = 0;
+    PeerResume resume;
+    CallLog log;
+};
+
+// A client whose connection was lost, while its place is kept.
+struct Away {
+    Peer peer;
+    std::uint64_t leftUs = 0;
 };
 
 struct ServerState {
@@ -218,6 +275,8 @@ struct ServerState {
     std::unordered_map<std::uint64_t, std::uint32_t> byEntity;
     std::vector<std::vector<std::uint8_t>> layouts;  // layout id - 1 -> its encoding
     std::map<std::uint32_t, Peer> peers;
+    std::map<std::uint32_t, Away> away;  // by peer id, none of them in `peers`
+    std::uint64_t awayClockUs = 0;
     std::uint32_t nextPeer = 1;
     std::uint32_t nextNetId = 1;
     std::uint32_t generation = 1;
@@ -337,6 +396,7 @@ struct ClientState {
     // Entities of streamed cells the server destroyed, by id: whether the one of this client's cell was switched off.
     std::map<std::string, bool> goneIds;
     std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
+    ClientResume resume;
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
     // Of those, what only the history's mirrors of this state still hold: history memory, not the buffers'.
@@ -347,7 +407,18 @@ struct ClientState {
 struct Link {
     std::string name;  // in the engine's NetHub
     Transport* transport = nullptr;
+    // A room on a relay (server): the transport above seen as what it is, the relay's address and the code it gave.
+    RelayTransport* relay = nullptr;
+    std::string relayServer;
+    std::string room;
+    std::string failure;  // why nobody can arrive this way any more (server)
 };
+
+// net_discovery.cpp: relay rooms and games on the local network.
+void ways_update(Replication::State& s);
+void ways_info(const Replication::State& s, Json& out);
+void link_failed(Replication::State& s, std::size_t link, std::string why);
+Json found_games(const std::vector<lan::FoundHost>& hosts);
 
 // net_script.cpp: the session's side of the scripts' `net`.
 void attach_scripts(Replication::State& s);
@@ -355,9 +426,11 @@ bool script_call(Replication::State& s, std::string_view name, Entity e, CallEnt
 CallEntry script_sink(Replication::State& s);  // a call from the server nothing here declares yet: the scripts hear it
 void flush_scripts(Replication::State& s);
 
-// net.host and net.join, for the commands and the scripts: the same options and errors. They throw CommandError.
+// net.host, net.join and net.discover, for the commands and the scripts: the same options and errors. They throw
+// CommandError.
 Json host_session(Engine& engine, const Json& args);
 Json join_session(Engine& engine, const Json& args);
+Json discover_session(Engine& engine, const Json& args);  // returns at once: the scripts get the list later
 
 struct Replication::State {
     Engine& engine;
@@ -386,6 +459,17 @@ struct Replication::State {
     std::function<void()> afterReplay;                   // a join or a host asked for in a step played again
     bool leaving_replay() const;                         // net.leave was asked for in one: the session still stands
 
+    // Ways in besides an address (net_discovery.cpp).
+    TransportFactory again;  // client: connects once more to the same server
+    RelayDialer relayDialer;
+    lan::System lanSystem;
+    std::optional<NetIdentity> identity;
+    std::uint16_t listenPort = 0;  // of the server's UDP way in
+    std::unique_ptr<lan::Host> lanHost;
+    lan::Advert advert;
+    std::unique_ptr<lan::Browser> browser;  // a search of the scripts, on its own of any session
+    std::uint64_t browseUntil = 0;
+
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }
     World& world() { return game.world; }
@@ -406,12 +490,35 @@ struct Replication::State {
 
 // net_server.cpp
 void server_message(Replication::State& s, std::size_t link, PeerId from, std::span<const std::uint8_t> data);
-void server_disconnected(Replication::State& s, std::size_t link, PeerId from);
+void server_disconnected(Replication::State& s, std::size_t link, PeerId from, DisconnectReason reason);
+void server_left(Replication::State& s, std::uint32_t id);  // gone for good: its entities and NetEvent::Left
 void server_tick(Replication::State& s);
 void server_scene_loaded(Replication::State& s);
 NetRef server_ref(Replication::State& s, Entity e);
 void server_flush_calls(Replication::State& s, Peer& peer, bool final);
 Json server_info(Replication::State& s);
+
+// net_resume.cpp
+ResumeToken read_token(BitReader& in);
+void server_new_secret(Replication::State& s, Peer& peer);
+void server_write_secret(const Peer& peer, BitWriter& out);
+bool server_hold(Replication::State& s, std::uint32_t id);  // true: the peer's connection was lost and it is waited for
+// The hello of the new connection `fresh` shows the secret of peer `id`: that peer, moved to the new connection (and
+// `fresh` gone), or null when it is not to be taken.
+Peer* server_resume(Replication::State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token,
+                    std::uint32_t callsSeen);
+void server_resume_update(Replication::State& s);
+// Joined, or Reconnected for one that came back, with Joined before it when the scene changed meanwhile.
+void server_joined(Peer& peer, std::vector<std::pair<std::uint32_t, NetEvent::Type>>& out);
+void server_record_call(Peer& peer, std::uint32_t seq, const PendingCall& call);  // sent, not confirmed
+void server_calls_seen(Peer& peer, std::uint32_t seq);
+// Keeps a reliable call for a client that cannot be sent it yet (away, or coming back).
+void server_keep_call(ServerState& server, Peer& peer, const PendingCall& call);
+void server_drop_entity_calls(Peer& peer, bool queued);  // their entities are of a scene that is gone
+void client_write_secret(const ClientState& c, BitWriter& out);
+NetEvent::Type client_joined(ClientState& c);
+bool client_dropped(Replication::State& s, const Event& event);  // true: it will try to connect again
+void client_resume_update(Replication::State& s);
 
 // net_client.cpp
 void client_connected(Replication::State& s, PeerId peer);
@@ -420,6 +527,8 @@ void client_flush(Replication::State& s);
 void client_apply(Replication::State& s);
 void client_scene_loaded(Replication::State& s);
 void client_release(Replication::State& s);
+// The link is gone: nothing is simulated ahead of a server that does not answer. What was, waits where it is.
+void client_stop_predicting(Replication::State& s);
 Json client_info(Replication::State& s);
 // The server's predicted entities of one peer into its InputAck: how many, then each with every value it has.
 void write_predicted(Replication::State& s, Peer& peer, BitWriter& out);

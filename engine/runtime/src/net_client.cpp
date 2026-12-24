@@ -1,6 +1,7 @@
 // The client of a replication session: what it is told becomes entities of its own world (fa/runtime/replication.h).
 // Everything here reads bytes another machine wrote.
 #include <limits>
+#include <utility>
 
 #include "fa/scene/components.h"
 #include "net_internal.h"
@@ -17,6 +18,7 @@ constexpr std::size_t kMaxSceneText = 512;
 constexpr double kNow = std::numeric_limits<double>::infinity();  // a render tick: take the newest sample
 
 void send_to_server(State& s, const BitWriter& message, Delivery delivery, std::uint8_t channel) {
+    if (s.links.empty()) return;  // between two connections
     s.send(s.links.front(), s.client->server, message, delivery, channel);
 }
 
@@ -614,11 +616,17 @@ bool on_welcome(State& s, BitReader& in) {
     const std::uint64_t hash = in.bits(64);
     const double step = in.f64();
     const bool looseScene = in.flag();
+    const std::uint32_t seconds = static_cast<std::uint32_t>(in.count(kMaxReconnectSeconds));
+    const ResumeToken secret = seconds > 0 ? read_token(in) : ResumeToken{};
     if (!in.ok() || (!scene.empty() && !safe_path(scene))) return false;
     if (std::abs(step - s.game.fixedDt) > 1e-9) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
         return true;
     }
+    // Back after a lost connection: what the old one left here goes, and the world is told again from the start.
+    if (c.resume.reconnecting) client_release(s);
+    c.resume.seconds = seconds;
+    c.resume.token = secret;
     c.localPeer = peer;
     c.generation = generation;
     c.scene = scene;
@@ -661,6 +669,12 @@ bool on_server_call(State& s, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return false;
+    const std::uint32_t seq = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    if (!in.ok()) return false;
+    if (seq > s.client->resume.callsSeen) {
+        s.client->resume.callsSeen = seq;
+        s.client->resume.callsSeenDue = true;
+    }
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
     if (!find_ref(s, about, e) && !about.null()) {
@@ -698,6 +712,7 @@ void client_connected(State& s, PeerId peer) {
         out.str(component.name);
         out.bits(component.hash, 64);
     }
+    client_write_secret(c, out);
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -721,7 +736,7 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
             ok = true;
             if (c.ready && !c.joined) {
                 c.joined = true;
-                s.emit({NetEvent::Type::Joined, c.localPeer, kNullEntity, 0, {}});
+                s.emit({client_joined(c), c.localPeer, kNullEntity, 0, {}});
             }
             break;
         case Msg::ServerCall: ok = on_server_call(s, in); break;
@@ -734,6 +749,13 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
 
 void client_flush(State& s) {
     ClientState& c = *s.client;
+    if (c.resume.callsSeenDue && c.welcomed) {
+        c.resume.callsSeenDue = false;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::CallsSeen));
+        out.varuint(c.resume.callsSeen);
+        send_to_server(s, out, Delivery::Unreliable, kStateChannel);
+    }
     if (c.ackDue) {
         c.ackDue = false;
         BitWriter out;
@@ -752,7 +774,7 @@ void client_flush(State& s) {
         out.f64(c.view.z);
         send_to_server(s, out, Delivery::UnreliableSequenced, kStateChannel);
     }
-    s.links.front().transport->update(s.now());
+    if (!s.links.empty()) s.links.front().transport->update(s.now());
 }
 
 void client_apply(State& s) {
@@ -795,6 +817,21 @@ void client_scene_loaded(State& s) {
     if (!c.awaitingScene) stop(s, "this client loaded another scene");
 }
 
+void client_stop_predicting(State& s) {
+    ClientState& c = *s.client;
+    World& world = s.world();
+    for (const SpawnKey& made : c.provisional)
+        if (world.alive(made.e)) world.destroy(made.e);
+    c.provisional.clear();
+    c.spawnKeys.clear();
+    for (auto& [netId, r] : c.remotes) {
+        if (!std::exchange(r.predicted, false)) continue;
+        if (Networked* n = world.alive(r.e) ? world.get<Networked>(r.e) : nullptr) n->remote = true;
+    }
+    c.owns = c.predicting = c.wanted = false;
+    if (s.prediction) s.prediction->scene_loaded();  // what it kept leads to no state the server will confirm
+}
+
 void client_release(State& s) {
     World& world = s.world();
     for (const SpawnKey& made : s.client->provisional)
@@ -835,8 +872,9 @@ Json client_info(State& s) {
                                          {"relevant", r.relevant},
                                          {"bytes", (r.bits + 7) / 8}}));
     }
-    const auto stats = s.links.front().transport->stats(c.server);
+    const auto stats = s.links.empty() ? std::nullopt : s.links.front().transport->stats(c.server);
     Json info = Json::object({{"role", "client"},
+                              {"reconnecting", c.resume.reconnecting},
                               {"tick", s.tick},
                               {"joined", c.joined},
                               {"peer", c.localPeer},

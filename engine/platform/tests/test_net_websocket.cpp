@@ -302,6 +302,7 @@ TEST_CASE("net: a WebSocket that drops ends the connection at once on both ends"
     REQUIRE(w.connect());
     w.pipes.last->drop();
     REQUIRE(w.until(1, [&] { return !w.server.disconnected.empty() && !w.client.disconnected.empty(); }));
+    CHECK(w.server.disconnected[0].reason == DisconnectReason::Timeout);  // lost, not closed: it may come back
     CHECK(w.server.disconnected[0].text == "the peer's connection closed");
     CHECK(w.client.disconnected[0].reason == DisconnectReason::Timeout);
     CHECK(w.client.disconnected[0].text.find("the connection was lost: ws://10.0.0.1:443/play") == 0);

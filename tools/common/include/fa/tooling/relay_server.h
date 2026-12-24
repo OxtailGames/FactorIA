@@ -27,6 +27,8 @@ struct RelayConfig {
     int maxPacketsPerSecond = 4000;           // from one peer
     int maxTriesPerMinute = 30;               // rooms made or joined, or tried, per address
     double idleSeconds = 30;                  // a peer not heard from for this long leaves; a room goes with its host
+    bool lobbies = false;                     // lobbies on the same entrances (fa/services/lobby.h), behind `token` too
+    int maxLobbies = 1000;
 };
 
 struct RelayCounts {
@@ -35,7 +37,11 @@ struct RelayCounts {
     u64 forwardedBytes = 0;
     u64 droppedOverLimit = 0;  // datagrams beyond a room's or a peer's rate
     u64 refused = 0;           // Denied answers
+    std::size_t lobbies = 0;
+    std::size_t lobbyPlayers = 0;  // connections to the lobbies
 };
+
+class RelayLobbies;
 
 class RelayServer {
 public:
@@ -104,6 +110,7 @@ private:
     std::map<std::string, Room> rooms_;
     std::array<Bucket, 256> tries_{};
     RelayCounts counts_;
+    std::unique_ptr<RelayLobbies> lobbies_;  // none unless RelayConfig::lobbies
     u64 now_ = 0, sweptUs_ = 0;
     net::relay::Message in_;
     std::vector<u8> raw_, out_;

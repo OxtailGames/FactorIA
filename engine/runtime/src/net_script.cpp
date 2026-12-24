@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "net_internal.h"
+#include "net_lobby.h"
 
 namespace fa::net {
 
@@ -21,11 +22,14 @@ std::string_view event_name(NetEvent::Type type) {
     switch (type) {
         case NetEvent::Type::Joined: return "joined";
         case NetEvent::Type::Left: return "left";
+        case NetEvent::Type::Reconnecting: return "reconnecting";
+        case NetEvent::Type::Reconnected: return "reconnected";
         case NetEvent::Type::Spawned: return "spawned";
         case NetEvent::Type::Despawned: return "despawned";
         case NetEvent::Type::Irrelevant: return "irrelevant";
         case NetEvent::Type::Owner: return "owner";
         case NetEvent::Type::Disconnected: return "disconnected";
+        case NetEvent::Type::Room: return "room";
     }
     return "";
 }
@@ -217,6 +221,17 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
     try {
         if (op == "host") return net::host_session(*this, args);
         if (op == "join") return net::join_session(*this, args);
+        if (op == "discover") return net::discover_session(*this, args);
+        if (op == "lobby") {
+            // {method, id?, args}: the answer comes later as the reply `id`; "info" answers now.
+            const std::string method = args.value("method", std::string());
+            net::LobbyClient& lobby = net::LobbyClient::of(*this);
+            if (method == "info") return lobby.info();
+            const auto sent = lobby.request_for_script(method, args.contains("args") ? args["args"] : Json(nullptr),
+                                                       args.value("id", std::uint64_t{0}));
+            if (!sent) return sent.error();
+            return Json(nullptr);
+        }
     } catch (const CommandError& error) {
         return Error{error.what(), error.hint};
     }

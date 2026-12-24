@@ -164,3 +164,50 @@ Every Play .. Stop is recorded, so the AI can see what you saw. Nothing to switc
   The report says how to replay it: `factoria run --headless --frames <n> --input .factoria/sessions/<name>/input.json`.
 - **Sessions played by the bot**: `play.auto` ([DEBUGGING.md](../DEBUGGING.md#let-the-game-play-itself)) writes the same folder with `"source": "auto"`
   (phases, score, how it ended, the problems it found as marks). `play.report` and `play.sessions` read both kinds.
+
+## Going back while you play
+
+While the game plays or is paused in the editor, the toolbar has a time bar after **Stop** ([REWIND.md](../REWIND.md) says
+what the engine keeps and what goes back):
+
+- **Keep this moment** keeps the game as it is now, named `moment 1`, `moment 2`...
+- **The bar** goes from the oldest step still kept (left) to the newest (right). Dragging it pauses the game and shows that
+  step; the text beside it says how far back it is (`now`, `-3.2 s`). Drag back to the right end to see the newest moment
+  again, edits and all. **Play** (or **Step**) from an older moment goes on from there, and what came after it is gone.
+- **Marks** on the bar are the moments kept by name. A click goes there; a right click offers **Go**, **Rename** and
+  **Forget** (which asks again). A moment older than the bar reaches sits at its left end and can still be visited. A
+  moment kept before you went back and played on differently is not drawn on the bar: **Moments** lists it as
+  `another run of events`, and it can still be visited.
+- **Moments** lists them with the same buttons, how far back the bar reaches, the memory it takes and the settings below.
+- **F8** (Play > Step back) pauses and shows the step before. (Not Shift+F10: the editor's interface opens context menus
+  with it.)
+
+When the window has no room for the bar, one **Time bar** button opens all of it.
+
+A moment kept at the very step the game is on is a moment too: after an edit made on that step, going to its mark
+shows the game without the edit, and the right end of the bar (drag it there, or press and let go) brings the newest
+moment back.
+
+**What is kept.** The editor keeps the last 10 seconds in at most 128 MB while you play, also in a project with no
+`runtime.rewind`. Turn it off with **Play > Keep the past while playing**; **Seconds** and **Memory limit (MB)** are under
+**Moments**. These are preferences of this editor (saved with its window layout): they apply only to the game you are
+playing in it, nothing is written into `factoria.json` and an exported game keeps nothing because of them. A project with
+its own `runtime.rewind` decides its seconds and memory, and keeps the past also with **Keep the past while playing**
+off. Turning it off while looking at an older moment first brings the newest one back. The memory limit is the bar's:
+moments kept by name take memory of their own, which **Moments** shows apart.
+
+When there is nothing to drag, one line in place of the bar says why (the past is not kept, a network session, a scene
+loading...) and the game goes on. If a moment cannot be restored, a message says why and the game stays as it was.
+
+A hot reload of a script or a tool drops the past and the moments kept by name, which are of the old code. A game that
+was being looked at in its past goes on from the moment shown, and a message says so.
+
+**After a jump.** Entities that do not exist at the moment shown are deselected (except those that were selected when
+**Play** was pressed, which **Stop** gives back with the scene). Edits made while the game runs are lost on
+**Stop**, as always. An older moment does not show the edits made after it; the newest moment still has them until you
+play from an older one. Edits made while looking at an older moment last only if you play from that moment: going to
+another one drops them, and the editor says so. The Console gets one line per jump; the steps played again to get there
+log nothing and are not profiled. A jump ends the recording of input of the play session ([Play sessions](#play-sessions)):
+`input.json` holds what was played until the first one, `session.json` says where it ends (`inputEnds`), and a problem
+marked (**F9**) after that frame is shown as not replayable (`"replayable": false`). Dragging does at most one restore per editor frame, always to the
+newest position of the mouse.

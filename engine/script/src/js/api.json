@@ -3359,6 +3359,14 @@
        "doc": "Multiplayer, on the server: a client left or was dropped."
       },
       {
+        "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.joined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client."
+      },
+      {
+        "sig": "on(event: \"netReconnected\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept)."
+      },
+      {
        "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
        "doc": "Multiplayer, on a client: the server gave this machine an entity (new, or back in interest)."
       },
@@ -3372,7 +3380,27 @@
       },
       {
        "sig": "on(event: \"netDisconnected\", fn: (e: { readonly reason: string }) => void): () => void",
-       "doc": "Multiplayer, on a client: the connection was lost or the server refused it."
+       "doc": "Multiplayer: the connection was lost or the server refused it; on a server, nobody can reach it any more (its relay refused or was lost)."
+      },
+      {
+       "sig": "on(event: \"netLobby\", fn: (e: { readonly lobby: NetLobby; readonly you: number }) => void): () => void",
+       "doc": "Multiplayer: something changed in the lobby this game is in (a member came or went, data, readiness, a new owner)."
+      },
+      {
+       "sig": "on(event: \"netLobbyChat\", fn: (e: { readonly from: number; readonly name: string; readonly text: string }) => void): () => void",
+       "doc": "Multiplayer: a member of the lobby said something; your own messages come back too. from is the member's id."
+      },
+      {
+       "sig": "on(event: \"netLobbyLeft\", fn: (e: { readonly reason: \"kicked\" | \"expired\" | \"disconnected\" }) => void): () => void",
+       "doc": "Multiplayer: this game is out of its lobby without having asked for it."
+      },
+      {
+       "sig": "on(event: \"netLobbyStarted\", fn: (e: { readonly error?: string }) => void): () => void",
+       "doc": "Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way."
+      },
+      {
+       "sig": "on(event: \"netRoom\", fn: (e: { readonly code: string }) => void): () => void",
+       "doc": "Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join."
       },
       {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",
@@ -6319,16 +6347,118 @@
     },
     {
      "kind": "interface",
+     "name": "NetLobby",
+     "doc": "A lobby: where players meet before a game.",
+     "members": [
+      {
+       "sig": "readonly id: number",
+       "doc": "The lobby's number on its server."
+      },
+      {
+       "sig": "readonly code: string",
+       "doc": "6 letters and digits to tell a friend."
+      },
+      {
+       "sig": "readonly name: string",
+       "doc": "The lobby's name."
+      },
+      {
+       "sig": "readonly public: boolean",
+       "doc": "Listed and found by quick match."
+      },
+      {
+       "sig": "readonly maxPlayers: number",
+       "doc": "Players at most."
+      },
+      {
+       "sig": "readonly data: Readonly<Record<string, string | number | boolean>>",
+       "doc": "The game's own, set by the owner."
+      },
+      {
+       "sig": "readonly owner: number",
+       "doc": "The id of the member who owns it."
+      },
+      {
+       "sig": "readonly members: readonly { readonly id: number; readonly name: string; readonly data: Readonly<Record<string, string | number | boolean>>; readonly ready: boolean }[]",
+       "doc": "Who is in it."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "NetLobbyAPI",
+     "doc": "Lobbies on the platform or on your own relay (factoria.json network.lobbies; docs/MULTIPLAYER.md). Every request answers with a Promise that rejects with why.",
+     "members": [
+      {
+       "sig": "create(options?: { name?: string; maxPlayers?: number; public?: boolean; data?: object; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Makes a lobby and enters it. player is your name in it; server replaces factoria.json network.relay."
+      },
+      {
+       "sig": "list(options?: { filter?: object; limit?: number; server?: string }): Promise<{ readonly lobbies: readonly { readonly id: number; readonly code: string; readonly name: string; readonly players: number; readonly maxPlayers: number; readonly data: Readonly<Record<string, string | number | boolean>> }[] }>",
+       "doc": "The public lobbies of this game and version that have room."
+      },
+      {
+       "sig": "join(codeOrId: string | number, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Enters a lobby by its code (a string) or its id (a number)."
+      },
+      {
+       "sig": "leave(): Promise<object>",
+       "doc": "Leaves the lobby."
+      },
+      {
+       "sig": "setData(changes: { data?: object; name?: string; public?: boolean }): Promise<object>",
+       "doc": "Changes the lobby (owner only)."
+      },
+      {
+       "sig": "setMember(changes: { name?: string; data?: object; ready?: boolean }): Promise<object>",
+       "doc": "Changes this member."
+      },
+      {
+       "sig": "setReady(ready?: boolean): Promise<object>",
+       "doc": "Ready to play (default true)."
+      },
+      {
+       "sig": "kick(member: number): Promise<object>",
+       "doc": "Puts a member out (owner only), who cannot come back to this lobby for a minute."
+      },
+      {
+       "sig": "chat(text: string): Promise<object>",
+       "doc": "Says something to every member."
+      },
+      {
+       "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
+       "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
+      },
+      {
+       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null }",
+       "doc": "The lobby this game is in, at once."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "NetAPI",
      "doc": "Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.",
      "members": [
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number }): { role: \"server\"; addresses: string[]; publicKey: string }",
-       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only."
+       "sig": "readonly lobby: NetLobbyAPI",
+       "doc": "Lobbies: create, list, join, chat and start a game."
       },
       {
-       "sig": "join(address: string, options?: { serverKey?: string }): Promise<{ readonly peer: number }>",
-       "doc": "Joins a server (\"192.168.1.20:7777\"), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called."
+       "sig": "quickMatch(options?: { data?: object; players?: number; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number; readonly created: boolean }>",
+       "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
+      },
+      {
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string } }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network."
+      },
+      {
+       "sig": "discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>",
+       "doc": "Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json."
+      },
+      {
+       "sig": "join(address: string | { relay: string; room: string }, options?: { serverKey?: string }): Promise<{ readonly peer: number }>",
+       "doc": "Joins a server (\"192.168.1.20:7777\", or { relay: \"wss://...\", room: \"ABC234\" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called."
       },
       {
        "sig": "leave(): void",

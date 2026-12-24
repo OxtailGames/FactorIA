@@ -423,6 +423,7 @@ struct Engine::Impl {
     bool sceneFromJson = false;  // the world was last loaded from JSON: currentScene may not be what it holds
     NetRoster netRoster;         // of the scene as it was loaded
     std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
+    std::unique_ptr<net::ReceiveHook> netLobby;     // net::LobbyClient, likewise
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
     // and no scene was loaded since. scene.import_ascii refuses `save` without `path` then: see tools/authoring/src/level_commands.cpp.

@@ -82,6 +82,7 @@ private:
     void correct(std::uint64_t seq);
     std::string blocked() const;             // why nothing can be predicted in this game as it is; "" = it can
     void fall_back(const std::string& why);  // everything follows the server, and the log says so once
+    void forget();                           // the history, and what its mirrors kept
     void count_mirrored();                   // ClientState::mirrorBytes, before a mirror is taken
     void write_truth(const TruthRecord& truth);
     // The server's state of step `seq` when the game cannot go back there: what was predicted since is kept.

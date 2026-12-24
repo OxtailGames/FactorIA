@@ -2483,6 +2483,14 @@ constexpr const char* kSchemaText =
           "maximum": 1024,
           "description": "Megabytes of past steps client prediction keeps at most. Default 128, on phones and the web 48. When they do not cover the round trip, the player's character follows the server without prediction and the log says so."
         },
+        "lobbies": {
+          "enum": ["platform", "relay"],
+          "description": "Whose lobbies net.lobby and net.quickMatch use: the store platform's (Steam) or your own relay's (`relay`, run with `factoria relay --lobbies`). Default: \"relay\" when `relay` is set, else \"platform\". See docs/MULTIPLAYER.md."
+        },
+        "relay": {
+          "type": "string", "minLength": 1, "maxLength": 256,
+          "description": "Your relay server: \"host:port\", \"ws://host/path\" or \"wss://host/path\". net.lobby uses its lobbies and net.lobby.start opens the game's room on it. A web build reaches it by wss:// only."
+        },
         "purpose": {
           "type": "string",
           "description": "What the game sends and why, in one or two sentences for the privacy policy, e.g. \"Sends the player's name and score to the leaderboard server, and reads the daily challenge.\" `factoria validate` warns when hosts are declared without it."

@@ -25,6 +25,14 @@
 #include "script_arena_env.h"
 #include "../src/net_hits.h"
 #include "../src/net_input.h"
+#include "../src/net_internal.h"
+#include "../src/net_predict.h"
+
+namespace fa::net {
+struct ReplicationTestAccess {
+    static Replication::State& state(Replication& net) { return *net.s_; }
+};
+}  // namespace fa::net
 
 using namespace fa;
 using namespace fa::net;
@@ -781,6 +789,51 @@ TEST_CASE("prediction: the view a player claims is bounded by what was measured"
     CHECK(longest_view_delay(600, 8, 2, 8, 24) == 24);
 }
 
+TEST_CASE("prediction: a client that says it saw the past of another link is judged by its own") {
+    Rig rig("range");
+    Node& client = rig.connect({}, 14);  // no delay to speak of
+    rig.own(client);
+    ServerState& server = *ReplicationTestAccess::state(*rig.server->net).server;
+    PeerInput& input = *server.peers.at(client.net->local_peer()).input;
+    const std::uint64_t tick = ReplicationTestAccess::state(*rig.server->net).tick;
+    const float now = rig.server->x("target");
+    Physics& physics = rig.server->engine.physics();
+    const auto there = [&](float x) {  // 5 units a tick
+        rig.server->net->past_begin(rig.server->find("walker"));
+        const bool hit = static_cast<bool>(physics.raycast2d(rig.server->world(), {x, 0}, {x, 300}));
+        rig.server->net->past_end();
+        return hit;
+    };
+    input.view = (tick - 3) * kViewSteps;
+    CHECK(there(now - 15));
+    input.view = (tick - 23) * kViewSteps;  // still in the history
+    CHECK_FALSE(there(now - 115));
+    input.view = 1;
+    CHECK_FALSE(there(now - 115));
+}
+
+TEST_CASE("prediction: input sent faster than any client does is not looked at") {
+    Rig rig;
+    Node& client = rig.connect({}, 15);
+    rig.own(client);
+    Replication::State& s = ReplicationTestAccess::state(*rig.server->net);
+    Peer& peer = s.server->peers.at(client.net->local_peer());
+    const std::vector<u8> noise(4, 0);  // of no action set, and a first frame of 0: refused when it is read
+    peer.inputTick = s.tick;
+    peer.inputs = 0;
+    BitReader read(noise);
+    CHECK_FALSE(server_input(s, peer, read));
+    peer.inputs = 8;
+    BitWriter out;
+    out.bits(peer.input->hash + 1, 32);
+    out.varuint(1);
+    out.varuint(1);
+    BitReader late(out.data());
+    s.server->warnedActions = false;
+    CHECK(server_input(s, peer, late));
+    CHECK_FALSE(s.server->warnedActions);  // dropped before it was compared
+}
+
 TEST_CASE("prediction: a CharacterController3D with rewindHits is judged in the past") {
     World world;
     const Entity e = world.create();
@@ -871,7 +924,15 @@ TEST_CASE("prediction: net.leave and net.join in a step played again wait for th
     rig.step(30);
     rig.server->at("walker").position.y = 200;
     // The session it left is gone and the one it asked for is waiting for a server that is not there.
-    CHECK(rig.until([&] { return client.prediction().value("entities", -1) != 1; }, 240));
+    double ticks = client.field("ticks");
+    CHECK(rig.until(
+        [&] {
+            const double now = client.field("ticks");
+            CHECK(now >= ticks - 2);  // the session ends, the game does not go back to where the replay began
+            ticks = now;
+            return client.prediction().value("entities", -1) != 1;
+        },
+        240));
     rig.step(30);
     CHECK(client.net->role() == SessionRole::Client);
     CHECK_FALSE(client.net->joined());

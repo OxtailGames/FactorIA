@@ -77,6 +77,10 @@ script debugger is attached; in a streamed world; and when the history that fits
 server's answers for a second. The entity then follows the server like any other, one warning says why and
 `net.info.prediction.reason` keeps it.
 
+While a client connects again after losing its link nothing is predicted: the history is dropped, what it had made ahead
+of the server is destroyed and its entities wait where they are (`client_stop_predicting`). Once it is back they start
+from the server's state, and the server forgets which spawns it had matched for it.
+
 ## Prediction
 
 The client runs a predicted entity with its own scripts and physics. After each step it encodes the entity's replicated
@@ -121,8 +125,9 @@ on its own, so contacts, sleeping and the state hash are as before.
 
 The time is clamped. Behind the present it is at most the shortest round trip the server measured in the last 2 to
 4 s, plus twice the variation (8 ticks at most), the send interval, 2 ticks, the frames waiting in the peer's buffer (6
-at most) and 4 ticks of margin, and never more than the 0.4 s kept. A client that delays every packet it sends looks to
-the server like a slow link and gets that much.
+at most) and 4 ticks of margin, and never more than the 0.4 s kept. A client that holds back its
+acknowledgements all the time looks to the server like a slow link and gets up to that much, with its input still in
+time.
 
 What it covers and what it does not:
 

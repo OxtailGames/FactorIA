@@ -151,3 +151,29 @@ TEST_CASE("play.sessions and play.report read the session folders") {
     CHECK(text.find("boom") != std::string::npos);
     CHECK(text.find("Player") != std::string::npos);  // the costliest behaviour class
 }
+
+TEST_CASE("play session: a recording that going back in time stopped says which marks cannot be replayed") {
+    Fixture f;
+    PlaySession s;
+    s.name = "20260103-100000";
+    s.scene = "scenes/main.scene.json";
+    s.frames = 300;
+    s.inputEnds = 120;
+    s.input = Json::parse(R"({"frames":{}})");
+    s.marks.push_back(PlayMark{100, 1.7, "before the jump", ""});
+    s.marks.push_back(PlayMark{200, 3.3, "after the jump", ""});
+    REQUIRE(write_play_session(".factoria/sessions/" + s.name, s).ok());
+
+    const auto rep = f.engine.commands().call("play.report", Json::object());
+    REQUIRE(rep.ok);
+    CHECK(rep.result["inputEnds"] == 120);
+    CHECK_FALSE(rep.result["marks"][0].contains("replayable"));
+    CHECK(rep.result["marks"][1]["replayable"] == false);
+    const std::string how = rep.result["replayHow"].get<std::string>();
+    CHECK(how.find("--frames 120 ") != std::string::npos);
+    CHECK(how.find("cannot be replayed") != std::string::npos);
+    const std::string text = play_session_summary(rep.result);
+    CHECK(text.find("(frame 200, not replayable)") != std::string::npos);
+    CHECK(text.find("(frame 100)") != std::string::npos);
+    CHECK(text.find("ends at frame 120") != std::string::npos);
+}

@@ -1031,6 +1031,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
         if (netSession) netSession->receive();
+        if (netLobby) netLobby->receive();
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
@@ -2049,6 +2050,7 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.netLobby.reset();
     I.netSession.reset();
     I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
@@ -2288,6 +2290,10 @@ void Engine::reload_scene() {
 bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBackForTrust; }
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) { impl_->playWorld = on; }
+void Engine::set_host_rewind(std::optional<ProjectSettings::RewindSettings> settings) {
+    if (impl_->rewind) impl_->rewind->set_host(settings);
+}
+Json Engine::rewind_status() const { return impl_->rewind ? impl_->rewind->list() : Json::object(); }
 bool Engine::paused() const { return impl_->paused; }
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;

@@ -463,3 +463,7 @@ test("the store overlay pauses the game", () => {
 The same controls are commands, for MCP clients and `factoria call` (they work on the fake only, and say which backend
 runs when it is another): `platform.state`, `platform.reset`, `platform.respond {method, answer, times}`,
 `platform.emit {event, data}`, `platform.remote_play_connect {guestName, guestId, deviceName, formFactor, resolution}`, `platform.remote_play_disconnect {id}`, `platform.set_ad {outcome, gdpr, tracking, privacyOptions}`, `platform.set_fake {signedIn, delayFrames, backend, cloudClock}` (an unknown option is refused with a "did you mean").
+
+**Lobbies.** The fake also offers `lobbies`: `net.lobby` and `net.quickMatch` run against it in memory, so a game's lobby
+screen is built and tested with no server ([MULTIPLAYER.md](../MULTIPLAYER.md#lobbies-and-matchmaking)). A backend
+plugin cannot offer the service yet, so no store backend has lobbies.

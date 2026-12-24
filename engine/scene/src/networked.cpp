@@ -248,6 +248,10 @@ void register_networked_components(TypeRegistry& r) {
             "interpolate", &Networked::interpolate,
             "true (default): a client that does not own it moves it smoothly between the states it received, a little "
             "behind the server. false: it takes each state as it arrives.")
+        .enum_field(
+            "onOwnerLeft", &Networked::onOwnerLeft, {"keep", "despawn"},
+            "What the server does with it when its owner leaves for good (not while a lost connection may still "
+            "come back): keep (default; it stays and becomes the server's, owner 0) or despawn (destroyed).")
         .field(
             "predict", &Networked::predict,
             "true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server "

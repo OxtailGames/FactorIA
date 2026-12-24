@@ -435,6 +435,16 @@ TEST_CASE("net scripts: with no session this machine is the server, so one code 
     CHECK(unknown.error.dump().find("did you mean 'say'") != std::string::npos);
 }
 
+TEST_CASE("net scripts: net.host takes reconnectSeconds, as its typings say") {
+    Rig rig;
+    Node& only = *rig.server;
+    CHECK(only.eval("net.host({ port: 0, address: '127.0.0.1', reconnectSeconds: 0 }).role") == "server");
+    // The number reaches the session: another port with other options is refused.
+    CHECK(only.refused("net.host({ port: 0, address: '127.0.0.1', reconnectSeconds: 5 })").find("other options") !=
+          std::string::npos);
+    only.eval("net.leave()");
+}
+
 namespace {
 
 // A world of cells 10 m wide along x, each with one entity that moves only where the server says so.

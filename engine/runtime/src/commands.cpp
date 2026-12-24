@@ -862,7 +862,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_animator_commands(engine, I);          // animator.state, .set, .trigger, .scrub
     register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
-    register_rewind_commands(engine, I);            // play.snapshot, play.restore, play.snapshots, play.forget
+    register_rewind_commands(engine, I);            // play.snapshot, .restore, .snapshots, .rename, .forget
     register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
@@ -2611,6 +2611,19 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"net.call", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.set_owner", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.leave", capability_sets::changes_state()},
+            {"net.discover", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.create", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.list", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.quick_match", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.leave", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_data", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_member", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.set_ready", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.kick", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.chat", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.start", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.info", capability_sets::reads()},
             {"net.info", capability_sets::reads()},
             {"net.stats", capability_sets::reads()},
             {"net.simulate", capability_sets::changes_state()},

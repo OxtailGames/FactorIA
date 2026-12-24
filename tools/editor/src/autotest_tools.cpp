@@ -593,6 +593,8 @@ void Editor::at_build_tools_script() {
     at_section_VH(at);
     section("AG");
     at_section_AG(at);
+    section("TB");
+    at_section_TB(at);
 
     // ------------------------------------------------------------------------------------------------------ done
     keep = true;

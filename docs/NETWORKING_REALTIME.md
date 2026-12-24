@@ -164,6 +164,11 @@ tool of the engine: no game ships with it.
   by its /64, a link-local one whole (so that codes cannot be guessed by trying; a player coming back to their own place is not counted), 30 s of
   silence before a peer leaves. A WebSocket connection in no room for 15 s is closed. A room ends when its host leaves.
 
+- `--lobbies` (command: `lobbies`) also runs [lobbies](MULTIPLAYER.md#lobbies-and-matchmaking) on the same two
+  ports, at most `--max-lobbies` (1000) of them. A game names the relay in `"network": {"relay": "host:port"}`; for that
+  an Android export asks for `INTERNET` and a Mac App Store signature for `com.apple.security.network.client`.
+  `net.serve_relay {"status": true}` counts lobbies and their players.
+
 ## On the local network
 
 A host can be listed by the others on the same network, with no server and no address to type:
@@ -249,8 +254,8 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 
 | Platform | UDP | WebSocket | Relay | LAN discovery | What the game needs |
 |---|---|---|---|---|---|
-| Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen): `sign.macos` adds them for `network.hosts` and `network.lan`. |
-| Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts` or `network.lan`, otherwise list it in `export.android.permissions`. The local network with `targetSdk` 37: see "On the local network". |
+| Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen): `sign.macos` adds them for `network.hosts`, `network.relay` and `network.lan`. |
+| Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts`, `network.relay` or `network.lan`, otherwise list it in `export.android.permissions`. The local network with `targetSdk` 37: see "On the local network". |
 | iOS | yes | client and server | UDP or WebSocket | yes, with Apple's grant | Talking to a device on the same network asks the player (`NSLocalNetworkUsageDescription`, written for `network.lan`). |
 | Web | no | client | WebSocket only, always relayed | no | A server or relay reachable by `wss://` when the page is `https`. |
 
@@ -258,7 +263,8 @@ iOS can take the sockets of an app in the background away. A connection over Web
 again (a relay gets the room back); a UDP socket opened by `connect_udp` or `listen_udp` is not reopened: when the app
 comes back, create the transport again.
 
-`network.hosts` of `factoria.json` governs `http.fetch` and `websocket`; these transports do not read it.
+`network.hosts` of `factoria.json` governs `http.fetch` and `websocket`; the transports here do not read it
+(`network.relay` only says where lobbies and game rooms are).
 
 ## Limits
 
@@ -267,5 +273,6 @@ comes back, create the transport again.
 - A client whose address changes (Wi-Fi to mobile data) is not followed: it connects again.
 - On a path that loses much (30 %), the congestion window shrinks to its floor of 8 datagrams per round trip, about
   96 KB/s at 100 ms. Keep real-time traffic well under that.
-- There is no list of public games, no accounts and no matchmaking: a relay knows rooms by their code and nothing else.
+- There are no accounts and no ratings: [lobbies](MULTIPLAYER.md#lobbies-and-matchmaking) list public games and match
+  players, a room is known by its code only.
 - There is no WebRTC: web players reach a host through WebSocket, over TCP.

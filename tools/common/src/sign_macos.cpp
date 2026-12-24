@@ -909,7 +909,8 @@ Result<SignReport> sign_macos(const SignMacosOptions& options) {
                                           ? NetworkPolicy{}
                                           : export_detail::project_network(fs::path_from_utf8(options.projectDir));
         std::vector<const char*> networkKeys;
-        if (network.declared() || network.lan) networkKeys.push_back("com.apple.security.network.client");
+        if (network.declared() || network.lan || !network.relay.empty())
+            networkKeys.push_back("com.apple.security.network.client");
         if (network.lan) networkKeys.push_back("com.apple.security.network.server");
         for (const char* key : networkKeys) planned[key] = true;
         if (!options.entitlements.empty()) {

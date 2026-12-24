@@ -14,7 +14,7 @@ The reference is split by topic (every heading keeps its name, so `docs.read edi
 
 - [The AI Assistant and feedback](editor/EDITOR_ASSISTANT.md): The AI Assistant panel and the Sharing feedback window.
 - [Updates, export, setup, platform settings and project trust](editor/EDITOR_SETUP.md): Updates, exporting, Play on Phone, Devices, setting up the computer, platform settings, the program icon, scene files rebuilt on disk and project trust (the code a project may run).
-- [Profiler, level generator, review and play sessions](editor/EDITOR_REVIEW.md): The audio and profiler views, the level generator, the review window and play sessions.
+- [Profiler, level generator, review and play sessions](editor/EDITOR_REVIEW.md): The audio and profiler views, the level generator, the review window, play sessions and the time bar that takes a running game back.
 - [Project, image, vector, sound and music panels](editor/EDITOR_PANELS.md): The asset panels: project, image, vector, sound and music.
 - [Lightmap, terrain, cells, scene settings and graph panels](editor/EDITOR_PANELS_WORLD.md): The world panels.
 - [Foliage tool](editor/EDITOR_FOLIAGE.md): The brush that paints and erases the instances of a Foliage.
