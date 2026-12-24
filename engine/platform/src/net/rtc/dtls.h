@@ -28,10 +28,10 @@ struct DtlsIdentity {
 };
 Result<std::shared_ptr<const DtlsIdentity>> make_dtls_identity();
 
-inline constexpr std::size_t kDtlsDatagram = 1200;        // what a flight is packed into
-inline constexpr std::size_t kDtlsMaxMessage = 8192;      // a reassembled handshake message
-inline constexpr std::size_t kDtlsMessageSlots = 8;       // messages ahead of the next one that are kept
-inline constexpr int kDtlsFlightSends = 8;                // a flight and its retransmissions
+inline constexpr std::size_t kDtlsDatagram = 1200;             // what a flight is packed into
+inline constexpr std::size_t kDtlsMaxMessage = 8192;           // a reassembled handshake message
+inline constexpr std::size_t kDtlsMessageSlots = 8;            // messages ahead of the next one that are kept
+inline constexpr int kDtlsFlightSends = 8;                     // a flight and its retransmissions
 inline constexpr std::size_t kDtlsDataOverhead = 13 + 8 + 16;  // record header, explicit nonce (GCM), tag
 
 class DtlsSession {
@@ -121,7 +121,7 @@ private:
 
     std::array<Slot, kDtlsMessageSlots> slots_{};
     std::uint16_t nextReceive_ = 0, nextSend_ = 0;
-    std::array<std::uint64_t, 2> sendSequence_{};  // per epoch
+    std::array<std::uint64_t, 2> sendSequence_{};   // per epoch
     std::uint64_t replayTop_ = 0, replayMask_ = 0;  // epoch 1
 };
 

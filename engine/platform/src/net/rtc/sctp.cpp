@@ -159,7 +159,8 @@ void SctpAssociation::on_init_ack(const SctpChunk& c, std::uint64_t nowUs, std::
     while (parameters.size() >= 4) {
         const std::size_t length = get16(parameters.data() + 2);
         if (length < 4 || length > parameters.size()) return;
-        if (get16(parameters.data()) == 7) cookie.assign(parameters.begin() + 4, parameters.begin() + static_cast<std::ptrdiff_t>(length));
+        if (get16(parameters.data()) == 7)
+            cookie.assign(parameters.begin() + 4, parameters.begin() + static_cast<std::ptrdiff_t>(length));
         parameters = parameters.subspan(std::min(parameters.size(), (length + 3) & ~std::size_t(3)));
     }
     if (cookie.empty() || cookie.size() > 4096) return;
@@ -210,8 +211,8 @@ void SctpAssociation::reassemble(std::vector<Bytes>& messages) {
         bool complete = false;
         std::size_t count = 0;
         for (; count < kSctpFragments; ++count, ++tsn) {
-            const auto it = std::find_if(fragments_.begin(), fragments_.end(),
-                                         [&](const Fragment& f) { return f.tsn == tsn; });
+            const auto it =
+                std::find_if(fragments_.begin(), fragments_.end(), [&](const Fragment& f) { return f.tsn == tsn; });
             if (it == fragments_.end() || (count != 0 && (it->flags & 2) != 0) ||
                 whole.size() + it->data.size() > kSctpMaxMessage)
                 break;

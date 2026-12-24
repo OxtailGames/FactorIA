@@ -80,8 +80,7 @@ void sub_bytes(std::uint8_t* bytes, std::size_t count) {  // count <= 64, a mult
     const std::size_t groups = (count + 7) / 8;
     for (std::size_t g = 0; g < groups; ++g) {
         std::uint64_t w = 0;
-        for (std::size_t j = 0; j < 8 && g * 8 + j < count; ++j)
-            w |= std::uint64_t(bytes[g * 8 + j]) << (8 * j);
+        for (std::size_t j = 0; j < 8 && g * 8 + j < count; ++j) w |= std::uint64_t(bytes[g * 8 + j]) << (8 * j);
         w = transpose8(w);
         for (std::size_t b = 0; b < 8; ++b) x[b] |= ((w >> (8 * b)) & 0xFF) << (8 * g);
     }

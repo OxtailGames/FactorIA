@@ -14,21 +14,19 @@ using rtc_test::hex;
 
 namespace {
 
-const char* kSampleRequest =
-    "000100582112a442 b7e7a701bc34d686fa87dfae"
-    "80220010 5354554e207465737420636c69656e74"
-    "00240004 6e0001ff"
-    "80290008 932ff9b151263b36"
-    "00060009 6576746a3a68367659 202020"
-    "00080014 9aeaa70cbfd8cb56781ef2b5b2d3f249c1b571a2"
-    "80280004 e57a3bcf";
+const char* kSampleRequest = "000100582112a442 b7e7a701bc34d686fa87dfae"
+                             "80220010 5354554e207465737420636c69656e74"
+                             "00240004 6e0001ff"
+                             "80290008 932ff9b151263b36"
+                             "00060009 6576746a3a68367659 202020"
+                             "00080014 9aeaa70cbfd8cb56781ef2b5b2d3f249c1b571a2"
+                             "80280004 e57a3bcf";
 
-const char* kSampleResponse =
-    "0101003c2112a442 b7e7a701bc34d686fa87dfae"
-    "8022000b 7465737420766563746f7220"
-    "00200008 0001a147 e112a643"
-    "00080014 2b91f599fd9e90c38c7489f92af9ba53f06be7d7"
-    "80280004 c07d4c96";
+const char* kSampleResponse = "0101003c2112a442 b7e7a701bc34d686fa87dfae"
+                              "8022000b 7465737420766563746f7220"
+                              "00200008 0001a147 e112a643"
+                              "00080014 2b91f599fd9e90c38c7489f92af9ba53f06be7d7"
+                              "80280004 c07d4c96";
 
 Address address(const char* text) {
     auto parsed = Address::parse(text);

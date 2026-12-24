@@ -161,9 +161,10 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts",      "purpose",         "lan",     "lanPurpose",
-                                            "lanIosMulticast", "lobbies",    "relay",   "prediction",
-                                            "predictionHistoryMB", "webrtc", "iceServers"};
+    const std::vector<std::string> known = {"hosts",      "purpose",         "lan",
+                                            "lanPurpose", "lanIosMulticast", "lobbies",
+                                            "relay",      "prediction",      "predictionHistoryMB",
+                                            "webrtc",     "iceServers"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
@@ -253,8 +254,8 @@ NetworkParse parse_network(const Json& section) {
     auto hosts = section.find("hosts");
     if (hosts == section.end()) {
         // A game whose network is its players needs no list of web hosts.
-        if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay") || section.contains("webrtc") ||
-            section.contains("iceServers"))
+        if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay") ||
+            section.contains("webrtc") || section.contains("iceServers"))
             return std::move(p.out);
         // Only settings of prediction, or a game whose players meet through a platform: no host of its own.
         if ((section.contains("prediction") || section.contains("predictionHistoryMB")) && !section.contains("purpose"))

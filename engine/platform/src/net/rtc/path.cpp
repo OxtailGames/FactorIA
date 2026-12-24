@@ -93,8 +93,7 @@ public:
         start(nowUs);
         if (s->kind == SignalKind::Offer && !options_.offerer) {
             if (!ice_) {
-                const bool dtlsServer =
-                    s->setup == Setup::Active || (s->setup == Setup::ActPass && options_.server);
+                const bool dtlsServer = s->setup == Setup::Active || (s->setup == Setup::ActPass && options_.server);
                 begin(false, dtlsServer, *s);
                 describe(SignalKind::Answer, dtlsServer ? Setup::Passive : Setup::Active);
             }

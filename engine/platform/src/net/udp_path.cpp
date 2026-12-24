@@ -61,8 +61,7 @@ std::vector<Address> PathSockets::candidates() const {
     for (const DatagramSocket* s : shared_) add(*s);
     for (const auto& s : own_) add(*s);
     // Loopback last: it only helps a browser of the same computer.
-    if (out.size() + loopback.size() > kCandidates)
-        out.resize(kCandidates - std::min(loopback.size(), kCandidates));
+    if (out.size() + loopback.size() > kCandidates) out.resize(kCandidates - std::min(loopback.size(), kCandidates));
     out.insert(out.end(), loopback.begin(), loopback.end());
     return out;
 }

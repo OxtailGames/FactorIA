@@ -252,7 +252,8 @@ TEST_CASE("rtc dtls: overlapping and oversized handshake fragments") {
                 write_dtls_record(piece, kDtlsHandshake, 0, record++, w.out);
                 pair.client.input(piece, 1'000'000, toServer, data);
             }
-            if (f->length == 0) pair.client.input(ByteView(datagram).subspan(at - used, used), 1'000'000, toServer, data);
+            if (f->length == 0)
+                pair.client.input(ByteView(datagram).subspan(at - used, used), 1'000'000, toServer, data);
         }
     }
     CHECK_FALSE(toServer.empty());  // the client answered with its own flight

@@ -16,7 +16,7 @@
 namespace fa::net::rtc {
 
 inline constexpr std::size_t kIceRemoteCandidates = 8;
-inline constexpr int kIceCheckSends = 7;                        // one check and its retransmissions
+inline constexpr int kIceCheckSends = 7;                           // one check and its retransmissions
 inline constexpr std::uint64_t kIceConsentTimeoutUs = 30'000'000;  // RFC 7675
 inline constexpr std::uint64_t kIceConsentIntervalUs = 4'000'000;
 

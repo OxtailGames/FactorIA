@@ -95,14 +95,15 @@ Result<std::shared_ptr<const DtlsIdentity>> make_dtls_identity() {
     // Name: one commonName "WebRTC". Validity: fixed, since the other end checks the fingerprint and not the dates.
     static constexpr std::uint8_t kName[] = {0x30, 0x11, 0x31, 0x0F, 0x30, 0x0D, 0x06, 0x03, 0x55, 0x04,
                                              0x03, 0x0C, 0x06, 'W',  'e',  'b',  'R',  'T',  'C'};
-    static constexpr std::uint8_t kValidity[] = {0x30, 0x1E, 0x17, 0x0D, '2',  '5',  '0',  '1',  '0',  '1',  '0',
-                                                 '0',  '0',  '0',  '0',  '0',  'Z',  0x17, 0x0D, '4',  '9',  '1',
-                                                 '2',  '3',  '1',  '2',  '3',  '5',  '9',  '5',  '9',  'Z'};
+    static constexpr std::uint8_t kValidity[] = {0x30, 0x1E, 0x17, 0x0D, '2', '5', '0',  '1',  '0', '1', '0',
+                                                 '0',  '0',  '0',  '0',  '0', 'Z', 0x17, 0x0D, '4', '9', '1',
+                                                 '2',  '3',  '1',  '2',  '3', '5', '9',  '5',  '9', 'Z'};
     static constexpr std::uint8_t kSpkiHead[] = {0x30, 0x59, 0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48,
                                                  0xCE, 0x3D, 0x02, 0x01, 0x06, 0x08, 0x2A, 0x86, 0x48,
                                                  0xCE, 0x3D, 0x03, 0x01, 0x07, 0x03, 0x42, 0x00};
     const Bytes serialDer = der_integer(serial);
-    const Bytes tbs = der(0x30, joined({kVersion, serialDer, kEcdsaSha256, kName, kValidity, kName, kSpkiHead, *point}));
+    const Bytes tbs =
+        der(0x30, joined({kVersion, serialDer, kEcdsaSha256, kName, kValidity, kName, kSpkiHead, *point}));
     const auto signature = ec::p256_sign_digest(*key, crypto::sha256(tbs));
     if (!signature) return signature.error();
     Bytes bits{0};  // no unused bits
@@ -117,9 +118,7 @@ Result<std::shared_ptr<const DtlsIdentity>> make_dtls_identity() {
 // ---- The session ------------------------------------------------------------------------------------------------------
 
 DtlsSession::DtlsSession(bool server, std::shared_ptr<const DtlsIdentity> identity, const Fingerprint& peer)
-    : server_(server),
-      identity_(std::move(identity)),
-      peerFingerprint_(peer),
+    : server_(server), identity_(std::move(identity)), peerFingerprint_(peer),
       expect_(server ? kHsClientHello : kHsServerHello) {
     if (!crypto::random_bytes(cookieSecret_) || !crypto::random_bytes(server ? serverRandom_ : clientRandom_)) {
         state_ = State::Failed;
@@ -298,8 +297,7 @@ bool DtlsSession::verify_peer_signature(ByteView signedData, ByteView signature)
     key.kind = crypto::KeyKind::EcP256;
     key.ecPoint = peerKey_;
     const crypto::Digest digest = crypto::sha256(signedData);
-    return !peerKey_.empty() &&
-           crypto::ecdsa_verify_digest(key, digest, signature, crypto::EcdsaFormat::Der).ok();
+    return !peerKey_.empty() && crypto::ecdsa_verify_digest(key, digest, signature, crypto::EcdsaFormat::Der).ok();
 }
 
 void DtlsSession::derive_keys(ByteView sharedSecret) {
@@ -565,7 +563,7 @@ void DtlsSession::message(const Slot& m, std::uint64_t nowUs, std::vector<Bytes>
                 send_flight(nowUs, out);
             }
             if (!server_) flight_.clear();  // the client has no more to say
-            timer_ = false;  // the server's last flight is sent again when the client repeats its own
+            timer_ = false;                 // the server's last flight is sent again when the client repeats its own
             expect_ = 0;
             state_ = State::Connected;
             break;

@@ -30,8 +30,8 @@ void inside(ByteView part, ByteView body) {
 void parsers(unsigned which, ByteView body) {
     if (which == 0) {
         if (const auto h = parse_client_hello(body))
-            for (const ByteView v :
-                 {h->random, h->sessionId, h->cookie, h->cipherSuites, h->compression, h->groups, h->signatureAlgorithms})
+            for (const ByteView v : {h->random, h->sessionId, h->cookie, h->cipherSuites, h->compression, h->groups,
+                                     h->signatureAlgorithms})
                 inside(v, body);
     } else if (which == 1) {
         if (const auto h = parse_server_hello(body)) inside(h->random, body);
@@ -115,7 +115,8 @@ void changed(ByteView in) {
         if (!(toServer ? client : server).send(message, out)) fa::fuzz::fail("a connected end cannot send");
         std::vector<Bytes> ignored;
         for (const Bytes& b : out) (toServer ? server : client).input(b, now, ignored, data);
-        if (data.size() != 1 || data.front() != message) fa::fuzz::fail("data changed after a handshake that was touched");
+        if (data.size() != 1 || data.front() != message)
+            fa::fuzz::fail("data changed after a handshake that was touched");
     }
 }
 

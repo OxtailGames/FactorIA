@@ -23,8 +23,8 @@ inline constexpr std::uint64_t kPathFreshUs = 3'000'000;    // heard this recent
 inline constexpr std::uint64_t kPathSilentUs = 10'000'000;  // nothing for this long: the path is given up
 
 struct PathOptions {
-    bool offerer = false;  // makes the offer (a browser does, when one end is native)
-    bool server = false;   // natively: the DTLS role it answers with is the server's
+    bool offerer = false;                 // makes the offer (a browser does, when one end is native)
+    bool server = false;                  // natively: the DTLS role it answers with is the server's
     std::vector<std::string> iceServers;  // "stun:host:port" (browsers also take turn:), none by default
     // Natively: where the peer can reach the owner's UDP sockets, and how to send from them.
     std::vector<Address> hostCandidates;

@@ -310,9 +310,9 @@ private:
         std::size_t socket = 0;
         wire::Nonce16 clientNonce{};
         std::unique_ptr<Connection> connection;
-        TokenBucket packets;    // authentic datagrams
-        TokenBucket junk;       // the others, which anyone can send from the peer's address
-        u8 features = 0;        // of the client's handshake
+        TokenBucket packets;  // authentic datagrams
+        TokenBucket junk;     // the others, which anyone can send from the peer's address
+        u8 features = 0;      // of the client's handshake
         bool channelTried = false;
         std::unique_ptr<PathLink> path;
         bool reported = false;  // its Disconnected event is out; it lives on until the close is sent

@@ -223,7 +223,8 @@ TEST_CASE("rtc: a server on UDP shares its port with the channel") {
         Event e;
         while (server->poll(e))
             if (e.type == Event::Type::Connected) peer = e.peer;
-        while (client->poll(e)) {}
+        while (client->poll(e)) {
+        }
     }
     REQUIRE(peer != 0);
     CHECK(server->stats(peer)->dataChannel);

@@ -22,7 +22,7 @@ inline constexpr std::size_t kSctpMtu = 1200;
 inline constexpr std::size_t kSctpMaxMessage = 2048;  // a reassembled message (kMaxDatagramBytes of the transport)
 inline constexpr std::size_t kSctpFragments = 32;     // chunks of fragmented messages kept
 inline constexpr std::uint32_t kSctpWindow = 1024;    // TSNs ahead of the cumulative one that are tracked
-inline constexpr int kSctpSetupSends = 16;          // INIT or COOKIE ECHO and their repeats (about 18 s)
+inline constexpr int kSctpSetupSends = 16;            // INIT or COOKIE ECHO and their repeats (about 18 s)
 
 struct SctpChunk {
     std::uint8_t type = 0;

@@ -28,8 +28,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         std::size_t again = 0;
         const auto second = parse_dtls_record(written, again);
         if (!second || second->type != record->type || second->epoch != record->epoch ||
-            second->sequence != record->sequence || !std::equal(second->fragment.begin(), second->fragment.end(),
-                                                                 record->fragment.begin(), record->fragment.end()))
+            second->sequence != record->sequence ||
+            !std::equal(second->fragment.begin(), second->fragment.end(), record->fragment.begin(),
+                        record->fragment.end()))
             fa::fuzz::fail("a record changes when written again");
         ByteView fragments = record->fragment;
         while (record->type == kDtlsHandshake && !fragments.empty()) {

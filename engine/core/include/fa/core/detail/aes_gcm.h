@@ -45,7 +45,7 @@ private:
     void ghash(std::uint64_t y[2], ByteView data) const;
     void ghash_block(std::uint64_t y[2], const std::uint8_t block[16]) const;
 
-    std::array<std::uint8_t, 176> roundKeys_{};              // 11 round keys
+    std::array<std::uint8_t, 176> roundKeys_{};               // 11 round keys
     std::array<std::array<std::uint64_t, 2>, 128> powers_{};  // H x^i
     bool hardware_ = false;
 };

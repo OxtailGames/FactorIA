@@ -71,7 +71,7 @@ Bytes packet(std::uint32_t tag, std::uint8_t type, std::uint8_t flags, const Byt
 TEST_CASE("rtc sctp: CRC32c") {
     const std::string digits = "123456789";
     CHECK(crc32c(Bytes(digits.begin(), digits.end())) == 0xE3069283u);
-    CHECK(crc32c(Bytes(32, 0)) == 0x8A9136AAu);      // RFC 3720, B.4
+    CHECK(crc32c(Bytes(32, 0)) == 0x8A9136AAu);  // RFC 3720, B.4
     CHECK(crc32c(Bytes(32, 0xFF)) == 0x62A8AB43u);
 }
 

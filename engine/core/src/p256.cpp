@@ -201,9 +201,8 @@ struct Curve {
 Result<void> blinded_multiply(const Curve& c, const Point& base, const Num& k, Fe& x, Fe& y) {
     std::uint8_t rnd[8];
     if (auto rr = random_bytes(std::span<std::uint8_t>(rnd, sizeof rnd)); !rr)
-        return p256_error("the operating system gave no random bytes for the blinding: " +
-                             rr.error().message,
-                         rr.error().hint);
+        return p256_error("the operating system gave no random bytes for the blinding: " + rr.error().message,
+                          rr.error().hint);
     Num r{};
     num_from_be(r, ByteView(rnd, sizeof rnd));
     Num blinded{};
@@ -217,7 +216,8 @@ Result<void> blinded_multiply(const Curve& c, const Point& base, const Num& k, F
     secure_zero(rnd, sizeof rnd);
     secure_zero(&r, sizeof r);
     if (!c.to_affine(p, x.data(), y.data()))
-        return p256_error("internal error: the multiple of the point is the point at infinity", "This should never happen.");
+        return p256_error("internal error: the multiple of the point is the point at infinity",
+                          "This should never happen.");
     return {};
 }
 

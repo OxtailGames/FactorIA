@@ -195,8 +195,7 @@ void StunWriter::xor_mapped(const Address& address) {
     v.push_back(0);
     v.push_back(ipBytes == 16 ? 2 : 1);
     put16(v, static_cast<std::uint32_t>(address.port ^ 0x2112));
-    for (std::size_t i = 0; i < ipBytes; ++i)
-        v.push_back(static_cast<std::uint8_t>(address.ip[i] ^ out_[4 + i]));
+    for (std::size_t i = 0; i < ipBytes; ++i) v.push_back(static_cast<std::uint8_t>(address.ip[i] ^ out_[4 + i]));
     attribute(kXorMapped, v);
 }
 
