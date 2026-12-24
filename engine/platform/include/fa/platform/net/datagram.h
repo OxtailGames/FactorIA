@@ -1,0 +1,81 @@
+// Datagrams: the interface the real-time transport speaks over, its UDP implementation and a virtual network in memory
+// (for tests and for a host and a client in one process).
+//
+// Threads: a socket is used from one thread (the one that calls Transport::update). Nothing here blocks.
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "fa/core/types.h"
+#include "fa/platform/net/address.h"
+
+namespace fa::net {
+
+// Datagrams larger than this are dropped on receipt.
+inline constexpr std::size_t kMaxDatagramBytes = 2048;
+
+class DatagramSocket {
+public:
+    virtual ~DatagramSocket() = default;
+
+    virtual Address local_address() const = 0;
+    // Sends or queues until flush(). False when the datagram was dropped (full buffer, unreachable network): UDP may lose
+    // any datagram, so this is never fatal.
+    virtual bool send(const Address& to, std::span<const u8> data) = 0;
+    // The next datagram that arrived. False when there is none now.
+    virtual bool receive(Address& from, std::vector<u8>& data) = 0;
+    // Hands the queued datagrams to the system.
+    virtual void flush() {}
+    // The time of the current update, for layers that hold datagrams (the simulator).
+    virtual void advance(u64 nowUs) { (void)nowUs; }
+};
+
+struct UdpSocketOptions {
+    int sendBufferBytes = 1 << 20;     // the system may give less
+    int receiveBufferBytes = 4 << 20;  // holds what arrives between two updates
+    bool dontFragment = true;          // MTU probing needs it
+    bool broadcast = false;            // allows sending to a broadcast address (LAN discovery)
+};
+
+// One non-blocking UDP socket of one address family (an IPv6 socket is IPv6 only: a server that wants both opens two).
+// An unreachable peer (ECONNREFUSED, WSAECONNRESET) is never an error of the socket. On the web there is no UDP: open()
+// returns an Error that says what to use instead. Android needs the INTERNET permission; iOS asks the player for the
+// local network permission when the peer is on the same network.
+class UdpSocket : public DatagramSocket {
+public:
+    static bool supported();
+    // Port 0 takes a free port (local_address() says which).
+    static Result<std::unique_ptr<UdpSocket>> open(const Address& bind, const UdpSocketOptions& options = {});
+    // Receives the datagrams of a multicast group (the port is the socket's).
+    virtual Result<void> join_multicast(const Address& group) = 0;
+};
+
+// The addresses of a host name. BLOCKS for as long as the system resolver takes: never call it on the game thread
+// (connect_udp runs it on a thread of its own). An Error on the web.
+Result<std::vector<Address>> resolve_blocking(const std::string& host, u16 port);
+
+// A network in memory: nothing leaves the process and nothing is lost unless `intercept` says so. Sockets keep the
+// network's queues alive, so they may outlive it.
+class MemoryNetwork {
+public:
+    // Sees every datagram before it is queued; it may change the bytes; false drops it.
+    using Intercept = std::function<bool(const Address& from, const Address& to, std::vector<u8>& data)>;
+
+    MemoryNetwork();
+    // A socket bound to `bind`; port 0 takes the next free one. Null when the address is in use.
+    std::unique_ptr<DatagramSocket> open(const Address& bind);
+    // Queues a datagram with any sender address (what an attacker who forges addresses can do).
+    void inject(const Address& from, const Address& to, std::span<const u8> data);
+    void set_intercept(Intercept intercept);
+
+    struct State;
+
+private:
+    std::shared_ptr<State> state_;
+};
+
+}  // namespace fa::net

@@ -143,6 +143,27 @@ Result<std::string> open_blob(const Key& key, ByteView aad, std::string_view blo
 // turns encryption on later still reads the plain saves of its players). It does not check anything else.
 bool is_sealed_blob(std::string_view blob);
 
+// ---- X25519 (RFC 7748) -----------------------------------------------------------------------------------------------
+//
+// Diffie-Hellman on Curve25519: two peers that exchange public keys get the same 32-byte secret, which nobody who only
+// saw the public keys can compute. It says nothing about WHO the peer is: sign the exchange (Ed25519) or an attacker in
+// the middle makes two exchanges of its own. Never use the secret as a key directly: put it through `hkdf_sha256` with
+// the public keys in the salt or the info. Constant time in the private key.
+
+inline constexpr std::size_t kX25519KeySize = 32;
+using X25519Key = std::array<std::uint8_t, kX25519KeySize>;
+
+// The function of RFC 7748, section 5: `scalar` (clamped here, as the RFC says) times the point with the u coordinate
+// `u` (its top bit is ignored). Any input is accepted; a `u` of small order gives all zeros (see x25519_shared_secret).
+X25519Key x25519(const X25519Key& scalar, const X25519Key& u);
+
+// The public key of a private key (32 random bytes): x25519(privateKey, 9).
+X25519Key x25519_public_key(const X25519Key& privateKey);
+
+// The shared secret of `privateKey` and the other side's public key. An Error when the result is all zeros: the other
+// side sent a point of small order, which would make the secret one that everybody knows (RFC 7748, section 6.1).
+Result<X25519Key> x25519_shared_secret(const X25519Key& privateKey, const X25519Key& peerPublicKey);
+
 // ---- SHA-512 ----------------------------------------------------------------------------------------------------------
 
 inline constexpr std::size_t kDigest512Size = 64;
@@ -192,8 +213,9 @@ Digest1 sha1(ByteView data);
 // can trust anything signed with the matching private key and nothing else: one changed bit of the message, the signature
 // or the key makes it fail. The public key is not secret and may be compiled into code and docs (hex text, below).
 //
-// WHAT IT DOES NOT GIVE: the engine never signs: games ship no signing code and no private key. Making keys and signatures
-// is `fa_tooling` (the `crypto.keygen` and `crypto.sign_file` commands). A signature proves who signed, not that the
+// WHAT IT DOES NOT GIVE: this header only verifies: a game carries no release key and signs no files. Making keys and
+// signatures is `fa_tooling` (the `crypto.keygen` and `crypto.sign_file` commands); the one signer inside a game is the
+// server of the real-time transport (fa/platform/net/udp_transport.h), with a server key of its own. A signature proves who signed, not that the
 // signed thing is current (an old signed file still verifies: put a version or a date inside what is signed) and not that
 // the key is still trusted (there is no revocation: ship the next key beside the current one, `verify_detached` takes a
 // list). Whoever has the private key can sign anything; losing it is the end of that key.

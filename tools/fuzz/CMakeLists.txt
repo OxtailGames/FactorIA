@@ -42,8 +42,11 @@ fa_add_fuzz_target(text_formats DEPS fa_scene)
 fa_add_fuzz_target(table DEPS fa_scene)
 fa_add_fuzz_target(dialogue DEPS fa_scene)
 fa_add_fuzz_target(geocache DEPS fa_scene)
+fa_add_fuzz_target(udp_transport DEPS fa_platform)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
+# The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).
+target_include_directories(fa_fuzz_udp_transport PRIVATE ${FA_ROOT}/engine/platform/src)
 # pack_v3_forge.h (the forger of format 3 packs) lives with the core tests that share it.
 target_include_directories(fa_fuzz_pak PRIVATE ${FA_ROOT}/engine/core/tests)
 if(TARGET fa_mcp)  # the developer tools (not on mobile or web)

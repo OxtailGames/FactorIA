@@ -125,6 +125,9 @@ TEST_CASE("command features: a playable-like profile leaves the cut commands out
     CHECK(cmds.call("spline.connect", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("water.sample", Json::object()).error.value("code", std::string()) == "feature_unavailable");
     CHECK(cmds.call("water.ripple", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    // The web player has no transport to show or to worsen.
+    CHECK(cmds.call("net.stats", Json::object()).error.value("code", std::string()) == "feature_unavailable");
+    CHECK(cmds.call("net.simulate", Json::object()).error.value("code", std::string()) == "feature_unavailable");
 
     // What stays: the game, the scene, 2D physics and tile navigation, the 2D look.
     CHECK(cmds.call("engine.info", Json::object()).ok);
