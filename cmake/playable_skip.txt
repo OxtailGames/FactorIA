@@ -330,6 +330,8 @@ case: physics jobs 3D: a small yard (below the thresholds) gives the same hash a
 file: test_playable_physics.cpp
 # test_queries3d_tree.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_queries3d_tree.cpp
+# test_snapshot3d.cpp: builds 3D physics bodies, vehicles and terrain, which the playable profile leaves out
+file: test_snapshot3d.cpp
 # test_raycast_all.cpp: 4 of 5 cases
 case: raycast3d_all: every hit in distance order, capped by maxHits
 case: Collider3D.enabled: a disabled collider is let through by every query and back

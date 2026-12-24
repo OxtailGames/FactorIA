@@ -4,19 +4,26 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <optional>
 #include <vector>
 
 #include "../src/b2_image.h"
-#include "../src/physics_snapshot.h"
 #include "box2d/box2d.h"
+#include "fa/core/jobs.h"
+#include "fa/physics/snapshot.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/tilemap.h"
 
 using namespace fa;
+using fa::detail::B2Restore;
 using fa::detail::B2WorldImage;
+
+// test_physics3d_alloc.cpp replaces operator new for this executable and counts.
+std::size_t fa_test_allocations();
 
 namespace {
 
@@ -379,7 +386,7 @@ TEST_CASE("snapshot box2d: a restored world steps bit for bit, contacts, joints 
     for (int time = 0; time < 2; ++time) {
         CAPTURE(time);
         s = atCapture;
-        REQUIRE(fa::detail::b2_image_restore(w, image));
+        REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
         CHECK(first_difference(first, run(w, s, 300)) == -1);
     }
 
@@ -388,12 +395,12 @@ TEST_CASE("snapshot box2d: a restored world steps bit for bit, contacts, joints 
         if (b2Body_IsValid(b)) b2DestroyBody(b);
     for (int i = 0; i < 5; ++i) b2World_Step(w, kStep, 4);
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(w, image));
+    REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
     CHECK(first_difference(first, run(w, s, 300)) == -1);
 
     // A capture right after a restore, and one in the middle of the replay, are as good as the first.
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(w, image));
+    REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
     B2WorldImage again;
     fa::detail::b2_image_capture(w, again);
     run(w, s, 137);
@@ -402,15 +409,15 @@ TEST_CASE("snapshot box2d: a restored world steps bit for bit, contacts, joints 
     fa::detail::b2_image_capture(w, mid);
     const std::vector<std::uint64_t> tail = run(w, s, 163);
     s = middle;
-    REQUIRE(fa::detail::b2_image_restore(w, mid));
+    REQUIRE(fa::detail::b2_image_restore(w, mid) == B2Restore::Done);
     CHECK(first_difference(tail, run(w, s, 163)) == -1);
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(w, again));
+    REQUIRE(fa::detail::b2_image_restore(w, again) == B2Restore::Done);
     CHECK(first_difference(first, run(w, s, 300)) == -1);
 
     // The hash sees a difference this small.
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(w, image));
+    REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
     b2Body_ApplyLinearImpulseToCenter(s.bodies[0], {0.001f, 0}, true);
     CHECK(first_difference(first, run(w, s, 300)) >= 0);
     b2DestroyWorld(w);
@@ -431,10 +438,10 @@ TEST_CASE("snapshot box2d: other worlds are untouched, and a destroyed world is 
 
     // Restoring one while the other carries on.
     other = otherAtCapture;
-    REQUIRE(fa::detail::b2_image_restore(o, otherImage));
+    REQUIRE(fa::detail::b2_image_restore(o, otherImage) == B2Restore::Done);
     std::vector<std::uint64_t> a, b;
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(w, image));
+    REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
     for (int i = 0; i < 200; ++i) {
         a.push_back(run(w, s, 1)[0]);
         b.push_back(run(o, other, 1)[0]);
@@ -442,7 +449,7 @@ TEST_CASE("snapshot box2d: other worlds are untouched, and a destroyed world is 
             const Scene keep = s;
             B2WorldImage here;
             fa::detail::b2_image_capture(w, here);
-            REQUIRE(fa::detail::b2_image_restore(w, here));
+            REQUIRE(fa::detail::b2_image_restore(w, here) == B2Restore::Done);
             s = keep;
         }
     }
@@ -455,11 +462,38 @@ TEST_CASE("snapshot box2d: other worlds are untouched, and a destroyed world is 
     const b2WorldId fresh = b2CreateWorld(&wd);
     REQUIRE(fresh.index1 == w.index1);
     s = atCapture;
-    REQUIRE(fa::detail::b2_image_restore(fresh, image));
+    REQUIRE(fa::detail::b2_image_restore(fresh, image) == B2Restore::Done);
     CHECK(first_difference(first, run(w, s, 200)) == -1);  // the old id is the world's again
     b2DestroyWorld(w);
     b2DestroyWorld(o);
-    CHECK_FALSE(fa::detail::b2_image_restore(w, image));
+    CHECK(fa::detail::b2_image_restore(w, image) != B2Restore::Done);
+}
+
+TEST_CASE("snapshot box2d: going back and forth across a sleep keeps Box2D's memory level") {
+    const int before = b2GetByteCount();
+    Scene s;
+    const b2WorldId w = build(s);
+    run(w, s, 300);
+    REQUIRE(s.mostAsleep > 0);
+    // waking what slept leaves free solver sets behind, so the capture has slots that later sleeps fill again
+    for (const b2BodyId b : s.bodies)
+        if (b2Body_IsValid(b) && b2Body_GetType(b) == b2_dynamicBody) b2Body_SetAwake(b, true);
+    const Scene atCapture = s;
+    B2WorldImage image;
+    fa::detail::b2_image_capture(w, image);
+    int level = 0;
+    for (int round = 0; round < 12; ++round) {
+        CAPTURE(round);
+        s = atCapture;
+        s.mostAsleep = 0;
+        REQUIRE(fa::detail::b2_image_restore(w, image) == B2Restore::Done);
+        run(w, s, 300);
+        CHECK(s.mostAsleep > 0);
+        if (round == 2) level = b2GetByteCount();
+        if (round > 2) CHECK(b2GetByteCount() == level);
+    }
+    b2DestroyWorld(w);
+    CHECK(b2GetByteCount() == before);
 }
 
 // ---- the engine's 2D physics: Physics2D around the world -------------------------------------------------------------------
@@ -698,37 +732,61 @@ TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and cap
     run(s, 100);
     Components world;
     world.save(s);
-    auto image = PhysicsSnapshotAccess::make_image();
-    PhysicsSnapshotAccess::capture(s.physics, *image);
-    REQUIRE(PhysicsSnapshotAccess::box2d_bytes(*image) > 0);
+    PhysicsImage image;
+    CHECK(image.empty());
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    REQUIRE(image.bytes() > 0);
     const std::vector<std::uint64_t> original = run(s, 300);
 
     for (int round = 0; round < 2; ++round) {
         world.load(s);
-        REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+        REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
         CHECK(first_difference(original, run(s, 300)) == -1);
     }
 
     // back to the capture across a burst of spawns: the maps and arrays are now bigger than they were
     world.load(s);
-    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
     s.spawn_burst();
     s.drop_burst();
     world.load(s);
-    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
     CHECK(first_difference(original, run(s, 300)) == -1);
+
+    // once warm, the two calls reuse what they took before
+    {
+        PhysicsImage warm;
+        std::size_t allocations = 0;
+        for (int round = 0; round < 12; ++round) {
+            world.load(s);
+            std::size_t before = fa_test_allocations();
+            REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+            const std::size_t restored = fa_test_allocations() - before;
+            before = fa_test_allocations();
+            PhysicsSnapshotAccess::capture(s.physics, warm);
+            const std::size_t captured = fa_test_allocations() - before;
+            if (round >= 2) allocations += restored + captured;
+            run(s, 4);
+        }
+        std::printf("[alloc] snapshot 2d: %zu allocations in 10 restores and 10 captures\n", allocations);
+#if defined(_LIBCPP_VERSION)
+        CHECK(allocations == 0);
+#elif defined(__GLIBCXX__)
+        CHECK(allocations <= 10 * 4);  // (a hash map with another bucket count than its copy takes new buckets)
+#endif  // MSVC's containers allocate on their own (test_physics3d_alloc.cpp): printed, not compared
+    }
 
     // a capture half way through a restored run, and a restore back to it
     world.load(s);
-    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *image));
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
     run(s, 77);
     Components later;
     later.save(s);
-    auto second = PhysicsSnapshotAccess::make_image();
-    PhysicsSnapshotAccess::capture(s.physics, *second);
+    PhysicsImage second;
+    PhysicsSnapshotAccess::capture(s.physics, second);
     run(s, 150);
     later.load(s);
-    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, *second));
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, second).ok());
     const std::vector<std::uint64_t> tail(original.begin() + 77, original.end());
     CHECK(first_difference(tail, run(s, 223)) == -1);
 
@@ -736,7 +794,63 @@ TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and cap
     world.load(s);
     CHECK(first_difference(original, run(s, 300)) != -1);
 
-    // a physics with no Box2D world yet refuses
+    // another Physics, another World or nothing captured are refused, and say so
     EngineScene fresh;
-    CHECK_FALSE(PhysicsSnapshotAccess::restore(fresh.physics, *image));
+    const Result<void> other = PhysicsSnapshotAccess::restore(fresh.physics, fresh.world, image);
+    REQUIRE_FALSE(other.ok());
+    CHECK(other.error().message.find("another Physics") != std::string::npos);
+    const Result<void> moved = PhysicsSnapshotAccess::restore(s.physics, fresh.world, image);
+    REQUIRE_FALSE(moved.ok());
+    CHECK(moved.error().message.find("another World") != std::string::npos);
+    const Result<void> none = PhysicsSnapshotAccess::restore(s.physics, s.world, PhysicsImage{});
+    REQUIRE_FALSE(none.ok());
+    CHECK(none.error().message.find("empty") != std::string::npos);
+}
+
+TEST_CASE("snapshot physics2d: steps recorded without threads replay the same on them") {
+    const ScopedPhysicsJobThresholds everyStep({1, 1});
+    EngineScene s;
+    for (int i = 0; i < 100; ++i) s.play();
+    Components world;
+    world.save(s);
+    PhysicsImage image;
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    std::vector<PhysicsStateHash> expected;
+    std::vector<std::uint64_t> seen;
+    for (int i = 0; i < 300; ++i) {
+        s.play();
+        expected.push_back(PhysicsSnapshotAccess::hash(s.physics));
+        seen.push_back(s.hash());
+    }
+    world.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+    REQUIRE(jobs::start(jobs::Settings::threads(3)));
+    std::size_t submitted = 0;
+    std::string difference;
+    int at = -1;
+    for (int i = 0; i < 300 && at < 0; ++i) {
+        s.play();
+        difference =
+            PhysicsSnapshotAccess::first_difference(expected[std::size_t(i)], PhysicsSnapshotAccess::hash(s.physics));
+        if (difference.empty() && s.hash() != seen[std::size_t(i)]) difference = "components";
+        if (!difference.empty()) at = i;
+        jobs::end_frame();
+        submitted += std::size_t(jobs::info().submittedLastFrame);
+    }
+    jobs::stop();
+    CAPTURE(at);
+    CHECK(difference == "");
+    CHECK(submitted > 0);
+}
+
+TEST_CASE("snapshot physics2d: the state hash sees what a soft body carries to the next step") {
+    EngineScene s;
+    for (int i = 0; i < 10; ++i) s.play();
+    const PhysicsStateHash before = PhysicsSnapshotAccess::hash(s.physics);
+    CHECK(PhysicsSnapshotAccess::first_difference(before, PhysicsSnapshotAccess::hash(s.physics)) == "");
+    s.physics.apply_force(s.world, s.soft, {50, 0, 0});  // waits for the next step: no component has it
+    const std::string difference =
+        PhysicsSnapshotAccess::first_difference(before, PhysicsSnapshotAccess::hash(s.physics));
+    CAPTURE(difference);
+    CHECK(difference.find("soft body") != std::string::npos);
 }

@@ -8,9 +8,15 @@
 // file against world.h, solver_set.h, constraint_graph.h and broad_phase.h then (test_snapshot.cpp fails on a new version).
 #include "b2_image.h"
 
+#include <cstddef>
 #include <cstring>
 
-// The public headers first and outside extern "C": math_functions.h has C++ operators.
+// The public headers first and outside extern "C": math_functions.h has C++ operators. MSVC warns inside Box2D's own
+// headers (bitset.h narrows a size_t), which this file cannot fix.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4267)
+#endif
 extern "C" {
 #include "body.h"
 #include "contact.h"
@@ -22,6 +28,9 @@ extern "C" {
 #include "solver_set.h"
 #include "world.h"
 }
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 namespace fa::detail {
 namespace {
@@ -119,7 +128,7 @@ void hash_set(IO& io, b2HashSet& s, const b2HashSet& live) {
 template <class IO, class A, class Each, class Drop>
 void owners(IO& io, A& a, const A& live, Each each, Drop drop) {
     using T = std::remove_reference_t<decltype(*a.data)>;
-    std::vector<T> was;
+    thread_local std::vector<T> was;  // (kept: a warm restore allocates nothing)
     if constexpr (IO::loading) was.assign(live.data, live.data + live.count);  // before the image overwrites them
     array(io, a, live);
     for (int i = 0; i < a.count; ++i) {
@@ -209,6 +218,19 @@ void walk(IO& io, b2World& w, const b2World& live) {
     owners(
         io, w.solverSets, live.solverSets,
         [&io](b2SolverSet& s, const b2SolverSet& old) {
+            // A set that was free in the image must be free again, buffers included: Box2D makes a new sleeping set by
+            // zeroing the slot, so a buffer left in it would be lost (solver_set.c, b2TrySleepIsland).
+            if (IO::loading && s.setIndex == B2_NULL_INDEX) {
+                b2SolverSet gone = old;
+                destroy(gone.bodySims);
+                destroy(gone.bodyStates);
+                destroy(gone.jointSims);
+                destroy(gone.contactSims);
+                destroy(gone.islandSims);
+                s = b2SolverSet{};
+                s.setIndex = B2_NULL_INDEX;
+                return;
+            }
             array(io, s.bodySims, old.bodySims);
             array(io, s.bodyStates, old.bodyStates);
             array(io, s.jointSims, old.jointSims);
@@ -278,14 +300,24 @@ void b2_image_capture(b2WorldId id, B2WorldImage& out) {
     walk(io, *w, *w);
 }
 
-bool b2_image_restore(b2WorldId id, const B2WorldImage& image) {
+B2Restore b2_image_check(b2WorldId id, const B2WorldImage& image) {
+    const b2World* w = world_of(id);
+    if (w == nullptr || image.bytes.size() < sizeof(b2World)) return B2Restore::NoWorld;
+    if (image.id.index1 != id.index1) return B2Restore::OtherSlot;
+    int workers = 0;  // the scratch the live world keeps has one entry per worker
+    std::memcpy(&workers, image.bytes.data() + offsetof(b2World, workerCount), sizeof(workers));
+    return workers == w->workerCount ? B2Restore::Done : B2Restore::OtherWorkers;
+}
+
+B2Restore b2_image_restore(b2WorldId id, const B2WorldImage& image) {
+    const B2Restore possible = b2_image_check(id, image);
+    if (possible != B2Restore::Done) return possible;
     b2World* w = world_of(id);
-    if (w == nullptr || image.id.index1 != id.index1 || image.bytes.size() < sizeof(b2World)) return false;
     const b2World live = *w;
     Reader io{image.bytes.data()};
     io.raw(w, sizeof(b2World));
     walk(io, *w, live);
-    return true;
+    return B2Restore::Done;
 }
 
 }  // namespace fa::detail

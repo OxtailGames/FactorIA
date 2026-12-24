@@ -64,6 +64,7 @@ struct HeightfieldShape {
     std::vector<std::uint32_t> blist;  // the same, as a list
     float minH = 0.0f, maxH = 0.0f;
     std::uint64_t revision = 0;  // grows with every change (signatures of what was baked from the field)
+    std::uint64_t stamp = 0;     // next_content_stamp() of the last update that did anything (snapshot)
 
     // What the arrays and numbers were when the copy was last brought in line (or the last attempt failed).
     struct Source {
