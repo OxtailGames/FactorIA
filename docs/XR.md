@@ -81,6 +81,20 @@ Not on the eyes:
 
 The editor's view of a scene stays the camera's until you press Play.
 
+### One pass or two
+
+`"xr": {"stereo"}` in `factoria.json` chooses how the two eyes are drawn:
+
+- `"auto"` (the default) draws both in one pass where it can: about half the draw calls of the scene.
+- `"onePass"` asks for the same.
+- `"twoPass"` draws each eye on its own.
+
+OpenGL, OpenGL ES and WebGL2 always draw two passes, and so does a picture with ambient occlusion, screen-space
+reflections, temporal antialiasing or motion vectors, water or glass that reads what is behind it, or a render debug
+view. `xr.info` and the frame statistics (`game.render_stats`) say which is in use (`stereoPasses`) and why
+(`stereoWhy`). `render.supports {"feature": "singlePassStereo"}` says whether this backend can. A custom material needs
+no change.
+
 ## Controllers and hands
 
 ### Actions

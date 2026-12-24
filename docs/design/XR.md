@@ -289,8 +289,40 @@ level or cascade differs between the eyes. Billboards face it too.
 | Upscalers, frame generation, display screen (`render.screen`), dynamic resolution | off |
 | Screen-space UI and HUD | the window, and the panel when `XROrigin.uiDistance` is above 0 |
 
+"Per eye" above is how two passes draw. With one pass (next section) the main pass is made once for both.
+
 SSAO rebuilds view positions from the depth, so it takes the frustum's lean (`SsaoCamera::leanX/leanY`); a new effect
 that does the same must too.
+
+### One pass for both eyes
+
+The meshes, the sky and the world's 2D items go into one image twice as wide as an eye (`stereoWide`): each mesh draw
+has twice the instances and the eye is `gl_InstanceIndex & 1`. No shader variant is added: every mesh program takes a
+switch (`fa_stereo.x`) that is 0 in a flat or two-pass picture. In the vertex stage (`fa_shade_vertex`,
+`mesh_common.glsl`) the clip-space x is halved and moved into the eye's half, and `gl_ClipDistance[0]` cuts the
+triangle at the middle line, so no pixel of one half ever receives the other eye's triangle. The camera block holds
+both eyes (`fa_view_proj`, `fa_view_proj_r`, `fa_camera_pos`, `fa_camera_pos_r`); the pixel shader picks its eye by
+its column. The instance buffer is the culled one with every record twice, and so are the material params of the
+instances.
+
+| Backend | Technique | State |
+|---|---|---|
+| Metal | instanced double-wide, `[[clip_distance]]` | built and run |
+| Direct3D 11 | instanced double-wide, `SV_ClipDistance` | built, not run |
+| Direct3D 12 | instanced double-wide, `SV_ClipDistance` | built, not run |
+| Vulkan | instanced double-wide, `shaderClipDistance` | built, not run |
+| OpenGL, GLES3, WebGL2 | two passes | |
+| Multiview (Vulkan) | not used: the shader compiler and the pipeline layer have no view mask | |
+
+Drawn once per half of the wide image instead (two viewports, the same draw list): full-shader materials and meshes
+from a mesh buffer (their vertex stage is their own), the sky, the sprites, texts and particles of the world and the
+debug lines. What follows the main pass (bloom, fog of the post chain, colour filter) runs per eye on the half copied
+back to the eye's size, so no effect can read across the seam.
+
+A picture is drawn in two passes, and says why in `renderStats.stereoWhy` and `xr.info`, when `xr.stereo` is
+`twoPass`, the backend has no clip distances, the camera draws no world or does not clear all of the picture, a depth
+prepass is drawn, a material or a 2D shader reads the picture behind it, a sprite outline needs a coverage pass, a
+debug view is on, or the wide image is above the largest texture or cannot be made.
 
 Not built or not checked:
 
@@ -302,7 +334,9 @@ Not built or not checked:
   the headset.
 - Android has no images yet: the runtime's OpenGL ES and Vulkan paths there are not wired.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
-- No single pass for both eyes (multiview or instanced stereo): the draw calls of an eye's passes are made twice.
+- One pass runs on Metal only here; Direct3D 11 is compiled and not run, Direct3D 12 and Vulkan have no run at all.
+- One pass shares the main pass only: a camera with a depth prepass (ambient occlusion, reflections, TAA, motion
+  vectors, GI2D), a material that reads the picture behind it or a 2D shader that reads the scene draws two passes.
 - The design size (queries, input, the layout of screen items) stays the window's.
 - The engine has no planar mirror. A game's own, rendered from the head camera into a texture, is the same in both eyes.
 - Losing the graphics device while two eyes are drawn has no test. The two-eye tests have run on Metal only.
