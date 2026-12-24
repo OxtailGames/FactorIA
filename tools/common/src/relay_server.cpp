@@ -296,7 +296,9 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
         }
     }
     // Coming back to one's own place is not one more try: others behind the same NAT may have spent them all.
+    // But each one tells the host the list of its players again: past five at once, one a second. It asks again by itself.
     if (replaced == 0 && !may_try(from)) return refuse(relay::Denial::TooManyTries);
+    if (replaced != 0 && !sessions_.at(replaced).returns.take(now_, 1, 5)) return;
     if (host && !config_.token.empty()) {
         const auto proof = relay::create_proof(config_.token, in_.cookie, in_.nonce);
         if (!crypto::constant_time_equal(proof, in_.proof)) return refuse(relay::Denial::BadToken);
@@ -305,8 +307,10 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     if (!host) {
         // The address that made the room asks to join it: there is no host left to join.
         if (room == rooms_.end() || (before != 0 && room->second.host == before)) return refuse(relay::Denial::NoRoom);
-        if (replaced == 0 && int(room->second.clients.size()) >= room->second.maxPeers)
-            return refuse(relay::Denial::RoomFull);
+        // This address as somebody else, in the same room, is about to leave it.
+        const std::vector<u64>& in = room->second.clients;
+        const int leaving = before != 0 && std::find(in.begin(), in.end(), before) != in.end() ? 1 : 0;
+        if (replaced == 0 && int(in.size()) - leaving >= room->second.maxPeers) return refuse(relay::Denial::RoomFull);
     }
     const u64 starting = before != replaced ? before : 0;  // the same address starting over, as somebody else
     std::size_t sameHost = 0;
@@ -328,6 +332,12 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     s.host = host;
     s.punch = in_.punch;
     s.heardUs = now_;
+    if (replaced != 0) {
+        const Session& was = sessions_.at(replaced);
+        s.packets = was.packets;  // coming back does not refill what it may send
+        s.bytes = was.bytes;
+        s.returns = was.returns;
+    }
     if (!crypto::random_bytes(s.token).ok()) return;
     while (id == 0 || sessions_.count(id) != 0) {
         if (!crypto::random_bytes(random).ok()) return;

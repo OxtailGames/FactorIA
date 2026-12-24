@@ -17,7 +17,9 @@
 
 #include "connection.h"
 #include "fa/core/detail/ed25519_internal.h"
+#include "fa/platform/net/lan.h"
 #include "fa/platform/net/simulator.h"
+#include "multicast_lock.h"
 #include "wire.h"
 
 namespace fa::net {
@@ -895,6 +897,8 @@ Result<std::unique_ptr<UdpTransport>> UdpTransport::connect(std::unique_ptr<Data
 Result<std::unique_ptr<UdpTransport>> listen_udp(const std::vector<Address>& addresses, const NetIdentity& identity,
                                                  const UdpConfig& config) {
     std::vector<std::unique_ptr<DatagramSocket>> sockets;
+    if (std::any_of(addresses.begin(), addresses.end(), [](const Address& a) { return !a.is_loopback(); }))
+        lan::ask_local_network_permission();
     for (const Address& a : addresses) {
         auto s = UdpSocket::open(a);
         if (!s.ok()) return s.error();
@@ -914,6 +918,7 @@ Result<std::unique_ptr<UdpTransport>> connect_udp(std::string_view server,
         return make_error("net: '" + std::string(server) + "' has no port", "Write it as \"host:7777\".");
     const Result<Address> numeric = Address::parse(server);
     if (numeric.ok()) {
+        if (lan::local_network(*numeric) && !numeric->is_loopback()) lan::ask_local_network_permission();
         auto socket = UdpSocket::open(bind_for(*numeric));
         if (!socket.ok()) return socket.error();
         return UdpTransport::connect(std::move(*socket), *numeric, serverKey, config);

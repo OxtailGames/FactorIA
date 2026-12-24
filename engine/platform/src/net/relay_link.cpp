@@ -415,8 +415,10 @@ private:
             if (in_.type == relay::Type::Punch) {
                 say(relay::Type::PunchAck, p->token, in_.nonce, source);
                 p->at = source;  // a NAT may show another port to each destination
-            } else if (in_.nonce == p->mine && (source.same_host(p->given) || source.same_host(p->at))) {
-                // A NAT changes the port, not the host: from any other one it is somebody who read a punch on the way.
+            } else if (in_.nonce == p->mine && source.same_host(p->given)) {
+                // Only from the host the relay sees: a NAT changes the port, and from any other host it is somebody who
+                // read a punch on the way. `at` does not count: a punch with the token, which they read too, moves it. A
+                // peer whose router shows another address to each destination stays relayed.
                 p->confirmed = source;
                 if (!host_) {
                     direct_ = true;  // it got there and back

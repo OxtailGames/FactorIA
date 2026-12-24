@@ -130,7 +130,8 @@ peer is always relayed. Punching shows each player the other's IP address: `hole
 
 If the relay stops answering, both ends try again for `reconnectSeconds` (30) and get their room and their place back
 when it returns, also after a restart. The connection between the players is the transport's, and ends after
-`timeoutSeconds` (10) with nothing from the other end: that one rules. A relay back within it goes unnoticed by the game;
+`timeoutSeconds` (10) with nothing from the other end: that one rules. A relay back with a few of those seconds to spare (coming back into the room takes one to
+three) goes unnoticed by the game;
 after a longer outage the players have been disconnected, the host still has the room with its code, and they join again
 with `join_via_relay`. Peers that reach each other straight stay connected without the relay. A hitch of one end (a long
 load) is not counted as the others' silence.
@@ -160,7 +161,7 @@ tool of the engine: no game ships with it.
   is abused.
 - Limits, all adjustable: 100 rooms, 16 players per room (at most 32), 8 hosts and clients per address, 1 MiB/s passed on
   per room (one client gets half of it while others send), 30 attempts per minute from one address, an IPv6 one counted
-  by its /64 (so that codes cannot be guessed by trying; a player coming back to their own place is not counted), 30 s of
+  by its /64, a link-local one whole (so that codes cannot be guessed by trying; a player coming back to their own place is not counted), 30 s of
   silence before a peer leaves. A WebSocket connection in no room for 15 s is closed. A room ends when its host leaves.
 
 ## On the local network
@@ -216,8 +217,9 @@ and broadcast between devices: offer a way in by address or code too. A web buil
 
 **Android 17.** An app with `export.android.targetSdk` 37 or higher may not touch the local network until the player
 allows it (the permission `ACCESS_LOCAL_NETWORK`, shown with the other "nearby devices" permissions). With `network.lan`
-the export declares it, and on an Android 17 device `Host::open` and `Browser::open` show the system's dialog when it is
-not granted. They do not wait for the answer. If the player says no, the list stays empty, nobody finds the host, and a
+the export declares it, and on an Android 17 device `Host::open`, `Browser::open`, `listen_udp` and a `connect_udp` to a
+numeric address of the local network show the system's dialog when it is not granted (a host name does not: it is not
+known yet to be local). They do not wait for the answer. If the player says no, the list stays empty, nobody finds the host, and a
 connection to an address of the local network fails too; a connection over the internet, such as through a relay,
 still works. A game that connects to a machine of the local network by its address also needs `network.lan` there. With
 a lower `targetSdk` (the default is 36) Android asks nothing and nothing changes.

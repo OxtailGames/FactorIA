@@ -346,6 +346,40 @@ TEST_CASE("relay: a request that is refused, or asked again, leaves the room alo
     }
 }
 
+TEST_CASE("relay: a player who starts over in a full room gets in, and one who comes back over and over waits") {
+    World w;
+    w.start({});
+    Raw host(w, "10.1.0.1:4000"), client(w, "10.2.0.1:4000"), other(w, "10.3.0.1:4000");
+    const relay::Message made = host.ask(relay::Type::Create, "", 1, false, 1);
+    REQUIRE(made.type == relay::Type::Welcome);
+    REQUIRE(client.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
+    CHECK(refusal(other.ask(relay::Type::Join, made.code, 3)) == relay::Denial::RoomFull);
+    // The game was closed and opened again on the same port: another member, the same address.
+    CHECK(client.ask(relay::Type::Join, made.code, 4).type == relay::Type::Welcome);
+    CHECK(w.relay->counts().peers == 1);
+
+    host.read();
+    int answered = 0;
+    for (int i = 0; i < 40; ++i) {
+        relay::Message hello;
+        hello.type = relay::Type::Hello;
+        hello.nonce.fill(u8(++client.asked));
+        client.say(hello);
+        for (relay::Message m : client.read()) {
+            if (m.type != relay::Type::Challenge) continue;
+            m.type = relay::Type::Join;
+            m.code = made.code;
+            m.member.fill(4);
+            client.say(m);
+        }
+        for (const relay::Message& m : client.read()) answered += m.type == relay::Type::Welcome ? 1 : 0;
+    }
+    CHECK(answered >= 5);
+    CHECK(answered <= 7);
+    CHECK(host.read().size() <= 8);
+    CHECK(w.relay->counts().peers == 1);
+}
+
 TEST_CASE("relay: a player who comes back is not refused for what others behind its router tried") {
     World w;
     RelayConfig config;
@@ -544,6 +578,12 @@ TEST_CASE("relay: an answer to a punch counts only from the host that was punche
         relay::Message m;
         if (from == elsewhere || !relay::decode(data, m)) return true;
         if (m.type == relay::Type::Punch) {
+            // First a punch of its own with the token it read: that must not make it the other end.
+            std::vector<u8> own;
+            relay::Message punch = m;
+            punch.nonce.fill(7);
+            relay::encode(punch, own);
+            w.net.inject(elsewhere, from, own);
             relay::Message ack;
             ack.type = relay::Type::PunchAck;
             ack.token = m.token;

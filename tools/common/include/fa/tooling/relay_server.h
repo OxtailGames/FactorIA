@@ -67,6 +67,7 @@ private:
         bool host = false, punch = false, direct = false;
         u64 sentUs = 0;  // its last Data
         Bucket packets, bytes;
+        Bucket returns;  // comings back to its place
     };
     struct Room {
         u64 host = 0;              // session

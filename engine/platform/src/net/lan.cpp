@@ -150,14 +150,11 @@ public:
     void update(u64 nowUs) override {
         now_ = std::max(now_, nowUs);
         bool away = false;
-        if (system_.open && refresh_.due(now_, away)) refresh(away);
-        for (auto& l : listeners_) {
-            if (!l.socket) continue;
-            l.socket->advance(now_);
-            Address from;
-            for (int n = 0; n < kDatagramsPerUpdate && l.socket->receive(from, in_); ++n) answer(*l.socket, from);
-            l.socket->flush();
+        if (system_.open && refresh_.due(now_, away)) {
+            if (away) hear();  // what waited in the sockets that go: a game may only call this every few seconds
+            refresh(away);
         }
+        hear();
     }
 
 private:
@@ -166,6 +163,16 @@ private:
         Address::Family family;
         std::vector<Address> cards;  // those its multicast group was joined on
     };
+
+    void hear() {
+        for (auto& l : listeners_) {
+            if (!l.socket) continue;
+            l.socket->advance(now_);
+            Address from;
+            for (int n = 0; n < kDatagramsPerUpdate && l.socket->receive(from, in_); ++n) answer(*l.socket, from);
+            l.socket->flush();
+        }
+    }
 
     // Opens again the sockets whose cards changed (all of them when `all`), and those that could not be opened before.
     void refresh(bool all) {
@@ -258,16 +265,13 @@ public:
         now_ = std::max(now_, nowUs);
         bool away = false;
         if (system_.open && refresh_.due(now_, away)) {
+            if (away) hear_all();  // the answers that waited in the sockets that go
             refresh(away);
             if (away) nextAskUs_ = now_;
         }
         for (auto& l : links_) l.link.socket->advance(now_);
         if (now_ >= nextAskUs_) ask();
-        for (auto& l : links_) {
-            Address from;
-            for (int n = 0; n < kDatagramsPerUpdate && l.link.socket->receive(from, in_); ++n) hear(from);
-            l.link.socket->flush();
-        }
+        hear_all();
         std::erase_if(found_, [&](const auto& e) { return now_ - e.second.heardUs >= kForgetUs; });
     }
 
@@ -297,6 +301,15 @@ private:
         NetworkInterface card;
         bool failed = false;  // nothing of the last question left
     };
+
+    void hear_all() {
+        for (auto& l : links_) {
+            l.link.socket->advance(now_);
+            Address from;
+            for (int n = 0; n < kDatagramsPerUpdate && l.link.socket->receive(from, in_); ++n) hear(from);
+            l.link.socket->flush();
+        }
+    }
 
     // Keeps the links of the cards that are still there and opens the rest; all of them anew when `all`.
     void refresh(bool all) {

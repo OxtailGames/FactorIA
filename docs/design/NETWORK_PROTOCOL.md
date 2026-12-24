@@ -146,7 +146,7 @@ of silence, and a straight path that went quiet for 3 s is punched again.
 adds `u64 instance, u16 port, u16 players, u16 maxPlayers, text name, text version, u16 length, extra`, and is never
 longer than the query. A host answers its game's id to private, link-local and loopback addresses; a browser takes
 answers with the nonce of one of its last 8 questions, asks every 0.9 to 1.1 s, lists at most 64 hosts and at most 4
-from one address (an IPv6 /64), and when the list is full gives a newcomer the place of the address that holds the most.
+from one address (an IPv6 /64, a link-local one whole), and when the list is full gives a newcomer the place of the address that holds the most.
 Port 47777, groups 239.255.70.65 and ff02::4641.
 
 ## Testing

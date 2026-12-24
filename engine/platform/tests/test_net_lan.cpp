@@ -471,6 +471,22 @@ TEST_CASE("net: a browser follows the network cards and opens a socket that stop
     CHECK(sys.opened.size() == 3);
 }
 
+TEST_CASE("net: a browser updated every few seconds still lists the hosts") {
+    FakeSystem sys;
+    sys.cards = {card("127.0.0.1:0", nullptr, true)};
+    std::vector<std::unique_ptr<DatagramSocket>> sockets;
+    sockets.push_back(sys.net.open(at("127.0.0.1:47777")));
+    auto host = lan::Host::make(kGame, advert("Here"), std::move(sockets));
+    REQUIRE(host.ok());
+    auto browser = lan::Browser::open(kGame, 47777, sys.system());
+    REQUIRE_MESSAGE(browser.ok(), browser.error().message);
+    for (u64 now = 1'000'000; now < 12'000'000; now += 2'500'000) {
+        (*browser)->update(now);
+        (*host)->update(now);
+    }
+    CHECK((*browser)->hosts().size() == 1);
+}
+
 TEST_CASE("net: with more cards than links the IPv4 ones are asked through first") {
     FakeSystem sys;
     for (int i = 1; i <= 20; ++i) sys.cards.push_back(card(("[fe80::" + std::to_string(i) + "]:0").c_str()));
