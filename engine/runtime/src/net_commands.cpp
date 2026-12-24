@@ -131,6 +131,38 @@ int whole_arg(const Json& a, const char* key, int fallback, int min, int max, co
     return static_cast<int>(d);
 }
 
+// net.host's options of a rollback or lockstep match, over what a running session already has.
+void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
+    const char* command = "net.host";
+    const std::vector<std::string> modes = {"replicate", "rollback", "lockstep"};
+    const std::string mode =
+        text_arg(a, "mode", hosted ? modes[static_cast<std::size_t>(match.mode)] : modes.front(), command);
+    const auto found = std::find(modes.begin(), modes.end(), mode);
+    if (found == modes.end())
+        throw CommandError("invalid_argument",
+                           "net.host: mode: \"" + mode + "\" is not a mode. " + did_you_mean(mode, modes),
+                           "The modes are: " + join(modes, ", ") + ".");
+    match.mode = static_cast<net::SessionMode>(found - modes.begin());
+    for (const char* key : {"players", "inputDelay", "maxRollback", "seed", "desync"})
+        if (match.mode == net::SessionMode::Replicate && a.is_object() && a.contains(key))
+            throw CommandError("invalid_argument",
+                               std::string("net.host: ") + key + " is for a match, and mode is \"replicate\".",
+                               "Add \"mode\": \"rollback\" or \"lockstep\".");
+    if (match.mode != net::SessionMode::Rollback && a.is_object() && a.contains("maxRollback"))
+        throw CommandError("invalid_argument", "net.host: maxRollback is for \"rollback\": lockstep takes nothing back.",
+                           "Leave it out.");
+    match.players = whole_arg(a, "players", match.players, 2, kMaxPlayers, command);
+    match.inputDelay = whole_arg(a, "inputDelay", match.inputDelay, 0, net::kMaxInputDelay, command);
+    match.maxRollback = whole_arg(a, "maxRollback", match.maxRollback, 1, net::kMaxMatchRollback, command);
+    match.seed = static_cast<std::uint64_t>(
+        whole_arg(a, "seed", static_cast<int>(match.seed & 0x7fffffffu), 0, 0x7fffffff, command));
+    const std::string desync = text_arg(a, "desync", match.stopOnDesync ? "stop" : "continue", command);
+    if (desync != "stop" && desync != "continue")
+        throw CommandError("invalid_argument", "net.host: desync: \"" + desync + "\" is not \"stop\" or \"continue\".",
+                           "Leave it out to stop the match when the machines differ.");
+    match.stopOnDesync = desync == "stop";
+}
+
 net::UdpConfig udp_config(const Engine::Impl& I) {
     net::UdpConfig config;
     config.gameVersion = I.project.version.substr(0, 32);
@@ -220,7 +252,8 @@ Json net::host_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
     check_args_known(a,
                      {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
-                      "code", "lan", "reconnectSeconds"},
+                      "code", "lan", "reconnectSeconds", "mode", "players", "inputDelay", "maxRollback", "seed",
+                      "desync"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");
@@ -270,6 +303,12 @@ Json net::host_session(Engine& engine, const Json& a) {
         1024u;
     options.sendRate = whole_arg(a, "sendRate", options.sendRate, 1, 120, "net.host");
     options.reconnectSeconds = whole_arg(a, "reconnectSeconds", options.reconnectSeconds, 0, 600, "net.host");
+    match_args(a, options.match, session.hosted_options() != nullptr);
+    if (options.match.mode != net::SessionMode::Replicate && options.maxPeers < options.match.players - 1)
+        throw CommandError("invalid_argument",
+                           "net.host: maxPeers " + std::to_string(options.maxPeers) + " does not let in the " +
+                               std::to_string(options.match.players - 1) + " other players of the match.",
+                           "Raise maxPeers or lower players.");
 
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
     const bool listens =
@@ -399,6 +438,25 @@ namespace {
 
 void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
+        {"net.command", "Gives a command of the game's to every machine of a rollback or lockstep match.",
+         "Every machine hears it in the same step, in the same order: net.on('command', ({player, name, args}) => ...). "
+         "Without a session it is heard at once, as player 0. Returns {sent: true}. Example: net.command "
+         "{\"name\":\"move\",\"args\":{\"units\":[\"u1\"],\"to\":[4,2]}}" FA_COMMAND_DETAILS
+         "A command is what a player chose, not the state: a name of 1 to 64 bytes and at most 1024 bytes of JSON. "
+         "See docs/MULTIPLAYER.md.",
+         parse_schema(R"({"type":"object","required":["name"],"properties":{
+               "name":{"type":"string","description":"What the command is."},
+               "args":{"description":"What goes with it, any JSON of at most 1024 bytes."}}})"),
+         false, "net"},
+        [&engine](const Json& a) {
+            check_args_known(a, {"name", "args"}, "net.command");
+            const std::string name = text_arg(a, "name", "", "net.command");
+            const auto done = net::Replication::of(engine).command(name, a.contains("args") ? a["args"] : Json());
+            if (!done) failed("net.command", done.error());
+            return Json::object({{"sent", true}});
+        });
+
+    I.commands.add(
         {"net.host", "Makes this engine the server of a multiplayer session: its world is replicated to who joins.",
          "Listens on UDP, opens a room on a relay (`relay`) or both; `lan` answers who searches the local network. "
          "Only entities with a Networked component travel. Without `address` only this machine can connect "
@@ -420,6 +478,12 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "relay":{"type":"string","description":"A relay to open a room on (net.serve_relay): \"host:port\" (UDP), \"ws://host:port\" or \"wss://host\". Without port or address the room is the only way in."},
                "token":{"type":"string","description":"The relay's secret, when it asks for one to make a room."},
                "code":{"type":"string","description":"The room code wanted (6 letters and digits without 0, 1, I, O); default any."},
+               "mode":{"type":"string","enum":["replicate","rollback","lockstep"],"description":"replicate (default): the server simulates and tells. rollback and lockstep: every machine runs the whole game and only inputs travel, for a deterministic game; rollback guesses the others' input and corrects, lockstep waits for it."},
+               "players":{"type":"integer","minimum":2,"maximum":4,"description":"Rollback and lockstep: players of the match, the host included; it starts when all are in. Default 2."},
+               "inputDelay":{"type":"integer","minimum":0,"maximum":8,"description":"Rollback: steps between an input and the step it reaches. Lockstep: the least of them, raised with the trip. Default 2."},
+               "maxRollback":{"type":"integer","minimum":1,"maximum":16,"description":"Rollback: steps that may be taken back before the game waits for the others. Default 8."},
+               "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Rollback and lockstep: seed of the match's random numbers; 0 (default) takes any."},
+               "desync":{"type":"string","enum":["stop","continue"],"description":"Rollback and lockstep: what happens when two machines' states differ; default stop."},
                "lan":{"type":"object","description":"Answer who searches the local network (net.discover). Listens on every address unless `address` says otherwise.","properties":{
                    "name":{"type":"string","description":"Shown to players, at most 64 bytes; default the project's name."},
                    "extra":{"type":"string","description":"Anything else players should see (a map, a mode), at most 256 bytes."}}}}})"),

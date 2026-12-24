@@ -115,6 +115,10 @@ public:
         const;  // highest Entity::index ever allocated + 1 (freed indices stay counted): the size of a table indexed by Entity::index
     std::vector<Entity> entities() const;  // alive entities, creation order
     void clear();                          // destroy everything immediately, reset settings
+    // While on, clear() leaves the free slots in one order (lowest first, all of one generation), so two worlds give the
+    // entities made next the same places and the same order of handles, whatever each destroyed before (a match that
+    // runs on every machine).
+    void set_canonical_slots(bool on);
 
     // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix). What hangs
     // from a bone (below) also needs what it hangs from to be active.

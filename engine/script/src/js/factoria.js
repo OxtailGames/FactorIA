@@ -2809,7 +2809,7 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
@@ -3043,6 +3043,11 @@
         netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onOwnerChanged", [item.peer]);
       } else if (item.type === "room") netEmit("netRoom", { code: item.text });
+      else if (item.type === "start") netEmit("netStart", { player: item.peer });
+      else if (item.type === "sample") netEmit("netSample", { player: item.peer });
+      else if (item.type === "command") netCommandHeard(item);
+      else if (item.type === "lagging") netEmit("netLagging", { player: item.peer });
+      else if (item.type === "desync") netEmit("netDesync", { reason: item.text });
       else if (item.type === "discovered") {
         const resolve = netDiscoverWait;
         netDiscoverWait = null;
@@ -3052,6 +3057,12 @@
         netEmit("netDisconnected", { reason: item.text });
       } else if (item.type === "closed" && !item.stale) netJoinFailed("the session was left before the server answered");
     }
+  }
+  // A command of a rollback or lockstep match: its arguments were written by the machine of the player who gave it.
+  function netCommandHeard(item) {
+    let args = null;
+    try { args = JSON.parse(item.data); } catch (e) { /* not JSON: it says nothing */ }
+    netEmit("netCommand", { player: item.peer, name: item.text, args });
   }
   // The declarations of the call `name` about the entity `h`, for the session: { from, perSecond, maxBytes } or null.
   function netSpec(name, h) {
@@ -3075,7 +3086,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3113,6 +3124,9 @@
       const off = addListener("net:" + name, handler, running.of ? running.of.entity.$h : null);
       for (const l of listeners.get("net:" + name)) if (!l.dead) l.spec = spec;
       return off;
+    },
+    command(name, args) {
+      netRequest("net.command", "command", { name, args: args === undefined ? null : plain(args) }, null);
     },
     call(name, args, options) {
       const o = netOptions(options, ["to", "entity", "reliable"], "net.call");

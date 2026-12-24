@@ -30,6 +30,10 @@ std::string_view event_name(NetEvent::Type type) {
         case NetEvent::Type::Owner: return "owner";
         case NetEvent::Type::Disconnected: return "disconnected";
         case NetEvent::Type::Room: return "room";
+        case NetEvent::Type::Start: return "start";
+        case NetEvent::Type::Command: return "command";
+        case NetEvent::Type::Desync: return "desync";
+        case NetEvent::Type::Lagging: return "lagging";
     }
     return "";
 }
@@ -45,7 +49,8 @@ void attach_scripts(Replication::State& s) {
                           {"peer", event.peer},
                           {"entity", event.entity == kNullEntity ? Json(nullptr) : Json(event.entity.bits())},
                           {"id", here ? s.world().id_of(event.entity) : std::string()},
-                          {"text", event.text}}));
+                          {"text", event.text},
+                          {"data", event.data}}));
     });
 }
 
@@ -147,6 +152,8 @@ Result<void> call_from(Engine& engine, const Json& args, Entity e) {
 ScriptNetRole Engine::net_role() const {
     const net::Replication* session = running(*this);
     if (!session) return ScriptNetRole::Off;
+    // In a rollback or lockstep match every machine runs the game, as a server does.
+    if (session->match_running()) return ScriptNetRole::Server;
     return session->role() == net::SessionRole::Client ? ScriptNetRole::Client : ScriptNetRole::Server;
 }
 
@@ -179,7 +186,7 @@ void Engine::script_spawned(Entity e, Entity by) {
 
 bool Engine::net_owns(Entity e) const {
     const net::Replication* session = running(*this);
-    if (!session) return true;
+    if (!session || session->match_running()) return true;
     const World& w = const_cast<Engine&>(*this).world();
     const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
     if (!n) return true;
@@ -210,7 +217,7 @@ Json Engine::net_status() const {
     Json status = ScriptHost::net_status();
     status["dedicated"] = impl_->cfg.dedicatedServer;
     if (!session) return status;
-    const bool server = session->role() == net::SessionRole::Server;
+    const bool server = session->role() == net::SessionRole::Server || session->match_running();
     status["localPeer"] = session->local_peer();
     status["peers"] = session->peers();
     status["joined"] = server || session->joined();
@@ -249,6 +256,11 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
         return any ? any->info() : Json::object({{"role", "off"}});
     }
     if (op == "call") return ok(call_from(*this, args, e));
+    if (op == "command") {
+        const bool named = args.contains("name") && args["name"].is_string();
+        return ok(net::Replication::of(*this).command(named ? args["name"].get<std::string>() : std::string(),
+                                                      args.contains("args") ? args["args"] : Json(nullptr)));
+    }
     if (op == "set_owner") {
         const auto peer = number_of(args, "peer");
         if (!peer) return peer.error();

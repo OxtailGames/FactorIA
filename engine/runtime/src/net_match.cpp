@@ -1,0 +1,864 @@
+// A match that runs on every machine (fa/runtime/replication.h, docs/design/NETWORK_MATCH.md): start, the steps of a
+// frame, going back to a step that was guessed wrong, and the inputs on the wire.
+#include "net_match.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+#include <random>
+
+#include "fa/core/build_info.h"
+#include "fa/core/fs.h"
+#include "fa/runtime/internal/rewind.h"
+#include "fa/script/snapshot.h"
+#include "net_input.h"
+#include "resimulation.h"
+
+namespace fa::net {
+
+namespace {
+
+constexpr std::uint64_t kNever = std::numeric_limits<std::uint64_t>::max();
+constexpr int kMaxLockstepDelay = 30;
+constexpr std::uint64_t kLagUs = 1'000'000;
+constexpr std::uint64_t kLagAgainUs = 5'000'000;
+constexpr int kSyncCooldown = 8;  // frames between two steps skipped or added
+constexpr double kCheapCaptureMs = 1.5;
+
+using Clock = std::chrono::steady_clock;
+double since_ms(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+double tenths(double v) { return std::round(v * 10.0) / 10.0; }
+
+InputState neutral_input(std::size_t actions) {
+    InputState out;
+    out.actions.resize(std::min(actions, InputState::kMaxActions));
+    return out;
+}
+
+// What `input.down(...)` and the pointer answer in a match: what any player holds, and the pointer of player 0.
+InputState merged_input(const std::array<MatchFrame, kMaxPlayers>& used) {
+    InputState out = used[0].input;
+    for (std::size_t p = 1; p < used.size(); ++p) {
+        const InputState& s = used[p].input;
+        for (std::size_t i = 0; i < out.actions.size() && i < s.actions.size(); ++i) {
+            out.actions[i].value = std::max(out.actions[i].value, s.actions[i].value);
+            out.actions[i].pressed = out.actions[i].pressed || s.actions[i].pressed;
+            out.actions[i].released = out.actions[i].released || s.actions[i].released;
+        }
+        out.keys |= s.keys;
+        out.keysPressed |= s.keysPressed;
+        out.keysReleased |= s.keysReleased;
+        out.mouse |= s.mouse;
+        out.mousePressed |= s.mousePressed;
+        out.mouseReleased |= s.mouseReleased;
+    }
+    constexpr int down = static_cast<int>(Input::kActionDownThreshold * 255.0f);
+    for (InputState::Action& a : out.actions)
+        if (static_cast<int>(a.value) > down) a.released = false;  // somebody still holds it
+    return out;
+}
+
+// This machine is one player: every key, pad and finger of it is that player's, whatever scheme or device the game
+// gave each of its players.
+void read_this_machine(const Input& input, const std::vector<std::string>& actions, InputState& out) {
+    input.read_state(out, actions);
+    for (std::size_t i = 0; i < out.actions.size(); ++i) {
+        InputState::Action& a = out.actions[i];
+        for (int p = 0; p < kMaxPlayers; ++p) {
+            const float v = input.player_action_value(p, actions[i]);
+            if (v > 0.0f)
+                a.value = std::max(a.value, static_cast<std::uint8_t>(std::lround(std::min(v, 1.0f) * 255.0f)));
+            a.pressed = a.pressed || input.player_action_pressed(p, actions[i]);
+            a.released = a.released || input.player_action_released(p, actions[i]);
+        }
+    }
+}
+
+bool simulation_file(std::string_view path) {
+    if (path.starts_with('.') || path.find("/.") != std::string_view::npos) return false;
+    for (const std::string_view folder : {"build/", "exports/", "node_modules/", "tests/"})
+        if (path.starts_with(folder)) return false;
+    if (path.ends_with(".d.ts") || path == "tsconfig.json" || path == "jsconfig.json") return false;
+    const std::string ext = fs::extension(path);
+    for (const std::string_view wanted : {".js", ".ts", ".json", ".tmj", ".tsj", ".csv"})
+        if (ext == wanted) return true;
+    return false;
+}
+
+void fold(std::uint64_t& hash, std::string_view bytes) {
+    constexpr std::uint64_t prime = 1099511628211ull;
+    for (const char c : bytes) hash = (hash ^ static_cast<std::uint8_t>(c)) * prime;
+    hash = (hash ^ 0xffu) * prime;  // where one ends
+}
+
+}  // namespace
+
+std::uint64_t project_data_hash() {
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const std::string& path : fs::list("", true)) {
+        if (!simulation_file(path)) continue;
+        auto read = fs::read_text(path);
+        if (!read) continue;
+        std::string text = std::move(read.value());
+        std::erase(text, '\r');  // the same file with the line ends of another system
+        if (path == "factoria.json") {
+            Json settings = Json::parse(text, nullptr, false);
+            if (settings.is_object()) {
+                for (const char* key : {"export", "network", "editor"}) settings.erase(key);
+                text = settings.dump(-1, ' ', false, Json::error_handler_t::replace);
+            }
+        }
+        fold(hash, path);
+        fold(hash, text);
+    }
+    return hash;
+}
+
+NetMatch::NetMatch(Replication::State& s, const MatchOptions& options) : s_(s), I_(s.game), options_(options) {
+    delay_ = options_.inputDelay;
+    actions_ = I_.input.action_names();
+    framed_ = std::make_unique<Input>(I_.input);
+    framed_->set_observer(nullptr);
+    framed_->make_framed(actions_);
+    dataHash_ = project_data_hash();
+}
+
+NetMatch::~NetMatch() {
+    if (phase_ == Phase::Waiting) return;
+    I_.scripts.set_net_live(false);
+    I_.world.set_canonical_slots(false);
+}
+
+NetMatch::Remote* NetMatch::remote_of(std::uint32_t peer) {
+    const auto it = remotes_.find(peer);
+    return it == remotes_.end() ? nullptr : &it->second;
+}
+
+void NetMatch::send_to(std::uint32_t peer, const BitWriter& message, Delivery delivery) {
+    const std::uint8_t channel = delivery == Delivery::Unreliable ? kStateChannel : kWorldChannel;
+    if (!host()) {
+        if (!s_.links.empty()) s_.send(s_.links.front(), s_.client->server, message, delivery, channel);
+        return;
+    }
+    const auto it = s_.server->peers.find(peer);
+    if (it != s_.server->peers.end() && !it->second.closing)
+        s_.send(s_.links[it->second.link], it->second.remote, message, delivery, channel);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The start.
+// ---------------------------------------------------------------------------------------------------------------------
+
+void NetMatch::host_wait() {
+    std::vector<std::uint32_t> ready;
+    for (const auto& [id, peer] : s_.server->peers)
+        if (peer.joined && !peer.closing) ready.push_back(id);
+    if (static_cast<int>(ready.size()) + 1 < options_.players) return;
+    if (options_.seed == 0) {
+        std::random_device random;
+        options_.seed = (static_cast<std::uint64_t>(random()) << 32) | random();
+        if (options_.seed == 0) options_.seed = 1;
+    }
+    tracks_[0].playing = true;
+    for (int slot = 1; slot < options_.players; ++slot) {
+        const std::uint32_t id = ready[static_cast<std::size_t>(slot - 1)];
+        tracks_[static_cast<std::size_t>(slot)].playing = true;
+        tracks_[static_cast<std::size_t>(slot)].peer = id;
+        remotes_[id].player = slot;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::MatchData));
+        out.u8(static_cast<std::uint8_t>(Sub::Start));
+        out.bits(options_.seed, 64);
+        out.u8(static_cast<std::uint8_t>(options_.players));
+        out.u8(static_cast<std::uint8_t>(options_.inputDelay));
+        out.u8(static_cast<std::uint8_t>(options_.maxRollback));
+        out.u8(static_cast<std::uint8_t>(slot));
+        send_to(id, out, Delivery::ReliableOrdered);
+    }
+    phase_ = Phase::Starting;
+}
+
+void NetMatch::start_message(BitReader& in) {
+    const std::uint64_t seed = in.bits(64);
+    const int players = in.u8();
+    const int delay = in.u8();
+    const int rollback = in.u8();
+    const int me = in.u8();
+    if (!in.ok() || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
+        rollback > kMaxMatchRollback || me < 1 || me >= players)
+        return s_.lost("the host started a match this client cannot read");
+    options_.seed = seed;
+    options_.players = players;
+    options_.inputDelay = delay_ = delay;
+    options_.maxRollback = rollback;
+    me_ = me;
+    for (int p = 0; p < players; ++p) tracks_[static_cast<std::size_t>(p)].playing = true;
+    remotes_[0].player = 0;
+    phase_ = Phase::Starting;
+}
+
+bool NetMatch::begin() {
+    if (I_.sceneFromJson || I_.currentScene.empty()) {
+        s_.lost("a match starts from a scene file, and this game's world did not come from one (scene.load it)");
+        return false;
+    }
+    // Every module as new: what one machine played before the match does not come into it.
+    I_.scripts.reset_modules();
+    I_.world.set_canonical_slots(true);
+    const InputState neutral = neutral_input(actions_.size());
+    std::swap(I_.input, *framed_);
+    I_.input.write_state(neutral);
+    for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, neutral);
+    applying_ = true;
+    std::string error;
+    const std::string scene = I_.currentScene;
+    const bool ok = I_.load_scene_impl(scene, &error, false, 0);
+    applying_ = false;
+    I_.input.end_framed_frame();
+    std::swap(I_.input, *framed_);
+    if (!ok) {
+        s_.lost("the match cannot start, the scene '" + scene + "' does not load: " + error);
+        return false;
+    }
+    phase_ = Phase::Running;
+    I_.scripts.set_net_live(true);  // the match delivers its own events in the steps it plays again
+    const std::uint64_t now = s_.now();
+    for (int p = 0; p < options_.players; ++p) {
+        Track& t = tracks_[static_cast<std::size_t>(p)];
+        t.base = 0;
+        t.frames.assign(static_cast<std::size_t>(delay_), MatchFrame{neutral, {}});  // everybody knows these
+        t.advancedUs = now;
+    }
+    for (auto& [id, remote] : remotes_) remote.acked.fill(static_cast<std::uint64_t>(delay_));
+    step_ = 0;
+    return true;
+}
+
+void NetMatch::scene_loaded() {
+    if (phase_ == Phase::Starting) {
+        I_.world.rng().reseed(options_.seed);
+        int networked = 0;
+        I_.world.each<Networked>([&](Entity, Networked&) { ++networked; });
+        if (networked > 0)
+            FA_WARN("net",
+                    "{} entities have a Networked component: in a rollback or lockstep match it does nothing, every "
+                    "machine runs the whole game",
+                    networked);
+    }
+    shots_.clear();  // of the scene that is gone
+    holdStep_ = 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The steps of a frame.
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool NetMatch::steps(int count) {
+    if (phase_ == Phase::Waiting) {
+        if (host()) host_wait();
+        return false;
+    }
+    if (phase_ == Phase::Starting) {
+        if (!begin()) return false;
+        send();
+        return true;
+    }
+    frame(count);
+    return true;
+}
+
+void NetMatch::frame(int count) {
+    if (over_) {
+        if (s_.now() >= endUs_) s_.lost("the match stopped, the machines do not agree: " + desync_);
+        return;
+    }
+    if (I_.hasPendingScene && holdStep_ == 0) {
+        FA_WARN("net",
+                "a change to the scene '{}' was asked for outside the match's steps: it is dropped, since the other "
+                "machines would not change. Ask for it in onFixedUpdate, onUpdate or an event, without async",
+                I_.pendingScene);
+        I_.hasPendingScene = false;
+    }
+    if (!roll_back()) return;
+    compare_hashes();
+    watch_players();
+    if (over_ || s_.leaving) return;
+    adapt_delay();
+    const int wanted = time_sync(count);
+    bool stalled = false;
+    for (int i = 0; i < wanted && !over_ && !s_.leaving; ++i) {
+        if (holdStep_ != 0 && step_ >= holdStep_) {
+            // Nothing before this step can be undone any more: the scene changes.
+            if (confirmed() < holdStep_) {
+                stalled = true;
+                break;
+            }
+            holdStep_ = 0;
+            std::swap(I_.input, *framed_);
+            applying_ = true;
+            I_.apply_scene_change();
+            applying_ = false;
+            std::swap(I_.input, *framed_);
+        }
+        if (!can_advance()) {
+            stalled = true;
+            break;
+        }
+        sample();
+        run_step(false);
+    }
+    if (stalled) {
+        ++stalls_;
+        if (stalledSinceUs_ == 0) stalledSinceUs_ = s_.now();
+    } else if (wanted > 0) {
+        stalledSinceUs_ = 0;
+    }
+    // The last samples still go out while the game waits.
+    trim();
+    send();
+}
+
+std::uint64_t NetMatch::confirmed() const {
+    std::uint64_t out = kNever;
+    for (const Track& t : tracks_)
+        if (t.playing && t.dropStep == kNever) out = std::min(out, t.have());
+    return out;
+}
+
+bool NetMatch::can_advance() const {
+    const bool guesses = options_.mode == SessionMode::Rollback && !noSnapshots_;
+    const std::uint64_t window = guesses ? static_cast<std::uint64_t>(options_.maxRollback) : 0;
+    const std::uint64_t all = confirmed();
+    return all == kNever || step_ < all + window;
+}
+
+int NetMatch::time_sync(int count) {
+    if (cooldown_ > 0) --cooldown_;
+    // Behind what everybody already sent (a long frame, a load): one step more until it has caught up.
+    const std::uint64_t all = confirmed();
+    if (all != kNever && all > step_ + static_cast<std::uint64_t>(delay_) + 2 && count > 0) return std::min(count + 1, 5);
+    if (host() || options_.mode != SessionMode::Rollback || cooldown_ > 0) return count;
+    const Remote* h = remote_of(0);
+    if (!h || h->heardUs == 0 || h->rttMs < 0) return count;
+    const double step = I_.fixedDt;
+    const double theirs = static_cast<double>(h->step) + static_cast<double>(s_.now() - h->heardUs) / 1e6 / step +
+                          h->rttMs / 2000.0 / step;
+    const double ahead = static_cast<double>(step_) - theirs;
+    if (ahead > 1.5 && count > 0) {
+        cooldown_ = kSyncCooldown;
+        ++skipped_;
+        return count - 1;
+    }
+    if (ahead < -1.5) {
+        cooldown_ = kSyncCooldown;
+        ++extra_;
+        return std::min(count + 1, 5);
+    }
+    return count;
+}
+
+// Lockstep waits for every input, so it takes this machine's early enough for them to have arrived when their step
+// comes: the delay follows the slowest trip, a step a second.
+void NetMatch::adapt_delay() {
+    if (options_.mode != SessionMode::Lockstep || remotes_.empty()) return;
+    const std::uint64_t now = s_.now();
+    if (now - delayChangedUs_ < 1'000'000) return;
+    double trip = 0;
+    for (const auto& [id, r] : remotes_)
+        if (r.rttMs >= 0) trip = std::max(trip, (r.rttMs + r.otherRttMs) / 2.0);
+    const int wanted = static_cast<int>(
+        std::clamp(std::ceil(trip / 1000.0 / I_.fixedDt) + 1.0, static_cast<double>(options_.inputDelay),
+                   static_cast<double>(kMaxLockstepDelay)));
+    if (wanted == delay_) return;
+    delay_ += wanted > delay_ ? 1 : -1;
+    delayChangedUs_ = now;
+}
+
+void NetMatch::sample() {
+    Track& mine = tracks_[static_cast<std::size_t>(me_)];
+    const std::uint64_t needed = step_ + static_cast<std::uint64_t>(delay_) + 1;
+    if (mine.have() >= needed) return;
+    MatchFrame frame;
+    {
+        const Input::FixedScope view(I_.input);
+        // What this machine alone knows (where its pointer is over its own screen) becomes the game's here.
+        const Rng rng = I_.world.rng();
+        s_.scriptEvents.push_back(Json::object(
+            {{"k", "event"}, {"type", "sample"}, {"peer", me_}, {"entity", nullptr}, {"id", ""}, {"text", ""}, {"data", ""}}));
+        flush_scripts(s_);
+        I_.world.rng() = rng;
+        read_this_machine(I_.input, actions_, frame.input);
+    }
+    I_.input.end_fixed_step();
+    const std::size_t commands = std::min(queued_.size(), kMaxCommandsPerStep);
+    frame.commands.assign(queued_.begin(), queued_.begin() + static_cast<std::ptrdiff_t>(commands));
+    queued_.erase(queued_.begin(), queued_.begin() + static_cast<std::ptrdiff_t>(commands));
+    while (mine.have() < needed) {
+        mine.frames.push_back(frame);
+        frame.input.clear_edges();
+        frame.commands.clear();
+    }
+    mine.advancedUs = s_.now();
+}
+
+MatchFrame NetMatch::used_frame(int player, std::uint64_t step) const {
+    const Track& t = tracks_[static_cast<std::size_t>(player)];
+    if (t.playing && step < t.dropStep) {
+        if (const MatchFrame* known = t.at(step)) return *known;
+        if (!t.frames.empty()) {  // the guess: what it held goes on, nothing happens anew
+            MatchFrame guess{t.frames.back().input, {}};
+            guess.input.clear_edges();
+            return guess;
+        }
+    }
+    return MatchFrame{neutral_input(actions_.size()), {}};
+}
+
+bool NetMatch::capture_due() const {
+    if (!shots_.empty() && shots_.back().step == step_) return false;
+    if (step_ % kMatchHashEvery == 0) return true;  // what a difference is named from
+    if (options_.mode != SessionMode::Rollback || noSnapshots_) return false;
+    const std::uint64_t every = captureMs_ < kCheapCaptureMs ? 1 : 4;
+    return shots_.empty() || step_ >= shots_.back().step + every;
+}
+
+void NetMatch::capture() {
+    std::unique_ptr<EngineSnapshot> shot = spare_ ? std::move(spare_) : std::make_unique<EngineSnapshot>();
+    const Clock::time_point start = Clock::now();
+    // Between two steps nothing runs: the engine can be captured in the middle of its frame.
+    const bool inFrame = std::exchange(I_.inFrame, false);
+    const Result<void> ok = I_.self->capture(*shot);
+    I_.inFrame = inFrame;
+    captureMs_ = since_ms(start);
+    if (!ok) {
+        if (!noSnapshots_ && options_.mode == SessionMode::Rollback)
+            FA_WARN("net", "this game cannot be taken back ({}): the match waits for every input, as lockstep does",
+                    ok.error().message);
+        noSnapshots_ = true;
+        return;
+    }
+    shots_.push_back({step_, std::move(shot)});
+}
+
+void NetMatch::run_step(bool replay) {
+    const Clock::time_point start = Clock::now();
+    std::swap(I_.input, *framed_);  // from here to the swap back the engine's devices are the match's
+    if (capture_due()) capture();
+    if (step_ % kMatchHashEvery == 0) checkpoint(step_);
+    std::array<MatchFrame, kMaxPlayers>& used = used_[step_];
+    for (int p = 0; p < kMaxPlayers; ++p) used[static_cast<std::size_t>(p)] = used_frame(p, step_);
+    I_.input.write_state(merged_input(used));
+    for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, used[static_cast<std::size_t>(p)].input);
+    current_ = &used;
+    inStep_ = true;
+    I_.match_step();
+    // What the step queued for itself (a net.call, which runs on every machine) is delivered inside it, with its input.
+    flush_scripts(s_);
+    inStep_ = false;
+    current_ = nullptr;
+    I_.input.end_framed_frame();
+    std::swap(I_.input, *framed_);
+    ++step_;
+    if (I_.hasPendingScene && holdStep_ == 0) holdStep_ = step_;
+    if (!replay) {
+        I_.input.keep_settings_of(*framed_);  // a rebind or a hidden cursor the game asked for is this machine's too
+        stepMs_ = since_ms(start);
+    }
+}
+
+void NetMatch::before_step() {
+    if (!current_) return;
+    const auto emit = [this](NetEvent::Type type, int player, const std::string& text, const std::string& data) {
+        NetEvent event;
+        event.type = type;
+        event.peer = static_cast<std::uint32_t>(player);
+        event.text = text;
+        event.data = data;
+        s_.emit(event);
+    };
+    if (step_ == 0) emit(NetEvent::Type::Start, me_, "", "");
+    for (int p = 0; p < options_.players; ++p) {
+        if (step_ == tracks_[static_cast<std::size_t>(p)].dropStep) emit(NetEvent::Type::Left, p, "", "");
+        for (const MatchCommand& c : (*current_)[static_cast<std::size_t>(p)].commands)
+            emit(NetEvent::Type::Command, p, c.name, c.args);
+    }
+    flush_scripts(s_);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Going back.
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool NetMatch::roll_back() {
+    const std::uint64_t from = std::exchange(firstWrong_, kNever);
+    if (from >= step_) return true;
+    const auto after = std::find_if(shots_.begin(), shots_.end(), [from](const Shot& s) { return s.step > from; });
+    if (after == shots_.begin()) {
+        desynced(from, "the step " + std::to_string(from) + " was guessed wrong and cannot be taken back any more");
+        return false;
+    }
+    const Shot& shot = *(after - 1);
+    const std::uint64_t target = step_;
+    if (holdStep_ > shot.step) {  // the change of scene is undone, and asked again if it still happens
+        I_.hasPendingScene = false;
+        holdStep_ = 0;
+    }
+    const Clock::time_point start = Clock::now();
+    I_.audio.set_replaying(true);  // the restore then keeps the loops it would stop, for the replay to take up
+    std::swap(I_.input, *framed_);
+    RestoreOptions restore;
+    restore.keepRecording = true;
+    const bool inFrame = std::exchange(I_.inFrame, false);
+    const Result<void> ok = I_.self->restore(*shot.snapshot, restore);
+    I_.inFrame = inFrame;
+    std::swap(I_.input, *framed_);
+    restoreMs_ = since_ms(start);
+    if (!ok) {
+        I_.audio.set_replaying(false);
+        desynced(from, "the game cannot be taken back to step " + std::to_string(shot.step) + ": " + ok.error().message);
+        return false;
+    }
+    step_ = shot.step;
+    shots_.erase(after, shots_.end());  // taken on the wrong guess
+    const Clock::time_point replay = Clock::now();
+    {
+        const Resimulation again(I_);
+        replaying_ = true;
+        while (step_ < target && holdStep_ == 0 && !s_.leaving) run_step(true);
+        replaying_ = false;
+    }
+    replayMs_ = since_ms(replay);
+    ++rollbacks_;
+    const std::uint64_t replayed = step_ - std::min(step_, from);
+    replayedSteps_ += step_ - std::min(step_, (after - 1)->step);
+    longestRollback_ = std::max(longestRollback_, replayed);
+    const double budget = I_.fixedDt * 1000.0;
+    if (!warnedBudget_ && restoreMs_ + replayMs_ + stepMs_ > budget) {
+        warnedBudget_ = true;
+        FA_WARN("net",
+                "a rollback does not fit in a frame of {:.1f} ms: restore {:.1f} ms, the steps played again {:.1f} ms, "
+                "the frame's own step {:.1f} ms. Make the steps cheaper or the game smaller, or use lockstep",
+                budget, restoreMs_, replayMs_, stepMs_);
+    }
+    return true;
+}
+
+// Only what can still be asked for is kept: a snapshot at or before the oldest step that may be wrong, the last few
+// checkpoints (to name a difference) and the frames that either side may still need.
+void NetMatch::trim() {
+    const std::uint64_t all = confirmed();
+    const std::uint64_t sure = std::min(all, step_);
+    bool dropped = false;
+    for (std::size_t i = 0; i + 1 < shots_.size() && shots_[i + 1].step <= sure;) {
+        const bool checkpoint = shots_[i].step % kMatchHashEvery == 0 &&
+                                shots_[i].step + kMatchHashEvery * kMatchCheckpoints >= step_;
+        if (checkpoint) {
+            ++i;
+            continue;
+        }
+        spare_ = std::move(shots_[i].snapshot);
+        shots_.erase(shots_.begin() + static_cast<std::ptrdiff_t>(i));
+        dropped = true;
+    }
+    if (dropped && !shots_.empty())
+        ScriptSnapshotAccess::forget_before(I_.scripts, snapshot_scripts(*shots_.front().snapshot));
+    used_.erase(used_.begin(), used_.lower_bound(sure));
+    for (int p = 0; p < options_.players; ++p) {
+        Track& t = tracks_[static_cast<std::size_t>(p)];
+        std::uint64_t keep = sure;
+        for (const auto& [id, r] : remotes_)
+            if (r.player != p) keep = std::min(keep, r.acked[static_cast<std::size_t>(p)]);
+        while (t.base < keep && t.frames.size() > 1) {  // the newest stays: the guess is made from it
+            t.frames.pop_front();
+            ++t.base;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The other players.
+// ---------------------------------------------------------------------------------------------------------------------
+
+void NetMatch::watch_players() {
+    const std::uint64_t now = s_.now();
+    const std::uint64_t all = confirmed();
+    for (int p = 0; p < options_.players; ++p) {
+        Track& t = tracks_[static_cast<std::size_t>(p)];
+        if (p == me_ || t.dropStep != kNever) continue;
+        const std::uint64_t quiet = now - std::min(now, t.advancedUs);
+        const bool holding = stalledSinceUs_ != 0 && t.have() == all;
+        if (holding && quiet > kLagUs && now - t.laggingToldUs > kLagAgainUs) {
+            t.laggingToldUs = now;
+            s_.emit({NetEvent::Type::Lagging, static_cast<std::uint32_t>(p), kNullEntity, 0, {}});
+            flush_scripts(s_);
+        }
+        if (!host()) continue;
+        const bool gone = holding && options_.dropSeconds > 0 &&
+                          static_cast<double>(quiet) > options_.dropSeconds * 1e6 &&
+                          static_cast<double>(now - stalledSinceUs_) > options_.dropSeconds * 1e6;
+        const bool behind = step_ > t.have() + kMaxMatchBehind;
+        if (!gone && !behind) continue;
+        FA_WARN("net", "player {} is dropped from the match: nothing of it for {:.1f} s", p,
+                static_cast<double>(quiet) / 1e6);
+        const std::uint32_t peer = t.peer;
+        drop_player(p, t.have());
+        if (const auto it = s_.server->peers.find(peer); it != s_.server->peers.end())
+            s_.links[it->second.link].transport->disconnect(it->second.remote, "dropped: too far behind the match");
+        remotes_.erase(peer);
+    }
+}
+
+void NetMatch::drop_player(int player, std::uint64_t from) {
+    Track& t = tracks_[static_cast<std::size_t>(player)];
+    if (t.dropStep != kNever) return;
+    t.dropStep = from;
+    if (t.have() > from && from >= t.base) t.frames.resize(static_cast<std::size_t>(from - t.base));
+    const MatchFrame nothing{neutral_input(actions_.size()), {}};
+    for (auto it = used_.lower_bound(from); it != used_.end() && it->first < step_; ++it) {
+        // A step that has to say "it left" is played again even when the guess was right.
+        if (it->first == from || !(it->second[static_cast<std::size_t>(player)] == nothing)) {
+            firstWrong_ = std::min(firstWrong_, it->first);
+            break;
+        }
+    }
+    if (!host()) return;
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::MatchData));
+    out.u8(static_cast<std::uint8_t>(Sub::Drop));
+    out.u8(static_cast<std::uint8_t>(player));
+    out.varuint(from);
+    for (const auto& [id, r] : remotes_)
+        if (r.player != player) send_to(id, out, Delivery::ReliableOrdered);
+}
+
+void NetMatch::player_left(std::uint32_t peer) {
+    const Remote* r = remote_of(peer);
+    if (!r) return;
+    const int player = r->player;
+    remotes_.erase(peer);
+    if (phase_ == Phase::Starting) {
+        s_.lost("a player left while the match was starting");
+        return;
+    }
+    drop_player(player, tracks_[static_cast<std::size_t>(player)].have());
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// The wire.
+// ---------------------------------------------------------------------------------------------------------------------
+
+void NetMatch::send() {
+    for (auto& [id, remote] : remotes_) send_inputs(id, remote);
+}
+
+void NetMatch::send_inputs(std::uint32_t peer, Remote& remote) {
+    const std::uint64_t now = s_.now();
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(host() ? Msg::MatchData : Msg::Match));
+    out.u8(static_cast<std::uint8_t>(Sub::Inputs));
+    out.varuint(step_);
+    out.varuint((now / 1000) & 0xffffffffu);
+    out.varuint(remote.theirSentMs);
+    out.varuint(remote.heardUs != 0 ? (now - std::min(now, remote.heardUs)) / 1000 : 0);
+    double others = 0;
+    if (host())
+        for (const auto& [id, r] : remotes_)
+            if (id != peer) others = std::max(others, r.rttMs);
+    out.varuint(static_cast<std::uint64_t>(std::clamp(others, 0.0, 60000.0)));
+    for (int p = 0; p < options_.players; ++p) out.varuint(tracks_[static_cast<std::size_t>(p)].have());
+
+    BitWriter blocks;
+    int count = 0;
+    for (int p = 0; p < options_.players; ++p) {
+        // The host passes on everybody's but its own to whom it belongs; a client only sends its own.
+        if (host() ? p == remote.player : p != me_) continue;
+        const Track& t = tracks_[static_cast<std::size_t>(p)];
+        const std::uint64_t first = std::max(remote.acked[static_cast<std::size_t>(p)], t.base);
+        const std::uint64_t end = std::min(t.have(), t.dropStep);
+        if (end <= first) continue;
+        BitWriter frames;
+        std::size_t n = 0;
+        const InputState* previous = nullptr;
+        while (first + n < end && n < kMatchFramesPerBlock && (n == 0 || frames.byte_size() < kMatchPacketBytes)) {
+            const MatchFrame& f = *t.at(first + n);
+            encode_input(frames, f.input, previous);
+            previous = &f.input;
+            frames.varuint(f.commands.size());
+            for (const MatchCommand& c : f.commands) {
+                frames.str(c.name);
+                frames.str(c.args);
+            }
+            ++n;
+        }
+        blocks.u8(static_cast<std::uint8_t>(p));
+        blocks.varuint(first);
+        blocks.varuint(n);
+        blocks.raw(frames.data(), frames.bit_size());
+        ++count;
+    }
+    out.u8(static_cast<std::uint8_t>(count));
+    out.raw(blocks.data(), blocks.bit_size());
+    send_to(peer, out, Delivery::Unreliable);
+}
+
+void NetMatch::receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in) {
+    const auto bad = [&](const char* what) {
+        if (!host()) return s_.lost(std::string("the host sent ") + what);
+        FA_WARN("net", "player {} is dropped from the match: it sent {}", remote.player, what);
+        const auto it = s_.server->peers.find(peer);
+        if (it != s_.server->peers.end())
+            s_.links[it->second.link].transport->disconnect(it->second.remote, what);
+        player_left(peer);
+    };
+    const std::uint64_t theirStep = in.count(kMaxInputSeq);
+    const std::uint32_t sentMs = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    const std::uint32_t echoMs = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    const std::uint64_t heldMs = in.count(kMaxInputSeq);
+    const std::uint64_t otherRtt = in.count(60000);
+    std::array<std::uint64_t, kMaxPlayers> have{};
+    for (int p = 0; p < options_.players; ++p) have[static_cast<std::size_t>(p)] = in.count(kMaxInputSeq);
+    const int count = in.u8();
+    if (!in.ok() || count > options_.players) return bad("inputs that cannot be read");
+    const std::uint64_t now = s_.now();
+    for (int b = 0; b < count; ++b) {
+        const int player = in.u8();
+        const std::uint64_t first = in.count(kMaxInputSeq);
+        const std::uint64_t n = in.count(kMatchFramesPerBlock);
+        if (!in.ok() || player >= options_.players || (host() ? player != remote.player : player == me_))
+            return bad("inputs of a player that is not its own");
+        if (first + n > step_ + kMaxMatchAhead) return bad("inputs too far ahead of the match");
+        Track& t = tracks_[static_cast<std::size_t>(player)];
+        InputState previous;
+        for (std::uint64_t i = 0; i < n; ++i) {
+            MatchFrame f;
+            if (!decode_input(in, f.input, i == 0 ? nullptr : &previous, actions_.size()))
+                return bad("an input that cannot be read");
+            const std::uint64_t commands = in.count(kMaxCommandsPerStep);
+            for (std::uint64_t c = 0; in.ok() && c < commands; ++c) {
+                MatchCommand command;
+                command.name = in.str(kMaxCommandName);
+                command.args = in.str(kMaxCommandBytes);
+                f.commands.push_back(std::move(command));
+            }
+            if (!in.ok()) return bad("a command that cannot be read");
+            previous = f.input;
+            const std::uint64_t step = first + i;
+            if (step != t.have() || step >= t.dropStep) continue;  // had, or a gap: it comes again
+            if (step < step_) {
+                const auto used = used_.find(step);
+                if (used != used_.end() && !(used->second[static_cast<std::size_t>(player)] == f))
+                    firstWrong_ = std::min(firstWrong_, step);
+            }
+            t.frames.push_back(std::move(f));
+            t.advancedUs = now;
+        }
+    }
+    remote.step = std::max(remote.step, theirStep);
+    remote.theirSentMs = sentMs;
+    remote.heardUs = now;
+    remote.otherRttMs = static_cast<double>(otherRtt);
+    for (int p = 0; p < options_.players; ++p) {
+        const std::size_t i = static_cast<std::size_t>(p);
+        remote.acked[i] = std::max(remote.acked[i], std::min(have[i], tracks_[i].have()));
+    }
+    if (echoMs != 0) {
+        const std::uint32_t nowMs = static_cast<std::uint32_t>((now / 1000) & 0xffffffffu);
+        const std::uint32_t rtt = nowMs - echoMs - static_cast<std::uint32_t>(std::min<std::uint64_t>(heldMs, 60000));
+        if (rtt <= 60000) remote.rttMs = remote.rttMs < 0 ? rtt : remote.rttMs * 0.875 + rtt * 0.125;
+    }
+}
+
+void NetMatch::message(std::uint32_t peer, BitReader& in) {
+    const Sub sub = static_cast<Sub>(in.u8());
+    if (!in.ok()) return;
+    if (sub == Sub::Start) {
+        if (!host() && phase_ == Phase::Waiting) start_message(in);
+        return;
+    }
+    if (phase_ != Phase::Running) return;  // ahead of this machine's start: it is sent again
+    Remote* remote = remote_of(host() ? peer : 0);
+    if (!remote) return;
+    switch (sub) {
+        case Sub::Inputs: return receive_inputs(peer, *remote, in);
+        case Sub::Drop: {
+            const int player = in.u8();
+            const std::uint64_t from = in.count(kMaxInputSeq);
+            if (!host() && in.ok() && player < options_.players && player != me_) drop_player(player, from);
+            return;
+        }
+        case Sub::Hash: return hash_message(peer, in);
+        case Sub::DesyncAsk: return desync_ask(in);
+        case Sub::DesyncDump: return desync_dump(peer, in);
+        case Sub::DesyncResult: return desync_result(in);
+        default: return;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// What the game asks.
+// ---------------------------------------------------------------------------------------------------------------------
+
+Result<void> NetMatch::command(std::string_view name, const Json& args) {
+    if (name.empty() || name.size() > kMaxCommandName)
+        return Error{"a command needs a name of 1 to " + std::to_string(kMaxCommandName) + " bytes", ""};
+    if (phase_ != Phase::Running)
+        return Error{"the match has not started", "Wait for net.on('start'), or for net.info().match.running."};
+    if (inStep_)
+        return Error{"net.command says what this machine's player chose, and a step of the match runs on every machine",
+                     "Call it from net.on('sample', ...), which runs on this machine only."};
+    std::string text = args.dump(-1, ' ', false, Json::error_handler_t::replace);
+    if (text.size() > kMaxCommandBytes)
+        return Error{"the arguments of '" + std::string(name) + "' take " + std::to_string(text.size()) +
+                         " bytes, more than " + std::to_string(kMaxCommandBytes),
+                     "Send what was chosen (ids and a point), not the state: every machine already has it."};
+    if (queued_.size() >= kMaxQueuedCommands)
+        return Error{"there are already " + std::to_string(kMaxQueuedCommands) + " commands waiting to be sent",
+                     "Send one command for many units, not one for each."};
+    queued_.push_back({std::string(name), std::move(text)});
+    return {};
+}
+
+std::vector<std::uint32_t> NetMatch::others() const {
+    std::vector<std::uint32_t> out;
+    for (int p = 1; p < options_.players; ++p)
+        if (step_ < tracks_[static_cast<std::size_t>(p)].dropStep) out.push_back(static_cast<std::uint32_t>(p));
+    return out;
+}
+
+Json NetMatch::info() const {
+    const std::uint64_t all = confirmed();
+    Json dropped = Json::array();
+    for (int p = 0; p < options_.players; ++p)
+        if (tracks_[static_cast<std::size_t>(p)].dropStep != kNever) dropped.push_back(p);
+    Json out = Json::object({{"mode", options_.mode == SessionMode::Rollback ? "rollback" : "lockstep"},
+                             {"running", phase_ == Phase::Running},
+                             {"player", me_},
+                             {"players", options_.players},
+                             {"inputDelay", delay_},
+                             {"step", step_},
+                             {"confirmed", std::min(all, step_)},
+                             {"dropped", std::move(dropped)}});
+    if (options_.mode == SessionMode::Rollback) {
+        out["maxRollback"] = options_.maxRollback;
+        out["rollbacks"] = rollbacks_;
+        out["replayedSteps"] = replayedSteps_;
+        out["longestRollback"] = longestRollback_;
+        out["skippedSteps"] = skipped_;
+        out["restoreMs"] = tenths(restoreMs_);
+        out["replayMs"] = tenths(replayMs_);
+        out["captureMs"] = tenths(captureMs_);
+    }
+    out["extraSteps"] = extra_;
+    out["stalls"] = stalls_;
+    out["stepMs"] = tenths(stepMs_);
+    if (!desync_.empty()) {
+        out["desync"] = desync_;
+        out["desyncStep"] = desyncStep_;
+    }
+    return out;
+}
+
+}  // namespace fa::net

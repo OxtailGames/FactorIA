@@ -1,10 +1,12 @@
 // The server of a replication session: what it tracks, what each client is told and when (fa/runtime/replication.h).
 #include <unordered_set>
 
+#include "fa/core/build_info.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components_world.h"
 #include "fa/scene/components.h"
 #include "net_internal.h"
+#include "net_match.h"
 #include "net_predict.h"
 
 namespace fa::net {
@@ -49,6 +51,16 @@ void send_welcome(State& s, Peer& peer) {
     out.f64(s.game.fixedDt);
     out.flag(s.game.sceneFromJson);
     server_write_secret(peer, out);
+    out.u8(static_cast<std::uint8_t>(s.match ? s.match->options().mode : SessionMode::Replicate));
+    if (s.match) {  // what every machine of a match has to have the same
+        const MatchOptions& m = s.match->options();
+        out.u8(static_cast<std::uint8_t>(m.players));
+        out.u8(static_cast<std::uint8_t>(m.inputDelay));
+        out.u8(static_cast<std::uint8_t>(m.maxRollback));
+        out.flag(m.stopOnDesync);
+        out.str(engine_version());
+        out.bits(s.match->data_hash(), 64);
+    }
     send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -91,6 +103,7 @@ void remove_peer(State& s, std::uint32_t id) {
     if (it == server.peers.end()) return;
     const bool was = it->second.hello;
     server.peers.erase(it);
+    if (s.match && s.match->owns_scene()) return s.match->player_left(id);  // the match says it at a step of its own
     release_ownership(s, id);
     if (was) s.emit({NetEvent::Type::Left, id, kNullEntity, 0, {}});
 }
@@ -147,6 +160,8 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
     int connected = static_cast<int>(s.server->away.size());
     for (const auto& [id, p] : s.server->peers) connected += p.hello ? 1 : 0;
     if (connected >= s.server->options.maxPeers) return refuse(s, peer, "the server is full");
+    if (s.match && s.match->owns_scene()) return refuse(s, peer, "the match has already started");
+    if (s.match && connected >= s.match->options().players - 1) return refuse(s, peer, "the match is full");
     peer.hello = true;
     server_new_secret(s, peer);
     send_welcome(s, peer);
@@ -1033,6 +1048,9 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
             server_calls_seen(*peer, seen);
             return;
         }
+        case Msg::Match:
+            if (s.match) s.match->message(peer->id, in);
+            return;
         default: return violation(s, *peer, "a message a client does not send");
     }
 }
@@ -1041,7 +1059,8 @@ void server_disconnected(State& s, std::size_t link, PeerId from, DisconnectReas
     for (const auto& [id, p] : s.server->peers) {
         if (p.link != link || p.remote != from) continue;
         // A connection that went silent, not one the client closed: it may be back.
-        if (reason == DisconnectReason::Timeout && server_hold(s, id)) return;
+        const bool match = s.match && s.match->owns_scene();
+        if (reason == DisconnectReason::Timeout && !match && server_hold(s, id)) return;
         return remove_peer(s, id);
     }
 }
@@ -1182,6 +1201,20 @@ void server_tick(State& s) {
         const Peer& peer = server.peers[id];
         s.links[peer.link].transport->disconnect(peer.remote, "refused");
         remove_peer(s, id);
+    }
+    if (s.match) {  // no world is sent: a client that has the scene is in
+        std::vector<std::pair<std::uint32_t, NetEvent::Type>> in;
+        for (auto& [id, peer] : server.peers) {
+            if (!peer.ready || peer.joined) continue;
+            peer.joined = true;
+            BitWriter out;
+            out.u8(static_cast<std::uint8_t>(Msg::Joined));
+            send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+            server_joined(peer, in);
+        }
+        for (const Link& link : s.links) link.transport->update(s.now());
+        for (const auto& [id, type] : in) s.emit({type, id, kNullEntity, 0, {}});
+        return;
     }
 
     std::vector<std::uint32_t> destroyed;

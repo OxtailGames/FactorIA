@@ -241,7 +241,7 @@ NetEvent::Type client_joined(ClientState& c) {
 bool client_dropped(State& s, const Event& event) {
     ClientState& c = *s.client;
     ClientResume& r = c.resume;
-    if (r.seconds == 0 || !s.again || !c.rejected.empty()) return false;
+    if (r.seconds == 0 || !s.again || !c.rejected.empty() || s.match) return false;
     const bool lostLink = event.reason == DisconnectReason::Timeout;
     // While it connects again, a server that cannot be reached yet is asked again; one that closed is not.
     const bool trying = r.reconnecting && !c.welcomed &&

@@ -689,6 +689,8 @@ public:
     // While a client plays steps again to apply a correction, the session delivers what arrived in them itself: what
     // the record of a snapshot holds of the network is dropped, and what is delivered goes straight to the scripts.
     void set_net_live(bool on);
+    // Every script module starts again from its first version, as a machine that has just started would have it.
+    void reset_modules();
     // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
     Json net_call_spec(std::string_view name, Entity e);
     // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.

@@ -175,6 +175,7 @@ struct World::Impl {
 
     std::vector<Slot> slots;
     std::vector<std::uint32_t> freeIndices;
+    bool canonicalSlots = false;  // set_canonical_slots
     std::size_t aliveCount = 0;
     std::vector<std::unique_ptr<ComponentPool>> pools;  // indexed by TypeId
     ComponentPool* infoPool = nullptr;
@@ -488,10 +489,20 @@ void World::flush() {
     d.flushing = false;
 }
 
+void World::set_canonical_slots(bool on) { impl_->canonicalSlots = on; }
+
 void World::clear() {
     Impl& d = *impl_;
     for (Entity e : roots()) destroy_immediate(e);
     d.pending.clear();
+    if (d.canonicalSlots) {
+        decltype(Entity::generation) newest = 0;
+        for (const auto& s : d.slots) newest = std::max(newest, s.generation);
+        ++newest;  // one no handle from before has
+        for (auto& s : d.slots)
+            if (!s.alive) s.generation = newest;
+        std::sort(d.freeIndices.begin(), d.freeIndices.end(), [](const auto a, const auto b) { return a > b; });
+    }
     d.ids.clear();
     d.autoId = 1;
     settings_ = SceneSettings{};

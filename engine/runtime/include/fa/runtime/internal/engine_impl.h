@@ -457,6 +457,9 @@ struct Engine::Impl {
     void simulate_step();                                        // one fixed step
     EntityInputs entity_inputs();                                // what the C++ components of each entity read
     void frame_end(double dt, int fixedSteps, bool profiled);
+    void match_step();             // one step of a match on every machine (net_match.h)
+    void frame_game(double dt);    // the part of frame_end that changes the game
+    void frame_present(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
     // Moves the origin by `offset` (a whole multiple of the project's step per axis): World::rebase (Transforms, particles, queued
     // effects, origin observers = the renderer), then the physics, the audio and the navigation, then one `originShifted` game event.

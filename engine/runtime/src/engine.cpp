@@ -664,8 +664,9 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
 }
 
 void Engine::Impl::apply_scene_change() {
-    // Not in the middle of a correction's replay: its history is of this scene. The next frame changes it.
-    if (!hasPendingScene || (netSession && netSession->replaying())) return;
+    // Not in the middle of a correction's replay: its history is of this scene. The next frame changes it. A match
+    // changes it once every input of the step that asked is here.
+    if (!hasPendingScene || (netSession && (netSession->replaying() || netSession->holds_scene_change()))) return;
     if (sceneChangeAllow && !sceneChangeAllow(pendingScene)) {
         drop_pending_async_switch();
         return;
@@ -982,8 +983,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
     }
     if (profiled && rewind) rewind->frame_starts();
     frame_begin(dt, profiled, fixedSteps);
-    for (int i = 0; i < fixedSteps; ++i) simulate_step();
-    frame_end(dt, fixedSteps, profiled);
+    // A match that runs on every machine decides which steps this frame runs, and each takes with it what a frame
+    // otherwise does once (match_step): what is left is to draw.
+    if (profiled && netSession && netSession->match_steps(dt, fixedSteps)) {
+        frame_present(dt, fixedSteps, profiled);
+    } else {
+        for (int i = 0; i < fixedSteps; ++i) simulate_step();
+        frame_end(dt, fixedSteps, profiled);
+    }
     if (profiled && rewind) rewind->frame_ran();
 }
 
@@ -1035,6 +1042,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
+    if (netSession && netSession->match_running()) return;  // the two below are of each of its steps (match_step)
     // A Spline that shapes a Terrain moved or changed: its modifier applies again (M110). No Terrain without Feature::Terrain.
     if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
@@ -1266,6 +1274,24 @@ void Engine::Impl::simulate_step() {
 void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // Render interpolation: the poses the steps left are the "after" poses; this frame is drawn interpAlpha of the way there.
     interp_update(world, interpAlpha, fixedSteps > 0);
+    frame_game(dt);
+    frame_present(dt, fixedSteps, profiled);
+}
+
+// A step of a match that runs on every machine: a fixed step and, with its time, what a frame does besides drawing, so
+// that nothing of the game depends on how many frames a machine draws or how long they take.
+void Engine::Impl::match_step() {
+    if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
+    // The reduce motion of one player's system would shorten a hit-stop on that machine only.
+    feel_begin_frame(world, fixedDt, false);
+    simulate_step();
+    interp_update(world, 1.0f, true);
+    frame_game(fixedDt);
+    world.flush();
+}
+
+// The part of a frame that changes the game.
+void Engine::Impl::frame_game(double dt) {
     // The UI reads this frame's input and sends its events, which scripts get right away. Real time: it works at time.scale 0.
     {
         ProfSystemScope prof(ProfSystem::Ui);
@@ -1310,6 +1336,10 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // drawing, so the poses the renderer reads belong to this frame. The lifetimes of spawned effects run on the game clock
     // (`time_scale()`: a hit-stop or a pause holds them).
     feel_update(world, dt * scripts.user_time_scale(), dt * scripts.time_scale());
+}
+
+// The end of a frame: drawn, and its bookkeeping.
+void Engine::Impl::frame_present(double dt, int fixedSteps, bool profiled) {
     interp_update(world, interpAlpha, false);  // what scripts moved since the steps is drawn where it is, not blended
     if (netSession && !resimulating) netSession->frame_ran(dt);  // what a correction moved is drawn fading to its place
     if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::SimulationEnd);
@@ -1348,7 +1378,7 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
     world.flush();
     apply_scene_change();
     if (!resimulating) watchTimer += dt;
-    if (watchTimer >= 0.25 && !resimulating) {
+    if (watchTimer >= 0.25 && !resimulating && !(netSession && netSession->match_running())) {
         watchTimer = 0.0;
         poll_hot_reload();
     }

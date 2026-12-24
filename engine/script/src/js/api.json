@@ -3403,6 +3403,26 @@
        "doc": "Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join."
       },
       {
+       "sig": "on(event: \"netStart\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match begins (every player is there); player is this machine's own number, 0 to 3. Raised on every machine in the first step, so it must not change the world from player."
+      },
+      {
+       "sig": "on(event: \"netCommand\", fn: (e: { readonly player: number; readonly name: string; readonly args: any }) => void): () => void",
+       "doc": "Multiplayer: a command given with net.command, handed to every machine in the same step and in the same order. player gave it; args were written by that player's machine, so check them before use."
+      },
+      {
+       "sig": "on(event: \"netSample\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": raised on this machine only, outside the simulation, when it reads its own input for a step. Turn what only this machine knows (a click on a menu, a drag) into net.command here; do not change the world."
+      },
+      {
+       "sig": "on(event: \"netLagging\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match has been waiting a while for this player's input. Raised on this machine only: show it, do not change the world."
+      },
+      {
+       "sig": "on(event: \"netDesync\", fn: (e: { readonly reason: string }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the machines no longer have the same game; reason names the step and, in development builds, the first entity, component and field that differ. With net.host desync \"stop\" (the default) the session ends next."
+      },
+      {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",
        "doc": "Listens for the game noticing a tampering signal: kind \"secure\" (a game.secure() value failed its check; detail is its name, \"\" when it has none) \"speed\" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio) or \"signature\" (Android: the APK is signed with a certificate its export did not record, so it was probably repacked; detail says which, game.integrity().repacked is true; raised once at the first frame of the player, never in a run from a folder, a test or a replay). Raised once per value, per change of the speed verdict or per start for the signature: a damaged secure value is announced at the next dispatch of events (the next frame step at the latest, never in the middle of a script call), a speed verdict at once, when the clock comparison finishes its window (the detail then says which clock the wall clock sided with, when it sided with one). The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on(\"tampered\", (e) => analytics.event(\"tampered\", { kind: e.kind }));"
       },
@@ -6449,8 +6469,8 @@
        "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
       },
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string } }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
-       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network."
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\" }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")."
       },
       {
        "sig": "discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>",
@@ -6507,6 +6527,10 @@
       {
        "sig": "call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void",
        "doc": "Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first)."
+      },
+      {
+       "sig": "command(name: string, args?: any): void",
+       "doc": "A command of the game in a rollback or lockstep match (a unit order, a build): JSON arguments of at most 1024 bytes, at most 4 per step, handed to every machine in the same step as game.on(\"netCommand\"). With no session it is raised at once, so the same code plays alone."
       },
       {
        "sig": "on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",

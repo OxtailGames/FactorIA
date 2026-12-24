@@ -492,8 +492,10 @@ TEST_CASE("prediction: a scene change in the middle, and leaving, leave nothing 
 // Every place of the runtime that reads actions from an Input goes by the entity's owner. A new one has to be added
 // here, after it was made to read `EntityInputs::of(entity)` (or said why it reads this machine's devices).
 TEST_CASE("prediction: the C++ readers of input actions are the listed ones") {
+    // net_match.cpp reads this machine's devices on purpose: they are what its player sends to a rollback or lockstep
+    // match (there is no owner to go by).
     const std::vector<std::string> listed = {"follow_camera_system.cpp", "vehicle_air.cpp", "vehicle_wheeled.cpp",
-                                             "script_natives.cpp"};
+                                             "script_natives.cpp", "net_match.cpp"};
     std::vector<std::string> found;
     const stdfs::path src = fs::path_from_utf8(FA_REPO_ROOT) / "engine/runtime/src";
     for (const auto& entry : stdfs::directory_iterator(src)) {

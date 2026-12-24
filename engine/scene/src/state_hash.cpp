@@ -54,8 +54,13 @@ const T& field_as(const FieldInfo& f, const void* object) {
     return *static_cast<const T*>(f.ptr(object));
 }
 
-void hash_field(Fnv& h, const FieldInfo& f, const void* o) {
+void hash_field(Fnv& h, const FieldInfo& f, const void* o, const World* portable) {
     h.u8(std::uint8_t(f.kind));
+    if (portable && f.kind == FieldKind::Entity) {
+        const Entity target = field_as<Entity>(f, o);
+        h.str(portable->alive(target) ? portable->id_of(target) : std::string());
+        return;
+    }
     switch (f.kind) {
         case FieldKind::Bool: h.u8(field_as<bool>(f, o) ? 1 : 0); break;
         case FieldKind::Int:
@@ -124,6 +129,23 @@ void hash_field(Fnv& h, const FieldInfo& f, const void* o) {
     }
 }
 
+// A component with a translation key: localization writes its text in the language of the machine.
+bool written_by_localization(const ComponentRef& c) {
+    for (const FieldInfo& f : c.type->fields)
+        if (f.kind == FieldKind::String && (f.name == "key" || f.name == "formatKey") &&
+            !field_as<std::string>(f, c.object).empty())
+            return true;
+    return false;
+}
+
+// An entity tagged "local" (or under one) is one machine's own, like a label saying who is being waited for.
+bool left_to_the_machine(const World& world, Entity e, const StateHashOptions& options) {
+    if (!options.portable) return false;
+    for (Entity at = e; at; at = world.parent(at))
+        if (world.has_tag(at, "local")) return true;
+    return false;
+}
+
 }  // namespace
 
 std::uint64_t entity_state_hash(Entity entity, const std::string& id, const std::string& parentId,
@@ -135,16 +157,19 @@ std::uint64_t entity_state_hash(Entity entity, const std::string& id, const std:
         return a.type->name < b.type->name;
     });
     Fnv h;
-    h.u64(entity.bits());
+    if (!options.portable) h.u64(entity.bits());
     h.str(id);
     h.str(parentId);
     for (const ComponentRef& c : components) {
         if (!c.type || !c.object) continue;
         h.str(c.type->name);
+        const bool localized = options.portable && written_by_localization(c);
         for (const FieldInfo& f : c.type->fields) {
             if (!f.serialized && !options.includeRuntime) continue;
+            if (localized && (f.name == "text" || f.name == "label" || f.name == "placeholder" || f.name == "format"))
+                continue;
             h.str(f.name);
-            hash_field(h, f, c.object);
+            hash_field(h, f, c.object, options.portable);
         }
     }
     return h.h;
@@ -161,6 +186,7 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
     }
     std::vector<ComponentRef> components;
     for (Entity e : world.entities()) {
+        if (left_to_the_machine(world, e, options)) continue;
         components.clear();
         for (const TypeInfo* t : world.components_of(e)) {
             if (filtered && std::find(options.onlyComponents.begin(), options.onlyComponents.end(), t->name) ==
@@ -183,9 +209,12 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
         const ParticleStore& store = world.particles();
         for (Entity e : world.entities()) {
             const ParticleEmitterState* st = store.find(e);
-            if (!st) continue;
+            if (!st || left_to_the_machine(world, e, options)) continue;
             const ParticleSim& sim = st->sim;
-            all.u64(e.bits());
+            if (options.portable)
+                all.str(world.id_of(e));
+            else
+                all.u64(e.bits());
             all.u64(std::uint64_t(sim.particles.size()));
             all.u8(sim.everSpawned ? 1 : 0);
             all.u32(std::uint32_t(sim.pending_burst()));
@@ -214,7 +243,10 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
             const SoftBody2D* soft = world.get<SoftBody2D>(e);
             if (!soft || soft->rt.points.empty()) continue;
             const SoftBody2DRuntime& rt = soft->rt;
-            all.u64(e.bits());
+            if (options.portable)
+                all.str(world.id_of(e));
+            else
+                all.u64(e.bits());
             all.u64(std::uint64_t(rt.points.size()));
             for (const std::vector<Vec2>* v : {&rt.points, &rt.velocities, &rt.plastic})
                 for (const Vec2& p : *v) {
@@ -235,7 +267,10 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
             const CrowdRuntime& rt = crowd->rt;
             const std::size_t n = std::min({rt.position.size(), rt.velocity.size(), rt.facing.size(), rt.phase.size(),
                                             rt.clipIndex.size(), rt.tint.size(), rt.alive.size()});
-            all.u64(e.bits());
+            if (options.portable)
+                all.str(world.id_of(e));
+            else
+                all.u64(e.bits());
             all.u64(std::uint64_t(n));
             for (std::size_t i = 0; i < n; ++i) {
                 if (!rt.alive[i]) continue;

@@ -32,7 +32,31 @@ namespace fa::net {
 
 enum class SessionRole : std::uint8_t { Off, Server, Client };
 
+// How the machines of a session agree on the game.
+enum class SessionMode : std::uint8_t {
+    Replicate,  // the server simulates and tells the clients (docs/MULTIPLAYER.md)
+    Rollback,   // every machine runs the game on the players' inputs, predicting those not here yet
+    Lockstep,   // every machine runs a step when the inputs of all players for it are here
+};
+inline constexpr int kMaxInputDelay = 8;      // steps
+inline constexpr int kMaxMatchRollback = 16;  // steps
+inline constexpr std::size_t kMaxCommandsPerStep = 4;
+inline constexpr std::size_t kMaxCommandName = 64;
+inline constexpr std::size_t kMaxCommandBytes = 1024;  // of the arguments as JSON text
+
+// Of a session in Rollback or Lockstep (docs/design/NETWORK_MATCH.md).
+struct MatchOptions {
+    SessionMode mode = SessionMode::Replicate;
+    int players = 2;           // 2..kMaxPlayers: the host and players - 1 clients, one player each
+    int inputDelay = 2;        // steps between an input and the step it reaches, 0..8; Lockstep: the least
+    int maxRollback = 8;       // Rollback: how many steps may be taken back before the game waits, 1..16
+    std::uint64_t seed = 0;    // of the match's random numbers; 0 = the host picks one
+    bool stopOnDesync = true;  // false: the difference is reported and the game goes on
+    double dropSeconds = 10;   // a player nothing is heard from for this long is dropped
+};
+
 struct ServerOptions {
+    MatchOptions match;
     float radius = 0;                            // metres for relevance "distance" without its own; 0 = no limit
     std::size_t maxBytesPerSecond = 64u * 1024;  // state bytes per client
     int maxPeers = 32;
@@ -77,12 +101,18 @@ struct NetEvent {
         Owner,         // `entity` belongs to `peer` now
         Disconnected,  // the session ended; `text` says why. A server: nobody can reach it any more
         Room,          // server: the relay gave the room its code (`text`)
+        // Of a match (Rollback, Lockstep):
+        Start,    // it begins at step 0; `peer` is this machine's player number
+        Command,  // in the step it belongs to: player `peer` gave the command `text` with the JSON `data`
+        Desync,   // the machines do not agree any more; `text` says where
+        Lagging,  // the game waits for player `peer`
     };
     Type type = Type::Joined;
     std::uint32_t peer = 0;
     Entity entity = kNullEntity;  // destroyed right after the call for a spawned one that goes
     std::uint32_t netId = 0;
     std::string text;
+    std::string data;
 };
 using NetListener = std::function<void(const NetEvent&)>;
 
@@ -148,6 +178,11 @@ public:
                       Entity entity = kNullEntity, bool reliable = true);
     void add_listener(NetListener listener);
 
+    // In a match (Rollback, Lockstep): `name` and `args` travel with this player's input, and every machine gets them in
+    // the same step, in player order, as NetEvent::Command.
+    Result<void> command(std::string_view name, const Json& args);
+    SessionMode mode() const;  // Replicate while no session runs
+
     // Peers, entities and the bytes each entity and field has cost (net.info).
     Json info() const;
     // The time the transports are given, in microseconds; by default the machine's clock (tests use their own).
@@ -165,6 +200,9 @@ public:
     void frame_ran(double dt) override;
     void input_frame_ended() override;
     bool replaying() const override;
+    bool match_steps(double dt, int steps) override;
+    bool match_running() const override;
+    bool holds_scene_change() const override;
     Input* input_after_await(Input& local) override;
     void spawned(Entity e, Entity by) override;
     // Whether `e` and its behaviours are predicted on this machine (Networked.predict).

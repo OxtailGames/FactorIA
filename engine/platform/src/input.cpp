@@ -1704,7 +1704,43 @@ void Input::make_framed(const std::vector<std::string>& actions) {
     framedIndex_.clear();
     for (std::size_t i = 0; i < std::min(actions.size(), InputState::kMaxActions); ++i) framedIndex_[actions[i]] = i;
     framedActions_.assign(framedIndex_.size(), {});
+    for (auto& player : framedPlayers_) player.clear();
+    framedPlayersSet_ = false;
     write_state(InputState{});
+}
+
+void Input::write_player_state(int player, const InputState& state) {
+    if (!framed_ || player < 0 || player >= kMaxPlayers) return;
+    std::vector<FramedAction>& to = framedPlayers_[static_cast<std::size_t>(player)];
+    to.assign(framedActions_.size(), {});
+    for (std::size_t i = 0; i < to.size() && i < state.actions.size(); ++i) {
+        to[i].value = state.actions[i].value;
+        to[i].stepEdges = to[i].frameEdges =
+            static_cast<std::uint8_t>((state.actions[i].pressed ? 1 : 0) | (state.actions[i].released ? 2 : 0));
+    }
+    framedPlayersSet_ = true;
+}
+
+void Input::keep_settings_of(const Input& other) {
+    players_ = other.players_;
+    actions_ = other.actions_;
+    deadzone_ = other.deadzone_;
+    mouseVisible_ = other.mouseVisible_;
+    mouseLocked_ = other.mouseLocked_;
+    keyboardShown_ = other.keyboardShown_;
+    scriptTextInput_ = other.scriptTextInput_;
+}
+
+const Input::FramedAction* Input::framed_player_action(int player, std::string_view action) const {
+    if (player < 0 || player >= kMaxPlayers) return nullptr;
+    const std::vector<FramedAction>& of = framedPlayers_[static_cast<std::size_t>(player)];
+    const auto it = framedIndex_.find(std::string(action));
+    return it == framedIndex_.end() || it->second >= of.size() ? nullptr : &of[it->second];
+}
+
+bool Input::framed_player_edge(int player, std::string_view action, unsigned bit) const {
+    const FramedAction* a = framed_player_action(player, action);
+    return a && ((active_ == kFrameLayer ? a->frameEdges : a->stepEdges) & bit) != 0;
 }
 
 const Input::FramedAction* Input::framed_action(std::string_view action) const {
@@ -2286,6 +2322,10 @@ const std::vector<Input::Binding>* Input::player_list(int player, Family family,
 }
 
 float Input::player_action_value(int player, std::string_view action) const {
+    if (framed_ && framedPlayersSet_) {
+        const FramedAction* a = framed_player_action(player, action);
+        return a ? static_cast<float>(a->value) / 255.0f : 0.0f;
+    }
     if (framed_) return player == 0 ? action_value(action) : 0.0f;
     const std::string name(action);
     const View view = player_view(player);
@@ -2301,6 +2341,7 @@ bool Input::player_action_down(int player, std::string_view action) const {
 }
 
 bool Input::player_action_pressed(int player, std::string_view action) const {
+    if (framed_ && framedPlayersSet_) return framed_player_edge(player, action, 1u);
     if (framed_) return player == 0 && action_pressed(action);
     const std::string name(action);
     const View view = player_view(player);
@@ -2314,6 +2355,7 @@ bool Input::player_action_pressed(int player, std::string_view action) const {
 }
 
 bool Input::player_action_released(int player, std::string_view action) const {
+    if (framed_ && framedPlayersSet_) return framed_player_edge(player, action, 2u);
     if (framed_) return player == 0 && action_released(action);
     if (player_action_down(player, action)) return false;
     const std::string name(action);

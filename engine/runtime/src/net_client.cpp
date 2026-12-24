@@ -3,8 +3,10 @@
 #include <limits>
 #include <utility>
 
+#include "fa/core/build_info.h"
 #include "fa/scene/components.h"
 #include "net_internal.h"
+#include "net_match.h"
 #include "net_predict.h"
 
 namespace fa::net {
@@ -592,7 +594,7 @@ void send_ready(State& s) {
                                  "' it names, and the two differ: load a scene file on the server (scene.load), or "
                                  "save its world there (scene.save) and give the clients that file"
                            : "the scene '" + c.scene + "' differs between the server and this client");
-    for (std::size_t i = 0; i < s.game.netRoster.ids.size(); ++i) {
+    for (std::size_t i = 0; !s.match && i < s.game.netRoster.ids.size(); ++i) {
         const Entity e = roster_entity(s, static_cast<std::uint32_t>(i + 1));
         if (e == kNullEntity) continue;
         if (Networked* n = s.world().get<Networked>(e)) {
@@ -608,6 +610,36 @@ void send_ready(State& s) {
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
+// What a Welcome says of a rollback or lockstep match: how it is played, and what this machine must have the same as
+// the host. False: it cannot be read. A client that is not the same is told why and leaves.
+bool read_match(State& s, BitReader& in) {
+    MatchOptions m;
+    const std::uint8_t mode = in.u8();
+    if (!in.ok() || mode > static_cast<std::uint8_t>(SessionMode::Lockstep)) return false;
+    m.mode = static_cast<SessionMode>(mode);
+    if (m.mode == SessionMode::Replicate) return !s.match;
+    m.players = in.u8();
+    m.inputDelay = in.u8();
+    m.maxRollback = in.u8();
+    m.stopOnDesync = in.flag();
+    const std::string version = in.str(kMaxNetName);
+    const std::uint64_t data = in.bits(64);
+    if (!in.ok() || m.players < 2 || m.players > kMaxPlayers || m.inputDelay > kMaxInputDelay || m.maxRollback < 1 ||
+        m.maxRollback > kMaxMatchRollback)
+        return false;
+    if (version != engine_version()) {
+        stop(s, "the engines differ: the host runs " + version + " and this client " + engine_version() +
+                    ", and a match needs the same one on every machine");
+        return true;
+    }
+    s.prediction.reset();  // nothing is predicted from a server's state in a match
+    if (!s.match) s.match = std::make_unique<NetMatch>(s, m);
+    if (s.match->data_hash() != data)
+        stop(s, "the project's scripts or data differ between the host and this client, and a match runs them on both: "
+                "give both machines the same build");
+    return true;
+}
+
 bool on_welcome(State& s, BitReader& in) {
     ClientState& c = *s.client;
     const std::uint32_t peer = static_cast<std::uint32_t>(in.count(0x7fffffff));
@@ -619,6 +651,8 @@ bool on_welcome(State& s, BitReader& in) {
     const std::uint32_t seconds = static_cast<std::uint32_t>(in.count(kMaxReconnectSeconds));
     const ResumeToken secret = seconds > 0 ? read_token(in) : ResumeToken{};
     if (!in.ok() || (!scene.empty() && !safe_path(scene))) return false;
+    if (!read_match(s, in)) return false;
+    if (s.leaving) return true;
     if (std::abs(step - s.game.fixedDt) > 1e-9) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
         return true;
@@ -742,6 +776,10 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
         case Msg::ServerCall: ok = on_server_call(s, in); break;
         case Msg::InputAck: ok = !c.ready || !s.prediction || s.prediction->on_input_ack(in); break;
         case Msg::SpawnKeys: ok = !c.ready || !s.prediction || s.prediction->on_spawn_keys(in); break;
+        case Msg::MatchData:
+            ok = true;
+            if (s.match) s.match->message(0, in);
+            break;
         default: break;
     }
     if (!ok) stop(s, "the server sent something this client cannot read");

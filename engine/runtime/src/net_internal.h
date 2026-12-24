@@ -43,12 +43,15 @@ enum class Msg : std::uint8_t {
     ServerCall = 21,
     InputAck = 22,   // which input the server is at, and the state of what the client predicts
     SpawnKeys = 23,  // which of the entities about to be spawned the client has already made (net_predict.h)
+    // Of a rollback or lockstep match (net_match.h), both ways.
+    Match = 9,
+    MatchData = 24,
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
-inline constexpr std::uint32_t kNetProtocol = 1;
+inline constexpr std::uint32_t kNetProtocol = 2;
 inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
@@ -453,6 +456,7 @@ struct Replication::State {
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
+    std::unique_ptr<class NetMatch> match;               // of a rollback or lockstep session, on both ends
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
     Input& no_input(const Input& local);                 // that, made when first asked for
     bool saidAwait = false;                              // input after an await was warned about

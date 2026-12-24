@@ -1,0 +1,334 @@
+// Matches that run on every machine (docs/design/NETWORK_MATCH.md): rollback and lockstep, a host and its players in one
+// process over the memory pair and the network simulator, on a clock the test moves.
+#include <doctest.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/platform/input.h"
+#include "fa/platform/net/hub.h"
+#include "fa/platform/net/transport.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/replication.h"
+#include "fa/scene/components.h"
+#include "fa/scene/world.h"
+#include "script_arena_env.h"
+#include "../src/net_match.h"
+
+namespace fa::net {
+struct ReplicationTestAccess {
+    static Replication::State& state(Replication& net) { return *net.s_; }
+};
+struct MatchTestAccess {
+    // The state hash of every comparison the machine still remembers, by step.
+    static std::map<std::uint64_t, std::uint64_t> hashes(const NetMatch& m) {
+        std::map<std::uint64_t, std::uint64_t> out;
+        for (const auto& c : m.checkpoints_) out.emplace(c.step, c.hash);
+        return out;
+    }
+};
+}  // namespace fa::net
+
+using namespace fa;
+using namespace fa::net;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+const char* kProject = R"({"format":"factoria.project/1","name":"Match","id":"com.example.match",
+  "mainScene":"scenes/ring.scene.json","display":{"width":320,"height":180},
+  "input":{"actions":{"left":["A"],"right":["D"],"fire":["Space"]}}})";
+
+const char* kRing = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{}}},
+  {"id":"rules","components":{"Script":{"path":"scripts/rules.js"}}},
+  {"id":"p0","components":{"Transform":{"position":[-100,0,0]},"Script":{"path":"scripts/fighter.js"}}},
+  {"id":"p1","components":{"Transform":{"position":[100,0,0]},"Script":{"path":"scripts/fighter.js"}}}]})";
+
+const char* kFighter = R"JS(
+import { Behaviour, input, world } from "factoria";
+export default class Fighter extends Behaviour {
+  shots = 0;
+  onFixedUpdate(dt) {
+    const pad = input.player(this.entity.id === "p0" ? 0 : 1);
+    const t = this.entity.transform;
+    t.position.x += pad.axis("left", "right") * 120 * dt;
+    if (pad.pressed("fire")) {
+      this.shots++;
+      world.spawnPrefab("prefabs/spark.prefab.json", { position: [t.position.x, 10 + Math.random(), 0] });
+    }
+  }
+}
+)JS";
+
+const char* kSpark = R"({"format":"factoria.prefab/1","entity":{"name":"spark","components":{"Transform":{},
+  "Script":{"path":"scripts/spark.js"}}}})";
+
+const char* kSparkScript = R"JS(
+import { Behaviour } from "factoria";
+export default class Spark extends Behaviour {
+  age = 0;
+  onFixedUpdate(dt) {
+    this.entity.transform.position.y += 30 * dt;
+    if (++this.age > 40) this.entity.destroy();
+  }
+}
+)JS";
+
+const char* kRules = R"JS(
+import { Behaviour, game, net } from "factoria";
+export default class Rules extends Behaviour {
+  log = "";
+  roll = 0;
+  onStart() {
+    game.on("netStart", () => { this.log += "start;"; });
+    game.on("netCommand", ({ player, name, args }) => {
+      this.log += player + ":" + name + ":" + args.n + ";";
+    });
+  }
+  onFixedUpdate() { this.roll = (this.roll + Math.floor(Math.random() * 1000)) % 100000; }
+}
+)JS";
+
+struct Project {
+    stdfs::path dir;
+    Project() {
+        dir = fs::make_temp_dir("fa_net_match").value();
+        write("factoria.json", kProject);
+        write("scenes/ring.scene.json", kRing);
+        write("scripts/rules.js", kRules);
+        write("scripts/fighter.js", kFighter);
+        write("prefabs/spark.prefab.json", kSpark);
+        write("scripts/spark.js", kSparkScript);
+    }
+    ~Project() {
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    void write(const std::string& rel, const std::string& text) const {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+};
+
+struct Node {
+    Engine engine;
+    Replication* net = nullptr;
+
+    World& world() { return engine.world(); }
+    float x(const std::string& id) { return world().get<Transform>(world().find_by_id(id))->position.x; }
+    Json eval(const std::string& code) {
+        auto r = engine.commands().call("script.eval", Json::object({{"code", code}}));
+        INFO(r.error.dump());
+        REQUIRE(r.ok);
+        return r.result["value"];
+    }
+    std::string log() { return eval("world.find('rules').behaviour.log").get<std::string>(); }
+    void hold(const std::string& action, bool down = true) { engine.input().set_action_override(action, down); }
+    Json info() {
+        auto r = engine.commands().call("net.info", Json::object());
+        INFO(r.error.dump());
+        REQUIRE(r.ok);
+        const auto it = r.result.find("match");
+        return it != r.result.end() ? *it : Json::object();
+    }
+    int stat(const char* name) { return info().value(name, 0); }
+    std::map<std::uint64_t, std::uint64_t> hashes() {
+        const auto& s = ReplicationTestAccess::state(*net);
+        return s.match ? MatchTestAccess::hashes(*s.match) : std::map<std::uint64_t, std::uint64_t>{};
+    }
+};
+
+struct Rig {
+    ScriptArenaOn arena;  // a rollback copies the scripts' memory: a sanitizer build leaves that off
+    Project project;
+    std::uint64_t now = 0;  // microseconds; a frame is one step of every engine
+    std::unique_ptr<Node> server;
+    std::vector<std::unique_ptr<Node>> clients;
+    MatchOptions match;
+
+    std::unique_ptr<Node> start() {
+        auto node = std::make_unique<Node>();
+        EngineConfig config;
+        config.projectDir = project.dir.generic_string();
+        config.headless = true;
+        config.graphics = false;
+        config.hotReload = false;
+        config.jobThreads = "0";
+        std::string error;
+        REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
+        node->net = &Replication::of(node->engine);
+        node->net->set_clock([this] { return now; });
+        return node;
+    }
+    explicit Rig(SessionMode mode, int players = 2) {
+        match.mode = mode;
+        match.players = players;
+        match.seed = 42;
+        server = start();
+    }
+
+    Node& connect(const Conditions& link = {}, std::uint64_t seed = 1) {
+        auto node = start();
+        auto [a, b] = make_memory_pair();
+        ServerOptions options;
+        options.match = match;
+        auto hosted = server->net->host(std::move(a), options);
+        REQUIRE_MESSAGE(hosted.ok(), (hosted ? std::string() : hosted.error().message));
+        REQUIRE(node->net->join(std::move(b)));
+        node->engine.net_hub().simulate(link, seed);
+        clients.push_back(std::move(node));
+        return *clients.back();
+    }
+    void step(int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            now += 16'667;
+            server->engine.step(1);
+            for (auto& client : clients) client->engine.step(1);
+        }
+    }
+    template <class Done>
+    bool until(Done done, int cap = 3000) {
+        for (int i = 0; i < cap; ++i) {
+            if (done()) return true;
+            step();
+        }
+        return done();
+    }
+    bool running() {
+        return server->info().value("running", false) &&
+               std::all_of(clients.begin(), clients.end(), [](auto& c) { return c->info().value("running", false); });
+    }
+    // Both machines still compare the same steps and agree on every one of them.
+    void check_same(Node& a, Node& b) {
+        const auto theirs = b.hashes();
+        int common = 0;
+        for (const auto& [step, hash] : a.hashes()) {
+            const auto it = theirs.find(step);
+            if (it == theirs.end()) continue;
+            ++common;
+            INFO("step " << step);
+            CHECK(it->second == hash);
+        }
+        CHECK(common > 0);
+        CHECK(a.info().value("desync", "") == "");
+        CHECK(b.info().value("desync", "") == "");
+    }
+};
+
+Conditions link_of(int delayMs, double loss) {
+    Conditions c;
+    c.delayMs = delayMs;
+    c.jitterMs = delayMs / 5;
+    c.loss = loss;
+    return c;
+}
+
+// Both fighters walk and shoot, each on its own machine, changing their minds often.
+void play(Rig& rig, Node& other, int frames) {
+    for (int f = 0; f < frames; ++f) {
+        rig.server->hold("right", (f / 23) % 2 == 0);
+        rig.server->hold("fire", f % 31 < 3);
+        other.hold("left", (f / 17) % 3 != 0);
+        other.hold("fire", f % 41 < 3);
+        rig.step();
+    }
+    for (Node* n : {rig.server.get(), &other})
+        for (const char* a : {"left", "right", "fire"}) n->hold(a, false);
+}
+
+}  // namespace
+
+TEST_CASE("net match: two machines play the same game, over a good and a bad link") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        for (const auto& [delay, loss] : {std::pair{0, 0.0}, std::pair{60, 0.05}, std::pair{100, 0.2}}) {
+            CAPTURE(static_cast<int>(mode));
+            CAPTURE(delay);
+            CAPTURE(loss);
+            Rig rig(mode);
+            Node& client = rig.connect(link_of(delay, loss), 11);
+            REQUIRE(rig.until([&] { return rig.running(); }));
+            play(rig, client, 600);
+            rig.step(180);
+            rig.check_same(*rig.server, client);
+            CHECK(rig.server->stat("step") > 400);
+            CHECK(client.stat("step") > 400);
+            CHECK(rig.server->x("p0") == doctest::Approx(client.x("p0")));
+            CHECK(rig.server->x("p1") == doctest::Approx(client.x("p1")));
+            CHECK(rig.server->x("p0") != doctest::Approx(-100.0f));
+            CHECK(rig.server->x("p1") != doctest::Approx(100.0f));
+            CHECK(rig.server->eval("world.find('p1').behaviour.shots").get<int>() > 5);
+            CHECK(client.eval("world.find('p1').behaviour.shots") == rig.server->eval("world.find('p1').behaviour.shots"));
+            INFO(rig.server->info().dump() << client.info().dump());
+            if (mode == SessionMode::Rollback && delay > 0) CHECK(rig.server->stat("rollbacks") > 0);
+        }
+    }
+}
+
+TEST_CASE("net match: a player's input moves its own machine after the input delay, and commands reach every machine") {
+    Rig rig(SessionMode::Rollback);
+    Node& client = rig.connect(link_of(80, 0.0), 2);
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(60);
+    const float start = client.x("p1");
+    client.hold("left");
+    rig.step(rig.match.inputDelay + 2);
+    CHECK(client.x("p1") < start);
+    client.hold("left", false);
+    client.eval("net.command('build', { n: 7 })");
+    rig.server->eval("net.command('build', { n: 3 })");
+    rig.step(120);
+    const std::string log = rig.server->log();
+    CHECK(log == client.log());
+    CHECK(log.find("start;") == 0);
+    CHECK(log.find("0:build:3;") != std::string::npos);
+    CHECK(log.find("1:build:7;") != std::string::npos);
+}
+
+TEST_CASE("net match: a state that differs is named by entity, component and field") {
+    Rig rig(SessionMode::Rollback);
+    Node& client = rig.connect(link_of(20, 0.0), 5);
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(45);
+    client.world().get<Transform>(client.world().find_by_id("p0"))->position.y += 0.25f;
+    std::string text;
+    REQUIRE(rig.until(
+        [&] {
+            if (text.empty()) text = rig.server->info().value("desync", "");
+            return !text.empty();
+        },
+        600));
+    INFO(text);
+    CHECK(text.find("p0") != std::string::npos);
+    CHECK(text.find("Transform") != std::string::npos);
+    CHECK(text.find("position") != std::string::npos);
+    // The session ends on both, with the reason.
+    REQUIRE(rig.until([&] { return rig.server->net->role() == SessionRole::Off && client.net->role() == SessionRole::Off; }));
+}
+
+TEST_CASE("net match: a machine with other scripts is refused with the reason") {
+    Rig rig(SessionMode::Lockstep);
+    auto node = rig.start();
+    auto [a, b] = make_memory_pair();
+    ServerOptions options;
+    options.match = rig.match;
+    REQUIRE(rig.server->net->host(std::move(a), options));
+    // The host has read the project; this player reads it with one line more.
+    rig.project.write("scripts/fighter.js", std::string(kFighter) + "// changed\n");
+    REQUIRE(node->net->join(std::move(b)));
+    for (int i = 0; i < 120 && node->net->role() != SessionRole::Off; ++i) {
+        rig.now += 16'667;
+        rig.server->engine.step(1);
+        node->engine.step(1);
+    }
+    CHECK(node->net->role() == SessionRole::Off);
+    auto r = node->engine.commands().call("net.info", Json::object());
+    REQUIRE(r.ok);
+    CHECK(r.result.value("disconnected", "").find("scripts") != std::string::npos);
+}

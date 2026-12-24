@@ -1,0 +1,198 @@
+// A match that runs on every machine (rollback and lockstep, docs/design/NETWORK_MATCH.md): every machine runs the whole
+// game and only inputs and the game's commands travel, through the host. Private to fa_runtime.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "fa/platform/input_state.h"
+#include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/snapshot.h"
+#include "fa/scene/state_hash.h"
+#include "net_internal.h"
+
+namespace fa::net {
+
+inline constexpr std::uint64_t kMatchHashEvery = 30;  // steps between two comparisons of the state
+inline constexpr std::size_t kMatchFramesPerBlock = 64;
+inline constexpr std::size_t kMatchPacketBytes = 1000;   // past this a player's block stops (one frame at least)
+inline constexpr std::uint64_t kMaxMatchAhead = 600;     // frames a sender may be ahead of this machine's step
+inline constexpr std::uint64_t kMaxMatchBehind = 1200;   // a machine this far behind is dropped
+inline constexpr std::size_t kMaxQueuedCommands = 64;
+inline constexpr std::size_t kMaxDesyncEntities = 4096;
+inline constexpr std::size_t kMaxDesyncDump = 32 * 1024;
+inline constexpr std::size_t kMatchCheckpoints = 3;  // kept, so a difference can be named
+
+struct MatchCommand {
+    std::string name;
+    std::string args;  // JSON text
+    bool operator==(const MatchCommand&) const = default;
+};
+
+struct MatchFrame {
+    InputState input;
+    std::vector<MatchCommand> commands;
+    bool operator==(const MatchFrame&) const = default;
+};
+
+// What the project's scripts and data say to the simulation, as one number: two machines that differ here would not
+// play the same game. factoria.json without what is of one machine or of a build.
+std::uint64_t project_data_hash();
+
+class NetMatch {
+public:
+    NetMatch(Replication::State& s, const MatchOptions& options);
+    ~NetMatch();
+    NetMatch(const NetMatch&) = delete;
+    NetMatch& operator=(const NetMatch&) = delete;
+
+    const MatchOptions& options() const { return options_; }
+    std::uint64_t data_hash() const { return dataHash_; }
+    std::uint32_t local_peer() const { return static_cast<std::uint32_t>(me_); }  // this machine's player number
+    std::vector<std::uint32_t> others() const;  // the players besides the host that are in, at the step being run
+
+    // ---- the engine's loop ----
+    bool steps(int steps);             // false: the frame runs its own steps (no match yet)
+    bool running() const { return phase_ == Phase::Running; }
+    bool owns_scene() const { return phase_ != Phase::Waiting; }  // its loads are not the replication's
+    bool replaying() const { return replaying_; }
+    bool in_step() const { return inStep_; }
+    bool holds_scene_change() const { return phase_ == Phase::Running && !applying_; }
+    void before_step();   // what happens at this step besides input: commands, a player that left
+    void scene_loaded();  // of the match's own loads
+
+    // ---- the session ----
+    void message(std::uint32_t peer, BitReader& in);  // of the host from a client, of a client from the host
+    void player_left(std::uint32_t peer);             // host: its connection closed
+    Result<void> command(std::string_view name, const Json& args);
+    Json info() const;
+
+private:
+    friend struct MatchTestAccess;
+    enum class Phase { Waiting, Starting, Running };
+    enum class Sub : std::uint8_t { Start = 1, Inputs, Drop, Hash, DesyncAsk, DesyncDump, DesyncResult };
+
+    struct Track {
+        std::deque<MatchFrame> frames;  // frames[i] is the one of step base + i
+        std::uint64_t base = 0;
+        std::uint64_t have() const { return base + frames.size(); }
+        const MatchFrame* at(std::uint64_t step) const {
+            return step >= base && step < have() ? &frames[static_cast<std::size_t>(step - base)] : nullptr;
+        }
+        bool playing = false;
+        std::uint64_t dropStep = ~std::uint64_t{0};  // from here on: neutral, and not waited for
+        std::uint32_t peer = 0;          // host: who it is
+        std::uint64_t advancedUs = 0;    // when a frame of its last arrived
+        std::uint64_t laggingToldUs = 0;
+    };
+
+    // The other end of a connection: on the host one per client, on a client the host.
+    struct Remote {
+        int player = 0;
+        std::array<std::uint64_t, kMaxPlayers> acked{};  // frames of each player it has
+        double rttMs = -1.0;
+        double otherRttMs = 0.0;  // client: the slowest other client's trip to the host
+        std::uint32_t theirSentMs = 0;
+        std::uint64_t heardUs = 0;
+        std::uint64_t step = 0;  // the step it was at
+    };
+
+    struct Shot {
+        std::uint64_t step = 0;  // taken before this step ran
+        std::unique_ptr<EngineSnapshot> snapshot;
+    };
+
+    struct Checkpoint {
+        std::uint64_t step = 0;
+        std::uint64_t hash = 0;
+        std::vector<EntityHash> entities;
+        bool sent = false;
+    };
+
+    // net_match.cpp
+    void host_wait();
+    void start_message(BitReader& in);
+    bool begin();
+    void frame(int steps);
+    bool roll_back();
+    bool can_advance() const;
+    std::uint64_t confirmed() const;  // steps below it have every input
+    int time_sync(int steps);
+    void adapt_delay();
+    void sample();
+    void run_step(bool replay);
+    bool capture_due() const;
+    void capture();
+    void trim();
+    MatchFrame used_frame(int player, std::uint64_t step) const;
+    void watch_players();
+    void drop_player(int player, std::uint64_t from);
+    void send();
+    void send_inputs(std::uint32_t peer, Remote& remote);
+    void receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in);
+    void send_to(std::uint32_t peer, const BitWriter& message, Delivery delivery);
+    bool host() const { return s_.role == SessionRole::Server; }
+    Remote* remote_of(std::uint32_t peer);
+
+    // net_desync.cpp
+    void checkpoint(std::uint64_t step);
+    void compare_hashes();
+    void hash_message(std::uint32_t peer, BitReader& in);
+    void desync_ask(BitReader& in);
+    void desync_dump(std::uint32_t peer, BitReader& in);
+    void desync_result(BitReader& in);
+    void desynced(std::uint64_t step, const std::string& text);
+    void send_result(std::uint64_t step, const std::string& text);
+    Json dump_entity(std::uint64_t step, const std::string& id);  // null: the step's snapshot is gone
+    Checkpoint* checkpoint_at(std::uint64_t step);
+
+    Replication::State& s_;
+    Engine::Impl& I_;
+    MatchOptions options_;
+    std::uint64_t dataHash_ = 0;
+    Phase phase_ = Phase::Waiting;
+    int me_ = 0;
+    int delay_ = 0;  // steps between an input being taken and it being played
+    std::uint64_t step_ = 0;  // the next step to run
+    std::array<Track, kMaxPlayers> tracks_;
+    std::map<std::uint32_t, Remote> remotes_;  // host: by peer id; client: one, key 0
+    std::map<std::uint64_t, std::array<MatchFrame, kMaxPlayers>> used_;  // by step, from the confirmed ones on
+    const std::array<MatchFrame, kMaxPlayers>* current_ = nullptr;       // of the step being run
+    std::uint64_t firstWrong_ = ~std::uint64_t{0};                       // a step run on a guess that was wrong
+    std::deque<Shot> shots_;
+    std::unique_ptr<EngineSnapshot> spare_;
+    bool noSnapshots_ = false;  // the game cannot be taken back: it waits for every input, as lockstep does
+    std::unique_ptr<Input> framed_;  // what the game reads; this machine's devices stay in the engine's
+    std::vector<std::string> actions_;
+    std::vector<MatchCommand> queued_;  // asked for, not yet in a frame
+    std::uint64_t holdStep_ = 0;        // a scene change waits for every input below it
+    bool applying_ = false;             // the match's own scene load
+    bool replaying_ = false;
+    bool inStep_ = false;
+    int cooldown_ = 0;
+    std::uint64_t delayChangedUs_ = 0;
+    std::uint64_t stalledSinceUs_ = 0;
+    // Desyncs.
+    std::deque<Checkpoint> checkpoints_;
+    std::map<std::uint64_t, std::map<std::uint32_t, std::uint64_t>> theirHashes_;  // host: by step, by peer
+    std::optional<std::uint64_t> askedStep_;                                        // host: a dump is on its way
+    std::uint32_t askedPeer_ = 0;
+    std::uint64_t askedUs_ = 0;
+    std::string desync_;
+    std::uint64_t desyncStep_ = 0;
+    bool over_ = false;          // no more steps: the session ends at endUs_
+    std::uint64_t endUs_ = 0;    // late enough for the last message to leave
+    // What it costs (net.info).
+    std::uint64_t rollbacks_ = 0, replayedSteps_ = 0, stalls_ = 0, skipped_ = 0, extra_ = 0;
+    std::uint64_t longestRollback_ = 0;
+    double restoreMs_ = 0, replayMs_ = 0, stepMs_ = 0, captureMs_ = 0;
+    bool warnedBudget_ = false;
+};
+
+}  // namespace fa::net
