@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -689,4 +690,52 @@ TEST_CASE("snapshot arena: in blocks that grow (the web), the same allocator") {
     CHECK(std::string(arena->check()).empty());
     CHECK(arena->allocate(64u << 20) == nullptr);
     CHECK(std::string(arena->check()).empty());
+}
+
+namespace {
+// Sets an environment variable while it lives.
+struct ScopedEnv {
+    const char* name;
+    std::string before;
+    ScopedEnv(const char* variable, const char* value) : name(variable) {
+        if (const char* v = std::getenv(name)) before = v;
+        set(value);
+    }
+    ~ScopedEnv() { set(before.c_str()); }
+    void set(const char* value) const {
+#if defined(_WIN32)
+        _putenv_s(name, value);  // an empty value removes the variable
+#else
+        if (*value)
+            setenv(name, value, 1);
+        else
+            unsetenv(name);
+#endif
+    }
+};
+
+bool has_arena(const char* tag, bool exported) {
+    TestHost h(tag);
+    h.scripts.set_exported_player(exported);
+    REQUIRE(h.start());
+    return ScriptSnapshotAccess::available(h.scripts);
+}
+}  // namespace
+
+TEST_CASE("snapshot: FA_SCRIPT_ARENA is for tests, an exported game does not read it") {
+    bool byDefault = false;
+    {
+        const ScopedEnv env("FA_SCRIPT_ARENA", "");
+        byDefault = has_arena("snap_env_default", false);
+    }
+    {
+        const ScopedEnv env("FA_SCRIPT_ARENA", "1");
+        CHECK(has_arena("snap_env_on", false));
+        CHECK(has_arena("snap_env_on_exported", true) == byDefault);
+    }
+    {
+        const ScopedEnv env("FA_SCRIPT_ARENA", "0");
+        CHECK_FALSE(has_arena("snap_env_off", false));
+        CHECK(has_arena("snap_env_off_exported", true) == byDefault);
+    }
 }
