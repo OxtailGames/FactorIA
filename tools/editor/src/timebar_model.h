@@ -32,8 +32,8 @@ bool timebar_read_prefs(const char* line, TimebarPrefs& prefs);
 struct TimebarMark {
     std::string name;
     std::uint64_t step = 0;
-    float at = 0.0f;           // 0 = the oldest step kept, 1 = the newest; a moment outside them sits at that end
-    double secondsAgo = 0.0;   // before the newest moment; negative: after it (taken on a game that went on differently)
+    float at = 0.0f;          // 0 = the oldest step kept, 1 = the newest; a moment outside them sits at that end
+    double secondsAgo = 0.0;  // before the newest moment; negative: after it (taken on a game that went on differently)
     bool beforeReach = false;  // older than anything the ring still holds
 };
 
@@ -95,7 +95,7 @@ private:
     std::vector<TimebarMark> marks_;
     std::vector<std::string> names_;
     std::optional<TimebarRequest> asked_;
-    std::vector<std::uint64_t> edits_;        // steps with an edit that is part of the newest moment
+    std::vector<std::uint64_t> edits_;         // steps with an edit that is part of the newest moment
     std::optional<std::uint64_t> editedPast_;  // an edit made while looking back, on that step
     bool told_ = false;
 };

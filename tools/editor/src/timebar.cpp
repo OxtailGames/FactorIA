@@ -132,7 +132,8 @@ void Editor::draw_timebar_slider(float width) {
     if (ImGui::IsItemActivated()) pause();  // a drag stops the game at what it shows
     if (ImGui::IsItemActive()) timebarDragging_ = true;
     if (moved) timebar_.ask_step(timebar_.step_at(v));
-    ImGui::SetItemTooltip("%s\nDrag to take the game back (F8: one step).", timebar_.reach_text().c_str());
+    ImGui::SetItemTooltip("%s%s%s\nDrag to take the game back (F8: one step).", why.c_str(), why.empty() ? "" : "\n",
+                          timebar_.reach_text().c_str());
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
     const std::vector<TimebarMark> marks = timebar_.marks();  // a popup below may forget one
@@ -201,8 +202,7 @@ void Editor::draw_timebar_mark_row(const TimebarMark& m) {
         if (ImGui::Button(forget)) {
             if (timebarForget_ == m.name) {  // the second click: a forgotten moment cannot be had back
                 timebarForget_.clear();
-                const CommandResult r =
-                    engine_->commands().call("play.forget", Json::object({{"name", m.name}}));
+                const CommandResult r = engine_->commands().call("play.forget", Json::object({{"name", m.name}}));
                 if (!r.ok) notify("Could not forget it: " + command_error_text(r.error), 2);
                 timebar_read();
             } else {
@@ -249,8 +249,8 @@ void Editor::draw_timebar_popup(bool withBar) {
     at_track("timebar:keep-past");
     bool changed = false;
     ImGui::SetNextItemWidth(100.0f);
-    changed |= ImGui::InputDouble("Seconds", &timebarPrefs_.seconds, 0.0, 0.0, "%.0f",
-                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    changed |=
+        ImGui::InputDouble("Seconds", &timebarPrefs_.seconds, 0.0, 0.0, "%.0f", ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::SetNextItemWidth(100.0f);
     changed |= ImGui::InputDouble("Memory limit (MB)", &timebarPrefs_.memoryMB, 0.0, 0.0, "%.0f",
                                   ImGuiInputTextFlags_EnterReturnsTrue);
@@ -269,7 +269,8 @@ void Editor::draw_timebar_popup(bool withBar) {
 
 void Editor::draw_timebar() {
     const ImGuiStyle& st = ImGui::GetStyle();
-    const float fixed = button_width("Keep this moment") + button_width("Moments") + when_width() + 3 * st.ItemSpacing.x;
+    const float fixed =
+        button_width("Keep this moment") + button_width("Moments") + when_width() + 3 * st.ItemSpacing.x;
     // What the toolbar draws after the bar (measured last frame) keeps its place.
     const float slider = std::min(ImGui::GetContentRegionAvail().x - timebarRestW_ - fixed, kSliderMax);
     const bool compact = slider < kSliderMin;

@@ -85,8 +85,7 @@ TEST_CASE("time bar: reach, positions and marks") {
 
 TEST_CASE("time bar: why it cannot be used") {
     TimebarModel m;
-    m.update(Json::object({{"snapshots", Json::array()},
-                           {"rewind", Json::object({{"enabled", false}, {"step", 5u}})}}),
+    m.update(Json::object({{"snapshots", Json::array()}, {"rewind", Json::object({{"enabled", false}, {"step", 5u}})}}),
              kDt);
     CHECK_FALSE(m.kept());
     CHECK_FALSE(m.draggable());
@@ -98,7 +97,7 @@ TEST_CASE("time bar: why it cannot be used") {
     refused["rewind"]["unavailable"] = "cannot take the game back: a network session is running";
     m.update(refused, kDt);
     CHECK(m.why() == "Cannot take the game back: a network session is running");
-    CHECK(m.draggable());  // what was kept before is still there
+    CHECK(m.draggable());   // what was kept before is still there
     m.update(Json(), kDt);  // no engine answer at all
     CHECK_FALSE(m.kept());
 }

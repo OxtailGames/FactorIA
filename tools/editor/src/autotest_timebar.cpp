@@ -17,8 +17,8 @@ using namespace at_support;
 void Editor::at_section_TB(AtScript& at) {
     AT_SCRIPT_LOCALS(at)
     struct Seen {
-        float x = 0;       // where the player was at the newest moment
-        float back = 0;    // ... and at the moment dragged to
+        float x = 0;     // where the player was at the newest moment
+        float back = 0;  // ... and at the moment dragged to
         std::uint64_t step = 0, mark = 0;
         bool drag = false;  // the point clicked is inside the popup: a popup has to open first
     };
@@ -88,9 +88,7 @@ void Editor::at_section_TB(AtScript& at) {
         at_check(!engine_->rewind_status()["rewind"].value("enabled", true), "no past is kept while editing");
         play();
     });
-    step(2, [this, wait_for] {
-        wait_for([this] { return timebar_.reach_seconds() >= 1.5; });
-    });
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.reach_seconds() >= 1.5; }); });
     step(2, [this, shown] {
         at_check(timebar_.draggable() && !timebar_.looking_back(), "while playing the bar reaches back");
         at_check(shown("timebar:bar") || shown("toolbar:timebar"), "the bar or its button is in the toolbar");
@@ -104,14 +102,10 @@ void Editor::at_section_TB(AtScript& at) {
                  "Keep this moment adds a mark named \"moment 1\"");
         if (!timebar_.marks().empty()) seen->mark = timebar_.marks()[0].step;
     });
-    step(2, [this, seen, wait_for] {
-        wait_for([this, seen] { return timebar_.now() >= seen->mark + 40; });
-    });
+    step(2, [this, seen, wait_for] { wait_for([this, seen] { return timebar_.now() >= seen->mark + 40; }); });
 
     // A spawn made while playing: not part of any earlier moment.
-    step(2, [this] {
-        pause();
-    });
+    step(2, [this] { pause(); });
     step(3, [this, seen, player_x] {
         seen->x = player_x();
         seen->step = timebar_.now();
@@ -121,9 +115,7 @@ void Editor::at_section_TB(AtScript& at) {
     step(3, [this] { at_check(!selected().is_null(), "an entity spawned while paused is selected"); });
 
     drag("timebar:newest", "timebar:oldest");
-    step(2, [this, wait_for] {
-        wait_for([this] { return timebar_.now() == timebar_.oldest(); });
-    });
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.now() == timebar_.oldest(); }); });
     step(3, [this, seen, player_x] {
         seen->back = player_x();
         at_check(play_ == PlayState::Paused, "a drag leaves the game paused");
@@ -139,9 +131,7 @@ void Editor::at_section_TB(AtScript& at) {
     snap("editor_timebar_back.png");
 
     drag("timebar:oldest", "timebar:newest");
-    step(2, [this, wait_for] {
-        wait_for([this] { return !timebar_.looking_back(); });
-    });
+    step(2, [this, wait_for] { wait_for([this] { return !timebar_.looking_back(); }); });
     step(3, [this, seen, player_x] {
         at_check(engine_->fixed_step_index() == seen->step && player_x() == seen->x,
                  "dragging back to the right end shows the newest moment as it was");
@@ -149,17 +139,13 @@ void Editor::at_section_TB(AtScript& at) {
     });
 
     key(SAPP_KEYCODE_F8);
-    step(3, [this, seen] {
-        at_check(engine_->fixed_step_index() + 1 == seen->step, "F8 shows the step before");
-    });
+    step(3, [this, seen] { at_check(engine_->fixed_step_index() + 1 == seen->step, "F8 shows the step before"); });
     key(SAPP_KEYCODE_F8);
     step(3, [this, seen] { at_check(engine_->fixed_step_index() + 2 == seen->step, "F8 again, one more"); });
 
     // The mark: a click goes there, and the newest moment stays reachable.
     tap("timebar:mark:moment 1", "toolbar:timebar");
-    step(2, [this, seen, wait_for] {
-        wait_for([this, seen] { return timebar_.now() == seen->mark; });
-    });
+    step(2, [this, seen, wait_for] { wait_for([this, seen] { return timebar_.now() == seen->mark; }); });
     step(3, [this, seen] {
         at_check(engine_->fixed_step_index() == seen->mark && timebar_.latest() == seen->step,
                  "a click on a mark shows its moment and keeps what came after");
@@ -209,9 +195,7 @@ void Editor::at_section_TB(AtScript& at) {
     click("menu:play");
     step(3, [] {});
     click("menu:play-keep-past");
-    step(2, [this, wait_for] {
-        wait_for([this] { return timebar_.draggable(); });
-    });
+    step(2, [this, wait_for] { wait_for([this] { return timebar_.draggable(); }); });
     step(3, [this, project_file] {
         const Result<std::string> project = fs::read_text(project_file("factoria.json"));
         at_check(project && project.value().find("rewind") == std::string::npos,

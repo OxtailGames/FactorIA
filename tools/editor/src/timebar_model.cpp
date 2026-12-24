@@ -98,7 +98,8 @@ std::string TimebarModel::when(std::uint64_t step) const {
     const bool before = step < latest_;
     const double s = static_cast<double>(before ? latest_ - step : step - latest_) * fixedDt_;
     // Under a second two decimals, or one step back would read as none.
-    return s < 1.0 ? std::format("{}{:.2f} s", before ? "-" : "+", s) : std::format("{}{:.1f} s", before ? "-" : "+", s);
+    return s < 1.0 ? std::format("{}{:.2f} s", before ? "-" : "+", s)
+                   : std::format("{}{:.1f} s", before ? "-" : "+", s);
 }
 
 std::string TimebarModel::reach_text() const {

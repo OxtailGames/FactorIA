@@ -18,9 +18,20 @@ Two ways, which work together:
 | `play.restore {name}` | Back to that snapshot. |
 | `play.restore {secondsAgo}` or `{step}` | Back to any step the rewind still reaches. Needs `runtime.rewind`. |
 | `play.snapshots` | The names kept, and how far back the rewind goes (`oldestStep`, `reachSeconds`, `bytes`). |
+| `play.rename {name, to}` | Gives a snapshot another name. |
 | `play.forget {name}` or `{all: true}` | Drops snapshots. |
 
+With `keepLater: true`, `play.restore` only looks: the game as it was before the call is kept, so a later call can go
+forward again (with `step`, up to `latestStep` of `play.snapshots`) until the game runs, which goes on from the moment
+shown.
+
 They work the same in a live preview and headless (`factoria run --headless`, `serve`, MCP, tests).
+
+## In the editor
+
+While you play, the toolbar has a time bar: drag it to take the game back, keep and name moments, F8 for one step back.
+The editor keeps the last 10 seconds for it, without `runtime.rewind` and without touching `factoria.json`. See
+[EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#going-back-while-you-play).
 
 ## From a script
 
@@ -98,6 +109,7 @@ the point the game returns to calls its `onEnded` again, once. A very long recor
 those steps read the sound as it is now. After the restore the loops that should be playing play, and the others stop.
 
 `play.restore` by name empties the ring (what it held led to another game). Going back by step drops what came after.
+With `keepLater` neither happens until the game runs again.
 
 ## What it costs
 
