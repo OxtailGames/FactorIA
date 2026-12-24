@@ -180,8 +180,10 @@ void Renderer::Impl::free_stereo_images() {
     mirrorActive = false;
 }
 
-// `src` (the part `region` of it, in uv: x, y, width, height) over the whole of `dst`.
-void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label) {
+// `src` (the part `region` of it, in uv: x, y, width, height) over the whole of `dst`, stored as `src` is (GL: bottom row
+// first). `decode`: `dst` is an sRGB format, which encodes what is written to it.
+void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label,
+                               bool decode) {
     PassDesc p = pass_into(dst, label);
     p.colorLoad = gpu::LoadAction::DontCare;
     p.colorStore = gpu::StoreAction::Store;
@@ -194,13 +196,14 @@ void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Ve
     b.samplers[SMP_blit_smp] = gpu.sampler(SamplerKind::Linear);
     cl.set_bindings(b);
     blit_blit_vs_params_t u{};
+    u.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;  // 0 turns the picture upside down on GL
     u.region[0] = region.x;
     u.region[1] = region.y;
     u.region[2] = region.z;
     u.region[3] = region.w;
     apply_uniforms(cl, UB_blit_blit_vs_params, u);
     blit_blit_fs_params_t fu{};
-    fu.encode[0] = encode ? 1.0f : 0.0f;
+    fu.encode[0] = decode ? -1.0f : encode ? 1.0f : 0.0f;
     apply_uniforms(cl, UB_blit_blit_fs_params, fu);
     cl.draw(0, 3, 1);
     cl.end_pass();
@@ -300,6 +303,52 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         }
     }
     eyesDrawn = true;
+    ++eyesSerial;
+}
+
+// ---- the copy of the eyes into a headset's images (xr_graphics.cpp) -------------------------------------------------
+
+RendererDeviceAccess::EyePictures RendererDeviceAccess::eye_pictures(const Renderer& renderer) {
+    EyePictures out;
+    const Renderer::Impl* im = renderer.impl_.get();
+    if (!im || !im->eyesDrawn || !im->stereoView) return out;
+    // Without the dynamic resolution's part of the scale: a step of it does not remake the headset's images.
+    const float scale = im->renderBaseScale > 0.0f ? im->renderBaseScale : 1.0f;
+    const auto side = [scale](int px) { return std::max(1, static_cast<int>(std::lround(double(px) * scale))); };
+    out.serial = im->eyesSerial;
+    out.width = side(im->stereoView->width);
+    out.height = side(im->stereoView->height);
+    return out;
+}
+
+bool RendererDeviceAccess::copy_eye(Renderer& renderer, int eye, gpu::Image image, gpu::View dst,
+                                    gpu::PixelFormat format, int width, int height) {
+    Renderer::Impl* im = renderer.impl_.get();
+    if (!im || !im->eyesDrawn || eye < 0 || eye > 1) return false;
+    Target target;
+    target.colorAtt = dst;
+    target.w = width;
+    target.h = height;
+    target.format.color = format;
+    // The eye's picture holds display values and `format` is an sRGB one: the same bytes end up in the image.
+    im->blit_into(target, im->eyeImage[std::size_t(eye)].texView, false, Vec4{}, "eye-submit", true);
+    // The explicit backends track states: RENDER_TARGET / COLOR_ATTACHMENT_OPTIMAL is what the runtime takes back.
+    const gpu::Backend backend = im->gpu.device().backend();
+    if (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan) {
+        const gpu::NativeUse use{image, {}, gpu::NativeState::RenderTarget};
+        gpu::CommandList& list = im->gpu.commands();
+        if (list.begin_native({&use, 1})) {
+            if (Result<void> r = list.end_native(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
+        }
+    }
+    return true;
+}
+
+void RendererDeviceAccess::commit(Renderer& renderer) {
+    Renderer::Impl* im = renderer.impl_.get();
+    if (!im || !im->gpu.has_device()) return;
+    im->gpu.commit_frame();
+    im->gpu.note_commit();
 }
 
 }  // namespace fa

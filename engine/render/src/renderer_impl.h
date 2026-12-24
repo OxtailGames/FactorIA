@@ -1127,6 +1127,7 @@ struct Renderer::Impl {
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
     Target mirrorImage;                      // what the window shows in a stereo frame
     bool eyesDrawn = false;                  // eyeImage holds pictures
+    std::uint64_t eyesSerial = 0;            // grows with each frame drawn in two eyes (RendererDeviceAccess)
     bool mirrorActive = false;               // the finished picture of the frame is mirrorImage
     bool warnedStereoHead = false;
     struct StereoExposure {  // the first eye's adapted exposure, used by both
@@ -1140,7 +1141,7 @@ struct Renderer::Impl {
     void plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame, const std::vector<std::uint64_t>& shows);
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
-    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label);
+    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false);
     // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
     // the panel's own plane), which has no clip rectangles.
     void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label);

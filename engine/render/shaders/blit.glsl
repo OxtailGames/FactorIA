@@ -95,7 +95,7 @@ void main() {
 layout(binding=0) uniform texture2D tex;
 layout(binding=0) uniform sampler smp;
 layout(binding=1) uniform blit_fs_params {
-    vec4 encode;    // as in fs (the readback of a final pass picture, x = 0, copies its display values as they are)
+    vec4 encode;    // as in fs (the readback of a final pass picture, x = 0, copies its display values as they are); x = -1 decodes them
     vec4 hdr;       // as in fs (not read here: the copy keeps the source's range)
     vec4 sharp;     // as in fs (the sharp-bilinear read of the low-resolution stage image)
 };
@@ -110,6 +110,10 @@ void main() {
         // Premultiplied (a world capture drawn on a transparent background): encode the straight colour, then multiply back.
         float a = encode.y > 0.5 ? max(c.a, 1e-5) : 1.0;
         c.rgb = fa_linear_to_srgb(c.rgb / a) * a;
+    } else if (encode.x < -0.5) {
+        // The target encodes what is written to it (an sRGB format): the display values are decoded here, so that the
+        // target holds the same bytes as the source (an eye into a headset's image, design/XR.md, "Images").
+        c.rgb = fa_srgb_to_linear(c.rgb);
     }
     frag_color = c;
 }

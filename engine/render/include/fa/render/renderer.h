@@ -55,6 +55,10 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/world.h"
 
+namespace fa::gpu {
+struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)
+}
+
 namespace fa {
 
 struct ImageF;
@@ -222,6 +226,9 @@ struct RendererDesc {
     bool asyncCompute = true;
     bool multiThreadRecording = true;
     NativeWindowHandle nativeWindow;  // D3d12 and Vulkan without `headless`: the window to make the swapchain on
+    // D3d12 and Vulkan: what the device has to be made like for a headset runtime (XrGraphics::adapter_request,
+    // fa/render/xr_graphics.h). Null: the usual device.
+    std::shared_ptr<const gpu::AdapterRequest> gpuAdapter;
     // D3d12 and Vulkan without `headless`: the present mode of their swapchain (true: FIFO / sync interval 1). The
     // sokol backends follow the platform's (app_set_vsync).
     bool vsync = true;

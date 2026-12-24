@@ -633,6 +633,7 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         } else {
             gpu::DeviceInit init;
             init.environment.defaults = gpu::environment_defaults_of(env);
+            init.adapter = desc.gpuAdapter;
             // NVIDIA Streamline (DLSS) takes part in making a Direct3D 12 or Vulkan device: its hook must be registered before the device
             // exists. It does nothing where the GPU is not NVIDIA or the library is not installed (Windows only).
             // Upscalers (M89): the vendor SDKs, frame generation and low latency take part in making a device only where the player has them.

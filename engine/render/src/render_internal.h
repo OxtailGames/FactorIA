@@ -2962,5 +2962,19 @@ struct RendererDeviceAccess {
     // with the default options (a Vulkan device with VulkanOptions::queues OtherFamilies, so MoltenVK has a compute queue
     // of its own). Kept until such an init takes it; null forgets it. Render thread.
     static void set_next_device(std::unique_ptr<gpu::Device> device);
+    // Two eyes, for xr_graphics.cpp (render thread). The pictures of the last frame drawn in two eyes: `serial` grows
+    // with each such frame (0: there is none), and the size is the one an image of an eye takes.
+    struct EyePictures {
+        std::uint64_t serial = 0;
+        int width = 0, height = 0;
+    };
+    static EyePictures eye_pictures(const Renderer& renderer);
+    // Records in the frame's list a copy of eye `eye` (0 left, 1 right) over the whole of `image`, of an sRGB format,
+    // through its colour attachment view `dst`, and leaves it in the state a headset runtime takes it back in. False
+    // when there is no eye picture.
+    static bool copy_eye(Renderer& renderer, int eye, gpu::Image image, gpu::View dst, gpu::PixelFormat format,
+                         int width, int height);
+    // Submits what copy_eye recorded (as capture() does).
+    static void commit(Renderer& renderer);
 };
 }  // namespace fa
