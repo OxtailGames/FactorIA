@@ -34,6 +34,8 @@ struct EngineSnapshot::Data {
     Input input;
     UiSystem ui;
     AudioImage audio;
+    // Working list of the voices the engine's own loops hold now (capture leaves them out, restore keeps them).
+    mutable std::vector<VoiceId> engineVoices;
     Json sceneProps;
     std::map<std::string, std::set<std::string>> dialogueSeen;
     CrowdSystem::Saved crowds;
@@ -55,6 +57,9 @@ struct EngineSnapshot::Data {
     std::unordered_map<std::uint64_t, TileRulesRuntime::State> tileRules;
     std::uint64_t tileRulesPass = 0;
 
+    // The voices of the loops the engine runs by itself: the weather's beds and the engine, skid and wind of the
+    // vehicles. Their owners start and stop them from the World, so a snapshot does not hold them.
+    static void engine_voices(const Engine::Impl& I, std::vector<VoiceId>& out);
     void take(Engine::Impl& I);
     void put(Engine::Impl& I, const RestoreOptions& options) const;
     std::size_t bytes() const;
@@ -74,6 +79,15 @@ bool EngineSnapshot::empty() const { return !data_ || !data_->valid; }
 std::size_t EngineSnapshot::bytes() const { return empty() ? 0 : data_->bytes(); }
 std::uint64_t EngineSnapshot::step() const { return empty() ? 0 : data_->step; }
 double EngineSnapshot::time() const { return empty() ? 0.0 : data_->time; }
+
+void EngineSnapshot::Data::engine_voices(const Engine::Impl& I, std::vector<VoiceId>& out) {
+    out.clear();
+    for (const auto& slot : I.weatherAudio.slots_)
+        if (slot.voice) out.push_back(slot.voice);
+    for (const auto& [key, car] : I.vehiclePresentation.cars_)
+        for (const auto& loop : car.loops)
+            if (loop.voice) out.push_back(loop.voice);
+}
 
 std::size_t EngineSnapshot::Data::bytes() const {
     std::size_t n = sizeof(Data) + sizeof(Input) + world.bytes() + physics.bytes() + scripts.bytes() + audio.bytes();
@@ -96,7 +110,8 @@ void EngineSnapshot::Data::take(Engine::Impl& I) {
     PhysicsSnapshotAccess::capture(I.physics, physics);
     input = I.input;
     ui.copy_state_from(I.ui);
-    I.audio.capture(audio);
+    engine_voices(I, engineVoices);
+    I.audio.capture(audio, engineVoices);
     if (sceneProps != I.sceneProps) sceneProps = I.sceneProps;  // a Json copy allocates even when nothing changed
     dialogueSeen = I.dialogueSeen;
     I.crowds.save(crowds);
@@ -156,23 +171,22 @@ void EngineSnapshot::Data::put(Engine::Impl& I, const RestoreOptions& options) c
     I.liveLipSync.clear();
 
     // The voices of the weather and the vehicles are theirs and go on; their timers were of a later time.
-    std::vector<VoiceId> keep;
-    for (const auto& slot : I.weatherAudio.slots_)
-        if (slot.voice) keep.push_back(slot.voice);
+    engine_voices(I, engineVoices);
     for (auto& [key, car] : I.vehiclePresentation.cars_) {
         car.rumbledAt = -1.0;
         for (auto& loop : car.loops) {
             loop.retryAt = 0.0;
             loop.silentSince = -1.0;
-            if (loop.voice) keep.push_back(loop.voice);
         }
     }
     I.vehiclePresentation.compression_.clear();
-    I.audio.restore(audio, keep);
+    I.audio.restore(audio, engineVoices);
 
     if (I.renderer) {
         I.renderer->debug().clear();
         I.renderStale = true;
+        // The cameras camera.screenToWorld and the UI's world projection read before the next frame (nothing is drawn).
+        I.renderer->update(I.world);
     } else {
         I.cpuCameras.refresh(I.world, I.camera_target());  // what camera.screenToWorld reads before the next frame
     }

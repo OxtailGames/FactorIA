@@ -18,7 +18,6 @@ namespace {
 using fa::test_sources::body_of;
 using fa::test_sources::closing;
 using fa::test_sources::code_of;
-using fa::test_sources::words;
 
 const char* const kHowTo =
     "Say what Engine::restore does with it: captured (copy it in EngineSnapshot::Data::take and put, src/snapshot.cpp, "
@@ -45,20 +44,35 @@ void check_listed(const std::string& klass, const std::string& body, std::initia
     fa::test_sources::check_members(klass, body, all, kHowTo);
 }
 
-// The words of the function whose definition starts with `signature`.
-std::set<std::string> words_of(const std::string& code, const std::string& signature) {
+// The body of the function whose definition starts with `signature`.
+std::string function_of(const std::string& code, const std::string& signature) {
     const std::size_t at = code.find(signature);
     REQUIRE_MESSAGE(at != std::string::npos, "no " << signature);
     const std::size_t open = code.find('{', code.find(')', at));
-    const std::vector<std::string> w = words(code.substr(open, closing(code, open) - open));
-    return {w.begin(), w.end()};
+    return code.substr(open, closing(code, open) - open);
 }
 
-void check_named(const std::set<std::string>& in, const char* where, const char* names) {
+// Whether `text` holds `part` as whole words (no letter, digit or '_' before or after it).
+bool has(const std::string& text, const std::string& part) {
+    for (std::size_t at = text.find(part); at != std::string::npos; at = text.find(part, at + 1)) {
+        const std::size_t end = at + part.size();
+        const bool starts =
+            at == 0 || !fa::test_sources::word_char(part.front()) || !fa::test_sources::word_char(text[at - 1]);
+        const bool ends =
+            end >= text.size() || !fa::test_sources::word_char(part.back()) || !fa::test_sources::word_char(text[end]);
+        if (starts && ends) return true;
+    }
+    return false;
+}
+
+// Every name is used in `body` as a member of the running system (`owner` + name: "I." for the engine's own, "->" or
+// "." for what hangs from one of its systems). The bare word is not enough: the snapshot's field has the same name, so
+// a capture or a restore that forgot the running side would still name it.
+void check_named(const std::string& body, const char* where, const std::string& owner, const char* names) {
     std::istringstream list(names);
     for (std::string name; list >> name;) {
-        INFO(name << " is listed as captured and is not named in " << where);
-        CHECK(in.count(name) == 1);
+        INFO(name << " is listed as captured and " << where << " does not use " << owner << name);
+        CHECK(has(body, owner + name));
     }
 }
 
@@ -76,12 +90,12 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
     const char* captured =
         "world physics scripts input ui audio sceneProps dialogueSeen crowds vehicles splines footprints levelGeometry "
         "splineMeshes tileRules accumulator interpAlpha fixedStep";
-    std::set<std::string> taken = words_of(source, "void EngineSnapshot::Data::take(");
-    taken.merge(words_of(source, "Result<void> Engine::capture("));
-    std::set<std::string> put = words_of(source, "void EngineSnapshot::Data::put(");
-    put.merge(words_of(source, "Result<void> Engine::restore("));
-    check_named(taken, "the capture", captured);
-    check_named(put, "the restore", captured);
+    const std::string taken =
+        function_of(source, "void EngineSnapshot::Data::take(") + function_of(source, "Result<void> Engine::capture(");
+    const std::string put =
+        function_of(source, "void EngineSnapshot::Data::put(") + function_of(source, "Result<void> Engine::restore(");
+    check_named(taken, "the capture", "I.", captured);
+    check_named(put, "the restore", "I.", captured);
 
     check_listed(
         "Engine::Impl", impl,
@@ -130,11 +144,11 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
 
 TEST_CASE("snapshot members: every system of the loop is accounted for") {
     const std::string source = code_of("engine/runtime/src/snapshot.cpp");
-    const std::set<std::string> taken = words_of(source, "void EngineSnapshot::Data::take(");
-    const std::set<std::string> put = words_of(source, "void EngineSnapshot::Data::put(");
+    const std::string taken = function_of(source, "void EngineSnapshot::Data::take(");
+    const std::string put = function_of(source, "void EngineSnapshot::Data::put(");
     auto copied = [&](const char* names) {
-        check_named(taken, "EngineSnapshot::Data::take", names);
-        check_named(put, "EngineSnapshot::Data::put", names);
+        check_named(taken, "EngineSnapshot::Data::take", ".", names);
+        check_named(put, "EngineSnapshot::Data::put", ".", names);
     };
 
     // ---- vehicles: the wheeled, tracked, hovering, flying and floating families keep their state in the components
@@ -164,8 +178,8 @@ TEST_CASE("snapshot members: every system of the loop is accounted for") {
                   {"rebuilt", "blockers blockerSig collected cands byOrder owners drawn"},
                   {"left: counters and a warning said once", "gridBuilds lastAgents lastCandidates warnedMesh"}});
     const char* saved = "order lastCount spawnCounter hurry dist";
-    check_named(words_of(crowdSource, "void CrowdSystem::save("), "CrowdSystem::save", saved);
-    check_named(words_of(crowdSource, "void CrowdSystem::load("), "CrowdSystem::load", saved);
+    check_named(function_of(crowdSource, "void CrowdSystem::save("), "CrowdSystem::save", "->", saved);
+    check_named(function_of(crowdSource, "void CrowdSystem::load("), "CrowdSystem::load", "->", saved);
     check_listed(
         "CrowdSystem::Impl::State", body_of(crowd, "State"),
         {{"captured (Saved)", saved},
@@ -215,8 +229,14 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
         "dragCandFrom_ dropRules_ worldDrop_ dragImage_ lastDragPos_ lastDragTarget_ lastDragAccepts_ lastPointer_ "
         "manualAt_ scriptTooltips_ worldTooltip_ tooltipRest_ tooltipDelay_ tooltipShown_ tooltipManual_ "
         "tooltipAnchor_ tooltipTarget_ tooltipManualContent_";
-    check_named(words_of(code_of("engine/ui/src/ui_state.cpp"), "void UiSystem::copy_state_from("),
-                "UiSystem::copy_state_from", carried);
+    // Both sides of each assignment: the member of this one and the same one of the other.
+    const std::string copy = function_of(code_of("engine/ui/src/ui_state.cpp"), "void UiSystem::copy_state_from(");
+    check_named(copy, "UiSystem::copy_state_from", "other.", carried);
+    std::istringstream names(carried);
+    for (std::string name; names >> name;) {
+        INFO(name << " is not assigned in UiSystem::copy_state_from");
+        CHECK(has(copy, name + " ="));
+    }
     check_listed("UiSystem", body_of(code_of("engine/ui/include/fa/ui/ui.h"), "UiSystem"),
                  {{"captured (copy_state_from)", carried},
                   {"left: hooks and what the host gave",
@@ -231,8 +251,9 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
     // (VoiceTap is how the parser names `std::unique_ptr<VoiceTap[]> taps`)
     check_listed(
         "Audio::Impl", body_of(code_of("engine/audio/src/audio.cpp"), "Audio::Impl"),
-        {{"captured: the looping sounds, the music and its layers, and which voice each AudioSource holds (AudioImage)",
-          "voices ents musicVoice musicPath musicPersist layers nextVoice layerVolume"},
+        {{"captured: the looping sounds and where they are, the music and its layers, which voice each AudioSource "
+          "holds and the ends not yet reported (AudioImage)",
+          "voices ents musicVoice musicPath musicPersist layers layerVolume shots ended"},
          {"the restore's own: ids of loops started again, voices parked while steps are played again",
           "alias parked replaying"},
          {"left: the mixer, the device and the queue of commands to it",
@@ -248,10 +269,10 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
          {"left: what is heard now", "listenerVel lastListenerPos haveLastListener lastWorld clockWorld rayBudget "
                                      "rayReserved rayPlan occlusionProbe staleLogged hrtfWarned channelWarned "
                                      "failedLogged"},
+         {"left: new voices go on taking new ids (scripts get the recorded ones in a step played again)", "nextVoice"},
          {"left: a recording of the output, the test log of plays and working buffers",
-          "rec recording recRate recRing recLostWarned recWarned shots shotCapWarned playLog playSeq playDropped "
-          "nullBuf "
-          "ended"}});
+          "rec recording recRate recRing recLostWarned recWarned shotCapWarned playLog playSeq playDropped "
+          "nullBuf"}});
 }
 
 #endif

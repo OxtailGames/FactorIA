@@ -7,6 +7,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/snapshot.h"
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/weather.h"
 
@@ -242,5 +243,34 @@ TEST_CASE("weather audio: the thunder follows the Weather's strength at the came
     CHECK(thunder_volume(1.0f) == doctest::Approx(1.0f));
     CHECK(thunder_volume(0.25f) == doctest::Approx(0.25f));
     CHECK(thunder_volume(0.0f) == doctest::Approx(0.0f));
+    e.shutdown();
+}
+
+TEST_CASE("weather audio: a restore neither doubles the bed nor takes it for a sound of the game's") {
+    TempProject p("restore");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(p.config(), nullptr, &err), err);
+    const auto enable = [&e](bool on) { e.world().each<Weather>([on](Entity, Weather& w) { w.enabled = on; }); };
+    e.step(90);
+    EngineSnapshot snap;
+    REQUIRE(e.capture(snap).ok());
+    // The bed that played at the capture is gone, and nothing owns it: it must not come back on its own.
+    enable(false);
+    e.step(150);
+    REQUIRE(loops_of(e, "assets/sfx/rain.wav") == 0);
+    REQUIRE(e.restore(snap).ok());
+    e.step(30);
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);
+    // And with another bed playing in its place.
+    enable(false);
+    e.step(150);
+    enable(true);
+    e.step(90);
+    REQUIRE(loops_of(e, "assets/sfx/rain.wav") == 1);
+    REQUIRE(e.restore(snap).ok());
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);
+    e.step(30);
+    CHECK(loops_of(e, "assets/sfx/rain.wav") == 1);
     e.shutdown();
 }

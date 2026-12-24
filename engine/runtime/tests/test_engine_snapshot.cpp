@@ -3,16 +3,22 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <memory>
 #include <random>
 #include <string>
 #include <vector>
 
 #include "doctest.h"
 #include "fa/core/fs.h"
+#include "fa/audio/audio.h"
+#include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/physics/snapshot.h"
+#include "fa/platform/speech.h"
+#include "fa/render/renderer.h"
 #include "fa_test_paths.h"
 #include "fa/runtime/engine.h"
+#include "fa/scene/components_world.h"
 #include "fa/scene/world_snapshot.h"
 
 using namespace fa;
@@ -487,4 +493,264 @@ TEST_CASE("runtime.scriptClock fixed: a timer fires at the same step whatever th
         CHECK(evaluated(g.e, "world.find('game').position.y > 10") == "true");
     }
     CHECK(seen[0] == seen[1]);
+}
+
+// ---- sounds, speech, commands, cameras and part of a frame ------------------------------------------------------------
+
+namespace {
+
+// A silent mono wave of one second.
+std::string one_second_wave() {
+    constexpr std::uint32_t kSamples = 44100;
+    std::string b;
+    const auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) b.push_back(static_cast<char>((v >> (8 * i)) & 0xff));
+    };
+    const auto u16 = [&](std::uint16_t v) {
+        b.push_back(static_cast<char>(v & 0xff));
+        b.push_back(static_cast<char>(v >> 8));
+    };
+    b += "RIFF";
+    u32(36 + kSamples * 2);
+    b += "WAVEfmt ";
+    u32(16);
+    u16(1);
+    u16(1);
+    u32(44100);
+    u32(88200);
+    u16(2);
+    u16(16);
+    b += "data";
+    u32(kSamples * 2);
+    b.append(std::size_t(kSamples) * 2, '\0');
+    return b;
+}
+
+std::function<void(const RewindProject&)> with_sound(const char* runtime, const char* script) {
+    return [runtime, script](const RewindProject& p) {
+        with_runtime(runtime, script)(p);
+        p.write("tone.wav", one_second_wave());
+    };
+}
+
+const char* kEndedScript = R"JS(
+import { Behaviour, audio } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.count = 0; this.ended = 0; }
+    onFixedUpdate() {
+        if (++this.count === 5) audio.play("tone.wav", { onEnded: () => this.ended++ });
+        this.entity.position = { x: this.ended, y: 0 };
+    }
+}
+)JS";
+
+const char* kAnswersScript = R"JS(
+import { Behaviour, audio } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.count = 0; this.alive = 0; this.first = 0; this.second = 0; }
+    onFixedUpdate() {
+        if (++this.count === 5) this.first = audio.play("tone.wav");
+        if (this.count === 33) this.second = audio.play("tone.wav");
+        if (this.count > 5 && audio.setVoiceVolume(this.first, 1)) this.alive++;
+        this.entity.position = { x: this.alive, y: this.second, z: audio.activeVoices().length };
+    }
+}
+)JS";
+
+const char* kLoopScript = R"JS(
+import { Behaviour, audio } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.count = 0; }
+    onFixedUpdate() { if (++this.count === 50) audio.play("tone.wav", { loop: true }); }
+}
+)JS";
+
+const char* kOutsideScript = R"JS(
+import { Behaviour, fa, ui } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.count = 0; }
+    onFixedUpdate() {
+        if (++this.count === 40) { ui.speak("hello"); fa.call("platform.state"); }
+    }
+}
+)JS";
+
+std::string position_of_game(Engine& e) {
+    return evaluated(e, "const p = world.find('game').position; p.x + '/' + p.y + '/' + p.z");
+}
+
+}  // namespace
+
+TEST_CASE("rewind: a sound that ends after the capture tells onEnded again, once") {
+    {
+        Game g("", with_sound("{}", kEndedScript));
+        Engine& e = g.e;
+        e.step(10);
+        EngineSnapshot snap;
+        capture_ok(e, snap);
+        e.audio().advance_null_device(2.0);
+        e.step(3);
+        CHECK(evaluated(e, "world.find('game').position.x") == "1");
+        restore_ok(e, snap);
+        e.step(3);
+        CHECK(evaluated(e, "world.find('game').position.x") == "1");
+        e.step(60);
+        CHECK(evaluated(e, "world.find('game').position.x") == "1");
+    }
+    // Through the ring: the replayed steps hear the end where it was heard, and nothing tells it a second time.
+    Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kEndedScript));
+    Engine& e = g.e;
+    e.step(10);
+    e.audio().advance_null_device(2.0);
+    e.step(30);
+    CHECK(evaluated(e, "world.find('game').position.x") == "1");
+    call_ok(e, "play.restore", {{"step", 20}});
+    CHECK(evaluated(e, "world.find('game').position.x") == "1");
+    e.audio().advance_null_device(2.0);
+    e.step(10);
+    CHECK(evaluated(e, "world.find('game').position.x") == "1");
+}
+
+TEST_CASE("rewind: replayed steps read the sound answers the first run read") {
+    Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kAnswersScript));
+    Engine& e = g.e;
+    e.step(35);
+    const std::string first = position_of_game(e);
+    e.step(5);
+    e.audio().advance_null_device(2.0);  // both sounds end
+    e.step(20);
+    call_ok(e, "play.restore", {{"step", 35}});
+    CHECK(position_of_game(e) == first);
+}
+
+TEST_CASE("rewind: a loop started after the key plays on without a cut") {
+    Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kLoopScript));
+    Engine& e = g.e;
+    e.step(80);
+    const Json before = e.audio().active_voices();
+    REQUIRE(before.size() == 1);
+    call_ok(e, "play.restore", {{"step", 55}});
+    const Json after = e.audio().active_voices();
+    REQUIRE(after.size() == 1);
+    CHECK(after[0]["id"] == before[0]["id"]);
+}
+
+TEST_CASE("engine snapshot: a loop started again keeps its place in space") {
+    Game g("", with_sound("{}", kLoopScript));
+    Engine& e = g.e;
+    e.step(5);
+    PlayParams params;
+    params.loop = true;
+    SpatialSound sound;
+    sound.dopplerLevel = 1.0f;  // (a sound something follows: the others keep their volume and pan)
+    const VoiceId voice = e.audio().play_at(e.world(), "tone.wav", params, {3, 1, 0}, sound);
+    REQUIRE(voice != 0);
+    EngineSnapshot snap;
+    capture_ok(e, snap);
+    e.audio().stop(voice);
+    e.step(1);
+    restore_ok(e, snap);
+    AudioImage image;
+    e.audio().capture(image);
+    REQUIRE(image.loops.size() == 1);
+    CHECK(image.loops[0].placed);
+    CHECK(image.loops[0].position.x == 3.0f);
+}
+
+TEST_CASE("rewind: replayed steps say nothing and leave the game at nothing") {
+    Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kOutsideScript));
+    Engine& e = g.e;
+    int calls = 0;
+    auto counter = std::make_shared<CommandInterceptor>();
+    counter->wants = [&calls](std::string_view name) {
+        if (name == "platform.state") ++calls;
+        return false;
+    };
+    e.commands().set_interceptor(counter);
+    e.step(50);
+    CHECK(e.speech().spoken().size() == 1);
+    CHECK(calls == 1);
+    call_ok(e, "play.restore", {{"step", 45}});  // replays steps 31 to 45
+    CHECK(e.speech().spoken().size() == 1);
+    CHECK(calls == 1);
+    e.commands().set_interceptor(nullptr);
+}
+
+TEST_CASE("engine snapshot: queries see the cameras of the restored world before anything is drawn") {
+    Game g;
+    Engine& e = g.e;
+    e.step(10);
+    REQUIRE(e.renderer() != nullptr);
+    const Vec3 before = e.renderer()->screen_to_world({40, 30}, 10.0f);
+    EngineSnapshot snap;
+    capture_ok(e, snap);
+    CHECK(evaluated(e, "world.find('cam').position = [7, 5, 20]; true") == "true");
+    e.step(2);
+    CHECK(e.renderer()->screen_to_world({40, 30}, 10.0f).x != doctest::Approx(before.x));
+    restore_ok(e, snap);
+    const Vec3 after = e.renderer()->screen_to_world({40, 30}, 10.0f);
+    CHECK(after.x == doctest::Approx(before.x));
+    CHECK(after.y == doctest::Approx(before.y));
+    CHECK(after.z == doctest::Approx(before.z));
+}
+
+TEST_CASE("play.snapshot: a refused capture keeps the snapshot that had the name") {
+    Game g;
+    Engine& e = g.e;
+    e.step(30);
+    call_ok(e, "play.snapshot", {{"name", "before"}});
+    const Entity streamed = e.world().create("streamed");
+    e.world().add<StreamedWorld>(streamed);
+    CHECK(refused(e, "play.snapshot", {{"name", "before"}}).find("StreamedWorld") != std::string::npos);
+    e.world().get<StreamedWorld>(streamed)->enabled = false;
+    CHECK(call_ok(e, "play.restore", {{"name", "before"}})["step"] == 30);
+}
+
+TEST_CASE("rewind ring: part of a frame that a rewind stopped in is replayed by the next one") {
+    Game g("", with_runtime(R"({"rewind": {"seconds": 30, "every": 30}})"));
+    Engine& e = g.e;
+    const auto frame = [&e] { e.frame(3 * kFixedDt + kFixedDt * 1e-3); };
+    const auto rewind = [&e](std::uint64_t step) {
+        call_ok(e, "play.restore", Json::object({{"step", step}}));
+        std::erase_if(e.world().events().game, [](const GameEvent& g) { return g.name == "app.restored"; });
+        REQUIRE(e.fixed_step_index() == step);
+    };
+    std::map<std::uint64_t, State> seen;
+    for (int i = 0; i < 60; ++i) {
+        frame();
+        seen[e.fixed_step_index()] = state_of(e);
+    }
+    REQUIRE(seen.count(96) == 1);
+    rewind(100);  // one step into the frame that ran steps 100 to 102
+    const State middle = state_of(e);
+    for (int i = 0; i < 4; ++i) {
+        frame();
+        seen[e.fixed_step_index()] = state_of(e);
+    }
+    REQUIRE(e.fixed_step_index() == 112);
+    rewind(106);
+    CHECK(state_of(e).world == seen[106].world);
+    CHECK(state_of(e).physics == seen[106].physics);
+    rewind(100);
+    CHECK(state_of(e).world == middle.world);
+    CHECK(state_of(e).physics == middle.physics);
+    rewind(96);
+    CHECK(state_of(e).world == seen[96].world);
+    CHECK(state_of(e).physics == seen[96].physics);
+
+    // With no new capture after the rewind (a StreamedWorld refuses it), the next one replays that part of a frame.
+    rewind(95);
+    rewind(92);
+    for (int i = 0; i < 10; ++i) frame();  // 122
+    rewind(100);
+    const Entity cam = e.world().find("cam");
+    e.world().add<StreamedWorld>(cam);
+    frame();  // 103
+    const std::uint64_t physics = state_of(e).physics;
+    const std::string position = position_of_game(e);
+    frame();  // 106
+    e.world().remove<StreamedWorld>(cam);
+    rewind(103);
+    CHECK(state_of(e).physics == physics);
+    CHECK(position_of_game(e) == position);
 }

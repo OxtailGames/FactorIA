@@ -64,10 +64,10 @@ struct ScriptSnapshotAccess {
     // dispatch_platform) hand over again what arrived after the capture, each at the step it arrived.
     static Result<void> restore(ScriptSystem& scripts, const ScriptImage& image);
 
-    // No image older than `oldest` will be restored: the record drops what only those would need.
     // What restore() would refuse, without touching anything; it also commits the memory the restore needs, so a
     // restore() right after it does not fail.
     static Result<void> can_restore(ScriptSystem& scripts, const ScriptImage& image);
+    // No image older than `oldest` will be restored: the record drops what only those would need.
     static void forget_before(ScriptSystem& scripts, const ScriptImage& oldest);
 
     // What a replay or another machine would not repeat: loaded project code that reads the wall clock (Date.now(),

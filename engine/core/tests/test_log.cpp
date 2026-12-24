@@ -123,3 +123,23 @@ TEST_CASE("log: entries carry the computer's wall-clock time") {
     clear_recent_logs();
     set_log_format(LogFormat::Text);
 }
+
+TEST_CASE("log: a LogMute drops what its thread logs again, not a new error nor another thread's lines") {
+    set_log_format(LogFormat::None);
+    clear_recent_logs();
+    FA_ERROR("t", "known");
+    {
+        const LogMute mute;
+        FA_ERROR("t", "known");
+        FA_WARN("t", "quiet");
+        FA_ERROR("t", "new one");
+        std::thread([] { FA_WARN("t", "another thread"); }).join();
+    }
+    const auto logs = recent_logs();
+    REQUIRE(logs.size() == 3);
+    CHECK(logs[0].message == "known");
+    CHECK(logs[1].message == "new one");
+    CHECK(logs[2].message == "another thread");
+    clear_recent_logs();
+    set_log_format(LogFormat::Text);
+}

@@ -350,7 +350,7 @@ that already copy themselves (World: `fa/scene/world_snapshot.h`; physics: `fa/p
   the loop calls (vehicles, crowds, splines, tile rules, buoyancy, footprints, level geometry, weather audio, UI, audio)
   and fails when one is added: copy it in `EngineSnapshot::Data::take` and `put`, or say there why it is rebuilt (a cache)
   or left. State that steps read and that lives outside the World must be captured: "300 steps after a restore equal the
-  first time" (`tests/test_snapshot.cpp`) compares the World and physics hashes at every step.
+  first time" (`tests/test_engine_snapshot.cpp`) compares the World and physics hashes at every step.
 - **A restore happens whole or not at all:** every refusal is checked before the first part is touched. Order: World,
   physics, scripts, the runtime's own.
 - **Between frames or between fixed steps only.** `Engine::simulate_step()` is the body of the loop of `run_frame`. A

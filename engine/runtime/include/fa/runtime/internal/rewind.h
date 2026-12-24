@@ -51,7 +51,8 @@ private:
         Input input;
         double dt = 0.0, interpAlpha = 0.0;
         int steps = 0;
-        bool bare = false;  // a fixed step run on its own (Engine::simulate_step)
+        bool bare = false;     // a fixed step run on its own (Engine::simulate_step)
+        bool partial = false;  // a frame a rewind stopped inside: its first `steps` steps, without the frame's end
     };
     struct Key {
         std::unique_ptr<EngineSnapshot> snapshot;
@@ -73,8 +74,9 @@ private:
     void forget_record();  // the scripts' record drops what no snapshot kept here needs
     Result<Json> restore_named(const std::string& name);
     Result<Json> to_step(std::uint64_t step);
-    void replay(const Frame& frame, std::uint64_t stepsLeft);
-    Json went_back(const Json& kept, Json result);  // kept state written back and game.on("restored")
+    void replay(const Frame& frame);
+    std::unique_ptr<EngineSnapshot> spare_snapshot();  // an image to capture into
+    Json went_back(const Json& kept, Json result);     // kept state written back and game.on("restored")
 
     Engine::Impl& I;
     std::deque<Key> keys_;

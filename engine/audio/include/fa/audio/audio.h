@@ -221,11 +221,21 @@ using AudioOcclusionProbe = std::function<bool(World&, const AudioOcclusionRay&)
 // What sounds at one moment as the game side knows it, for an engine that goes back to an earlier step
 // (fa/runtime/snapshot.h). Not the mixer's state: Audio::restore() makes the voices match it.
 struct AudioImage {
-    struct Loop {  // a looping sound a script or the engine started
+    struct Loop {  // a looping sound a script started
         VoiceId id = 0;
         std::string path, source, bus;
         float volume = 1.0f, pitch = 1.0f, pan = 0.0f;
         int priority = 128;
+        bool notify = false;                   // played with onEnded
+        float lowpass = 0.0f, occGain = 1.0f;  // the voice's own shaping (occlusion)
+        // Set for a sound played at a place (play_at) that still follows the listener: where it is, how it moves and
+        // what doppler and occlusion had made of it.
+        bool placed = false;
+        Vec3 position{}, velocity{};
+        float dopplerLevel = 0.0f, basePitch = 1.0f, logPitch = 0.0f;
+        bool occlusion = false;
+        std::int32_t occlusionMask = -1;
+        float occlusionGain = 0.4f, occlusionLowpass = 1500.0f, blocked = 0.0f;
     };
     struct Layer {
         std::string name, path;
@@ -238,9 +248,9 @@ struct AudioImage {
         std::uint32_t plays = 0;
         bool started = false;
     };
-    VoiceId nextVoice = 1;  // voices from this one on started after the capture
     std::vector<Loop> loops;
-    std::string music;  // "" = none, or music layers
+    std::vector<VoiceId> notify;  // voices with onEnded that had not reported their end yet
+    std::string music;            // "" = none, or music layers
     float musicVolume = 1.0f;
     bool musicPersist = false;
     std::vector<Layer> layers;
@@ -516,7 +526,9 @@ public:
     struct Impl;
 
     // ---- going back to an earlier step (fa/runtime/snapshot.h)
-    void capture(AudioImage& into) const;
+    // `engineOwned`: the voices of the engine's own loops (weather beds, vehicles). Their owners run them, so they are
+    // not part of the image (and restore() takes the same list as `keep`).
+    void capture(AudioImage& into, const std::vector<VoiceId>& engineOwned = {}) const;
     // Makes what sounds match `image`: its loops and its music play (a loop that ended is started again and keeps answering
     // to the id it had), loops started after the capture stop, one-shots ring out. Voices in `keep` are left alone: the
     // engine's own loops follow the world by themselves.
@@ -524,6 +536,12 @@ public:
     // While on, steps already run are played again: a one-shot that starts is silent for its whole life, nothing is logged in
     // the play history, and a looping sound that was playing before restore() is taken up again instead of starting over.
     void set_replaying(bool on);
+    bool replaying() const;
+    // A played-again step was told the first time that its sound was voice `asked`; it is `now` this time. Calls with
+    // `asked` reach `now`, unless `asked` still sounds (then they keep reaching the one that is heard).
+    void alias_voice(VoiceId asked, VoiceId now);
+    // Puts an end that take_ended_voices() handed out back in the queue, for a later call.
+    void requeue_ended(VoiceId voice);
 
 private:
     friend struct AudioTestAccess;

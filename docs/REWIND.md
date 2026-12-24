@@ -79,13 +79,23 @@ export default class Hero extends Behaviour {
 | `every` | 30 | A capture every this many fixed steps. Fewer makes going back faster and takes more memory. |
 | `memoryMB` | 128 | The most the ring takes. When it is full the oldest go first, so it reaches less than `seconds`. |
 
+`bytes`, and with it `memoryMB`, leaves out the text kept by component fields, the input, the UI and the scene's
+properties, so a capture can take somewhat more. One capture larger than `memoryMB` is kept anyway.
+
 The engine keeps a capture every `every` steps and the input of every frame between them. Going back restores the
 nearest capture before the step and runs the frames again with the recorded input. Without `runtime.rewind` this costs
 nothing.
 
-A replayed frame repeats nothing that leaves the game: no log lines or script errors already shown, no one-shot sounds,
-no rumble, no requests (`platform`, `http.fetch`, WebSocket messages, `storage` writes: the scripts get the recorded
-answers). After the restore the loops that should be playing play, and the others stop.
+A replayed frame repeats nothing that leaves the game: no log lines or script errors already shown (an error that only
+the replay raises is logged), no one-shot sounds, no speech (`ui.speak`), no rumble, no requests (`platform`,
+`http.fetch`, WebSocket messages, `storage` writes: the scripts get the recorded answers). `fa.call` of a command that
+reaches outside the game (`platform.*`, or one that writes a file) is not run again and answers what it answered; the
+others are part of the step and run again.
+
+The sound goes on in real time, so a replayed step reads what the first run read from `audio.play` (the voice id),
+`audio.setVoiceVolume` (whether the voice still played), `audio.activeVoices` and `onEnded`. A sound that ended after
+the point the game returns to calls its `onEnded` again, once. A very long record of these answers drops its oldest, and
+those steps read the sound as it is now. After the restore the loops that should be playing play, and the others stop.
 
 `play.restore` by name empties the ring (what it held led to another game). Going back by step drops what came after.
 
@@ -119,12 +129,14 @@ it early.
 
 **Goes back:** entities and components, physics (bodies, contacts, joints, ragdolls, vehicles, buoyancy), script
 variables, closures, timers, tweens, promises and `wait()`, `rng`, the engine clock, particles, crowds, spline
-followers, tile rules, the input, the focus and press of the UI, looping sounds.
+followers, tile rules, the input, the focus and press of the UI, the looping sounds that scripts and `AudioSource`s
+play. A loop that had stopped starts again from its beginning, at its place and with its filter.
 
 **Does not go back:**
 
 - what `storage` saved, and what was sent, bought or unlocked outside the game;
-- one-shot sounds, the position of adaptive music, bus volumes and mix snapshots;
+- one-shot sounds, the position of adaptive music, bus volumes and mix snapshots (and what a script reads of them);
+- the loops of the weather and of vehicles are not kept: they follow the world as it is after the restore;
 - the player's settings: language, graphics, volume;
 - skid marks and splashes on the ground, what video players and live microphones are doing;
 - a plugin's own state;

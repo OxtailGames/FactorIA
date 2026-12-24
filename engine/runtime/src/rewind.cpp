@@ -27,8 +27,10 @@ struct Resimulation {
     explicit Resimulation(Engine::Impl& impl) : I(impl) {
         I.resimulating = true;
         I.audio.set_replaying(true);
+        I.self->speech().set_replaying(true);
     }
     ~Resimulation() {
+        I.self->speech().set_replaying(false);
         I.audio.set_replaying(false);
         I.input.stop_all_rumble();
         I.resimulating = false;
@@ -67,15 +69,7 @@ void PlayRewind::frame_starts() {
     if (!captureDue_ && !keys_.empty() && I.fixedStep < keys_.back().snapshot->step() + every) return;
 
     const std::uint64_t next = firstFrame_ + frames_.size();
-    std::unique_ptr<EngineSnapshot> shot;
-    if (!keys_.empty() && keys_.back().frame == next) {  // two captures with no frame between them: the later one
-        shot = std::move(keys_.back().snapshot);
-        keys_.pop_back();
-    } else if (spareSnapshot_) {
-        shot = std::move(spareSnapshot_);
-    } else {
-        shot = std::make_unique<EngineSnapshot>();
-    }
+    std::unique_ptr<EngineSnapshot> shot = spare_snapshot();
     if (Result<void> ok = I.self->capture(*shot); !ok) {
         unavailable_ = ok.error().message;  // tried again next frame
         spareSnapshot_ = std::move(shot);
@@ -83,8 +77,17 @@ void PlayRewind::frame_starts() {
     }
     unavailable_.clear();
     captureDue_ = false;
-    keys_.push_back({std::move(shot), next});
+    if (!keys_.empty() && keys_.back().frame == next) {  // two captures with no frame between them: the later one
+        std::swap(keys_.back().snapshot, shot);
+        spareSnapshot_ = std::move(shot);
+    } else {
+        keys_.push_back({std::move(shot), next});
+    }
     revision_ = I.world.revision();
+}
+
+std::unique_ptr<EngineSnapshot> PlayRewind::spare_snapshot() {
+    return spareSnapshot_ ? std::move(spareSnapshot_) : std::make_unique<EngineSnapshot>();
 }
 
 void PlayRewind::frame_input(double dt, int fixedSteps, bool bareStep) {
@@ -95,6 +98,7 @@ void PlayRewind::frame_input(double dt, int fixedSteps, bool bareStep) {
     f->interpAlpha = I.interpAlpha;
     f->steps = fixedSteps;
     f->bare = bareStep;
+    f->partial = false;
     frames_.push_back(std::move(f));
 }
 
@@ -186,10 +190,12 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
     if (at == named_.end() && named_.size() >= kMaxNamed)
         return Error{std::format("there are already {} snapshots", kMaxNamed),
                      "drop one with play.forget {\"name\": ...} or all with play.forget {\"all\": true}"};
-    std::unique_ptr<EngineSnapshot> shot =
-        at == named_.end() ? std::make_unique<EngineSnapshot>() : std::move(at->second);
-    if (at != named_.end()) named_.erase(at);
-    if (Result<void> ok = I.self->capture(*shot); !ok) return ok.error();
+    // Into a spare image: a refused capture leaves the snapshot of that name as it was.
+    std::unique_ptr<EngineSnapshot> shot = spare_snapshot();
+    if (Result<void> ok = I.self->capture(*shot); !ok) {
+        spareSnapshot_ = std::move(shot);
+        return ok.error();
+    }
 
     Json result = describe(*shot);
     result["name"] = name;
@@ -203,7 +209,12 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
         issues.push_back(std::move(j));
     }
     result["issues"] = std::move(issues);
-    named_.emplace(name, std::move(shot));
+    if (at == named_.end()) {
+        named_.emplace(name, std::move(shot));
+    } else {
+        std::swap(at->second, shot);
+        spareSnapshot_ = std::move(shot);
+    }
     return result;
 }
 
@@ -249,7 +260,7 @@ Json PlayRewind::went_back(const Json& kept, Json result) {
     return result;
 }
 
-void PlayRewind::replay(const Frame& f, std::uint64_t stepsLeft) {
+void PlayRewind::replay(const Frame& f) {
     I.input = f.input;
     I.interpAlpha = f.interpAlpha;
     const jobs::OwnerScope jobScope(&I.jobOwner);
@@ -258,11 +269,11 @@ void PlayRewind::replay(const Frame& f, std::uint64_t stepsLeft) {
         I.simulate_step();
         I.world.flush();
         I.inFrame = false;
-    } else if (stepsLeft >= static_cast<std::uint64_t>(f.steps)) {
+    } else if (!f.partial) {
         I.run_frame(f.dt, f.steps);
     } else {
-        I.frame_begin(f.dt, false, static_cast<int>(stepsLeft));
-        for (std::uint64_t i = 0; i < stepsLeft; ++i) I.simulate_step();
+        I.frame_begin(f.dt, false, f.steps);
+        for (int i = 0; i < f.steps; ++i) I.simulate_step();
         I.world.flush();
         I.inFrame = false;
     }
@@ -290,24 +301,32 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
     const Json kept = ScriptSnapshotAccess::kept_state(I.scripts);
     liveInput_ = I.input;
     liveUi_.copy_state_from(I.ui);
+    // Already on: the restore then keeps the loops it would stop aside, for the played-again steps to take up.
+    I.audio.set_replaying(true);
     restoring_ = true;
     const Result<void> ok = I.self->restore(*keys_[at].snapshot);
     restoring_ = false;
-    if (!ok) return ok.error();
+    if (!ok) {
+        I.audio.set_replaying(false);
+        return ok.error();
+    }
 
     const std::uint64_t from = I.fixedStep;
     std::size_t i = static_cast<std::size_t>(keys_[at].frame - firstFrame_);
-    std::size_t keep = i;  // the frames that are still this game's past
     {
         const Resimulation again(I);
         while (I.fixedStep < step && i < frames_.size()) {
-            const Frame& f = *frames_[i++];
+            Frame& f = *frames_[i++];
             const std::uint64_t left = step - I.fixedStep;
-            if (f.bare || left >= static_cast<std::uint64_t>(f.steps)) keep = i;
-            replay(f, left);
+            if (!f.bare && left < static_cast<std::uint64_t>(f.steps)) {
+                // The step asked for is inside this frame: what stays of it in the game's past is the steps run now.
+                f.steps = static_cast<int>(left);
+                f.partial = true;
+            }
+            replay(f);
         }
     }
-    frames_.resize(keep);
+    frames_.resize(i);  // the frames that are still this game's past
     keys_.resize(at + 1);
     captureDue_ = true;
     I.input = liveInput_;
