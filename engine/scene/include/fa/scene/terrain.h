@@ -175,6 +175,8 @@ struct TerrainHeights {
     // `holesVersion` and remembers the rectangle, so the GPU texture takes only that part (as mark_dirty does for the heights).
     // A bump of `holesVersion` made any other way (the mask replaced, an undo that creates the mask) has no rectangle.
     void mark_holes_dirty(TerrainRect rect);
+    // Says that the whole mask was replaced: a new `holesVersion` with no rectangle.
+    void holes_replaced() { holesVersion = holesRewind_.next(holesVersion); }
     // The cells written since `sinceVersion` (a `holesVersion` a reader saw): false when it is not known (history too short, or a
     // bump with no rectangle in between: take the whole mask); true with `out` empty when nothing changed.
     bool holes_dirty_since(std::uint64_t sinceVersion, TerrainRect& out) const;

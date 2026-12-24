@@ -890,7 +890,7 @@ void load_planes(TerrainHeights& h, const Terrain3D& t, const World& world, Enti
         h.holesSource = t.holes;
         h.holes.clear();
         h.holesUnsaved = false;
-        ++h.holesVersion;
+        h.holes_replaced();
         if (!t.holes.empty()) {
             auto bytes = fs::read_bytes(t.holes);
             if (!bytes) {

@@ -836,6 +836,14 @@ TEST_CASE("snapshot: terrain goes back to the version it had, and the next edits
     CHECK_FALSE(live->dirty_since(other, r));
     CHECK(live->at(5, 2) != 500);
 
+    // Another mask file after a restore takes a number no reader saw, as a brush does.
+    w.get<Terrain3D>(s.ground)->holes = "missing_b.png";
+    const std::uint64_t undoneMask = w.terrain().heights(w, s.ground)->holesVersion;
+    REQUIRE(restore(snap, w).ok());
+    w.get<Terrain3D>(s.ground)->holes = "missing_c.png";
+    CHECK(w.terrain().heights(w, s.ground)->holesVersion > undoneMask);
+    REQUIRE(restore(snap, w).ok());
+
     // Forgotten and restored: other memory, the same identity.
     w.terrain().clear();
     REQUIRE(restore(snap, w).ok());
@@ -921,6 +929,14 @@ TEST_CASE("snapshot: a warm capture of a World that did not grow allocates nothi
     WorldSnapshot snap;
     capture(s.world, snap);
     capture(s.world, snap);
+    {
+        audio_test::AllocCounter::Scope scope;
+        capture(s.world, snap);
+        CHECK(scope.count() == 0);
+    }
+    const auto ground = s.world.terrain().heights(s.world, s.ground);
+    ground->set(4, 4, 1234);
+    ground->mark_dirty({4, 4, 4, 4});
     {
         audio_test::AllocCounter::Scope scope;
         capture(s.world, snap);
