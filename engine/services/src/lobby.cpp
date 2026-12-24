@@ -383,6 +383,7 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         if (limit < 0) return bad("limit is a whole number from 1 to 50");
         if (!may_list(peer, nowUs))
             return deny(connection, rid, {"tooMany", "the list was asked for too often", "Wait a second."});
+        peer.seenUs = nowUs;  // somebody choosing a lobby is not an idle connection
         Json list = Json::array();
         for (const auto& [id, lobby] : lobbies_) {
             if (list.size() >= std::size_t(limit)) break;
@@ -443,8 +444,19 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             return lobby.listed && matches(lobby.data, data) && (players == 0 || lobby.maxPlayers == players);
         };
         // Already where a quick match would put it: leaving and coming back would only be noise to the others.
-        if (const auto mine = lobbies_.find(peer.lobby); mine != lobbies_.end() && fits(mine->second))
+        if (const auto mine = lobbies_.find(peer.lobby); mine != lobbies_.end() && fits(mine->second)) {
+            Member& member = mine->second.members.at(peer.member);
+            const bool renamed = message.contains("player") && member.name != player;
+            const bool redone = message.contains("memberData") && member.data != memberData;
+            if (renamed || redone) {
+                if (!mine->second.changes.take(nowUs, kChangesPerSecond, kChangeBurst))
+                    return deny(connection, rid, tooOften);
+                if (renamed) member.name = std::move(player);
+                if (redone) member.data = std::move(memberData);
+                changed(mine->first, mine->second, 0);
+            }
             return entered(mine->first, Json::object({{"created", false}}));
+        }
         for (auto& [id, lobby] : lobbies_) {
             if (lobby.game != peer.game || lobby.version != peer.version ||
                 lobby.members.size() >= std::size_t(lobby.maxPlayers) || !fits(lobby) || barred(lobby))
@@ -466,7 +478,9 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         return entered(id, Json::object({{"created", true}}));
     }
     if (op == "leave") {
-        if (peer.lobby != 0 && !may_move(peer, nowUs)) return deny(connection, rid, tooOften);
+        // Counted, never refused: one kept in a lobby it wants to be out of would be taken into the game when it starts.
+        // Nobody leaves more often than they enter, and entering is refused.
+        if (peer.lobby != 0) (void)may_move(peer, nowUs);
         leave(connection, peer, nowUs);
         return ok(connection, rid);
     }

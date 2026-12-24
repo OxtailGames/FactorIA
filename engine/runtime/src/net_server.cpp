@@ -158,6 +158,7 @@ void on_ready(State& s, Peer& peer, BitReader& in) {
     if (hash != s.game.netRoster.hash)
         return refuse(s, peer, "the scene '" + s.game.currentScene + "' differs between the server and the client");
     peer.ready = true;
+    peer.log.full = false;  // what waits for it goes out now: the next time it is away starts with room
 }
 
 void on_ack(State& s, Peer& peer, BitReader& in) {

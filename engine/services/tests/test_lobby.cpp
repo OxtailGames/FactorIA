@@ -254,7 +254,24 @@ TEST_CASE("net lobby: going in and out of lobbies is limited per connection and 
             rig.at_once(c, op("quick"));
             rig.at_once(c, op("leave"));
         }
-    CHECK(rig.count(a, "lobby") - before <= 40);
+    CHECK(rig.count(a, "lobby") - before <= 40 + int(crowd.size()));  // the last leave of each is never refused
+}
+
+TEST_CASE("net lobby: whoever wants to leave always can, however often it came in") {
+    Rig rig;
+    const u64 a = rig.open("com.example.game", "1", "one host"), b = rig.open("com.example.game", "1", "one host");
+    REQUIRE(rig.ask(a, op("create", {{"maxPlayers", 16}})).value("op", "") == "ok");
+    std::vector<u64> crowd;
+    for (int i = 0; i < 8; ++i) crowd.push_back(rig.open("com.example.game", "1", "one host"));
+    REQUIRE(rig.ask(b, op("quick")).value("op", "") == "ok");
+    for (const u64 c : crowd)  // the others of its address use up what they share
+        for (int i = 0; i < 10; ++i) {
+            rig.at_once(c, op("quick"));
+            rig.at_once(c, op("leave"));
+        }
+    rig.at_once(b, op("leave"));
+    CHECK(rig.last(b, "error").empty());
+    CHECK(code_of(rig.ask(b, op("chat", {{"text", "hi"}}))) == "notInLobby");
 }
 
 TEST_CASE("net lobby: a quick match for who is already where it would put them tells nobody") {
@@ -268,6 +285,13 @@ TEST_CASE("net lobby: a quick match for who is already where it would put them t
     CHECK(again["lobby"]["id"] == first["lobby"]["id"]);
     CHECK(again["you"] == 2);
     CHECK(rig.count(a, "lobby") == told);
+
+    // Unless it now calls itself something else.
+    const Json renamed = rig.ask(b, op("quick", {{"players", 4}, {"player", "Bo"}, {"memberData", {{"car", 3}}}}));
+    CHECK(renamed["created"] == false);
+    CHECK(renamed["lobby"]["members"][1]["name"] == "Bo");
+    CHECK(renamed["lobby"]["members"][1]["data"]["car"] == 3);
+    CHECK(rig.count(a, "lobby") == told + 1);
 }
 
 TEST_CASE("net lobby: a create or a quick match that is refused leaves the player where it was") {

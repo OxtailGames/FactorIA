@@ -497,6 +497,28 @@ TEST_CASE("net resume: what waits for a client that is away is bounded, and the 
     REQUIRE(client.news.size() == 256);
     CHECK(client.news.front() == 1);
     CHECK(client.news.back() == 256);
+
+    // Too many again between the link coming back and the world being there: the next absence starts with room.
+    client.news.clear();
+    client.reachable = false;
+    rig.cut(client);
+    rig.step(5);
+    client.reachable = true;
+    REQUIRE(rig.until([&] { return rig.server->net->peers().size() == 1; }));
+    REQUIRE_FALSE(client.net->joined());
+    for (int i = 1; i <= 300; ++i)
+        REQUIRE(static_cast<bool>(rig.server->net->call("news", Json{{"n", i}}, CallTarget::All)));
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(60);
+    client.news.clear();
+    client.reachable = false;
+    rig.cut(client);
+    rig.step(5);
+    REQUIRE(static_cast<bool>(rig.server->net->call("news", Json{{"n", 7}}, CallTarget::All)));
+    client.reachable = true;
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(30);
+    CHECK(client.news == std::vector<int>{7});
 }
 
 TEST_CASE("net resume: once the last way in has failed, the session ends when the last client leaves") {
