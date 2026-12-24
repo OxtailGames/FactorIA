@@ -92,15 +92,18 @@ const std::string* xr_own_mesh(const World& world, Entity entity) {
 
 std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
     std::vector<XrOriginProblem> out;
-    if (world.any<XRTracked>()) {
+    if (world.any<XRTracked>() || world.any<XRHand>()) {
         const Entity origin = xr_active_origin(world);
         for (Entity e : world.entities()) {
-            if (!world.get<XRTracked>(e)) continue;
+            const bool tracked = world.get<XRTracked>(e) != nullptr;
+            if (!tracked && !world.get<XRHand>(e)) continue;
             bool under = false;
             for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
                 under = under || world.get<XROrigin>(p) != nullptr;
             if (!under)
-                out.push_back({world.id_of(e), "XRTracked is not below an XROrigin, so nothing moves it",
+                out.push_back({world.id_of(e),
+                               std::string(tracked ? "XRTracked" : "XRHand") +
+                                   " is not below an XROrigin, so nothing moves it",
                                origin == kNullEntity
                                    ? "Add an entity with an XROrigin and make this one its child."
                                    : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});

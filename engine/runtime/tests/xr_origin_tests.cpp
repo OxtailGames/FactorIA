@@ -399,6 +399,7 @@ TEST_CASE("xr origin: what cannot work is said when the scene loads") {
     XrGame game(R"({"id":"a","components":{"Transform":{"scale":[1,2,1]},"XROrigin":{}},
         "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"orthographic"},"FollowCamera":{}}}]},
         {"id":"b","components":{"Transform":{},"XROrigin":{}}},
+        {"id":"lost","components":{"Transform":{},"XRHand":{}}},
         {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})");
     XR_INIT(e, game);
     std::string all;
@@ -409,7 +410,8 @@ TEST_CASE("xr origin: what cannot work is said when the scene loads") {
     CHECK(all.find("FollowCamera") != std::string::npos);
     CHECK(all.find("a second XROrigin") != std::string::npos);
     CHECK(all.find("no Camera below it") != std::string::npos);
-    CHECK(xr_origin_problems(e.world()).size() == 5);
+    CHECK(all.find("'lost': XRHand is not below an XROrigin") != std::string::npos);
+    CHECK(xr_origin_problems(e.world()).size() == 6);
 }
 
 TEST_CASE("xr replay: 300 steps of a walking headset play the same with no headset at all") {
