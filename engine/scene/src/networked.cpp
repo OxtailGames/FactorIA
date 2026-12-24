@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 
+#include "fa/core/hash.h"
 #include "fa/core/strings.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -187,15 +188,32 @@ std::vector<NetProblem> networked_problems(const World& world, Entity e, const N
     return problems;
 }
 
-std::vector<std::string> collect_net_roster(World& world) {
-    std::vector<std::string> ids;
-    world.each<Networked>([&](Entity e, Networked&) {
-        const EntityInfo* info = world.get<EntityInfo>(e);
-        if (!info || info->scriptSpawned || info->streamedCell || info->streamedProxy) return;
-        ids.push_back(info->id);
+bool network_placed(World& world, Entity e) {
+    const Networked* n = world.get<Networked>(e);
+    return n && n->remote;
+}
+
+NetRoster collect_net_roster(World& world) {
+    NetRoster out;
+    world.each<EntityInfo>([&](Entity e, EntityInfo& info) {
+        out.sceneEntities.push_back(e.bits());
+        if (info.scriptSpawned || info.streamedCell || info.streamedProxy) return;
+        if (world.get<Networked>(e)) out.ids.push_back(info.id);
     });
-    std::sort(ids.begin(), ids.end());
-    return ids;
+    std::sort(out.sceneEntities.begin(), out.sceneEntities.end());
+    std::sort(out.ids.begin(), out.ids.end());
+    std::string text;
+    for (const std::string& id : out.ids) {
+        const Networked* n = world.get<Networked>(world.find_by_id(id));
+        text += id;
+        text += '\n';
+        if (n) text += n->fields.dump() + n->precision.dump() + "\n";
+    }
+    Sha256 sha;
+    sha.update(text.data(), text.size());
+    const auto digest = sha.finish();
+    for (std::size_t i = 0; i < 8; ++i) out.hash = (out.hash << 8) | digest[i];
+    return out;
 }
 
 void register_networked_components(TypeRegistry& r) {

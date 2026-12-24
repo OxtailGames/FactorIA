@@ -62,9 +62,19 @@ std::vector<NetField> resolve_net_fields(const Json& fields, const Json& precisi
                                          std::vector<NetProblem>* problems = nullptr);
 // Every problem of one entity's Networked component: its names, and what the entity does not have.
 std::vector<NetProblem> networked_problems(const World& world, Entity e, const Networked& net);
-// The entities of a just loaded scene that carry Networked, by stable id in byte order: their net ids are 1, 2, ...
-// on every machine that loaded the same scene, so no name is ever sent. Spawned and streamed entities are left out.
-std::vector<std::string> collect_net_roster(World& world);
+// What two machines that loaded the same scene agree on without sending a name, and what a session needs to tell a
+// scene entity from a spawned one. Taken right after the load.
+// A replica whose server says where it is (Networked::remote): physics follows it instead of moving it.
+bool network_placed(World& world, Entity e);
+
+struct NetRoster {
+    // The entities with Networked, by stable id in byte order: their net ids are 1, 2, ... on every such machine.
+    // Spawned and streamed entities are left out.
+    std::vector<std::string> ids;
+    std::vector<std::uint64_t> sceneEntities;  // Entity::bits() of every entity of the loaded scene, ascending
+    std::uint64_t hash = 0;                    // of the ids and what each one replicates
+};
+NetRoster collect_net_roster(World& world);
 
 void register_networked_components(TypeRegistry& registry);
 

@@ -626,6 +626,8 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     // The cameras the first queries of the scripts (camera.worldToScreen in onStart, before any frame ends) answer with are the new
     // scene's, not the previous scene's or none at all. A renderer has its own, refreshed where the frame is drawn.
     if (!renderer) cpuCameras.refresh(world, camera_target());
+    netRoster = collect_net_roster(world);  // before the scripts add to the scene
+    if (netSession) netSession->scene_loaded();
     scripts.on_scene_loaded();
     if (loader) loader->scene_loaded();  // files read ahead for this load are dropped at the next one
     if (renderer) renderer->debug().clear();
@@ -993,6 +995,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::InputSample);
         tick_background_loads();  // scene.preload / assets.preload / async scene.load: this frame's share, then their handles hear it
         scripts.dispatch_platform();
+        if (netSession) netSession->receive();
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
@@ -1008,6 +1011,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
+        if (netSession) netSession->before_step();
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
         prepare_bone_attachments(world);
@@ -1211,6 +1215,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             scripts.dispatch_events();
         }
         world.advance_clock(fixedDt);
+        if (netSession) netSession->after_step();
         input.end_fixed_step();  // what this step saw is taken: the next one gets only what arrives from now on
         ++fixedStep;
     }
@@ -1994,6 +1999,7 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.netSession.reset();
     I.netHub.clear();           // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
     // are dropped. Other engines' jobs keep running: the pool joins its threads when the last engine stops it.

@@ -1,0 +1,458 @@
+// Replication between engines in one process (docs/MULTIPLAYER.md): a server and its clients over the memory pair and the
+// network simulator, on a clock the test moves. No sleeps and no wall clock: every wait is a frame loop with a cap far
+// above what it needs.
+#include <doctest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+#include "fa/platform/net/hub.h"
+#include "fa/platform/net/transport.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/replication.h"
+#include "fa/scene/components.h"
+#include "fa/scene/net_codec.h"
+#include "fa/scene/networked.h"
+#include "fa/scene/serialize.h"
+#include "fa/scene/world.h"
+
+using namespace fa;
+using namespace fa::net;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+const char* kProject = R"({"format":"factoria.project/1","name":"Net","id":"com.example.net",
+  "mainScene":"scenes/arena.scene.json","display":{"width":320,"height":180}})";
+
+const char* kArena = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{}}},
+  {"id":"crate","components":{"Transform":{"position":[1,2,0]},"Networked":{}}},
+  {"id":"door","components":{"Transform":{"position":[3,0,0]},"Networked":{"relevance":"always"}}},
+  {"id":"hero","components":{"Transform":{},"Sprite":{},"Script":{"path":"scripts/hero.js"},
+     "Networked":{"fields":["Transform","Sprite.color","Sprite.texture","Script.score","BoneAttachment.target"],
+                  "relevance":"always"}, "BoneAttachment":{}}},
+  {"id":"ball","components":{"Transform":{"position":[0,50,0]},"Collider2D":{},"RigidBody2D":{"gravityScale":0},
+     "Networked":{"relevance":"always"}}}]})";
+
+const char* kHero = R"JS(
+import { Behaviour } from "factoria";
+export default class Hero extends Behaviour {
+  score = 0;
+}
+)JS";
+
+const char* kBullet = R"({"format":"factoria.prefab/1","entity":{"id":"bullet","components":{
+  "Transform":{},"Sprite":{},"Networked":{"fields":["Transform","Sprite.color"],"relevance":"always"}},
+  "children":[{"id":"tip","components":{"Transform":{"position":[1,0,0]},"Networked":{"fields":["Transform.scale"]}}}]}})";
+
+struct Project {
+    stdfs::path dir;
+    Project() {
+        dir = fs::make_temp_dir("fa_net").value();
+        write("factoria.json", kProject);
+        write("scenes/arena.scene.json", kArena);
+        write("scripts/hero.js", kHero);
+        write("prefabs/bullet.prefab.json", kBullet);
+    }
+    ~Project() {
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    void write(const std::string& rel, const std::string& text) const {
+        stdfs::create_directories((dir / rel).parent_path());
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+};
+
+struct Node {
+    Engine engine;
+    Replication* net = nullptr;
+    std::vector<NetEvent> events;
+
+    int count(NetEvent::Type type) const {
+        int n = 0;
+        for (const NetEvent& e : events) n += e.type == type ? 1 : 0;
+        return n;
+    }
+    World& world() { return engine.world(); }
+    Entity find(const std::string& id) { return world().find_by_id(id); }
+    Transform& at(const std::string& id) { return *world().get<Transform>(find(id)); }
+    // The replica of what the server calls `netId`.
+    Entity replica(std::uint32_t netId) {
+        Entity out = kNullEntity;
+        world().each<Networked>([&](Entity e, Networked& n) {
+            if (n.netId == netId) out = e;
+        });
+        return out;
+    }
+};
+
+struct Rig {
+    Project project;
+    std::uint64_t now = 0;  // microseconds; a frame is one step of every engine
+    std::unique_ptr<Node> server;
+    std::vector<std::unique_ptr<Node>> clients;
+    ServerOptions options;
+
+    std::unique_ptr<Node> start() {
+        auto node = std::make_unique<Node>();
+        EngineConfig config;
+        config.projectDir = project.dir.generic_string();
+        config.headless = true;
+        config.graphics = false;
+        config.hotReload = false;
+        config.jobThreads = "0";
+        std::string error;
+        REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
+        node->net = &Replication::of(node->engine);
+        node->net->set_clock([this] { return now; });
+        Node* raw = node.get();
+        node->net->add_listener([raw](const NetEvent& e) { raw->events.push_back(e); });
+        return node;
+    }
+    Rig() { server = start(); }
+
+    // A new client, connected through a memory pair; `link` makes its end of the network bad.
+    Node& connect(const Conditions& link = {}, std::uint64_t seed = 1) {
+        auto node = start();
+        auto [a, b] = make_memory_pair();
+        auto hosted = server->net->host(std::move(a), options);
+        REQUIRE(hosted);
+        auto joined = node->net->join(std::move(b));
+        REQUIRE(joined);
+        node->engine.net_hub().simulate(link, seed);
+        clients.push_back(std::move(node));
+        return *clients.back();
+    }
+    void step(int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            now += 16'667;
+            server->engine.step(1);
+            for (auto& client : clients) client->engine.step(1);
+        }
+    }
+    template <class Done>
+    bool until(Done done, int cap = 3000) {
+        for (int i = 0; i < cap; ++i) {
+            if (done()) return true;
+            step();
+        }
+        return done();
+    }
+    Entity spawn(const Vec3& position) {
+        LoadReport report;
+        const Entity e = instantiate_prefab(server->world(), "prefabs/bullet.prefab.json", kNullEntity, report);
+        REQUIRE_MESSAGE(report.error_count() == 0, report.summary());
+        server->world().get<Transform>(e)->position = position;
+        return e;
+    }
+    std::uint32_t id_of(Entity e) { return server->world().get<Networked>(e)->netId; }
+};
+
+bool near(const Vec3& a, const Vec3& b) {
+    return std::abs(a.x - b.x) < 0.01f && std::abs(a.y - b.y) < 0.01f && std::abs(a.z - b.z) < 0.01f;
+}
+
+double score(Node& node) {
+    Json value;
+    auto r = node.engine.commands().call("script.eval",
+                                         Json::object({{"code", "world.find('hero').behaviour.score"}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    return r.result["value"].get<double>();
+}
+
+void set_score(Node& node, int value) {
+    auto r = node.engine.commands().call(
+        "script.eval", Json::object({{"code", "world.find('hero').behaviour.score = " + std::to_string(value)}}));
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+}
+
+bool same_world(Node& server, Node& client) {
+    for (const char* id : {"crate", "door", "hero"}) {
+        const Entity a = server.find(id), b = client.find(id);
+        if ((a == kNullEntity) != (b == kNullEntity)) return false;
+        if (a != kNullEntity && !near(server.at(id).position, client.at(id).position)) return false;
+    }
+    bool same = true;
+    server.world().each<Networked>([&](Entity e, Networked& n) {
+        const Entity replica = client.replica(n.netId);
+        if (replica == kNullEntity) {
+            same = false;
+            return;
+        }
+        const Transform* a = server.world().get<Transform>(e);
+        const Transform* b = client.world().get<Transform>(replica);
+        if (a && b && !near(a->position, b->position)) same = false;
+    });
+    return same;
+}
+
+}  // namespace
+
+TEST_CASE("replication: a client is told the world and follows it over a bad network") {
+    for (const double loss : {0.0, 0.05, 0.3}) {
+        CAPTURE(loss);
+        Rig rig;
+        Conditions link;
+        link.delayMs = 100;  // each way
+        link.jitterMs = 20;
+        link.loss = loss;
+        link.duplicate = loss > 0 ? 0.05 : 0.0;
+        link.reorder = loss > 0 ? 0.1 : 0.0;
+        Node& client = rig.connect(link, 7);
+        REQUIRE(rig.until([&] { return client.net->joined(); }));
+        CHECK(client.net->local_peer() == 1);
+        CHECK(client.count(NetEvent::Type::Joined) == 1);
+        CHECK(rig.server->count(NetEvent::Type::Joined) == 1);
+        CHECK(client.world().get<Networked>(client.find("crate"))->remote);
+
+        for (int i = 0; i < 120; ++i) {
+            rig.server->at("crate").position = {static_cast<float>(i) * 0.25f, 2, 0};
+            rig.server->at("hero").rotation = {0, 0, static_cast<float>(i * 3)};
+            if (i % 30 == 0) set_score(*rig.server, i);
+            rig.step();
+        }
+        rig.server->world().get<Sprite>(rig.server->find("hero"))->color = {1, 0, 0, 1};
+        rig.server->world().get<Sprite>(rig.server->find("hero"))->texture = "assets/angry.png";
+        CHECK(rig.until([&] {
+            return same_world(*rig.server, client) && score(client) == 90 &&
+                   client.world().get<Sprite>(client.find("hero"))->texture == "assets/angry.png" &&
+                   client.world().get<Sprite>(client.find("hero"))->color.g < 0.01f;
+        }));
+        CHECK(std::abs(std::remainder(client.at("hero").rotation.z - 357.0f, 360.0f)) < 0.01f);
+        CHECK(client.count(NetEvent::Type::Disconnected) == 0);
+    }
+}
+
+TEST_CASE("replication: spawns, despawns, parts of a prefab and a client that joins late") {
+    Rig rig;
+    Node& early = rig.connect();
+    REQUIRE(rig.until([&] { return early.net->joined(); }));
+
+    // Made and destroyed between two sends: nobody hears of it.
+    const Entity brief = rig.spawn({5, 5, 0});
+    rig.server->world().destroy(brief);
+    rig.step(10);
+    CHECK(early.count(NetEvent::Type::Spawned) == 0);
+    CHECK(early.count(NetEvent::Type::Despawned) == 0);
+
+    const Entity bullet = rig.spawn({4, 4, 0});
+    rig.server->world().get<Sprite>(bullet)->color = {0, 1, 0, 1};
+    rig.server->world().destroy(rig.server->find("crate"));
+    rig.step(10);
+    const std::uint32_t netId = rig.id_of(bullet);
+    REQUIRE(early.replica(netId) != kNullEntity);
+    CHECK(early.count(NetEvent::Type::Spawned) == 1);
+    CHECK(near(early.world().get<Transform>(early.replica(netId))->position, {4, 4, 0}));
+    CHECK(early.find("crate") == kNullEntity);
+    CHECK(early.count(NetEvent::Type::Despawned) == 1);
+    REQUIRE(early.world().children(early.replica(netId)).size() == 1);
+    // The child travels as a part of the tree: its own field follows.
+    const Entity tip = rig.server->world().children(bullet).front();
+    rig.server->world().get<Transform>(tip)->scale = {3, 3, 3};
+    rig.step(10);
+    CHECK(near(early.world().get<Transform>(early.world().children(early.replica(netId)).front())->scale, {3, 3, 3}));
+
+    Node& late = rig.connect();
+    REQUIRE(rig.until([&] { return late.net->joined(); }));
+    rig.step(10);
+    CHECK(late.find("crate") == kNullEntity);
+    REQUIRE(late.replica(netId) != kNullEntity);
+    CHECK(near(late.world().get<Transform>(late.replica(netId))->position, {4, 4, 0}));
+    CHECK(late.world().get<Sprite>(late.replica(netId))->color.r < 0.01f);
+    CHECK(same_world(*rig.server, late));
+
+    rig.server->world().destroy(bullet);
+    rig.step(10);
+    CHECK(early.replica(netId) == kNullEntity);
+    CHECK(late.replica(netId) == kNullEntity);
+}
+
+TEST_CASE("replication: parents and active state follow, and entity references wait for their entity") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    World& world = rig.server->world();
+    const Entity bullet = rig.spawn({1, 1, 0});
+    world.get<BoneAttachment>(rig.server->find("hero"))->target = bullet;
+    world.set_parent(rig.server->find("door"), bullet, false);
+    world.set_active(rig.server->find("crate"), false);
+    rig.step(20);
+    const Entity replica = client.replica(rig.id_of(bullet));
+    REQUIRE(replica != kNullEntity);
+    CHECK(client.world().get<BoneAttachment>(client.find("hero"))->target == replica);
+    CHECK(client.world().parent(client.find("door")) == replica);
+    CHECK_FALSE(client.world().get<EntityInfo>(client.find("crate"))->active);
+}
+
+TEST_CASE("replication: a client's physics does not move a replica, nor edit its body") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    client.world().get<RigidBody2D>(client.find("ball"))->gravityScale = 1;
+    rig.step(60);
+    CHECK(near(client.at("ball").position, {0, 50, 0}));
+    CHECK(client.world().get<RigidBody2D>(client.find("ball"))->type == BodyType::Dynamic);
+    rig.server->at("ball").position = {8, 40, 0};
+    rig.step(30);
+    CHECK(near(client.at("ball").position, {8, 40, 0}));
+    client.net->leave();
+    rig.step(30);
+    CHECK(client.at("ball").position.y < 39);  // its own again: it falls
+}
+
+TEST_CASE("replication: entities out of interest are switched off and on again, without flapping at the border") {
+    Rig rig;
+    rig.options.radius = 10;
+    Node& client = rig.connect();
+    client.net->set_view({0, 0, 0});
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(10);
+    rig.server->at("crate").position = {9, 0, 0};
+    rig.step(20);
+    CHECK(client.count(NetEvent::Type::Irrelevant) == 0);
+    for (int i = 0; i < 100; ++i) {
+        rig.server->at("crate").position = {i % 2 ? 9.9f : 10.5f, 0, 0};
+        rig.step(3);
+    }
+    CHECK(client.count(NetEvent::Type::Irrelevant) == 0);
+    rig.server->at("crate").position = {30, 0, 0};
+    rig.step(20);
+    CHECK(client.count(NetEvent::Type::Irrelevant) == 1);
+    REQUIRE(client.find("crate") != kNullEntity);  // a scene entity is not destroyed for being far
+    CHECK_FALSE(client.world().get<EntityInfo>(client.find("crate"))->active);
+    for (int i = 0; i < 100; ++i) {
+        rig.server->at("crate").position = {i % 2 ? 11.0f : 10.1f, 0, 0};
+        rig.step(3);
+    }
+    CHECK(client.count(NetEvent::Type::Spawned) == 0);
+    rig.server->at("crate").position = {2, 0, 0};
+    rig.step(20);
+    CHECK(client.count(NetEvent::Type::Spawned) == 1);
+    CHECK(client.world().get<EntityInfo>(client.find("crate"))->active);
+    CHECK(near(client.at("crate").position, {2, 0, 0}));
+}
+
+TEST_CASE("replication: calls are checked by who receives them, and ownership moves") {
+    Rig rig;
+    Node& first = rig.connect();
+    Node& second = rig.connect();
+    REQUIRE(rig.until([&] { return first.net->joined() && second.net->joined(); }));
+
+    std::vector<std::string> heard;
+    const auto hear = [&heard](const std::string& who) {
+        return [&heard, who](const RemoteCall& c) {
+            heard.push_back(who + ":" + c.name + ":" + std::to_string(c.from) + ":" + c.args.dump());
+        };
+    };
+    CallSpec owner;
+    owner.permission = CallPermission::Owner;
+    CallSpec any;
+    any.permission = CallPermission::Any;
+    any.perSecond = 2;
+    any.maxBytes = 64;
+    rig.server->net->register_call("steer", owner, hear("server"));
+    rig.server->net->register_call("chat", any, hear("server"));
+    rig.server->net->register_call("score", CallSpec{}, hear("server"));
+    for (Node* n : {&first, &second}) {
+        n->net->register_call("boom", CallSpec{}, hear(n == &first ? "first" : "second"));
+        n->net->register_call("steer", owner, {});
+        n->net->register_call("chat", any, {});
+    }
+
+    const Entity hero = rig.server->find("hero");
+    REQUIRE(rig.server->net->set_owner(hero, first.net->local_peer()));
+    CHECK_FALSE(rig.server->net->set_owner(hero, 99));
+    rig.step(10);
+    CHECK(first.world().get<Networked>(first.find("hero"))->owner == 1);
+    CHECK(first.count(NetEvent::Type::Owner) == 1);
+
+    REQUIRE(first.net->call("steer", Json::object({{"x", 1}}), CallTarget::Server, 0, first.find("hero")));
+    REQUIRE(second.net->call("steer", Json::object({{"x", 2}}), CallTarget::Server, 0, second.find("hero")));
+    REQUIRE(second.net->call("score", Json::object(), CallTarget::Server));  // only the server may
+    rig.step(5);
+    CHECK(heard == std::vector<std::string>{"server:steer:1:{\"x\":1}"});
+
+    heard.clear();
+    CHECK_FALSE(second.net->call("chat", Json::object(), CallTarget::All));
+    CHECK_FALSE(second.net->call("chat", std::string(100, 'x'), CallTarget::Server));
+    for (int i = 0; i < 6; ++i) REQUIRE(second.net->call("chat", i, CallTarget::Server));
+    rig.step(5);
+    CHECK(heard.size() == 2);  // two a second
+
+    heard.clear();
+    REQUIRE(rig.server->net->call("boom", 7, CallTarget::All));
+    REQUIRE(rig.server->net->call("boom", 8, CallTarget::Peer, second.net->local_peer()));
+    REQUIRE(rig.server->net->call("boom", 9, CallTarget::Owner, 0, hero));
+    rig.step(5);
+    CHECK(heard == std::vector<std::string>{"first:boom:0:7", "first:boom:0:9", "second:boom:0:7", "second:boom:0:8"});
+
+    // The hero changes hands while the first client's call is still on the way: the server judges by what is true when
+    // it arrives.
+    heard.clear();
+    REQUIRE(first.net->call("steer", 1, CallTarget::Server, 0, first.find("hero")));
+    REQUIRE(rig.server->net->set_owner(hero, second.net->local_peer()));
+    rig.step(5);
+    CHECK(heard.empty());
+
+    first.net->leave();
+    second.net->leave();
+    rig.step(5);
+    CHECK(rig.server->net->peers().empty());
+    CHECK(rig.server->count(NetEvent::Type::Left) == 2);
+    CHECK(rig.server->world().get<Networked>(hero)->owner == 0);
+    CHECK_FALSE(first.world().get<Networked>(first.find("hero"))->remote);
+}
+
+TEST_CASE("replication: a hostile client is dropped and harms nobody") {
+    Rig rig;
+    Node& good = rig.connect();
+    REQUIRE(rig.until([&] { return good.net->joined(); }));
+    auto [a, b] = make_memory_pair();
+    REQUIRE(rig.server->net->host(std::move(a)));
+    rig.step(3);
+    Event event;
+    b->update(rig.now);
+    PeerId server = 0;
+    while (b->poll(event))
+        if (event.type == Event::Type::Connected) server = event.peer;
+    const auto send = [&](const std::vector<std::uint8_t>& bytes) {
+        (void)b->send(server, bytes, {});
+        b->update(rig.now);
+        rig.step();
+    };
+    int calls = 0;
+    rig.server->net->register_call("score", CallSpec{}, [&](const RemoteCall&) { ++calls; });
+    BitWriter call;
+    call.u8(5);
+    call.str("score");
+    call.str("1");
+    call.varuint(0);
+    call.str("");
+    send(call.data());  // before any hello
+    BitWriter giant;
+    giant.u8(1);
+    giant.bits(0x46414E52, 32);
+    giant.varuint(1);
+    giant.str("0.1.0");
+    giant.varuint(1ull << 40);  // components
+    send(giant.data());
+    send(std::vector<std::uint8_t>(200 * 1024, 7));
+    for (int i = 0; i < 12; ++i) send({static_cast<std::uint8_t>(i), 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff});
+    b->update(rig.now);
+    bool dropped = false;
+    while (b->poll(event)) dropped = dropped || event.type == Event::Type::Disconnected;
+    CHECK(dropped);
+    CHECK(calls == 0);
+    CHECK(rig.server->net->peers() == std::vector<std::uint32_t>{good.net->local_peer()});
+    rig.server->at("crate").position = {7, 7, 0};
+    CHECK(rig.until([&] { return near(good.at("crate").position, {7, 7, 0}); }, 100));
+}

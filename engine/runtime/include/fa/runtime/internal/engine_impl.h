@@ -24,6 +24,8 @@
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
+#include "fa/runtime/internal/net_hooks.h"
+#include "fa/scene/networked.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
@@ -413,6 +415,8 @@ struct Engine::Impl {
     std::vector<std::function<void()>> shutdownHooks;
     net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
+    NetRoster netRoster;  // of the scene as it was loaded
+    std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
     // and no scene was loaded since. scene.import_ascii refuses `save` without `path` then: see tools/authoring/src/level_commands.cpp.

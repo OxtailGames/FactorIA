@@ -92,5 +92,8 @@ TEST_CASE("networked: a scene load reports the component's mistakes with their p
     REQUIRE(absent);
     CHECK(absent->severity == LoadMessage::Severity::Warning);
     // The roster is by stable id, whatever order the file has.
-    CHECK(collect_net_roster(world) == std::vector<std::string>{"a", "b"});
+    const NetRoster roster = collect_net_roster(world);
+    CHECK(roster.ids == std::vector<std::string>{"a", "b"});
+    CHECK(roster.hash != 0);
+    CHECK(roster.sceneEntities.size() >= roster.ids.size());
 }
