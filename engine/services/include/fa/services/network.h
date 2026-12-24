@@ -13,6 +13,7 @@
 //   - websocket.connect follows the same rules with wss:// in place of https:// and ws:// in place of http:// (check_ws_url).
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,10 @@ struct NetworkPolicy {
     bool lan = false;     // the game looks for players on the local network (fa/platform/net/lan.h)
     std::string lanPurpose;       // ...and what an Apple system tells the player then; "" = the engine's sentence
     bool lanIosMulticast = true;  // ...and an iOS export asks for Apple's multicast entitlement
+    // Client prediction (Networked.predict, docs/design/NETWORK_PREDICTION.md). Unset: where the script heap can be
+    // copied anyway (desktop). true: everywhere; false: nowhere.
+    std::optional<bool> prediction;
+    int predictionHistoryMB = 0;  // memory its history may take; 0 = the platform's default
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.
     bool allows(const std::string& host) const;

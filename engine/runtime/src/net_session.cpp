@@ -86,6 +86,11 @@ void Replication::State::lost(std::string why) {
 }
 
 void Replication::State::teardown() {
+    // A correction is playing the past again, and what it plays from is this session's: frame_starts ends it after.
+    if (prediction && prediction->replaying()) {
+        leaving = true;
+        return;
+    }
     leaving = false;
     prediction.reset();  // the history it holds is of this session
     noInput.reset();
@@ -152,8 +157,17 @@ Replication* Replication::find(Engine& engine) {
 
 SessionRole Replication::role() const { return s_->role; }
 
+bool Replication::State::leaving_replay() const { return leaving && prediction && prediction->replaying(); }
+
 Result<void> Replication::host(std::unique_ptr<Transport> transport, const ServerOptions& options) {
     State& s = *s_;
+    if (s.leaving_replay()) {  // left in a step being played again: hosts once the session is gone
+        auto held = std::make_shared<std::unique_ptr<Transport>>(std::move(transport));
+        s.afterReplay = [this, held, options] {
+            if (auto ok = host(std::move(*held), options); !ok) FA_WARN("net", "net.host: {}", ok.error().message);
+        };
+        return {};
+    }
     if (s.role == SessionRole::Client)
         return Error{"this engine is a client of a session", "Call net.leave first, then host."};
     if (s.role == SessionRole::Server) {
@@ -176,6 +190,13 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
 
 Result<void> Replication::join(std::unique_ptr<Transport> transport) {
     State& s = *s_;
+    if (s.leaving_replay()) {
+        auto held = std::make_shared<std::unique_ptr<Transport>>(std::move(transport));
+        s.afterReplay = [this, held] {
+            if (auto ok = join(std::move(*held)); !ok) FA_WARN("net", "net.join: {}", ok.error().message);
+        };
+        return {};
+    }
     if (s.role != SessionRole::Off)
         return Error{"a session is already running on this engine", "Call net.leave first, then join."};
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
@@ -191,6 +212,7 @@ void Replication::leave(std::string_view reason) {
     State& s = *s_;
     if (s.role == SessionRole::Off) return;
     s.leaveReason = std::string(reason);
+    s.afterReplay = nullptr;  // a join or a host asked for before this leave
     if (s.processing)
         s.leaving = true;  // the links are being read: they go when that ends
     else
@@ -468,7 +490,14 @@ Input* Replication::input_after_await(Input& local) {
 bool Replication::routes_input() const { return s_->role != SessionRole::Off; }
 
 void Replication::frame_starts(double dt, int steps) {
-    if (s_->role == SessionRole::Client && s_->prediction && s_->client->ready) s_->prediction->frame_starts(dt, steps);
+    State& s = *s_;
+    if (s.role != SessionRole::Client || !s.prediction || !s.client->ready) return;
+    s.prediction->frame_starts(dt, steps);
+    if (!s.leaving) return;  // else the replay was asked to end the session
+    const std::function<void()> then = std::exchange(s.afterReplay, nullptr);
+    s.teardown();
+    if (then) then();
+    flush_scripts(s);
 }
 
 int Replication::adjust_steps(int steps) {

@@ -40,6 +40,8 @@ struct RestoreOptions {
     // Keys, buttons, pads and touches, and the UI's focus, press and drag, as they were at the capture: what a replay
     // needs. False keeps those of this moment (a key let go since the capture stays up), for a game that turns time back.
     bool devices = true;
+    // An input recording goes on (a correction of network prediction); otherwise it stops, for it no longer leads here.
+    bool keepRecording = false;
 };
 
 }  // namespace fa

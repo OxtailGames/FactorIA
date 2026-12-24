@@ -1,5 +1,7 @@
 #include "net_history.h"
 
+#include <algorithm>
+
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/internal/rewind.h"
 #include "fa/script/snapshot.h"
@@ -11,6 +13,7 @@ namespace fa::net {
 void FrameHistory::clear() {
     while (!frames_.empty()) drop_front();
     current_ = nullptr;
+    capped_ = false;
 }
 
 void FrameHistory::drop_front() {
@@ -21,7 +24,13 @@ void FrameHistory::drop_front() {
     spare_ = std::move(f);
 }
 
-HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep) {
+void FrameHistory::drop_segment() {
+    do drop_front();
+    while (!frames_.empty() && !frames_.front()->shot);
+    if (!frames_.empty()) ScriptSnapshotAccess::forget_before(game_.scripts, snapshot_scripts(*frames_.front()->shot));
+}
+
+HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep, std::size_t capBytes) {
     current_ = nullptr;
     // Frames that do not follow each other (a scene change, a step run outside a frame, a restore) lead nowhere.
     if (!frames_.empty() &&
@@ -34,9 +43,7 @@ HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep) {
         std::size_t next = 1;
         while (next < frames_.size() && !frames_[next]->shot) ++next;
         if (next >= frames_.size() || frames_[next]->step + keep > game_.fixedStep) break;
-        for (std::size_t i = 0; i < next; ++i) drop_front();
-        if (const EngineSnapshot* oldest = frames_.front()->shot.get())
-            ScriptSnapshotAccess::forget_before(game_.scripts, snapshot_scripts(*oldest));
+        drop_segment();
     }
     std::unique_ptr<HistoryFrame> f = spare_ ? std::move(spare_) : std::make_unique<HistoryFrame>();
     f->step = game_.fixedStep;
@@ -55,6 +62,11 @@ HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep) {
     reason_.clear();
     current_ = f.get();
     frames_.push_back(std::move(f));
+    while (bytes() > capBytes &&
+           std::any_of(frames_.begin() + 1, frames_.end(), [](const auto& g) { return g->shot != nullptr; })) {
+        drop_segment();
+        capped_ = true;
+    }
     return current_;
 }
 
@@ -70,7 +82,7 @@ bool FrameHistory::reaches(std::uint64_t step) const {
 }
 
 bool FrameHistory::replay(std::uint64_t step, const std::function<void(HistoryFrame&)>& restored,
-                          const std::function<void(HistoryFrame&, bool captured)>& before) {
+                          const std::function<bool(HistoryFrame&, bool captured)>& before) {
     if (!reaches(step)) {
         reason_ = "the history does not reach that far back";
         return false;
@@ -83,7 +95,9 @@ bool FrameHistory::replay(std::uint64_t step, const std::function<void(HistoryFr
     const double alpha = game_.interpAlpha;
     const std::uint64_t scene = game_.sceneSerial;
     game_.audio.set_replaying(true);  // the restore then keeps the loops it would stop, for the replay to take up
-    if (Result<void> ok = game_.self->restore(*frames_[at]->shot); !ok) {
+    RestoreOptions options;
+    options.keepRecording = true;
+    if (Result<void> ok = game_.self->restore(*frames_[at]->shot, options); !ok) {
         game_.audio.set_replaying(false);
         reason_ = ok.error().message;
         return false;
@@ -100,7 +114,7 @@ bool FrameHistory::replay(std::uint64_t step, const std::function<void(HistoryFr
                 if (!captured) f.shot.reset();
             }
             current_ = &f;
-            before(f, captured);
+            if (!before(f, captured) || game_.hasPendingScene) break;
             if (f.hasInput) game_.input = f.input;
             game_.interpAlpha = f.interpAlpha;
             game_.run_frame(f.dt, f.steps);

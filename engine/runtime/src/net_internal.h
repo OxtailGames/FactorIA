@@ -296,7 +296,8 @@ struct ClientState {
     double viewAt = 0;                  // the server time the others are drawn at, in ticks; 0 = unknown
     bool owns = false;                  // some entity is this peer's
     bool predicting = false;            // and some entity is predicted here
-    bool unpredictable = false;         // this game cannot be taken back (a streamed world): nothing is predicted
+    bool wanted = false;                // something of this peer's has Networked.predict
+    bool unpredictable = false;         // this game cannot be taken back (ClientPrediction::blocked): nothing is
     std::vector<SpawnKey> provisional;  // made here ahead of the server
     std::map<std::uint32_t, SpawnKey> spawnKeys;  // by net id: what the server is about to spawn that may be one
     std::uint64_t spawnSeq = 0;
@@ -375,6 +376,8 @@ struct Replication::State {
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
     Input& no_input(const Input& local);                 // that, made when first asked for
     bool saidAwait = false;                              // input after an await was warned about
+    std::function<void()> afterReplay;                   // a join or a host asked for in a step played again
+    bool leaving_replay() const;                         // net.leave was asked for in one: the session still stands
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }

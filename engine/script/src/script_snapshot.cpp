@@ -118,6 +118,8 @@ Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
 
 bool ScriptSnapshotAccess::available(const ScriptSystem& scripts) { return scripts.impl_->arena != nullptr; }
 
+bool ScriptSnapshotAccess::debugger_attached(const ScriptSystem& scripts) { return scripts.impl_->debugger != nullptr; }
+
 const std::vector<std::uint8_t>& ScriptSnapshotAccess::heap(const ScriptImage& image) {
     static const std::vector<std::uint8_t> none;
     return image.data_ ? image.data_->heap : none;

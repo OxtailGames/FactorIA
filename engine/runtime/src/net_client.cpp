@@ -154,6 +154,7 @@ bool decide_predicted(State& s, Remote& r) {
     const ClientState& c = *s.client;
     Networked* n = s.world().get<Networked>(r.e);
     const bool mine = r.owner == static_cast<std::int32_t>(c.localPeer);
+    if (n && n->predict && mine) s.client->wanted = true;
     const bool predicted = n && n->predict && !c.unpredictable && r.relevant && (mine || r.adopted);
     if (n && n->remote == predicted) n->remote = !predicted;
     return predicted;
@@ -759,7 +760,7 @@ void client_apply(State& s) {
         s.game.streamer->set_session(std::move(session));
     }
     if (!c.ready) return;
-    c.owns = c.predicting = false;
+    c.owns = c.predicting = c.wanted = false;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
     c.viewAt = c.haveOffset ? at : 0;

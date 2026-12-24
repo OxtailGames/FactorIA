@@ -80,6 +80,8 @@ private:
 
     FrameState& frame_state(HistoryFrame& f);
     void correct(std::uint64_t seq);
+    std::string blocked() const;             // why nothing can be predicted in this game as it is; "" = it can
+    void fall_back(const std::string& why);  // everything follows the server, and the log says so once
     void write_truth(const TruthRecord& truth);
     // What is not as the server says: "Component.field" of the first one, "its velocity", or empty.
     std::string differs(const Truth& truth, const State1& mine);
@@ -96,6 +98,10 @@ private:
     std::uint64_t pending_ = 0;   // the step to correct at the next frame
     std::string cause_;           // what differed the last time
     std::set<std::string> said_;  // the causes already warned about; not in the ClientState, which a replay restores
+    std::string reason_;          // of the last fall back
+    bool refused_ = false;        // the history could not be begun last frame
+    bool starved_ = false;        // the history's cap does not reach the server's answers
+    int unreached_ = 0;           // corrections in a row that the capped history did not reach
     std::map<std::uint64_t, Vec3> offsets_;  // by Entity::bits(): drawn - simulated, fading
     std::deque<std::uint64_t> recent_;       // the steps of the corrections of the last second
     std::uint64_t corrections_ = 0, snaps_ = 0, replayed_ = 0, backoffUntil_ = 0;

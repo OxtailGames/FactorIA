@@ -51,6 +51,7 @@ struct ScriptSnapshotAccess {
     // The heap is in an arena, so it can be captured: desktop always; the web and phones only when set_snapshots(true)
     // was called before the scripts started.
     static bool available(const ScriptSystem& scripts);
+    static bool debugger_attached(const ScriptSystem& scripts);  // capture() refuses then, too
 
     // Between calls into the scripts (between frames or between two fixed steps). The first capture starts the record of
     // what arrives from outside. Refused, changing nothing, when there is no arena, a debugger is attached, a script is

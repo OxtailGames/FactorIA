@@ -2473,6 +2473,16 @@ constexpr const char* kSchemaText =
           "type": "boolean",
           "description": "With `lan`: false leaves com.apple.developer.networking.multicast out of an iOS export. Apple grants that entitlement on request and a device build signed without the grant fails; without it an iOS device finds no one and is not found. Default true."
         },
+        "prediction": {
+          "type": "boolean",
+          "description": "Client prediction (Networked.predict, docs/MULTIPLAYER.md) copies the scripts' memory every few steps. Desktop can always; true makes the web and phones able to (an export writes it by itself when a packed scene or prefab has Networked with predict). false: no entity is predicted, on any platform. Set true when only a script sets predict. `hosts` may be left out."
+        },
+        "predictionHistoryMB": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024,
+          "description": "Megabytes of past steps client prediction keeps at most. Default 128, on phones and the web 48. When they do not cover the round trip, the player's character follows the server without prediction and the log says so."
+        },
         "purpose": {
           "type": "string",
           "description": "What the game sends and why, in one or two sentences for the privacy policy, e.g. \"Sends the player's name and score to the leaderboard server, and reads the daily challenge.\" `factoria validate` warns when hosts are declared without it."

@@ -1319,7 +1319,7 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     }
     if (profiled) scripts.end_frame(frame, dt);  // the script time of this frame against runtime.scriptFrameBudgetMs
     ++frame;
-    if (recorder.recording()) {
+    if (recorder.recording() && !resimulating) {
         recorder.timing(frame, dt, fixedSteps, fixedDt);  // [dt, steps] of the frame that just ran
         if (scoreRecording && recorder.frame_count() > kScoreMaxFrames) {
             recorder
@@ -1913,7 +1913,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     std::string serr;
     I.rewind = std::make_unique<PlayRewind>(I);
     // The web and phones copy the script heap only when asked before the scripts start.
-    I.scripts.set_snapshots(I.project.rewind.present);
+    I.scripts.set_snapshots(I.project.rewind.present || I.platform.network().prediction.value_or(false));
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
     I.scripts.set_exported_player(config.exportedPlayer);

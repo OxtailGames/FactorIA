@@ -207,26 +207,71 @@ void ClientPrediction::frame_starts(double dt, int steps) {
             if (world.alive(k.e)) world.destroy(k.e);
             return true;
         });
-    if (!c.predicting || c.unpredictable) {
+    if (!c.wanted && !c.predicting) {  // nothing here asks for prediction: nothing is looked at
         history_.clear();
         pending_ = 0;
+        refused_ = c.unpredictable = false;
         return;
     }
-    bool streamed = false;
-    world.each<StreamedWorld>([&](Entity, StreamedWorld& w) { streamed = streamed || w.enabled; });
-    if (streamed) {
-        c.unpredictable = true;
-        FA_WARN("net", "a streamed world cannot be taken back: Networked.predict does nothing here");
+    if (const std::string why = blocked(); !why.empty()) return fall_back(why);
+    if (!c.predicting && !refused_) {
+        history_.clear();
+        pending_ = 0;
+        c.unpredictable = false;
         return;
     }
     if (const std::uint64_t seq = std::exchange(pending_, 0); seq != 0) correct(seq);
-    HistoryFrame* f = history_.begin(dt, steps, max_replay() + FrameHistory::kCaptureEvery);
-    if (!f) return;
+    if (s_.leaving) return;  // asked for in the replay
+    const int mb = s_.game.platform.network().predictionHistoryMB;
+    const std::size_t cap = static_cast<std::size_t>(mb > 0 ? mb : FrameHistory::kDefaultHistoryMB) << 20;
+    HistoryFrame* f = history_.begin(dt, steps, max_replay() + FrameHistory::kCaptureEvery, cap);
+    // A refusal (a level still being generated, memory) is asked about again every frame.
+    refused_ = !f;
+    if (!f) return fall_back(history_.reason());
+    c.unpredictable = false;
     FrameState& state = frame_state(*f);
     state.count = 0;
     if (f->shot) {
         state.mirror = *s_.client;
         state.tick = s_.tick;
+    }
+}
+
+std::string ClientPrediction::blocked() const {
+    if (s_.game.platform.network().prediction == false)
+        return "factoria.json sets \"network\": {\"prediction\": false}";
+    if (starved_)
+        return "the past steps that fit in factoria.json \"network\".\"predictionHistoryMB\" do not reach the round "
+               "trip to the server: raise it";
+    bool streamed = false;
+    s_.world().each<StreamedWorld>([&](Entity, StreamedWorld& w) { streamed = streamed || w.enabled; });
+    if (streamed) return "a streamed world cannot be taken back";
+    if (!ScriptSnapshotAccess::available(s_.game.scripts))
+        return "this platform copies the scripts' memory only when asked: add \"network\": {\"prediction\": true} to "
+               "factoria.json";
+    if (ScriptSnapshotAccess::debugger_attached(s_.game.scripts)) return "a debugger is attached: run without it";
+    return {};
+}
+
+void ClientPrediction::fall_back(const std::string& why) {
+    ClientState& c = *s_.client;
+    World& world = s_.world();
+    c.unpredictable = true;
+    reason_ = why;
+    history_.clear();
+    pending_ = 0;
+    offsets_.clear();
+    if (said_.contains(why)) return;
+    for (const auto& [netId, r] : c.remotes) {
+        if (r.owner != static_cast<std::int32_t>(c.localPeer) || !world.alive(r.e)) continue;
+        const Networked* n = world.get<Networked>(r.e);
+        if (!n || !n->predict) continue;
+        said_.insert(why);
+        FA_WARN("net",
+                "'{}' has Networked.predict but is not predicted: {}. It follows the server like any other entity "
+                "(docs/MULTIPLAYER.md)",
+                world.id_of(r.e), why);
+        return;
     }
 }
 
@@ -236,6 +281,8 @@ void ClientPrediction::scene_loaded() {
     if (replaying()) return;  // the history ends by itself: its frames are of another scene
     history_.clear();
     pending_ = 0;
+    starved_ = refused_ = false;
+    unreached_ = 0;
     offsets_.clear();
     for (Record& r : mine_) r.seq = 0;
     for (TruthRecord& r : truth_) r.seq = 0;
@@ -532,7 +579,12 @@ void ClientPrediction::correct(std::uint64_t seq) {
     const std::uint64_t now = s_.game.fixedStep;
     if (truth.seq != seq || now < seq) return;
     // A step from before the history began (prediction just started) has nothing to be compared with: a later one will.
-    if (now - seq <= max_replay() && !history_.reaches(seq - 1)) return;
+    if (now - seq <= max_replay() && !history_.reaches(seq - 1)) {
+        // A second of them with a history cut short by its memory cap: it never will (blocked()).
+        if (history_.capped() && ++unreached_ >= s_.tick_rate()) starved_ = true;
+        return;
+    }
+    unreached_ = 0;
     ++corrections_;
     recent_.push_back(now);
     while (!recent_.empty() && recent_.front() + static_cast<std::uint64_t>(s_.tick_rate()) < now) recent_.pop_front();
@@ -553,13 +605,17 @@ void ClientPrediction::correct(std::uint64_t seq) {
                 replayed_ += now - f.step;
             },
             [&](HistoryFrame& f, bool captured) {
-                if (!captured) return;
-                FrameState& state = frame_state(f);
-                state.mirror = *s_.client;
-                state.tick = s_.tick;
+                if (s_.leaving) return false;  // net.leave, or the server let go: the rest is not played
+                if (captured) {
+                    FrameState& state = frame_state(f);
+                    state.mirror = *s_.client;
+                    state.tick = s_.tick;
+                }
+                return true;
             });
         s_.game.scripts.set_net_live(false);
     }
+    if (s_.leaving) return;
     if (!replayed) {
         ++snaps_;
         write_truth(truth);
@@ -667,6 +723,7 @@ Json ClientPrediction::info() const {
         out["stepsAdded"] = c.input->added;
         out["stepsRemoved"] = c.input->removed;
     }
+    if (c.unpredictable) out["reason"] = reason_;
     return out;
 }
 

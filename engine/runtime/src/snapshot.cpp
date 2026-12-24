@@ -247,7 +247,7 @@ Result<void> Engine::restore(const EngineSnapshot& from, const RestoreOptions& o
     if (Result<void> ok = PhysicsSnapshotAccess::can_restore(I.physics, I.world, d.physics); !ok) return ok;
     if (Result<void> ok = ScriptSnapshotAccess::can_restore(I.scripts, d.scripts); !ok) return ok;
 
-    if (I.recorder.recording()) {
+    if (I.recorder.recording() && !options.keepRecording) {
         I.recorder.stop();
         I.scoreRecording = false;
         FA_WARN("rewind", "input recording stopped: the game went back to an earlier step");
