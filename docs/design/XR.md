@@ -87,16 +87,23 @@ One frame:
 4. `frame_end`, after the pictures are drawn, ends the headset's frame: with the eyes as a projection layer when the
    session has a graphics binding that draws ("Images"), else with no layers.
 
-A paused app keeps the session's frames going (`XrPlay::idle`). The editor's Stop destroys the `XrPlay`, and so does
+A paused app keeps the session's frames going (`XrPlay::idle`): it begins one, samples its poses, lets the frame be
+drawn with them and `frame_end` hands it back. The editor's Stop destroys the `XrPlay`, and so does
 `resetInput` of `factoria test` for a simulated headset (`ScriptHost::reset_simulated_headset`).
 
 ## Two poses
 
 The pose of a frame (`FrameData`, kept in `XrPlay`) is for drawing: the runtime's prediction for the moment the frame
-is shown, never interpolated, never written to the World. The pose of the simulation is one `xr::Tracking` per frame
+is shown, never interpolated, never written to the World. With a real headset `Engine::Impl::sync_stereo` places the
+head with it (`XrPlay::frame_tracking`, the origin's drawn matrix, `StereoView::headPlace`) and the renderer uses that
+for the eyes, culling, LOD, shadows and the mirror instead of the head camera's matrix: the runtime gets the picture
+back with the pose it was drawn with, also in a frame with no fixed step and while paused. `xr_origin_pose` is the one
+place that turns a room pose into the space of the origin. A simulated headset and a replay draw from the camera. The
+pose of the simulation is one `xr::Tracking` per frame
 (`fa/platform/xr_types.h`), an input like a key: `Input` holds it, `InputRecorder` writes it as the `xr` entry of a
 recording, the rewind copies it with the rest of `Input`, and only it reaches the World. The two can differ by some
-milliseconds. Poses are always local to the origin: moving the `XROrigin` and walking in the room never add up in the
+milliseconds: what hangs from the head camera (a held model, a world panel, a sound's listener) stays at the pose of
+the simulation. Poses are always local to the origin: moving the `XROrigin` and walking in the room never add up in the
 same numbers.
 
 A new field of `Tracking` goes in `operator==`, `xr_tracking_to_json` and `xr_tracking_from_json`, or a replay loses it.

@@ -169,7 +169,7 @@ float Renderer::Impl::mip_bias(const CameraInfo& ci, bool mainFrameCamera, int p
 }
 
 CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* viewSize, bool renderTarget,
-                                        bool blended) {
+                                        bool blended, const Mat4* place) {
     CameraTarget target;
     target.width = targetW;
     target.height = targetH;
@@ -179,7 +179,7 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
     target.zeroToOne = gpu.depth_zero_to_one();
     CameraInfo ci;
     static_cast<CameraGeometry&>(ci) =
-        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended);
+        camera_geometry(world, best, target, warnedViewport, viewSize, renderTarget, blended, place);
     Camera cam;  // defaults when no camera exists
     if (best) {
         cam = *world.get<Camera>(best);
@@ -1560,6 +1560,14 @@ Vec2 Renderer::design_to_framebuffer(Vec2 d, int fbW, int fbH, ScaleMode mode) c
 // render_world
 // ---------------------------------------------------------------------------
 render::Gpu* RendererTestAccess::gpu(Renderer& r) { return r.impl_ ? &r.impl_->gpu : nullptr; }
+bool RendererTestAccess::eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward) {
+    if (!r.impl_ || !r.impl_->stereoFrame || eye < 0 || eye > 1) return false;
+    const CameraInfo& c = r.impl_->stereoFrame->eyes[std::size_t(eye)];
+    position = c.position;
+    forward = c.forward;
+    return true;
+}
+
 gpu::Device* RendererTestAccess::device(Renderer& r) {
     return r.impl_ && r.impl_->gpu.has_device() ? &r.impl_->gpu.device() : nullptr;
 }

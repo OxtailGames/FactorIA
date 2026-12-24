@@ -100,6 +100,8 @@ struct RendererTestAccess {
     static bool geo_cache_bounds(Renderer& r, const World& world, Entity e, Vec3& lo, Vec3& hi);
     static render::Gpu* gpu(Renderer& r);
     static gpu::Device* device(Renderer& r);  // null before init
+    // Where eye `eye` of the last frame drawn in two eyes was: position and view direction in the world. False without one.
+    static bool eye_camera(Renderer& r, int eye, Vec3& position, Vec3& forward);
     // M109-W4b: the ocean's FFT detail (renderer_ocean_fft.h): its state, and the switch that makes the frames behave as on a GPU without compute shaders.
     static render::OceanFft* ocean_fft(Renderer& r);
     static const render::FrameGraph* frame_graph(Renderer& r);

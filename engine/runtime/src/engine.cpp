@@ -826,10 +826,17 @@ void Engine::Impl::sync_stereo() {
         renderer->set_stereo(nullptr);
         return;
     }
-    const Mat4 place = world.world_matrix(origin);
+    const Mat4 place = world.drawn_matrix(origin);  // as the rest of the scene is drawn this frame
     const float scale = length(place.transform_dir(Vec3{1, 0, 0}));  // the player's size
     render::StereoView view;
     view.head = head;
+    // The head of THIS frame's headset frame, not the camera's Transform (a fixed step's, and interpolated): the runtime
+    // gets the picture back with this pose and corrects from it.
+    if (const std::optional<xr::Tracking> now = xrPlay->frame_tracking()) {
+        const xr::Pose pose = xr_origin_pose(*settings, *now);
+        view.hasHeadPlace = true;
+        view.headPlace = place * Mat4::translate(pose.position) * Mat4::from_quat(pose.orientation);
+    }
     const std::array<int, 2> size = xrPlay->eye_size();
     view.width = size[0];
     view.height = size[1];
@@ -2269,6 +2276,10 @@ void Engine::frame(double dt) {
             I.xr_after_runtime();
         }
         I.render(0.0);
+        if (I.xrPlay) {
+            I.xrPlay->frame_end();
+            I.xr_after_runtime();
+        }
         I.end_of_frame(dt, false);
         I.inFrame = false;
         jobs::end_frame(&I.jobOwner);

@@ -7,6 +7,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
@@ -17,6 +18,7 @@ namespace fa {
 
 class Input;
 class World;
+struct XROrigin;
 
 class XrPlay {
 public:
@@ -39,13 +41,18 @@ public:
     // Begins the headset's frame (a real session waits here for it) and feeds `input`.
     void frame_begin(Input& input, u64 step, double dt);
     void frame_end();                      // hands the headset's frame back
-    void idle();                           // a frame of a paused engine: the session is kept alive and nothing is fed
+    // A frame of a paused engine: the session is kept alive and nothing is fed to the game. Its headset frame stays open
+    // for what is drawn: frame_end() hands it back.
+    void idle();
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
 
     xr::SessionState state() const { return tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
+    // The head of this frame's headset frame, recentred, for drawing. Nothing for the simulated headset (the camera's
+    // Transform is what is drawn), without a frame, or while the orientation is not valid.
+    std::optional<xr::Tracking> frame_tracking() const;
     // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
     std::array<int, 2> eye_size() const;
     Json describe() const;  // for xr.info
@@ -76,6 +83,10 @@ private:
     bool restoreVsync_ = false;
     bool paced_ = false;
 };
+
+// Where the head is in the space of an XROrigin with these settings (metres, before the origin's own transform):
+// the height of a standing game is added where the runtime has no floor or no position.
+xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking);
 
 // Writes the head's pose into the local Transform of the head camera of the active XROrigin: what scripts, sounds and
 // the gameplay of a step read. Nothing when the scene has no origin or the pose has no orientation.

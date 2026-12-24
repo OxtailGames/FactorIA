@@ -378,13 +378,24 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
 
 void XrPlay::frame_end() { (void)openFrame_.end(); }
 
+std::optional<xr::Tracking> XrPlay::frame_tracking() const {
+    if (simulated_ || data_.eyeCount == 0 || !data_.head.orientationValid) return std::nullopt;
+    xr::Tracking t = tracking_;
+    t.head = data_.head;
+    return t;
+}
+
 void XrPlay::idle() {
     (void)openFrame_.end();
     if (!session_) return;
     poll_session();
     openFrame_ = session_->begin_frame();
     pace(static_cast<bool>(openFrame_));
-    (void)openFrame_.end();
+    // What a paused engine draws has the poses of the frame it is sent in.
+    data_ = openFrame_ ? openFrame_.data() : xr::FrameData{};
+    xr::Tracking seen;
+    seen.head = data_.head;
+    apply_recentre(seen);
     // What xr.info answers; the game hears of it when it runs again.
     tracking_.state = session_->state();
     tracking_.closedByRuntime = closedByRuntime_;
@@ -417,18 +428,24 @@ Json XrPlay::describe() const {
     return out;
 }
 
+xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking) {
+    const bool seated = settings.space == XrSpace::Local;
+    xr::Pose out = tracking.head;
+    if (!tracking.head.positionValid) out.position = {};
+    // A runtime without a floor (or a headset that only turns) still shows a standing game from standing height.
+    if (!seated && (!tracking.floorOrigin || !tracking.head.positionValid)) out.position.y += settings.heightWithoutFloor;
+    return out;
+}
+
 void xr_apply_head(World& world, const xr::Tracking& tracking) {
     if (tracking.state == xr::SessionState::Off || !tracking.head.orientationValid) return;
     const Entity origin = xr_active_origin(world);
     const Entity head = xr_head_camera(world, origin);
     if (head == kNullEntity) return;
     const World& read = world;
-    const XROrigin& xrOrigin = *read.get<XROrigin>(origin);
-    const bool seated = xrOrigin.space == XrSpace::Local;
-    Vec3 position = tracking.head.positionValid ? tracking.head.position : Vec3{};
-    // A runtime without a floor (or a headset that only turns) still shows a standing game from standing height.
-    if (!seated && (!tracking.floorOrigin || !tracking.head.positionValid)) position.y += xrOrigin.heightWithoutFloor;
-    Quat orientation = tracking.head.orientation;
+    const xr::Pose pose = xr_origin_pose(*read.get<XROrigin>(origin), tracking);
+    Vec3 position = pose.position;
+    Quat orientation = pose.orientation;
 
     // Entities between the origin and the camera (a seat, a rig) keep their places: the camera takes what is left.
     std::vector<Entity> between;

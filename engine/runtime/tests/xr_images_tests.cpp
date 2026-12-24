@@ -74,12 +74,12 @@ std::uint64_t make_image(void* context, std::int64_t, std::uint32_t width, std::
 struct Game {
     stdfs::path dir = fs::make_temp_dir("fa_xr_images_test").value();
 
-    explicit Game(const char* start) {
+    explicit Game(const char* start, const char* origin = R"("Transform":{},"XROrigin":{})") {
         put("factoria.json", std::string(R"({"format":"factoria.project/1","name":"Images","id":"com.example.images",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"start":")") +
                                  start + R"("}})");
-        put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
-            {"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        put("main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
+            {"id":"player","components":{)") + origin + R"(},"children":[
               {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"perspective"}}}]},
             {"id":"red","components":{"Transform":{"position":[-0.4,1.6,-2],"scale":[0.5,0.5,0.01]},
               "MeshRenderer":{"mesh":"cube","color":"#ff2010"}}},
@@ -196,6 +196,29 @@ void check_eyes(Engine& e, const fa_xr_fake::Control& runtime, const Owner& owne
         CHECK(count(headset).grey > 50);
         CHECK(differing(headset, drawn) == 0);
     }
+}
+
+// The pose the layer was sent with, placed in the world by the origin, is where each eye was drawn from. `back` and
+// `centre` are the recentre.
+void check_drawn_pose(Engine& e, const fa_xr_fake::Control& runtime, const Mat4& origin, Quat back = {},
+                      Vec3 centre = {}) {
+    for (int eye = 0; eye < 2; ++eye) {
+        CAPTURE(eye);
+        float p[3] = {}, q[4] = {};
+        REQUIRE(runtime.layerPose(eye, p, q));
+        Vec3 position, forward;
+        REQUIRE(RendererTestAccess::eye_camera(*e.renderer(), eye, position, forward));
+        const Vec3 expected = origin.transform_point(back.rotate(Vec3{p[0], p[1], p[2]} - centre));
+        const Vec3 ahead = normalize(origin.transform_dir((back * Quat{q[0], q[1], q[2], q[3]}).rotate({0, 0, -1})));
+        CHECK(length(position - expected) < 1e-4f);
+        CHECK(length(forward - ahead) < 1e-4f);
+    }
+}
+
+// A head that walks and turns with every frame of the headset.
+void walking_head(const fa_xr_fake::Control& runtime) {
+    const float at[3] = {0.1f, 1.6f, 0.2f}, per[3] = {0.01f, 0.002f, -0.01f};
+    runtime.head(at, 10.0f, per, 2.0f);
 }
 
 #define XR_GAME(engine, game, config)                                                                                  \
@@ -477,3 +500,68 @@ TEST_CASE("xr images: Vulkan with a device already made takes XR_KHR_vulkan_enab
 }
 
 #endif
+
+TEST_CASE("xr images: a frame without a fixed step is drawn with the head pose it is sent with") {
+    Game game("auto");
+    const fa_xr_fake::Control& runtime = simulated();
+    walking_head(runtime);
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    for (int i = 0; i < 4; ++i) {  // a display at four times the fixed rate: three of these have no step
+        CAPTURE(i);
+        e.frame(kDt / 4);
+        check_drawn_pose(e, runtime, Mat4::identity());
+    }
+}
+
+TEST_CASE("xr images: a paused game is drawn with the head pose it is sent with") {
+    Game game("auto");
+    const fa_xr_fake::Control& runtime = simulated();
+    walking_head(runtime);
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    e.set_paused(true);
+    for (int i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        e.frame(kDt);
+        check_drawn_pose(e, runtime, Mat4::identity());
+    }
+    e.set_paused(false);
+    frames(e, 2);
+    check_drawn_pose(e, runtime, Mat4::identity());
+    CHECK(std::string(runtime.violations()) == "");
+}
+
+TEST_CASE("xr images: a recentred head under a turned and scaled origin is drawn with the pose it is sent with") {
+    Game game("auto", R"("Transform":{"position":[3,0.5,-1],"rotation":[0,90,0],"scale":[2,2,2]},"XROrigin":{})");
+    const fa_xr_fake::Control& runtime = simulated();
+    const float still[3] = {0, 0, 0}, first[3] = {0.3f, 1.6f, -0.2f}, then[3] = {0.6f, 1.7f, -0.5f};
+    runtime.head(first, 30.0f, still, 0);
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    call(e, "xr.recenter");
+    frames(e, 2);
+    runtime.head(then, 50.0f, still, 0);
+    e.frame(kDt / 4);
+    const Mat4 origin = Mat4::translate({3, 0.5f, -1}) * Mat4::from_quat(Quat::from_euler_deg({0, 90, 0})) *
+                        Mat4::scale({2, 2, 2});
+    check_drawn_pose(e, runtime, origin, Quat::from_euler_deg({0, -30, 0}), {0.3f, 0, -0.2f});
+}
+
+TEST_CASE("xr images: a seated game is drawn with the head pose it is sent with") {
+    Game game("auto", R"("Transform":{},"XROrigin":{"space":"local"})");
+    const fa_xr_fake::Control& runtime = simulated();
+    walking_head(runtime);
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    e.frame(kDt / 4);
+    check_drawn_pose(e, runtime, Mat4::identity());
+}

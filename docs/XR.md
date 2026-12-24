@@ -37,6 +37,10 @@ Metres are the unit: 1 unit of the scene is 1 metre of the player's room. To mov
 engine writes the headset's pose into its `Transform` at every step, so scripts, sounds and gameplay read where the
 player is looking from `position` and `rotation` as from any entity.
 
+A real headset's picture is drawn from where the head is in that frame, which is a few milliseconds newer than the
+camera's `Transform`: what is a child of the camera (a model in front of the face, a panel) follows the `Transform`
+and can trail the view slightly, and writing to the camera or shaking it does not move what the player sees.
+
 ```js
 import { game, world } from "factoria";
 game.on("xrState", ({ state, previous, closed }) => { /* "focused", "visible", "waiting", "lost", "off" ... */ });

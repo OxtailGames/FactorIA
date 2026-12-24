@@ -3,6 +3,7 @@
 // allow (Control::violations). Single threaded like the tests that drive it, behind one lock. It links nothing of the
 // engine: only the engine's declarations of the OpenXR types.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <type_traits>
@@ -88,6 +90,7 @@ struct State {
     fa_xr_fake::SwapchainImageMaker makeImage = nullptr;
     void* makeContext = nullptr;
     std::uint64_t shown[2] = {0, 0};
+    std::optional<std::array<XrPosef, 2>> layerPoses;  // of the last frame's projection layer
     std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
@@ -898,6 +901,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     const int blend = static_cast<int>(info->environmentBlendMode);
     if (blend != (option("additive", 0) != 0 ? 2 : 1)) violation("end_frame_blend_mode");
     g.shown[0] = g.shown[1] = 0;
+    g.layerPoses.reset();
     for (std::uint32_t i = 0; i < info->layerCount; ++i) {
         ++g.calls["layer"];
         if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
@@ -905,6 +909,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
         const auto& layer = *reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
         const XrResult r = check_projection(layer);
         if (r != XR_SUCCESS) return r;
+        g.layerPoses = std::array<XrPosef, 2>{layer.views[0].pose, layer.views[1].pose};
         for (std::uint32_t v = 0; v < layer.viewCount && v < 2; ++v) {
             const auto it = g.objects.find(to_id(layer.views[v].subImage.swapchain));
             if (it == g.objects.end() || it->second.last < 0) continue;
@@ -1192,6 +1197,16 @@ std::uint64_t control_shown(int view) {
     std::lock_guard lock(g_mutex);
     return view == 0 || view == 1 ? g.shown[view] : 0;
 }
+bool control_layer_pose(int view, float position[3], float orientation[4]) {
+    std::lock_guard lock(g_mutex);
+    if (!g.layerPoses || view < 0 || view > 1) return false;
+    const XrPosef& pose = (*g.layerPoses)[static_cast<std::size_t>(view)];
+    const float p[3] = {pose.position.x, pose.position.y, pose.position.z};
+    const float q[4] = {pose.orientation.x, pose.orientation.y, pose.orientation.z, pose.orientation.w};
+    std::copy(p, p + 3, position);
+    std::copy(q, q + 4, orientation);
+    return true;
+}
 void control_vulkan_extensions(const char* instance, const char* device) {
     std::lock_guard lock(g_mutex);
     g.vulkanInstanceExtensions = instance;
@@ -1277,6 +1292,7 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_images,
                                              control_shown,
                                              control_vulkan_extensions,
-                                             control_vulkan_physical_device};
+                                             control_vulkan_physical_device,
+                                             control_layer_pose};
     return &control;
 }

@@ -70,6 +70,8 @@ struct Control {
     // xrGetVulkanGraphicsDeviceKHR (null: the first one of the instance made through this runtime).
     void (*vulkanExtensions)(const char* instance, const char* device);
     void (*vulkanPhysicalDevice)(void* device);
+    // The pose (x, y, z and x, y, z, w) of one view of the last frame's projection layer; false without a layer.
+    bool (*layerPose)(int view, float position[3], float orientation[4]);
 };
 
 using ControlFunction = const Control* (*)();

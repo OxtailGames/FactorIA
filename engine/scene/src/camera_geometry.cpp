@@ -40,13 +40,13 @@ Rect sanitize_camera_viewport(const Rect& v, std::string& warned) {
 }
 
 CameraGeometry camera_geometry(World& world, Entity best, const CameraTarget& target, std::string& warnedViewport,
-                               const Vec2* viewSize, bool renderTarget, bool blended) {
+                               const Vec2* viewSize, bool renderTarget, bool blended, const Mat4* place) {
     CameraGeometry ci;
     Camera cam;  // defaults when no camera exists
     Mat4 camWorld;
     if (best) {
         cam = *world.get<Camera>(best);
-        camWorld = world.drawn_matrix(best, blended);
+        camWorld = place ? *place : world.drawn_matrix(best, blended);
         ci.fromEntity = true;
         ci.entity = best;
         ci.depth = cam.depth;

@@ -66,7 +66,7 @@ bool Renderer::Impl::stereo_prepare(World& world) {
     const render::StereoView& v = *stereoView;
     CameraInfo head;
     const bool found = world.alive(v.head) && world.get<Camera>(v.head);
-    if (found) head = build_camera(world, v.head);
+    if (found) head = build_camera(world, v.head, nullptr, false, true, v.hasHeadPlace ? &v.headPlace : nullptr);
     if (!found || !head.perspective) {
         if (!warnedStereoHead) {
             warnedStereoHead = true;

@@ -457,6 +457,10 @@ struct StereoView {
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
     std::array<StereoEye, 2> eyes{};
     float nearClip = 0, farClip = 0;  // 0: the head camera's own
+    // The head's world matrix for this frame, used instead of the head camera's: a headset's picture is drawn with the
+    // pose it is handed back with. Without it, the camera's own Transform.
+    bool hasHeadPlace = false;
+    Mat4 headPlace;
     bool hasPanel = false;
     // Where the screen-space items are on the eyes: x in -1..1 is the panel's width, and its height follows the window's
     // shape. To world space.
