@@ -45,5 +45,8 @@ TEST_CASE("vehicle presets: every field a preset or a feel names exists on its c
         CHECK(feel.scale.size() == 2);
         check(*vehicle, feel.scale.at("Vehicle"), true);
         check(*wheel, feel.scale.at("Wheel"), true);
+        // Every feel says every driving aid, so choosing a feel never leaves one from the feel before.
+        check(*vehicle, feel.set.at("Vehicle"), false);
+        CHECK(feel.set.at("Vehicle").size() == 7);
     }
 }

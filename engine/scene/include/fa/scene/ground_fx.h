@@ -1,4 +1,5 @@
-// What vehicles leave behind, kept beside a World: skid marks and sprays of dust, water and snow. Presentation only:
+// What vehicles leave behind, kept beside a World: skid marks and sprays of dust, water and snow, and the tracks drawn on
+// tracked vehicles. Presentation only:
 // no entity, never saved, not part of the state hash (World::clear forgets it, World::rebase moves it). The vehicle feel
 // system (fa/runtime/vehicle_feel.h) writes it and the renderer draws it.
 #pragma once
@@ -48,7 +49,24 @@ struct GroundSpray {
     ParticleEmitterState state;
 };
 
+// The track drawn over one side of a tracked vehicle (Tracks.draw), laid over its wheels as they are now
+// (engine/runtime/src/vehicle_tracks.cpp builds it, only when there is a renderer). In the vehicle's own space.
+struct TrackBelt {
+    Entity owner;           // the vehicle
+    std::int32_t side = 0;  // 0 left, 1 right
+    float travel = 0.0f;    // m it has run round, wrapped to one link
+    std::string mesh;       // a hidden mesh of the whole track ("" with linkMesh)
+    std::string linkMesh;   // one link, drawn at each of `links`
+    std::vector<Mat4> links;
+    std::vector<float> laid;  // positions and uvs of `mesh` as uploaded, so that a track at rest is not again
+    std::string laidTexture;
+    std::uint32_t teleports = 0;  // World::teleport_count of the owner at `now`
+    MeshRenderer look;            // the colour of the links
+    Mat4 now, before;             // the vehicle's pose at this step and the one before (motion vectors)
+};
+
 struct GroundFx {
+    std::vector<std::unique_ptr<TrackBelt>> belts;
     std::vector<std::unique_ptr<GroundMark>> marks;  // oldest first
     std::vector<std::unique_ptr<GroundSpray>> sprays;
     double fadedAt = 0.0;  // the engine clock of the last rebuild of the fading marks
@@ -56,10 +74,17 @@ struct GroundFx {
     void clear() {
         marks.clear();
         sprays.clear();
+        belts.clear();
         fadedAt = 0.0;
     }
     // World::rebase: every position of the world loses `offset`.
     void shift(Vec3 offset) {
+        for (auto& b : belts)
+            for (int row = 0; row < 3; ++row) {
+                const float by = row == 0 ? offset.x : row == 1 ? offset.y : offset.z;
+                b->now.at(3, row) -= by;
+                b->before.at(3, row) -= by;
+            }
         for (auto& m : marks) m->origin -= offset;
         for (auto& s : sprays) {
             s->at -= offset;

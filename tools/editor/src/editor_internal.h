@@ -42,6 +42,7 @@
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/project_trust.h"
 #include "level_gen_model.h"
+#include "vehicle_panel_model.h"
 #include "dressup_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
@@ -241,6 +242,22 @@ struct UnsavedThing {
     std::string what;              // a sentence for the dialogs
     std::function<bool()> save;    // false: not written (a toast says why)
     std::function<void()> forget;  // drops it
+};
+
+// The Vehicle window (vehicle_panel.cpp) and what it keeps between frames.
+struct VehiclePanelState {
+    std::string vehicle;   // id of the vehicle shown
+    std::string followed;  // the selection the combo last followed
+    Entity ownEntity = kNullEntity;
+    std::shared_ptr<VehicleRecording> own;        // the recording the panel started, and stops
+    std::shared_ptr<VehicleRecording> recording;  // what the graphs show: kept after Stop
+    std::string recordingOf;                      // the id it is of
+    float seconds = 10.0f;                        // the window of the graphs
+    int wheelChannel = 0;
+    int curveWheel = 0;
+    std::map<std::string, VehicleEdits> edits;  // made while playing and not applied yet, by scene; never an empty one
+    Json report;                                // of reportOf, in reportScene
+    std::string reportOf, reportScene;
 };
 
 class Editor {
@@ -1504,6 +1521,17 @@ public:
     void draw_material_params(Entity e, const Json& current, const std::string& component,
                               const std::string& paramsField);
     void draw_profiler_panel();
+    // The Vehicle window and the vehicle overlay of the viewport (vehicle_panel.cpp; the model has no ImGui).
+    void draw_vehicle_panel();
+    void draw_vehicle_apply();
+    bool apply_vehicle_edits();  // false: not all of them (a toast says why)
+    void draw_vehicle_graphs(const VehicleRecording* recording);
+    void draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recording);
+    void draw_vehicle_curves(Entity vehicle);
+    void draw_vehicle_tune(Entity vehicle);
+    void draw_vehicle_report();
+    void draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMin, ImVec2 size);
+    void update_vehicle_recording();
     // Level generator window (level_gen_panel.cpp; the model, level_gen_model.h, has no ImGui).
     void draw_level_gen_panel();
     void draw_level_gen_preview(float height);
@@ -1991,6 +2019,8 @@ public:
     bool showAnimation_ = false, showBoneTools_ = false, showTerrainTool_ = false, showScenePaint_ = false,
          showFoliageTool_ = false, showTilemapTool_ = false, showSplineTool_ = false, showWorldMap_ = false,
          showVoxel_ = false, showLevel_ = false, showSoftTool_ = false;
+    bool showVehicle_ = false;
+    VehiclePanelState vehiclePanel_;
     bool showLevelGen_ = false;
     bool showDressup_ = false;
     DressupUi dressup_;
@@ -2794,6 +2824,7 @@ public:
     void at_section_UX(AtScript& at);  // autotest_unsaved_more.cpp: the quit dialog's halves, MCP, the start window
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
+    void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle window
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view

@@ -57,6 +57,13 @@ struct WheelConstraint {
     Entity lockPartner;
     float lockTorque =
         0.0f;  // Nm >= 0: the most the differential moves from one to the other to keep them turning alike
+    // rad/s: how much faster than its lockPartner the differential turns this wheel (a tracked vehicle's steering).
+    float lockSpeed = 0.0f;
+    bool lockSum = false;  // the two speeds add up to lockSpeed instead: 0 runs them against each other
+    // Wheels of one chassis that name the same wheel here (that wheel names itself) turn as one, like the wheels under
+    // a track: their inertias, drive and brakes add up, what any of them grips acts on all, and each tyre grips along
+    // and across its wheel apart (no friction ellipse; ABS and traction control do not apply). Null: its own spin.
+    Entity spinPartner;
     float driveTorque = 0.0f;  // Nm, positive drives forwards
     // Nm >= 0, against the spin whichever way it goes: the brakes, and any drag that stops at standstill.
     float brakeTorque = 0.0f;
@@ -64,7 +71,11 @@ struct WheelConstraint {
     float angularSpeed = 0.0f;  // rad/s, positive rolling forwards: what the last step returned
     TyreCurve tyre;
     float nominalLoad = 0.0f;  // N: friction falls as the load passes it (tyre_force); 0 = no load sensitivity
-    float grip = 1.0f;         // times the tyre's friction: the surface under it (surface_grip)
+    // ABS and traction control: the most slip ratio the brake may drag the wheel to, and the engine may spin it to.
+    // 0 = no limit. A limited tyre gives up to 60 % of its side grip to steering before the rest.
+    float antiLockSlip = 0.0f;
+    float tractionSlip = 0.0f;
+    float grip = 1.0f;  // times the tyre's friction: the surface under it (surface_grip)
 };
 
 // What a step did with one wheel. A wheel of a sleeping chassis keeps what it had when the chassis fell asleep.
@@ -83,6 +94,8 @@ struct WheelState {
     float longitudinal = 0.0f;  // N of friction along the wheel, mean over the step, positive drives forwards
     float lateral = 0.0f;       // N of friction along the wheel's right, mean over the step
     Vec3 force;                 // N on the chassis, suspension and friction, world, mean over the step
+    bool antiLock = false;      // antiLockSlip let off the brake in some sub-step
+    bool traction = false;      // tractionSlip held the spin back in some sub-step
 };
 
 }  // namespace fa

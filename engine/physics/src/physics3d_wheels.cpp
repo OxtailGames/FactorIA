@@ -19,6 +19,8 @@ constexpr float kMaxPushSpeed = 3.0f;  // m/s the suspension may push apart: a k
 constexpr float kMaxSpin = 1e4f;       // rad/s
 constexpr float kWheelRest = 0.05f;    // m/s of tyre surface below which a wheel is at rest
 constexpr float kCastMargin = 0.02f;   // m past the full extension the cast looks
+constexpr float kAidSpeed = 1.5f;      // m/s below which the anti-lock brake lets go, so a car can stop and hold
+constexpr float kAidSideShare = 0.6f;  // of its side grip a limited tyre gives to steering before braking or driving
 
 // `v` towards 0 by at most `step`, never past it.
 float toward_zero(float v, float step) { return v > 0.0f ? std::max(v - step, 0.0f) : std::min(v + step, 0.0f); }
@@ -50,12 +52,16 @@ bool sanitize(const WheelConstraint& in, WheelConstraint& out) {
     s.sag = bounded(s.sag, 100.0f);
     out.antiRollStiffness = bounded(in.antiRollStiffness, 1e12f);
     out.lockTorque = bounded(in.lockTorque, 1e9f);
+    out.lockSpeed = bounded_signed(in.lockSpeed, kMaxSpin);
+    out.lockSum = in.lockSum;
     out.driveTorque = bounded_signed(in.driveTorque, 1e9f);
     out.brakeTorque = bounded(in.brakeTorque, 1e9f);
     out.inertia = clamp(finite_or(in.inertia, 1.0f), 1e-3f, 1e9f);
     out.angularSpeed = bounded_signed(in.angularSpeed, kMaxSpin);
     out.nominalLoad = bounded(in.nominalLoad, 1e12f);
     out.grip = bounded(in.grip, 100.0f);
+    out.antiLockSlip = bounded(in.antiLockSlip, 1.0f);
+    out.tractionSlip = bounded(in.tractionSlip, 1.0f);
     return true;
 }
 
@@ -71,7 +77,8 @@ bool input_changed(const WheelConstraint& a, const WheelConstraint& b) {
     if (std::fabs(b.driveTorque - a.driveTorque) > 1e-3f) return true;
     if (std::fabs(b.brakeTorque - a.brakeTorque) > 0.5f + 0.01f * a.brakeTorque) return true;
     if (std::fabs(b.angularSpeed) * b.radius > kWheelRest) return true;
-    if (std::fabs(b.grip - a.grip) > 1e-3f) return true;
+    if (std::fabs(b.grip - a.grip) > 1e-3f || std::fabs(b.lockSpeed - a.lockSpeed) > 1e-3f) return true;
+    if (b.lockSum != a.lockSum) return true;
     if (length_sq(b.up - a.up) > 1e-6f || length_sq(b.forward - a.forward) > 1e-6f) return true;
     const Suspension &s = a.suspension, &t = b.suspension;
     return !same(a.anchor, b.anchor) || !same(a.radius, b.radius) || !same(a.restLength, b.restLength) ||
@@ -164,6 +171,7 @@ void Physics3D::wheels_begin(const World& world) {
         w.ground = kNoBody;
         w.sumForce = {};
         w.sumLoad = w.sumLong = w.sumLat = 0.0f;
+        w.antiLock = w.traction = false;
         const auto it = index_.find(w.chassisEntity.bits());
         w.chassis = it == index_.end() ? kNoBody : it->second;
         if (w.chassis != kNoBody) {
@@ -225,6 +233,13 @@ void Physics3D::wheels_begin(const World& world) {
             w.lock = q->second;
         else
             w.lambdaL = 0.0f;
+        w.spin = kNoBody;
+        const std::pair<std::uint64_t, std::size_t> turns{w.in.spinPartner.bits(), 0};
+        const auto g = std::lower_bound(wheelByEntity_.begin(), wheelByEntity_.end(), turns);
+        if (g != wheelByEntity_.end() && g->first == turns.first &&
+            wheels_[g->second].chassisEntity == w.chassisEntity &&
+            wheels_[g->second].in.spinPartner == w.in.spinPartner)
+            w.spin = g->second;
     }
 }
 
@@ -378,7 +393,32 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
         }
         if (!w.live) {  // in the air: the wheel spins on its own, and the brake stops it
             w.lambdaN = w.lambdaF = w.lambdaS = 0.0f;
-            w.omega = toward_zero(w.omegaFree, in.brakeTorque * h / in.inertia);
+            if (w.spin == kNoBody) w.omega = toward_zero(w.omegaFree, in.brakeTorque * h / in.inertia);
+        }
+    }
+    // Wheels that turn as one (in id order, so the sums are the same on every run).
+    bool groups = false;
+    auto grouped = [&](const Wheel3D& w) {
+        return w.spin != kNoBody && w.chassis != kNoBody && !bodies_[w.chassis].asleep;
+    };
+    for (Wheel3D& w : wheels_) {
+        w.groupInertia = w.groupFree = w.groupBrake = w.groupReaction = 0.0f;
+        groups = groups || grouped(w);
+    }
+    if (groups) {
+        for (const Wheel3D& w : wheels_) {
+            if (!grouped(w)) continue;
+            Wheel3D& lead = wheels_[w.spin];
+            lead.groupInertia += w.in.inertia;
+            lead.groupFree += w.omega * w.in.inertia + w.in.driveTorque * h;
+            lead.groupBrake += w.in.brakeTorque;
+            lead.groupReaction += w.live ? w.lambdaF * w.in.radius : 0.0f;
+        }
+        for (std::size_t i = 0; i < wheels_.size(); ++i) {
+            Wheel3D& w = wheels_[i];
+            if (!grouped(w) || w.spin != i) continue;
+            w.groupFree = bounded_signed(w.groupFree / w.groupInertia, kMaxSpin);
+            group_spin(w, h);
         }
     }
     // A differential starts from what it passed across the last sub-step.
@@ -447,19 +487,67 @@ void Physics3D::wheels_prepare(const World& world, Vec3 gravity, float dt, float
     }
     for (const Wheel3D& w : wheels_)
         if (w.live) wheel_push(w, w.n * w.lambdaN + w.f * w.lambdaF + w.s * w.lambdaS);
+    if (!groups) return;
+    // (again: a wheel on other ground than before has just let go of its impulse)
+    for (Wheel3D& w : wheels_) w.groupReaction = 0.0f;
+    for (const Wheel3D& w : wheels_)
+        if (grouped(w) && w.live) wheels_[w.spin].groupReaction += w.lambdaF * w.in.radius;
+    for (std::size_t i = 0; i < wheels_.size(); ++i)
+        if (grouped(wheels_[i]) && wheels_[i].spin == i) group_spin(wheels_[i], h);
+    for (Wheel3D& w : wheels_)
+        if (grouped(w)) w.omega = wheels_[w.spin].groupOmega;
+}
+
+// The wheel's spin with `friction` (impulse along it) acting on it: the drive, the friction's reaction and the brake
+// against it, inside what ABS and traction control allow.
+float Physics3D::wheel_spin(Wheel3D& w, float friction, float h) {
+    const WheelConstraint& in = w.in;
+    const float unbraked = w.omegaFree - friction * in.radius / in.inertia;
+    float omega = toward_zero(unbraked, in.brakeTorque * h / in.inertia);
+    if (w.live && in.antiLockSlip > 0.0f && std::fabs(w.vgf) > kAidSpeed) {
+        // The brake lets off so far that the wheel keeps turning with the ground.
+        const float way = w.vgf > 0.0f ? 1.0f : -1.0f;
+        const float least = std::min(std::fabs(w.vgf) * (1.0f - in.antiLockSlip) / in.radius, way * unbraked);
+        if (way * omega < least) {
+            omega = way * least;
+            w.antiLock = true;
+        }
+    }
+    if (w.live && in.tractionSlip > 0.0f && in.driveTorque != 0.0f) {
+        // The engine gets no more of the wheel's spin than this.
+        const float way = in.driveTorque > 0.0f ? 1.0f : -1.0f;
+        const float most =
+            (std::max(way * w.vgf, 0.0f) + in.tractionSlip * std::max(std::fabs(w.vgf), 1.0f)) / in.radius;
+        if (way * omega > most) {
+            omega = way * most;
+            w.traction = true;
+        }
+    }
+    return bounded_signed(omega, kMaxSpin);
+}
+
+void Physics3D::group_spin(Wheel3D& lead, float h) {
+    const float unbraked = lead.groupFree - lead.groupReaction / lead.groupInertia;
+    lead.groupOmega = bounded_signed(toward_zero(unbraked, lead.groupBrake * h / lead.groupInertia), kMaxSpin);
 }
 
 // Moves `impulse` (torque x time) more from the wheel `w` to the one its differential ties it to.
 void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
     Wheel3D& other = wheels_[w.lock];
     w.lambdaL += impulse;
-    w.omegaFree -= impulse / w.in.inertia;
-    other.omegaFree += impulse / other.in.inertia;
-    for (Wheel3D* t : {&w, &other}) {
-        const float friction = t->live ? t->lambdaF * t->in.radius / t->in.inertia : 0.0f;
-        t->omega =
-            bounded_signed(toward_zero(t->omegaFree - friction, t->in.brakeTorque * h / t->in.inertia), kMaxSpin);
-    }
+    auto move = [&](Wheel3D& t, float by) {
+        if (t.spin == kNoBody) {
+            t.omegaFree += by / t.in.inertia;
+            t.omega = wheel_spin(t, t.live ? t.lambdaF : 0.0f, h);
+            return;
+        }
+        Wheel3D& lead = wheels_[t.spin];
+        lead.groupFree += by / lead.groupInertia;
+        group_spin(lead, h);
+        t.omega = lead.groupOmega;
+    };
+    move(w, -impulse);
+    move(other, w.in.lockSum ? -impulse : impulse);
 }
 
 // The sub-step's iterations, before its motion, so a tyre that holds leaves no speed for the motion to carry.
@@ -493,19 +581,24 @@ void Physics3D::wheels_solve(float h) {
             if (in.nominalLoad > 0.0f)
                 press *=
                     clamp(1.0f - bounded(in.tyre.loadSensitivity, 100.0f) * (load / in.nominalLoad - 1.0f), 0.5f, 1.5f);
-            const float brake = in.brakeTorque * h;
+            // Alone, the wheel's own spin; with others, the group's, without what this wheel's own grip takes of it.
+            Wheel3D* lead = w.spin == kNoBody ? nullptr : &wheels_[w.spin];
+            const float inertia = lead ? lead->groupInertia : in.inertia;
+            const float spinFree =
+                lead ? lead->groupFree - (lead->groupReaction - w.lambdaF * in.radius) / inertia : w.omegaFree;
+            const float brake = (lead ? lead->groupBrake : in.brakeTorque) * h;
             float lambdaF = 0.0f, lambdaS = 0.0f;
             if (press > 0.0f && w.kf > 1e-12f) {
                 const float slide = std::max(0.0f, std::fabs(w.vgf) - kStickSpeed);
                 const float softF = slide / (w.slopeLong * w.lambdaN), softS = slide / (w.slopeLat * w.lambdaN);
-                const float v = dot(rel, w.f), r = in.radius, inertia = in.inertia;
+                const float v = dot(rel, w.f), r = in.radius;
                 // A locked wheel, if the brake can hold it; else the wheel turns with the brake's torque against it.
                 lambdaF = (w.kf * w.lambdaF - v) / (w.kf + softF);
-                const float hold = lambdaF * r - inertia * w.omegaFree;
+                const float hold = lambdaF * r - inertia * spinFree;
                 if (std::fabs(hold) > brake) {
                     const float beta = hold > 0.0f ? brake : -brake;
                     lambdaF =
-                        (w.kf * w.lambdaF - v + r * (w.omegaFree + beta / inertia)) / (w.kf + r * r / inertia + softF);
+                        (w.kf * w.lambdaF - v + r * (spinFree + beta / inertia)) / (w.kf + r * r / inertia + softF);
                 }
                 lambdaS = (w.ks * w.lambdaS - dot(rel, w.s)) / (w.ks + softS);
                 const float maxF = press * w.muLong, maxS = press * w.muLat;
@@ -513,30 +606,59 @@ void Physics3D::wheels_solve(float h) {
                 if (maxF <= 0.0f) lambdaF = 0.0f;
                 if (maxS <= 0.0f) lambdaS = 0.0f;
                 const float over = u * u + t * t;
-                if (over > 1.0f) {
-                    const float scale = 1.0f / std::sqrt(over);
-                    lambdaF *= scale;
-                    lambdaS *= scale;
+                if (lead) {  // a track: along and across each grip to their own limit
+                    lambdaF = clamp(lambdaF, -maxF, maxF);
+                    lambdaS = clamp(lambdaS, -maxS, maxS);
+                } else if (over > 1.0f) {
+                    // A brake or an engine that asks for much of what the tyre has, with an aid limiting it: the side
+                    // comes first, up to its share, so the car still steers.
+                    const float much = 0.5f * maxF * r;
+                    const bool aided = (in.antiLockSlip > 0.0f && brake > much && std::fabs(w.vgf) > kAidSpeed &&
+                                        lambdaF * w.vgf < 0.0f) ||
+                                       (in.tractionSlip > 0.0f && std::fabs(in.driveTorque) * h > much &&
+                                        lambdaF * in.driveTorque > 0.0f);
+                    if (aided) {
+                        const float side =
+                            std::min(std::fabs(t), std::max(kAidSideShare, std::sqrt(std::max(0.0f, 1.0f - u * u))));
+                        lambdaS = std::copysign(side * maxS, t);
+                        lambdaF = std::copysign(std::min(std::fabs(u), std::sqrt(1.0f - side * side)) * maxF, u);
+                    } else {
+                        const float scale = 1.0f / std::sqrt(over);
+                        lambdaF *= scale;
+                        lambdaS *= scale;
+                    }
                 }
             }
             const Vec3 push = w.f * (lambdaF - w.lambdaF) + w.s * (lambdaS - w.lambdaS);
+            if (lead) lead->groupReaction += (lambdaF - w.lambdaF) * in.radius;
             w.lambdaF = lambdaF;
             w.lambdaS = lambdaS;
             wheel_push(w, push);
-            w.omega = bounded_signed(toward_zero(w.omegaFree - lambdaF * in.radius / in.inertia, brake / in.inertia),
-                                     kMaxSpin);
+            if (lead) {
+                group_spin(*lead, h);
+                w.omega = lead->groupOmega;
+            } else {
+                w.omega = wheel_spin(w, lambdaF, h);
+            }
         }
         // Differentials: the torque that would make the two turn alike, inside what each can pass.
         for (Wheel3D& w : wheels_) {
             if (w.lock == kNoBody || w.chassis == kNoBody || bodies_[w.chassis].asleep) continue;
             const Wheel3D& other = wheels_[w.lock];
-            const float reduced = w.in.inertia * other.in.inertia / (w.in.inertia + other.in.inertia);
+            const float mine = w.spin == kNoBody ? w.in.inertia : wheels_[w.spin].groupInertia;
+            const float theirs = other.spin == kNoBody ? other.in.inertia : wheels_[other.spin].groupInertia;
+            const float reduced = mine * theirs / (mine + theirs);
             const float most = w.in.lockTorque * h;
-            const float wanted = clamp(w.lambdaL + (w.omega - other.omega) * reduced, -most, most);
+            const float theirSpin = other.spin == kNoBody ? other.omega : wheels_[other.spin].groupOmega;
+            const float apart =
+                (w.spin == kNoBody ? w.omega : wheels_[w.spin].groupOmega) + (w.in.lockSum ? theirSpin : -theirSpin);
+            const float wanted = clamp(w.lambdaL + (apart - w.in.lockSpeed) * reduced, -most, most);
             wheel_differential(w, wanted - w.lambdaL, h);
         }
     }
     for (Wheel3D& w : wheels_) {
+        if (w.spin != kNoBody && w.chassis != kNoBody && !bodies_[w.chassis].asleep)
+            w.omega = wheels_[w.spin].groupOmega;
         if (!w.live) continue;
         w.sumForce += w.n * w.lambdaN + w.f * w.lambdaF + w.s * w.lambdaS;
         w.sumLoad += w.lambdaN;
@@ -555,7 +677,9 @@ void Physics3D::wheels_sleep_links(float restSpeed) {
         if (w.chassis == kNoBody) continue;
         const Body& a = bodies_[w.chassis];
         if (a.asleep) continue;
-        if (std::fabs(w.in.driveTorque) > 1e-3f || std::fabs(w.omega) * w.in.radius > restSpeed) S.hold[w.chassis] = 1;
+        if (std::fabs(w.in.driveTorque) > 1e-3f || w.in.lockSpeed != 0.0f ||
+            std::fabs(w.omega) * w.in.radius > restSpeed)
+            S.hold[w.chassis] = 1;
         if (!w.live) continue;
         S.supported[w.chassis] = 1;
         const Body& g = bodies_[w.ground];
@@ -584,6 +708,8 @@ void Physics3D::wheels_end(float dt) {
                 out.compression = w.x;
                 out.slipRatio = slip_ratio(w.omega * w.in.radius, w.vgf);
                 out.slipAngle = slip_angle(w.vgf, w.vgs);
+                out.antiLock = w.antiLock;
+                out.traction = w.traction;
                 w.groundCenter = g.center;
                 for (int i = 0; i < 3; ++i) w.groundRot[i] = g.rot[i];
             }

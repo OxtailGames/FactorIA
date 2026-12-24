@@ -6,7 +6,11 @@
 
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
+#include "fa/scene/hover.h"
+#include "fa/scene/thrust.h"
+#include "fa/scene/tracks.h"
 
 namespace fa {
 namespace {
@@ -348,12 +352,18 @@ void check_vehicle(std::vector<VehicleSceneProblem>& out, const World& world, En
                    const std::vector<Entity>& wheels, float fixedDt) {
     const std::string id = world.id_of(e);
     const RigidBody3D* body = world.get<RigidBody3D>(e);
+    // A vehicle with no wheel that is a boat, or that something pushes, needs nothing of what follows the body.
+    const bool hull = wheels.empty() && (vehicle.kind != VehicleKind::Wheeled || carries_thrust(world, e) ||
+                                         world.get<HoverCushion>(e) != nullptr || carries_aircraft(world, e));
     if (!body)
         out.push_back({true, id, "Vehicle has no RigidBody3D, so it cannot move",
                        "Add a RigidBody3D (dynamic, with the car's mass) and a Collider3D to the same entity."});
     else if (body->type != BodyType::Dynamic)
-        out.push_back({true, id, "Vehicle's RigidBody3D is not dynamic, so the wheels cannot push it",
+        out.push_back({true, id,
+                       std::string("Vehicle's RigidBody3D is not dynamic, so ") +
+                           (hull ? "nothing can push it" : "the wheels cannot push it"),
                        "Set RigidBody3D.type to \"dynamic\"."});
+    if (hull) return;
     if (wheels.empty()) {
         out.push_back({false, id, "Vehicle has no wheels",
                        "Add child entities with a Wheel component where the centre of each wheel is."});
@@ -463,6 +473,10 @@ std::vector<VehicleSceneProblem> vehicle_scene_problems(const World& world, cons
         }
         check_vehicle(out, world, vehicles[i], *world.get<Vehicle>(vehicles[i]), wheels[i], fixedDt);
     }
+    thrust_scene_problems(out, world, part);
+    track_scene_problems(out, world);
+    hover_scene_problems(out, world, part);
+    aircraft_scene_problems(out, world, part);
     return out;
 }
 
@@ -472,16 +486,21 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
     if (!feature_on(fs, Feature::Physics3D)) return;
     r.add<Vehicle>(
          "Vehicle",
-         "A wheeled vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it "
-         "child "
-         "entities with a Wheel component. It holds what the driver asks (throttle, brake, steer...), the engine, the "
+         "A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child "
+         "entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with "
+         "Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). It holds "
+         "what the driver asks (throttle, brake, steer...), the engine, the "
          "gearbox, which wheels are driven and through which differentials, the steering and the air, and the state "
          "the "
          "simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car "
          "(give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.",
          "3D")
-        .enum_field("kind", &Vehicle::kind, {"wheeled"},
-                    "The family of vehicle. `wheeled`: rolls on its Wheel children.")
+        .enum_field(
+            "kind", &Vehicle::kind, {"wheeled", "boat", "hovercraft"},
+            "The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and "
+            "Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, "
+            "brake, steer, gear and inputActions, and writes speed. `hovercraft`: carried by its HoverCushion "
+            "and pushed by Propeller children in air; reads and writes what a boat does.")
         .field("throttle", &Vehicle::throttle, "Input: the accelerator pedal, 0 released to 1 floored.")
         .range(0, 1)
         .field(
@@ -612,6 +631,38 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("pitchAssist", &Vehicle::pitchAssist,
                "Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.")
         .range(0, 1)
+        .field(
+            "abs", &Vehicle::abs,
+            "Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip "
+            "of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the "
+            "handbrake holds that wheel.")
+        .range(0, 1)
+        .field("tractionControl", &Vehicle::tractionControl,
+               "Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground "
+               "plus, at 1, the slip of the tyre's most grip; less allows more spin.")
+        .range(0, 1)
+        .field("stability", &Vehicle::stability,
+               "Aids: stability control, 0 off to 1 full. Going forwards it brakes one wheel and cuts the engine when "
+               "the vehicle turns faster or slower than its steering asks. Not on a vehicle without an engine (a "
+               "trailer) or with its wheels in line (a bike).")
+        .range(0, 1)
+        .field("steerAssist", &Vehicle::steerAssist,
+               "Aids: 0 off to 1 full. Turns the steered wheels no further than the tyres can use at the speed, and "
+               "steers into a slide. Not on a vehicle with its wheels in line, which narrows its own steering.")
+        .range(0, 1)
+        .field("airControl", &Vehicle::airControl,
+               "Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose "
+               "down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same "
+               "way.")
+        .range(0, 1)
+        .field("steerRise", &Vehicle::steerRise,
+               "Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). "
+               "0 = at once. A value in between (a stick) is taken as it is.")
+        .range(0, 100)
+        .field("steerFall", &Vehicle::steerFall,
+               "Keys: how fast `steerInput` returns when `steer` goes back to exactly 0 or changes side, per second; "
+               "0 = at once.")
+        .range(0, 100)
         .field("setup", &Vehicle::setup,
                "Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the "
                "model was taken apart). The simulation does not read it; {} on a vehicle made by hand.")
@@ -640,6 +691,20 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("couplingGap", &Vehicle::couplingGap,
                "State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home.")
+        .read_only()
+        .field("steerInput", &Vehicle::steerInput,
+               "State: the steer input that turns the wheels: `steer` after steerRise and steerFall, -1 to 1.")
+        .read_only()
+        .field("absActive", &Vehicle::absActive, "State: the anti-lock brakes let off a brake in the last step.")
+        .read_only()
+        .field("tractionActive", &Vehicle::tractionActive,
+               "State: traction control held back a wheel's spin in the last step.")
+        .read_only()
+        .field("stabilityActive", &Vehicle::stabilityActive,
+               "State: stability control braked a wheel in the last step.")
+        .read_only()
+        .field("steerAssistActive", &Vehicle::steerAssistActive,
+               "State: the steering aid turned the wheels other than asked in the last step.")
         .read_only();
 
     r.add<Wheel>(

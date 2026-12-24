@@ -20,8 +20,9 @@
 
 namespace fa {
 
-// Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel.
-enum class VehicleKind : std::int32_t { Wheeled };
+// Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel. Boat: Propeller and Sail children push it
+// (fa/scene/thrust.h). Hovercraft: a HoverCushion carries it (fa/scene/hover.h) and they push it.
+enum class VehicleKind : std::int32_t { Wheeled, Boat, Hovercraft };
 enum class WheelCast : std::int32_t { Ray, Sphere };
 // What holds up a two-wheeled vehicle that is standing still.
 enum class VehicleStand : std::int32_t { Auto, Rider, None };
@@ -78,6 +79,15 @@ struct Vehicle {
     float leanRate = 90.0f;
     float fallAngle = 65.0f;
     float pitchAssist = 1.0f;
+    // Driving aids, 0 off to 1 full
+    float abs = 0.0f;
+    float tractionControl = 0.0f;
+    float stability = 0.0f;
+    float steerAssist = 0.0f;
+    float airControl = 0.0f;
+    // Ramps of a keyboard's steering, per second; 0 = at once
+    float steerRise = 0.0f;
+    float steerFall = 0.0f;
     Json setup = Json::object();  // what vehicle.create and vehicle.apply_preset note for themselves
     // State (read only, saved)
     float rpm = 0.0f;
@@ -91,6 +101,11 @@ struct Vehicle {
     float upsetTime = 0.0f;
     float leanTarget = 0.0f;
     float couplingGap = 0.0f;
+    float steerInput = 0.0f;
+    bool absActive = false;
+    bool tractionActive = false;
+    bool stabilityActive = false;
+    bool steerAssistActive = false;
 
     static Json default_torque_curve();
     static Json default_gears();

@@ -1125,6 +1125,10 @@ private:
         int siblings = 1;                                                    // wheels of the same chassis
         std::size_t lock = kNoBody;  // its differential's other wheel, in wheels_
         float lambdaL = 0.0f;        // accumulated impulse of that differential
+        // The wheel that carries the spin of the group this one turns with (spinPartner), in wheels_, and, on that
+        // wheel, the group's inertia, spin without grip or brake, brake torque, grip's impulse moment and spin.
+        std::size_t spin = kNoBody;
+        float groupInertia = 0.0f, groupFree = 0.0f, groupBrake = 0.0f, groupReaction = 0.0f, groupOmega = 0.0f;
         bool usable = false, cast = false, hit = false, live = false;
         Vec3 planePoint, planeNormal;  // of the ground the step's cast found
         Vec3 ra, rb, n, f, s;          // lever arms from the two centres of mass, and the contact frame
@@ -1133,6 +1137,7 @@ private:
         float lambdaN = 0.0f, lambdaF = 0.0f, lambdaS = 0.0f;
         float muLong = 0.0f, muLat = 0.0f, slopeLong = 1.0f, slopeLat = 1.0f, vgf = 0.0f, vgs = 0.0f;
         float omega = 0.0f, omegaFree = 0.0f;
+        bool antiLock = false, traction = false;  // an aid limited the spin in a sub-step of this step
         Entity warmGround;
         Vec3 sumForce;
         float sumLoad = 0.0f, sumLong = 0.0f, sumLat = 0.0f;
@@ -1156,6 +1161,8 @@ private:
     void wheels_prepare(const World& world, Vec3 gravity, float dt, float h);
     void wheels_solve(float h);
     void wheel_differential(Wheel3D& w, float impulse, float h);
+    static float wheel_spin(Wheel3D& w, float friction, float h);
+    static void group_spin(Wheel3D& lead, float h);
     void wheels_sleep_links(float restSpeed);
     void wheels_end(float dt);
     void wheels_wake_near(const Aabb3& box);

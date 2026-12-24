@@ -12,6 +12,22 @@
 using namespace fa;
 namespace stdfs = std::filesystem;
 
+TEST_CASE("validate: a sail in a scene without vehicles or colliders is checked") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    (*scene)["entities"].push_back(
+        Json::object({{"id", "canvas"}, {"components", Json::parse(R"({"Transform": {}, "Sail": {}})")}}));
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+    const ValidationReport r = validate_project(dir.string());
+    int found = 0;
+    for (const auto* list : {&r.errors, &r.warnings})
+        for (const ValidationIssue& e : *list) found += e.message.find("'canvas'") != std::string::npos ? 1 : 0;
+    CHECK(found == 1);
+}
+
 TEST_CASE("validate: a wheel without a vehicle is an error and a project surface is a known name") {
     testing::TempDir tmp;
     REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());

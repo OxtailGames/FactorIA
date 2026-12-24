@@ -142,7 +142,9 @@ struct Buoyancy {
     float linearDrag = 1.0f;
     float angularDrag = 0.5f;
     float flowForce = 1.0f;
-    Entity water = kNullEntity;  // the Water that holds it up; none = any Water that covers the point
+    Entity water = kNullEntity;       // the Water that holds it up; none = any Water that covers the point
+    Vec3 hullDrag{1.0f, 1.0f, 1.0f};  // times linearDrag along the body's own x (side), y (up) and z (long)
+    float planingLift = 0.0f;         // m^2: lift by forward speed at the bow; 0 = none
 };
 
 // What is wrong in the data of the components (pointers relative to the component, like spline_problems).

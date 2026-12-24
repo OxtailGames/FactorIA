@@ -17,6 +17,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/physics/wheels.h"
+#include "fa/runtime/vehicle_telemetry.h"
 #include "fa/scene/surface.h"
 #include "fa/scene/water.h"
 #include "fa/scene/world.h"
@@ -36,6 +37,7 @@ struct VehicleContext {
     float dt = 0.0f;               // the fixed step, time scale included
     // In after_step(), the constraints the solver was given, as the last family left them.
     std::span<const WheelConstraint> wheels{};
+    bool drawn = false;  // in after_step(): there is a renderer, so what only shows is worth making
 };
 
 class VehicleFamily {
@@ -54,7 +56,12 @@ public:
 
 std::unique_ptr<VehicleFamily> make_trailer_vehicle_family();  // runs first: it writes the inputs trailers follow
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
-std::unique_ptr<VehicleFamily> make_bike_vehicle_family();  // runs after wheeled: it narrows the steering of bikes
+std::unique_ptr<VehicleFamily> make_tracked_vehicle_family();  // runs after wheeled: it turns its wheels into tracks
+std::unique_ptr<VehicleFamily> make_boat_vehicle_family();
+std::unique_ptr<VehicleFamily> make_hover_vehicle_family();   // runs after boat, which reads a hovercraft's inputs
+std::unique_ptr<VehicleFamily> make_assist_vehicle_family();  // runs after wheeled: stability and air control
+std::unique_ptr<VehicleFamily> make_bike_vehicle_family();    // runs after wheeled: it narrows the steering of bikes
+std::unique_ptr<VehicleFamily> make_air_vehicle_family();     // runs last: an aircraft's "why" is its own
 
 // Coupling in play (vehicle.hitch, vehicle.unhitch).
 struct VehicleCoupling {
@@ -69,6 +76,9 @@ Result<VehicleCoupling> vehicle_hitch(World& world, Entity e, Entity other, floa
 // Uncouples `e` from what pulls it, or, when nothing does, every trailer coupled to it; returns the trailers.
 Result<std::vector<Entity>> vehicle_unhitch(World& world, Entity e);
 
+// Fills the driver's fields of `vehicle` from its inputActions (a vehicle without them keeps what a script wrote).
+void vehicle_read_inputs(const Input& input, Vehicle& vehicle);
+
 class VehicleSystem {
 public:
     VehicleSystem();
@@ -79,13 +89,17 @@ public:
     // `surfaces` is the "surfaces" section of factoria.json.
     void before_step(World& world, Physics& physics, const Input& input, const Json& surfaces, WaterCache& water,
                      double dt);
-    void after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt);
+    void after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt,
+                    bool drawn = false);
     void clear();
     // The project's surfaces as the last step read them (for the skid marks and sounds, vehicle_feel.h).
     const SurfaceTable& surfaces() const { return surfaces_; }
 
     // What vehicle.info answers for the vehicle on `e`.
     Json describe(const World& world, const Physics& physics, Entity e) const;
+
+    // The vehicles recorded step by step (fa/runtime/vehicle_telemetry.h).
+    VehicleTelemetry& telemetry() { return telemetry_; }
 
 private:
     std::vector<std::unique_ptr<VehicleFamily>> families_;
@@ -94,6 +108,7 @@ private:
     Json surfaceSource_;
     SurfaceTable surfaces_;
     bool surfacesBuilt_ = false;
+    VehicleTelemetry telemetry_;
 };
 
 // ---- what the ground is under a wheel (vehicle_surfaces.cpp) ---------------------------------------------------------------

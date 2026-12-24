@@ -12,6 +12,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -20,6 +21,9 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/vehicle_presets.h"
+#include "fa/scene/hover.h"
+#include "fa/scene/tracks.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/world.h"
 #include "vehicle_fit.h"
@@ -525,6 +529,105 @@ TEST_CASE("vehicle.create builds every preset in every feel out of shapes, with 
     CHECK(f.entities() == 0);
 }
 
+TEST_CASE(
+    "vehicle.create builds the tracked presets, from shapes and from a model, and apply_preset moves the tracks") {
+    REQUIRE(tracked_presets().size() == 2);
+    for (const VehiclePreset& preset : tracked_presets())
+        for (const VehicleFeel& feel : vehicle_feels()) {
+            CAPTURE(preset.name);
+            CAPTURE(feel.name);
+            Fixture f;
+            const Json r = f.ok("vehicle.create", {{"preset", preset.name}, {"feel", feel.name}});
+            CHECK(r["warnings"].empty());
+            CHECK(r["wheels"].size() == 2 * preset.axles.size());
+            const Entity root = f.find(r["entity"]);
+            REQUIRE(f.world().get<Tracks>(root) != nullptr);
+            CHECK(vehicle_problems(*f.world().get<Vehicle>(root)).empty());
+            const double corner = preset.mass / double(r["wheels"].size());
+            for (const Json& row : r["wheels"]) {
+                const Wheel& w = *f.world().get<Wheel>(f.find(row["id"]));
+                CHECK(wheel_problems(w).empty());
+                const double omega = 6.283185307 * w.suspensionFrequency;
+                CHECK((omega * omega + 2.0 * w.antiRoll / corner) / 3600.0 < 0.5);
+                CHECK(9.81 / (omega * omega) < w.suspensionTravel - w.bumpStop);
+            }
+            f.undo(r);
+            CHECK(f.entities() == 0);
+        }
+
+    Fixture f;
+    std::vector<Node> hull = {{"hull", false, {0, 1.1f, 0}, {2.2f, 1.0f, 5.6f}}};
+    int i = 0;
+    for (float z : {2.2f, 0.75f, -0.75f, -2.2f})
+        for (float x : {1.4f, -1.4f})
+            hull.push_back({"wheel" + std::to_string(++i), true, {x, 0.35f, z}, {0.45f, 0.7f, 0.7f}});
+    f.p.write("assets/tank.gltf", gltf(hull));
+    const Json r = f.ok("vehicle.create", {{"model", "assets/tank.gltf"}, {"preset", "tank"}, {"forward", "+z"}});
+    CHECK(r["wheels"].size() == 8);
+    CHECK(r["warnings"].empty());
+    const Entity root = f.find(r["entity"]);
+    REQUIRE(f.world().get<Tracks>(root) != nullptr);
+
+    // Taking the tracks off and putting them on is reported, in the dry run too.
+    auto tracksRows = [](const Json& rows) {
+        return std::count_if(rows.begin(), rows.end(), [](const Json& row) { return row["component"] == "Tracks"; });
+    };
+    f.world().get<Tracks>(root)->turnRate = 30.0f;  // yours, so taking it off overwrites it
+    const Json dry = f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "offRoad"}, {"dryRun", true}});
+    CHECK(tracksRows(dry["changed"]) > 0);
+    CHECK(tracksRows(dry["overwritten"]) == 1);
+    CHECK(f.world().get<Tracks>(root) != nullptr);
+
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "offRoad"}});
+    CHECK(f.world().get<Tracks>(root) == nullptr);
+    const Json added =
+        f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}, {"dryRun", true}});
+    CHECK(tracksRows(added["changed"]) > 0);
+    CHECK(tracksRows(added["overwritten"]) == 0);
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}});
+    REQUIRE(f.world().get<Tracks>(root) != nullptr);
+    // The same preset again leaves a track field you set as it is.
+    f.world().get<Tracks>(root)->turnRate = 12.0f;
+    f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}});
+    CHECK(f.world().get<Tracks>(root)->turnRate == 12.0f);
+}
+
+TEST_CASE("vehicle.create builds a hovercraft: it rides its cushion over land and gets under way") {
+    REQUIRE(hover_presets().size() == 1);
+    Fixture f;
+    f.ok("scene.spawn", {{"id", "ground"},
+                         {"components",
+                          {{"Transform", {{"position", {0, -0.5, 0}}}},
+                           {"Collider3D", {{"shape", "box"}, {"size", {4000, 1, 4000}}}}}}});
+    const BoatPreset& preset = hover_presets().front();
+    const Json r = f.ok("vehicle.create", {{"preset", preset.name}});
+    CHECK(r["warnings"].empty());  // no Water is needed
+    const Entity root = f.find(r["entity"]);
+    CHECK(f.world().get<Vehicle>(root)->kind == VehicleKind::Hovercraft);
+    REQUIRE(f.world().get<HoverCushion>(root) != nullptr);
+    f.e.step(60 * 5);
+    CHECK(f.at(root).y > 0.3f * f.world().get<HoverCushion>(root)->height);
+    f.world().get<Vehicle>(root)->throttle = 1.0f;
+    f.e.step(60 * 5);
+    CHECK(f.world().get<Vehicle>(root)->speed > 1.0f);
+    CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.98f);
+
+    for (const char* refused : {"vehicle.apply_preset", "vehicle.create"}) {
+        CAPTURE(refused);
+        const std::string error = f.err(refused, {{"entity", r["entity"]}, {"preset", "cityCar"}});
+        CHECK(error.find("is a hovercraft") != std::string::npos);
+    }
+}
+
+TEST_CASE("vehicle.create scales the skirt of a hovercraft with its length") {
+    Fixture f;
+    const BoatPreset& preset = hover_presets().front();
+    const Json small = f.ok("vehicle.create", {{"preset", preset.name}, {"scale", 0.2}});
+    const HoverCushion* cushion = f.world().get<HoverCushion>(f.find(small["entity"]));
+    REQUIRE(cushion != nullptr);
+    CHECK(cushion->height == doctest::Approx(0.2 * preset.cushion.value("height", 0.0)).epsilon(0.01));
+}
+
 TEST_CASE("vehicle.apply_preset tunes, keeps what it is told to and reports hand edits") {
     Fixture f;
     const Json made = f.ok("vehicle.create", {{"preset", "cityCar"}});
@@ -1000,4 +1103,412 @@ TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click a
     if (stdfs::exists(f.p.dir / "assets/audio/vehicles"))
         for (const auto& file : stdfs::directory_iterator(f.p.dir / "assets/audio/vehicles"))
             CHECK(file.path().filename().generic_string().rfind("van_", 0) != 0);
+}
+
+namespace {
+
+// A still lake for a boat preset to float on.
+void add_lake(Fixture& f) {
+    const Json water = {{"shape", "plane"}, {"size", {20000, 20000}}, {"waveHeight", 0}};
+    f.ok("scene.spawn", {{"id", "lake"}, {"components", {{"Water", water}}}});
+}
+
+}  // namespace
+
+TEST_CASE("vehicle.create builds every boat preset: it floats at its draught, upright, and gets under way") {
+    REQUIRE(boat_presets().size() == 5);
+    for (const BoatPreset& preset : boat_presets()) {
+        CAPTURE(preset.name);
+        Fixture f;
+        add_lake(f);
+        const Json r = f.ok("vehicle.create", {{"preset", preset.name}});
+        CHECK(r["mode"] == "shapes");
+        CHECK(r["warnings"].empty());
+        CHECK(r["mass"].get<double>() == doctest::Approx(preset.mass));
+        CHECK(r["units"].size() == preset.propellers.size() + preset.sails.size());
+        const Entity root = f.find(r["entity"]);
+        REQUIRE(f.world().get<Vehicle>(root) != nullptr);
+        CHECK(f.world().get<Vehicle>(root)->kind == VehicleKind::Boat);
+        CHECK(f.entities() == 2 + preset.propellers.size() + preset.sails.size() + preset.parts.size());
+        f.e.step(60 * 30);
+        const float draught = preset.draft * preset.size.y;
+        CHECK(-f.at(root).y == doctest::Approx(draught).epsilon(0.06));
+        CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.99f);
+        if (preset.propellers.front().name != "rudder") {  // the sailing boat has no engine
+            f.world().get<Vehicle>(root)->throttle = 1.0f;
+            f.e.step(60 * 10);
+            CHECK(f.world().get<Vehicle>(root)->speed > 0.5f);
+            CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.97f);
+        }
+        f.undo(r);
+        CHECK(f.entities() == 1);
+    }
+}
+
+TEST_CASE("vehicle.create: the sailing boat rights itself and a preset scales with the mass asked for") {
+    Fixture f;
+    add_lake(f);
+    const Json r = f.ok("vehicle.create", {{"preset", "sailingBoat"}});
+    const Entity root = f.find(r["entity"]);
+    f.world().get<Transform>(root)->rotation = {0, 0, 120};
+    f.e.step(60 * 60);
+    CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.98f);
+
+    const Json small =
+        f.ok("vehicle.create", {{"preset", "motorboat"}, {"mass", 450}, {"scale", 0.8}, {"dryRun", true}});
+    const Json full = f.ok("vehicle.create", {{"preset", "motorboat"}, {"dryRun", true}});
+    CHECK(small["mass"].get<double>() == doctest::Approx(450));
+    CHECK(small["size"][2].get<double>() == doctest::Approx(0.8 * full["size"][2].get<double>()));
+    CHECK(f.entities() == 1 + 1 + find_boat_preset("sailingBoat")->propellers.size() +
+                              find_boat_preset("sailingBoat")->sails.size() +
+                              find_boat_preset("sailingBoat")->parts.size());
+}
+
+TEST_CASE("vehicle.create makes a boat of a model, turning its front to -z") {
+    Fixture f;
+    add_lake(f);
+    f.p.write("assets/hull.gltf", gltf({{"hull", false, {0, 0.5f, 0}, {2, 1, 5}}}));
+    const Json r = f.ok("vehicle.create", {{"preset", "motorboat"}, {"model", "assets/hull.gltf"}});
+    CHECK(r["mode"] == "model");
+    REQUIRE(r["warnings"].size() == 1);  // the front was taken to be +z
+    CHECK(r["size"][0].get<double>() == doctest::Approx(2));
+    CHECK(r["size"][2].get<double>() == doctest::Approx(5));
+    const Entity root = f.find(r["entity"]);
+    const Entity body = f.child(root, "body");
+    const Vec3 front = f.world().world_matrix(body).transform_point({0, 0, 1}) - f.at(body);
+    CHECK(front.z == doctest::Approx(-1));
+    f.e.step(60 * 20);
+    CHECK(f.at(root).y < 0.0f);
+    CHECK(f.at(root).y > -0.6f);
+    f.undo(r);
+    CHECK(f.entities() == 1);
+}
+
+TEST_CASE("vehicle.create measures the hull of a yacht without its mast, sail and keel") {
+    Fixture f;
+    add_lake(f);
+    const std::vector<Node> yacht = {{"Hull", false, {0, 0.6f, 0}, {2.4f, 1.2f, 7}},
+                                     {"main_mast", false, {0, 5.5f, 1}, {0.1f, 9, 0.1f}},
+                                     {"MainSail", false, {0, 5.5f, -0.5f}, {0.02f, 7, 3}},
+                                     {"keel.001", false, {0, -0.6f, 0}, {0.1f, 1.2f, 1.5f}}};
+    f.p.write("assets/yacht.gltf", gltf(yacht));
+    const Json r = f.ok("vehicle.create", {{"preset", "sailingBoat"}, {"model", "assets/yacht.gltf"}});
+    CHECK(r["size"][1].get<double>() == doctest::Approx(1.2));
+    CHECK(r["mass"].get<double>() == doctest::Approx(1200));
+    CHECK(r["ignored"].size() == 3);
+    const Entity root = f.find(r["entity"]);
+    f.e.step(60 * 20);
+    CHECK(f.at(root).y == doctest::Approx(-0.42).epsilon(0.1));
+
+    // The same in one mesh: what is far too tall for a hull is not taken for one.
+    f.p.write("assets/one.gltf", gltf({{"yacht", false, {0, 5, 0}, {2.4f, 10, 7}}}));
+    const Json one =
+        f.ok("vehicle.create", {{"preset", "sailingBoat"}, {"model", "assets/one.gltf"}, {"dryRun", true}});
+    CHECK(one["size"][1].get<double>() == doctest::Approx(1.2));
+    CHECK(one["warnings"].dump().find("tall") != std::string::npos);
+}
+
+TEST_CASE("vehicle.create on an entity that shows a boat's model keeps how it looks and sails bow first") {
+    Fixture f;
+    add_lake(f);
+    f.p.write("assets/hull.gltf",
+              gltf({{"hull", false, {0, 0.5f, 0}, {2, 1, 5}}, {"bow", false, {0, 0.5f, 3}, {1, 1, 1}}}));
+    f.ok("scene.spawn", {{"id", "boat"},
+                         {"components",
+                          {{"Transform", {{"rotation", {0, 30, 0}}, {"scale", {2, 2, 2}}}},
+                           {"MeshRenderer", {{"mesh", "assets/hull.gltf"}, {"color", {1, 0, 0, 1}}}}}}});
+    f.ok("scene.spawn",
+         {{"id", "lamp"}, {"parent", "boat"}, {"components", {{"Transform", {{"position", {0, 1, 3}}}}}}});
+    const Entity root = f.find("boat");
+    const Vec3 bow = f.world().world_matrix(root).transform_point({0, 0.5f, 3.5f});
+    const Vec3 lamp = f.at(f.find("lamp"));
+
+    const Json r = f.ok("vehicle.create", {{"entity", "boat"}, {"preset", "motorboat"}});
+    CHECK(r["mode"] == "model");
+    CHECK(r["size"][2].get<double>() == doctest::Approx(12));
+    CHECK(f.world().get<MeshRenderer>(root) == nullptr);
+    const Entity body = f.child(root, "body");
+    CHECK(f.world().get<MeshRenderer>(body)->color.r == doctest::Approx(1));
+    CHECK(length(f.world().world_matrix(body).transform_point({0, 0.5f, 3.5f}) - bow) < 1e-3f);
+    CHECK(length(f.at(f.find("lamp")) - lamp) < 1e-3f);
+    f.e.step(60 * 10);
+    f.world().get<Vehicle>(root)->throttle = 1.0f;
+    f.e.step(60 * 10);
+    const Vec3 went = f.at(root);
+    CHECK(dot(went, normalize(Vec3{bow.x, 0, bow.z})) > 5.0f);  // towards where the bow is seen
+
+    f.undo(r);
+    CHECK(f.entities() == 3);
+    CHECK(f.world().get<MeshRenderer>(root)->mesh == "assets/hull.gltf");
+    CHECK(f.world().children(root).size() == 1);
+}
+
+TEST_CASE("vehicle.create and apply_preset refuse what does not fit a boat, and say what does") {
+    Fixture f;
+    const std::string typo = f.err("vehicle.create", {{"preset", "motorbot"}});
+    CHECK(typo.find("motorboat") != std::string::npos);
+    CHECK(typo.find("boats:") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"feel", "balanced"}}).find("/feel") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"wheels", {"a"}}}).find("/wheels") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"dir", "assets/x"}}).find("/dir") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"replace", true}}).find("/replace") != std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"preset", "motorboat"}, {"scale", 1000}}).ok);
+    CHECK(f.entities() == 0);
+
+    const Json r = f.ok("vehicle.create", {{"preset", "motorboat"}});
+    CHECK(r["warnings"].size() == 1);  // no Water in the scene
+    const std::string id = r["entity"];
+    CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "ship"}}).find("already a vehicle") != std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"entity", id}}).ok);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("boat") != std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "ship"}}).find("boat") != std::string::npos);
+    f.undo(r);
+    CHECK(f.entities() == 0);
+}
+
+namespace {
+
+// A runway for an aircraft preset to stand on, its top at height 0.
+void add_runway(Fixture& f) {
+    f.ok("scene.spawn", {{"id", "ground"},
+                         {"components",
+                          {{"Transform", {{"position", {0, -1, -2000}}}},
+                           {"Collider3D", {{"shape", "box"}, {"size", {4000, 2, 8000}}}}}}});
+}
+
+float up_of(Fixture& f, Entity e) { return f.world().world_matrix(e).transform_point({0, 1, 0}).y - f.at(e).y; }
+
+}  // namespace
+
+TEST_CASE("vehicle.create builds every aircraft preset in every feel: it stands, takes off and stays upright") {
+    for (const char* preset : {"lightPlane", "jet", "glider", "helicopter", "drone"})
+        for (const char* feel : {"balanced", "arcade", "simulation"}) {
+            CAPTURE(std::string(preset));
+            CAPTURE(std::string(feel));
+            Fixture f;
+            add_runway(f);
+            const std::size_t before = f.entities();
+            const Json r = f.ok("vehicle.create", {{"preset", preset}, {"feel", feel}});
+            CHECK(r["mode"] == "shapes");
+            CHECK_MESSAGE(r["warnings"].empty(), r["warnings"].dump());
+            const std::string id = r["entity"];
+            const Entity root = f.find(id);
+            REQUIRE(f.world().get<Aircraft>(root) != nullptr);
+            const bool wings = r.contains("centerOfLift");
+            CHECK(wings == (std::string(preset) != "helicopter" && std::string(preset) != "drone"));
+            if (wings) {
+                const std::optional<LiftBalance> balance = aircraft_balance(f.world(), root);
+                REQUIRE(balance.has_value());
+                CHECK(r["staticMargin"].get<double>() > 0.02);
+                CHECK(balance->margin == doctest::Approx(r["staticMargin"].get<double>()).epsilon(0.05));
+                CHECK(r["centerOfLift"][2].get<double>() > r["centerOfMass"][2].get<double>());
+            }
+            f.e.step(60 * 4);  // it rests where it was put
+            CHECK(up_of(f, root) > 0.98f);
+            CHECK(std::fabs(f.at(root).x) < 0.1f);
+            CHECK(std::fabs(f.at(root).z) < 0.5f);
+            CHECK(std::fabs(f.at(root).y) < 0.5f);
+            if (std::string(feel) != "simulation") {
+                const bool glider = std::string(preset) == "glider";
+                if (wings) {
+                    // The glider has no engine, so it starts in the air at its cruising speed.
+                    if (glider) {
+                        f.ok("scene.set_component",
+                             {{"id", id}, {"component", "Transform"}, {"fields", {{"position", {0, 600, 0}}}}});
+                        f.ok("scene.set_component",
+                             {{"id", id}, {"component", "RigidBody3D"}, {"fields", {{"velocity", {0, 0, -28}}}}});
+                        f.e.step(60 * 30);
+                        CHECK(f.at(root).y < 600.0f);
+                        CHECK(f.at(root).y > 450.0f);
+                    } else {
+                        f.world().get<Vehicle>(root)->throttle = 1.0f;
+                        const float rotate = f.world().get<Aircraft>(root)->cruiseSpeed * 0.7f;
+                        for (int i = 0; i < 60 * 40 && f.at(root).y < 60.0f; ++i) {
+                            f.world().get<Aircraft>(root)->pitch =
+                                f.world().get<Aircraft>(root)->airspeed > rotate ? 0.6f : 0.0f;
+                            f.e.step(1);
+                        }
+                        CHECK(f.at(root).y >= 60.0f);
+                        f.world().get<Aircraft>(root)->pitch = 0.0f;
+                        f.world().get<Vehicle>(root)->throttle = 0.75f;
+                        f.e.step(60 * 30);
+                        CHECK(f.at(root).y > 40.0f);
+                        CHECK(f.world().get<Aircraft>(root)->airspeed > 0.6f * rotate);
+                    }
+                } else {
+                    f.world().get<Aircraft>(root)->climb = 1.0f;
+                    f.e.step(60 * 5);
+                    f.world().get<Aircraft>(root)->climb = 0.0f;
+                    f.e.step(60 * 5);
+                    const Vec3 held = f.at(root);
+                    CHECK(held.y > 5.0f);
+                    f.e.step(60 * 20);
+                    CHECK(std::fabs(f.at(root).y - held.y) < 1.0f);
+                    CHECK(std::fabs(f.at(root).x - held.x) < 3.0f);
+                    CHECK(std::fabs(f.at(root).z - held.z) < 3.0f);
+                }
+                CHECK(up_of(f, root) > 0.9f);
+            }
+            f.undo(r);
+            CHECK(f.entities() == before);
+        }
+}
+
+TEST_CASE("vehicle.create puts the wings, gear and propeller of a plane where the parts of its model are") {
+    Fixture f;
+    add_runway(f);
+    // The nose looks to +z, as glTF has it, and the tail says so.
+    f.p.write("assets/plane.gltf", gltf({{"fuselage", false, {0, 1.3f, 0}, {1.2f, 1.2f, 8}},
+                                         {"wing", false, {0, 1.8f, 0.5f}, {11, 0.15f, 1.5f}},
+                                         {"tail_plane", false, {0, 1.5f, -3.5f}, {3.6f, 0.1f, 0.9f}},
+                                         {"fin", false, {0, 2.3f, -3.6f}, {0.1f, 1.2f, 0.9f}},
+                                         {"propeller", false, {0, 1.3f, 4.1f}, {1.8f, 0.2f, 0.1f}},
+                                         {"wheel_nose", true, {0, 0.3f, 2.6f}, {0.2f, 0.6f, 0.6f}},
+                                         {"wheel_L", true, {1.3f, 0.3f, -0.1f}, {0.2f, 0.6f, 0.6f}},
+                                         {"wheel_R", true, {-1.3f, 0.3f, -0.1f}, {0.2f, 0.6f, 0.6f}}}));
+    const Json r = f.ok("vehicle.create", {{"preset", "lightPlane"}, {"model", "assets/plane.gltf"}});
+    CHECK(r["mode"] == "model");
+    CHECK_MESSAGE(r["warnings"].empty(), r["warnings"].dump());
+    CHECK(r["size"][0].get<double>() == doctest::Approx(11));
+    CHECK(r["staticMargin"].get<double>() > 0.02);
+    const Entity root = f.find(r["entity"]);
+    CHECK(std::fabs(f.world().get<Transform>(f.child(root, "body"))->rotation.y) == doctest::Approx(180));
+    // Wheels are numbered front to back, then left to right, and stand where the model has them.
+    const Vec3 nose = f.at(f.child(root, "wheel1")), left = f.at(f.child(root, "wheel2"));
+    CHECK(nose.z < left.z);
+    CHECK(left.x == doctest::Approx(-1.3f));
+    CHECK(nose.y == doctest::Approx(0.3f));
+    CHECK(f.world().get<Wheel>(f.child(root, "wheel1"))->radius == doctest::Approx(0.3f));
+    CHECK(f.at(f.child(root, "engine")).z < nose.z);
+    f.e.step(60 * 4);
+    CHECK(up_of(f, root) > 0.98f);
+    f.world().get<Vehicle>(root)->throttle = 1.0f;
+    for (int i = 0; i < 60 * 40 && f.at(root).y < 30.0f; ++i) {
+        f.world().get<Aircraft>(root)->pitch = f.world().get<Aircraft>(root)->airspeed > 35.0f ? 0.6f : 0.0f;
+        f.e.step(1);
+    }
+    CHECK(f.at(root).y >= 30.0f);
+    CHECK(std::fabs(f.at(root).x) < 5.0f);
+    CHECK(up_of(f, root) > 0.9f);
+    f.undo(r);
+    CHECK(f.entities() == 1);
+}
+
+TEST_CASE("vehicle.create on an entity of parts turns the children that are rotors, and says which do not") {
+    Fixture f;
+    add_runway(f);
+    const auto part = [&](const char* id, const char* parent, Vec3 at, Vec3 size) {
+        f.ok("scene.spawn", {{"id", id},
+                             {"name", id},
+                             {"parent", parent},
+                             {"components",
+                              {{"Transform", {{"position", {at.x, at.y, at.z}}, {"scale", {size.x, size.y, size.z}}}},
+                               {"MeshRenderer", {{"mesh", "cube"}}}}}});
+    };
+    f.ok("scene.spawn", {{"id", "heli"}, {"name", "heli"}, {"components", {{"Transform", Json::object()}}}});
+    part("cabin", "heli", {0, 0.8f, 0}, {1.8f, 1.6f, 4});
+    part("rotor", "heli", {0, 2.4f, 0}, {9, 0.05f, 0.3f});
+    f.ok("scene.spawn", {{"id", "tailMount"},
+                         {"name", "tailMount"},
+                         {"parent", "heli"},
+                         {"components", {{"Transform", {{"position", {0.2, 1.4, 4.6}}, {"rotation", {0, 0, -90}}}}}}});
+    part("tail_rotor", "tailMount", {0, 0, 0}, {1.6f, 0.05f, 0.15f});
+    const Json r = f.ok("vehicle.create", {{"entity", "heli"}, {"preset", "helicopter"}});
+    CHECK(r["mode"] == "entity");
+    CHECK_MESSAGE(r["warnings"].empty(), r["warnings"].dump());
+    const Entity root = f.find("heli");
+    const Entity back = f.child(root, "tailRotor");
+    REQUIRE(f.world().get<Rotor>(back) != nullptr);
+    CHECK(f.world().get<Rotor>(back)->visual == f.find("tail_rotor"));
+    CHECK(f.world().get<Rotor>(back)->role == RotorRole::Tail);
+    f.e.step(60 * 4);
+    CHECK(up_of(f, root) > 0.98f);
+    f.world().get<Aircraft>(root)->climb = 1.0f;
+    f.e.step(60 * 6);
+    CHECK(f.at(root).y > 5.0f);
+    CHECK(up_of(f, root) > 0.9f);
+    CHECK(std::fabs(f.world().get<Transform>(f.find("rotor"))->rotation.y) > 1.0f);
+    f.undo(r);
+    CHECK(f.world().get<Vehicle>(f.find("heli")) == nullptr);
+    CHECK(f.entities() == 6);
+
+    // A blade whose own Y is not the axle would tumble, so it stays and the result says why.
+    f.ok("scene.set_component", {{"id", "rotor"}, {"component", "Transform"}, {"fields", {{"rotation", {0, 0, 10}}}}});
+    const Json tilted = f.ok("vehicle.create", {{"entity", "heli"}, {"preset", "helicopter"}});
+    CHECK(tilted["warnings"].dump().find("does not turn") != std::string::npos);
+}
+
+TEST_CASE("vehicle.create makes a small model aeroplane that does not rest on its bump stops") {
+    Fixture f;
+    add_runway(f);
+    const Json r = f.ok("vehicle.create", {{"preset", "lightPlane"}, {"scale", 0.15}, {"position", {0, 0, 0}}});
+    CHECK_MESSAGE(r["warnings"].dump().find("too stiff") == std::string::npos, r["warnings"].dump());
+    const Entity root = f.find(r["entity"].get<std::string>());
+    for (const char* name : {"noseWheel", "mainWheelR", "mainWheelL"}) {
+        const Wheel* wheel = f.world().get<Wheel>(f.child(root, name));
+        REQUIRE(wheel != nullptr);
+        const auto problems = wheel_problems(*wheel);  // what `validate` says of it
+        CHECK_MESSAGE(problems.empty(), (problems.empty() ? std::string() : problems.front().message));
+    }
+}
+
+TEST_CASE("vehicle.create reads a drone's propellers as its rotors, in a plus too") {
+    Fixture f;
+    add_runway(f);
+    const auto part = [&](const char* id, Vec3 at, Vec3 size) {
+        f.ok("scene.spawn", {{"id", id},
+                             {"name", id},
+                             {"parent", "drone"},
+                             {"components",
+                              {{"Transform", {{"position", {at.x, at.y, at.z}}, {"scale", {size.x, size.y, size.z}}}},
+                               {"MeshRenderer", {{"mesh", "cube"}}}}}});
+    };
+    f.ok("scene.spawn", {{"id", "drone"}, {"name", "drone"}, {"components", {{"Transform", Json::object()}}}});
+    part("frame", {0, 0.05f, 0}, {0.2f, 0.1f, 0.2f});
+    part("propeller_front", {0, 0.12f, -0.2f}, {0.2f, 0.01f, 0.02f});
+    part("propeller_back", {0, 0.12f, 0.2f}, {0.2f, 0.01f, 0.02f});
+    part("propeller_right", {0.2f, 0.12f, 0}, {0.2f, 0.01f, 0.02f});
+    part("propeller_left", {-0.2f, 0.12f, 0}, {0.2f, 0.01f, 0.02f});
+    const Json r = f.ok("vehicle.create", {{"entity", "drone"}, {"preset", "drone"}});
+    CHECK_MESSAGE(r["warnings"].empty(), r["warnings"].dump());
+    const Entity root = f.find("drone");
+    const auto rotor = [&](const char* name) { return f.world().get<Rotor>(f.child(root, name)); };
+    for (const char* name : {"rotorF", "rotorB", "rotorR", "rotorL"}) REQUIRE(rotor(name) != nullptr);
+    CHECK(rotor("rotorF")->spin == rotor("rotorB")->spin);
+    CHECK(rotor("rotorR")->spin == rotor("rotorL")->spin);
+    CHECK(rotor("rotorF")->spin != rotor("rotorR")->spin);
+    CHECK(rotor("rotorF")->visual == f.find("propeller_front"));
+}
+
+TEST_CASE("vehicle.create and apply_preset refuse what does not fit an aircraft, and say what does") {
+    Fixture f;
+    const std::string typo = f.err("vehicle.create", {{"preset", "helicoptr"}});
+    CHECK(typo.find("helicopter") != std::string::npos);
+    CHECK(typo.find("aircraft:") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"feel", "arcad"}}).find("/feel") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"wheels", {"a"}}}).find("/wheels") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"dir", "assets/x"}}).find("/dir") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"replace", true}}).find("/replace") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"sounds", true}}).find("/sounds") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "drone"}, {"mass", 0.01}}).find("/mass") != std::string::npos);
+    CHECK_FALSE(f.call("vehicle.create", {{"preset", "jet"}, {"scale", 1000}}).ok);
+    CHECK(f.entities() == 0);
+
+    // A toy of 250 g is a drone too, and a mass or a scale moves the rest with it.
+    const Json toy = f.ok("vehicle.create", {{"preset", "drone"}, {"mass", 0.25}, {"dryRun", true}});
+    CHECK(toy["mass"].get<double>() == doctest::Approx(0.25));
+    const Json half = f.ok("vehicle.create", {{"preset", "lightPlane"}, {"scale", 0.5}, {"dryRun", true}});
+    CHECK(half["size"][0].get<double>() == doctest::Approx(5.5));
+    CHECK(half["mass"].get<double>() == doctest::Approx(1100.0 / 8));
+    CHECK(f.entities() == 0);
+
+    const Json r = f.ok("vehicle.create", {{"preset", "lightPlane"}});
+    const std::string id = r["entity"];
+    CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "jet"}}).find("already") != std::string::npos);
+    CHECK(f.err("vehicle.create", {{"entity", id}}).find("aircraft") != std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("aircraft") != std::string::npos);
+    f.undo(r);
+    const Json car = f.ok("vehicle.create", {{"preset", "cityCar"}, {"sounds", false}});
+    CHECK(f.err("vehicle.apply_preset", {{"entity", car["entity"]}, {"preset", "jet"}}).find("aircraft") !=
+          std::string::npos);
 }

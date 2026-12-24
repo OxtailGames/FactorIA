@@ -1,7 +1,9 @@
 # Vehicles
 
 A wheeled vehicle is a `RigidBody3D` with a `Vehicle` component and one child entity with a `Wheel` component per
-wheel. This page says what the two components hold, how the numbers are used and what the ground does to them.
+wheel. This page says what the two components hold, how the numbers are used and what the ground does to them. A boat
+is a `Vehicle` too: "Boats", further down; so are tanks ("Tracked vehicles"), hovercraft ("Hovercraft"),
+aeroplanes, helicopters and drones ("Aircraft").
 
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
@@ -112,7 +114,7 @@ are scaled to its mass and wheels. A motorbike is two wheels in line: the engine
 
 `feel` goes over any preset: `balanced` (the preset as written), `arcade` (more grip and roll stiffness, quicker
 steering that keeps more lock at speed, faster gear changes) or `simulation` (less grip and roll stiffness, slower
-steering with more lock at speed, slower gear changes).
+steering with more lock at speed, slower gear changes). It also sets the "Driving aids" below.
 
 ## Changing the tuning: `vehicle.apply_preset`
 
@@ -121,7 +123,7 @@ vehicle.apply_preset {"entity": "player_car", "feel": "simulation", "keep": ["ge
 ```
 
 It sets the fields a preset owns on the `Vehicle` and its `Wheel`s (engine, gearbox, drive, steering, air, suspension,
-brakes, tyres), scaled to the vehicle's mass and wheel size. `preset` or `feel` left out is the one applied before. Mass,
+brakes, tyres) and the driving aids of the feel, scaled to the vehicle's mass and wheel size. `preset` or `feel` left out is the one applied before. Mass,
 sizes, positions, visuals, input actions and `Wheel.steered`, `driven` and `handbrake` stay. `keep` names fields to
 leave as they are; `overwritten` lists those it changed that no longer held what the last preset gave them (your own
 edits). `changed` lists every change, and `dryRun` only reports it. What was applied, with the mass and the wheel
@@ -135,7 +137,7 @@ project's actions for them (`throttle`, `brake`, `steerLeft`, `steerRight`, `han
 `gearDown`, and `player` 0 to 3); `{}` reads no input.
 
 The state (`rpm`, `currentGear`, `targetGear`, `shiftTimer`, `clutchEngagement`, `speed`, `steeringAngle` on the
-vehicle; `angularSpeed`, `spinAngle`, `compression`, `load`, `slipRatio`, `slipAngle`, `steeringAngle`, `grounded`,
+vehicle, with `steerInput` and the four flags of the "Driving aids"; `angularSpeed`, `spinAngle`, `compression`, `load`, `slipRatio`, `slipAngle`, `steeringAngle`, `grounded`,
 `surface` on a wheel) is read-only to scripts and commands. It is saved with the scene and is part of
 `game.state_hash`, so a snapshot loads back as it was.
 
@@ -199,7 +201,8 @@ They are game events (`world.on('vehicle.landed', fn)`); `car.on('landed', fn)` 
 `vehicle.info {"entity": "car"}` gives the speed, rpm, gear, inputs, sleep and each wheel (roles, ground, surface, load,
 slip), and in `why` what keeps a still vehicle from moving. Without `entity` it lists every vehicle. `vehicle.set` writes
 the inputs, puts a vehicle back on its wheels (`upright`), teleports it (`position`, `yaw`) or takes a wheel off and puts
-it back (`wheel`, `enabled`). Both need a player with 3D physics.
+it back (`wheel`, `enabled`); on an aircraft it also writes its sticks ("Aircraft" below). Both need a player with 3D
+physics.
 
 ### What the wheels do not do
 
@@ -207,9 +210,46 @@ it back (`wheel`, `enabled`). Both need a player with 3D physics.
   about 72 degrees is a wall to it, and beside a wall the sphere behaves as a ray against that collider.
 - The suspension pushes the body apart at 3 m/s at most, so after a very hard landing the body's collider takes the rest.
 - A moving platform carries a vehicle when it is a kinematic body moved by its `velocity`, not by its position.
-- There is no traction control and no anti-lock brake: full throttle spins the wheels of a powerful rear drive and turns
+- With the "Driving aids" off (`feel: simulation`), full throttle spins the wheels of a powerful rear drive and turns
   it round in a bend, and a strong brake locks them.
 - A locked rear axle, as a kart's, pushes wide in slow tight turns.
+
+## Driving aids
+
+Fields of `Vehicle`, each from 0 (off) to 1, except the two key rates. They act through the brake and the engine torque of
+each wheel and through the steering; none pushes or turns the body from outside, except `airControl`, and then only
+with no wheel on the ground.
+
+| `Vehicle` field | `arcade` | `balanced` | `simulation` | What it does |
+|---|---|---|---|---|
+| `abs` | 1 | 1 | 0 | A braked wheel is not slowed past a slip: the tyre's peak at 1, up to a locked wheel towards 0 |
+| `tractionControl` | 1 | 0.6 | 0 | The same limit for a wheel the engine drives, so it does not spin |
+| `stability` | 1 | 0.5 | 0 | It brakes one wheel and cuts the engine: an outer front one when the vehicle turns more than the steering asks or slides, an inner rear one when it turns less |
+| `steerAssist` | 1 | 0.5 | 0 | Above 5 m/s (whole from 8) it gives no more lock than the tyres hold at that speed, and steers into a slide |
+| `airControl` | 0.6 | 0 | 0 | In the air the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same way |
+| `steerRise` | 5 | 3.5 | 0 | Keys: how fast full lock is taken up, per second (0 = at once) |
+| `steerFall` | 8 | 6 | 0 | Keys: how fast it is let go, per second (0 = at once) |
+
+A vehicle node written by hand has them all at 0; `vehicle.create` and `vehicle.apply_preset` write those of the feel
+(`balanced` when no feel was ever chosen).
+
+- **ABS and traction control** work on every wheel on the ground above 1.5 m/s (traction control from rest too). A tyre
+  held by either keeps at least part of its side grip for steering. ABS leaves a wheel alone while the handbrake holds
+  it. A trailer takes the pedals of what pulls it, and its own `abs` covers its brakes.
+- **Stability control** acts going forwards above 5 m/s with two or more wheels on the ground, not on the handbrake. It
+  does nothing on a vehicle without an engine (a trailer) or with its wheels in line (a bike).
+- **Steering aid.** The handbrake takes it away as far as it is pulled, so a handbrake turn has the whole lock. It does not apply to a vehicle with its wheels in line: a bike limits its own steering ("Motorbikes").
+- **Keys and sticks.** `steer` of exactly -1, 0 or 1 is a key: `Vehicle.steerInput` moves towards it at `steerRise` or
+  `steerFall`. Any other value is a stick and is taken as it is. It is the same for `inputActions`, scripts and
+  `vehicle.set`, and both reach the same lock. A stick pushed to its end reads 1 and is ramped as a key is. The wheels
+  then move at `steerRate` as before. Throttle and brake are not smoothed.
+- **For a HUD.** `absActive`, `tractionActive`, `stabilityActive` and `steerAssistActive` say what is acting in this
+  step; `vehicle.info` lists them under `aidsActing` when any of those four aids is on.
+- There is no launch control: traction control is what holds the wheels at a start.
+
+Measured on a `cityCar` braked from 30 m/s on asphalt (15 m/s on ice) with brakes strong enough to lock it: it stops in
+43.6 m with `abs` 1 and 56.4 m with locked wheels (ice: 88 m and 114 m), and still turns while braking. A `sportsCar` at
+full throttle from rest on wet asphalt covers 40.6 m in 4 s with `tractionControl` 1 and 32.2 m without.
 
 ## Trailers
 
@@ -408,6 +448,207 @@ through `input.rumble`, so a pad that cannot rumble ignores it.
 
 For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAMERA.md)).
 
+## Boats
+
+A boat is a `Vehicle` of `kind` `boat` on a floating body: `RigidBody3D` (dynamic), `Collider3D`, `Buoyancy`
+(docs/WATER_PHYSICS.md) and children that push it, each with a `Propeller` or a `Sail`. The scene needs a `Water`.
+
+```json
+vehicle.create {"preset": "motorboat", "position": [0, 0, 0]}
+vehicle.create {"preset": "sailingBoat", "model": "assets/yacht.glb"}
+```
+
+`vehicle.create` takes `preset`, `model`, `entity`, `name`, `position`, `forward`, `scale`, `mass` and `dryRun` for a
+boat; `feel`, `wheels`, `dir`, `replace` and `sounds` are for wheeled vehicles. With a model (or an entity that shows one) the box,
+the float points and the units are sized to it, and nothing is written to disk; a model is taken to face +Z unless
+`forward` says otherwise. The hull is measured without the parts named mast, sail, boom, rigging, keel, rudder, outboard,
+oar and the like (`ignored` lists them); a single mesh much taller than a hull is measured by its lowest part, with a
+warning. An `entity` made of parts is sized to them and its bow is its own -Z. Without a model it builds the hull out of
+cubes. A new boat has its origin at the bottom of its
+hull, so at rest the origin sits its draught under the surface.
+
+| `preset` | Mass (kg) | Size w x h x l (m) | Draught (m) | Pushed by | Top speed (m/s) | Turning radius (m) |
+|---|---|---|---|---|---|---|
+| `rowingBoat` | 200 | 1.4 x 0.55 x 3.6 | 0.17 | oars (a `Propeller`, 120 N, as much astern) | 3.3 | 5 |
+| `motorboat` | 900 | 2.1 x 0.9 x 5 | 0.27 | outboard that turns, planes | 22 | 15 |
+| `ship` | 200000 | 8 x 5 x 30 | 2.0 | screw and rudder, 8 s to spool | 10.5 | 70 |
+| `sailingBoat` | 1200 | 2.4 x 1.2 x 7 | 0.42 | one sail and a rudder | 5 to 6 in an 8 m/s wind | 18 |
+| `jetSki` | 350 | 1.1 x 0.8 x 3 | 0.28 | water jet that turns, no rudder | 31 | 12 |
+
+Measured on still water, at full throttle and full steer.
+
+**Driving.** The pedals are the `Vehicle`'s: `throttle` ahead, `brake` astern, `gear` -1 turns the throttle astern and 0
+gives none (at -1 the brake does nothing), `steer` left to right. `handbrake` and `clutch` do nothing. `vehicle.info` lists each propeller (`power`,
+`thrust`, `immersion`), each sail (`boomAngle`, `force`) and `why` it does not move.
+
+**`Propeller`** is a propeller, a water jet or a fan, at its entity's position, pushing along its -Z (`pitch` up, `yaw`
+right). `medium` says what it works in (`water` pushes nothing out of the water and fades as it comes out; `air` nothing
+under it; `any`), `control` who sets it (the `vehicle` above, its `own` `throttle`, or `throttle`: the `Vehicle`'s
+throttle alone, for an aeroplane), `maxThrust`, `reverse` (share astern), `spoolTime` and `zeroThrustSpeed` (the speed
+at which the thrust has fallen to nothing; 0 = never). `steerAngle` turns the thrust with the steering (an outboard);
+`rudderArea` and `rudderAngle` put a blade behind it, which steers with the boat's own speed (so also coasting, and the
+other way backing) and, ahead, with the wash. `maxThrust` 0 is a rudder alone. A unit ahead of the centre of mass turns
+the other way, so that steering keeps its sense.
+
+**`Sail`** takes the wind of `SceneSettings.wind` as the boat feels it (less its own speed). The boom swings to leeward
+as far as the sheet lets it, from 5 degrees (`sheet` 0, hauled in) to `maxBoomAngle` (1), or `autoTrim` sets it. It needs a keel to sail across or
+towards the wind: `Buoyancy.hullDrag` high to the side. No sail pushes straight into the wind: zigzag.
+
+**Staying upright.** A wide flat hull is as stable upside down as upright, as a real one is. To have it come back, give
+`Buoyancy.points` some high up on the centre line (a deckhouse) and a low `RigidBody3D.centerOfMass`, as `sailingBoat`
+has; or call `vehicle.set {"upright": true}`.
+
+**What is not simulated.** The wake is ripples on the water, with no spray and no foam. There is no anchor
+component: a `Joint3D` of type `distance` to a fixed body holds a boat in a current. The sail and the boom are not moved
+on screen (read `Sail.boomAngle` to turn a mesh). Buoyancy does not know the water's own motion under a wave: a small
+fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at full speed in 1 m waves is).
+
+## Tracked vehicles
+
+A tank or an excavator is a wheeled `Vehicle` with a `Tracks` component on the same entity. The `Wheel` children of
+each side (left and right of their common middle) turn as one, none of them steers, and the difference of the two sides
+turns it. Engine, gearbox, suspension, tyres and brakes are those of `Vehicle` and `Wheel`. Differentials,
+`Wheel.steered`, `stability`, `steerAssist`, `abs` and `tractionControl` do nothing.
+
+```json
+vehicle.create {"preset": "tank", "position": [0, 0, 0]}
+vehicle.create {"preset": "excavator", "model": "assets/digger.glb"}
+```
+
+`vehicle.create` takes what it takes for a car ("Making one with `vehicle.create`"), `feel` included, and finds the
+wheels of a model by the same search: each road wheel a part of its own. `vehicle.apply_preset` with a tracked preset
+adds `Tracks`, and with a wheeled one removes it; `changed` and `overwritten` list those fields too (`keep` does not
+cover them).
+
+| `preset` | Mass (kg) | Wheels | `turnRate` (deg/s) | Top speed (km/h) |
+|---|---|---|---|---|
+| `tank` | 30000 | 6 a side | 40 | 43 |
+| `excavator` | 14000 | 4 a side | 25 | 6.7 |
+
+They are the hull and the running gear: a turret or an arm is your own children and joints.
+
+**Steering.** `Vehicle.steer` asks for a yaw rate of up to `turnRate`; at speed it asks for less, so that the turn pulls
+5 m/s^2 at most. `steerTorque` is the most torque it moves between the sides to get it. With `steering` `difference` one
+side is driven faster than the other; with `brake`, from 1 m/s the inner side is braked instead.
+
+**On the spot.** With `steer` and neither throttle nor brake, under 1 m/s, the two sides run against each other, in both
+`steering` modes. While it does, a force also stops it from wandering off; that force holds it to the spot in the world,
+so a moving deck drives away from under it.
+
+**Grip.** `lateralGrip` scales the sideways grip of the tyres, and `turnGrip` is the share of it left at full steer:
+the tracks scrub sideways. With `hold` (the default) a tank standing with no pedal and no steer brakes itself and
+stays parked on a slope.
+
+**The track you see** is drawn while the game runs, over the wheels of each side: it follows the suspension and runs at
+the wheels' speed. It is not an entity and is not saved, and without a renderer it is not computed. By default it is
+links made by the engine, in `color`; `linkMesh` draws your own link every `linkLength` metres (`.glb`/`.gltf` or a
+built-in shape, +Y out of the track, Z along it), and `texture` draws one band with that texture, repeating once a link.
+`width` and `thickness` set its size; `draw` false hides it.
+
+`vehicle.info` says `kind` `tracked` and `tracks`: the wheels of each side and their mean speed in rad/s.
+
+## Hovercraft
+
+A hovercraft is a dynamic `RigidBody3D` with a `HoverCushion`, pushed by `Propeller` children of `medium` `air`
+("Boats" says what a `Propeller` holds) and driven by a `Vehicle` of `kind` `hovercraft`.
+
+```json
+vehicle.create {"preset": "hovercraft", "position": [0, 0.5, 0]}
+```
+
+`vehicle.create` makes it as it makes a boat, with the same arguments (`scale` also scales the skirt's height, by the
+length), and the scene needs no `Water`. The preset is
+1200 kg, 2.4 x 1.3 x 4.6 m, with a 0.35 m skirt and a 4500 N fan that steers and has a rudder; it reaches about
+35 m/s on flat ground and on still water.
+
+**The cushion** carries the body `height` metres over what is under it, ground or water with its waves, by forces at
+twelve points of its bottom. It leaks, and carries less, over an edge and on ground steeper than `maxSlope` (from 1.5
+times that it holds nothing). `damping` settles its bounce, `spinUp` is the time it takes to fill, and `sideDrag` and
+`yawDamping` are the little friction it has: it turns its nose first and keeps going the way it went. `size` and
+`offset` are those of the bottom of the `Collider3D` unless given.
+
+**Driving.** `throttle` runs the fan, `brake` runs it astern (30 % of the thrust in the preset), `steer` turns the
+thrust and the rudder, which need the fan or speed to act. `gear` works as on a boat, `handbrake` and `clutch` do
+nothing. `HoverCushion.lift` is the lift fan, set from a script or a tool: at 0 the craft settles on its hull, and with
+`Buoyancy` (the preset has it) it floats. `vehicle.info` adds `cushion`: `inflation`, the `gap` under it and
+`overWater`.
+
+A `HoverCushion` without a `Vehicle` works too: the body floats over the ground and your script or its propellers
+(`control` `own`) move it.
+
+## Aircraft
+
+An aeroplane, a helicopter or a drone is a `Vehicle` on a dynamic `RigidBody3D` with an `Aircraft` component (what the
+pilot asks, the flying aids, the air) and children that hold it up: `AeroSurface` (a wing, a tailplane, a fin),
+`Rotor`, a `Propeller` with `medium: "air"` for an engine, and `Wheel`s for the gear.
+
+```json
+vehicle.create {"preset": "lightPlane", "position": [0, 0, 0]}
+vehicle.create {"preset": "helicopter", "model": "assets/heli.glb", "feel": "simulation"}
+```
+
+| `preset` | Mass (kg) | Size w x h x l (m) | What it is | Cruise (m/s) | Top speed at 60 Hz (m/s) |
+|---|---|---|---|---|---|
+| `lightPlane` | 1100 | 11 x 2.7 x 8 | one 3500 N propeller | 50 | 58 |
+| `jet` | 9000 | 10 x 4.2 x 14 | 60000 N engine | 150 | 240 |
+| `glider` | 350 | 15 x 1.6 x 7 | no engine, glides 1:24 | 28 | about 70, diving |
+| `helicopter` | 1200 | 2 x 3 x 10 | main and tail rotor | - | 53 |
+| `drone` | 1.5 | 0.45 x 0.14 x 0.45 | four rotors | - | 20 |
+
+Measured with the aid on: level flight at full throttle (planes) or full forward stick (rotors), and the glider nose
+down.
+
+**What `vehicle.create` does.** It takes `preset`, `feel`, `model`, `entity`, `name`, `position`, `forward`, `scale`,
+`mass` (from 0.05 kg) and `dryRun`; `wheels`, `dir`, `replace` and `sounds` are for cars, and no file is written. The
+parts of a model, or the children of an `entity`, are told by their names: wing (aileron, flap), tailplane (stabilizer,
+elevator), fin (rudder), rotor, tail rotor, propeller (a drone's rotors may be called so), wheel. The wings, tail and gear go where those parts are, and
+where there is none they are placed in the box of the whole craft. The front of a model is away from its tail; a model
+that names no tail is taken to face +Z. An `entity` made of parts flies along its own -Z. With neither it builds the
+craft out of cubes. The result lists the `units` it made and, for a plane, `centerOfLift` and `staticMargin`: metres the
+lift acts behind the centre of mass. A negative margin pitches up and tumbles; the result warns.
+
+A rotor turns on screen when `Rotor.visual` names an entity: the stand-in blades of the cube craft, or, in an `entity`
+of parts, the child named `rotor...` (`propeller...` for a drone too) whose origin is at the hub. It is spun about its own
+Y (added to `Transform.rotation.y`, so a yaw you gave it stays), so a tail rotor needs a parent turned to its axle. The
+blades inside one model file do not turn.
+
+**Flying.** `Vehicle.throttle` is the engine's power (`brake`, `handbrake` and `steer` work the wheels on the ground;
+`steer` is also the rudder, or the yaw of a rotorcraft). On `Aircraft`: `pitch` (positive is nose up, so a rotorcraft
+flies forward with a negative one), `roll`, `flaps` (0 to 1), `climb` (up and down, rotorcraft) and `engine`. Write them
+from a script, with `vehicle.set`, or name input actions in `Aircraft.inputActions` (`pitchUp`, `pitchDown`, `rollLeft`,
+`rollRight`, `climbUp`, `climbDown`, `flapsUp`, `flapsDown`, `player`; each press of a flaps action moves them by half).
+
+**Aids** (`Aircraft.aid`, 0 to 1). With the aid an aeroplane holds the climb that `pitch` asks for (up to
+`maxClimbAngle`) and the bank that `roll` asks for (up to `maxBank`), so hands off it flies level; `coordination` works
+the rudder in turns and `stallGuard` holds the elevator short of the stall. A rotorcraft levels itself, stops and hovers
+hands off, `climb` sets how fast it rises (`climbRate`) and released it holds the height; `pitch` and `roll` lean it up
+to `maxTilt` and `steer` turns it at `yawRate`. When the rotor cannot carry both the speed and the weight, the aid gives
+up speed. At `aid` 0 the sticks go straight to the surfaces or the rotors and a rotorcraft's collective is
+`Vehicle.throttle`: raw, as hard as the real one. `arcade: true` flies an aeroplane to where the player looks
+(`aimYaw`, `aimPitch`). `feel` of `vehicle.create` sets them: `balanced` (all on), `arcade` (on, with steeper limits),
+`simulation` (all 0).
+
+**The air.** A surface lifts by its angle of attack up to `stallAngle` and as a flat plate past it, both ways round, and
+drags by its own `drag` plus what its lift costs (`aspectRatio`, `efficiency`). `control` names the stick that moves its
+flap, which way it moves follows from where the surface is. A flap put down also holds the flow on for longer (0.6
+degrees for each degree it turns the zero lift), so the wing lifts more at the most and stalls slower. The wind and gusts of `SceneSettings` push on every surface
+and rotor, and the air thins with height (`airDensity`, `scaleHeight`). The fuselage drags by `Aircraft.dragArea`. A
+rotor lifts more near the ground (`groundEffect`), less climbing fast (`inflowSpeed`). With the engine off it
+autorotates: the air coming up through the disc keeps it turning and holds back the fall, far slower than a stone, and
+pulling the collective (`Vehicle.throttle`) near the ground spends that spin to land. With the aid on, the flare is the
+aid's.
+
+**Watching it.** `vehicle.info` answers `kind: "aircraft"` with `airspeed`, `altitude`, `angleOfAttack`, `stalled`,
+each surface, rotor and propeller and, in `why`, what keeps it on the ground. A car or a boat with a spoiler or a rotor
+and no `Aircraft` keeps its own answer, with `surfaces` and `rotors` added. `vehicle.set` with `position` or `upright`
+leaves rotors under power turning. `vehicle.tune_report` drives wheels on a
+road and refuses to judge an aircraft.
+
+**What is not simulated.** The wash of a propeller or a rotor on the surfaces, one wing shading another, the ground
+effect of a wing, compressibility near the speed of sound, retracting gear, damage and fuel. An engine does not twist the
+craft against its propeller. Two bodies joined by a joint (a sling load) work as any joint does; what hangs from a
+rotorcraft this way is not taken for the ground under it.
+
 ## What `project.validate` checks
 
 - A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
@@ -418,3 +659,60 @@ For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAME
 - A vehicle so tall for its track that it rolls over before it slides hard (under 0.5 g). The centre of mass is the centre
   of the `Collider3D` plus `RigidBody3D.centerOfMass`.
 - A surface name that does not exist.
+- A `Propeller` or `Sail` with no dynamic `RigidBody3D` on it or above it; a boat with no `Buoyancy` or with nothing that
+  pushes it.
+- `Tracks` without a wheeled `Vehicle` on its entity, or with all its wheels on one side.
+- A `HoverCushion` with no dynamic `RigidBody3D` or with neither a `Collider3D` nor a `size`; a `hovercraft` without a
+  `HoverCushion`.
+- An `AeroSurface` or `Rotor` with no dynamic `RigidBody3D` on it or above it; an `Aircraft` without a `Vehicle` and a
+  `RigidBody3D` on its entity, with nothing that lifts it, with its centre of lift ahead of its centre of mass, or with
+  wrong `inputActions`.
+
+## Telemetry
+
+`vehicle.telemetry` records what a vehicle does, one sample per fixed step. Nothing is recorded, and nothing is spent,
+until a vehicle is asked for; what is recorded never changes the simulation.
+
+```
+vehicle.telemetry {"entity": "car"}                       starts recording (the last 60 s are kept; `buffer` changes it)
+game.step {"frames": 600}                                 drive it (vehicle.set, input, a script)
+vehicle.telemetry {"entity": "car"}                       the summary of what happened
+vehicle.telemetry {"entity": "car", "seconds": 5, "channels": ["speedKmh", "rpm", "load"]}
+vehicle.telemetry {"entity": "car", "path": "telemetry/lap.csv"}
+vehicle.telemetry {"entity": "car", "record": false}      reads what there is and stops
+```
+
+The reply's `summary` answers most questions without rows: top and mean speed, distance, rpm, gear changes,
+acceleration, braking and lateral g, the best 0 to 100 km/h, the braking with the highest entry speed, laps (returns
+within `lapRadius` metres of where the window starts) and, per wheel, load, travel, the time on the bump stop or in the
+air, and slip. `channels` adds rows: `speed` (m/s), `speedKmh`, `rpm`, `gear`, `throttle`, `brake`, `handbrake`,
+`clutch`, `steer`, `steeringAngle`, `accelLong`, `accelLat` (m/s^2), `x`, `y`, `z`, and per wheel `load` (N),
+`slipRatio`, `slipAngle` (degrees), `compression` (m), `grounded`, `surface`, `angularSpeed`, `wheelAngle`,
+`longitudinal` and `lateral` (N). A wheel channel alone gives a column per wheel; `"wheel_fl.load"` gives that one, with
+the wheel's name or entity id before the dot. `format` chooses `json` or `csv` (always with a point for decimals). A long reply
+keeps one row in `every`; `path` writes the rows to a `.csv` or `.json` file of the project.
+
+Times are game time: a `time.scale` under 1 takes more samples per second. `vehicle.set` with `upright` or `position`, or a
+jump, does not count as braking nor as distance.
+
+Up to 8 vehicles are recorded at once, each at most ten minutes and 8 MB. Loading a scene drops every recording.
+
+## Tune report
+
+`vehicle.tune_report {"entity": "car"}` checks a vehicle and says what to change. It reads the `Vehicle` and `Wheel`
+values and test-drives a copy on a flat dry road in a world of its own (yours is not touched): standing still, full
+throttle, braking, and a circle that tightens until the tyres give up.
+
+Each finding has a `severity` (`problem` or `note`), a `code`, a `message` in words, and the `field` and `entity` to
+change. `ok` is true when there is no problem. It finds, among others: springs too stiff for the step or bottoming out,
+a centre of mass so high that it tips, no driven wheel, shift speeds that never shift, a top speed set by the gearing,
+wheelspin, weak brakes, wheels that lock, a wheel off the ground, an inside wheel that lifts in a turn, and understeer
+or oversteer. `measured` holds 0 to 100 km/h, top speed, braking distance, the most lateral g and the balance. The same
+vehicle gives the same report on the same machine.
+
+A tracked vehicle is driven as one, without the circle: its findings say nothing of cornering. Boats and hovercraft
+have no tune report.
+
+The copy has its `Vehicle`, `Wheel`, `Tracks`, `Collider3D` and `RigidBody3D` values; a mesh collider is its box, and scripts do
+not run on it. `abs` and `tractionControl` work as in the game; `stability` and `steerAssist` are off in the circle, so
+that the balance it tells is that of the car and not of the aids (`notes` says so).

@@ -583,6 +583,8 @@ void register_ragdoll_play_commands(Engine& engine,
                                     Engine::Impl& impl);  // ragdoll_play_commands.cpp: ragdoll.activate, .recover
 void register_vehicle_play_commands(Engine& engine,
                                     Engine::Impl& impl);  // vehicle_play_commands.cpp: vehicle.info, .set
+void register_vehicle_analysis_commands(
+    Engine& engine, Engine::Impl& impl);  // vehicle_analysis_commands.cpp: vehicle.telemetry, .tune_report
 void register_motion_debug_commands(Engine& engine,
                                     Engine::Impl& impl);  // motion_debug_command.cpp: anim3d.motion_debug
 void register_animator_commands(Engine& engine,

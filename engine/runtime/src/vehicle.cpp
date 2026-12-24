@@ -7,7 +7,10 @@
 
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
+#include "fa/scene/hover.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 
 namespace fa {
@@ -16,9 +19,8 @@ namespace {
 // The families of vehicle, in the order they run.
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
-    make_trailer_vehicle_family,
-    make_wheeled_vehicle_family,
-    make_bike_vehicle_family,
+    make_trailer_vehicle_family, make_wheeled_vehicle_family, make_tracked_vehicle_family, make_assist_vehicle_family,
+    make_bike_vehicle_family,    make_boat_vehicle_family,    make_hover_vehicle_family,   make_air_vehicle_family,
 };
 
 }  // namespace
@@ -45,14 +47,17 @@ void VehicleSystem::before_step(World& world, Physics& physics, const Input& inp
     handed_ = wheels_.size();
 }
 
-void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt) {
+void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt,
+                               bool drawn) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_};
+    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_, drawn};
     for (const auto& family : families_) family->after_step(context);
+    if (!telemetry_.empty()) telemetry_.sample(world, physics, static_cast<float>(dt));
 }
 
 void VehicleSystem::clear() {
     for (const auto& family : families_) family->clear();
+    telemetry_.clear();
     wheels_.clear();
     handed_ = 0;
     surfacesBuilt_ = false;
@@ -99,7 +104,10 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         body->angularVelocity = {};
     }
     physics.set_velocity(world, e, {});
-    // The wheels of this vehicle stop, and what was drawn does not travel to the new place.
+    // The wheels of this vehicle stop, and what was drawn does not travel to the new place. Rotors under power keep
+    // turning, or a helicopter moved in the air would drop while they spool up again.
+    const Aircraft* pilot = std::as_const(world).get<Aircraft>(e);
+    const bool powered = !pilot || pilot->engine;
     std::vector<Entity> open{e};
     while (!open.empty()) {
         const Entity cur = open.back();
@@ -110,6 +118,28 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
             w->slipRatio = 0.0f;
             w->slipAngle = 0.0f;
         }
+        if (Propeller* p = world.get<Propeller>(cur)) {
+            p->power = 0.0f;
+            p->thrust = 0.0f;
+        }
+        if (HoverCushion* cushion = world.get<HoverCushion>(cur))  // a craft put back is as it was running
+            cushion->inflation = clamp(std::isfinite(cushion->lift) ? cushion->lift : 0.0f, 0.0f, 1.0f);
+        if (Sail* sail = world.get<Sail>(cur)) {
+            sail->boomAngle = 0.0f;
+            sail->force = 0.0f;
+        }
+        if (AeroSurface* s = world.get<AeroSurface>(cur)) {
+            s->angleOfAttack = s->lift = s->dragForce = s->controlAngle = 0.0f;
+            s->stalled = false;
+        }
+        if (Rotor* r = world.get<Rotor>(cur)) {
+            if (!powered) r->speed = 0.0f;
+            r->thrust = r->collective = r->spinAngle = 0.0f;
+        }
+        if (Aircraft* air = world.get<Aircraft>(cur)) {
+            air->airspeed = air->angleOfAttack = air->sideslip = air->trim = air->trimRoll = 0.0f;
+            air->stalled = air->holding = false;
+        }
         for (const Entity child : world.children(cur))
             if (!std::as_const(world).get<Vehicle>(child)) open.push_back(child);
     }
@@ -117,6 +147,8 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         v->speed = 0.0f;
         v->airTime = 0.0f;
         v->upsetTime = 0.0f;
+        v->steerInput = 0.0f;
+        v->absActive = v->tractionActive = v->stabilityActive = v->steerAssistActive = false;
     }
     return {};
 }

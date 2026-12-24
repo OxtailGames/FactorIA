@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
@@ -20,6 +21,9 @@
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
+#include "fa/scene/thrust.h"
+#include "fa/scene/hover.h"
+#include "fa/scene/tracks.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
@@ -6640,6 +6644,10 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
     if (feature_on(fs, Feature::Mesh3D))
         register_follow_camera_components(r);  // fa/scene/follow_camera.h (M122): a 3D camera
+    register_thrust_components(r, fs);         // fa/scene/thrust.h (M122): Propeller and Sail need Physics3D
+    register_track_components(r, fs);          // fa/scene/tracks.h (M122): Tracks needs Physics3D
+    register_hover_components(r, fs);          // fa/scene/hover.h (M122): HoverCushion needs Physics3D
+    register_aircraft_components(r, fs);       // fa/scene/aircraft.h (M122): AeroSurface, Rotor, Aircraft
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

@@ -2119,6 +2119,33 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             meshes.push_back(std::move(item));
             meshBlended.push_back(1);
         }
+    // The tracks of tracked vehicles (ground_fx.h): a band, or a link mesh drawn once per link (they batch).
+    if (mesh3d_on())
+        for (const auto& belt : world.ground_fx().belts) {
+            const Entity owner = belt->owner;
+            if (!world.alive(owner) || !entity_active_in_scope(world, fr.scopeRoot, owner) ||
+                (masked && !fr.mask.draws(world, owner)))
+                continue;
+            const bool band = !belt->mesh.empty();
+            MeshAsset* a = assets->mesh(band ? belt->mesh : belt->linkMesh);
+            if (!a) continue;
+            const Mat4 at = world.drawn_matrix(owner);
+            const std::size_t count = band ? 1 : belt->links.size();
+            for (std::size_t i = 0; i < count; ++i) {
+                const Mat4 link = band ? Mat4{} : belt->links[i];
+                MeshItem item;
+                item.mesh = a;
+                item.model = at * link;
+                item.hasPrevModel = true;
+                item.prevModel = belt->before * link;
+                item.mr = &belt->look;
+                item.bmin = a->bmin;
+                item.bmax = a->bmax;
+                item.dist = length(item.model.translation() - fr.cam.position);
+                meshes.push_back(std::move(item));
+                meshBlended.push_back(0);
+            }
+        }
     split_by_material(meshes, meshBlended);
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use
