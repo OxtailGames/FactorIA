@@ -1,4 +1,4 @@
-// relay: runs `net.serve_relay` in the foreground until Ctrl+C or SIGTERM. docs/NETWORKING_REALTIME.md, "The relay".
+// relay: runs `net.serve_relay` in the foreground until Ctrl+C or SIGTERM. docs/NETWORKING_REALTIME.md, "A relay".
 #include <chrono>
 #include <csignal>
 #include <cstdlib>
