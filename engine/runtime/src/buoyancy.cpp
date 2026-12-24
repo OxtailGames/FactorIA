@@ -276,7 +276,7 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
             if (force != Vec3{}) physics.apply_force(world, e, force);
         }
         // Planing: the faster the hull goes ahead, the more the water lifts its bow.
-        if (bu->planingLift > 0.0f) {
+        if (bu->planingLift > 0.0f && ay.y > 0.5f * sy) {
             const Vec3 forward = az / -sz;
             const float speed = dot(rb->velocity - water, forward);
             if (speed > kPlaningMinSpeed) {
@@ -285,8 +285,10 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
                 const float wetness = std::min(submerged / kPlaningFullWet, 1.0f);
                 const float up = std::min(raw, most) * wetness;
                 if (std::isfinite(up) && up > 0.0f)
-                    physics.apply_force_at_point(world, e, Vec3{0, up, 0},
-                                                 fb.center + forward * (kPlaningArm * fb.extent.z));
+                    physics.apply_force_at_point(
+                        world, e, Vec3{0, up, 0},
+                        fb.center + forward * (kPlaningArm * fb.extent.z *
+                                               clamp((kPlaningTrim - forward.y) / kPlaningTrim, 0.0f, 1.0f)));
             }
         }
         const float kAng = std::min(bu->angularDrag * submerged, maxK);

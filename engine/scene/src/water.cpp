@@ -628,8 +628,8 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "for example [10, 3, 1].")
             .field("planingLift", &Buoyancy::planingLift,
                    "Square metres of planing surface, 0..10000: moving ahead (along -Z) through the water, the bow is "
-                   "lifted by half waterDensity times this times the speed squared, at most half the weight, so a fast "
-                   "hull rides higher, bow up. 0 (default) = none.")
+                   "lifted by half waterDensity times this times the speed squared, at most a quarter of the weight, "
+                   "so a fast hull rides higher, bow up (to about 6 degrees). 0 (default) = none.")
             .range(0, 10000);
 }
 

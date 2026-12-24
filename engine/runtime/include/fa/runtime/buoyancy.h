@@ -33,10 +33,12 @@ namespace fa {
 inline constexpr float kBuoyancyMaxLift = 50.0f;
 
 // Planing (Buoyancy.planingLift): the most it lifts, as a multiple of the weight; the submerged share of the points under
-// which the lift fades with it; and how far ahead of the centre it pushes, as a share of the body's length.
-inline constexpr float kPlaningMaxShare = 0.5f;
+// which the lift fades with it; how far ahead of the centre it pushes, as a share of the body's length; and the bow-up
+// trim (the sine of the angle) at which it stops pushing ahead of the centre, so that it never loops the hull over.
+inline constexpr float kPlaningMaxShare = 0.25f;
 inline constexpr float kPlaningFullWet = 0.1f;
 inline constexpr float kPlaningArm = 0.3f;
+inline constexpr float kPlaningTrim = 0.1f;
 inline constexpr float kPlaningMinSpeed = 1.0f;  // m/s under which there is none
 // The drag of a step removes at most this share of the relative velocity (so a drag of 100 per second at 60 Hz is stable).
 inline constexpr float kBuoyancyMaxDragStep = 0.9f;

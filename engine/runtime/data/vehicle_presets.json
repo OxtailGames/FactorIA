@@ -243,5 +243,87 @@
         "Wheel": {"tyreGrip": 0.92, "antiRoll": 0.85}
       }
     }
+  ],
+  "boats": [
+    {
+      "name": "rowingBoat",
+      "doc": "A light open boat, 3.6 m and 200 kg: slow, with a small push ahead and astern.",
+      "size": [1.4, 0.55, 3.6], "mass": 200, "draft": 0.3, "comHeight": 0.45,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
+      "buoyancy": {"linearDrag": 1, "angularDrag": 4, "hullDrag": [8, 3, 0.6]},
+      "propellers": [
+        {"name": "oars", "at": [0, 0.05, 0.5], "fields": {"maxThrust": 120, "reverse": 1, "spoolTime": 0.4, "radius": 0.1, "rudderArea": 0.03, "rudderAngle": 30}}
+      ],
+      "parts": [
+        {"name": "hull", "size": [1, 0.7, 0.85], "centre": [0, 0.35, 0.075]},
+        {"name": "bow", "size": [0.6, 0.7, 0.15], "centre": [0, 0.35, -0.425]},
+        {"name": "seat", "size": [0.95, 0.1, 0.1], "centre": [0, 0.8, 0.1]}
+      ]
+    },
+    {
+      "name": "motorboat",
+      "doc": "A planing boat with an outboard, 5 m and 900 kg: it lifts its bow as it gathers speed.",
+      "size": [2.1, 0.9, 5.0], "mass": 900, "draft": 0.3, "comHeight": 0.4,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
+      "buoyancy": {"linearDrag": 1, "angularDrag": 6, "hullDrag": [12, 3, 0.7], "planingLift": 0.02},
+      "propellers": [
+        {"name": "outboard", "at": [0, -0.2, 0.5], "fields": {"maxThrust": 2800, "reverse": 0.35, "spoolTime": 0.6, "radius": 0.18, "steerAngle": 20, "rudderArea": 0.01, "rudderAngle": 20}}
+      ],
+      "parts": [
+        {"name": "hull", "size": [1, 0.65, 0.8], "centre": [0, 0.325, 0.1]},
+        {"name": "bow", "size": [0.65, 0.65, 0.2], "centre": [0, 0.325, -0.4]},
+        {"name": "console", "size": [0.5, 0.5, 0.15], "centre": [0, 0.9, 0]},
+        {"name": "engine", "size": [0.2, 0.55, 0.08], "centre": [0, 0.6, 0.52]}
+      ]
+    },
+    {
+      "name": "ship",
+      "doc": "A 30 m, 200 t ship with an inboard propeller and a rudder: slow to start, to stop and to turn.",
+      "size": [8.0, 5.0, 30.0], "mass": 200000, "draft": 0.4, "comHeight": 0.3,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
+      "buoyancy": {"linearDrag": 1, "angularDrag": 3, "hullDrag": [3, 3, 0.1]},
+      "propellers": [
+        {"name": "screw", "at": [0, 0.08, 0.48], "fields": {"maxThrust": 84000, "reverse": 0.5, "spoolTime": 8, "radius": 1.2, "rudderArea": 4, "rudderAngle": 35}}
+      ],
+      "parts": [
+        {"name": "hull", "size": [1, 0.6, 0.85], "centre": [0, 0.3, 0.075]},
+        {"name": "bow", "size": [0.65, 0.6, 0.15], "centre": [0, 0.3, -0.425]},
+        {"name": "bridge", "size": [0.7, 0.4, 0.18], "centre": [0, 0.8, 0.3]}
+      ]
+    },
+    {
+      "name": "sailingBoat",
+      "doc": "A 7 m, 1200 kg yacht: one sail that trims itself, a keel and a rudder. It rights itself after a capsize.",
+      "size": [2.4, 1.2, 7.0], "mass": 1200, "draft": 0.35, "comHeight": -0.25,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45], [0, 1, -0.2], [0, 1, 0.2]],
+      "buoyancy": {"linearDrag": 1, "angularDrag": 4, "hullDrag": [8, 3, 0.2]},
+      "propellers": [
+        {"name": "rudder", "at": [0, -0.1, 0.48], "fields": {"maxThrust": 0, "radius": 0.2, "rudderArea": 0.12, "rudderAngle": 30}}
+      ],
+      "sail": {"at": [0, 3.5, -0.05], "fields": {"area": 18, "autoTrim": true, "maxBoomAngle": 80}},
+      "parts": [
+        {"name": "hull", "size": [1, 0.7, 0.8], "centre": [0, 0.35, 0.1]},
+        {"name": "bow", "size": [0.6, 0.7, 0.2], "centre": [0, 0.35, -0.4]},
+        {"name": "keel", "size": [0.08, 0.8, 0.2], "centre": [0, -0.4, 0]},
+        {"name": "mast", "size": [0.05, 6, 0.017], "centre": [0, 3.7, -0.1]},
+        {"name": "sail", "size": [0.02, 4.5, 0.4], "centre": [0, 3.8, 0.1]}
+      ]
+    },
+    {
+      "name": "jetSki",
+      "doc": "A small water jet, 3 m and 350 kg with its rider: quick to answer, no rudder, it turns only under power.",
+      "size": [1.1, 0.8, 3.0], "mass": 350, "draft": 0.35, "comHeight": 0.4,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
+      "buoyancy": {"linearDrag": 1, "angularDrag": 8, "hullDrag": [12, 3, 1.1], "planingLift": 0.008},
+      "propellers": [
+        {"name": "jet", "at": [0, 0.1, 0.5], "fields": {"maxThrust": 2500, "reverse": 0.2, "spoolTime": 0.3, "radius": 0.1, "steerAngle": 10}}
+      ],
+      "parts": [
+        {"name": "hull", "size": [1, 0.55, 0.8], "centre": [0, 0.275, 0.1]},
+        {"name": "bow", "size": [0.6, 0.55, 0.2], "centre": [0, 0.275, -0.4]},
+        {"name": "seat", "size": [0.4, 0.35, 0.45], "centre": [0, 0.7, 0.15]},
+        {"name": "handlebar", "size": [0.65, 0.08, 0.04], "centre": [0, 1.0, -0.15]}
+      ]
+    }
   ]
 }

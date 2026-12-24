@@ -302,6 +302,24 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
         for (const Entity child : world.children(cur))
             if (!world.get<Vehicle>(child)) open.push_back(child);
     }
+    Json why = Json::array();
+    const RigidBody3D* body = world.get<RigidBody3D>(e);
+    if (!world.active_in_hierarchy(e)) why.push_back("the entity is inactive");
+    if (!body)
+        why.push_back("the entity has no RigidBody3D: add a dynamic one with the boat's mass");
+    else if (body->type != BodyType::Dynamic)
+        why.push_back("RigidBody3D.type is not \"dynamic\"");
+    if (propellers.empty() && sails.empty())
+        why.push_back("nothing pushes it: add a child with a Propeller or a Sail");
+    if (sails.empty() && !propellers.empty()) {
+        if (v->gear == 0) why.push_back("gear is 0 (neutral)");
+        if (v->throttle <= 0.0f && v->brake <= 0.0f) why.push_back("no throttle");
+        const bool dry = std::all_of(propellers.begin(), propellers.end(), [](const Json& p) {
+            return p["immersion"].get<double>() <= 0.0;
+        });
+        if (dry) why.push_back("no propeller was in the water at the last step");
+    }
+    out["why"] = std::move(why);
     out["propellers"] = std::move(propellers);
     out["sails"] = std::move(sails);
     return true;

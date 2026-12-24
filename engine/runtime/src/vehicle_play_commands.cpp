@@ -73,7 +73,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
          "For the vehicle on `entity`, or every vehicle of the scene without it: speed (m/s and km/h, negative "
          "backwards), "
          "rpm, gear, the inputs, whether it sleeps and each wheel (axle, whether it steers, drives and takes the "
-         "handbrake, grounded, surface, load in N, slip). `why` lists what keeps a still vehicle from moving (no "
+         "handbrake, grounded, surface, load in N, slip); a boat has its propellers (power, thrust in N, immersion) "
+         "and sails (boom angle, force) instead. `why` lists what keeps a still vehicle from moving (no "
          "throttle, "
          "neutral, handbrake, no driven wheel on the ground...). Ask it first when a vehicle does not move. Loads, "
          "compression and surfaces are those of the last fixed step. Example: vehicle.info {\"entity\": \"car\"}",

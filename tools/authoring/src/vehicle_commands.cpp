@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <format>
 #include <map>
 #include <set>
 #include <string>
@@ -25,8 +26,10 @@
 #include "fa/scene/mesh_geometry.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/vehicle_math.h"
+#include "fa/scene/water.h"
 #include "fa/scene/world.h"
 #include "vehicle_fit.h"
 
@@ -1382,6 +1385,13 @@ std::vector<std::string> scene_warnings(Engine::Impl& I, const std::string& id,
     return out;
 }
 
+// The car presets and the boat ones, for a "did you mean".
+std::vector<std::string> every_preset_name() {
+    std::vector<std::string> out = vehicle_preset_names();
+    for (std::string& name : boat_preset_names()) out.push_back(std::move(name));
+    return out;
+}
+
 Request read_request(Engine::Impl& I, const Json& a) {
     Request r;
     auto text = [&](const char* key) { return a.contains(key) && a[key].is_string() ? a[key].get<std::string>() : ""; };
@@ -1390,8 +1400,8 @@ Request read_request(Engine::Impl& I, const Json& a) {
     r.preset = find_vehicle_preset(preset);
     if (!r.preset)
         refuse("/preset: there is no preset '" + preset + "'",
-               did_you_mean(preset, vehicle_preset_names()) + " The presets: " + join(vehicle_preset_names(), ", ") +
-                   ".");
+               did_you_mean(preset, every_preset_name()) + " The presets: " + join(vehicle_preset_names(), ", ") +
+                   "; boats: " + join(boat_preset_names(), ", ") + ".");
     r.feel = find_vehicle_feel(feel);
     if (!r.feel)
         refuse("/feel: there is no feel '" + feel + "'",
@@ -1515,8 +1525,249 @@ Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
            "Give a `dir` of its own.");
 }
 
+// ---------------------------------------------------------------------------------------------------------- boats
+// vehicle.create with a boat preset: a box hull that floats (RigidBody3D, Collider3D, Buoyancy), Vehicle kind boat, one child
+// per Propeller and Sail, and a stand-in of boxes, or the model or parts it was given. Nothing is written to disk.
+
+constexpr float kSmallestHull = 0.1f, kLargestHull = 1000.0f;  // metres, on every side
+
+// The box of the meshes of the entity and everything below it, in the entity's local units; false when there are none.
+bool mesh_box(Engine::Impl& I, const Request& r, Box& box, std::vector<std::string>& warnings) {
+    const World& w = I.world;
+    const Mat4 toRoot = w.world_matrix(r.entity).inverse();
+    std::vector<Entity> all{r.entity};
+    for (Entity c : below(w, r.entity).all) all.push_back(c);
+    std::size_t points = 0;
+    for (Entity e : all) {
+        const MeshRenderer* mr = w.get<MeshRenderer>(e);
+        if (!mr || mr->mesh.empty()) continue;
+        if (starts_with(mr->mesh, "mesh:")) {
+            warnings.push_back(called(w, e) + " shows a mesh made at run time, which is not measured");
+            continue;
+        }
+        auto g = load_mesh_geometry(mr->mesh, w.import_limits());
+        if (!g) {
+            warnings.push_back(called(w, e) + ": " + g.error().message);
+            continue;
+        }
+        points += (*g)->positions.size();
+        if (points > kMaxSourcePoints)
+            refuse("the meshes of '" + r.id + "' have over " + std::to_string(kMaxSourcePoints) + " vertices together",
+                   "Use lower-detail meshes for the hull.");
+        const Mat4 m = toRoot * w.world_matrix(e);
+        for (const Vec3& p : (*g)->positions) box.add(m.transform_point(p));
+    }
+    return points > 0;
+}
+
+Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
+    auto given = [&](const char* key) { return a.contains(key) && !a[key].is_null(); };
+    if (given("feel")) refuse("/feel: a feel tunes wheeled vehicles, not a boat", "Leave it out.");
+    if (given("wheels")) refuse("/wheels: a boat has no wheels", "Leave it out.");
+    if (given("dir")) refuse("/dir: a boat's model is used as it is, so no file is written", "Leave it out.");
+    if (given("replace") && a["replace"] != false)
+        refuse("/replace: a boat is not made again in place",
+               "Take the first one back with the `undo` calls of its result, or change its components.");
+    Json rest = a;
+    rest.erase("preset");
+    Request r = read_request(I, rest);
+    const World& w = I.world;
+    if (!r.entity.is_null()) {
+        if (w.get<Vehicle>(r.entity))
+            refuse("'" + r.id + "' is already a vehicle",
+                   "Take back the vehicle.create that made it with its `undo` calls, or remove its Vehicle.");
+        for (Entity c : below(w, r.entity).all)
+            if (w.get<Propeller>(c) || w.get<Sail>(c))
+                refuse("'" + r.id + "' already has a Propeller or Sail below it (" + called(w, c) + ")",
+                       "Remove it, or keep it and add the Vehicle (kind \"boat\") and Buoyancy yourself.");
+    }
+    const View v = view_of(I, r);
+    const float unit = v.isNew ? 1.0f : v.scale;
+
+    std::vector<std::string> warnings;
+    const bool fromModel = !r.model.empty();
+    const float scale = float(r.scale);
+    int yaw = 0;  // of the model's child, so that its front looks to -z
+    Box box;      // the hull, in metres from the entity
+    std::string mode = "shapes";
+    if (fromModel) {
+        mode = "model";
+        const Vec3 front = r.forward == "+x"   ? Vec3{1, 0, 0}
+                           : r.forward == "-x" ? Vec3{-1, 0, 0}
+                           : r.forward == "-z" ? Vec3{0, 0, -1}
+                                               : Vec3{0, 0, 1};
+        if (r.forward.empty())
+            warnings.push_back("the front of the model is taken to be +z (as glTF has it): pass `forward` if it is not");
+        yaw = -yaw_of(front);
+        for (const Part& part : gltf_parts(I, r.model))
+            for (const Vec3& p : part.points) box.add(turn_yaw(p, yaw) * scale);
+    } else {
+        if (!r.forward.empty() && r.forward != "-z")
+            refuse("/forward: an entity is pushed along its own -z, so only a `model` can be turned",
+                   "Turn the parts so that the bow looks to -z, or pass `model`.");
+        Box own;
+        if (!r.entity.is_null() && mesh_box(I, r, own, warnings)) {
+            if (given("scale"))
+                refuse("/scale: the entity's own meshes are measured as they are",
+                       "Set Transform.scale of the entity, or leave `scale` out.");
+            mode = "entity";
+            box.add(own.lo * unit);
+            box.add(own.hi * unit);
+        } else {
+            const Vec3 size = preset.size * scale;
+            box.add({-0.5f * size.x, 0.0f, -0.5f * size.z});
+            box.add({0.5f * size.x, size.y, 0.5f * size.z});
+        }
+    }
+    const Vec3 dims = box.size(), centre = box.centre();
+    const float low = std::min({dims.x, dims.y, dims.z}), high = std::max({dims.x, dims.y, dims.z});
+    if (!(low >= kSmallestHull && high <= kLargestHull))
+        refuse("the hull would measure " + std::format("{:.2f} x {:.2f} x {:.2f} m", dims.x, dims.y, dims.z) +
+                   ", out of 0.1 to 1000 m",
+               fromModel ? "Pass `scale`: 0.01 for a model in centimetres."
+                         : "Check the mesh and its Transform.scale, or pass `scale`.");
+
+    const double volumeRatio = double(dims.x) * dims.y * dims.z /
+                               (double(preset.size.x) * preset.size.y * preset.size.z);
+    const double mass = r.mass > 0.0 ? r.mass : std::clamp(tidy(preset.mass * volumeRatio), 1.0, 1e6);
+    const double massRatio = mass / preset.mass;
+    const float lengthRatio = dims.z / preset.size.z;
+
+    // A place given as shares of the box, in the entity's local units.
+    const auto at = [&](Vec3 share) {
+        return Vec3{centre.x + share.x * dims.x, box.lo.y + share.y * dims.y, centre.z + share.z * dims.z} *
+               (1.0f / unit);
+    };
+    const Vec3 com{centre.x, box.lo.y + preset.comHeight * dims.y, centre.z};
+    Json points = Json::array();
+    std::size_t wet = 0;  // the points on the bottom, which carry the hull at rest
+    for (const Vec3& p : preset.points) {
+        points.push_back(numbers(at(p)));
+        if (p.y <= 0.0f) ++wet;
+    }
+    const double volume =
+        tidy(mass / (1000.0 * preset.draft) * double(preset.points.size()) / double(std::max<std::size_t>(wet, 1)));
+    Json buoyancy = preset.buoyancy;
+    buoyancy["points"] = points;
+    buoyancy["volume"] = volume;
+    if (buoyancy.contains("planingLift"))
+        buoyancy["planingLift"] = tidy(buoyancy["planingLift"].get<double>() * lengthRatio * lengthRatio);
+
+    const auto scaled = [](Json& fields, const char* key, double factor, double low_, double high_) {
+        if (fields.contains(key)) fields[key] = tidy(std::clamp(fields[key].get<double>() * factor, low_, high_));
+    };
+    struct Unit {
+        std::string name, component;
+        Vec3 position;
+        Json fields;
+    };
+    std::vector<Unit> units;
+    for (const BoatUnit& u : preset.propellers) {
+        Json fields = u.fields;
+        scaled(fields, "maxThrust", massRatio, 0.0, 1e8);
+        scaled(fields, "radius", lengthRatio, 0.01, 20.0);
+        scaled(fields, "rudderArea", double(lengthRatio) * lengthRatio, 0.0, 1000.0);
+        units.push_back({u.name, "Propeller", at(u.at), std::move(fields)});
+    }
+    for (const BoatUnit& u : preset.sails) {
+        Json fields = u.fields;
+        scaled(fields, "area", double(lengthRatio) * lengthRatio, 0.0, 10000.0);
+        units.push_back({u.name, "Sail", at(u.at), std::move(fields)});
+    }
+    if (!w.any<Water>())
+        warnings.push_back("the scene has no Water, so the boat falls: add an entity with a Water component");
+
+    Json rows = Json::array();
+    for (const Unit& u : units)
+        rows.push_back({{"name", u.name}, {"component", u.component}, {"position", numbers(u.position)}});
+    Json result = {{"preset", preset.name},
+                   {"mode", mode},
+                   {"dryRun", r.dryRun},
+                   {"mass", tidy(mass)},
+                   {"size", numbers(dims)},
+                   {"draught", tidy(double(preset.draft) * dims.y)},
+                   {"volume", volume},
+                   {"centerOfMass", numbers(com * (1.0f / unit))},
+                   {"units", std::move(rows)}};
+    if (!r.id.empty()) result["entity"] = r.id;
+    if (r.dryRun) {
+        result["warnings"] = warnings;
+        return result;
+    }
+
+    Journal j(I);
+    std::string id = r.id;
+    std::vector<std::string> made;
+    try {
+        if (r.entity.is_null()) {
+            const std::string name = given("name") || fromModel ? r.name : preset.name;
+            id = j.spawn({{"name", name}, {"components", {{"Transform", {{"position", numbers(r.position)}}}}}});
+        }
+        j.set(id, "RigidBody3D",
+              {{"type", "dynamic"},
+               {"mass", tidy(mass)},
+               {"linearDamping", 0},
+               {"centerOfMass", numbers((com - centre) * (1.0f / unit))}});
+        j.set(id, "Collider3D",
+              {{"shape", "box"},
+               {"isTrigger", false},
+               {"enabled", true},
+               {"offset", numbers(centre * (1.0f / unit))},
+               {"size", numbers(dims * (1.0f / unit))}});
+        j.set(id, "Buoyancy", buoyancy);
+        j.set(id, "Vehicle",
+              {{"kind", "boat"}, {"setup", {{"preset", preset.name}, {"mode", mode}, {"mass", tidy(mass)}}}});
+        for (std::size_t i = 0; i < units.size(); ++i) {
+            const Unit& u = units[i];
+            made.push_back(j.spawn({{"name", u.name},
+                                    {"parent", id},
+                                    {"tags", Json::array({kPartTag})},
+                                    {"components",
+                                     {{"Transform", transform(u.position)}, {u.component, u.fields}}}}));
+            result["units"][i]["id"] = made.back();
+        }
+        if (fromModel)
+            j.spawn({{"name", "body"},
+                     {"parent", id},
+                     {"tags", Json::array({kBodyTag})},
+                     {"components",
+                      {{"Transform", transform({0, 0, 0}, {0, float(yaw), 0}, Vec3{1, 1, 1} * (scale / unit))},
+                       {"MeshRenderer", {{"mesh", r.model}}}}}});
+        else if (mode == "shapes")
+            for (const VehicleBox& part : preset.parts) {
+                const bool sail = part.name == "sail";
+                const bool wood = part.name == "mast" || part.name == "seat";
+                const Json color = sail   ? Json::array({0.93, 0.92, 0.86, 1.0})
+                                   : wood ? Json::array({0.45, 0.3, 0.17, 1.0})
+                                          : Json::array({0.16, 0.36, 0.6, 1.0});
+                const Vec3 size{part.size.x * dims.x, part.size.y * dims.y, part.size.z * dims.z};
+                j.spawn({{"name", part.name},
+                         {"parent", id},
+                         {"tags", Json::array({kPartTag})},
+                         {"components",
+                          {{"Transform", transform(at(part.centre), {0, 0, 0}, size * (1.0f / unit))},
+                           {"MeshRenderer", {{"mesh", "cube"}, {"color", color}}}}}});
+            }
+    } catch (const CommandError&) {  // all or nothing
+        j.roll_back();
+        throw;
+    }
+    result["entity"] = id;
+    for (std::string& text : scene_warnings(I, id, made)) warnings.push_back(std::move(text));
+    result["warnings"] = warnings;
+    result["undo"] = j.undo();
+    return result;
+}
+
 Json vehicle_create(Engine::Impl& I, const Json& a) {
+    const bool named = a.contains("preset") && a["preset"].is_string();
+    if (named)
+        if (const BoatPreset* boat = find_boat_preset(a["preset"].get<std::string>())) return boat_create(I, a, *boat);
     Request r = read_request(I, a);
+    if (!r.entity.is_null())
+        if (const Vehicle* had = std::as_const(I.world).get<Vehicle>(r.entity); had && had->kind == VehicleKind::Boat)
+            refuse("'" + r.id + "' is a boat", "Pass a boat preset (" + join(boat_preset_names(), ", ") +
+                                                    "), or remove its Vehicle first.");
     const View v = view_of(I, r);
     // What the first run was given stays, unless this one says otherwise.
     const bool otherModel = !r.model.empty() && r.model != setup_text(v.setup, "source");
@@ -1664,6 +1915,12 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     const Vehicle* vehicle = w.get<Vehicle>(e);
     if (!vehicle)
         refuse("'" + id + "' has no Vehicle", "Make it one with vehicle.create {\"entity\": \"" + id + "\"}.");
+    if (vehicle->kind == VehicleKind::Boat)
+        refuse("'" + id + "' is a boat: presets and feels tune wheeled vehicles",
+               "Set the fields of its Propeller, Sail and Buoyancy with scene.set_component.");
+    if (a.contains("preset") && a["preset"].is_string() && find_boat_preset(a["preset"].get<std::string>()))
+        refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat, and '" + id + "' has wheels",
+               "Make a boat with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
     const Json setup = vehicle->setup.is_object() ? vehicle->setup : Json::object();
     auto text = [&](const Json& from, const char* key) {
         return from.contains(key) && from[key].is_string() ? from[key].get<std::string>() : std::string();
@@ -1807,7 +2064,7 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
 
 void register_vehicle_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
-        {"vehicle.create", "Make a vehicle out of a car model, out of an entity's parts or out of simple shapes.",
+        {"vehicle.create", "Make a car or a boat out of a model, out of an entity's parts or out of simple shapes.",
          "With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and "
          "by "
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "
@@ -1818,12 +2075,15 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          "written over. The "
          "result says what was found, `guessed` (and which argument changes it), `ignored` and the `undo` calls (the "
          "files stay). Presets: cityCar, sportsCar, offRoad, van, lorry, motorbike, kart. Feels: arcade, balanced, "
-         "simulation. Example: vehicle.create {\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
+         "simulation. A boat preset (rowingBoat, motorboat, ship, sailingBoat, jetSki) makes a hull that floats "
+         "instead: a box Collider3D of the model's (or the entity's meshes') size, Buoyancy that sets its draught, "
+         "Vehicle kind boat and one child per Propeller and Sail; nothing is written to disk, `model` faces +z unless "
+         "`forward` says else, and `feel`, `wheels`, `dir` and `replace` are refused. Example: vehicle.create {\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
          "\"arcade\", \"position\": [0, 0, 0]}" FA_COMMAND_DETAILS "",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one."},
                "model":{"type":"string","description":"A .glb/.gltf of the project with the wheels as objects of their own. It is read, never changed."},
-               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart."},
+               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; or a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki."},
                "feel":{"type":"string","description":"arcade, balanced (default) or simulation."},
                "wheels":{"type":"array","items":{"type":"string"},"description":"Names of the parts (model nodes or child entities) that are wheels, instead of finding them."},
                "forward":{"type":"string","enum":["+x","-x","+z","-z"],"description":"The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it."},
