@@ -132,6 +132,28 @@ TEST_CASE("network: every problem of the section says where it is and how to fix
         CHECK(problems(R"({"lan": true, "lanPurpose": "Finds friends."})").policy.lanPurpose == "Finds friends.");
         CHECK(problems(R"({"lan": true, "lanPurpose": 3})").issues[0].pointer == "/network/lanPurpose");
     }
+    {
+        // Web players' data channel: on unless "off", with the developer's STUN servers and none by default.
+        NetworkParse n = problems(R"({"iceServers": ["stun:stun.example.com:3478", "stun:192.0.2.1"]})");
+        CHECK(n.ok());
+        CHECK(n.issues.empty());
+        CHECK(n.policy.webrtc);
+        CHECK(n.policy.iceServers.size() == 2);
+        CHECK(problems(R"({"webrtc": "auto"})").policy.webrtc);
+        CHECK_FALSE(problems(R"({"webrtc": "off"})").policy.webrtc);
+        CHECK(problems(R"({"webrtc": "of"})").issues[0].pointer == "/network/webrtc");
+        CHECK(has(problems(R"({"webrtc": "of"})").issues[0].hint, "\"off\""));
+        CHECK(problems(R"({"webrtc": false})").issues[0].pointer == "/network/webrtc");
+        CHECK(problems(R"({"iceServers": "stun:a.example"})").issues[0].pointer == "/network/iceServers");
+        CHECK(problems(R"({"iceServers": ["stun:a", "stun:b", "stun:c"]})").issues[0].pointer == "/network/iceServers");
+        const NetworkParse turn = problems(R"({"iceServers": ["turn:relay.example.com"]})");
+        CHECK(turn.issues[0].pointer == "/network/iceServers/0");
+        CHECK(has(turn.issues[0].hint, "network.relay"));
+        CHECK(turn.policy.iceServers.empty());
+        for (const char* bad : {R"({"iceServers": ["stun:"]})", R"({"iceServers": ["stun:a b"]})",
+                                R"({"iceServers": [3]})", R"({"iceServers": ["https://a.example"]})"})
+            CHECK(problems(bad).issues[0].pointer == "/network/iceServers/0");
+    }
     CHECK(parse_network(Json()).issues.empty());  // no section: no network, nothing to say
     CHECK_FALSE(load_network(Json::parse(R"({"hosts": [3]})")).ok());
     CHECK(has(load_network(Json::parse(R"({"hosts": [3]})")).error().to_string(), "factoria.json#/network/hosts/0"));

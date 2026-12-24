@@ -40,6 +40,7 @@ Result<std::unique_ptr<RelayLobbies>> RelayLobbies::make(const lobby::Config& co
     if (!identity) return identity.error();
     net::UdpConfig transport;
     transport.gameVersion = lobby::kTransportVersion;
+    transport.webrtc = false;
     transport.maxConnections = kMaxConnections;
     transport.maxConnectionsPerAddress = maxConnectionsPerAddress;
     transport.maxPacketsPerSecond = 500;

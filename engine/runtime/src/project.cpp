@@ -2491,6 +2491,15 @@ constexpr const char* kSchemaText =
           "type": "string", "minLength": 1, "maxLength": 256,
           "description": "Your relay server: \"host:port\", \"ws://host/path\" or \"wss://host/path\". net.lobby uses its lobbies and net.lobby.start opens the game's room on it. A web build reaches it by wss:// only."
         },
+        "webrtc": {
+          "enum": ["auto", "off"],
+          "description": "Web players of a multiplayer game (docs/NETWORKING_REALTIME.md, \"Web players over WebRTC\"): \"auto\" (default) moves a connection that has a browser at one end to a WebRTC data channel, unordered and without retransmission, once it opens, and keeps WebSocket when it does not; \"off\" always stays on WebSocket."
+        },
+        "iceServers": {
+          "type": "array", "maxItems": 2,
+          "description": "STUN servers of your choice, \"stun:host:port\", which the two ends of a data channel ask what address they are seen at. None by default: then only the addresses the machines have are tried, which covers a host with a public address. A STUN server learns each player's IP address: say so in your privacy policy (docs/LEGAL.md).",
+          "items": { "type": "string", "maxLength": 256 }
+        },
         "purpose": {
           "type": "string",
           "description": "What the game sends and why, in one or two sentences for the privacy policy, e.g. \"Sends the player's name and score to the leaderboard server, and reads the daily challenge.\" `factoria validate` warns when hosts are declared without it."

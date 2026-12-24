@@ -55,6 +55,35 @@ struct Parser {
 
 const char* kHostsExample = "\"network\": {\"hosts\": [\"api.example.com\"]}";
 
+constexpr std::size_t kMaxIceServers = 2;
+
+void parse_ice_servers(Parser& p, const Json& list) {
+    const char* const example = "\"iceServers\": [\"stun:stun.example.com:3478\"] (docs/NETWORKING_REALTIME.md).";
+    if (!list.is_array() || list.size() > kMaxIceServers) {
+        p.issue("/network/iceServers",
+                "must be a list of at most " + std::to_string(kMaxIceServers) + " STUN servers, got " +
+                    (list.is_array() ? std::to_string(list.size()) + " entries" : describe_json_value(list)),
+                example);
+        return;
+    }
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Json& e = list[i];
+        const std::string url = e.is_string() ? e.get<std::string>() : std::string();
+        const bool odd = std::any_of(url.begin(), url.end(), [](char c) {
+            return static_cast<unsigned char>(c) <= ' ' || c == '/' || c == '@' || c == '?';
+        });
+        if (url.rfind("stun:", 0) != 0 || url.size() <= 5 || url.size() > 256 || odd)
+            p.issue("/network/iceServers/" + std::to_string(i),
+                    "must be \"stun:host\" or \"stun:host:port\", got " +
+                        (e.is_string() ? in_quotes(url.substr(0, 80)) : describe_json_value(e)),
+                    url.rfind("turn", 0) == 0 ? std::string("TURN is not used: the relay (network.relay) carries the "
+                                                            "traffic of players no direct path reaches.")
+                                              : std::string("Example: ") + example);
+        else
+            p.out.policy.iceServers.push_back(url);
+    }
+}
+
 // Why the entry is not a host, or "".
 std::string host_problem(const std::string& entry, std::string& hint) {
     if (entry.empty()) {
@@ -132,14 +161,15 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts",   "purpose", "lan",        "lanPurpose",         "lanIosMulticast",
-                                            "lobbies", "relay",   "prediction", "predictionHistoryMB"};
+    const std::vector<std::string> known = {"hosts",      "purpose",         "lan",     "lanPurpose",
+                                            "lanIosMulticast", "lobbies",    "relay",   "prediction",
+                                            "predictionHistoryMB", "webrtc", "iceServers"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
                 "unknown key " + in_quotes(it.key()) +
                     "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", "
-                    "\"lobbies\", \"relay\", \"prediction\" and \"predictionHistoryMB\"",
+                    "\"lobbies\", \"relay\", \"prediction\", \"predictionHistoryMB\", \"webrtc\" and \"iceServers\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
@@ -207,10 +237,25 @@ NetworkParse parse_network(const Json& section) {
         else
             p.out.policy.relay = value;
     }
+    if (auto it = section.find("webrtc"); it != section.end()) {
+        const std::string value = it->is_string() ? it->get<std::string>() : std::string();
+        if (value != "auto" && value != "off")
+            p.issue("/network/webrtc",
+                    "must be \"auto\" or \"off\", got " +
+                        (it->is_string() ? in_quotes(value) : describe_json_value(*it)),
+                    "\"auto\" (the default): web players take a WebRTC data channel when one opens; \"off\": they stay "
+                    "on WebSocket. " +
+                        did_you_mean(value, std::vector<std::string>{"auto", "off"}));
+        else
+            p.out.policy.webrtc = value == "auto";
+    }
+    if (auto it = section.find("iceServers"); it != section.end()) parse_ice_servers(p, *it);
     auto hosts = section.find("hosts");
     if (hosts == section.end()) {
         // A game whose network is its players needs no list of web hosts.
-        if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay")) return std::move(p.out);
+        if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay") || section.contains("webrtc") ||
+            section.contains("iceServers"))
+            return std::move(p.out);
         // Only settings of prediction, or a game whose players meet through a platform: no host of its own.
         if ((section.contains("prediction") || section.contains("predictionHistoryMB")) && !section.contains("purpose"))
             return std::move(p.out);

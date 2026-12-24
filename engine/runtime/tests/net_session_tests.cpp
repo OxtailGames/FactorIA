@@ -184,10 +184,12 @@ TEST_CASE("net sessions: a search by command keeps the open session served") {
     };
     for (int i = 0; i < 300 && !client.call("net.info", Json::object()).value("joined", false); ++i) step();
     REQUIRE(client.call("net.info", Json::object()).value("joined", false));
+    CHECK(client.call("net.info", Json::object()).value("path", "") == "udp");  // no data channel between native ends
 
     // The goodbye waits in the server's socket: no frame of the server's runs before the command.
     client.call("net.leave", Json::object());
     REQUIRE(server.call("net.info", Json::object())["peers"].size() == 1);
+    CHECK(server.call("net.info", Json::object())["peers"][0].value("path", "") == "udp");
     server.call("net.discover", Json{{"seconds", 0.05}});
     CHECK(server.call("net.info", Json::object())["peers"].empty());
 }

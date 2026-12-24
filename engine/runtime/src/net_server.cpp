@@ -1291,6 +1291,12 @@ Json server_info(State& s) {
         if (!p.hello) continue;
         std::size_t live = 0;
         for (const auto& [netId, pe] : p.entities) live += pe.relevant ? 1u : 0u;
+        std::string path;  // how this peer's datagrams travel
+        if (p.link < s.links.size()) {
+            const Transport& t = *s.links[p.link].transport;
+            const auto stats = t.stats(p.remote);
+            path = stats && stats->dataChannel ? std::string("webrtc") : std::string(t.kind());
+        }
         peers.push_back(Json::object({{"id", id},
                                       {"joined", p.joined},
                                       {"team", p.team},
@@ -1303,7 +1309,8 @@ Json server_info(State& s) {
                                       {"inputLate", p.input ? p.input->late : 0},
                                       {"inputSkipped", p.input ? p.input->skipped : 0},
                                       {"violations", p.violations},
-                                      {"ackMs", std::round(p.rtt * 1000.0 / s.tick_rate())}}));
+                                      {"ackMs", std::round(p.rtt * 1000.0 / s.tick_rate())},
+                                      {"path", path}}));
     }
     Json entities = Json::array();
     for (const auto& [netId, ent] : server.entities) {

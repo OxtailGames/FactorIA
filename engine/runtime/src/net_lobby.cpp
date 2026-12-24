@@ -232,6 +232,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
     } else {
         UdpConfig config;
         config.gameVersion = lobby::kTransportVersion;
+        config.webrtc = false;  // lobby messages are reliable and few: no data channel for them
         const RelayDialer& dialer = Replication::of(engine_).relay_dialer();
         std::unique_ptr<UdpTransport> made;
         if (dialer.open) {

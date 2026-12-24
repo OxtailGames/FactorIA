@@ -103,6 +103,7 @@ Json peer_json(const net::Transport& t, net::PeerId id, const net::PeerStats& s)
                          {"inFlightBytes", s.inFlightBytes},
                          {"congestionWindowBytes", s.congestionWindowBytes},
                          {"mtu", s.mtu},
+                         {"path", s.dataChannel ? std::string("webrtc") : std::string(t.kind())},
                          {"pressure", rounded(t.pressure(id), 1000)},
                          {"connectedSeconds", rounded(s.connectedSeconds, 10)}});
 }
@@ -134,6 +135,12 @@ int whole_arg(const Json& a, const char* key, int fallback, int min, int max, co
 net::UdpConfig udp_config(const Engine::Impl& I) {
     net::UdpConfig config;
     config.gameVersion = I.project.version.substr(0, 32);
+    const Json& raw = I.project.raw;
+    const auto policy = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
+    if (policy.ok()) {
+        config.webrtc = policy.value().webrtc;
+        config.iceServers = policy.value().iceServers;
+    }
     return config;
 }
 
@@ -483,14 +490,15 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
          "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
          "entities, "
-         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, "
-         "bytes, "
+         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path}], entities: [{netId, id, "
+         "owner, bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
-         "rttMs, "
+         "rttMs, path, "
          "delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
          "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
-         "shown yet. See docs/MULTIPLAYER.md.",
+         "shown yet. path is how that connection's datagrams travel now, as in net.stats: \"webrtc\" once a web "
+         "player's data channel carries it. See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "net"},
         [&engine](const Json& a) {
             check_args_known(a, {}, "net.info");
@@ -553,7 +561,9 @@ void register_net_commands(Engine& engine, Engine::Impl& I) {
         {"net.stats", "The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.",
          "Returns {transports: [{name, kind, simulated, peers: [{id, address, rttMs, jitterMs, lossPercent, "
          "bytesSent, bytesReceived, packetsSent, packetsReceived, packetsLost, queuedBytes, inFlightBytes, "
-         "congestionWindowBytes, mtu, pressure, connectedSeconds}]}]}. `pressure` is how full a send queue is, 0..1. "
+         "congestionWindowBytes, mtu, path, pressure, connectedSeconds}]}]}. `pressure` is how full a send queue is, "
+         "0..1. `path` is how this connection's datagrams travel now: \"webrtc\" for a data channel, else the "
+         "transport's kind (\"udp\", \"websocket\", \"relay\", \"memory\"). "
          "A number a transport does not measure is 0. `simulated` is what net.simulate set. An empty list means the "
          "game has no connection open. Example: net.stats {}" FA_COMMAND_DETAILS
          "The numbers are measurements of the machine's clock: they are not part of the deterministic simulation, "

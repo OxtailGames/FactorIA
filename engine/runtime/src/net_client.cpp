@@ -884,6 +884,8 @@ Json client_info(State& s) {
                               {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
                               {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
                               {"entities", std::move(entities)}});
+    if (!s.links.empty())
+        info["path"] = stats && stats->dataChannel ? std::string("webrtc") : std::string(s.links.front().transport->kind());
     if (s.prediction) info["prediction"] = s.prediction->info();
     return info;
 }

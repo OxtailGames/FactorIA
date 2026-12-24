@@ -41,6 +41,8 @@ struct NetworkPolicy {
     int predictionHistoryMB = 0;  // memory its history may take; 0 = the platform's default
     std::string lobbies;          // "platform", "relay" or empty: relay when `relay` is set, else the platform
     std::string relay;            // the developer's relay: "host:port", "ws://..." or "wss://..." (lobbies, game rooms)
+    bool webrtc = true;           // "webrtc": "auto" (true) lets web players' real-time data take a data channel
+    std::vector<std::string> iceServers;  // "stun:host:port" servers the developer chose; none by default
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.
     bool allows(const std::string& host) const;
