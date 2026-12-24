@@ -9,6 +9,9 @@ namespace {
 constexpr u64 kPeerAckDelayUs = 50'000;  // the peer acknowledges at its next update
 constexpr u64 kUnreliableLifeUs = 500'000;
 constexpr u64 kCloseFlushUs = 2'000'000;
+// The goodbye is said again until the peer answers it, at most this many times.
+constexpr u64 kCloseRepeatUs = 100'000;
+constexpr u8 kCloseSends = 10;
 constexpr double kMinWindow = 8.0 * double(wire::kBaseMtu);
 constexpr double kMaxWindow = double(1u << 20);
 constexpr double kMinPacedRate = 100'000;  // bytes per second
@@ -141,6 +144,10 @@ bool Connection::receive(std::span<const u8> datagram, u64 nowUs, EventQueue& ev
     ++counters_.packetsReceived;
     counters_.bytesReceived += datagram.size();
     handle_frames(*plain, nowUs, events);
+    if (replyClose_) {
+        replyClose_ = false;
+        abort(DisconnectReason::Remote, {}, nowUs, out);
+    }
     if (abortDue_) {
         abortDue_ = false;
         abort(DisconnectReason::ProtocolError, reasonText_, nowUs, out);
@@ -170,6 +177,11 @@ bool Connection::handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQu
             if (!on_ack(f, nowUs)) return false;
         } else if (f.type == wire::kClose) {
             const std::string text(reinterpret_cast<const char*>(f.data.data()), f.data.size());
+            if (closing_) {
+                die(DisconnectReason::Local, closeText_);  // the answer to ours, or both closed at once
+                return true;
+            }
+            replyClose_ = true;
             die(f.code == u8(DisconnectReason::ProtocolError) ? DisconnectReason::ProtocolError
                                                               : DisconnectReason::Remote,
                 text);
@@ -395,7 +407,7 @@ void Connection::lost(Sent& packet, u64 nowUs) {
     inFlight_ -= std::min<u64>(inFlight_, packet.bytes);
     // Back to the front of its queue, oldest first.
     for (auto it = packet.reliable.rbegin(); it != packet.reliable.rend(); ++it)
-        if (!it->message->acked[it->index]) queues_[it->message->priority].push_front(*it);
+        if (!it->message->acked[it->index]) queue_of(*it->message).push_front(*it);
     // One reduction per round trip.
     if (!anyRecovery_ || packet.sentUs > recoveryStartUs_) {
         ssthresh_ = std::max(cwnd_ * 0.7, kMinWindow);
@@ -456,7 +468,7 @@ Result<void> Connection::send(std::span<const u8> data, const SendOptions& optio
         latestSequencedOut_[m->channel] = m->seq;
     }
     queuedBytes_ += data.size();
-    for (u16 i = 0; i < m->fragments; ++i) queues_[m->priority].push_back(Pending{m, i});
+    for (u16 i = 0; i < m->fragments; ++i) queue_of(*m).push_back(Pending{m, i});
     return {};
 }
 
@@ -518,15 +530,18 @@ bool Connection::sent_and_received_close(u64 nowUs, Sender& out) {
     for (const OutStream& s : outStreams_) flushed = flushed && s.unacked.empty();
     if (!flushed && nowUs < closeDeadlineUs_) return false;
     if (nowUs >= nextCloseUs_) {
-        std::vector<u8> frames;
-        wire::Writer w{frames};
-        if (receivedAny_) write_ack(frames, nowUs);
-        w.u8_(wire::kClose);
-        w.u8_(u8(DisconnectReason::Remote));
-        w.text(closeText_);
-        seal(frames, nowUs, out, 0);
-        nextCloseUs_ = nowUs + 100'000;
-        if (++closeSends_ == 3) die(DisconnectReason::Local, closeText_);
+        if (closeSends_ == kCloseSends) {
+            die(DisconnectReason::Local, closeText_);
+        } else {
+            ++closeSends_;
+            nextCloseUs_ = nowUs + kCloseRepeatUs;
+            if (receivedAny_) {
+                std::vector<u8> ack;
+                write_ack(ack, nowUs);
+                seal(ack, nowUs, out, 0);
+            }
+            abort(DisconnectReason::Remote, closeText_, nowUs, out);
+        }
     }
     return true;
 }
@@ -580,8 +595,8 @@ void Connection::update(u64 nowUs, Sender& out) {
         const bool open = sendProbe_ || ((inFlight_ == 0 || double(inFlight_ + mtu_) <= cwnd_) && tokens_ > 0);
         bool eliciting = false;
         std::vector<Pending> carried;
-        for (int priority = kPriorities - 1; priority >= 0 && open; --priority) {
-            std::deque<Pending>& queue = queues_[std::size_t(priority)];
+        for (int q = 2 * kPriorities - 1; q >= 0 && open; --q) {
+            std::deque<Pending>& queue = queues_[std::size_t(q)];
             while (!queue.empty()) {
                 const Pending& head = queue.front();
                 OutMessage& m = *head.message;

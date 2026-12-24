@@ -164,7 +164,12 @@ private:
     std::array<OutStream, 4 * kChannels> outStreams_;
     std::array<InStream, 4 * kChannels> inStreams_;
     std::array<u64, kChannels> latestSequencedOut_{}, latestSequencedIn_{};
-    std::array<std::deque<Pending>, kPriorities> queues_;
+    // Two queues per priority: within one, what may be lost goes before what will be sent again anyway, so that a large
+    // reliable transfer does not make the unreliable messages of the same priority wait until they are stale.
+    std::array<std::deque<Pending>, 2 * kPriorities> queues_;
+    std::deque<Pending>& queue_of(const OutMessage& m) {
+        return queues_[std::size_t(m.priority) * 2 + (is_reliable(m.delivery) ? 0 : 1)];
+    }
     u64 reliableOffset_ = 0;
     std::size_t queuedBytes_ = 0;
     std::size_t heldReliableBytes_ = 0;
@@ -187,7 +192,7 @@ private:
     bool confirming_ = false;
     bool heard_ = false;
 
-    bool closing_ = false, dead_ = false, abortDue_ = false;
+    bool closing_ = false, dead_ = false, abortDue_ = false, replyClose_ = false;
     u64 closeDeadlineUs_ = 0, nextCloseUs_ = 0;
     u8 closeSends_ = 0;
     std::string closeText_;
