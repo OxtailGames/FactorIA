@@ -1127,8 +1127,12 @@
        "doc": "Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble(\"right\", 0.6, 0.05) when the trigger clicks."
       },
       {
-       "sig": "stopRumble(pad?: number | \"left\" | \"right\"): void",
-       "doc": "Stops the rumble of gamepad pad (0..3), or the vibration of the controller of one hand, now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws."
+       "sig": "stopRumble(pad?: number): void",
+       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws."
+      },
+      {
+       "sig": "stopRumble(hand: \"left\" | \"right\"): void",
+       "doc": "Stops the vibration of the headset's controller of one hand now. Does nothing when it is not vibrating."
       },
       {
        "sig": "vibrate(seconds?: number): void",

@@ -158,9 +158,9 @@ input.rumble("right", 0.6, 0.1);                // amplitude 0..1, seconds, opti
 ```
 
 `game.xr.head` and `game.xr.state` say what the step knows of the headset. `input.stopRumble("right")` stops a
-vibration, `game.xr.haptic(side, amplitude, seconds, frequency?)` is the same as `input.rumble` with a hand. Nothing
-vibrates while the session has no focus or the game holds the time it paused itself. In a test `game.haptics()` lists the
-requests.
+vibration, `game.xr.haptic(side, amplitude, seconds, frequency?)` is the same as `input.rumble` with a hand. A
+vibration stops when the game pauses itself, changes scene or quits, and nothing vibrates while the session has no
+focus. In a test `game.haptics()` lists the requests.
 
 ### Bare hands
 

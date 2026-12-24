@@ -14,6 +14,7 @@
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/world_snapshot.h"
+#include "fa/scene/xr_origin.h"
 #include "snapshot_structs.h"
 
 namespace fa {
@@ -102,6 +103,11 @@ ComponentStates register_states() {
         .member<&IK2D::groundHit>("groundHit")
         .member<&IK2D::warnedGround>("warnedGround")
         .member<&IK2D::groundMisses>("groundMisses");
+    // What the capsule hand's mesh was built from: it stays with the mesh, which no snapshot holds.
+    Registration<XRHand>(s, "XRHand")
+        .keep<&XRHand::laid>("laid")
+        .keep<&XRHand::meshVersion>("meshVersion")
+        .member<&XRHand::warned>("warned");
     Registration<Text>(s, "Text")
         .member<&Text::revealSeen>("revealSeen")
         .member<&Text::revealAnnounced>("revealAnnounced")

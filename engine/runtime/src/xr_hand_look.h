@@ -1,4 +1,4 @@
-// How an XRHand looks (docs/XR.md, "Hands"): the hand of capsules the engine makes when the entity brings no model,
+// How an XRHand looks (docs/XR.md, "Bare hands"): the hand of capsules the engine makes when the entity brings no model,
 // and the pose it gives the bones of a skinned one. Both come from the step's tracking alone, so a replay gets them.
 #pragma once
 

@@ -1750,16 +1750,16 @@
     // records it (game.rumbles()).
     rumble(pad, low, high, seconds) {
       // A headset's controller: rumble("left"|"right", amplitude, seconds, frequency?).
-      if (typeof pad === "string") {
-        const hand = pad === "left" ? 0 : pad === "right" ? 1 : -1;
-        if (hand < 0 || typeof low !== "number" || typeof high !== "number" || (seconds !== undefined && typeof seconds !== "number"))
+      if (pad === "left" || pad === "right") {
+        const hand = pad === "left" ? 0 : 1;
+        if (typeof low !== "number" || typeof high !== "number" || (seconds !== undefined && typeof seconds !== "number"))
           throw new Error(`input.rumble(hand, amplitude, seconds, frequency?) expects "left" or "right" and numbers, e.g. input.rumble("right", 0.6, 0.1), but got (${inspect(pad)}, ${inspect(low)}, ${inspect(high)}, ${inspect(seconds)})`);
         N.inHaptic(hand, low, high, seconds === undefined ? 0 : seconds);
         return;
       }
       for (const [name, v] of [["pad", pad], ["low", low], ["high", high], ["seconds", seconds]])
         if (typeof v !== "number")
-          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}`);
+          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}${typeof v === "string" ? ' (a headset\'s hand is "left" or "right")' : ""}`);
       N.inRumble(pad, low, high, seconds);
     },
     // Stops the rumble of gamepad `pad` now; without an argument it stops every pad. A pad outside 0..3 (-1 too) throws.

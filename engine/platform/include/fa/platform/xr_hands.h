@@ -1,4 +1,4 @@
-// What the engine makes of a tracked hand (docs/XR.md, "Hands"): how hard it pinches and grabs, where it points and
+// What the engine makes of a tracked hand (docs/XR.md, "Bare hands"): how hard it pinches and grabs, where it points and
 // pokes, and the compact form its joints take in a recording. Pure functions of the values, so a replay gets the same.
 #pragma once
 
