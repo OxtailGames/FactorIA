@@ -235,6 +235,20 @@ EOF
         printf '\n[shader-headers] a .glsl changed and its .glsl.h did not: run tools/shaders/compile_shaders.sh and commit the headers.\n%s' "$(printf '%s' "$missing" | sed 's/^ */    /')"
         echo
     fi
+    # MSVC stops at a string literal over 16380 bytes (C2026), whatever the other compilers accept.
+    local big; big="$(grep -E '\.(cpp|h|mm|inl)$' "$NAMES" | python3 -I -c '
+import re, sys
+for path in sys.stdin.read().split("\n"):
+    try: text = open(path, encoding="utf-8", errors="replace", newline="\n").read()
+    except OSError: continue
+    for m in re.finditer(r"R\"([^\s()\\]{0,16})\((.*?)\)\1\"", text, re.S):
+        size = len(m.group(2).encode())
+        if size > 16380: print("%s:%d: %d bytes" % (path, text.count("\n", 0, m.start()) + 1, size))
+')"
+    if [ -n "$big" ]; then
+        FINDINGS=$((FINDINGS + 1))
+        printf '\n[msvc-long-string] MSVC refuses a string literal over 16380 bytes (C2026): close it and open another right after it.\n%s\n' "$(printf '%s\n' "$big" | sed 's/^/    /')"
+    fi
     local dup; dup="$(git ls-files | awk '{k = tolower($0); if (k in s && s[k] != $0) print s[k] " <-> " $0; s[k] = $0}' | head -n 5)"
     if [ -n "$dup" ]; then
         FINDINGS=$((FINDINGS + 1))

@@ -99,6 +99,7 @@ struct Behaviour {
     bool faulted = false;  // timed out; skipped until reloaded
     bool ending = false;   // destroy_behaviour is running: its onDisable / onDestroy get no behaviour context
     bool dead = false;
+    std::uint8_t runsOn = 0;  // `static runsOn`: 0 everywhere, 1 server, 2 owner
 };
 
 // The sentence that says how a person trusts the project (script_tools.cpp).
@@ -120,7 +121,8 @@ struct ScriptSystem::Impl {
     std::shared_ptr<ScriptDebugger> debugger;  // debug mode (set_debugger); null for a normal run
     bool exportedPlayer =
         false;  // set_exported_player: no read checks on the API objects; errors may blame an old player
-    std::set<std::string> caseWarned;  // component names already warned about for a wrong case (find_type)
+    std::set<std::string> caseWarned;      // component names already warned about for a wrong case (find_type)
+    std::set<std::string> netWriteWarned;  // "Component.field" a client's script wrote over the server's value
     std::map<std::string, const TypeInfo*>
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search
     JSRuntime* rt = nullptr;
@@ -608,6 +610,7 @@ struct ScriptSystem::Impl {
     void create_behaviour(Entity e, const std::string& path, const Json& props);
     void start_behaviour(Behaviour& b);
     bool is_active(const Behaviour& b);
+    bool runs_here(const Behaviour& b) const;  // `static runsOn` against this machine's part in a session
     bool update_activation(Behaviour& b);
     // Constructs behaviours for Script components of these entities that have none yet (spawn, scene load).
     void construct_for(const std::vector<Entity>& entities);

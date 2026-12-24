@@ -48,8 +48,10 @@ bool find_ref(State& s, const NetRef& ref, Entity& out) {
 
 // Finds the entity of a remote that has none yet.
 void bind(State& s, Remote& r) {
-    if (r.bound) return;
     World& world = s.world();
+    // An entity found by its id is looked for again after it went: its cell was unloaded and is loaded once more.
+    if (r.bound && !(r.kind == SpawnKind::ById && !world.alive(r.e))) return;
+    r.bound = false;
     switch (r.kind) {
         case SpawnKind::Roster:
             r.e = roster_entity(s, r.netId);
@@ -58,6 +60,7 @@ void bind(State& s, Remote& r) {
         case SpawnKind::ById:
             r.e = world.find_by_id(r.sceneId);  // its cell may not be loaded yet
             r.bound = r.e != kNullEntity;
+            r.hidden = false;
             break;
         case SpawnKind::Part: {
             const auto root = s.client->remotes.find(r.root);
@@ -77,6 +80,50 @@ void bind(State& s, Remote& r) {
     if (r.bound) r.stateDirty = r.parentDirty = true;
 }
 
+// Said once per script and field.
+void say_overwritten(State& s, const Remote& r, const std::string& field) {
+    const Script* script = s.world().get<Script>(r.e);
+    const std::string path = script ? script->path : std::string();
+    if (s.client->warnedWrites.insert(path + "#" + field).second)
+        FA_WARN("net",
+                "{}: this machine changed the replicated field '{}', which the server owns: the server's value is "
+                "back. Change it on the server (this.call(\"name\", args) runs a method there).",
+                path, field);
+}
+
+// A replicated field of a script. A value that changed here since it was last written was changed by a script of this
+// machine, which the server's value replaces: that is said once per script and field. A change the server made is told
+// to the behaviour (onReplicated); the first value it gets is what onStart reads. A value that is the same on both
+// sides is not written again, so an array or an object keeps its identity between two changes.
+void write_script_field(State& s, Remote& r, const std::string& field, const Json& value) {
+    ScriptSystem& scripts = s.game.scripts;
+    if (r.scriptsOf != r.e) {
+        r.scriptsOf = r.e;
+        r.scriptValues.clear();
+    }
+    const auto last = r.scriptValues.find(field);
+    Json now;
+    const bool written = last != r.scriptValues.end();
+    if (written && scripts.instance_field(r.e, field, now)) {
+        const bool untouched = now == last->second.here;
+        if (untouched && value == last->second.sent) return;
+        if (!untouched) say_overwritten(s, r, field);
+    }
+    if (!scripts.set_instance_field(r.e, field, value)) return;
+    Json after;
+    if (!scripts.instance_field(r.e, field, after)) return;
+    if (!written) {
+        r.scriptValues.emplace(field, Remote::ScriptValue{value, std::move(after)});
+        return;
+    }
+    last->second.sent = value;
+    if (after != last->second.here) {
+        last->second.here = std::move(after);
+        std::vector<std::string>& names = s.scriptChanged[r.e.bits()];
+        if (std::find(names.begin(), names.end(), field) == names.end()) names.push_back(field);
+    }
+}
+
 void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double t) {
     World& world = s.world();
     const RefToEntity refs = [&s](const NetRef& ref, Entity& out) { return find_ref(s, ref, out); };
@@ -94,7 +141,7 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
             value = &blended;
         }
         if (field.script()) {
-            s.game.scripts.set_instance_field(r.e, field.name, value->json);
+            write_script_field(s, r, field.name, value->json);
         } else if (void* component = world.get(r.e, *field.type)) {
             apply_field(field, component, *value, refs, origin);
         }
@@ -276,7 +323,10 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     DVec3 at;
     switch (kind) {
         case SpawnKind::Roster: break;
-        case SpawnKind::ById: r.sceneId = in.str(kMaxNetEntityId); break;
+        case SpawnKind::ById:
+            r.sceneId = in.str(kMaxNetEntityId);
+            c.goneIds.erase(r.sceneId);
+            break;
         case SpawnKind::Part:
             r.root = static_cast<std::uint32_t>(in.count(0xffffffffu));
             r.part = static_cast<std::uint32_t>(in.count(kMaxRemotes));
@@ -417,6 +467,20 @@ bool on_world(State& s, BitReader& in) {
             case Op::Update: ok = on_update(s, in, seq, tick); break;
             case Op::Despawn: ok = on_despawn(s, in); break;
             case Op::Detach: ok = on_detach(s, in); break;
+            case Op::Gone: {
+                const std::string id = in.str(kMaxNetEntityId);
+                const bool destroyedThere = in.flag();
+                ok = in.ok() && !id.empty();
+                // Past the limit a server keeps none either; one that sends more is not remembered further.
+                if (ok && destroyedThere && c.goneIds.size() < kMaxGoneCells) c.goneIds.emplace(id, false);
+                const auto back = ok && !destroyedThere ? c.goneIds.find(id) : c.goneIds.end();
+                if (back != c.goneIds.end()) {  // the server read its cell again, and it is there once more
+                    const Entity e = back->second ? s.world().find_by_id(id) : kNullEntity;
+                    if (e != kNullEntity) s.world().set_active(e, true);
+                    c.goneIds.erase(back);
+                }
+                break;
+            }
         }
         if (!ok) return false;
     }
@@ -529,6 +593,7 @@ bool on_welcome(State& s, BitReader& in) {
     c.ready = c.joined = false;
     c.layouts.clear();
     c.remotes.clear();
+    c.goneIds.clear();
     if (scene.empty()) {
         send_ready(s);
     } else {
@@ -561,17 +626,22 @@ bool on_server_call(State& s, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return false;
-    const CallEntry* entry = s.find_call(name);
-    if (!entry || text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;  // not one of ours
-    const Json args = parse_json_lenient(text);
-    if (args.is_discarded()) return false;
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
     if (!find_ref(s, about, e) && !about.null()) {
         FA_WARN("net", "the call '{}' is about an entity this client does not have: not run", name);
         return true;
     }
-    s.run_call(name, args, 0, e);
+    CallEntry scratch;
+    const CallEntry* entry = s.find_call(name, e, scratch);
+    if (!entry) {
+        scratch = script_sink(s);
+        entry = &scratch;
+    }
+    if (text.size() > std::min(entry->spec.maxBytes, kMaxCallBytes)) return true;
+    const Json args = parse_json_lenient(text);
+    if (args.is_discarded()) return false;
+    s.run_call(*entry, name, args, 0, e);
     return true;
 }
 
@@ -651,9 +721,27 @@ void client_flush(State& s) {
 void client_apply(State& s) {
     ClientState& c = *s.client;
     ++c.localTick;
+    if (s.game.streamer) {  // this machine streams around itself: its camera, what it owns and where it looks
+        WorldStreamer::Session session;
+        session.client = true;
+        session.localPeer = static_cast<std::int32_t>(c.localPeer);
+        if (c.hasView) session.points.push_back(c.view);
+        s.game.streamer->set_session(std::move(session));
+    }
     if (!c.ready) return;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
+    World& world = s.world();
+    // A cell loaded from its file holds what the server has destroyed since: that is switched off, not destroyed, for
+    // the server may read the cell again before this client does.
+    if (s.game.streamer)
+        for (auto& [id, hidden] : c.goneIds) {
+            const Entity e = world.find_by_id(id);
+            const EntityInfo* info = e != kNullEntity ? world.get<EntityInfo>(e) : nullptr;
+            if (!info || !info->active || s.game.streamer->cell_of(e) == kNullEntity) continue;
+            world.set_active(e, false);
+            hidden = true;
+        }
     for (auto& [netId, r] : c.remotes) apply(s, r, at);
 }
 
@@ -676,6 +764,8 @@ void client_release(State& s) {
             world.set_active(r.e, true);
         }
     }
+    for (const auto& [id, hidden] : s.client->goneIds)
+        if (const Entity e = hidden ? world.find_by_id(id) : kNullEntity; e != kNullEntity) world.set_active(e, true);
     world.each<Networked>([](Entity, Networked& n) {
         n.netId = 0;
         n.remote = false;

@@ -93,6 +93,9 @@ public:
 };
 
 // Implemented by fa_runtime's Engine. Everything scripts can reach.
+// The multiplayer role a script sees (`net.role`; docs/MULTIPLAYER.md).
+enum class ScriptNetRole : std::uint8_t { Off, Server, Client };
+
 class ScriptHost {
 public:
     virtual ~ScriptHost() = default;
@@ -181,6 +184,31 @@ public:
     virtual bool background_load_cancel(int id) {
         (void)id;
         return false;
+    }
+    // The multiplayer session (`net` in scripts). A host without networking (a test host) is off: every entity is this
+    // machine's own and a request is refused.
+    virtual ScriptNetRole net_role() const { return ScriptNetRole::Off; }
+    // Whether this machine is the one `e` belongs to: always without a session or without a Networked component.
+    // A script of this machine writes `component`.`field` of `e` (field "" = the component): true when the server's
+    // value will replace it, a client writing a replicated field.
+    virtual bool net_replaces(Entity, std::string_view /*component*/, std::string_view /*field*/) const {
+        return false;
+    }
+    virtual bool net_owns(Entity e) const {
+        (void)e;
+        return true;
+    }
+    // {localPeer, peers, joined, dedicated}
+    virtual Json net_status() const {
+        return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}, {"dedicated", false}});
+    }
+    // "host", "join", "leave", "info", "set_owner", "set_team", "set_view" or "call", with its arguments; `e` is the
+    // entity it is about, or none. Answers the result, or the error for the script layer to throw.
+    virtual Result<Json> net_request(std::string_view op, const Json& args, Entity e) {
+        (void)op;
+        (void)args;
+        (void)e;
+        return make_error("this host has no networking", "Run the game with the engine's runtime.");
     }
     // A test file starts: every background job stops and every file read ahead is dropped.
     virtual void background_loads_reset() {}
@@ -635,6 +663,17 @@ public:
     // False without a behaviour, or when the field is undefined or a function.
     bool instance_field(Entity e, std::string_view name, Json& out);
     bool set_instance_field(Entity e, std::string_view name, const Json& value);
+
+    // Multiplayer (fa/runtime/replication.h). What the session has for the scripts, in the order it happened:
+    // {k: "call", name, args, from, entity}, {k: "event", type, peer, entity, text} and {k: "replicated", entity, fields},
+    // entities as their bits (0: none). Behaviours new to the world are constructed and started first.
+    void deliver_net(Json list);
+    // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
+    Json net_call_spec(std::string_view name, Entity e);
+    // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.
+    Result<void> net_command_call(const Json& args);
+    // The behaviours with `static runsOn` narrowed: [{script, runsOn, entities}], by script path.
+    Json net_narrowed() const;
 
     // Developer tools.
     Result<Json> eval(std::string_view code);  // REPL in the game context; returns the value as JSON

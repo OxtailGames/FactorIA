@@ -327,6 +327,9 @@ Result<Project> load_and_validate(const ExportOptions& o, const std::string& pla
     }
     if (j.contains("version") && j["version"].is_string()) p.version = j["version"].get<std::string>();
     if (j.contains("mainScene") && j["mainScene"].is_string()) p.mainScene = j["mainScene"].get<std::string>();
+    if (const Json::json_pointer keep("/net/server/keep"); j.contains(keep) && j.at(keep).is_array())
+        for (const Json& name : j.at(keep))
+            if (name.is_string()) p.serverKeep.push_back(name.get<std::string>());
     if (j.contains("feedbackFile") && j["feedbackFile"].is_string())
         p.feedbackFile = j["feedbackFile"].get<std::string>();
     if (j.contains("display") && j["display"].is_object() && j["display"].contains("orientation") &&
@@ -1184,6 +1187,16 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
         return err("export: /live with /release: a release export never carries the live link, with or without "
                    "export.protect",
                    "leave release out for a development app, or leave live out for the build you publish");
+    if (options.server) {
+        if (plan.platform != "linux" && plan.platform != "windows" && plan.platform != "macos")
+            return err("export: /server applies to linux, windows and macos only (this export is for " + plan.platform +
+                           ")",
+                       "a dedicated server runs on a computer: pass platform \"linux\" (or windows, macos), or leave "
+                       "server out");
+        if (!options.format.empty() && to_lower(options.format) != "folder")
+            return err("export: /server with /format '" + options.format + "': a dedicated server is a plain folder",
+                       "leave format out (or export the client, without server, to get that format)");
+    }
     auto project = load_and_validate(options, plan.platform, plan.warnings);
     if (!project.ok()) return project.error();
     plan.project = std::move(project.value());
@@ -1193,7 +1206,8 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     const stdfs::path outParent = options.outDir.empty() ? p.dir / "build" / "export" : stdfs::path(options.outDir);
     plan.outParent = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
     const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
-    plan.outRoot = plan.outParent / (slug + "-" + (plan.playable ? std::string("playable") : plan.platform));
+    plan.outRoot = plan.outParent / (slug + "-" + (plan.playable ? std::string("playable") : plan.platform) +
+                                     (options.server ? "-server" : ""));
     if (is_inside(p.dir, plan.outRoot) || plan.outRoot == p.dir)
         return err("export: output folder '" + generic(plan.outRoot) + "' would contain the project",
                    "choose another --out folder");
@@ -1298,7 +1312,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
         if (auto r = check_player_build(options, plan.player, plan.platform, plan.warnings); !r.ok()) return r.error();
         // Linux: the Vulkan variant next to the player ships as the game's executable, the GL player as its fallback
         // (export.linux.vulkanPlayer; a player without the variant beside it ships alone, as before).
-        if (plan.platform == "linux" && p.settings.linux.vulkanPlayer) {
+        if (plan.platform == "linux" && p.settings.linux.vulkanPlayer && !options.server) {
             std::error_code vulkanError;
             const stdfs::path vulkan = vulkan_player_beside(plan.player);
             if (stdfs::is_regular_file(os_path(vulkan), vulkanError)) {
@@ -1310,7 +1324,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     }
     // --format wins over export.windows.format of factoria.json.
     const std::string windowsFormat = !options.format.empty() ? to_lower(options.format) : p.settings.windows.format;
-    const bool msix = plan.platform == "windows" && windowsFormat == "msix";
+    const bool msix = plan.platform == "windows" && windowsFormat == "msix" && !options.server;
     if (msix) {
         auto package = plan_msix(options, p, plan.outParent, plan.warnings);
         if (!package.ok()) return package.error();
@@ -1326,7 +1340,7 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
                 "The format '" + options.format +
                 "' only applies to android (apk, aab, gradle), linux (appimage) and windows (msix); " + plan.platform +
                 " has a single format, so it is ignored");
-        if (plan.platform == "web") return plan;  // no icon: the page is the game's face
+        if (plan.platform == "web" || options.server) return plan;  // no icon: nothing shows it
         const std::string rel = p.settings.icon_for(plan.platform);
         std::error_code iconEc;
         if (forExport || (!rel.empty() && !stdfs::is_regular_file(p.dir / rel, iconEc))) {
@@ -1555,6 +1569,7 @@ Json ExportReport::to_json() const {
     if (!materials.empty()) j["materials"] = materials;
     if (!builtinFonts.empty()) j["builtinFonts"] = builtinFonts;
     if (!pluginsLeftOut.empty()) j["pluginsLeftOut"] = pluginsLeftOut;
+    if (!server.is_null()) j["server"] = server;
     j["assetSourceStripped"] = assetSourceStripped;
     j["files"] = files;
     auto size_rows = [](const std::vector<ExportSize>& rows) {
@@ -1806,7 +1821,7 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
     const std::vector<std::string> projectFiles = files;  // before the asset steps swap files for their converted forms
     const SetupContext thisMachine;
     if (auto assetsReady = prepare_game_assets(p, platform, files, report, options.setup ? *options.setup : thisMachine,
-                                               options.vulkan, options.live);
+                                               options.vulkan, options.live, options.server);
         !assetsReady.ok()) {
         remove_output(outRoot, kept, ec);
         return assetsReady.error();
@@ -1886,7 +1901,18 @@ Result<ExportReport> export_project(const ExportOptions& requested) {
             report.nextSteps.begin(),
             "This is the development app, with the live link (docs/LIVE_EDITS.md): `devices.deploy` "
             "installs it and gives it the pairing of project.live. Never publish it.");
-    if (platform == "macos") {  // last: the signature seals every file of the bundle, the notices too
+    // A server is a bare program: only keys written into it (a protected release) break the signature it came with.
+    if (platform == "macos" && options.server && report.protect.active()) {
+        const std::string exe =
+            desktop_exe_name(slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-'), platform);
+        if (std::string why = sign_app_ad_hoc(outRoot / exe); !why.empty())
+            report.warnings.push_back("The server's program is not signed (" + why +
+                                      "), and Apple silicon kills a program whose signature does not match. On the "
+                                      "Mac: codesign --force --sign - " +
+                                      exe);
+    }
+    if (platform == "macos" &&
+        !options.server) {  // last: the signature seals every file of the bundle, the notices too
         const std::string app = fs_safe_name(p.name) + ".app";
         if (std::string why = sign_app_ad_hoc(outRoot / app); !why.empty()) {
             report.warnings.push_back(
@@ -2028,6 +2054,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
+        "server":{"type":"boolean","description":"linux, windows and macos only: export a dedicated server into <out>/<slug>-<platform>-server/, a plain folder whose player starts with no window, graphics or sound and hosts the game at once (factoria.json \"net\": {\"server\": {...}}; its command line takes --port, --address, --max-peers and --scene). A console program on Windows. Pictures and sounds become stand-ins of the same size and length, except the pictures a Terrain reads; the report's `server` {standIns, leftOut, keptForSimulation, savedBytes} lists them. Export the client separately, without it.","default":false},
         "live":{"type":"boolean","description":"android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call.","default":false},
         "allowDebugKey":{"type":"boolean","description":"Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android).","default":false},
         "player":{"type":"string","x-fa-path":"read","description":"The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another."},
@@ -2071,6 +2098,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
                                did_you_mean(o.format, all_export_formats()));
         o.release = tooling_detail::arg_bool(args, "release", false);
         o.live = tooling_detail::arg_bool(args, "live", false);
+        o.server = tooling_detail::arg_bool(args, "server", false);
         o.singleFile = tooling_detail::arg_bool(args, "singleFile", false);
         o.network = tooling_detail::arg_string(args, "network", false);
         o.storeUrl = tooling_detail::arg_string(args, "storeUrl", false);

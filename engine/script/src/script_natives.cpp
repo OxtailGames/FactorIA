@@ -46,6 +46,7 @@
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/bounds.h"
 #include "fa/scene/localize.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
@@ -165,6 +166,26 @@ bool need_entity(Impl* I, JSContext* ctx, JSValueConst v, Entity& out, JSValue& 
         return false;
     }
     return true;
+}
+
+// In a session the server alone changes the scene and makes what is replicated; "" when this machine may.
+std::string_view client_refusal(Impl& I) {
+    return I.host->net_role() == ScriptNetRole::Client
+               ? "In a multiplayer session this is the server's to do. Call it: this.call(\"name\", args) runs the "
+                 "server's handler (docs/MULTIPLAYER.md), or leave the session first: net.leave()."
+               : "";
+}
+
+// On a client, a replicated field is the server's: a script that writes it is told once per field, with the way to do it.
+void note_server_field(Impl& I, Entity e, std::string_view component, std::string_view field) {
+    if (e.is_null() || !I.host->net_replaces(e, component, field)) return;
+    const std::string name = std::string(component) + "." + std::string(field);
+    if (!I.netWriteWarned.insert(name).second) return;
+    FA_WARN("script",
+            "this client changed '{}' of '{}', which is replicated: the server's value replaces it. Change it on the "
+            "server (this.call(\"name\", args) runs a method there, or static runsOn = \"server\"), or leave it out "
+            "of Networked.fields.",
+            name, I.host->world().id_of(e));
 }
 
 #define NATIVE(name) JSValue n_##name(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv)
@@ -1634,6 +1655,7 @@ NATIVE(setWorldPos) {
             }
             JS_FreeValue(ctx, x);
         }
+        note_server_field(*I, e, "Transform", "position");
         W.set_world_position(e, {v[0], v[1], v[2]});
         W.bump_revision(e);  // set_world_position is also the physics' write: it does not count as an edit itself
     }
@@ -1684,6 +1706,12 @@ NATIVE(spawn) {
     if (!report.ok() || e.is_null()) {
         return throw_err(ctx, "world.spawn failed:\n" + report.summary());
     }
+    if (const std::string_view why = client_refusal(*I); !why.empty()) {
+        if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
+            W.destroy(e);
+            return throw_err(ctx, "world.spawn: a client cannot spawn a Networked entity. " + std::string(why));
+        }
+    }
     log_load_warnings(report);
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
     for (const DeferredRef& d : report.deferred) I->waitingRefs.push_back({d, 0});
@@ -1709,6 +1737,13 @@ NATIVE(spawnPrefab) {
     Entity e = instantiate_prefab(W, path, parent, report, overrides, index);
     if (!report.ok() || e.is_null())
         return throw_err(ctx, "world.spawnPrefab('" + path + "') failed:\n" + report.summary());
+    if (const std::string_view why = client_refusal(*I); !why.empty()) {
+        if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
+            W.destroy(e);
+            return throw_err(ctx, "world.spawnPrefab('" + path + "'): a client cannot spawn a Networked entity. " +
+                                      std::string(why));
+        }
+    }
     log_load_warnings(report);  // a deprecated component or field of the prefab says so (once per process)
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
     I->construct_for(report.created);
@@ -2968,6 +3003,7 @@ NATIVE(addComp) {
     Json fields = argc > 2 ? I->to_json(argv[2]) : Json::object();
     if (fields.is_null()) fields = Json::object();
     if (!fields.is_object()) return throw_err(ctx, "entity.add(name, fields): fields must be an object");
+    for (const auto& item : fields.items()) note_server_field(*I, e, t->name, item.key());
     auto r = patch_component(W, e, *t, fields);
     if (!r) return throw_err(ctx, r.error().to_string());
     if (t->name == "Script") I->construct_for({e});
@@ -3115,6 +3151,7 @@ NATIVE(fsetn) {
                                           s.str().empty() ? "an empty value" : "'" + s.str() + "'"));
     }
     JS_ToFloat64(ctx, &d, argv[4]);
+    note_server_field(*I, e, t->name, f.name);
     static_cast<float*>(f.ptr(obj))[k] = static_cast<float>(d);
     return JS_UNDEFINED;
 }
@@ -3140,6 +3177,7 @@ NATIVE(fset) {
                                           JS_IsUndefined(v) ? "undefined" : "'" + s.str() + "'"));
     };
     void* p = f.ptr(obj);
+    note_server_field(*I, e, t->name, f.name);
     // EntityInfo.id must go through World::set_id (lookup tables).
     if (t->name == "EntityInfo" && !e.is_null()) {
         if (f.name == "id") {
@@ -3286,6 +3324,8 @@ NATIVE(requestScene) {
     SETUP;
     std::string path = arg_str(ctx, argc, argv, 0);
     const bool reload = path.empty();
+    if (const std::string_view why = client_refusal(*I); !why.empty())
+        return throw_err(ctx, std::string(reload ? "scene.reload: " : "scene.load: ") + std::string(why));
     if (reload) path = W.scene_path();
     if (!fs::exists(path)) {
         std::vector<std::string> scenes = fs::list("scenes", true, ".json");
@@ -5970,6 +6010,55 @@ NATIVE(platformInfo) {  // {backend, services, player: {id, name, signedIn}, pen
                                       {"pending", 0}}));
 }
 
+// ---- multiplayer (fa/runtime/replication.h; the `net` object of the prelude) ------------------------------------------
+NATIVE(netRole) {  // 0 off, 1 server, 2 client
+    SETUP;
+    return JS_NewInt32(ctx, static_cast<int>(I->host->net_role()));
+}
+
+NATIVE(netStatus) {
+    SETUP;
+    return I->from_json(I->host->net_status());
+}
+
+NATIVE(netOwns) {
+    SETUP;
+    return JS_NewBool(ctx, I->host->net_owns(ent_from(ctx, argc > 0 ? argv[0] : JS_NULL)));
+}
+
+NATIVE(netOwner) {  // the peer an entity belongs to, 0 for the server and for what is not Networked
+    SETUP;
+    const Entity e = ent_from(ctx, argc > 0 ? argv[0] : JS_NULL);
+    const World& w = I->host->world();
+    const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
+    return JS_NewInt32(ctx, n ? n->owner : 0);
+}
+
+NATIVE(netRequest) {  // (op, args, entity) -> {ok} | {mistake: {message, hint}}
+    SETUP;
+    const std::string op = arg_str(ctx, argc, argv, 0);
+    Json args = argc > 1 ? I->to_json(argv[1]) : Json::object();
+    if (args.is_null()) args = Json::object();
+    const Entity e = ent_from(ctx, argc > 2 ? argv[2] : JS_NULL);
+    JSValue o = JS_NewObject(ctx);
+    const auto mistake = [&](const std::string& message, const std::string& hint) {
+        JS_SetPropertyStr(ctx, o, "mistake", I->from_json(Json::object({{"message", message}, {"hint", hint}})));
+    };
+    // Opening a connection, and what reaches other machines: nothing of an untrusted project's tools.
+    if (op != "info") {
+        if (auto refused = I->untrusted_refusal("net." + op, true)) {
+            mistake(refused->first, refused->second);
+            return o;
+        }
+    }
+    auto done = I->host->net_request(op, args, e);
+    if (done.ok())
+        JS_SetPropertyStr(ctx, o, "ok", I->from_json(done.value()));
+    else
+        mistake(done.error().message, done.error().hint);
+    return o;
+}
+
 // ---- WebSocket (fa/platform/websocket.h; the `websocket` object of the prelude) ---------------------------------------
 namespace {
 
@@ -6514,6 +6603,8 @@ NATIVE(preloadStart) {
     } else {
         paths.push_back(arg_str(ctx, argc, argv, 1));
     }
+    if (const std::string_view why = client_refusal(*I); kind == 2 && !why.empty())
+        return throw_err(ctx, "scene.load: " + std::string(why));
     std::optional<Json> props;
     if (kind == 2 && argc > 2 && !JS_IsUndefined(argv[2]) && !JS_IsNull(argv[2])) props = I->to_json(argv[2]);
     Result<int> r = I->host->background_load_start(kind, paths, props ? &*props : nullptr);
@@ -6992,6 +7083,11 @@ const Reg kRegs[] = {
     R(appState, 0),
     R(testAppEvent, 1),
     R(testAppReset, 0),
+    R(netRole, 0),
+    R(netStatus, 0),
+    R(netOwns, 1),
+    R(netOwner, 1),
+    R(netRequest, 3),
     R(preloadStart, 3),
     R(preloadRelease, 1),
     R(generateActive, 1),
@@ -7050,6 +7146,7 @@ JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, 
 namespace {
 
 constexpr std::string_view kRecorded[] = {"callCommand",  // (only the commands that leave the game, leaves_game())
+                                          "netRequest",
                                           "platformStart",
                                           "platformInfo",
                                           "pluginCall",

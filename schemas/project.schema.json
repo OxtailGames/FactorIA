@@ -1010,6 +1010,65 @@
         }
       }
     },
+    "net": {
+      "type": "object",
+      "description": "Multiplayer (docs/MULTIPLAYER.md).",
+      "additionalProperties": false,
+      "properties": {
+        "server": {
+          "type": "object",
+          "description": "What a player started as a dedicated server hosts with: net.host's options and the scene. Command-line arguments win over these.",
+          "additionalProperties": false,
+          "properties": {
+            "port": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 65535,
+              "description": "UDP port (default 7777, 0 takes a free one)."
+            },
+            "address": {
+              "type": "string",
+              "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."
+            },
+            "radius": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."
+            },
+            "maxPeers": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256,
+              "description": "Clients at once (default 32)."
+            },
+            "kilobytesPerSecond": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100000,
+              "description": "State sent to each client at most (default 64)."
+            },
+            "sendRate": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 120,
+              "description": "State packets per second at most (default 30)."
+            },
+            "scene": {
+              "type": "string",
+              "description": "The scene the server runs (default the mainScene): a scene of the match when the mainScene is a menu."
+            },
+            "keep": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Pictures and sounds the server's export ships whole because its scripts read them, as files or folders of the project (\"assets/levels/\"). The others become black or silent stand-ins, except those a Terrain or a script names."
+            }
+          }
+        }
+      }
+    },
     "budgets": {
       "type": "object",
       "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them; assets.validate_model, project.validate and the mobile exports compare the skinned models with the skin ones. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
@@ -2184,7 +2243,11 @@
         },
         "licenseCheck": {
           "type": "string",
-          "enum": ["error", "warn", "off"],
+          "enum": [
+            "error",
+            "warn",
+            "off"
+          ],
           "default": "error",
           "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
         },
@@ -2239,13 +2302,21 @@
           "properties": {
             "quantize": {
               "type": "string",
-              "enum": ["auto", "on", "off"],
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
               "default": "auto",
               "description": "KHR_mesh_quantization: static positions as int16 (one scale for the three axes and an offset, which the node or a child node carries), normals as 8 bit octahedral when compress is on (int16 normalised without it), UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of largest extent/65535 on every axis). Skinned, morphed and instanced meshes keep float positions; UVs, colours and normals that do not fit stay floats; a mesh on a node with children, animation or a skin joint gets a child node. auto: on for android, ios and web; off for windows, macos and linux."
             },
             "compress": {
               "type": "string",
-              "enum": ["auto", "on", "off"],
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
               "default": "auto",
               "description": "EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless on its own). auto: on for every platform."
             }

@@ -24,6 +24,7 @@
 //   physics.raycast, api.components, api.commands, api.scripting, assets.list
 #pragma once
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -226,6 +227,8 @@ struct EngineConfig {
     // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
     // plugins come from the export: only the game next to the player's own executable). Empty: the project is not trusted.
     std::function<bool()> projectTrusted;
+    // This engine is a dedicated server: nobody plays at it (scripts read it as net.dedicated). run_server sets it.
+    bool dedicatedServer = false;
 };
 
 // Why Engine::init returned false without an error: a native plugin asked the game to end before it started (plugin API 6,
@@ -432,6 +435,11 @@ public:
     void drop_script_background_loads() override;
     Result<int> background_load_start(int kind, const std::vector<std::string>& paths, const Json* props) override;
     bool background_load_cancel(int id) override;
+    ScriptNetRole net_role() const override;
+    bool net_replaces(Entity e, std::string_view component, std::string_view field) const override;
+    bool net_owns(Entity e) const override;
+    Json net_status() const override;
+    Result<Json> net_request(std::string_view op, const Json& args, Entity e) override;
     void background_loads_reset() override;
     void request_scene_change(std::string_view scenePath) override;
     void request_scene_change_with_props(std::string_view scenePath, const Json& props) override;
@@ -664,5 +672,21 @@ struct HeadlessRunOptions {
     int profileWarmup = 0;
 };
 int run_headless(const EngineConfig& config, const HeadlessRunOptions& options, Json* report = nullptr);
+
+// A file with this name next to an exported player makes it run as a dedicated server (project.export {server: true}).
+inline constexpr const char* kServerMarkerFile = "fa_server.txt";
+
+// What run_server runs (docs/EXPORTING.md, "A server of its own").
+struct ServerRunOptions {
+    Json host;       // net.host's options, laid over the project's "net": {"server"} (an object, or null)
+    int frames = 0;  // stop after this many fixed steps (tests); 0: run until `stop` is set or the game quits
+    const std::atomic<bool>* stop = nullptr;  // set by another thread or a signal handler: the server ends cleanly
+};
+
+// A dedicated server: the engine without window, GPU or audio device, hosting a multiplayer session at the project's
+// fixed rate, asleep between steps. The scene is config.scene, else "net": {"server": {"scene"}}, else the mainScene.
+// Listens on every address unless told otherwise. Returns the process exit code: 0 after a clean stop, 2 when it could
+// not start (the reason is logged).
+int run_server(const EngineConfig& config, const ServerRunOptions& options);
 
 }  // namespace fa
