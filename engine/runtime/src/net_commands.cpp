@@ -219,7 +219,7 @@ Json net::host_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
     check_args_known(a,
                      {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
-                      "code", "lan"},
+                      "code", "lan", "reconnectSeconds"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");
@@ -269,6 +269,7 @@ Json net::host_session(Engine& engine, const Json& a) {
                                            1, 100'000, "net.host")) *
         1024u;
     options.sendRate = whole_arg(a, "sendRate", options.sendRate, 1, 120, "net.host");
+    options.reconnectSeconds = whole_arg(a, "reconnectSeconds", options.reconnectSeconds, 0, 600, "net.host");
 
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
     const bool listens = (object && (a.contains("port") || a.contains("address"))) ||
@@ -369,20 +370,24 @@ Json net::join_session(Engine& engine, const Json& a) {
         key = parsed.value();
     }
     net::Replication& session = net::Replication::of(engine);
-    std::unique_ptr<net::Transport> transport;
-    if (target.relay.empty()) {
-        auto made = net::connect_udp(target.server, key, udp_config(I));
-        if (!made) failed("net.join", made.error());
-        transport = std::move(made.value());
-    } else {
+    // Kept by the session: a client whose connection is lost connects the same way again.
+    const net::TransportFactory connect = [target, key, config = udp_config(I), dialer = session.relay_dialer()]()
+        -> Result<std::unique_ptr<net::Transport>> {
+        if (target.relay.empty()) {
+            auto made = net::connect_udp(target.server, key, config);
+            if (!made) return made.error();
+            return std::unique_ptr<net::Transport>(std::move(made.value()));
+        }
         net::RelayOptions through;
         through.server = target.relay;
         through.code = target.room;
-        auto made = net::join_via_relay(through, key, udp_config(I), session.relay_dialer());
-        if (!made) failed("net.join", made.error());
-        transport = std::move(made.value());
-    }
-    const auto started = session.join(std::move(transport));
+        auto made = net::join_via_relay(through, key, config, dialer);
+        if (!made) return made.error();
+        return std::unique_ptr<net::Transport>(std::move(made.value()));
+    };
+    auto transport = connect();
+    if (!transport) failed("net.join", transport.error());
+    const auto started = session.join(std::move(transport.value()), connect);
     if (!started) failed("net.join", started.error());
     if (target.relay.empty()) return Json::object({{"role", "client"}, {"server", target.server}});
     return Json::object(
@@ -410,6 +415,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
                "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
                "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."},
+               "reconnectSeconds":{"type":"integer","minimum":0,"maximum":600,"description":"How long the place of a client whose connection was lost is kept, with its peer number and its entities; it connects again by itself. Default 20; 0 = not at all."},
                "relay":{"type":"string","description":"A relay to open a room on (net.serve_relay): \"host:port\" (UDP), \"ws://host:port\" or \"wss://host\". Without port or address the room is the only way in."},
                "token":{"type":"string","description":"The relay's secret, when it asks for one to make a room."},
                "code":{"type":"string","description":"The room code wanted (6 letters and digits without 0, 1, I, O); default any."},

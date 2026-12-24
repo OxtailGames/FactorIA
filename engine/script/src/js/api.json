@@ -3359,6 +3359,14 @@
        "doc": "Multiplayer, on the server: a client left or was dropped."
       },
       {
+        "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.isJoined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client."
+      },
+      {
+        "sig": "on(event: \"netReconnected\", fn: (e: { readonly peer: number }) => void): () => void",
+        "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again (netJoined is not repeated). On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts."
+      },
+      {
        "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
        "doc": "Multiplayer, on a client: the server gave this machine an entity (new, or back in interest)."
       },
@@ -6327,7 +6335,7 @@
      "doc": "Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.",
      "members": [
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string } }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string } }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
        "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network."
       },
       {

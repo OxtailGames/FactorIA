@@ -37,7 +37,12 @@ struct ServerOptions {
     std::size_t maxBytesPerSecond = 64u * 1024;  // state bytes per client
     int maxPeers = 32;
     int sendRate = 30;  // state packets per second at most
+    // How long the place of a client whose connection was lost is kept, its entities with it (0..600; 0 = not at all).
+    int reconnectSeconds = 20;
 };
+
+// Makes a connecting transport to the same server again (Replication::join).
+using TransportFactory = std::function<Result<std::unique_ptr<Transport>>()>;
 
 // Where a call goes. From a client only Server is possible: the server decides who else hears of it.
 enum class CallTarget : std::uint8_t { Server, Owner, All, Peer };
@@ -63,6 +68,8 @@ struct NetEvent {
     enum class Type : std::uint8_t {
         Joined,        // server: `peer` has the world. client: this machine has it
         Left,          // server: `peer` is gone
+        Reconnecting,  // the connection was lost. server: `peer`'s place is kept. client: it is connecting again
+        Reconnected,   // server: `peer` is back and has the world. client: this machine is
         Spawned,       // client: `entity` appeared
         Despawned,     // client: `entity` was destroyed on the server
         Irrelevant,    // client: `entity` is too far (or otherwise not of interest); it still lives on the server
@@ -90,7 +97,8 @@ public:
     // Takes a listening transport: the engine is the server now, or, when it already is, has one more way in.
     Result<void> host(std::unique_ptr<Transport> transport, const ServerOptions& options = {});
     // Takes a connecting transport. The client loads the server's scene, is told the world, and is joined().
-    Result<void> join(std::unique_ptr<Transport> transport);
+    // With `again`, a client whose connection is lost connects by itself for as long as the server keeps its place.
+    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {});
     void leave(std::string_view reason = "left");
 
     // Ways in besides an address (docs/NETWORKING_REALTIME.md).

@@ -3,6 +3,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <deque>
 #include <functional>
@@ -57,6 +58,32 @@ inline constexpr std::size_t kMaxInflight = 1024;
 inline constexpr int kMaxViolations = 8;
 inline constexpr std::uint8_t kWorldChannel = 0;
 inline constexpr std::uint8_t kStateChannel = 1;
+inline constexpr int kMaxReconnectSeconds = 600;
+
+// Reconnection (net_resume.cpp).
+
+// The secret a client shows to take its place back.
+using ResumeToken = std::array<std::uint8_t, 16>;
+
+struct PeerResume {  // the server's, per peer
+    std::uint32_t seconds = 0;  // how long its place is kept; 0 = not at all
+    ResumeToken token{};
+    std::optional<ResumeToken> previous;  // until the client shows it has the new one
+    bool joinedOnce = false;              // only a client that had the world is waited for
+    bool returning = false;               // it came back and does not have the world yet
+};
+
+struct ClientResume {
+    std::uint32_t seconds = 0;  // how long the server keeps the place; 0 = not at all
+    ResumeToken token{};
+    bool joinedOnce = false;
+    bool reconnecting = false;
+    bool dropped = false;      // the link has ended: it goes once it has been read
+    std::uint64_t leftUs = 0;  // to give up
+    std::uint64_t waitUs = 0;  // to try again
+    std::uint64_t clockUs = 0;
+    std::string why;
+};
 
 // Calls.
 
@@ -183,6 +210,13 @@ struct Peer {
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
     std::uint64_t resentFields = 0;
+    PeerResume resume;
+};
+
+// A client whose connection was lost, while its place is kept.
+struct Away {
+    Peer peer;
+    std::uint64_t leftUs = 0;
 };
 
 struct ServerState {
@@ -192,6 +226,8 @@ struct ServerState {
     std::unordered_map<std::uint64_t, std::uint32_t> byEntity;
     std::vector<std::vector<std::uint8_t>> layouts;  // layout id - 1 -> its encoding
     std::map<std::uint32_t, Peer> peers;
+    std::map<std::uint32_t, Away> away;  // by peer id, none of them in `peers`
+    std::uint64_t awayClockUs = 0;
     std::uint32_t nextPeer = 1;
     std::uint32_t nextNetId = 1;
     std::uint32_t generation = 1;
@@ -293,6 +329,7 @@ struct ClientState {
     // Entities of streamed cells the server destroyed, by id: whether the one of this client's cell was switched off.
     std::map<std::string, bool> goneIds;
     std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
+    ClientResume resume;
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
 };
@@ -347,6 +384,7 @@ struct Replication::State {
     std::unique_ptr<ClientState> client;
 
     // Ways in besides an address (net_discovery.cpp).
+    TransportFactory again;  // client: connects once more to the same server
     RelayDialer relayDialer;
     lan::System lanSystem;
     std::optional<NetIdentity> identity;
@@ -376,12 +414,28 @@ struct Replication::State {
 
 // net_server.cpp
 void server_message(Replication::State& s, std::size_t link, PeerId from, std::span<const std::uint8_t> data);
-void server_disconnected(Replication::State& s, std::size_t link, PeerId from);
+void server_disconnected(Replication::State& s, std::size_t link, PeerId from, DisconnectReason reason);
+void server_left(Replication::State& s, std::uint32_t id);  // gone for good: its entities and NetEvent::Left
 void server_tick(Replication::State& s);
 void server_scene_loaded(Replication::State& s);
 NetRef server_ref(Replication::State& s, Entity e);
 void server_flush_calls(Replication::State& s, Peer& peer, bool final);
 Json server_info(Replication::State& s);
+
+// net_resume.cpp
+ResumeToken read_token(BitReader& in);
+void server_new_secret(Replication::State& s, Peer& peer);
+void server_write_secret(const Peer& peer, BitWriter& out);
+bool server_hold(Replication::State& s, std::uint32_t id);  // true: the peer's connection was lost and it is waited for
+// The hello of the new connection `fresh` shows the secret of peer `id`: that peer, moved to the new connection (and
+// `fresh` gone), or null when it is not to be taken.
+Peer* server_resume(Replication::State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token);
+void server_resume_update(Replication::State& s);
+NetEvent::Type server_joined(Peer& peer);  // Joined, or Reconnected for one that came back
+void client_write_secret(const ClientState& c, BitWriter& out);
+NetEvent::Type client_joined(ClientState& c);
+bool client_dropped(Replication::State& s, const Event& event);  // true: it will try to connect again
+void client_resume_update(Replication::State& s);
 
 // net_client.cpp
 void client_connected(Replication::State& s, PeerId peer);

@@ -46,6 +46,7 @@ void send_welcome(State& s, Peer& peer) {
     out.bits(s.game.netRoster.hash, 64);
     out.f64(s.game.fixedDt);
     out.flag(s.game.sceneFromJson);
+    server_write_secret(peer, out);
     send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -72,9 +73,13 @@ void release_ownership(State& s, std::uint32_t id) {
         if (n.owner == static_cast<std::int32_t>(id)) owned.push_back(e);
     });
     for (const Entity e : owned) {
-        Networked* n = s.world().get<Networked>(e);
+        Networked* n = s.world().pending_destroy(e) ? nullptr : s.world().get<Networked>(e);
+        if (!n) continue;  // destroyed with one above it
         n->owner = 0;
-        s.emit({NetEvent::Type::Owner, 0, e, n->netId, {}});
+        if (n->onOwnerLeft == NetOwnerLeft::Despawn)
+            s.world().destroy(e);
+        else
+            s.emit({NetEvent::Type::Owner, 0, e, n->netId, {}});
     }
 }
 
@@ -110,6 +115,9 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
         c.hash = in.bits(64);
         theirs.components.push_back(std::move(c));
     }
+    const bool resuming = in.flag();
+    const std::uint32_t former = resuming ? static_cast<std::uint32_t>(in.count(0x7fffffff)) : 0;
+    const ResumeToken secret = resuming ? read_token(in) : ResumeToken{};
     if (!in.ok()) return violation(s, peer, "a hello cut short");
     std::sort(theirs.components.begin(), theirs.components.end(),
               [](const SchemaComponent& a, const SchemaComponent& b) { return a.name < b.name; });
@@ -128,10 +136,16 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
                       "the builds have different components (" + std::to_string(differences.size()) + " differ)",
                       signatures);
     }
-    int connected = 0;
+    if (resuming) {
+        Peer* back = server_resume(s, peer.id, former, secret);  // `peer` is gone when it is taken
+        if (!back) return refuse(s, peer, "the server does not keep a place for this client any more");
+        return send_welcome(s, *back);
+    }
+    int connected = static_cast<int>(s.server->away.size());
     for (const auto& [id, p] : s.server->peers) connected += p.hello ? 1 : 0;
     if (connected >= s.server->options.maxPeers) return refuse(s, peer, "the server is full");
     peer.hello = true;
+    server_new_secret(s, peer);
     send_welcome(s, peer);
 }
 
@@ -140,6 +154,7 @@ void on_ready(State& s, Peer& peer, BitReader& in) {
     const std::uint64_t hash = in.bits(64);
     if (!in.ok()) return violation(s, peer, "a ready cut short");
     if (generation != peer.generation || peer.ready) return;  // about a scene that is gone
+    peer.resume.previous.reset();                             // it has the newest secret
     if (hash != s.game.netRoster.hash)
         return refuse(s, peer, "the scene '" + s.game.currentScene + "' differs between the server and the client");
     peer.ready = true;
@@ -1005,9 +1020,18 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
     }
 }
 
-void server_disconnected(State& s, std::size_t link, PeerId from) {
-    for (const auto& [id, p] : s.server->peers)
-        if (p.link == link && p.remote == from) return remove_peer(s, id);
+void server_disconnected(State& s, std::size_t link, PeerId from, DisconnectReason reason) {
+    for (const auto& [id, p] : s.server->peers) {
+        if (p.link != link || p.remote != from) continue;
+        // A connection that went silent, not one the client closed: it may be back.
+        if (reason == DisconnectReason::Timeout && server_hold(s, id)) return;
+        return remove_peer(s, id);
+    }
+}
+
+void server_left(State& s, std::uint32_t id) {
+    release_ownership(s, id);
+    s.emit({NetEvent::Type::Left, id, kNullEntity, 0, {}});
 }
 
 namespace {
@@ -1121,6 +1145,8 @@ void server_tick(State& s) {
         for (const auto& [id, peer] : server.peers)
             if (peer.hello && !peer.closing)
                 for (const DVec3& point : view_of(s, peer, 0).focus) session.points.push_back(point);
+        for (auto& [id, away] : server.away)  // what a client that will be back owns keeps its ground
+            for (const DVec3& point : view_of(s, away.peer, 0).focus) session.points.push_back(point);
         s.game.streamer->set_session(std::move(session));
     }
     if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0) return;
@@ -1138,7 +1164,7 @@ void server_tick(State& s) {
     std::vector<Detached> detached;
     scan(s, destroyed, unloaded, detached);  // with nobody connected too: what is destroyed meanwhile is remembered
     const float radius = fallback_radius(s);
-    std::vector<std::uint32_t> joinedNow;
+    std::vector<std::pair<std::uint32_t, NetEvent::Type>> joinedNow;
     for (auto& [id, peer] : server.peers) {
         if (!peer.ready) continue;
         take_losses(s, peer, sendEvery);
@@ -1151,12 +1177,12 @@ void server_tick(State& s) {
             BitWriter out;
             out.u8(static_cast<std::uint8_t>(Msg::Joined));
             send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
-            joinedNow.push_back(id);
+            joinedNow.emplace_back(id, server_joined(peer));
         }
     }
     server.cellNews.clear();  // a peer that was not ready gets the whole list when it is
     for (const Link& link : s.links) link.transport->update(s.now());  // out now, not at the next frame
-    for (const std::uint32_t id : joinedNow) s.emit({NetEvent::Type::Joined, id, kNullEntity, 0, {}});
+    for (const auto& [id, type] : joinedNow) s.emit({type, id, kNullEntity, 0, {}});
 }
 
 void server_scene_loaded(State& s) {
@@ -1220,8 +1246,14 @@ Json server_info(State& s) {
                                          {"bytes", total},
                                          {"fields", std::move(fields)}}));
     }
-    return Json::object(
+    Json out = Json::object(
         {{"role", "server"}, {"tick", s.tick}, {"peers", std::move(peers)}, {"entities", std::move(entities)}});
+    if (!server.away.empty()) {  // whose place is kept
+        Json waiting = Json::array();
+        for (const auto& [id, away] : server.away) waiting.push_back(id);
+        out["reconnecting"] = std::move(waiting);
+    }
+    return out;
 }
 
 }  // namespace fa::net

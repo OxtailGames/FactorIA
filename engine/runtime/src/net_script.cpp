@@ -21,6 +21,8 @@ std::string_view event_name(NetEvent::Type type) {
     switch (type) {
         case NetEvent::Type::Joined: return "joined";
         case NetEvent::Type::Left: return "left";
+        case NetEvent::Type::Reconnecting: return "reconnecting";
+        case NetEvent::Type::Reconnected: return "reconnected";
         case NetEvent::Type::Spawned: return "spawned";
         case NetEvent::Type::Despawned: return "despawned";
         case NetEvent::Type::Irrelevant: return "irrelevant";

@@ -2809,7 +2809,7 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
@@ -2987,6 +2987,8 @@
         }
         netEmit("netJoined", { peer: item.peer });
       } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
+      else if (item.type === "reconnecting") netEmit("netReconnecting", { peer: item.peer });
+      else if (item.type === "reconnected") netEmit("netReconnected", { peer: item.peer });
       else if (item.type === "spawned") {
         netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onSpawnRemote", []);

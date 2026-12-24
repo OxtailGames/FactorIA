@@ -98,6 +98,7 @@ void Replication::State::teardown() {
     links.clear();
     server.reset();
     client.reset();
+    again = {};
     lanHost.reset();
     identity.reset();
     listenPort = 0;
@@ -157,14 +158,17 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
     if (s.role == SessionRole::Server) {
         const ServerOptions& first = s.server->hosted;
         if (options.radius != first.radius || options.maxPeers != first.maxPeers ||
-            options.maxBytesPerSecond != first.maxBytesPerSecond || options.sendRate != first.sendRate)
-            return Error{"this session already has other options (radius, maxPeers, bytes or sends a second)",
+            options.maxBytesPerSecond != first.maxBytesPerSecond || options.sendRate != first.sendRate ||
+            options.reconnectSeconds != first.reconnectSeconds)
+            return Error{"this session already has other options (radius, maxPeers, bytes or sends a second, "
+                         "reconnectSeconds)",
                          "Listen with the same options, or call net.leave first and host again."};
     }
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
     if (s.role == SessionRole::Off) {
         s.server = std::make_unique<ServerState>();
         s.server->options = s.server->hosted = options;
+        s.server->options.reconnectSeconds = std::clamp(options.reconnectSeconds, 0, kMaxReconnectSeconds);
         s.server->nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
         s.role = SessionRole::Server;
         s.lastDisconnect.clear();
@@ -172,13 +176,14 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
     return {};
 }
 
-Result<void> Replication::join(std::unique_ptr<Transport> transport) {
+Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFactory again) {
     State& s = *s_;
     if (s.role != SessionRole::Off)
         return Error{"a session is already running on this engine", "Call net.leave first, then join."};
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
     // What the last session still has to tell the scripts is no answer to this join (a leave and a join in one frame).
     for (Json& event : s.scriptEvents) event["stale"] = true;
+    s.again = std::move(again);
     s.client = std::make_unique<ClientState>();
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
@@ -213,7 +218,7 @@ Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
         return Error{"only the server gives entities away", "Ask the server with a remote call."};
     Networked* n = s.world().alive(e) ? s.world().get<Networked>(e) : nullptr;
     if (!n) return Error{"the entity has no Networked component", "Add Networked to it (or to its prefab)."};
-    if (peer != 0 && !(s.server && s.server->peers.count(peer)))
+    if (peer != 0 && !(s.server && (s.server->peers.count(peer) || s.server->away.count(peer))))
         return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them; 0 is the server."};
     if (n->owner == static_cast<std::int32_t>(peer)) return {};
     n->owner = static_cast<std::int32_t>(peer);
@@ -223,10 +228,12 @@ Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
 
 Result<void> Replication::set_team(std::uint32_t peer, std::int32_t team) {
     if (!s_->server) return Error{"only the server puts peers in teams", "Ask the server with a remote call."};
-    const auto it = s_->server->peers.find(peer);
-    if (it == s_->server->peers.end())
+    ServerState& server = *s_->server;
+    const auto it = server.peers.find(peer);
+    const auto away = server.away.find(peer);
+    if (it == server.peers.end() && away == server.away.end())
         return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
-    it->second.team = team;
+    (it != server.peers.end() ? it->second : away->second.peer).team = team;
     return {};
 }
 
@@ -272,6 +279,8 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
         if (target != CallTarget::Server)
             return Error{"a client can only call the server", "Call the server and let it call the others."};
         const ClientState& c = *s.client;
+        if (!c.welcomed && c.resume.reconnecting)
+            return Error{"the connection was lost and the client is connecting again", "Wait for Reconnected."};
         if (!c.welcomed) return Error{"the client has not reached the server yet", "Wait for the Joined event."};
         NetRef about;
         if (entity != kNullEntity)
@@ -299,6 +308,11 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
         peer = static_cast<std::uint32_t>(n->owner);
     }
     if (target != CallTarget::All) {
+        if (server.away.count(peer)) {
+            if (!reliable) return {};  // may be lost, and is
+            return Error{"peer " + std::to_string(peer) + " lost its connection and is not back yet",
+                         "Call it after its NetEvent::Reconnected."};
+        }
         const auto found = server.peers.find(peer);
         if (found == server.peers.end())
             return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
@@ -354,7 +368,7 @@ void Replication::receive() {
                 if (event.type == Event::Type::Message)
                     server_message(s, i, event.peer, event.data);
                 else if (event.type == Event::Type::Disconnected && event.peer != 0)
-                    server_disconnected(s, i, event.peer);
+                    server_disconnected(s, i, event.peer, event.reason);
                 else if (event.type == Event::Type::Disconnected)  // the way in itself, not a client
                     link_failed(s, i, event.text);
             } else {
@@ -362,6 +376,8 @@ void Replication::receive() {
                     client_connected(s, event.peer);
                 } else if (event.type == Event::Type::Message) {
                     client_message(s, event.data);
+                } else if (client_dropped(s, event)) {
+                    break;  // nothing more comes this way
                 } else {
                     s.lost(!s.client->rejected.empty() ? s.client->rejected
                            : event.text.empty()        ? std::string(reason_name(event.reason))
@@ -370,6 +386,8 @@ void Replication::receive() {
             }
         }
     }
+    if (s.role == SessionRole::Client && !s.leaving) client_resume_update(s);
+    if (s.role == SessionRole::Server && !s.leaving) server_resume_update(s);
     if (s.role == SessionRole::Client && !s.leaving) client_flush(s);
     s.processing = false;
     if (s.leaving) s.teardown();
