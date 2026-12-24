@@ -38,7 +38,9 @@ std::string code_of(const std::string& name) {
             const std::size_t end = s.find("*/", i + 2);
             i = end == std::string::npos ? s.size() : end + 1;
         } else if (c == '#' && lineStart) {
-            while (i < s.size() && !(s[i] == '\n' && s[i - 1] != '\\' && s[i - 1] != '\r')) ++i;
+            // to the end of the line, or of its continuation lines (CRLF checkouts included)
+            for (; i < s.size(); ++i)
+                if (s[i] == '\n' && s[s[i - 1] == '\r' ? i - 2 : i - 1] != '\\') break;
             out += '\n';
         } else if (c == '"' || (c == '\'' && (i == 0 || !std::isalnum(static_cast<unsigned char>(s[i - 1]))))) {
             for (++i; i < s.size() && s[i] != c; ++i)
