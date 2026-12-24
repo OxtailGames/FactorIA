@@ -36,6 +36,13 @@ std::string string_of(const Json& object, const char* key) {
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+// A whole number of what arrived; `fallback` when it is anything else.
+std::uint32_t id_of(const Json& object, const char* key, std::uint32_t fallback = 0) {
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_number_unsigned()) return fallback;
+    return static_cast<std::uint32_t>(std::min<std::uint64_t>(it->get<std::uint64_t>(), 0xffffffffU));
+}
+
 // The arguments of each operation: "name:type", type s(tring), n(umber), b(oolean), o(bject).
 struct Operation {
     const char* name;
@@ -44,8 +51,14 @@ struct Operation {
 const std::vector<Operation>& operations() {
     static const std::vector<Operation> list = {
         {"create",
-         {{"name", 's'}, {"maxPlayers", 'n'}, {"public", 'b'}, {"data", 'o'}, {"player", 's'}, {"memberData", 'o'},
-          {"server", 's'}, {"token", 's'}}},
+         {{"name", 's'},
+          {"maxPlayers", 'n'},
+          {"public", 'b'},
+          {"data", 'o'},
+          {"player", 's'},
+          {"memberData", 'o'},
+          {"server", 's'},
+          {"token", 's'}}},
         {"list", {{"filter", 'o'}, {"limit", 'n'}, {"server", 's'}}},
         {"join", {{"id", 'n'}, {"code", 's'}, {"player", 's'}, {"memberData", 'o'}, {"server", 's'}}},
         {"quick_match",
@@ -57,8 +70,16 @@ const std::vector<Operation>& operations() {
         {"kick", {{"member", 'n'}}},
         {"chat", {{"text", 's'}}},
         {"start",
-         {{"relay", 's'}, {"token", 's'}, {"code", 's'}, {"port", 'n'}, {"address", 's'}, {"advertise", 's'},
-          {"radius", 'n'}, {"maxPeers", 'n'}, {"kilobytesPerSecond", 'n'}, {"sendRate", 'n'},
+         {{"relay", 's'},
+          {"token", 's'},
+          {"code", 's'},
+          {"port", 'n'},
+          {"address", 's'},
+          {"advertise", 's'},
+          {"radius", 'n'},
+          {"maxPeers", 'n'},
+          {"kilobytesPerSecond", 'n'},
+          {"sendRate", 'n'},
           {"reconnectSeconds", 'n'}}},
     };
     return list;
@@ -88,8 +109,10 @@ Result<void> check_args(const std::string& op, const Json& args) {
                           : type == 'b' ? it->is_boolean()
                                         : it->is_object();
         if (!fits) {
-            const char* kind = type == 's' ? "a text" : type == 'n' ? "a number" : type == 'b' ? "true or false"
-                                                                                             : "an object";
+            const char* kind = type == 's'   ? "a text"
+                               : type == 'n' ? "a number"
+                               : type == 'b' ? "true or false"
+                                             : "an object";
             return Error{what + ": " + it.key() + " is " + kind, ""};
         }
     }
@@ -131,8 +154,8 @@ private:
     };
     struct Starting {
         Done done;
-        Json join;           // without the room, for a relay
-        std::string relay;   // empty: `join` is complete
+        Json join;          // without the room, for a relay
+        std::string relay;  // empty: `join` is complete
         u64 deadlineUs = 0;
     };
 
@@ -279,8 +302,8 @@ Result<void> Client::request(const std::string& op, const Json& args, Done done)
     Json message = a;
     message.erase("server");
     message.erase("token");
-    message["op"] = op == "quick_match" ? "quick"
-                    : op == "set_data"  ? "setData"
+    message["op"] = op == "quick_match"                       ? "quick"
+                    : op == "set_data"                        ? "setData"
                     : op == "set_member" || op == "set_ready" ? "setMember"
                                                               : op;
     if (op == "set_ready" && !message.contains("ready")) message["ready"] = true;
@@ -291,7 +314,7 @@ Result<void> Client::request(const std::string& op, const Json& args, Done done)
 Result<void> Client::start(const Json& a, Done done) {
     const std::string what = "net.lobby.start";
     if (starting_) return Error{what + ": a game is already being started", ""};
-    if (lobby_.value("owner", 0u) != you_)
+    if (id_of(lobby_, "owner") != you_)
         return Error{what + ": only the lobby's owner starts the game", "net.lobby.info says who that is."};
     Replication& session = Replication::of(engine_);
     if (session.role() == SessionRole::Client)
@@ -302,7 +325,9 @@ Result<void> Client::start(const Json& a, Done done) {
         if (a.contains(key)) hostArgs[key] = a[key];
     if (!hostArgs.contains("maxPeers")) {
         const int self = impl().cfg.dedicatedServer ? 0 : 1;
-        hostArgs["maxPeers"] = std::max(1, lobby_.value("maxPlayers", lobby::kDefaultPlayers) - self);
+        const auto players =
+            std::min<std::uint32_t>(id_of(lobby_, "maxPlayers", lobby::kDefaultPlayers), lobby::kMaxPlayers);
+        hostArgs["maxPeers"] = std::max(1, static_cast<int>(players) - self);
     }
     Starting starting;
     starting.done = std::move(done);
@@ -329,8 +354,7 @@ Result<void> Client::start(const Json& a, Done done) {
         if (relay.empty()) relay = server_;
         if (relay.empty()) {
             const Json& raw = impl().project.raw;
-            const auto policy =
-                load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
+            const auto policy = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
             if (policy.ok()) relay = policy.value().relay;
         }
         if (session.has_room()) {
@@ -439,9 +463,8 @@ void Client::join_game(const Json& join) {
 void Client::handle(const Json& message) {
     if (!message.is_object()) return;
     const std::string op = string_of(message, "op");
-    const std::uint64_t rid = message.contains("rid") && message["rid"].is_number_unsigned()
-                                  ? message["rid"].get<std::uint64_t>()
-                                  : 0;
+    const std::uint64_t rid =
+        message.contains("rid") && message["rid"].is_number_unsigned() ? message["rid"].get<std::uint64_t>() : 0;
     if (op == "ok" || op == "error") {
         if (rid == helloRid_ && rid != 0 && !greeted_) {
             if (op == "error") return lost(string_of(message, "message"));
@@ -457,7 +480,7 @@ void Client::handle(const Json& message) {
             if (op == "ok") {
                 if (message.contains("lobby") && message["lobby"].is_object()) {
                     lobby_ = message["lobby"];
-                    you_ = message.value("you", 0u);
+                    you_ = id_of(message, "you");
                 } else if (pending.op == "leave" || pending.op == "start") {
                     lobby_ = Json();
                     you_ = 0;
@@ -470,11 +493,11 @@ void Client::handle(const Json& message) {
     }
     if (op == "lobby" && message.contains("lobby") && message["lobby"].is_object()) {
         lobby_ = message["lobby"];
-        you_ = message.value("you", 0u);
+        you_ = id_of(message, "you");
         event(Json::object({{"type", "lobby"}, {"lobby", lobby_}, {"you", you_}}));
     } else if (op == "chat") {
         event(Json::object({{"type", "lobbyChat"},
-                            {"from", message.value("from", 0u)},
+                            {"from", id_of(message, "from")},
                             {"name", string_of(message, "name")},
                             {"text", string_of(message, "text")}}));
     } else if (op == "left") {
@@ -500,8 +523,8 @@ void Client::receive() {
                                              {"version", impl().project.version.substr(0, lobby::kMaxNameBytes)}}));
             } else if (e.type == Event::Type::Disconnected) {
                 lost(e.text.empty() ? std::string(reason_name(e.reason)) : e.text);
-            } else if (e.data.size() <= lobby::kMaxReplyBytes) {
-                handle(Json::parse(e.data.begin(), e.data.end(), nullptr, false));
+            } else {
+                handle(lobby::parse_message(e.data, lobby::kMaxReplyBytes));
             }
         }
     } else if (open_) {
@@ -563,11 +586,10 @@ Json run(Engine& engine, const std::string& op, const Json& args) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     Json reply = std::move(**answer);
-    if (reply.value("op", std::string()) != "ok") {
-        const std::string code = reply.value("code", std::string());
+    if (net::string_of(reply, "op") != "ok") {
+        const std::string code = net::string_of(reply, "code");
         throw CommandError(code == "notFound" ? "not_found" : "failed",
-                           name + ": " + reply.value("message", std::string("refused")) + ".",
-                           reply.value("hint", std::string()));
+                           name + ": " + net::string_of(reply, "message") + ".", net::string_of(reply, "hint"));
     }
     reply.erase("op");
     reply.erase("rid");
@@ -651,7 +673,8 @@ void register_lobby_commands(Engine& engine, Engine::Impl& I) {
         "Returns {}; every member, this one too, gets netLobbyChat. Example: net.lobby.chat {\"text\":\"hi\"}",
         R"({"type":"object","required":["text"],"properties":{
             "text":{"type":"string","description":"1 to 512 bytes, without control characters."}}})");
-    add("net.lobby.start", "start", "Turns the lobby into a game: this engine hosts and every member joins (owner only).",
+    add("net.lobby.start", "start",
+        "Turns the lobby into a game: this engine hosts and every member joins (owner only).",
         "Hosts through the relay (the lobby server, network.relay or `relay`), or listens on `address` and `port` and "
         "gives the members `advertise`. Returns {} once the members were told; the lobby is then gone. Example: "
         "net.lobby.start {}" FA_COMMAND_DETAILS

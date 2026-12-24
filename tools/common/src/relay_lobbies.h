@@ -18,9 +18,8 @@ namespace fa {
 class RelayLobbies {
 public:
     // `entrances` are the relay's sockets: they outlive this.
-    static Result<std::unique_ptr<RelayLobbies>> make(const lobby::Config& config,
-                                                      const std::vector<net::DatagramSocket*>& entrances,
-                                                      int maxConnectionsPerAddress);
+    static Result<std::unique_ptr<RelayLobbies>>
+    make(const lobby::Config& config, const std::vector<net::DatagramSocket*>& entrances, int maxConnectionsPerAddress);
 
     void feed(std::size_t entrance, const net::Address& from, std::span<const u8> datagram);
     void closed(std::size_t entrance, const std::vector<net::Address>& addresses);

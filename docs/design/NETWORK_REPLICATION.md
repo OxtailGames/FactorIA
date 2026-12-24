@@ -13,7 +13,11 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_session.cpp` | links, the engine hooks, remote calls |
 | `engine/runtime/src/net_server.cpp` | tracking, interest, baselines, budget |
 | `engine/runtime/src/net_client.cpp` | creating entities, interpolation |
-| `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`, `net.set_owner` |
+| `engine/runtime/src/net_resume.cpp` | the place kept for a lost connection, and coming back |
+| `engine/runtime/src/net_discovery.cpp` | relay rooms and LAN discovery as ways into a session |
+| `engine/runtime/src/net_lobby.cpp` | the engine's side of lobbies, and the session a lobby starts |
+| `engine/services/src/lobby.cpp` | the lobby server (`fa::lobby::Book`), run by a relay and by the fake platform |
+| `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`, `net.set_owner`, `net.discover` |
 | `engine/runtime/src/net_script.cpp`, `engine/script/src/script_net.cpp` | the session as scripts see it (`net` of the `factoria` module) |
 | `engine/runtime/src/world_streamer.cpp` | which cells a server and a client load |
 | `engine/runtime/src/server_runner.cpp` | the dedicated server's loop |
@@ -55,8 +59,8 @@ channel 1 the state.
 
 | Message | From | Delivery | Content |
 |---|---|---|---|
-| `Hello` | client | reliable | magic, protocol, game version, component hashes |
-| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON |
+| `Hello` | client | reliable | magic, protocol, game version, component hashes; when coming back, the peer number and its secret |
+| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON, seconds a lost place is kept and the secret to take it back |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
 | `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach`, `Gone` |
@@ -78,6 +82,36 @@ says so before any `Despawn` of the message, and a client that destroys a tree f
 another net id. A client that has the tree and was not told of the part yet gets its `Spawn` as a part first. A part back
 in its tree keeps its own spawn, so that tree goes as whole JSON from then on: the differences from the prefab cannot
 leave it out.
+
+## Ways in, reconnection, lobbies
+
+A session has one identity, made the first time, for its listening ports, its one relay room and the lobby that starts
+it. A way in that fails ends the session only when there is no other and nobody is connected.
+
+**Reconnection.** `Welcome` carries `reconnectSeconds` and 128 random bits. Only a timeout is waited for (a goodbye, a
+rejection and a broken protocol are not; a UDP link that drops without one is a timeout). The server keeps the peer
+number, the ownership and the place among `maxPeers`; the client keeps its world, connects again once a second and shows
+number and secret in `Hello`, which the server compares in constant time and replaces in the next `Welcome`. A client
+that notices first takes over its own connection. What follows is a late join: the scene is loaded again, so there is no
+state to reconcile. The secret is only as private as the link: without a pinned server key it goes to whoever answers.
+
+**Lobbies** are messages of their own (`fa/services/lobby.h`), JSON, one server (`Book`) with two hosts: a relay, over the
+transport on the relay's ports (datagrams that do not start `'F' 'R'`), and the fake platform, in memory. A store backend
+would carry the same messages (`lobby.send` in, the event `lobby` out). Decisions:
+
+- Everything is bounded before it is read: message size and depth, names, data keys, members, lobbies, replies. Each
+  connection has a message rate, each address a join rate, each lobby a change rate, because a change is sent to all.
+- A code is 6 of 32 letters. Lobbies are kept apart by game id and version, which the client says: they separate games,
+  they do not protect them.
+- `quick` is one step of the server, so two who ask at once meet.
+- The lobby connection does not pin a server key (there is none to ship yet): over UDP it can be impersonated; `wss` is
+  checked by the system.
+- `start` hands the members what `net.join` takes plus the host's key; they validate its shape and join. The lobby ends
+  there: the session has its own membership.
+
+**Host migration is not done**: the session ends with its server. It needs a succession order the server gives, the relay
+to hand the room over to that successor only, and a client's replication state turned into a server's (spawn sources
+included).
 
 ## Baselines and loss
 

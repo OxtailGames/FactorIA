@@ -140,8 +140,10 @@ TEST_CASE("net sessions: a room on a relay, its code told by an event, joined by
     const std::string code = room_of(server);
     CHECK(code.size() == 6);
     CHECK(eval(server, "heard.join()") == "room " + code);
-    CHECK(server.commands().call("net.host", Json{{"relay", "relay.test:7778"}}).error.dump().find(
-              "already has a room") != std::string::npos);
+    CHECK(server.commands()
+              .call("net.host", Json{{"relay", "relay.test:7778"}})
+              .error.dump()
+              .find("already has a room") != std::string::npos);
 
     // In lower case, as a player types it.
     std::string typed = code;
@@ -178,8 +180,9 @@ RelayConfig with_lobbies() {
 
 // Runs `code` (a promise) and returns what it resolved to, or {"error": message}.
 Json answered(RelayRig& rig, Engine& engine, const std::string& code) {
-    eval(engine, "globalThis.answer = null; (async () => " + code +
-                     ")().then((r) => { globalThis.answer = r; }, (e) => { globalThis.answer = { error: e.message }; })");
+    eval(engine,
+         "globalThis.answer = null; (async () => " + code +
+             ")().then((r) => { globalThis.answer = r; }, (e) => { globalThis.answer = { error: e.message }; })");
     REQUIRE(rig.until([&] { return !eval(engine, "globalThis.answer").is_null(); }));
     return eval(engine, "globalThis.answer");
 }
@@ -238,8 +241,10 @@ TEST_CASE("net lobby sessions: quick match meets, and what is wrong is said") {
 
     CHECK(a.commands().call("script.eval", Json{{"code", "net.lobby.chat('x')"}}).error.dump().find("no lobby") !=
           std::string::npos);
-    CHECK(a.commands().call("script.eval", Json{{"code", "net.quickMatch({player: 'a', nope: 1})"}}).error.dump().find(
-              "nope") != std::string::npos);
+    CHECK(a.commands()
+              .call("script.eval", Json{{"code", "net.quickMatch({player: 'a', nope: 1})"}})
+              .error.dump()
+              .find("nope") != std::string::npos);
     CHECK(a.commands()
               .call("script.eval", Json{{"code", "net.lobby.create({data: {a: {}}})"}})
               .error.dump()

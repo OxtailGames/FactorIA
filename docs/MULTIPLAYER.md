@@ -167,6 +167,8 @@ the server does with `if (!net.isServer) return;`.
 | `game.on("netDespawn", ({ entity, id, irrelevant }))` | a client | destroyed, or (`irrelevant`) too far to matter |
 | `game.on("netOwner", ({ entity, owner }))` | server and clients | the owner changed |
 | `game.on("netDisconnected", ({ reason }))` | a client | the session ended without `net.leave` |
+| `game.on("netReconnecting", ({ peer }))`, `netReconnected` | the server and that client | [When somebody drops](#when-somebody-drops) |
+| `game.on("netRoom", ({ code }))` | the server | its relay room has a code |
 | method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart`, when it has run |
 | method `onOwnerChanged(peer)` | server and clients | this entity's owner changed |
 | method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values) |
@@ -227,6 +229,7 @@ interest) is not sent; the server logs it for a reliable call. An unreliable cal
 | `distance` | 0 | For `distance`; 0 is the session's radius. |
 | `team` | 0 | For `team`. |
 | `interpolate` | true | Smooth movement on clients. |
+| `onOwnerLeft` | `keep` | When its owner leaves for good: `keep` (the server's from then on) or `despawn`. |
 | `precision` | `{}` | Quantization step per field, `{"Transform.position": 0.01}`; 0 is exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. |
 
 A name that does not exist is an error when the scene loads and in `factoria validate`, with a suggestion. The name,
@@ -252,6 +255,119 @@ With a [streamed world](BIG_WORLDS_STREAMING.md), the server keeps loaded the ce
 client owns, and its view point) and each client loads its own surroundings; what stands in a cell a client has not
 loaded is out of its interest. A late joiner gets the cells near it only.
 
+## Finding each other
+
+`net.host` alone listens on a UDP port of this machine only; `{address: "*"}` lets others connect to it. Two players
+behind home routers cannot, so there are two more ways in, together with an address or alone:
+
+```js
+net.host({ relay: "wss://relay.example.com" });      // a room on your relay: netRoom gives its code
+net.join({ relay: "wss://relay.example.com", room: code });
+
+net.host({ lan: { name: "Ana's race" } });           // listed on the same local network
+const games = await net.discover();                  // [{name, players, maxPlayers, version, extra, address}]
+net.join(games[0].address);
+```
+
+- **A relay** ([Hosting a relay](NETWORKING_REALTIME.md#hosting-a-relay)): `net.host` returns `relay.room` empty, the
+  code comes a moment later with `game.on("netRoom", ({ code }))` and in `net.info`. `token` is the relay's secret when
+  it asks for one, `code` the code you would like. A session has one room. Without `port` or `address` the room is the
+  only way in, and a web build can only join this way (by `wss://` on an `https` page).
+- **The local network** ([On the local network](NETWORKING_REALTIME.md#on-the-local-network)): `lan` listens on every
+  address unless `address` says otherwise. Android and iOS need `"network": {"lan": true}` in `factoria.json`. A list
+  entry is what a stranger on the network says: pass `{serverKey}` to `net.join` to accept one server only.
+
+The commands are `net.host`, `net.join` and `net.discover` (which waits for the answers, at most 10 s).
+
+## Lobbies and matchmaking
+
+A lobby is where players meet before a game: a name, a code of 6 letters and digits, a little data, members with their
+name, data and "ready", a chat, and an owner who starts the game.
+
+```js
+// one player
+const { lobby } = await net.lobby.create({ name: "Friday", maxPlayers: 4, player: "Ana", data: { mode: "race" } });
+show(lobby.code);
+game.on("netLobby", ({ lobby }) => draw(lobby.members));
+// when everybody is ready
+await net.lobby.start();
+
+// the others
+await net.lobby.join(code, { player: "Bo" });
+await net.lobby.setReady();
+game.on("netJoined", () => hideTheMenu());           // the game started
+
+// or nobody types anything
+const match = await net.quickMatch({ players: 2, data: { mode: "duel" } });
+```
+
+| Request (script; the command) | Who | What it does |
+|---|---|---|
+| `net.lobby.create(opts)`; `net.lobby.create` | anybody | `name`, `maxPlayers` (8; at most 64), `public` (true), `data`, `player`, `memberData`, `token`, `server` |
+| `net.lobby.list({filter, limit})`; `net.lobby.list` | anybody | public lobbies of this game and version with room, at most 50 |
+| `net.lobby.join(codeOrId)`; `net.lobby.join` | anybody | by the code, or by the id of a listed one |
+| `net.quickMatch(opts)`; `net.quick_match` | anybody | the first public lobby that fits `data` and `players`, or a new one, in one step of the server |
+| `net.lobby.leave()`; `net.lobby.leave` | a member | the lobby passes to its next member when its owner leaves |
+| `net.lobby.setMember({name, data, ready})`, `setReady()`; `set_member`, `set_ready` | a member | |
+| `net.lobby.setData({data, name, public})`; `set_data` | the owner | `data` is replaced whole |
+| `net.lobby.kick(id)`; `net.lobby.kick` | the owner | |
+| `net.lobby.chat(text)`; `net.lobby.chat` | a member | at most 512 bytes; everybody gets it, the sender too |
+| `net.lobby.start(opts)`; `net.lobby.start` | the owner | hosts and tells the members how to join |
+| `net.lobby.info()`; `net.lobby.info` | anybody | `{provider, server?, lobby, you}` |
+
+Every script request but `info` answers with a Promise. A call that cannot be made (not in a lobby, not its owner, an
+unknown option) throws; what the server refuses (no such lobby, full, a wrong token, too many requests) rejects.
+`e.message` says what; a server's refusal also has `e.code`. A command waits for its answer.
+
+A lobby's `data` is flat: at most 32 keys with strings, numbers and booleans, 2 KB as JSON (a member's: 512 bytes).
+
+| Told with | When |
+|---|---|
+| `game.on("netLobby", ({ lobby, you }))` | a member came or went, data or readiness changed, or the owner is another |
+| `game.on("netLobbyChat", ({ from, name, text }))` | somebody said something |
+| `game.on("netLobbyLeft", ({ reason }))` | out without asking: `"kicked"`, `"expired"` or `"disconnected"` |
+| `game.on("netLobbyStarted", ({ error }))` | the owner started the game and this engine is joining it (`netJoined` follows); `error` says why it could not try |
+
+**Starting.** `net.lobby.start()` opens a room for the game on a relay (`{relay}`, else the lobby server, else
+`network.relay`), waits for its code and tells the members, who join it with the host's key, so that nobody else passes
+for the host. `maxPeers` is the lobby's size unless you say otherwise. To be reached directly, pass `{port, address,
+advertise}`: the members join `advertise` (`"host:port"`, needed unless `address` and `port` already say it). The lobby
+is gone once the members were told; a player who was not in it then joins the room by its code.
+
+**Whose lobbies.** `"network": {"lobbies": "relay" | "platform", "relay": "host:port"}` in `factoria.json`; without
+`lobbies`, `"relay"` when `relay` is set, else the platform's. `{server}` in a request uses another lobby server.
+
+- **Your relay** (`factoria relay --lobbies`, [Hosting a relay](NETWORKING_REALTIME.md#hosting-a-relay)). Lobbies live in
+  its memory and end with their members: no accounts, nothing on disk, only the names players give, while they are there.
+  It takes at most 1000 lobbies (`--max-lobbies`), closes one nobody sends anything about for an hour, and limits how
+  fast each player asks and how often one address tries codes. With a relay token, making a lobby asks for it (`token`);
+  joining does not. **Over UDP the engine does not check the lobby server's identity**: on a network you do not trust, use
+  `wss://`.
+- **The platform's** (a store's lobbies, such as Steam's): the engine has the interface, and the fake backend of tests
+  and development runs implements it in memory. **No store backend implements it yet**: in an exported game the request
+  fails and says to set `network.relay`.
+
+A lobby's owner decides where the members connect to. Join lobbies of people you would join a game of.
+
+## When somebody drops
+
+A connection that is lost (no goodbye: a tunnel, Wi-Fi, a sleeping phone) is waited for, `reconnectSeconds` of
+`net.host` (20; 0 = not at all). The server keeps the client's number, its entities and its place among `maxPeers`; the
+client connects again by itself. `game.on("netReconnecting", ({ peer }))` says so on both sides and
+`game.on("netReconnected", ({ peer }))` that it is back; if the time runs out, `netLeft` on the server and
+`netDisconnected` on the client. A client that left with `net.leave`, was refused or broke the protocol, and a server that
+closed, are not waited for.
+
+A client that is back is sent the world as somebody who joins late: it loads the server's scene again, so its scripts
+start anew. While it is away, a reliable call to it fails and says so (an unreliable one is lost), and `net.joined` is
+false on that client. What it owned stays its own until it is given up; then `Networked.onOwnerLeft` decides: `"keep"`
+(it becomes the server's) or `"despawn"`.
+
+The client shows a secret it was given when it joined. Without `serverKey` it shows it to whoever answers at that
+address.
+
+**The host** is not replaced: when the server leaves or dies, the session ends on every client (`netDisconnected`).
+
 ## Cheating: what the server must judge
 
 A client's program is in the hands of its player, so whatever it sends may be made up.
@@ -266,7 +382,7 @@ A client's program is in the hands of its player, so whatever it sends may be ma
 ## Commands and C++
 
 An agent (CLI, MCP) does what a script can: `net.host`, `net.join`, `net.leave`, `net.info`, `net.call`,
-`net.set_owner`, and `net.simulate` for a bad network. `net.host` and `net.join` take the options of the script
+`net.set_owner`, `net.discover`, `net.lobby.*`, `net.quick_match`, and `net.simulate` for a bad network. `net.host` and `net.join` take the options of the script
 functions.
 
 ```cpp
@@ -307,6 +423,7 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - No prediction: what a player controls answers after a round trip.
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
 - A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs.
+- No host migration: a session ends with its server.
 - A client cannot change the scene; `scene.load` there is an error that says so.
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.
 - At most 4096 different lists of fields and precisions in a session: past that, an entity's fields do not travel and the

@@ -47,12 +47,10 @@ lan::System memory_system(MemoryNetwork& network) {
         card.loopback = true;
         return std::vector<NetworkInterface>{card};
     };
-    system.open = [&network](const Address& bind,
-                             const UdpSocketOptions&) -> Result<std::unique_ptr<DatagramSocket>> {
+    system.open = [&network](const Address& bind, const UdpSocketOptions&) -> Result<std::unique_ptr<DatagramSocket>> {
         // The network in memory delivers to the exact address: a socket on every address is on the loopback here.
-        auto socket = network.open(bind == Address::any(bind.family, bind.port)
-                                       ? Address::loopback(bind.family, bind.port)
-                                       : bind);
+        auto socket = network.open(
+            bind == Address::any(bind.family, bind.port) ? Address::loopback(bind.family, bind.port) : bind);
         if (!socket) return make_error("the address is in use");
         return socket;
     };
@@ -104,10 +102,8 @@ TEST_CASE("net sessions: a game of the local network is found and joined at the 
         }
     };
 
-    const Json hosted = server.call("net.host", Json{{"port", 0},
-                                                     {"address", "127.0.0.1"},
-                                                     {"maxPeers", 7},
-                                                     {"lan", {{"extra", "harbour"}}}});
+    const Json hosted = server.call(
+        "net.host", Json{{"port", 0}, {"address", "127.0.0.1"}, {"maxPeers", 7}, {"lan", {{"extra", "harbour"}}}});
     CHECK(hosted["role"] == "server");
     REQUIRE(hosted.contains("lan"));
     CHECK(hosted["lan"]["name"] == "Carreras");
@@ -115,8 +111,10 @@ TEST_CASE("net sessions: a game of the local network is found and joined at the 
     CHECK(server.call("net.info", Json::object())["lan"]["extra"] == "harbour");
 
     client.eval("globalThis.found = null; net.discover({ seconds: 0.5 }).then((games) => { found = games; }); 1");
-    CHECK(client.engine.commands().call("script.eval", Json{{"code", "net.discover()"}}).error.dump().find(
-              "already waiting") != std::string::npos);
+    CHECK(client.engine.commands()
+              .call("script.eval", Json{{"code", "net.discover()"}})
+              .error.dump()
+              .find("already waiting") != std::string::npos);
     for (int i = 0; i < 120 && client.eval("found === null") == true; ++i) step(1);
     REQUIRE(client.eval("found === null") == false);
     REQUIRE(client.eval("found.length") == 1);

@@ -108,8 +108,7 @@ void Replication::set_listen_port(std::uint16_t port) { s_->listenPort = port; }
 std::uint16_t Replication::listen_port() const { return s_->listenPort; }
 
 bool Replication::has_room() const {
-    return std::any_of(s_->links.begin(), s_->links.end(),
-                       [](const Link& l) { return l.relay && l.failure.empty(); });
+    return std::any_of(s_->links.begin(), s_->links.end(), [](const Link& l) { return l.relay && l.failure.empty(); });
 }
 
 void Replication::set_relay_dialer(RelayDialer dialer) { s_->relayDialer = std::move(dialer); }

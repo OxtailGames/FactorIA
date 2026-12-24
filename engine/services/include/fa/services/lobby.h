@@ -33,7 +33,7 @@ inline constexpr std::size_t kMaxKeyBytes = 64;
 inline constexpr std::size_t kMaxDataBytes = 2048;  // a lobby's data as JSON text
 inline constexpr std::size_t kMaxMemberDataBytes = 512;
 inline constexpr std::size_t kMaxChatBytes = 512;
-inline constexpr std::size_t kMaxListed = 50;       // lobbies of one list
+inline constexpr std::size_t kMaxListed = 50;         // lobbies of one list
 inline constexpr std::size_t kMaxAddressBytes = 256;  // of the way into a started game
 // A lobby's code: the letters of a relay's room codes, none that reads like another.
 inline constexpr std::string_view kCodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";

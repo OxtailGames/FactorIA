@@ -59,9 +59,9 @@ struct LobbyRig {
         Player& player = *players.back();
         UdpConfig config;
         config.gameVersion = lobby::kTransportVersion;
-        auto made = UdpTransport::connect(
-            network.open(*Address::parse("198.51.100." + std::to_string(++homes) + ":5000")), relayAt, std::nullopt,
-            config);
+        auto made =
+            UdpTransport::connect(network.open(*Address::parse("198.51.100." + std::to_string(++homes) + ":5000")),
+                                  relayAt, std::nullopt, config);
         REQUIRE_MESSAGE(made.ok(), made.error().message);
         player.transport = std::move(*made);
         for (int i = 0; i < 600 && !player.connected; ++i) step();

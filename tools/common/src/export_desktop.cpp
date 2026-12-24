@@ -794,7 +794,8 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
                                 "-macos.pkg, which publish.appstore uploads (export.macos.buildNumber / "
                                 "usesNonExemptEncryption / entitlements are the store's settings; "
                                 "docs/EXPORTING.md, \"Mac App Store\")"};
-        if (const NetworkPolicy network = project_network(p.dir); network.declared() || network.lan || !network.relay.empty())
+        if (const NetworkPolicy network = project_network(p.dir);
+            network.declared() || network.lan || !network.relay.empty())
             report.nextSteps.push_back(
                 std::string("The Mac App Store sandbox cuts the network off unless the signature asks for it: ") +
                 "sign.macos with \"distribution\":\"appStore\" adds com.apple.security.network.client" +

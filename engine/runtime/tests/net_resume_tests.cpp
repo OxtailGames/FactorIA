@@ -161,8 +161,8 @@ struct Rig {
         node->net = &Replication::of(node->engine);
         node->net->set_clock([this] { return now; });
         node->net->add_listener([this, n = node.get()](const NetEvent& event) {
-            if (const char* name = name_of(event.type)) n->events.push_back(name + std::string(" ") +
-                                                                           std::to_string(event.peer));
+            if (const char* name = name_of(event.type))
+                n->events.push_back(name + std::string(" ") + std::to_string(event.peer));
             if (event.type == NetEvent::Type::Disconnected) lost = event.text;
         });
         node->engine.step(1);
@@ -221,8 +221,7 @@ TEST_CASE("net resume: a client that drops comes back by itself with its number 
     const std::uint32_t peer = client.net->local_peer();
     REQUIRE(peer != 0);
     REQUIRE(rig.server->net->set_owner(rig.server->engine.world().find_by_id("car"), peer));
-    const std::string gold =
-        rig.server->eval("world.spawnPrefab('prefabs/coin.prefab.json').id").get<std::string>();
+    const std::string gold = rig.server->eval("world.spawnPrefab('prefabs/coin.prefab.json').id").get<std::string>();
     REQUIRE(rig.until([&] { return client.networked(gold.c_str()) != nullptr; }));
 
     rig.cut(client);
@@ -324,8 +323,8 @@ TEST_CASE("net resume: a place is kept for reconnectSeconds, then the client is 
 
     rig.step(180);
     CHECK(rig.server->count("left " + std::to_string(peer)) == 1);
-    CHECK(rig.server->networked("car")->owner == 0);            // "keep", the default
-    CHECK(world.find_by_id("kart") == kNullEntity);             // "despawn"
+    CHECK(rig.server->networked("car")->owner == 0);  // "keep", the default
+    CHECK(world.find_by_id("kart") == kNullEntity);   // "despawn"
     CHECK(client.net->role() == SessionRole::Off);
     CHECK(rig.lost.find("could not connect again in 3 s: the network is off") == 0);
     CHECK(client.count("disconnected 0") == 1);

@@ -3360,7 +3360,7 @@
       },
       {
         "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
-        "doc": "Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.isJoined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client."
+        "doc": "Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.joined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client."
       },
       {
         "sig": "on(event: \"netReconnected\", fn: (e: { readonly peer: number }) => void): () => void",

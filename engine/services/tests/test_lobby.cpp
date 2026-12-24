@@ -73,8 +73,9 @@ TEST_CASE("net lobby: made, listed, joined by id and by code, private ones by th
     const u64 a = rig.open(), b = rig.open(), c = rig.open(), other = rig.open("com.example.other");
 
     CHECK(code_of(rig.ask(a, op("setData"))) == "notInLobby");
-    const Json made = rig.ask(a, op("create", {{"name", "Arena"}, {"player", "Ana"}, {"maxPlayers", 2},
-                                               {"data", {{"map", "docks"}, {"level", 3}}}}));
+    const Json made = rig.ask(
+        a, op("create",
+              {{"name", "Arena"}, {"player", "Ana"}, {"maxPlayers", 2}, {"data", {{"map", "docks"}, {"level", 3}}}}));
     REQUIRE(made.value("op", "") == "ok");
     CHECK(made["you"] == 1);
     CHECK(made["lobby"]["owner"] == 1);
@@ -181,14 +182,13 @@ TEST_CASE("net lobby: a server with a token asks for its proof to make one, and 
 TEST_CASE("net lobby: what comes from the network is bounded and refused, never trusted") {
     Rig rig;
     const u64 a = rig.open();
-    for (const std::string& text : {std::string("nonsense"), std::string("[1,2]"), std::string("{\"op\":5}"),
-                                    std::string(lobby::kMaxMessageBytes + 1, ' '), std::string(4000, '['),
-                                    std::string("{\"op\":\"create\",\"data\":{\"a\":{\"b\":1}}}"),
-                                    std::string("{\"op\":\"create\",\"maxPlayers\":1e300}"),
-                                    std::string("{\"op\":\"create\",\"maxPlayers\":2.5}"),
-                                    std::string("{\"op\":\"create\",\"name\":\"\\n\"}"),
-                                    std::string("{\"op\":\"join\",\"id\":-1}"),
-                                    std::string("{\"op\":\"list\",\"limit\":0}")}) {
+    for (const std::string& text :
+         {std::string("nonsense"), std::string("[1,2]"), std::string("{\"op\":5}"),
+          std::string(lobby::kMaxMessageBytes + 1, ' '), std::string(4000, '['),
+          std::string("{\"op\":\"create\",\"data\":{\"a\":{\"b\":1}}}"),
+          std::string("{\"op\":\"create\",\"maxPlayers\":1e300}"),
+          std::string("{\"op\":\"create\",\"maxPlayers\":2.5}"), std::string("{\"op\":\"create\",\"name\":\"\\n\"}"),
+          std::string("{\"op\":\"join\",\"id\":-1}"), std::string("{\"op\":\"list\",\"limit\":0}")}) {
         rig.now += 1'000'000;
         const std::size_t before = rig.heard[a].size();
         rig.raw(a, text);

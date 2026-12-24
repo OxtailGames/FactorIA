@@ -65,7 +65,7 @@ inline constexpr int kMaxReconnectSeconds = 600;
 // The secret a client shows to take its place back.
 using ResumeToken = std::array<std::uint8_t, 16>;
 
-struct PeerResume {  // the server's, per peer
+struct PeerResume {             // the server's, per peer
     std::uint32_t seconds = 0;  // how long its place is kept; 0 = not at all
     ResumeToken token{};
     std::optional<ResumeToken> previous;  // until the client shows it has the new one

@@ -200,8 +200,7 @@ void client_resume_update(State& s) {
     // Once the server has answered, the connection's own timeouts are what watch it.
     if (!r.reconnecting || c.welcomed) return;
     const std::uint64_t step = waited(r.clockUs, s.now());
-    if (step >= r.leftUs)
-        return s.lost("could not connect again in " + std::to_string(r.seconds) + " s: " + r.why);
+    if (step >= r.leftUs) return s.lost("could not connect again in " + std::to_string(r.seconds) + " s: " + r.why);
     r.leftUs -= step;
     r.waitUs -= std::min(r.waitUs, step);
     if (!s.links.empty() || r.waitUs > 0) return;

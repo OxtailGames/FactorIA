@@ -208,8 +208,8 @@ double search_seconds(const Json& a) {
 std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
     const Engine::Impl& I = engine.runtime_impl();
     check_lan_allowed(I, "net.discover");
-    auto browser = net::lan::Browser::open(I.project.id, net::lan::kDefaultPort,
-                                           net::Replication::of(engine).lan_system());
+    auto browser =
+        net::lan::Browser::open(I.project.id, net::lan::kDefaultPort, net::Replication::of(engine).lan_system());
     if (!browser) failed("net.discover", browser.error());
     return std::move(browser.value());
 }
@@ -247,8 +247,8 @@ Json net::host_session(Engine& engine, const Json& a) {
                                "Pass {\"lan\": {}}, or {\"lan\": {\"name\": \"Ana's game\", \"extra\": \"ctf\"}}.");
         check_args_known(v, {"name", "extra"}, "net.host: lan");
         advert.name = text_arg(v, "name", cut_utf8(I.project.name, net::lan::kMaxNameBytes), "net.host: lan");
-        advert.extra = v.contains("extra") && v["extra"] == "" ? std::string()
-                                                                : text_arg(v, "extra", "", "net.host: lan");
+        advert.extra =
+            v.contains("extra") && v["extra"] == "" ? std::string() : text_arg(v, "extra", "", "net.host: lan");
         advert.version = cut_utf8(I.project.version, net::lan::kMaxVersionBytes);
         check_lan_allowed(I, "net.host");
     }
@@ -261,9 +261,8 @@ Json net::host_session(Engine& engine, const Json& a) {
     // A way in added to a running server takes its options.
     net::ServerOptions options;
     if (const net::ServerOptions* first = session.hosted_options()) options = *first;
-    options.radius = object && a.contains("radius")
-                         ? static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"))
-                         : options.radius;
+    options.radius = object && a.contains("radius") ? static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"))
+                                                    : options.radius;
     options.maxPeers = whole_arg(a, "maxPeers", options.maxPeers, 1, 256, "net.host");
     options.maxBytesPerSecond =
         static_cast<std::size_t>(whole_arg(a, "kilobytesPerSecond", static_cast<int>(options.maxBytesPerSecond / 1024u),
@@ -273,8 +272,8 @@ Json net::host_session(Engine& engine, const Json& a) {
     options.reconnectSeconds = whole_arg(a, "reconnectSeconds", options.reconnectSeconds, 0, 600, "net.host");
 
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
-    const bool listens = (object && (a.contains("port") || a.contains("address"))) ||
-                         (lan ? session.listen_port() == 0 : relay.empty());
+    const bool listens =
+        (object && (a.contains("port") || a.contains("address"))) || (lan ? session.listen_port() == 0 : relay.empty());
     const u16 port = static_cast<u16>(whole_arg(a, "port", kDefaultPort, 0, 65535, "net.host"));
     // Who searches the local network has to be able to arrive.
     const std::string where = text_arg(a, "address", lan ? "*" : "127.0.0.1", "net.host");
@@ -372,8 +371,9 @@ Json net::join_session(Engine& engine, const Json& a) {
     }
     net::Replication& session = net::Replication::of(engine);
     // Kept by the session: a client whose connection is lost connects the same way again.
-    const net::TransportFactory connect = [target, key, config = udp_config(I), dialer = session.relay_dialer()]()
-        -> Result<std::unique_ptr<net::Transport>> {
+    const net::TransportFactory connect = [target, key, config = udp_config(I),
+                                           dialer =
+                                               session.relay_dialer()]() -> Result<std::unique_ptr<net::Transport>> {
         if (target.relay.empty()) {
             auto made = net::connect_udp(target.server, key, config);
             if (!made) return made.error();
@@ -443,7 +443,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.discover", "Looks for games of this project on the local network and lists those that answered.",
          "Waits `seconds`, then returns {games: [{name, players, maxPlayers, version, extra, address}]}; `address` "
-         "joins with net.join. A host answers when it was started with `lan`. Example: net.discover {}" FA_COMMAND_DETAILS
+         "joins with net.join. A host answers when it was started with `lan`. Example: net.discover "
+         "{}" FA_COMMAND_DETAILS
          "Scripts have net.discover, which does not stop the game. A web build cannot search; phones need "
          "network.lan in factoria.json. See docs/NETWORKING_REALTIME.md.",
          parse_schema(R"({"type":"object","properties":{

@@ -26,7 +26,8 @@ Command make_relay_command() {
     Command c;
     c.name = "relay";
     c.summary = "Run a relay: rooms by code for games whose host and players cannot reach each other.";
-    c.usage = "[--host ADDR] [--port N] [--web-port N | --no-web] [--token-file FILE] [--origins LIST] [--lobbies] [--json]";
+    c.usage =
+        "[--host ADDR] [--port N] [--web-port N | --no-web] [--token-file FILE] [--origins LIST] [--lobbies] [--json]";
     c.details =
         "Starts `net.serve_relay` and stays until Ctrl+C or SIGTERM. Games reach it over UDP (RelayOptions::server\n"
         "\"host:7778\") or, on the web, over WebSocket (\"wss://host\", with a TLS terminator in front of port 7779).\n"

@@ -132,14 +132,16 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanPurpose", "lanIosMulticast", "lobbies", "relay"};
+    const std::vector<std::string> known = {"hosts",           "purpose", "lan",  "lanPurpose",
+                                            "lanIosMulticast", "lobbies", "relay"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
-        p.issue("/network/" + it.key(),
-                "unknown key " + in_quotes(it.key()) +
-                    "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", \"lobbies\" "
+        p.issue(
+            "/network/" + it.key(),
+            "unknown key " + in_quotes(it.key()) +
+                "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", \"lobbies\" "
                 "and \"relay\"",
-                did_you_mean(it.key(), known), true);
+            did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
         if (!it->is_string())
@@ -180,8 +182,8 @@ NetworkParse parse_network(const Json& section) {
     }
     if (auto it = section.find("relay"); it != section.end()) {
         const std::string value = it->is_string() ? it->get<std::string>() : std::string();
-        const bool spaces = std::any_of(value.begin(), value.end(),
-                                        [](char c) { return static_cast<unsigned char>(c) <= ' '; });
+        const bool spaces =
+            std::any_of(value.begin(), value.end(), [](char c) { return static_cast<unsigned char>(c) <= ' '; });
         if (value.empty() || value.size() > 256 || spaces)
             p.issue("/network/relay",
                     "must be the address of your relay, got " +

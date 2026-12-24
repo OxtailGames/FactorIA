@@ -14,13 +14,14 @@ namespace {
 constexpr int kMaxDepth = 4;  // a message, its data, and the flat values in it; one more for "join"
 constexpr double kMessagesPerSecond = 20, kMessageBurst = 40;
 constexpr double kChatPerSecond = 5, kChatBurst = 10;
-constexpr double kTriesPerMinute = 30;  // joins tried per host
+constexpr double kTriesPerMinute = 30;                        // joins tried per host
 constexpr double kChangesPerSecond = 10, kChangeBurst = 100;  // of one lobby, by all its members
 
 // The idle time of a lobby is the server's, not the game's: a monotonic clock.
 u64 now_us() {
-    return u64(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
-                   .count());
+    return u64(
+        std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
 }
 
 std::string dump(const Json& value) { return value.dump(-1, ' ', false, Json::error_handler_t::replace); }
@@ -366,7 +367,8 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             if (found != codes_.end()) id = found->second;
         } else {
             const auto it = message.find("id");
-            if (it == message.end() || !it->is_number_unsigned()) return bad("join takes the id or the code of a lobby");
+            if (it == message.end() || !it->is_number_unsigned())
+                return bad("join takes the id or the code of a lobby");
             const auto found = lobbies_.find(it->get<u64>());
             // A private lobby is joined by its code only: ids can be counted through.
             if (found != lobbies_.end() && found->second.listed) id = found->first;
@@ -402,8 +404,8 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             return entered(found, Json::object({{"created", false}}));
         }
         if (!token_given(peer, message)) return deny(connection, rid, badToken);
-        const u64 id = make(peer, "Quick match", true,
-                            players != 0 ? static_cast<int>(players) : kDefaultPlayers, std::move(data), nowUs);
+        const u64 id = make(peer, "Quick match", true, players != 0 ? static_cast<int>(players) : kDefaultPlayers,
+                            std::move(data), nowUs);
         if (id == 0) return deny(connection, rid, busy);
         enter(id, connection, peer, std::move(player), std::move(memberData), nowUs);
         return entered(id, Json::object({{"created", true}}));
