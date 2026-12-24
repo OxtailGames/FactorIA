@@ -609,7 +609,7 @@ void NetMatch::watch_players() {
         if (p == me_ || t.dropStep != kNever) continue;
         const std::uint64_t quiet = now - std::min(now, t.advancedUs);
         const bool holding = stalledSinceUs_ != 0 && t.have() == all;
-        if (holding && quiet > kLagUs && now - t.laggingToldUs > kLagAgainUs) {
+        if (holding && quiet > kLagUs && (t.laggingToldUs == 0 || now - t.laggingToldUs > kLagAgainUs)) {
             t.laggingToldUs = now;
             s_.emit({NetEvent::Type::Lagging, static_cast<std::uint32_t>(p), kNullEntity, 0, {}});
             flush_scripts(s_);

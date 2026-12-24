@@ -85,8 +85,10 @@ const char* kRules = R"JS(
 import { Behaviour, game, net } from "factoria";
 export default class Rules extends Behaviour {
   log = "";
+  lags = "";
   roll = 0;
   onStart() {
+    game.on("netLagging", ({ player }) => { this.lags += player + ";"; });
     game.on("netStart", () => { this.log += "start;"; });
     game.on("netCommand", ({ player, name, args }) => {
       this.log += player + ":" + name + ":" + args.n + ";";
@@ -167,10 +169,12 @@ struct Rig {
         node->net->set_clock([this] { return now; });
         return node;
     }
-    explicit Rig(SessionMode mode, int players = 2) {
+    // `setup` changes the project before any machine reads it.
+    explicit Rig(SessionMode mode, int players = 2, void (*setup)(const Project&) = nullptr) {
         match.mode = mode;
         match.players = players;
         match.seed = 42;
+        if (setup) setup(project);
         server = start();
     }
 
@@ -561,4 +565,91 @@ TEST_CASE("net match: a spectator is kept as far behind as was asked, and a repl
     REQUIRE(replicated.until([&] { return viewer.net->role() == SessionRole::Off; }, 300));
     const auto info = viewer.engine.commands().call("net.info", Json::object());
     CHECK(info.result.value("disconnected", "").find("join it as a player") != std::string::npos);
+}
+
+// A strategy game's worth of units, ordered about by commands: the scene and the rules of the two tests below.
+const char* kArmy = R"JS(
+import { Behaviour, game, world } from "factoria";
+export default class Army extends Behaviour {
+  targets = [];
+  orders = 0;
+  onStart() {
+    game.on("netCommand", ({ name, args }) => {
+      if (name !== "move") return;
+      this.orders++;
+      for (let i = args.from; i < args.from + args.count; i++) this.targets[i] = [args.x, args.y];
+    });
+  }
+  onFixedUpdate(dt) {
+    for (let i = 0; i < 200; i++) {
+      const to = this.targets[i];
+      if (!to) continue;
+      const t = world.find("u" + i).transform;
+      const dx = to[0] - t.position.x, dy = to[1] + (i % 10) - t.position.y;
+      const far = Math.sqrt(dx * dx + dy * dy);
+      if (far > 1) {
+        t.position.x += dx / far * 60 * dt;
+        t.position.y += dy / far * 60 * dt;
+      }
+    }
+  }
+}
+)JS";
+
+void army(const Project& project) {
+    std::string scene = R"({"format":"factoria.scene/1","entities":[{"id":"cam","components":{"Camera":{}}},
+      {"id":"rules","components":{"Script":{"path":"scripts/army.js"}}})";
+    for (int i = 0; i < 200; ++i)
+        scene += R"(,{"id":"u)" + std::to_string(i) + R"(","components":{"Transform":{"position":[)" +
+                 std::to_string((i % 20) * 8 - 80) + "," + std::to_string((i / 20) * 8 - 40) + ",0]}}}";
+    project.write("scenes/ring.scene.json", scene + "]}");
+    project.write("scripts/army.js", kArmy);
+}
+
+TEST_CASE("net match: two hundred units move by a few commands, the same on three machines over a bad link") {
+    Rig rig(SessionMode::Lockstep, 3, army);
+    Node& second = rig.connect(link_of(80, 0.05), 3);
+    Node& third = rig.connect(link_of(150, 0.1), 4);
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    int sent = 0;
+    for (int f = 0; f < 600; ++f) {
+        if (f % 60 == 5) {
+            Node& who = f % 180 == 5 ? *rig.server : f % 180 == 65 ? second : third;
+            who.eval("net.command('move', { from: " + std::to_string((f / 60) * 17) + ", count: 40, x: " +
+                     std::to_string(f % 7 * 20 - 60) + ", y: " + std::to_string(f % 5 * 20 - 40) + " })");
+            ++sent;
+        }
+        rig.step();
+    }
+    rig.step(240);
+    for (Node* other : {&second, &third}) {
+        rig.check_same(*rig.server, *other);
+        CHECK(other->eval("world.find('rules').behaviour.orders").get<int>() == sent);
+        for (const char* unit : {"u0", "u57", "u170"}) CHECK(other->x(unit) == doctest::Approx(rig.server->x(unit)));
+    }
+    CHECK(rig.server->x("u0") != doctest::Approx(-80.0f));
+    CHECK(rig.server->stat("step") > 400);
+}
+
+TEST_CASE("net match: a player that stops answering is named to the others, then dropped and the match goes on") {
+    Rig rig(SessionMode::Lockstep, 3);
+    rig.match.dropSeconds = 3;
+    Node& second = rig.connect(link_of(20, 0.0), 3);
+    rig.connect(link_of(20, 0.0), 4);
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(60);
+    std::unique_ptr<Node> frozen = std::move(rig.clients.back());  // nothing steps it any more
+    rig.clients.pop_back();
+    const int who = frozen->stat("player");
+    const std::string lagged = std::to_string(who) + ";";
+    rig.step(120);
+    CHECK(rig.server->eval("world.find('rules').behaviour.lags").get<std::string>() == lagged);
+    CHECK(second.eval("world.find('rules').behaviour.lags").get<std::string>() == lagged);
+    const int stalled = rig.server->stat("step");
+    rig.step(300);
+    INFO(rig.server->info().dump() << second.info().dump());
+    CHECK(rig.server->info().value("dropped", Json::array()) == Json::array({who}));
+    CHECK(second.info().value("dropped", Json::array()) == Json::array({who}));
+    CHECK(rig.server->stat("step") > stalled + 100);
+    rig.check_same(*rig.server, second);
 }
