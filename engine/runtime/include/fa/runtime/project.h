@@ -206,8 +206,8 @@ struct ProjectSettings {
     // to. `present` also asks the web and phones for script memory that snapshots can copy.
     struct RewindSettings {
         bool present = false;
-        double seconds = 0.0;    // 0: no ring, and then nothing is captured unless play.snapshot asks
-        int every = 30;          // fixed steps between two captures of the ring
+        double seconds = 0.0;     // 0: no ring, and then nothing is captured unless play.snapshot asks
+        int every = 30;           // fixed steps between two captures of the ring
         double memoryMB = 128.0;  // what the ring may hold; the oldest goes first
     };
     RewindSettings rewind;

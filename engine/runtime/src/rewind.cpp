@@ -135,9 +135,8 @@ void PlayRewind::frame_ran() {
             if (!old && !full) break;
             if (full && !warnedBudget_) {
                 warnedBudget_ = true;
-                FA_WARN("rewind",
-                        "the ring is full before runtime.rewind.seconds: it reaches back less. Raise "
-                        "runtime.rewind.memoryMB or \"every\".");
+                FA_WARN("rewind", "the ring is full before runtime.rewind.seconds: it reaches back less. Raise "
+                                  "runtime.rewind.memoryMB or \"every\".");
             }
             drop_oldest();
             dropped = true;
@@ -150,9 +149,10 @@ void PlayRewind::frame_ran() {
     asked.swap(requests_);
     if (!asked.empty() && ScriptSnapshotAccess::running(I.scripts)) {
         // The frame was stepped by a script (a test's game.step): its stack is what a restore would replace.
-        FA_ERROR("rewind",
-                 "cannot capture or restore the game while a script is stepping it (game.step in a factoria test): drive "
-                 "the game from outside with the play.snapshot and play.restore commands");
+        FA_ERROR(
+            "rewind",
+            "cannot capture or restore the game while a script is stepping it (game.step in a factoria test): drive "
+            "the game from outside with the play.snapshot and play.restore commands");
         return;
     }
     for (const Request& r : asked) {
@@ -186,7 +186,8 @@ Result<Json> PlayRewind::snapshot(const std::string& name) {
     if (at == named_.end() && named_.size() >= kMaxNamed)
         return Error{std::format("there are already {} snapshots", kMaxNamed),
                      "drop one with play.forget {\"name\": ...} or all with play.forget {\"all\": true}"};
-    std::unique_ptr<EngineSnapshot> shot = at == named_.end() ? std::make_unique<EngineSnapshot>() : std::move(at->second);
+    std::unique_ptr<EngineSnapshot> shot =
+        at == named_.end() ? std::make_unique<EngineSnapshot>() : std::move(at->second);
     if (at != named_.end()) named_.erase(at);
     if (Result<void> ok = I.self->capture(*shot); !ok) return ok.error();
 
@@ -277,11 +278,11 @@ Result<Json> PlayRewind::to_step(std::uint64_t step) {
         return Error{std::format("step {} has not happened yet (the game is at {})", step, I.fixedStep),
                      "rewind goes back only"};
     if (keys_.empty() || step < keys_.front().snapshot->step())
-        return Error{
-            std::format("the ring does not reach back to step {}", step),
-            keys_.empty() ? "it holds nothing yet" + (unavailable_.empty() ? "" : ": " + unavailable_)
-                          : std::format("the oldest step it can return to is {} (runtime.rewind.seconds and memoryMB)",
-                                        keys_.front().snapshot->step())};
+        return Error{std::format("the ring does not reach back to step {}", step),
+                     keys_.empty()
+                         ? "it holds nothing yet" + (unavailable_.empty() ? "" : ": " + unavailable_)
+                         : std::format("the oldest step it can return to is {} (runtime.rewind.seconds and memoryMB)",
+                                       keys_.front().snapshot->step())};
     if (step == I.fixedStep) return Json::object({{"step", step}, {"time", round4(I.world.time())}, {"replayed", 0}});
 
     std::size_t at = keys_.size() - 1;

@@ -97,7 +97,7 @@ void EngineSnapshot::Data::take(Engine::Impl& I) {
     input = I.input;
     ui.copy_state_from(I.ui);
     I.audio.capture(audio);
-    sceneProps = I.sceneProps;
+    if (sceneProps != I.sceneProps) sceneProps = I.sceneProps;  // a Json copy allocates even when nothing changed
     dialogueSeen = I.dialogueSeen;
     I.crowds.save(crowds);
     wheelsHanded = I.vehicles.handed_;
@@ -121,7 +121,7 @@ void EngineSnapshot::Data::put(Engine::Impl& I, const RestoreOptions& options) c
     I.accumulator = accumulator;
     I.interpAlpha = interpAlpha;
     I.fixedStep = step;
-    I.sceneProps = sceneProps;
+    if (I.sceneProps != sceneProps) I.sceneProps = sceneProps;
     I.dialogueSeen = dialogueSeen;
 
     if (options.devices) {

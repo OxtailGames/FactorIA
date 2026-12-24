@@ -365,9 +365,9 @@ struct Engine::Impl {
     double lastRenderDt = 0.0;
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;
-    std::uint64_t sceneSerial = 0;  // counts scene loads: a snapshot of another scene cannot be restored
+    std::uint64_t sceneSerial = 0;       // counts scene loads: a snapshot of another scene cannot be restored
     std::unique_ptr<PlayRewind> rewind;  // play.snapshot, play.restore and the ring of runtime.rewind
-    bool resimulating = false;  // steps already run are played again: nothing towards the outside happens twice
+    bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =
@@ -445,7 +445,7 @@ struct Engine::Impl {
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
     void frame_begin(double dt, bool profiled, int fixedSteps);  // profiled: not a frame nested in another one
-    void simulate_step();                        // one fixed step
+    void simulate_step();                                        // one fixed step
     void frame_end(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
     // Moves the origin by `offset` (a whole multiple of the project's step per axis): World::rebase (Transforms, particles, queued

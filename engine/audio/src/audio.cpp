@@ -517,7 +517,7 @@ struct Audio::Impl {
     // ---- steps played again (Audio::restore, set_replaying)
     bool replaying = false;
     std::map<VoiceId, VoiceId> alias;  // the id a restored script holds -> the voice that plays it now
-    std::vector<VoiceId> parked;       // loops started after the restored capture: stopped unless the replay starts them
+    std::vector<VoiceId> parked;  // loops started after the restored capture: stopped unless the replay starts them
 
     MusicRt* music_find(const World& world, Entity e);
     MusicRt& music_get(World& world, Entity e);

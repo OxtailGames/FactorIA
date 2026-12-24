@@ -23,8 +23,8 @@ public:
     EngineSnapshot(EngineSnapshot&&) noexcept;
     EngineSnapshot& operator=(EngineSnapshot&&) noexcept;
 
-    bool empty() const;         // nothing is captured in it (or the last capture into it failed)
-    std::size_t bytes() const;  // the memory the captured state takes, approximately
+    bool empty() const;          // nothing is captured in it (or the last capture into it failed)
+    std::size_t bytes() const;   // the memory the captured state takes, approximately
     std::uint64_t step() const;  // the fixed step it was taken before (Engine::fixed_step)
     double time() const;         // World::time() then
 

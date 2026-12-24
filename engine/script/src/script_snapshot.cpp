@@ -102,13 +102,14 @@ std::size_t ScriptImage::bytes() const {
 
 namespace {
 Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
-    const std::string head = std::string("cannot ") + what + " the scripts: ";
-    if (!I.initialized) return Error{head + "they are not initialized", "call ScriptSystem::init first"};
+    // Built only for a refusal: a capture that goes ahead allocates nothing here.
+    const auto head = [what] { return std::string("cannot ") + what + " the scripts: "; };
+    if (!I.initialized) return Error{head() + "they are not initialized", "call ScriptSystem::init first"};
     if (!I.arena)
-        return Error{head + "their heap cannot be copied in this run",
+        return Error{head() + "their heap cannot be copied in this run",
                      "ask for snapshots before the scripts start: ScriptSystem::set_snapshots(true)"};
-    if (I.debugger) return Error{head + "a debugger is attached", "it holds values of the heap: run without it"};
-    if (!I.guards.empty() || I.frameDepth != 0) return Error{head + "a script is running", "do it between frames"};
+    if (I.debugger) return Error{head() + "a debugger is attached", "it holds values of the heap: run without it"};
+    if (!I.guards.empty() || I.frameDepth != 0) return Error{head() + "a script is running", "do it between frames"};
     return {};
 }
 }  // namespace
@@ -230,8 +231,8 @@ Json ScriptSnapshotAccess::kept_state(ScriptSystem& scripts) {
         const JsVal marked(I.ctx, JS_GetPropertyStr(I.ctx, type.get(), "keepOnRestore"));
         if (JS_IsUndefined(marked.get())) continue;
         const Json names = I.to_json(marked.get());
-        const bool strings = names.is_array() && std::all_of(names.begin(), names.end(),
-                                                             [](const Json& n) { return n.is_string(); });
+        const bool strings =
+            names.is_array() && std::all_of(names.begin(), names.end(), [](const Json& n) { return n.is_string(); });
         if (!strings) {
             FA_WARN("rewind",
                     "{}: {}.keepOnRestore is an array of property names, e.g. static keepOnRestore = [\"rewindsLeft\"]",
@@ -405,10 +406,13 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
     // and take the captured ones without duplicating them (the image already counts those holders).
     for (auto& b : I.behaviours) b->instance.release();
     for (auto& [name, v] : I.namespaces) v.release();
-    I.byEntity.clear();
-    I.behaviours.clear();
-    for (const auto& s : d.behaviours) {
-        auto b = std::make_unique<Behaviour>();
+    // The holders and the nodes of both maps are used again, so a restore of the same game allocates nothing here.
+    for (auto& [bits, b] : I.byEntity) b = nullptr;
+    I.behaviours.resize(d.behaviours.size());
+    for (std::size_t i = 0; i < d.behaviours.size(); ++i) {
+        const auto& s = d.behaviours[i];
+        if (!I.behaviours[i]) I.behaviours[i] = std::make_unique<Behaviour>();
+        Behaviour* b = I.behaviours[i].get();
         b->entity = s.entity;
         b->path = s.path;
         b->className = s.className;
@@ -419,11 +423,14 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
         b->faulted = s.faulted;
         b->ending = s.ending;
         b->dead = s.dead;
-        if (s.indexed) I.byEntity[s.entity.bits()] = b.get();
-        I.behaviours.push_back(std::move(b));
+        if (s.indexed) I.byEntity[s.entity.bits()] = b;
     }
-    I.namespaces.clear();
-    for (const auto& [name, v] : d.namespaces) I.namespaces.emplace(name, v.in(I.ctx));
+    std::erase_if(I.byEntity, [](const auto& e) { return e.second == nullptr; });
+    for (const auto& [name, v] : d.namespaces) I.namespaces[name] = v.in(I.ctx);
+    if (I.namespaces.size() != d.namespaces.size())  // a module loaded since the capture
+        std::erase_if(I.namespaces, [&d](const auto& e) {
+            return std::ranges::none_of(d.namespaces, [&e](const auto& kept) { return kept.first == e.first; });
+        });
     for (const auto& t : d.tools) {
         ToolEntry& entry = I.tools.find(t.name)->second;
         entry.fn.release();

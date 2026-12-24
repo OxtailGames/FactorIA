@@ -39,6 +39,7 @@
 #include <array>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -904,7 +905,9 @@ private:
     std::vector<float> vibrations_;
     std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
-    Json projectActions_;                             // what the last set_actions() was given (reset_bindings)
+    // What the last set_actions() was given (reset_bindings). Shared and never changed in place: copying an Input, which
+    // a game snapshot does every time, then allocates nothing for it.
+    std::shared_ptr<const Json> projectActions_ = std::make_shared<const Json>();
     std::map<std::string, KeyScheme> schemes_;        // the built-in schemes and the project's
     ActionTable padDefaults_;                         // per action: the project's pad bindings
     std::map<std::string, ActionTable> keyDefaults_;  // per scheme, per action: the default key bindings

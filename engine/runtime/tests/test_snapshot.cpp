@@ -397,13 +397,9 @@ export default class Game extends Behaviour {
 
 }  // namespace
 
-TEST_CASE("rewind ring: any step it reaches is the game of that step") {
-    rewind_at_random(false);
-}
+TEST_CASE("rewind ring: any step it reaches is the game of that step") { rewind_at_random(false); }
 
-TEST_CASE("rewind ring: with frames of 0 to 3 steps") {
-    rewind_at_random(true);
-}
+TEST_CASE("rewind ring: with frames of 0 to 3 steps") { rewind_at_random(true); }
 
 TEST_CASE("play.snapshot and play.restore by name, and what they refuse") {
     Game g;

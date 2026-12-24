@@ -18,8 +18,10 @@ Json answer(Result<Json> r) {
 void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
     I.commands.add(
         {"play.snapshot", "Keep the running game as it is now, under a name, to go back to it with play.restore.",
-         "Keeps in memory everything the game carries from one step to the next: entities and components, physics, script "
-         "variables, timers, tweens and pending promises, input and looping sounds. Not a save game: it lives while the "
+         "Keeps in memory everything the game carries from one step to the next: entities and components, physics, "
+         "script "
+         "variables, timers, tweens and pending promises, input and looping sounds. Not a save game: it lives while "
+         "the "
          "scene runs. Taking a name that exists replaces it; at most 32. From a script (game.snapshot) it is taken at "
          "the end of the frame and the answer is {\"pending\": true}. Result: {name, step, time, bytes, issues: what a "
          "replay would not repeat, each with its fix}. Refused while a tilemap.generate, level.assemble or async "
@@ -32,10 +34,13 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
 
     I.commands.add(
         {"play.restore", "Take the running game back: to a snapshot by name, or to an earlier step of runtime.rewind.",
-         "Give exactly one of `name` (a play.snapshot), `secondsAgo` or `step` (both need factoria.json runtime.rewind; "
+         "Give exactly one of `name` (a play.snapshot), `secondsAgo` or `step` (both need factoria.json "
+         "runtime.rewind; "
          "`secondsAgo` stops at the oldest step kept and says \"clamped\"). The keys and buttons held now stay held. "
-         "Script log lines, one-shot sounds, rumble and requests to the outside are not repeated. game.on(\"restored\") "
-         "fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of a "
+         "Script log lines, one-shot sounds, rumble and requests to the outside are not repeated. "
+         "game.on(\"restored\") "
+         "fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of "
+         "a "
          "name drops the rewind past. Refused, changing nothing, after a scene change or a script reload since the "
          "capture. Example: play.restore {\"secondsAgo\":2}",
          parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
@@ -64,20 +69,20 @@ void register_rewind_commands(Engine& /*engine*/, Engine::Impl& I) {
                     parse_schema(R"({"type":"object","additionalProperties":false,"properties":{}})"), true, "game"},
                    [&I](const Json&) { return I.rewind->list(); });
 
-    I.commands.add(
-        {"play.forget", "Drop a snapshot, or all of them, and free its memory.",
-         "Give `name` or `all`: true. The past of runtime.rewind stays. Example: play.forget {\"all\":true}",
-         parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
+    I.commands.add({"play.forget", "Drop a snapshot, or all of them, and free its memory.",
+                    "Give `name` or `all`: true. The past of runtime.rewind stays. Example: play.forget {\"all\":true}",
+                    parse_schema(R"({"type":"object","additionalProperties":false,"properties":{
                "name":{"type":"string","description":"The snapshot to drop."},
                "all":{"type":"boolean","default":false,"description":"Drop every snapshot."}}})"),
-         false, "game"},
-        [&I](const Json& a) {
-            const bool all = a.value("all", false);
-            if (a.contains("name") == all)
-                throw CommandError("invalid_argument", "play.forget takes /name or /all: true, not both or none",
-                                   "e.g. play.forget {\"name\": \"before_jump\"}");
-            return answer(I.rewind->forget(a.value("name", std::string()), all));
-        });
+                    false, "game"},
+                   [&I](const Json& a) {
+                       const bool all = a.value("all", false);
+                       if (a.contains("name") == all)
+                           throw CommandError("invalid_argument",
+                                              "play.forget takes /name or /all: true, not both or none",
+                                              "e.g. play.forget {\"name\": \"before_jump\"}");
+                       return answer(I.rewind->forget(a.value("name", std::string()), all));
+                   });
 
     declare_command_capabilities(I.commands, {
                                                  {"play.snapshot", capability_sets::changes_state()},

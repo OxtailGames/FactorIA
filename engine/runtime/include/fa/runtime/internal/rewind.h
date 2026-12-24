@@ -32,7 +32,7 @@ public:
     explicit PlayRewind(Engine::Impl& engine) : I(engine) {}
 
     // ---- the loop (engine.cpp) ---------------------------------------------------------------------------------------
-    void frame_starts();  // between frames: a capture when one is due
+    void frame_starts();                                         // between frames: a capture when one is due
     void frame_input(double dt, int fixedSteps, bool bareStep);  // once this frame's input is in
     void frame_ran();  // between frames: what scripts asked for during the frame, and the ring's bounds
     void broken();     // the game was taken back by somebody else: the ring's past is not this game's any more

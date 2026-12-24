@@ -29,7 +29,7 @@ public:
     void clear(Audio* audio);
 
 private:
-    friend class EngineSnapshot;  // fa/runtime/snapshot.h
+    friend class EngineSnapshot;              // fa/runtime/snapshot.h
     static constexpr std::size_t kLoops = 7;  // 4 engine loops, squeal, gravel, wind
     struct Loop {
         std::uint64_t voice = 0;

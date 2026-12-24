@@ -22,7 +22,8 @@ using fa::test_sources::words;
 
 const char* const kHowTo =
     "Say what Engine::restore does with it: captured (copy it in EngineSnapshot::Data::take and put, src/snapshot.cpp, "
-    "or in the module's own capture), rebuilt (a cache the next step fills again from the World or from files: be sure of "
+    "or in the module's own capture), rebuilt (a cache the next step fills again from the World or from files: be sure "
+    "of "
     "it) or left (why it is not part of the game's state). Then list it here.";
 
 struct Group {
@@ -61,7 +62,9 @@ void check_named(const std::set<std::string>& in, const char* where, const char*
     }
 }
 
-std::string runtime_header(const char* name) { return code_of(std::string("engine/runtime/include/fa/runtime/") + name); }
+std::string runtime_header(const char* name) {
+    return code_of(std::string("engine/runtime/include/fa/runtime/") + name);
+}
 
 }  // namespace
 
@@ -99,13 +102,16 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime"},
          {"left: outside the game (a purchase or a sent message happened) or the player's choice",
           "platform websocketClient validatorTime i18n"},
-         {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played again",
+         {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played "
+          "again",
           "rewind resimulating"},
          {"left: the player's picture settings and what measures them",
-          "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource gpuFrameScratch "
+          "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource "
+          "gpuFrameScratch "
           "dynSettle dynFreezeS gpuMissFrames appliedProjectDynRes appliedProjectScreen appliedProjectLowRes latency "
           "appliedProjectLatency latencyProfileCache frameGenProfileCache frameGeneration appliedProjectFrameGen "
-          "rayTracing appliedProjectRayTracing pathTracer appliedProjectPathTracer injectedRefreshHz refreshGaveUpPolls "
+          "rayTracing appliedProjectRayTracing pathTracer appliedProjectPathTracer injectedRefreshHz "
+          "refreshGaveUpPolls "
           "refreshHz refreshSource refreshEstimator refreshPollS refreshPolled refreshPaced refreshDisplayW "
           "refreshDisplayH appliedProjectTooltip appliedProjectMirrorRtl appliedProjectUpscaler graphicsPreset "
           "graphicsLimits upscalerBeforePreset appliedProjectPreset applyingPreset appliedProjectUiScale"},
@@ -141,10 +147,10 @@ TEST_CASE("snapshot members: every system of the loop is accounted for") {
                   {"not a member", "operator"}});
 
     const std::string feel = body_of(runtime_header("vehicle_feel.h"), "VehiclePresentation");
-    check_listed("VehiclePresentation", feel,
-                 {{"left: the voices go on (their timers are reset); marks and dust are pictures of the time left",
-                   "cars_"},
-                  {"cleared", "compression_"}});
+    check_listed(
+        "VehiclePresentation", feel,
+        {{"left: the voices go on (their timers are reset); marks and dust are pictures of the time left", "cars_"},
+         {"cleared", "compression_"}});
     check_listed("VehiclePresentation::Car", body_of(feel, "Car"), {{"left", "loops seen low high rumbledAt"}});
     check_listed("VehiclePresentation::Loop", body_of(feel, "Loop"), {{"left", "clip voice retryAt silentSince"}});
     check_listed("WeatherAudio", body_of(runtime_header("weather_audio.h"), "WeatherAudio"),
@@ -163,19 +169,18 @@ TEST_CASE("snapshot members: every system of the loop is accounted for") {
     check_listed(
         "CrowdSystem::Impl::State", body_of(crowd, "State"),
         {{"captured (Saved)", saved},
-         {"rebuilt from the Crowd and the static colliders",
-          "gridSig goalSig grid solid cols rows blockedCells cs minX maxX minZ maxZ floorY spawnLo spawnHi fields goals "
-          "clipsKnown clipModel clipNames clipDuration"},
+         {"rebuilt from the Crowd and the static colliders", "gridSig goalSig grid solid cols rows blockedCells cs "
+                                                             "minX maxX minZ maxZ floorY spawnLo spawnHi fields goals "
+                                                             "clipsKnown clipModel clipNames clipDuration"},
          {"rebuilt: working arrays", "live goalScratch pos vel pref out before rad solver"},
          {"left: what the last update saw, and warnings said once",
           "stuckCount visible meanSpeed warnedCap warnedGrid warnedField warnedClips warnedRaster warnedSpawnArea "
           "warnedBounds warnedGoals warnedGoal"}});
 
     copied("followers_ step_ warnings_");
-    check_listed("SplineRuntime", body_of(runtime_header("spline_follower.h"), "SplineRuntime"),
-                 {{"captured", "followers_ step_ warnings_"},
-                  {"rebuilt", "curves_ bytes_"},
-                  {"left: a counter", "builds_"}});
+    check_listed(
+        "SplineRuntime", body_of(runtime_header("spline_follower.h"), "SplineRuntime"),
+        {{"captured", "followers_ step_ warnings_"}, {"rebuilt", "curves_ bytes_"}, {"left: a counter", "builds_"}});
 
     copied("states_ nextSeq_");
     check_listed("FootprintCache", body_of(runtime_header("footprints.h"), "FootprintCache"),
@@ -231,20 +236,21 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
          {"the restore's own: ids of loops started again, voices parked while steps are played again",
           "alias parked replaying"},
          {"left: the mixer, the device and the queue of commands to it",
-          "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays stagedKeys "
+          "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays "
+          "stagedKeys "
           "pendingEnds commandsDropped settingsDropped voicesStolen voicesRejected commandsCoalesced dropWarned "
           "keepWarned resyncVoices resyncBuses resyncMusic rejectWarned inited device autoAdvance manual web "
           "streamLogged streamService deviceRate deviceChannels carry lastPeak stamp tapUse paused svc"},
          {"left: caches and loads of files", "clips untraced jobsInFlight musicCache musicCacheBudget musicDeparted "
                                              "musicDevice musicEnts musicEpoch musicErrors musicLoads musicOrphans "
                                              "musicTally musicUse sceneMusic sceneMusicVolume videos videoScratch"},
-         {"left: the mix (bus volumes and mix snapshots stay as the game last set them)",
-          "bus snapshots snapshotName"},
+         {"left: the mix (bus volumes and mix snapshots stay as the game last set them)", "bus snapshots snapshotName"},
          {"left: what is heard now", "listenerVel lastListenerPos haveLastListener lastWorld clockWorld rayBudget "
                                      "rayReserved rayPlan occlusionProbe staleLogged hrtfWarned channelWarned "
                                      "failedLogged"},
          {"left: a recording of the output, the test log of plays and working buffers",
-          "rec recording recRate recRing recLostWarned recWarned shots shotCapWarned playLog playSeq playDropped nullBuf "
+          "rec recording recRate recRing recLostWarned recWarned shots shotCapWarned playLog playSeq playDropped "
+          "nullBuf "
           "ended"}});
 }
 

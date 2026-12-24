@@ -89,6 +89,19 @@ answers). After the restore the loops that should be playing play, and the other
 
 `play.restore` by name empties the ring (what it held led to another game). Going back by step drops what came after.
 
+## What it costs
+
+Measured in a Release build on an Apple M5 (other machines differ):
+
+| Scene | Capture | Restore | Restore + 8 steps | One capture takes |
+|---|---|---|---|---|
+| 18 entities, 16 bodies, a script | 0.15 ms | 0.15 ms | 0.3 ms | 4 MB |
+| 2,500 entities, 500 bodies, a crowd of 500, 50,000 script objects | 1.2 to 2.3 ms | 1.3 to 2.3 ms | 10 to 15 ms | 16 MB |
+
+The script heap is most of a small capture. With the defaults (a capture every half second at 60 Hz, 128 MB) the small
+scene keeps its 10 seconds in about 80 MB, and the large one reaches about 4 seconds: lower `seconds`, raise `every` or
+raise `memoryMB`.
+
 ## Timers and tweens on the fixed clock
 
 By default `this.every`, `this.after`, `this.wait` and tweens advance once per frame, so the step at which a timer fires

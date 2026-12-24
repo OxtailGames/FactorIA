@@ -56,13 +56,8 @@ struct TerrainKey {
     bool operator==(const TerrainKey&) const = default;
 };
 TerrainKey key_of(const TerrainHeights& h) {
-    return {h.id,
-            h.version,
-            h.holesVersion,
-            h.splat[0].version,
-            h.splat[1].version,
-            h.splat[0].serial,
-            h.splat[1].serial};
+    return {
+        h.id, h.version, h.holesVersion, h.splat[0].version, h.splat[1].version, h.splat[0].serial, h.splat[1].serial};
 }
 struct TerrainCopy {
     std::uint64_t entity = 0;
