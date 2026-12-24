@@ -47,10 +47,12 @@ void VehicleSystem::after_step(World& world, Physics& physics, const Input& inpu
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
     const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt)};
     for (const auto& family : families_) family->after_step(context);
+    if (!telemetry_.empty()) telemetry_.sample(world, physics, static_cast<float>(dt));
 }
 
 void VehicleSystem::clear() {
     for (const auto& family : families_) family->clear();
+    telemetry_.clear();
     wheels_.clear();
     handed_ = 0;
     surfacesBuilt_ = false;

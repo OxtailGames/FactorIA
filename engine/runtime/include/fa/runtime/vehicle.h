@@ -16,6 +16,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/physics/wheels.h"
+#include "fa/runtime/vehicle_telemetry.h"
 #include "fa/scene/surface.h"
 #include "fa/scene/water.h"
 #include "fa/scene/world.h"
@@ -66,6 +67,9 @@ public:
     // What vehicle.info answers for the vehicle on `e`.
     Json describe(const World& world, const Physics& physics, Entity e) const;
 
+    // The vehicles recorded step by step (fa/runtime/vehicle_telemetry.h).
+    VehicleTelemetry& telemetry() { return telemetry_; }
+
 private:
     std::vector<std::unique_ptr<VehicleFamily>> families_;
     std::vector<WheelConstraint> wheels_;
@@ -73,6 +77,7 @@ private:
     Json surfaceSource_;
     SurfaceTable surfaces_;
     bool surfacesBuilt_ = false;
+    VehicleTelemetry telemetry_;
 };
 
 // ---- what the ground is under a wheel (vehicle_surfaces.cpp) ---------------------------------------------------------------

@@ -13,6 +13,7 @@
 #include "fa/physics/physics.h"
 #include "fa/platform/input.h"
 #include "fa/runtime/vehicle.h"
+#include "fa/runtime/vehicle_telemetry.h"
 #include "fa/scene/components.h"
 #include "fa/scene/vehicle.h"
 
@@ -758,5 +759,20 @@ bool WheeledFamily::describe(const World& world, const Physics& physics, Entity 
 }  // namespace
 
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family() { return std::make_unique<WheeledFamily>(); }
+
+bool wheeled_vehicle_layout(const World& world, Entity chassis, float dt, VehicleLayout& out) {
+    const Vehicle* vehicle = world.alive(chassis) ? world.get<Vehicle>(chassis) : nullptr;
+    Rig rig;
+    if (!vehicle || vehicle->kind != VehicleKind::Wheeled || !build_rig(world, chassis, *vehicle, dt, rig))
+        return false;
+    out = {rig.origin, rig.x, rig.y, rig.z, rig.com, rig.mass, rig.turnZ, rig.wheelbase, {}};
+    out.wheels.reserve(rig.wheels.size());
+    for (const Mounted& m : rig.wheels) {
+        const Wheel& w = *world.get<Wheel>(m.wheel);
+        out.wheels.push_back({m.wheel, m.centre, m.slot, m.radius, m.width, m.travel, m.suspension.bumpStop,
+                              m.suspension.sag, m.cornerMass, w.steeringAngle, m.active});
+    }
+    return true;
+}
 
 }  // namespace fa

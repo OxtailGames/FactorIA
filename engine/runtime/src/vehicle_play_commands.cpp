@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "engine_impl.h"
+#include "vehicle_command_helpers.h"
 #include "fa/scene/vehicle.h"
 
 namespace fa {
@@ -26,19 +27,6 @@ double read_number(const Json& a, const char* key, double lo, double hi) {
         throw CommandError("invalid_argument", std::format("/{}: expected a number", key),
                            std::format("A number from {} to {}.", lo, hi));
     return std::clamp(n.get<double>(), lo, hi);
-}
-
-Entity need_vehicle(World& world, const Json& a) {
-    const Entity e = need_entity(world, a, "entity");
-    if (std::as_const(world).get<Vehicle>(e)) return e;
-    std::vector<std::string> ids;
-    world.each<Vehicle>([&](Entity v, Vehicle&) { ids.push_back(world.id_of(v)); });
-    std::sort(ids.begin(), ids.end());
-    std::string list;
-    for (std::size_t i = 0; i < ids.size() && i < 8; ++i) list += (i ? ", " : "") + ids[i];
-    throw CommandError("invalid_argument", std::format("/entity: '{}' has no Vehicle component", world.id_of(e)),
-                       ids.empty() ? "The scene has no vehicle: vehicle.create makes one."
-                                   : "The vehicles of the scene: " + list + ".");
 }
 
 // The wheel `key` names among those of the vehicle: two cars of one prefab have wheels of the same name.
@@ -66,6 +54,19 @@ Entity need_wheel(World& world, const Json& a, const char* key, Entity vehicle) 
 }
 
 }  // namespace
+
+Entity need_vehicle(World& world, const Json& a) {
+    const Entity e = need_entity(world, a, "entity");
+    if (std::as_const(world).get<Vehicle>(e)) return e;
+    std::vector<std::string> ids;
+    world.each<Vehicle>([&](Entity v, Vehicle&) { ids.push_back(world.id_of(v)); });
+    std::sort(ids.begin(), ids.end());
+    std::string list;
+    for (std::size_t i = 0; i < ids.size() && i < 8; ++i) list += (i ? ", " : "") + ids[i];
+    throw CommandError("invalid_argument", std::format("/entity: '{}' has no Vehicle component", world.id_of(e)),
+                       ids.empty() ? "The scene has no vehicle: vehicle.create makes one."
+                                   : "The vehicles of the scene: " + list + ".");
+}
 
 void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
