@@ -431,6 +431,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"navigation", "Paths over 3D ground and tile maps: navmeshes and agents.", aud({kGameAi})},
         {"networking", "http.fetch: requests from scripts, limits and permissions.", aud({kGameAi})},
         {"particles", "Particle emitters: fields, presets and performance.", aud({kGameAi})},
+        {"rewind", "Going back in a running game: play.snapshot / play.restore, game.rewind, runtime.rewind.",
+         aud({kGameAi})},
         {"performance", "Performance budgets, profiling and the perf commands.", aud({kGameAi, kEngineDev})},
         {"performance-areas",
          "Performance, part: budgets by area (2D lights, path finding, startup, loading, scripts, background loading).",

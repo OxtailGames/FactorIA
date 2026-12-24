@@ -315,10 +315,9 @@ import { Behaviour, world, input, window, audio, physics, time, camera, debug, s
 
 ## Snapshots
 
-The script engine can take an image of itself in memory and put the running scripts back to an earlier fixed step (what
-rollback needs). This section is what that means for a game's code. An image belongs to the run it came from: it is not a
-save game (use `storage` for that). The World, physics, `rng` and the engine clock are captured by the engine, not by the
-script engine.
+A running game can go back to an earlier moment: `game.snapshot()` and `game.restore()` by name, `game.rewind(seconds)`
+with `runtime.rewind`, and the `play.*` commands ([REWIND.md](REWIND.md)). This section is what that means for a game's
+code. An image belongs to the run it came from: it is not a save game (use `storage` for that).
 
 **What goes back:** module variables and `session`, objects and closures, pending promises, timers, tweens, `world.on`
 listeners, behaviour instances, navigation grids and flow fields, `time.scale`.
@@ -348,7 +347,7 @@ line of the loaded code that reads the wall clock.
 `{ async: true }` is running (and an image from before that load no longer goes back), after a scene change dropped a
 WebSocket that was open in the image, with a debugger attached, after a script or a tool was hot reloaded (the images
 taken before are of the old code), and past the end of the record. On the web and on phones images exist only when the
-engine was asked for them before the scripts started; on desktop always, unless the system has no address space for the
+engine was asked for them before the scripts started (`runtime.rewind` in `factoria.json`); on desktop always, unless the system has no address space for the
 script heap. A heap that can be captured keeps the memory of its largest moment until the game closes.
 
 ## Debugging

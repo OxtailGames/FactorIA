@@ -265,6 +265,7 @@ public:
     // Puts the game back as `from` found it, between two frames or two fixed steps: whole, or an error and nothing
     // changed (another scene, scripts reloaded, a step running...). The snapshot can be restored again and again.
     Result<void> restore(const EngineSnapshot& from, const RestoreOptions& options = {});
+    friend class PlayRewind;  // play.snapshot, play.restore and runtime.rewind (internal/rewind.h)
 
     bool load_scene(std::string_view path, std::string* error);  // immediate; the scene has no props
     // Immediate, and the scene starts with `props` (a JSON object, see EngineConfig::sceneProps): game.sceneProps().

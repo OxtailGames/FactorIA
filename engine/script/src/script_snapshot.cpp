@@ -8,6 +8,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/js_capability_scan.h"
+#include "fa/core/log.h"
 #include "fa/render/renderer.h"
 #include "script_arena.h"
 #include "script_internal.h"
@@ -213,6 +214,61 @@ void scan_wall_clock(const std::string& file, std::string_view code, std::vector
     }
 }
 }  // namespace
+
+bool ScriptSnapshotAccess::running(const ScriptSystem& scripts) {
+    return !scripts.impl_->guards.empty() || scripts.impl_->frameDepth != 0;
+}
+
+Json ScriptSnapshotAccess::kept_state(ScriptSystem& scripts) {
+    ScriptSystem::Impl& I = *scripts.impl_;
+    Json out = Json::array();
+    if (!I.initialized) return out;
+    const ScriptSystem::Impl::FrameScope frameScope(I);
+    for (const auto& b : I.behaviours) {
+        if (b->dead || !b->instance.valid()) continue;
+        const JsVal type(I.ctx, JS_GetPropertyStr(I.ctx, b->instance.get(), "constructor"));
+        const JsVal marked(I.ctx, JS_GetPropertyStr(I.ctx, type.get(), "keepOnRestore"));
+        if (JS_IsUndefined(marked.get())) continue;
+        const Json names = I.to_json(marked.get());
+        const bool strings = names.is_array() && std::all_of(names.begin(), names.end(),
+                                                             [](const Json& n) { return n.is_string(); });
+        if (!strings) {
+            FA_WARN("rewind",
+                    "{}: {}.keepOnRestore is an array of property names, e.g. static keepOnRestore = [\"rewindsLeft\"]",
+                    b->path, b->className);
+            continue;
+        }
+        for (const Json& n : names) {
+            const std::string key = n.get<std::string>();
+            const JsVal value(I.ctx, JS_GetPropertyStr(I.ctx, b->instance.get(), key.c_str()));
+            if (JS_IsException(value.get())) JS_FreeValue(I.ctx, JS_GetException(I.ctx));  // a getter that threw
+            if (JS_IsException(value.get()) || JS_IsUndefined(value.get()) || JS_IsFunction(I.ctx, value.get()))
+                continue;
+            out.push_back(Json::object({{"entity", b->entity.bits()},
+                                        {"class", b->className},
+                                        {"key", key},
+                                        {"value", I.to_json(value.get())}}));
+        }
+    }
+    return out;
+}
+
+void ScriptSnapshotAccess::apply_kept_state(ScriptSystem& scripts, const Json& kept) {
+    ScriptSystem::Impl& I = *scripts.impl_;
+    if (!I.initialized || !kept.is_array() || kept.empty()) return;
+    const ScriptSystem::Impl::FrameScope frameScope(I);
+    for (const Json& k : kept) {
+        const std::uint64_t entity = k.value("entity", std::uint64_t{0});
+        const std::string type = k.value("class", std::string());
+        for (const auto& b : I.behaviours) {
+            if (b->dead || !b->instance.valid() || b->entity.bits() != entity || b->className != type) continue;
+            const std::string key = k.value("key", std::string());
+            if (JS_SetPropertyStr(I.ctx, b->instance.get(), key.c_str(), I.from_json(k.value("value", Json()))) < 0)
+                JS_FreeValue(I.ctx, JS_GetException(I.ctx));
+            break;
+        }
+    }
+}
 
 std::vector<ScriptSnapshotIssue> ScriptSnapshotAccess::issues(ScriptSystem& scripts) {
     ScriptSystem::Impl& I = *scripts.impl_;

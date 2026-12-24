@@ -1552,6 +1552,7 @@ ScriptSystem::~ScriptSystem() {
 void ScriptSystem::set_debugger(std::shared_ptr<ScriptDebugger> debugger) { impl_->debugger = std::move(debugger); }
 void ScriptSystem::set_exported_player(bool exported) { impl_->exportedPlayer = exported; }
 void ScriptSystem::set_snapshots(bool wanted) { impl_->snapshotsWanted = wanted; }
+void ScriptSystem::set_clock_fixed(bool fixed) { impl_->clockFixed = fixed; }
 void ScriptSystem::set_game_role(GameRole role) { impl_->set_game_role(role); }
 CapabilitySet ScriptSystem::game_capabilities() const { return impl_->gameCaps; }
 void ScriptSystem::set_callback_limit(double seconds) { impl_->callbackLimit = seconds; }
@@ -1906,7 +1907,10 @@ void ScriptSystem::update(float dt) {
     if (scale > 0.0) {
         {
             ProfBehaviourScope prof(kProfOtherName, kProfNoPath);
-            impl_->call_method("timers", "", impl_->hooks.get(), "tick", {JS_NewFloat64(impl_->ctx, scaled)});
+            if (impl_->clockFixed)  // the timers and tweens tick in fixed_update; a voice follows the sound, per frame
+                impl_->call_method("timers", "", impl_->hooks.get(), "voiceTick", {});
+            else
+                impl_->call_method("timers", "", impl_->hooks.get(), "tick", {JS_NewFloat64(impl_->ctx, scaled)});
         }
         impl_->run_callbacks("onUpdate", scaled, false);
     } else {
@@ -1921,7 +1925,14 @@ void ScriptSystem::fixed_update(float dt) {
     impl_->begin_inbox_step();
     const double scale = time_scale();
     impl_->sync();
-    if (scale > 0.0) impl_->run_callbacks("onFixedUpdate", static_cast<float>(dt * scale), false);
+    if (scale > 0.0) {
+        if (impl_->clockFixed) {
+            ProfBehaviourScope prof(kProfOtherName, kProfNoPath);
+            impl_->call_method("timers", "", impl_->hooks.get(), "clockTick",
+                               {JS_NewFloat64(impl_->ctx, static_cast<float>(dt * scale))});
+        }
+        impl_->run_callbacks("onFixedUpdate", static_cast<float>(dt * scale), false);
+    }
     impl_->run_jobs();
 }
 

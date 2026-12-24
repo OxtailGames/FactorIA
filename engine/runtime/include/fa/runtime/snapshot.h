@@ -12,6 +12,8 @@
 
 namespace fa {
 
+class ScriptImage;
+
 // An image is valid only in the engine that captured it, while its scene runs and its scripts are not reloaded.
 // Capturing into one that holds an earlier image reuses its memory.
 class EngineSnapshot {
@@ -30,6 +32,7 @@ public:
 
 private:
     friend class Engine;
+    friend const ScriptImage& snapshot_scripts(const EngineSnapshot&);
     std::unique_ptr<Data> data_;
 };
 

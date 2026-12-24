@@ -19,6 +19,7 @@
 
 #include "fa/render/dynamic_resolution.h"
 #include "fa/runtime/internal/background_loader.h"
+#include "fa/runtime/internal/rewind.h"
 #include "fa/runtime/internal/world_streamer.h"
 #include "fa/audio/visemes.h"
 #include "fa/core/i18n.h"
@@ -365,6 +366,8 @@ struct Engine::Impl {
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;
     std::uint64_t sceneSerial = 0;  // counts scene loads: a snapshot of another scene cannot be restored
+    std::unique_ptr<PlayRewind> rewind;  // play.snapshot, play.restore and the ring of runtime.rewind
+    bool resimulating = false;  // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =
@@ -441,7 +444,7 @@ struct Engine::Impl {
 
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
-    void frame_begin(double dt, bool profiled);  // profiled: not a frame nested in another one
+    void frame_begin(double dt, bool profiled, int fixedSteps);  // profiled: not a frame nested in another one
     void simulate_step();                        // one fixed step
     void frame_end(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
@@ -569,6 +572,7 @@ void sweep_lip_sync_live(Engine::Impl& impl);
 void register_postprocess_commands(
     Engine& engine,
     Engine::Impl& impl);  // postprocess_commands.cpp: postprocess.get, postprocess.set, postprocess.presets
+void register_rewind_commands(Engine& engine, Engine::Impl& I);
 void register_vfx_commands(Engine& engine,
                            Engine::Impl& impl);  // vfx_commands.cpp: vfx.play, vfx.stop, vfx.list; fills vfxHost
 void register_timeline_commands(

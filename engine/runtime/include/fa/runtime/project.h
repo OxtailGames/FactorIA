@@ -202,6 +202,17 @@ struct ProjectSettings {
     // (the main thread's share: taking finished files and uploading them; docs/PERFORMANCE.md, "Background loading").
     double loadBudgetMs = 4.0;
     double uploadBudgetMB = 16.0;
+    // "runtime": {"rewind": {"seconds", "every", "memoryMB"}} (docs/REWIND.md): the past a running game keeps to go back
+    // to. `present` also asks the web and phones for script memory that snapshots can copy.
+    struct RewindSettings {
+        bool present = false;
+        double seconds = 0.0;    // 0: no ring, and then nothing is captured unless play.snapshot asks
+        int every = 30;          // fixed steps between two captures of the ring
+        double memoryMB = 128.0;  // what the ring may hold; the oldest goes first
+    };
+    RewindSettings rewind;
+    // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.
+    bool scriptClockFixed = false;
     // "runtime": {"scriptMemoryMB", "scriptFrameBudgetMs"}: each a number or {"default": n, "<platform>": n}. load_project only
     // checks them; the script system resolves the value for its platform from `raw` (fa/script/script_budget.h).
     // "budgets": {"textureMemoryMB", ...} (project_budget_keys()): each a number or {"default": n, "<platform>": n}. load_project

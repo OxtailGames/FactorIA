@@ -2792,7 +2792,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2906,6 +2906,12 @@
     // The props the running scene was started with (scene.load(path, props), `factoria run --props`, game.load(path, props)): a
     // fresh plain object every call, {} when there are none. Valid from the first onStart.
     sceneProps() { return N.sceneProps(); },
+    // Takes the running game back (docs/REWIND.md, the play.* commands). Asked for inside the game, each happens at the end
+    // of the frame: game.on("restored", ({ step, name, time }) => ...) is how a script learns it came back, and a behaviour's
+    // `static keepOnRestore = ["field"]` names the fields a restore leaves as they are.
+    snapshot(name = "default") { fa.call("play.snapshot", { name }); },
+    restore(name = "default") { fa.call("play.restore", { name }); },
+    rewind(seconds) { fa.call("play.restore", { secondsAgo: seconds }); },
     // What this copy of the game can tell about its own files: { pack: { present, encrypted, signed, signatureVerified, keyId?, release },
     // executable: { checkedBy: "system" | "hash" | "none", ok, detail, signer }, installer?: (Android only) { packageName, installerPackage,
     // signingCertSha256 }, checkedAt: { frame, time } }. Synchronous and lazy: nothing is read until the first call, which starts
@@ -2975,6 +2981,8 @@
       }
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
+      if (event === "restored")
+        return addListener("app.restored", (data) => fn(Object.freeze(Object.assign({}, data))), null);
       if (event === "tampered")
         return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
@@ -6866,6 +6874,9 @@
     factoria, test: testApi,
     isBehaviourClass, instantiate, checkProps, checkHooks, resetSession, makeInfo, serialize, platformDeliver, websocketDeliver, preloadDeliver, generateTick, storageDeliver, back: deliverBack,
     tick: (dt) => { timers.tick(dt); tickTweens(dt); tickVoices(); },
+    // runtime.scriptClock "fixed": the same, split between the fixed step and the frame.
+    clockTick: (dt) => { timers.tick(dt); tickTweens(dt); },
+    voiceTick: tickVoices,
     serviceTick, serviceSuspend, serviceQuit, servicePending,
     resetScene, autoplayStep, autoplayHas,
     dropOwner, running,

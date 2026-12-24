@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/json.h"
 #include "fa/core/types.h"
 
 namespace fa {
@@ -72,6 +73,14 @@ struct ScriptSnapshotAccess {
     // What a replay or another machine would not repeat: loaded project code that reads the wall clock (Date.now(),
     // new Date(), performance.now()), and work in flight that lives outside the heap. For a determinism check.
     static std::vector<ScriptSnapshotIssue> issues(ScriptSystem& scripts);
+
+    // A script call is on the stack: a capture or a restore has to wait until it has returned.
+    static bool running(const ScriptSystem& scripts);
+
+    // What behaviours mark to survive a restore (`static keepOnRestore = ["rewindsLeft"]`, docs/REWIND.md): read before
+    // the restore, written back after it into the behaviours that exist then.
+    static Json kept_state(ScriptSystem& scripts);
+    static void apply_kept_state(ScriptSystem& scripts, const Json& kept);
 
     // ---- for tests ---------------------------------------------------------------------------------------------------
     static const std::vector<std::uint8_t>& heap(const ScriptImage& image);

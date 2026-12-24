@@ -391,3 +391,35 @@ with `approved:true` only when they say yes (in the editor a card asks them). An
 `maxCostUsd` caps what the critic and the artist spend in the whole run (a step's judge answers are not counted inside that step's own cap, but count in `totalCostUsd` and in what the next steps get; the artist's last call
 can pass it, so the run may cost a little more), and a model whose price is not known counts as 0, so then only `maxSteps` bounds it.
 `review.cleanup` removes the `fix-NNNN` and `build-NNNN` folders after 30 days (`runFolderDays`).
+
+### 9.33 Try the same jump twenty times
+
+To tune a jump (or an AI, or a puzzle's physics) do not replay the level from the start each time. Play up to the point,
+keep it, and come back to it (REWIND.md, `docs_read {"name":"rewind"}`):
+
+```
+play.snapshot {"name": "ledge"}                 // once, with the player at the ledge
+play.restore  {"name": "ledge"}                 // then, for every try:
+component.set {"id": "player", "type": "PlatformerController", "values": {"jumpVelocity": 420}}
+input.replay  ...                               // or input.press / play.step: the same input every try
+entity.get    {"id": "player"}                  // did it land?
+```
+
+A restore brings the components back too, so set the value being tried **after** the restore. Each command is taken
+between two frames, so it works in a live preview, the editor, `factoria serve` and MCP. Inside the game, for a person
+at the keyboard:
+
+```js
+import { Behaviour, game, input } from "factoria";
+
+export default class Practice extends Behaviour {
+  static keepOnRestore = ["tries"];   // the count stays, everything else goes back
+  onStart() { this.tries = 0; }
+  onUpdate() {
+    if (input.pressed("mark")) game.snapshot("ledge");
+    if (input.pressed("again")) { this.tries++; game.restore("ledge"); }
+  }
+}
+```
+
+Not from a `factoria test`: the test is a script on the stack while it steps the game, and a restore cannot replace it.

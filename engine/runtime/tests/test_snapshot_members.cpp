@@ -99,6 +99,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "dataGeneration endedFrames watched watchSeeded watchTimer projectMtime"},
          {"left: outside the game (a purchase or a sent message happened) or the player's choice",
           "platform websocketClient validatorTime i18n"},
+         {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played again",
+          "rewind resimulating"},
          {"left: the player's picture settings and what measures them",
           "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource gpuFrameScratch "
           "dynSettle dynFreezeS gpuMissFrames appliedProjectDynRes appliedProjectScreen appliedProjectLowRes latency "

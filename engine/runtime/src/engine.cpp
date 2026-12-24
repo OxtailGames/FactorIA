@@ -837,7 +837,8 @@ void Engine::Impl::render(double dt) {
     ProfSystemScope prof(ProfSystem::Render);
     dt *= scripts.time_scale();
     update_visuals(*renderer, world);
-    if (cfg.renderMode == RenderMode::OnDemand && !windowed) {
+    // A frame played again is never drawn; neither is one of a run that draws only when a picture is asked for.
+    if (resimulating || (cfg.renderMode == RenderMode::OnDemand && !windowed)) {
         renderStale = true;
         lastRenderDt = dt;
         return;
@@ -956,14 +957,17 @@ bool Engine::Impl::cut_pad_rumble_on_pause() {
 void Engine::Impl::run_frame(double dt, int fixedSteps) {
     const jobs::OwnerScope jobScope(&jobOwner);  // the jobs a system or script of this frame queues are this engine's
     const LoadTrace::ReadingFor reading(traceOwner);  // play.auto and the headless runner call this directly
-    const bool profiled = !inFrame;  // a nested frame (a script stepping the game) belongs to the outer one
-    frame_begin(dt, profiled);
+    // A nested frame (a script stepping the game) belongs to the outer one, and so does a frame played again.
+    const bool profiled = !inFrame && !resimulating;
+    if (profiled && rewind) rewind->frame_starts();
+    frame_begin(dt, profiled, fixedSteps);
     for (int i = 0; i < fixedSteps; ++i) simulate_step();
     frame_end(dt, fixedSteps, profiled);
+    if (profiled && rewind) rewind->frame_ran();
 }
 
 // What a frame does before its fixed steps.
-void Engine::Impl::frame_begin(double dt, bool profiled) {
+void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
     if (profiled) Profiler::get().begin_frame();  // no-op unless the profiler is on (fa/core/profiler.h); measures only
     if (profiled)
         scripts.begin_frame();  // so a scene load applied at the end of this frame is told apart (script budget)
@@ -997,9 +1001,13 @@ void Engine::Impl::frame_begin(double dt, bool profiled) {
     }
     {
         ProfSystemScope prof(ProfSystem::Platform);
-        platform.frame();
-        if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::InputSample);
-        tick_background_loads();  // scene.preload / assets.preload / async scene.load: this frame's share, then their handles hear it
+        if (!resimulating) {  // a frame played again has its recorded input, and loads are not rewound
+            platform.frame();
+            if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::InputSample);
+            // scene.preload / assets.preload / async scene.load: this frame's share, then their handles hear it
+            tick_background_loads();
+        }
+        if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
@@ -1313,8 +1321,8 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
     ++endedFrames;
     world.flush();
     apply_scene_change();
-    watchTimer += dt;
-    if (watchTimer >= 0.25) {
+    if (!resimulating) watchTimer += dt;
+    if (watchTimer >= 0.25 && !resimulating) {
         watchTimer = 0.0;
         poll_hot_reload();
     }
@@ -1877,6 +1885,10 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     I.websocketClient->unavailable_reason());
     }
     std::string serr;
+    I.rewind = std::make_unique<PlayRewind>(I);
+    // The web and phones copy the script heap only when asked before the scripts start.
+    I.scripts.set_snapshots(I.project.rewind.present);
+    I.scripts.set_clock_fixed(I.project.scriptClockFixed);
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
     I.scripts.set_exported_player(config.exportedPlayer);
     // Tests and tools that ask for more than {read, state} run only when the host says the project is trusted (empty: not).
@@ -2028,6 +2040,7 @@ void Engine::shutdown() {
         jobs::stop();
     }
     clear_vfx_cache();
+    I.rewind.reset();
     I.scripts.shutdown();
     I.appWindow.reset();
     I.audio.shutdown();
@@ -2190,10 +2203,15 @@ void Engine::simulate_step() {
     if (!I.initialized || I.quit) return;
     const jobs::OwnerScope jobScope(&I.jobOwner);
     const bool nested = I.inFrame;
+    if (!nested && I.rewind) {
+        I.rewind->frame_starts();
+        I.rewind->frame_input(I.fixedDt, 1, true);
+    }
     I.inFrame = true;  // what a script asks for in the step is deferred, as inside a frame
     I.simulate_step();
     I.world.flush();
     I.inFrame = nested;
+    if (!nested && I.rewind) I.rewind->frame_ran();
 }
 
 bool Engine::load_scene(std::string_view path, std::string* error) {

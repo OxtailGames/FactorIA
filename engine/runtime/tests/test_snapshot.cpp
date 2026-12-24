@@ -1,6 +1,9 @@
 // Engine::capture / Engine::restore (fa/runtime/snapshot.h): a restored game goes on exactly as it did the first time.
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <map>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -123,7 +126,8 @@ struct RewindProject {
 struct Game {
     RewindProject project;
     Engine e;
-    explicit Game(const std::string& jobThreads = "") {
+    explicit Game(const std::string& jobThreads = "", const std::function<void(const RewindProject&)>& edit = {}) {
+        if (edit) edit(project);
         std::string err;
         REQUIRE_MESSAGE(e.init(project.config(jobThreads), nullptr, &err), err);
     }
@@ -279,4 +283,212 @@ TEST_CASE("engine snapshot: what the proof scene does is under way") {
     CHECK(read("world.find('chest').position.y < 1.4") == "true");  // the ragdoll fell
     CHECK(read("world.find('crate2d').position.y < -50") == "true");
     CHECK(state_of(e).crowd.find("\"agents\":8") != std::string::npos);
+}
+
+// ---- the ring and the commands (play.*, game.snapshot / restore / rewind) ----------------------------------------------
+
+namespace {
+
+std::function<void(const RewindProject&)> with_runtime(const char* runtime, const char* script = kScript) {
+    return [runtime, script](const RewindProject& p) {
+        Json j = Json::parse(kProject);
+        j["runtime"] = Json::parse(runtime);
+        p.write("factoria.json", j.dump());
+        p.write("game.js", script);
+    };
+}
+
+Json call_ok(Engine& e, const char* command, const Json& args = Json::object()) {
+    const CommandResult r = e.commands().call(command, args);
+    REQUIRE_MESSAGE(r.ok, command << " " << args.dump() << ": " << r.error.dump());
+    return r.result;
+}
+
+std::string refused(Engine& e, const char* command, const Json& args) {
+    const CommandResult r = e.commands().call(command, args);
+    REQUIRE_MESSAGE(!r.ok, command << " " << args.dump() << " was not refused: " << r.result.dump());
+    return r.error.dump();
+}
+
+std::string evaluated(Engine& e, const char* expr) {
+    const auto r = e.scripts().eval(expr);
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    return r.value().dump();
+}
+
+// Plays `frames` frames, then goes back to random steps (a fixed seed), each earlier than the one before, and after each
+// plays the same frames again.
+void rewind_at_random(bool uneven) {
+    Game g("", with_runtime(R"({"rewind": {"seconds": 30, "every": 30}})"));
+    Engine& e = g.e;
+    constexpr int kFrames = 400;
+    std::map<std::uint64_t, std::pair<int, State>> after;  // step -> the first frame that ended there
+    for (int i = 0; i < kFrames; ++i) {
+        run_frame(e, i, uneven);
+        after.try_emplace(e.fixed_step_index(), i, state_of(e));
+    }
+    std::mt19937 random(12345);
+    std::uint64_t newest = e.fixed_step_index();
+    for (int n = 0; n < 6; ++n) {
+        std::uint64_t target = newest > 40 ? newest - 1 - random() % 40 : 1;
+        while (!after.count(target) || (after[target].first + 1) % 40 == 7 ||
+               ((after[target].first + 1) % 40 > 7 && (after[target].first + 1) % 40 <= 12))
+            --target;  // (not where the jump key is held: the devices stay as they are now)
+        const auto& [frame, state] = after[target];
+        CAPTURE(n);
+        CAPTURE(target);
+        const Json back = call_ok(e, "play.restore", Json::object({{"step", target}}));
+        CHECK(back["step"] == target);
+        REQUIRE(e.fixed_step_index() == target);
+        // The one thing a rewind adds to the game: the "restored" event, until the next frame hands it to the scripts.
+        CHECK(std::erase_if(e.world().events().game, [](const GameEvent& g) { return g.name == "app.restored"; }) == 1);
+        CHECK(state_of(e).world == state.world);
+        CHECK(state_of(e).physics == state.physics);
+        CHECK(state_of(e).crowd == state.crowd);
+        // The game goes on from there as it did.
+        for (int i = frame + 1; i < frame + 25; ++i) {
+            run_frame(e, i, uneven);
+            const auto at = after.find(e.fixed_step_index());
+            if (at == after.end() || at->second.first != i) continue;
+            REQUIRE(state_of(e).world == at->second.second.world);
+            REQUIRE(state_of(e).physics == at->second.second.physics);
+        }
+        newest = target;
+    }
+}
+
+const char* kMarkScript = R"JS(
+import { Behaviour, game } from "factoria";
+export default class Game extends Behaviour {
+    static keepOnRestore = ["rewindsLeft"];
+    onStart() {
+        this.rewindsLeft = 3; this.count = 0; this.events = 0;
+        game.on("restored", () => this.events++);
+    }
+    onFixedUpdate() {
+        this.count++;
+        if (this.count === 20) game.snapshot("mark");
+        if (this.count === 40 && this.rewindsLeft > 0) { this.rewindsLeft--; game.restore("mark"); }
+        this.entity.position = { x: this.count, y: this.rewindsLeft, z: this.events };
+    }
+}
+)JS";
+
+const char* kRewindScript = R"JS(
+import { Behaviour, game } from "factoria";
+export default class Game extends Behaviour {
+    static keepOnRestore = ["rewindsLeft"];
+    onStart() { this.rewindsLeft = 1; this.count = 0; }
+    onFixedUpdate() {
+        this.count++;
+        if (this.count === 100 && this.rewindsLeft > 0) { this.rewindsLeft--; game.rewind(1); }
+        this.entity.position = { x: this.count, y: this.rewindsLeft };
+    }
+}
+)JS";
+
+const char* kClockScript = R"JS(
+import { Behaviour } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.steps = 0; this.log = []; this.every(0.11, () => this.log.push(this.steps)); }
+    onFixedUpdate() { this.steps++; this.entity.position = { x: this.log.reduce((a, b) => a + b, 0), y: this.log.length }; }
+}
+)JS";
+
+}  // namespace
+
+TEST_CASE("rewind ring: any step it reaches is the game of that step") {
+    rewind_at_random(false);
+}
+
+TEST_CASE("rewind ring: with frames of 0 to 3 steps") {
+    rewind_at_random(true);
+}
+
+TEST_CASE("play.snapshot and play.restore by name, and what they refuse") {
+    Game g;
+    Engine& e = g.e;
+    for (int i = 0; i < 90; ++i) run_frame(e, i, false);
+    const Json shot = call_ok(e, "play.snapshot", {{"name", "before"}});
+    CHECK(shot["step"] == 90);
+    CHECK(shot["bytes"].get<std::size_t>() > 0);
+    CHECK(shot["issues"].is_array());
+    const Trace first = record(e, 90, 100, false);
+    CHECK(call_ok(e, "play.restore", {{"name", "before"}})["step"] == 90);
+    check_same(e, first, 90, false);
+
+    CHECK(refused(e, "play.restore", {{"name", "befor"}}).find("before") != std::string::npos);
+    CHECK(refused(e, "play.restore", Json::object()).find("exactly one") != std::string::npos);
+    CHECK(refused(e, "play.restore", {{"name", "before"}, {"step", 3}}).find("exactly one") != std::string::npos);
+    // No runtime.rewind: nothing is kept to go back to by time.
+    CHECK(refused(e, "play.restore", {{"secondsAgo", 1}}).find("runtime") != std::string::npos);
+    const Json list = call_ok(e, "play.snapshots");
+    CHECK(list["snapshots"].size() == 1);
+    CHECK(list["rewind"]["enabled"] == false);
+
+    call_ok(e, "play.snapshot", {{"name", "other"}});
+    CHECK(call_ok(e, "play.forget", {{"name", "other"}})["forgot"] == 1);
+    CHECK(refused(e, "play.forget", Json::object()).find("/name") != std::string::npos);
+    std::string err;
+    REQUIRE_MESSAGE(e.load_scene("main.scene.json", &err), err);
+    CHECK(refused(e, "play.restore", {{"name", "before"}}).find("scene change") != std::string::npos);
+    CHECK(call_ok(e, "play.snapshots")["snapshots"].empty());
+}
+
+TEST_CASE("rewind ring: bounded by seconds and by memory") {
+    {
+        Game g("", with_runtime(R"({"rewind": {"seconds": 1, "every": 10}})"));
+        Engine& e = g.e;
+        for (int i = 0; i < 300; ++i) run_frame(e, i, false);
+        const Json ring = call_ok(e, "play.snapshots")["rewind"];
+        CHECK(ring["enabled"] == true);
+        CHECK(ring["reachSeconds"].get<double>() >= 1.0);
+        CHECK(ring["reachSeconds"].get<double>() <= 1.0 + 10.0 / 60.0 + 1e-3);
+        CHECK(refused(e, "play.restore", {{"step", 100}}).find("oldest") != std::string::npos);
+        CHECK(refused(e, "play.restore", {{"step", 301}}).find("not happened") != std::string::npos);
+        const Json back = call_ok(e, "play.restore", {{"secondsAgo", 30}});
+        CHECK(back["clamped"] == true);
+        CHECK(back["step"].get<std::uint64_t>() == ring["oldestStep"].get<std::uint64_t>());
+    }
+    Game g("", with_runtime(R"({"rewind": {"seconds": 600, "every": 1, "memoryMB": 24}})"));
+    Engine& e = g.e;
+    for (int i = 0; i < 300; ++i) run_frame(e, i, false);
+    const Json ring = call_ok(e, "play.snapshots")["rewind"];
+    INFO(ring.dump());
+    CHECK(ring["captures"].get<int>() >= 1);
+    CHECK(ring["captures"].get<int>() < 300);
+    if (ring["captures"].get<int>() > 1) CHECK(ring["bytes"].get<std::size_t>() <= 24u * 1024u * 1024u);
+    std::string err;
+    REQUIRE_MESSAGE(e.load_scene("main.scene.json", &err), err);
+    CHECK(call_ok(e, "play.snapshots")["rewind"]["captures"] == 0);
+}
+
+TEST_CASE("rewind: game.snapshot, game.restore and keepOnRestore from a script") {
+    Game g("", with_runtime("{}", kMarkScript));
+    Engine& e = g.e;
+    e.step(200);
+    // Three times back from 40 to 20: the count lost 60, the number of rewinds left did not come back.
+    CHECK(evaluated(e, "world.find('game').position.x") == "140");
+    CHECK(evaluated(e, "world.find('game').position.y") == "0");
+    CHECK(evaluated(e, "world.find('game').position.z") == "1");  // the last restore reached game.on("restored")
+}
+
+TEST_CASE("rewind: game.rewind from a script") {
+    Game g("", with_runtime(R"({"rewind": {"seconds": 5}})", kRewindScript));
+    Engine& e = g.e;
+    e.step(200);
+    CHECK(evaluated(e, "world.find('game').position.x") == "140");  // one second back, once
+    CHECK(evaluated(e, "world.find('game').position.y") == "0");
+}
+
+TEST_CASE("runtime.scriptClock fixed: a timer fires at the same step whatever the frame rate") {
+    std::vector<std::uint64_t> seen;
+    for (const int stepsPerFrame : {1, 3}) {
+        Game g("", with_runtime(R"({"scriptClock": "fixed"})", kClockScript));
+        for (int i = 0; i < 120 / stepsPerFrame; ++i) g.e.frame(stepsPerFrame * kFixedDt + kFixedDt * 1e-3);
+        REQUIRE(g.e.fixed_step_index() == 120);
+        seen.push_back(world_full_hash(g.e.world()));
+        CHECK(evaluated(g.e, "world.find('game').position.y > 10") == "true");
+    }
+    CHECK(seen[0] == seen[1]);
 }

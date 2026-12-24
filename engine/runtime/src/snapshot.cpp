@@ -13,6 +13,7 @@
 #include "fa/physics/snapshot.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/runtime/internal/rewind.h"
 #include "fa/runtime/snapshot.h"
 #include "fa/scene/components_world.h"
 #include "fa/scene/world_snapshot.h"
@@ -63,6 +64,11 @@ EngineSnapshot::EngineSnapshot() = default;
 EngineSnapshot::~EngineSnapshot() = default;
 EngineSnapshot::EngineSnapshot(EngineSnapshot&&) noexcept = default;
 EngineSnapshot& EngineSnapshot::operator=(EngineSnapshot&&) noexcept = default;
+
+const ScriptImage& snapshot_scripts(const EngineSnapshot& snapshot) {
+    static const ScriptImage none;
+    return snapshot.data_ ? snapshot.data_->scripts : none;
+}
 
 bool EngineSnapshot::empty() const { return !data_ || !data_->valid; }
 std::size_t EngineSnapshot::bytes() const { return empty() ? 0 : data_->bytes(); }
@@ -237,6 +243,7 @@ Result<void> Engine::restore(const EngineSnapshot& from, const RestoreOptions& o
     if (Result<void> ok = PhysicsSnapshotAccess::restore(I.physics, I.world, d.physics); !ok) return ok;
     if (Result<void> ok = ScriptSnapshotAccess::restore(I.scripts, d.scripts); !ok) return ok;
     d.put(I, options);
+    if (I.rewind) I.rewind->broken();  // (ignored when the ring is who restores)
     return {};
 }
 

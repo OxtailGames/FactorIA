@@ -861,6 +861,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     register_animator_commands(engine, I);          // animator.state, .set, .trigger, .scrub
     register_dialogue_commands(engine, I);          // dialogue.start, .advance, .choose, ...; fills Impl::dialogueHost
     register_data_commands(engine, I);              // data.list, data.get, data.query; fills Impl::dataFilesChanged
+    register_rewind_commands(engine, I);            // play.snapshot, play.restore, play.snapshots, play.forget
     register_vfx_commands(engine, I);               // vfx.play, vfx.stop, vfx.list; fills Impl::vfxHost
     register_feel_commands(engine,
                            I);  // feel.shake, feel.hitStop, feel.flash, feel.knockback, feel.squash, feel.cancel, ...
