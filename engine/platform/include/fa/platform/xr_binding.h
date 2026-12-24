@@ -3,12 +3,14 @@
 #pragma once
 
 #include <memory>
+#include <mutex>
 #include <span>
 #include <string_view>
 #include <vector>
 
 #include "fa/core/types.h"
 #include "fa/platform/openxr.h"
+#include "fa/platform/xr.h"
 #include "fa/platform/xr_runtime.h"
 
 namespace fa::xr {
@@ -25,6 +27,13 @@ public:
     virtual ~GraphicsBinding() = default;
     // The instance extension of the API ("XR_KHR_vulkan_enable2"...). A runtime without it cannot start a session.
     virtual std::string_view extension() const = 0;
+    // Another extension the API can work with ("" for none): a runtime with either of the two will do.
+    virtual std::string_view fallback_extension() const { return {}; }
+    // Held around xrBeginFrame and xrEndFrame, which may use the graphics queue (Vulkan asks that the application
+    // synchronises it with its own submissions). Empty for the APIs that need none.
+    virtual std::unique_lock<std::mutex> queue_lock() { return {}; }
+    // Adds to `info` what xr.info says of the images (graphicsApi, gpu, imageFormat...).
+    virtual void describe(Info& info) const { (void)info; }
     // Before xrCreateSession: asks the runtime's graphics requirements (a runtime refuses a session without).
     virtual Result<void> requirements(Runtime& runtime, openxr::XrSystemId system) = 0;
     // The XrGraphicsBinding* structure for XrSessionCreateInfo::next; null for a headless session. It has to stay

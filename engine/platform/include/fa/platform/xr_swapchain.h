@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstdint>
+#include <mutex>
 
 #include "fa/core/types.h"
 #include "fa/platform/openxr.h"
@@ -25,7 +26,9 @@ public:
     Result<u32> image_count() const;
     // Fills an array of `count` XrSwapchainImage*KHR structures of the graphics API (their `type` already set).
     Result<void> images(openxr::XrSwapchainImageBaseHeader* first, u32 count) const;
-    Result<u32> acquire();   // the index of the image to draw into, once it is free (waits for it)
+    // The index of the image to draw into, once it is free (waits for it). `queue`: held for the acquire only, not
+    // for the wait (GraphicsBinding::queue_lock).
+    Result<u32> acquire(std::unique_lock<std::mutex> queue = {});
     Result<void> release();  // the image is drawn
     void destroy();
 

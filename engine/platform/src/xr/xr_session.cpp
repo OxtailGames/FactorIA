@@ -20,6 +20,10 @@ namespace fa::xr {
 
 using namespace openxr;
 
+struct PreparedRuntime {
+    std::unique_ptr<Runtime> runtime;  // taken by the session that starts with it
+};
+
 namespace {
 
 // Deterministic caps on what one call reads: far above what a runtime sends.
@@ -243,6 +247,34 @@ Error none_installed() {
                  "active OpenXR runtime, or set XR_RUNTIME_JSON to its manifest; no headset is made for macOS"};
 }
 
+// An instance of the runtime with what a session of `options` and `binding` needs, or why it cannot give it.
+Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const SessionOptions& options,
+                                          const GraphicsBinding& binding, Info& info) {
+    const std::string graphics(binding.extension());
+    const std::string fallback(binding.fallback_extension());
+    RuntimeRequest request;
+    request.applicationName = options.applicationName;
+    request.applicationVersion = options.applicationVersion;
+    request.required = options.requiredExtensions;
+    request.optional = options.optionalExtensions;
+    request.optional.emplace_back(XR_EXT_LOCAL_FLOOR_EXTENSION_NAME);
+    request.optional.push_back(graphics);
+    if (!fallback.empty()) request.optional.push_back(fallback);
+    Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
+    if (!runtime) return runtime.error();
+    const Runtime& rt = **runtime;
+    describe_runtime(rt, info);
+    if (rt.has(graphics) || (!fallback.empty() && rt.has(fallback))) return runtime;
+    if (!options.graphics)
+        return Error{"the OpenXR runtime " + rt.name + " cannot make a session without a graphics device (" + graphics +
+                         "), and nothing of this game can draw into a headset here",
+                     "a headset needs the d3d11, d3d12, vulkan or opengl renderer on Windows or Linux; without one "
+                     "only the runtimes with " +
+                         graphics + " work"};
+    return Error{"the OpenXR runtime " + rt.name + " cannot take images of this graphics API (" + graphics + ")",
+                 "run the game with a renderer the runtime supports, or change the active runtime"};
+}
+
 class OpenXrBackend final : public detail::Backend {
 public:
     OpenXrBackend() = default;
@@ -326,7 +358,10 @@ public:
         }
         XrFrameBeginInfo begin{};
         begin.type = XR_TYPE_FRAME_BEGIN_INFO;
-        r = rt_->api.xrBeginFrame(session_, &begin);
+        {
+            const std::unique_lock<std::mutex> queue = binding_->queue_lock();
+            r = rt_->api.xrBeginFrame(session_, &begin);
+        }
         if (!succeeded(r)) {
             on_failure("xrBeginFrame", r);
             return false;
@@ -357,7 +392,11 @@ public:
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
     Error error() const override { return error_; }
-    Info info() const override { return info_; }
+    Info info() const override {
+        Info out = info_;
+        if (binding_) binding_->describe(out);
+        return out;
+    }
 
 private:
     static bool another_is_live() {
@@ -372,26 +411,13 @@ private:
         if (!found.manifest) return none_installed();
 
         binding_ = options.graphics ? options.graphics : headless_binding();
-        const std::string graphics(binding_->extension());
-        RuntimeRequest request;
-        request.applicationName = options.applicationName;
-        request.applicationVersion = options.applicationVersion;
-        request.required = options.requiredExtensions;
-        request.optional = options.optionalExtensions;
-        request.optional.emplace_back(XR_EXT_LOCAL_FLOOR_EXTENSION_NAME);
-        request.optional.push_back(graphics);
-        Result<std::unique_ptr<Runtime>> runtime = Runtime::open(*found.manifest, request);
-        if (!runtime) return runtime.error();
-        rt_ = std::move(runtime).value();
-        describe_runtime(*rt_, info_);
-        if (!rt_->has(graphics)) {
-            if (!options.graphics)
-                return Error{"the OpenXR runtime " + rt_->name + " cannot make a session without a graphics device (" +
-                                 graphics + "), and this version of the engine draws nothing to a headset yet",
-                             "only runtimes with " + graphics + " (Monado, the simulated runtime) can be used so far"};
-            return Error{"the OpenXR runtime " + rt_->name + " cannot take images of this graphics API (" + graphics +
-                             ")",
-                         "run the game with a renderer the runtime supports, or change the active runtime"};
+        if (options.prepared && options.prepared->runtime) {
+            rt_ = std::move(options.prepared->runtime);
+            describe_runtime(*rt_, info_);
+        } else {
+            Result<std::unique_ptr<Runtime>> runtime = open_for(*found.manifest, options, *binding_, info_);
+            if (!runtime) return runtime.error();
+            rt_ = std::move(runtime).value();
         }
         Result<System> system = query_system(*rt_, info_);
         if (!system) return system.error();
@@ -559,6 +585,7 @@ private:
         end.layerCount = static_cast<std::uint32_t>(layers.size());
         end.layers = layers.empty() ? nullptr : layers.data();
         frameOpen_ = false;
+        const std::unique_lock<std::mutex> queue = binding_->queue_lock();
         return rt_->api.xrEndFrame(session_, &end);
     }
 
@@ -658,6 +685,24 @@ private:
 }  // namespace
 
 std::shared_ptr<GraphicsBinding> headless_binding() { return std::make_shared<HeadlessBinding>(); }
+
+Result<std::shared_ptr<PreparedRuntime>> prepare(const SessionOptions& options) {
+    if (!options.graphics)
+        return Error{"there is no graphics binding to prepare a runtime for", "set SessionOptions::graphics"};
+    const Discovery found = discover(Environment::system(), manifest_to_use(options.runtimeManifest));
+    Info info;
+    describe_discovery(found, info);
+    if (found.problem) return *found.problem;
+    if (!found.manifest) return none_installed();
+    Result<std::unique_ptr<Runtime>> runtime = open_for(*found.manifest, options, *options.graphics, info);
+    if (!runtime) return runtime.error();
+    auto prepared = std::make_shared<PreparedRuntime>();
+    prepared->runtime = std::move(runtime).value();
+    Result<System> system = query_system(*prepared->runtime, info);
+    if (!system) return system.error();
+    if (Result<void> r = options.graphics->requirements(*prepared->runtime, system->id); !r) return r.error();
+    return prepared;
+}
 
 // ---------------------------------------------------------------------------
 // Frame and Session

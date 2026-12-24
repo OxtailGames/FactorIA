@@ -551,6 +551,15 @@ GfxEnvironment app_gfx_formats() {
     return out;
 }
 
+void app_set_gpu_luid(std::uint32_t low, std::int32_t high) {
+#if defined(FA_D3D11_PRESENTER)
+    d3d11::window_presenter_adapter(low, high);
+#else
+    (void)low;
+    (void)high;
+#endif
+}
+
 GfxEnvironment app_gfx_environment() {
     const WindowPresenterStep step =
         window_presenter_step(g.presenter, WindowPresenterEvent::PlatformAsked, gfx_device_active(), "");

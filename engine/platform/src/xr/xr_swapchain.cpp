@@ -44,12 +44,13 @@ Result<void> Swapchain::images(XrSwapchainImageBaseHeader* first, u32 count) con
     return {};
 }
 
-Result<u32> Swapchain::acquire() {
+Result<u32> Swapchain::acquire(std::unique_lock<std::mutex> queue) {
     if (!runtime_) return Error{"the swapchain was not created", ""};
     std::uint32_t index = 0;
     XrSwapchainImageAcquireInfo acquireInfo{};
     acquireInfo.type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO;
     XrResult r = runtime_->api.xrAcquireSwapchainImage(handle_, &acquireInfo, &index);
+    if (queue.owns_lock()) queue.unlock();  // the wait is not a use of the queue
     if (!succeeded(r)) return runtime_->failure("xrAcquireSwapchainImage", r);
     XrSwapchainImageWaitInfo wait{};
     wait.type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO;

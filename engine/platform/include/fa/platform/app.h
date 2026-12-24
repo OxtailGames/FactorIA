@@ -104,6 +104,9 @@ bool gfx_device_active();
 // (sokol_app owns none there). While a GPU device has claimed the window (app_claim_native_window: D3D12, Vulkan) it
 // makes nothing and returns app_gfx_formats(), whose null device makes sg_setup() fail (logged once).
 GfxEnvironment app_gfx_environment();
+// Windows: the D3D11 device of the window is made on the graphics card of this LUID (a headset is plugged into one of
+// them). Before the first app_gfx_environment(); no effect on a device that exists, nor on other platforms.
+void app_set_gpu_luid(std::uint32_t low, std::int32_t high);
 // The window's default formats (colour, depth, sample count) without making any device: what a D3D12 or Vulkan renderer
 // reads before it makes its own swapchain. Windows: the formats the D3D11 presenter would have (BGRA8, depth-stencil
 // when asked, the window's sample count), with no device in it; elsewhere sokol_app's environment, as

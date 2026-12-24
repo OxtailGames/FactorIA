@@ -94,10 +94,19 @@ struct Info {
     std::optional<StageBounds> stageBounds;
 
     SessionState state = SessionState::Off;  // of the session of this process
+    // Of a session whose images reach the headset (its graphics binding says them); empty otherwise.
+    std::string graphicsApi;  // "d3d11", "d3d12", "vulkan", "opengl"
+    std::string gpu;          // the GPU that draws them
+    std::string imageFormat;  // of the swapchain images
+    u32 imageWidth = 0, imageHeight = 0;
+    u32 imageCount = 0;  // images of each eye's swapchain
     std::optional<Error> problem;            // why the rest is missing
 };
 
 class GraphicsBinding;  // how a session gets images from a graphics API (fa/platform/xr_binding.h)
+
+// A runtime opened before its session exists: a graphics API asks it which GPU to make (xr::prepare).
+struct PreparedRuntime;
 
 struct SessionOptions {
     std::string applicationName = "FactorIA";  // what the runtime's menus call the game
@@ -108,7 +117,14 @@ struct SessionOptions {
     std::vector<std::string> optionalExtensions;  // enabled when the runtime has them
     // Null: a session without images (XR_MND_headless), which only the runtimes that offer it can make.
     std::shared_ptr<GraphicsBinding> graphics;
+    // From prepare(): start() takes its runtime instead of opening another one.
+    std::shared_ptr<PreparedRuntime> prepared;
 };
+
+// Opens the runtime `options` name, with the instance extensions of their graphics binding, and calls the binding's
+// requirements(). For a graphics API whose device has to be made on the headset's GPU: it is done before the device
+// exists, and the result goes into SessionOptions::prepared.
+Result<std::shared_ptr<PreparedRuntime>> prepare(const SessionOptions& options);
 
 struct PollResult {
     std::vector<SessionState> changes;  // every state passed through since the last poll, oldest first
