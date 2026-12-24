@@ -98,7 +98,7 @@ extern const TelemetryChannelInfo kTelemetryChannels[static_cast<int>(TelemetryC
 extern const TelemetryChannelInfo kTelemetryWheelChannels[static_cast<int>(TelemetryWheelChannel::Count)];
 
 inline constexpr int kTelemetryMaxRecordings = 8;
-inline constexpr int kTelemetryMaxSamples = 36000;                // ten minutes at 60 steps a second
+inline constexpr int kTelemetryMaxSamples = 36000;                   // ten minutes at 60 steps a second
 inline constexpr std::size_t kTelemetryMaxBytes = 8u * 1024 * 1024;  // of one ring: many wheels, fewer samples
 
 class VehicleRecording {
@@ -107,6 +107,7 @@ public:
         Entity wheel = kNullEntity;
         std::string id;
         VehicleWheelLayout layout;
+        std::string name;  // the entity's, "" without one
     };
 
     // `capacity` samples at most (at least 1); `step` is the fixed step it is recorded at.

@@ -96,6 +96,7 @@ Json car_node(const Car& car) {
             const double x = sides == 2 ? (side == 0 ? -0.5 : 0.5) * preset->track : 0.0;
             children.push_back(Json::object(
                 {{"id", car.id + "_" + std::to_string(n)},
+                 {"name", "wheel_" + std::to_string(n)},
                  {"components", Json::object({{"Transform", Json::object({{"position", vec(x, preset->wheelRadius,
                                                                                            preset->axles[axle])}})},
                                               {"Wheel", wheel}})}}));
@@ -223,7 +224,8 @@ Json finding(const Json& report, const std::string& code) {
 // A city car with `change` applied to its wheels from `first` to `last` (0, 1 front; 2, 3 rear).
 Json car_with(const Json& change, int first = 0, int last = 3, Car spec = {}) {
     Json node = car_node(spec);
-    for (int i = first; i <= last; ++i) node["children"][static_cast<std::size_t>(i)]["components"]["Wheel"].update(change);
+    for (int i = first; i <= last; ++i)
+        node["children"][static_cast<std::size_t>(i)]["components"]["Wheel"].update(change);
     return node;
 }
 
@@ -247,12 +249,17 @@ TEST_CASE("vehicle.telemetry records what the components say, step by step") {
     CHECK(started["samples"] == 0);
     d.car().throttle = 1.0f;
     d.step(90);
-    const Json out = d.call(
-        "vehicle.telemetry",
-        Json::object({{"entity", "car"},
-                      {"channels", Json::array({"speed", "rpm", "gear", "throttle", "load", "compression", "slipRatio",
-                                                "surface", "car_1.grounded"})}}));
+    const Json out =
+        d.call("vehicle.telemetry",
+               Json::object({{"entity", "car"},
+                             {"channels", Json::array({"speed", "rpm", "gear", "throttle", "load", "compression",
+                                                       "slipRatio", "surface", "car_1.grounded"})}}));
     CHECK(out["samples"] == 90);
+    CHECK(out["wheels"][1]["name"] == "wheel_1");
+    const Json named =
+        d.call("vehicle.telemetry", Json::object({{"entity", "car"}, {"channels", Json::array({"wheel_1.load"})}}));
+    REQUIRE(named["columns"] == Json::array({"time", "wheel_1.load"}));
+    CHECK(named["rows"].back()[1].get<double>() == doctest::Approx(d.wheel(1).load).epsilon(0.01));
     CHECK(out["dropped"] == 0);
     CHECK(out["every"] == 1);
     const Json& columns = out["columns"];
@@ -278,10 +285,9 @@ TEST_CASE("vehicle.telemetry records what the components say, step by step") {
     CHECK(out["summary"]["wheels"].size() == 4);
 
     // The last second only, one row in ten.
-    const Json window = d.call("vehicle.telemetry", Json::object({{"entity", "car"},
-                                                                  {"seconds", 1},
-                                                                  {"every", 10},
-                                                                  {"channels", Json::array({"speedKmh"})}}));
+    const Json window = d.call(
+        "vehicle.telemetry",
+        Json::object({{"entity", "car"}, {"seconds", 1}, {"every", 10}, {"channels", Json::array({"speedKmh"})}}));
     CHECK(window["samples"] == 60);
     CHECK(window["rows"].size() == 6);
 
@@ -305,7 +311,8 @@ TEST_CASE("The telemetry ring keeps the last seconds") {
     CHECK(out["dropped"] == 90);
     REQUIRE(out["rows"].size() == 60);
     for (std::size_t i = 0; i < 60; ++i)
-        CHECK(out["rows"][i][0].get<double>() == doctest::Approx((91.0 + static_cast<double>(i)) / 60.0).epsilon(0.001));
+        CHECK(out["rows"][i][0].get<double>() ==
+              doctest::Approx((91.0 + static_cast<double>(i)) / 60.0).epsilon(0.001));
 
     // A scene load forgets the recordings.
     d.call("scene.load", Json::object({{"path", "scenes/main.scene.json"}}));
@@ -374,10 +381,9 @@ TEST_CASE("vehicle.telemetry says what is wrong with its arguments") {
     CHECK(fail({{"path", "../a.csv"}}).find("error") == std::string::npos);
     CHECK(d.fail("vehicle.telemetry", Json::object({{"entity", "ground"}})).find("car") != std::string::npos);
     // A huge window and step are clamped, not refused.
-    const Json out = d.call("vehicle.telemetry", Json::object({{"entity", "car"},
-                                                               {"every", 1e18},
-                                                               {"seconds", 1e18},
-                                                               {"channels", Json::array({"all"})}}));
+    const Json out = d.call(
+        "vehicle.telemetry",
+        Json::object({{"entity", "car"}, {"every", 1e18}, {"seconds", 1e18}, {"channels", Json::array({"all"})}}));
     CHECK(out["rows"].size() == 1);
 }
 

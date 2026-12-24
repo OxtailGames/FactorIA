@@ -12,14 +12,14 @@
 namespace fa {
 
 const TelemetryChannelInfo kTelemetryChannels[static_cast<int>(TelemetryChannel::Count)] = {
-    {"speed", 3},         {"rpm", 0},       {"gear", 0},     {"throttle", 3}, {"brake", 3},
-    {"handbrake", 3},     {"clutch", 3},    {"steer", 3},    {"steeringAngle", 2}, {"accelLong", 2},
-    {"accelLat", 2},      {"x", 3},         {"y", 3},        {"z", 3},
+    {"speed", 3},  {"rpm", 0},   {"gear", 0},          {"throttle", 3},  {"brake", 3},    {"handbrake", 3},
+    {"clutch", 3}, {"steer", 3}, {"steeringAngle", 2}, {"accelLong", 2}, {"accelLat", 2}, {"x", 3},
+    {"y", 3},      {"z", 3},
 };
 
 const TelemetryChannelInfo kTelemetryWheelChannels[static_cast<int>(TelemetryWheelChannel::Count)] = {
-    {"load", 0},     {"slipRatio", 4},    {"slipAngle", 3},  {"compression", 4},  {"grounded", 0},
-    {"surface", 0},  {"angularSpeed", 2}, {"wheelAngle", 2}, {"longitudinal", 0}, {"lateral", 0},
+    {"load", 0},    {"slipRatio", 4},    {"slipAngle", 3},  {"compression", 4},  {"grounded", 0},
+    {"surface", 0}, {"angularSpeed", 2}, {"wheelAngle", 2}, {"longitudinal", 0}, {"lateral", 0},
 };
 
 namespace {
@@ -27,10 +27,10 @@ namespace {
 constexpr std::size_t kVehicleValues = static_cast<std::size_t>(TelemetryChannel::Count);
 constexpr std::size_t kWheelValues = static_cast<std::size_t>(TelemetryWheelChannel::Count);
 constexpr std::size_t kMaxSurfaceNames = 256;
-constexpr float kStandingSpeed = 0.5f;       // m/s: a vehicle this slow stands
-constexpr float kHundred = 100.0f / 3.6f;    // m/s
-constexpr float kBrakingSpeed = 5.0f;        // m/s over which pressing the brake hard is a braking
-constexpr float kAverageSeconds = 0.25f;     // the accelerations of a summary are means over this, not spikes
+constexpr float kStandingSpeed = 0.5f;     // m/s: a vehicle this slow stands
+constexpr float kHundred = 100.0f / 3.6f;  // m/s
+constexpr float kBrakingSpeed = 5.0f;      // m/s over which pressing the brake hard is a braking
+constexpr float kAverageSeconds = 0.25f;   // the accelerations of a summary are means over this, not spikes
 constexpr int kMaxLapsReported = 100;
 
 float finite(float v) { return std::isfinite(v) ? v : 0.0f; }
@@ -145,7 +145,8 @@ std::shared_ptr<VehicleRecording> VehicleTelemetry::start(const World& world, En
     if (found == rings_.end() && count() >= kTelemetryMaxRecordings) return nullptr;
     std::vector<VehicleRecording::WheelInfo> wheels;
     wheels.reserve(layout.wheels.size());
-    for (const VehicleWheelLayout& w : layout.wheels) wheels.push_back({w.wheel, world.id_of(w.wheel), w});
+    for (const VehicleWheelLayout& w : layout.wheels)
+        wheels.push_back({w.wheel, world.id_of(w.wheel), w, world.info(w.wheel).name});
     const std::size_t bytes =
         (kVehicleValues + wheels.size() * kWheelValues) * sizeof(float) + sizeof(double);  // of one sample
     const double wanted = std::isfinite(seconds) ? std::ceil(std::max(seconds, 0.0) / step - 1e-3) : 0.0;
@@ -248,10 +249,10 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
     if (best >= 0.0)
         out["zeroTo100"] = Json::object({{"seconds", rounded(best, 2)}});
     else
-        out["zeroTo100"] = Json::object(
-            {{"seconds", nullptr},
-             {"why", maxSpeed < kHundred ? "100 km/h was never reached"
-                                         : "no sample stands still before the vehicle reaches 100 km/h"}});
+        out["zeroTo100"] =
+            Json::object({{"seconds", nullptr},
+                          {"why", maxSpeed < kHundred ? "100 km/h was never reached"
+                                                      : "no sample stands still before the vehicle reaches 100 km/h"}});
 
     // Braking: the brake held from a speed down to a stop; the one that started fastest.
     int from = -1, bestFrom = -1, bestTo = -1;
@@ -275,14 +276,13 @@ Json vehicle_telemetry_summary(const VehicleRecording& r, int first, float lapRa
         const double took = time(bestTo) - time(bestFrom);
         out["braking"] = Json::object(
             {{"fromKmh", rounded(speed * 3.6, 1)},
-             {"distance", rounded(distance[static_cast<std::size_t>(bestTo)] -
-                                      distance[static_cast<std::size_t>(bestFrom)],
-                                  1)},
+             {"distance",
+              rounded(distance[static_cast<std::size_t>(bestTo)] - distance[static_cast<std::size_t>(bestFrom)], 1)},
              {"seconds", rounded(took, 2)},
              {"meanG", rounded(took > 0.0 ? speed / took / kVehicleGravity : 0.0, 2)}});
     } else {
-        out["braking"] = Json::object(
-            {{"distance", nullptr}, {"why", "the brake was never held from over 18 km/h down to a stop"}});
+        out["braking"] =
+            Json::object({{"distance", nullptr}, {"why", "the brake was never held from over 18 km/h down to a stop"}});
     }
 
     // Laps: each return to where the window starts, timed at the closest the vehicle comes.

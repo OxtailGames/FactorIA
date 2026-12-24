@@ -1,4 +1,4 @@
-// What the Vehicle panel computes (vehicle_panel.cpp draws it, docs/editor/EDITOR_PANELS_WORLD.md): the series of its graphs,
+// What the Vehicle panel computes (vehicle_panel.cpp draws it, docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle window"): the series of its graphs,
 // the view of the wheels from above, the fields it tunes and the changes made while the game runs. No ImGui here.
 #pragma once
 

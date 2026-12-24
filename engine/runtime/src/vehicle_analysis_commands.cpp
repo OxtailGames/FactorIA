@@ -39,8 +39,7 @@ double read_number(const Json& a, const char* key, double lo, double hi) {
 }
 
 std::string read_string(const Json& a, const char* key) {
-    if (!a.at(key).is_string())
-        throw CommandError("invalid_argument", std::format("/{}: expected a string", key), "");
+    if (!a.at(key).is_string()) throw CommandError("invalid_argument", std::format("/{}: expected a string", key), "");
     return a[key].get<std::string>();
 }
 
@@ -66,7 +65,8 @@ std::vector<std::string> channel_names() {
     return names;
 }
 
-// The columns of the channel names asked for: a wheel channel is one column per wheel, "<wheel>.<channel>" one of them.
+// The columns of the channel names asked for: a wheel channel is one column per wheel, "<wheel>.<channel>" (the wheel's
+// id or name) one of them.
 std::vector<Column> columns_of(const VehicleRecording& recording, const std::vector<std::string>& wanted) {
     std::vector<Column> out;
     const auto add = [&](Column column) {
@@ -93,9 +93,14 @@ std::vector<Column> columns_of(const VehicleRecording& recording, const std::vec
         int matched = -1;
         for (std::size_t w = 0; w < wheels.size(); ++w)
             if (wheels[w].id == wheelId) matched = static_cast<int>(w);
+        for (std::size_t w = 0; matched < 0 && w < wheels.size(); ++w)
+            if (!wheels[w].name.empty() && wheels[w].name == wheelId) matched = static_cast<int>(w);
         if (dot != std::string::npos && matched < 0) {
             std::vector<std::string> ids;
-            for (const auto& w : wheels) ids.push_back(w.id);
+            for (const auto& w : wheels) {
+                ids.push_back(w.id);
+                if (!w.name.empty() && w.name != w.id) ids.push_back(w.name);
+            }
             throw CommandError("invalid_argument",
                                std::format("/channels/{}: '{}' is not a recorded wheel", i, wheelId),
                                did_you_mean(wheelId, ids));
@@ -104,8 +109,8 @@ std::vector<Column> columns_of(const VehicleRecording& recording, const std::vec
             if (matched >= 0 && static_cast<int>(w) != matched) continue;
             for (int c = 0; c < static_cast<int>(TelemetryWheelChannel::Count); ++c)
                 if (word == "all" || channel == kTelemetryWheelChannels[c].name)
-                    add({wheels[w].id + "." + kTelemetryWheelChannels[c].name, Column::Kind::Wheel,
-                         static_cast<int>(w), c}),
+                    add({(matched >= 0 ? wheelId : wheels[w].id) + "." + kTelemetryWheelChannels[c].name,
+                         Column::Kind::Wheel, static_cast<int>(w), c}),
                         found = true;
         }
         if (!found)
@@ -184,6 +189,7 @@ Json wheels_of(const VehicleRecording& r) {
     Json out = Json::array();
     for (const auto& w : r.wheels())
         out.push_back(Json::object({{"id", w.id},
+                                    {"name", w.name},
                                     {"axle", w.layout.slot.axle},
                                     {"side", w.layout.slot.side},
                                     {"steered", w.layout.slot.steered},
@@ -199,15 +205,13 @@ Json telemetry(Engine::Impl& I, const Json& a) {
     // Read and check everything before anything changes.
     int record = -1;  // -1: not said
     if (has(a, "record")) {
-        if (!a["record"].is_boolean())
-            throw CommandError("invalid_argument", "/record: expected true or false", "");
+        if (!a["record"].is_boolean()) throw CommandError("invalid_argument", "/record: expected true or false", "");
         record = a["record"].get<bool>() ? 1 : 0;
     }
     const double buffer = has(a, "buffer") ? read_number(a, "buffer", 1.0, 600.0) : kDefaultBuffer;
     const double seconds = has(a, "seconds") ? read_number(a, "seconds", 0.0, 1e9) : 1e9;
     int every = has(a, "every") ? static_cast<int>(read_number(a, "every", 1.0, kTelemetryMaxSamples)) : 1;
-    const float lapRadius =
-        has(a, "lapRadius") ? static_cast<float>(read_number(a, "lapRadius", 1.0, 1000.0)) : 10.0f;
+    const float lapRadius = has(a, "lapRadius") ? static_cast<float>(read_number(a, "lapRadius", 1.0, 1000.0)) : 10.0f;
     std::vector<std::string> wanted;
     if (has(a, "channels")) {
         const Json& list = a["channels"];
@@ -237,9 +241,10 @@ Json telemetry(Engine::Impl& I, const Json& a) {
                                "Leave `format` out or make them agree.");
         format = csv ? "csv" : "json";
         if (!recording || record == 1)
-            throw CommandError("invalid_argument", "/path: nothing is recorded yet to write",
-                               "Call vehicle.telemetry {\"entity\": ...} to start recording, step the game (game.step), "
-                               "then call it again with `path`.");
+            throw CommandError(
+                "invalid_argument", "/path: nothing is recorded yet to write",
+                "Call vehicle.telemetry {\"entity\": ...} to start recording, step the game (game.step), "
+                "then call it again with `path`.");
     }
 
     Json out = Json::object({{"entity", I.world.id_of(e)}});
@@ -251,8 +256,7 @@ Json telemetry(Engine::Impl& I, const Json& a) {
         recording = recorder.start(I.world, e, buffer, static_cast<float>(I.fixedDt));
         if (!recording)
             throw CommandError(
-                "invalid_argument",
-                std::format("/entity: '{}' cannot be recorded", I.world.id_of(e)),
+                "invalid_argument", std::format("/entity: '{}' cannot be recorded", I.world.id_of(e)),
                 recorder.count() >= kTelemetryMaxRecordings
                     ? std::format("{} vehicles are recorded already: stop one with record:false.",
                                   kTelemetryMaxRecordings)
@@ -273,8 +277,8 @@ Json telemetry(Engine::Impl& I, const Json& a) {
     }
     const bool wantsRows = !wanted.empty() || !format.empty();
     if (wantsRows && wanted.empty())
-        wanted = path.empty() ? std::vector<std::string>{"speedKmh", "rpm", "gear", "throttle", "brake", "steer", "load",
-                                                         "slipRatio", "slipAngle"}
+        wanted = path.empty() ? std::vector<std::string>{"speedKmh", "rpm",  "gear",      "throttle", "brake",
+                                                         "steer",    "load", "slipRatio", "slipAngle"}
                               : std::vector<std::string>{"all"};
     std::vector<Column> columns;
     if (wantsRows) columns = columns_of(*recording, wanted);
@@ -327,7 +331,8 @@ Json telemetry(Engine::Impl& I, const Json& a) {
 void register_vehicle_analysis_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
         {"vehicle.telemetry", "Record what a vehicle does, step by step, and summarise it.",
-         "The first call on `entity` starts recording (one sample per fixed step, the last `buffer` seconds kept); drive "
+         "The first call on `entity` starts recording (one sample per fixed step, the last `buffer` seconds kept); "
+         "drive "
          "and step the game, then call it again. The reply's `summary` has top and mean speed, distance, rpm, gear "
          "changes, g, the best 0-100 km/h, braking distance, laps and per wheel load, travel, time on the bump stop or "
          "in the air and slip, so rows are rarely needed. `channels` and `format` (\"json\" or \"csv\") add them; "
@@ -351,8 +356,10 @@ void register_vehicle_analysis_commands(Engine&, Engine::Impl& I) {
 
     I.commands.add(
         {"vehicle.tune_report", "Check how a vehicle is set up and say what to change.",
-         "Checks the Vehicle and Wheel values of `entity` and test-drives a copy of it on a flat road in a world of its "
-         "own (yours is not touched): standing, full throttle, braking and a tightening circle. `findings` say in words "
+         "Checks the Vehicle and Wheel values of `entity` and test-drives a copy of it on a flat road in a world of "
+         "its "
+         "own (yours is not touched): standing, full throttle, braking and a tightening circle. `findings` say in "
+         "words "
          "what is wrong (bottoming out, top speed limited by gearing, a wheel lifting, under or oversteer, springs too "
          "stiff for the step...) with the `field` to change; `measured` has 0-100 km/h, top speed, braking distance, "
          "cornering g and balance. The road is dry asphalt and the collider of a mesh is its box. Example: "

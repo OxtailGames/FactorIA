@@ -255,9 +255,9 @@ struct VehiclePanelState {
     float seconds = 10.0f;                        // the window of the graphs
     int wheelChannel = 0;
     int curveWheel = 0;
-    VehicleEdits edits;        // made while playing, for the scene of editsScene
+    VehicleEdits edits;  // made while playing, for the scene of editsScene
     std::string editsScene;
-    Json report;               // of reportOf, in reportScene
+    Json report;  // of reportOf, in reportScene
     std::string reportOf, reportScene;
 };
 

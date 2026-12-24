@@ -86,8 +86,7 @@ void draw_graph(const char* title, const std::vector<std::vector<float>>& series
         ImGui::Text("%.1f s ago", static_cast<double>((1.0f - at) * seconds));
         for (std::size_t s = 0; s < series.size() && s < names.size(); ++s) {
             if (series[s].empty()) continue;
-            const std::size_t i =
-                static_cast<std::size_t>(std::lround(at * static_cast<float>(series[s].size() - 1)));
+            const std::size_t i = static_cast<std::size_t>(std::lround(at * static_cast<float>(series[s].size() - 1)));
             char buffer[32];
             std::snprintf(buffer, sizeof buffer, format, static_cast<double>(series[s][i]));
             ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(series_color(s)), "%s %s", names[s].c_str(), buffer);
@@ -144,6 +143,13 @@ std::string vehicle_label(const World& w, Entity e) {
     const std::string& name = w.info(e).name;
     const std::string& id = w.id_of(e);
     return name.empty() || name == id ? id : name + "  (" + id + ")";
+}
+
+// Wheels are told apart by their names (wheel_fl...); two wheels of one name still need their own ImGui id.
+std::string wheel_label(const World& w, Entity e) {
+    const std::string& name = w.info(e).name;
+    const std::string& id = w.id_of(e);
+    return name.empty() ? id : name + "##" + id;
 }
 
 }  // namespace
@@ -234,6 +240,7 @@ void Editor::draw_vehicle_panel() {
     ImGui::SetItemTooltip("The vehicle shown. It follows the selection.");
     const VehicleRecording* recording = vp.recording && vp.recordingOf == vp.vehicle ? vp.recording.get() : nullptr;
     ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < em * 13) ImGui::NewLine();
     const Vehicle& v = *w.get<Vehicle>(vehicle);
     if (play_ == PlayState::Edit)
         ImGui::TextDisabled(recording && recording->size() > 0 ? "last run" : "press Play to record");
@@ -359,8 +366,10 @@ void Editor::draw_vehicle_graphs(const VehicleRecording* recording) {
     std::vector<std::vector<float>> wheels;
     std::vector<std::string> names;
     for (std::size_t i = 0; i < recording->wheels().size(); ++i) {
-        wheels.push_back(vehicle_wheel_series(*recording, i, kWheelChannels[vp.wheelChannel], kGraphPoints, vp.seconds));
-        names.push_back(recording->wheels()[i].id);
+        wheels.push_back(
+            vehicle_wheel_series(*recording, i, kWheelChannels[vp.wheelChannel], kGraphPoints, vp.seconds));
+        const auto& info = recording->wheels()[i];
+        names.push_back(info.name.empty() ? info.id : info.name);
     }
     draw_graph(kWheelGraphs[vp.wheelChannel], wheels, names, kLeast[vp.wheelChannel], kFormats[vp.wheelChannel],
                seconds);
@@ -424,12 +433,14 @@ void Editor::draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recordi
         const float share = restLoad > 0.0f ? std::sqrt(std::clamp(load / restLoad, 0.0f, 4.0f)) : 0.0f;
         const float radius = std::max(em * 1.6f * share, 2.0f);
         dl->AddCircle(centre, radius, series_color(0), 32, 1.5f);
-        const float peak = tyre_peak(wheel_tyre_curve(wheel),
-                                     wheel.tyreGrip * (wheel.surfaceGrip > 0.0f ? wheel.surfaceGrip : 1.0f));
+        const float peak =
+            tyre_peak(wheel_tyre_curve(wheel), wheel.tyreGrip * (wheel.surfaceGrip > 0.0f ? wheel.surfaceGrip : 1.0f));
         const Vec2 used = grip_used(longitudinal, lateral, load, peak);
         const ImVec2 dot(centre.x + used.x * radius, centre.y - used.y * radius);
         const float magnitude = std::sqrt(used.x * used.x + used.y * used.y);
-        const ImU32 dotColor = magnitude > 0.95f ? series_color(4) : magnitude > 0.7f ? series_color(1) : series_color(2);
+        const ImU32 dotColor = magnitude > 0.95f  ? series_color(4)
+                               : magnitude > 0.7f ? series_color(1)
+                                                  : series_color(2);
         dl->AddLine(centre, dot, dotColor, 2.0f);
         dl->AddCircleFilled(dot, 4.0f, dotColor);
         std::string line = grounded ? std::format("{:.1f} kN", load / 1000.0f) : std::string("in the air");
@@ -440,7 +451,7 @@ void Editor::draw_vehicle_wheels(Entity vehicle, const VehicleRecording* recordi
             const float x = std::clamp(side < 0 ? edge - wide : edge, min.x + 2.0f, min.x + size.x - wide - 2.0f);
             dl->AddText(ImVec2(x, centre.y - em * 1.5f + row * em), color, s2.c_str());
         };
-        label(id, 0.0f, dim);
+        label(w.info(lw.wheel).name.empty() ? id : w.info(lw.wheel).name, 0.0f, dim);
         label(line, 1.0f, text);
         if (!surface.empty() && grounded) label(surface, 2.0f, dim);
     }
@@ -476,9 +487,9 @@ void Editor::draw_vehicle_curves(Entity vehicle) {
     vp.curveWheel = std::clamp(vp.curveWheel, 0, static_cast<int>(layout.wheels.size()) - 1);
     const Entity wheelEntity = layout.wheels[static_cast<std::size_t>(vp.curveWheel)].wheel;
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12);
-    if (ImGui::BeginCombo("Tyre of", w.id_of(wheelEntity).c_str())) {
+    if (ImGui::BeginCombo("Tyre of", wheel_label(w, wheelEntity).c_str())) {
         for (std::size_t i = 0; i < layout.wheels.size(); ++i)
-            if (ImGui::Selectable(w.id_of(layout.wheels[i].wheel).c_str(), static_cast<int>(i) == vp.curveWheel))
+            if (ImGui::Selectable(wheel_label(w, layout.wheels[i].wheel).c_str(), static_cast<int>(i) == vp.curveWheel))
                 vp.curveWheel = static_cast<int>(i);
         ImGui::EndCombo();
     }
@@ -514,8 +525,8 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
         const std::string id = w.id_of(e);
         const bool keep = play_ != PlayState::Edit && world().scene_path() == scenePath_ && !w.info(e).scriptSpawned;
         std::string error;
-        const Json args = Json::object(
-            {{"id", id}, {"component", component}, {"fields", Json::object({{field, value}})}});
+        const Json args =
+            Json::object({{"id", id}, {"component", component}, {"fields", Json::object({{field, value}})}});
         if (!edit_command(key, "scene.set_component", args, &error).ok) {
             notify(error, 2);
             return;
@@ -526,8 +537,7 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
             vp.edits.set(id, component, field, value);
         }
     };
-    const auto row = [&](const VehicleTuneField& f, float current, bool differs, const std::string& track,
-                         float& out) {
+    const auto row = [&](const VehicleTuneField& f, float current, bool differs, const std::string& track, float& out) {
         ImGui::TableNextRow();
         ImGui::TableNextColumn();
         ImGui::AlignTextToFramePadding();
@@ -539,8 +549,8 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
         ImGui::SetNextItemWidth(-FLT_MIN);
         out = current;
         ImGui::PushID(track.c_str());
-        const bool changed = ImGui::DragFloat("##value", &out, f.speed, f.low, f.high, f.format,
-                                              ImGuiSliderFlags_AlwaysClamp);
+        const bool changed =
+            ImGui::DragFloat("##value", &out, f.speed, f.low, f.high, f.format, ImGuiSliderFlags_AlwaysClamp);
         ImGui::PopID();
         at_track(track);
         ImGui::SetItemTooltip("%s Drag, or double click to type.", f.help);
@@ -571,11 +581,10 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
     std::map<int, std::vector<Entity>> axles;
     for (const VehicleWheelLayout& lw : layout.wheels) axles[lw.slot.axle].push_back(lw.wheel);
     for (const auto& [axle, wheels] : axles) {
-        const std::string title = axles.size() == 1          ? std::string("Wheels")
-                                  : axle == axles.begin()->first ? std::string("Front wheels")
-                                  : axle == axles.rbegin()->first
-                                      ? std::string("Rear wheels")
-                                      : "Axle " + std::to_string(axle);
+        const std::string title = axles.size() == 1               ? std::string("Wheels")
+                                  : axle == axles.begin()->first  ? std::string("Front wheels")
+                                  : axle == axles.rbegin()->first ? std::string("Rear wheels")
+                                                                  : "Axle " + std::to_string(axle);
         const std::string tableId = "##tune_axle" + std::to_string(axle);
         table(title.c_str(), tableId.c_str(), [&] {
             std::vector<Json> current;
@@ -586,8 +595,7 @@ void Editor::draw_vehicle_tune(Entity vehicle) {
                 bool differs = false;
                 for (const Json& c : current) differs = differs || number(c, f.field) != first;
                 float value = 0.0f;
-                const std::string track =
-                    std::string("vehicle:tune:Wheel.") + f.field + ":" + std::to_string(axle);
+                const std::string track = std::string("vehicle:tune:Wheel.") + f.field + ":" + std::to_string(axle);
                 if (row(f, first, differs, track, value))
                     for (Entity e : wheels) write(e, "Wheel", f.field, value, track);
             }
@@ -627,7 +635,10 @@ void Editor::draw_vehicle_report() {
             ImGui::SameLine();
             ImGui::TextWrapped("%s", text(f, "message").c_str());
             const std::string field = text(f, "field"), entity = text(f, "entity");
-            if (!field.empty()) ImGui::TextDisabled("    %s of %s", field.c_str(), entity.c_str());
+            const Entity named = entity.empty() ? kNullEntity : world().find_by_id(entity);
+            const std::string name = named.is_null() ? std::string() : world().info(named).name;
+            if (!field.empty())
+                ImGui::TextDisabled("    %s of %s", field.c_str(), name.empty() ? entity.c_str() : name.c_str());
         }
     }
     const auto measured = vp.report.find("measured");
@@ -726,8 +737,7 @@ void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMi
         Vec3 before = layout.to_world(centre + Vec3{-side * radius, 0, 0});
         for (int i = 1; i <= 32; ++i) {
             const float t = sweep * static_cast<float>(i) / 32.0f;
-            const Vec3 next =
-                layout.to_world(centre + Vec3{-side * radius * std::cos(t), 0, -radius * std::sin(t)});
+            const Vec3 next = layout.to_world(centre + Vec3{-side * radius * std::cos(t), 0, -radius * std::sin(t)});
             line(before, next, IM_COL32(200, 160, 255, 255), 1.5f);
             before = next;
         }

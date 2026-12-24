@@ -451,3 +451,29 @@ marquee need every corner in front of the camera: a billboard with a corner behi
 marquee-selected (the click still hits it). With a 2D (orthographic) camera nothing changes: the sprite is picked,
 outlined and boxed by its 2D footprint (`Sprite.size`, or the picture's pixels), which is not the quad in metres the
 renderer draws when `Sprite.size` is not set (pixels divided by `pixelsPerUnit`).
+
+## Vehicle window
+
+View > Vehicle shows what a [vehicle](../VEHICLES.md) does and tunes it. It follows the selection (a vehicle or one of
+its parts); the list at the top picks another.
+
+While the game runs, the window records the shown vehicle (the last 30 s) and stops its own recording when it is
+closed or shows another one. A vehicle that `vehicle.telemetry` is already recording is read from that recording. After
+Stop the last run stays on screen.
+
+| Tab | What it shows |
+|---|---|
+| Graphs | speed, engine rpm, gear, pedals, steering and g over a window of 2 to 30 s, and one of load, slip ratio, slip angle or travel for every wheel |
+| Wheels | the vehicle from above: each wheel's load, the surface under it and the share of its grip in use |
+| Curves | engine torque and power, the gears, and the two grip curves of a wheel's tyre, each with where it is now |
+| Tune | the values of the `Vehicle` and of the wheels of each axle |
+| Report | **Check vehicle** runs [`vehicle.tune_report`](../VEHICLES.md#tune-report) and lists its findings and measurements |
+
+**Tuning.** In Edit mode a change on the Tune tab is an ordinary undo step. While the game runs it changes the running
+vehicle at once, and Stop throws the played scene away as usual, so the window remembers what was changed: **Apply to
+scene (n)** writes those values into the scene as one undo step, and **Discard...** forgets them after asking. Values
+of entities a script spawned are not remembered.
+
+**Viewport.** With View > Show colliders on, a perspective view also draws each active vehicle's suspension rays,
+centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).
+While the game runs it adds the contact points, the load on each and the force the tyre pushes with.

@@ -28,9 +28,9 @@ constexpr float kAccelSeconds = 45.0f;
 constexpr float kBrakeSeconds = 20.0f;
 constexpr float kCircleSeconds = 40.0f;
 constexpr float kCircleSteer = 0.4f;
-constexpr float kCircleRamp = 0.8f;    // m/s of target speed gained each second
-constexpr float kCircleStart = 3.0f;   // m/s
-constexpr float kCircleMost = 40.0f;   // m/s
+constexpr float kCircleRamp = 0.8f;   // m/s of target speed gained each second
+constexpr float kCircleStart = 3.0f;  // m/s
+constexpr float kCircleMost = 40.0f;  // m/s
 // The two ends' slip angles at the limit: they differ by more than kBalanceAngle degrees before the car is not neutral.
 // A road car is set up to push a little, so understeer is a problem only when the front slips twice what the rear does,
 // and oversteer only when the car spins or the difference is kOversteerAngle.
@@ -208,11 +208,12 @@ void check_static(Report& report, const World& world, Entity e, const Specimen& 
         const VehicleWheelLayout& l = layout.wheels[i];
         if (!l.active) continue;
         if (suspension_step_ratio(w.suspensionFrequency, dt) > kSuspensionStepLimit)
-            report.add(true, "spring_unstable", s.wheels[i].id, "Wheel.suspensionFrequency",
-                       std::format("The spring is too stiff for the physics step and would shake itself apart: {} Hz at "
-                                   "{} steps a second. Keep it under {} Hz or raise physics.fixedHz.",
-                                   rounded(w.suspensionFrequency, 2), std::lround(1.0f / dt),
-                                   rounded(suspension_max_frequency(dt), 1)));
+            report.add(
+                true, "spring_unstable", s.wheels[i].id, "Wheel.suspensionFrequency",
+                std::format("The spring is too stiff for the physics step and would shake itself apart: {} Hz at "
+                            "{} steps a second. Keep it under {} Hz or raise physics.fixedHz.",
+                            rounded(w.suspensionFrequency, 2), std::lround(1.0f / dt),
+                            rounded(suspension_max_frequency(dt), 1)));
         const float usable = l.travel - l.bumpStop;
         if (l.sag >= usable)
             report.add(true, "bottoms_out_at_rest", s.wheels[i].id, "Wheel.suspensionFrequency",
@@ -280,12 +281,12 @@ void check_gearing(Report& report, const Specimen& s, const VehicleLayout& layou
     }
     measured["gearedTopSpeedKmh"] = rounded(geared * 3.6f, 0);
     if (geared < kGearingNote * low)
-        report.add(gears.size() > 1 && geared < kGearingProblem * low, "gearing_limits_top_speed", s.id, "Vehicle.finalDrive",
-                   std::format("The top speed is limited by the gearing: the engine reaches the limiter in top gear at "
-                               "{} km/h while it has the power for about {} km/h. Lower Vehicle.finalDrive to about {} "
-                               "or add a taller gear.",
-                               std::lround(geared * 3.6f), std::lround(low * 3.6f),
-                               rounded(v.finalDrive * geared / low, 2)));
+        report.add(
+            gears.size() > 1 && geared < kGearingProblem * low, "gearing_limits_top_speed", s.id, "Vehicle.finalDrive",
+            std::format("The top speed is limited by the gearing: the engine reaches the limiter in top gear at "
+                        "{} km/h while it has the power for about {} km/h. Lower Vehicle.finalDrive to about {} "
+                        "or add a taller gear.",
+                        std::lround(geared * 3.6f), std::lround(low * 3.6f), rounded(v.finalDrive * geared / low, 2)));
 }
 
 struct Accel {
@@ -532,10 +533,11 @@ void check_circle(Report& report, const Specimen& s, const Json& surfaces, const
                                           {"spun", spun},
                                           {"rolledOver", rolled}});
     if (rolled)
-        report.add(true, "rolls_over", s.id, "RigidBody3D.centerOfMass",
-                   std::format("It rolls over in a turn at about {} g, before the tyres let go: lower the centre of mass "
-                               "(RigidBody3D.centerOfMass), widen the track or lower Wheel.tyreGrip.",
-                               rounded(rolledG, 2)));
+        report.add(
+            true, "rolls_over", s.id, "RigidBody3D.centerOfMass",
+            std::format("It rolls over in a turn at about {} g, before the tyres let go: lower the centre of mass "
+                        "(RigidBody3D.centerOfMass), widen the track or lower Wheel.tyreGrip.",
+                        rounded(rolledG, 2)));
     if (insideAir > 0.25f)
         report.add(true, "inside_wheel_lifts", s.wheels[liftAt].id, "Wheel.antiRoll",
                    std::format("This inside wheel leaves the road in a turn (from about {} g): lower Wheel.antiRoll, "
@@ -554,11 +556,12 @@ void check_circle(Report& report, const Specimen& s, const Json& surfaces, const
                                "Wheel.tyreGrip, less low-gear torque, or Vehicle.drive \"all\" or \"front\".",
                                rounded(maxG, 2)));
     if (std::string(balance) == "oversteer")
-        report.add(spun || back - front > kOversteerAngle, "oversteer", s.id, "Wheel.tyreGrip",
-                   std::format("It oversteers{}: the rear lets go first (front {} degrees, rear {}). Give the rear more "
-                               "Wheel.tyreGrip, lower the rear Wheel.antiRoll or suspensionFrequency, or move the "
-                               "centre of mass forward.",
-                               spun ? " and spins" : "", rounded(front, 1), rounded(back, 1)));
+        report.add(
+            spun || back - front > kOversteerAngle, "oversteer", s.id, "Wheel.tyreGrip",
+            std::format("It oversteers{}: the rear lets go first (front {} degrees, rear {}). Give the rear more "
+                        "Wheel.tyreGrip, lower the rear Wheel.antiRoll or suspensionFrequency, or move the "
+                        "centre of mass forward.",
+                        spun ? " and spins" : "", rounded(front, 1), rounded(back, 1)));
     if (outside > 0.5f)
         report.add(false, "bottoms_out_cornering", s.wheels[outsideAt].id, "Wheel.antiRoll",
                    std::format("This wheel rides its bump stop in a turn ({} s): raise Wheel.antiRoll, "

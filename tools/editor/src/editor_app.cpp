@@ -1623,8 +1623,8 @@ void Editor::reset_feel_choices() {
 bool Editor::command_edits_scene(const std::string& name, const Json& args) const {
     if (command_runs_on_device(name, args)) return false;  // a linked game changes; nothing here
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
-        return false;                          // files only
-    if (name == "project.test") return false;  // puts the edited scene back (install_command_overrides)
+        return false;                               // files only
+    if (name == "project.test") return false;       // puts the edited scene back (install_command_overrides)
     if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
         name != "anim.exposure")
@@ -2385,7 +2385,7 @@ std::uint64_t Editor::panels_mask() const {
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
         showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_,  showSoftTool_,  showDevices_,      showVehicle_};
+        showScenePaint_,  showSoftTool_,  showDevices_,       showVehicle_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2400,7 +2400,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
         &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showSoftTool_,  &showDevices_,      &showVehicle_};
+        &showScenePaint_,  &showSoftTool_,  &showDevices_,       &showVehicle_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 

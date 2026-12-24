@@ -854,7 +854,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
         register_crowd_commands(engine, I);  // crowd.spawn, .clear, .set_goal, .info (a Crowd draws a 3D model)
     if (feature_on(fs, Feature::Physics3D))
         register_ragdoll_play_commands(engine, I);  // ragdoll.activate, ragdoll.recover
-    if (feature_on(fs, Feature::Physics3D)) register_vehicle_play_commands(engine, I);  // vehicle.info, vehicle.set
+    if (feature_on(fs, Feature::Physics3D)) register_vehicle_play_commands(engine, I);      // vehicle.info, vehicle.set
     if (feature_on(fs, Feature::Physics3D)) register_vehicle_analysis_commands(engine, I);  // telemetry
     if (feature_on(fs, Feature::Mesh3D))
         register_motion_debug_commands(engine, I);  // anim3d.motion_debug (a MotionMatcher poses a 3D model)

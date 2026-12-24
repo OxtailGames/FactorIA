@@ -308,3 +308,45 @@ cover. Neither adds grip to a surface that has less, except rain on loose ground
 - A vehicle so tall for its track that it rolls over before it slides hard (under 0.5 g). The centre of mass is the centre
   of the `Collider3D` plus `RigidBody3D.centerOfMass`.
 - A surface name that does not exist.
+
+## Telemetry
+
+`vehicle.telemetry` records what a vehicle does, one sample per fixed step. Nothing is recorded, and nothing is spent,
+until a vehicle is asked for; what is recorded never changes the simulation.
+
+```
+vehicle.telemetry {"entity": "car"}                       starts recording (the last 60 s are kept; `buffer` changes it)
+game.step {"frames": 600}                                 drive it (vehicle.set, input, a script)
+vehicle.telemetry {"entity": "car"}                       the summary of what happened
+vehicle.telemetry {"entity": "car", "seconds": 5, "channels": ["speedKmh", "rpm", "load"]}
+vehicle.telemetry {"entity": "car", "path": "telemetry/lap.csv"}
+vehicle.telemetry {"entity": "car", "record": false}      reads what there is and stops
+```
+
+The reply's `summary` answers most questions without rows: top and mean speed, distance, rpm, gear changes,
+acceleration, braking and lateral g, the best 0 to 100 km/h, the braking with the highest entry speed, laps (returns
+within `lapRadius` metres of where the window starts) and, per wheel, load, travel, the time on the bump stop or in the
+air, and slip. `channels` adds rows: `speed` (m/s), `speedKmh`, `rpm`, `gear`, `throttle`, `brake`, `handbrake`,
+`clutch`, `steer`, `steeringAngle`, `accelLong`, `accelLat` (m/s^2), `x`, `y`, `z`, and per wheel `load` (N),
+`slipRatio`, `slipAngle` (degrees), `compression` (m), `grounded`, `surface`, `angularSpeed`, `wheelAngle`,
+`longitudinal` and `lateral` (N). A wheel channel alone gives a column per wheel; `"wheel_fl.load"` gives that one, with
+the wheel's name or entity id before the dot. `format` chooses `json` or `csv` (always with a point for decimals). A long reply
+keeps one row in `every`; `path` writes the rows to a `.csv` or `.json` file of the project.
+
+Up to 8 vehicles are recorded at once, each at most ten minutes and 8 MB. Loading a scene drops every recording.
+
+## Tune report
+
+`vehicle.tune_report {"entity": "car"}` checks a vehicle and says what to change. It reads the `Vehicle` and `Wheel`
+values and test-drives a copy on a flat dry road in a world of its own (yours is not touched): standing still, full
+throttle, braking, and a circle that tightens until the tyres give up.
+
+Each finding has a `severity` (`problem` or `note`), a `code`, a `message` in words, and the `field` and `entity` to
+change. `ok` is true when there is no problem. It finds, among others: springs too stiff for the step or bottoming out,
+a centre of mass so high that it tips, no driven wheel, shift speeds that never shift, a top speed set by the gearing,
+wheelspin, weak brakes, wheels that lock, a wheel off the ground, an inside wheel that lifts in a turn, and understeer
+or oversteer. `measured` holds 0 to 100 km/h, top speed, braking distance, the most lateral g and the balance. The same
+vehicle gives the same report on the same machine.
+
+The copy has its `Vehicle`, `Wheel`, `Collider3D` and `RigidBody3D` values; a mesh collider is its box, and scripts do
+not run on it.

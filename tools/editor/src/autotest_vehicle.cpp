@@ -63,17 +63,17 @@ void Editor::at_section_VH(AtScript& at) {
         reload_scene_from_disk();
     });
     step(4, [this, m] {
-        const CommandResult r = engine_->commands().call(
-            "vehicle.create", Json::object({{"preset", "cityCar"}, {"name", "vh_car"}}));
+        const CommandResult r =
+            engine_->commands().call("vehicle.create", Json::object({{"preset", "cityCar"}, {"name", "vh_car"}}));
         at_check(r.ok, "vehicle.create makes a car: " + (r.ok ? std::string() : command_error_text(r.error)));
         const Entity car = world().find("vh_car");
         if (car.is_null()) return;
         m->car = world().id_of(car);
-        engine_->commands().call("scene.set_component",
-                                 Json::object({{"id", m->car},
-                                               {"component", "Vehicle"},
-                                               {"fields", Json::object({{"inputActions", Json::object()},
-                                                                        {"throttle", 0.5}})}}));
+        engine_->commands().call(
+            "scene.set_component",
+            Json::object({{"id", m->car},
+                          {"component", "Vehicle"},
+                          {"fields", Json::object({{"inputActions", Json::object()}, {"throttle", 0.5}})}}));
         select_id(m->car);
         showColliders_ = true;
         dirty_ = false;
@@ -130,7 +130,8 @@ void Editor::at_section_VH(AtScript& at) {
         at_check(vehiclePanel_.edits.count() == 1, "one value is kept for after Stop");
         stop();
     });
-    wait_until([this] { return play_ == PlayState::Edit && at_visible("vehicle:apply"); }, "the Apply button after Stop");
+    wait_until([this] { return play_ == PlayState::Edit && at_visible("vehicle:apply"); },
+               "the Apply button after Stop");
     step(2, [this, m, final_drive, recorded] {
         at_check(final_drive() == m->finalDrive, "Stop puts the scene's value back");
         at_check(recorded(90), "the recording of the last run is still shown");
@@ -149,14 +150,21 @@ void Editor::at_section_VH(AtScript& at) {
     click("vehicle:check");
     wait_until([this, m] { return vehiclePanel_.reportOf == m->car && vehiclePanel_.report.contains("findings"); },
                "the tune report");
-    step(3, [this] {
-        at_check(vehiclePanel_.report["ok"] == true, "the city car preset has no problem");
-    });
+    step(3, [this] { at_check(vehiclePanel_.report["ok"] == true, "the city car preset has no problem"); });
     snap("editor_vehicle_report");
     step(2, [this] { play(); });
     wait_until([this] { return engine_->runtime_impl().vehicles.telemetry().count() == 1; }, "a second run recorded");
     step(20, [] {});
     snap("editor_vehicle_overlay");
+    // A small window: the list, the tabs and the tab's own button are still there.
+    step(2, [] { ImGui::SetWindowSize("Vehicle", ImVec2(380, 360)); });
+    wait_until(
+        [this] {
+            return at_visible("vehicle:combo") && at_visible("vehicle:tab:graphs") &&
+                   at_visible("vehicle:tab:report") && at_visible("vehicle:check");
+        },
+        "the list, the tabs and Check vehicle in a small window");
+    snap("editor_vehicle_small");
     step(3, [this] { showVehicle_ = false; });
     step(3, [this] {
         at_check(engine_->runtime_impl().vehicles.telemetry().count() == 0, "closing the window stops its recording");

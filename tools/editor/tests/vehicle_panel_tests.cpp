@@ -94,7 +94,7 @@ TEST_CASE("vehicle panel: the grip in use is the tyre's force against the peak o
     CHECK(half.y == 0.0f);
     CHECK(grip_used(1200.0f, 0.0f, 1000.0f, 1.2f).y == doctest::Approx(1.0f));
     CHECK(grip_used(9000.0f, 0.0f, 1000.0f, 1.2f).y == doctest::Approx(1.5f));  // capped
-    CHECK(grip_used(100.0f, 100.0f, 0.0f, 1.2f).x == 0.0f);                    // in the air
+    CHECK(grip_used(100.0f, 100.0f, 0.0f, 1.2f).x == 0.0f);                     // in the air
 }
 
 TEST_CASE("vehicle panel: every tuned field is a number of the component, within its range") {
