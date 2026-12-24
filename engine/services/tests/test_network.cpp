@@ -479,3 +479,17 @@ TEST_CASE("network: WebSocket addresses follow the host list of http.fetch") {
     // http.fetch does not take a ws address, and the other way round.
     CHECK_FALSE(check_http_url("wss://api.example.com/x", p).ok());
 }
+
+TEST_CASE("network: a relay and lobbies, with or without web hosts") {
+    const NetworkParse relay = parse_network(Json{{"relay", "wss://relay.example.com/play"}});
+    CHECK(relay.ok());
+    CHECK(relay.policy.relay == "wss://relay.example.com/play");
+    CHECK(relay.policy.lobbies.empty());
+    CHECK(parse_network(Json{{"lobbies", "platform"}}).policy.lobbies == "platform");
+    const NetworkParse bad = parse_network(Json{{"lobbies", "relais"}, {"relay", "a b"}});
+    CHECK_FALSE(bad.ok());
+    REQUIRE(bad.issues.size() == 2);
+    CHECK(bad.issues[0].pointer == "/network/lobbies");
+    CHECK(bad.issues[0].hint.find("relay") != std::string::npos);
+    CHECK(bad.issues[1].pointer == "/network/relay");
+}

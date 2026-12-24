@@ -8,6 +8,9 @@
 //      that rooms, their lists and what is passed on are reached. Property: the rooms stay within their limits.
 //   2, 3  a host's or a client's link, by its relay and by a stranger: nonces, sessions and tokens can be made to match
 //      what the link said, by flags.
+//   4  the relay's lobbies (fa/services/lobby.h), by four connections that say anything: a message that is JSON can get
+//      the token's proof and a code that exists, by a flag. Properties: the lobbies and their members stay within their
+//      limits and everything answered is a JSON object of a bounded size.
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -20,6 +23,7 @@
 
 #include "fa/platform/net/relay.h"
 #include "fa/platform/net/relay_protocol.h"
+#include "fa/services/lobby.h"
 #include "fa/tooling/relay_server.h"
 #include "fuzz_support.h"
 
@@ -230,6 +234,52 @@ void relay_at_a_link(const std::vector<Datagram>& input, bool host) {
     }
 }
 
+void players_at_the_lobbies(const std::vector<Datagram>& input) {
+    lobby::Config config;
+    config.maxLobbies = 3;
+    config.token = kToken;
+    lobby::Book book(config);
+    std::array<std::string, 4> nonces;
+    std::string code;
+    u64 now = 1'000'000;
+    const auto hear = [&] {
+        for (const lobby::Outgoing& o : book.take()) {
+            if (o.text.size() > lobby::kMaxReplyBytes) fa::fuzz::fail("a lobby reply beyond its limit");
+            const Json reply = Json::parse(o.text, nullptr, false);
+            if (!reply.is_object() || !reply.contains("op")) fa::fuzz::fail("a lobby reply that is no message");
+            if (reply.contains("nonce") && reply["nonce"].is_string() && o.connection >= 1 && o.connection <= 4)
+                nonces[static_cast<std::size_t>(o.connection - 1)] = reply["nonce"].get<std::string>();
+            const auto found = reply.find("lobby");
+            if (found == reply.end() || !found->is_object()) continue;
+            code = found->value("code", code);
+            if ((*found)["members"].size() > static_cast<std::size_t>(lobby::kMaxPlayers))
+                fa::fuzz::fail("more members than a lobby takes");
+        }
+        if (book.lobbies() > 3) fa::fuzz::fail("more lobbies than the server takes");
+    };
+    for (std::size_t i = 0; i < nonces.size(); ++i) book.connect(i + 1, "10.0.2." + std::to_string(i + 1), now);
+    for (const Datagram& d : input) {
+        const std::size_t who = d.flags & 3;
+        now += (d.flags & 0x80) != 0 ? 600'000'000 : 100'000;
+        if ((d.flags & 4) != 0) {
+            book.disconnect(who + 1, now);
+            book.connect(who + 1, "10.0.2.9", now);
+        }
+        std::string text(d.bytes.begin(), d.bytes.end());
+        if ((d.flags & 8) != 0) {
+            Json message = Json::parse(text, nullptr, false);
+            if (message.is_object()) {
+                message["proof"] = lobby::token_proof(kToken, nonces[who]);
+                if (message.contains("code")) message["code"] = code;
+                text = message.dump(-1, ' ', false, Json::error_handler_t::replace);
+            }
+        }
+        book.receive(who + 1, {reinterpret_cast<const u8*>(text.data()), text.size()}, now);
+        book.update(now);
+        hear();
+    }
+}
+
 }  // namespace
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size) {
@@ -237,11 +287,12 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     (void)once;
     if (size == 0 || size > (1u << 16)) return 0;
     const std::vector<Datagram> input = datagrams(data, size);
-    switch (data[0] & 3) {
+    switch (data[0] % 5) {
         case 0: stranger_at_the_relay(input); break;
         case 1: peers_at_the_relay(input); break;
         case 2: relay_at_a_link(input, true); break;
-        default: relay_at_a_link(input, false); break;
+        case 3: relay_at_a_link(input, false); break;
+        default: players_at_the_lobbies(input); break;
     }
     return 0;
 }

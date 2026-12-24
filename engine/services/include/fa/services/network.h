@@ -34,6 +34,8 @@ struct NetworkPolicy {
     bool lan = false;     // the game looks for players on the local network (fa/platform/net/lan.h)
     std::string lanPurpose;       // ...and what an Apple system tells the player then; "" = the engine's sentence
     bool lanIosMulticast = true;  // ...and an iOS export asks for Apple's multicast entitlement
+    std::string lobbies;  // "platform", "relay" or empty: relay when `relay` is set, else the platform
+    std::string relay;    // the developer's relay: "host:port", "ws://..." or "wss://..." (lobbies, game rooms)
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.
     bool allows(const std::string& host) const;

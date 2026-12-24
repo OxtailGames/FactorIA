@@ -1014,6 +1014,7 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
         if (netSession) netSession->receive();
+        if (netLobby) netLobby->receive();
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
     }
@@ -2030,6 +2031,7 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.netLobby.reset();
     I.netSession.reset();
     I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued

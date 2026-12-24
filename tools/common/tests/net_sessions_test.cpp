@@ -12,6 +12,8 @@
 #include "fa/platform/net/relay.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
+#include "fa/services/fake_platform.h"
+#include "fa/services/lobby.h"
 #include "fa/tooling/relay_server.h"
 
 using namespace fa;
@@ -36,6 +38,10 @@ export default class Rules extends Behaviour {
     globalThis.heard = [];
     game.on("netRoom", ({ code }) => heard.push("room " + code));
     game.on("netDisconnected", ({ reason }) => heard.push("lost " + reason));
+    game.on("netLobby", ({ lobby, you }) => heard.push("lobby " + lobby.members.length + " " + you));
+    game.on("netLobbyChat", ({ name, text }) => heard.push("chat " + name + " " + text));
+    game.on("netLobbyLeft", ({ reason }) => heard.push("left " + reason));
+    game.on("netLobbyStarted", ({ error }) => heard.push("started " + (error ?? "ok")));
   }
 }
 )JS");
@@ -80,10 +86,10 @@ struct RelayRig {
         Replication& net = Replication::of(engine);
         net.set_clock([this] { return now; });
         // A home of its own for every engine.
-        const Address home = *Address::parse("198.51.100." + std::to_string(++homes) + ":5000");
-        net.set_relay_dialer(RelayDialer{[this, home](Address& relayAddress, std::string&) {
+        const std::string home = "198.51.100." + std::to_string(++homes) + ":";
+        net.set_relay_dialer(RelayDialer{[this, home, port = 5000](Address& relayAddress, std::string&) mutable {
             relayAddress = relayAt;
-            return network.open(home);
+            return network.open(*Address::parse(home + std::to_string(port++)));  // a new socket each time
         }});
         engine.step(1);
         return engine;
@@ -160,4 +166,136 @@ TEST_CASE("net sessions: a relay that refuses the room ends a session nobody els
     // With the token the room opens.
     call(server, "net.host", Json{{"relay", "relay.test:7778"}, {"token", "secret"}, {"code", "abc234"}});
     REQUIRE(rig.until([&] { return room_of(server) == "ABC234"; }));
+}
+
+namespace {
+
+RelayConfig with_lobbies() {
+    RelayConfig config;
+    config.lobbies = true;
+    return config;
+}
+
+// Runs `code` (a promise) and returns what it resolved to, or {"error": message}.
+Json answered(RelayRig& rig, Engine& engine, const std::string& code) {
+    eval(engine, "globalThis.answer = null; (async () => " + code +
+                     ")().then((r) => { globalThis.answer = r; }, (e) => { globalThis.answer = { error: e.message }; })");
+    REQUIRE(rig.until([&] { return !eval(engine, "globalThis.answer").is_null(); }));
+    return eval(engine, "globalThis.answer");
+}
+bool heard(Engine& engine, const std::string& line) {
+    for (const Json& entry : eval(engine, "heard"))
+        if (entry == line) return true;
+    return false;
+}
+std::string error_of(const Json& answer) { return answer.value("error", std::string()); }
+
+const char* kAt = "server: 'relay.test:7778'";
+
+}  // namespace
+
+TEST_CASE("net lobby sessions: players meet in the relay's lobby and the owner starts a game they all join") {
+    RelayRig rig(with_lobbies());
+    Engine& ana = rig.add();
+    Engine& bo = rig.add();
+    const std::string at = kAt;
+
+    const Json made = answered(rig, ana, "net.lobby.create({" + at + ", maxPlayers: 2, player: 'Ana'})");
+    REQUIRE_MESSAGE(made.contains("lobby"), made.dump());
+    CHECK(made["you"] == 1);
+    const std::string code = made["lobby"].value("code", std::string());
+    CHECK(code.size() == 6);
+    const Json listed = answered(rig, bo, "net.lobby.list({" + at + "})");
+    REQUIRE_MESSAGE(listed.contains("lobbies"), listed.dump());
+    REQUIRE(listed["lobbies"].size() == 1);
+    CHECK(listed["lobbies"][0]["code"] == code);
+
+    const Json entered = answered(rig, bo, "net.lobby.join('" + code + "', {" + at + ", player: 'Bo'})");
+    REQUIRE_MESSAGE(entered.contains("lobby"), entered.dump());
+    CHECK(entered["lobby"]["members"].size() == 2);
+    REQUIRE(rig.until([&] { return heard(ana, "lobby 2 1"); }));
+    CHECK(error_of(answered(rig, bo, "net.lobby.start()")).find("only the lobby's owner") != std::string::npos);
+    CHECK(error_of(answered(rig, bo, "net.lobby.kick(1)")).find("owner") != std::string::npos);
+    CHECK_FALSE(answered(rig, bo, "net.lobby.setReady()").contains("error"));
+    CHECK_FALSE(answered(rig, bo, "net.lobby.chat('hi')").contains("error"));
+    REQUIRE(rig.until([&] { return heard(ana, "chat Bo hi"); }));
+    CHECK(eval(ana, "net.lobby.info().lobby.members[1].ready") == true);
+
+    const Json started = answered(rig, ana, "net.lobby.start()");
+    CHECK_MESSAGE(!started.contains("error"), started.dump());
+    CHECK(eval(ana, "net.lobby.info().lobby").is_null());
+    CHECK(call(ana, "net.info").value("role", std::string()) == "server");
+    REQUIRE(rig.until([&] { return joined(bo); }));
+    CHECK(eval(bo, "net.lobby.info().lobby").is_null());
+    CHECK(call(bo, "net.info").value("role", std::string()) == "client");
+}
+
+TEST_CASE("net lobby sessions: quick match meets, and what is wrong is said") {
+    RelayRig rig(with_lobbies());
+    Engine& a = rig.add();
+    Engine& b = rig.add();
+    const std::string at = kAt;
+
+    CHECK(a.commands().call("script.eval", Json{{"code", "net.lobby.chat('x')"}}).error.dump().find("no lobby") !=
+          std::string::npos);
+    CHECK(a.commands().call("script.eval", Json{{"code", "net.quickMatch({player: 'a', nope: 1})"}}).error.dump().find(
+              "nope") != std::string::npos);
+    CHECK(a.commands()
+              .call("script.eval", Json{{"code", "net.lobby.create({data: {a: {}}})"}})
+              .error.dump()
+              .find("data") != std::string::npos);
+
+    eval(a, "globalThis.one = null; net.quickMatch({" + at + ", players: 2}).then((r) => { globalThis.one = r; })");
+    eval(b, "globalThis.one = null; net.quickMatch({" + at + ", players: 2}).then((r) => { globalThis.one = r; })");
+    REQUIRE(rig.until([&] { return !eval(a, "globalThis.one").is_null() && !eval(b, "globalThis.one").is_null(); }));
+    const Json first = eval(a, "globalThis.one"), second = eval(b, "globalThis.one");
+    CHECK(first["lobby"]["code"] == second["lobby"]["code"]);
+    CHECK(first.value("created", false) != second.value("created", false));
+
+    CHECK(error_of(answered(rig, a, "net.lobby.join('AAAAAA', {" + at + "})")).find("net.lobby.join") !=
+          std::string::npos);
+    CHECK_FALSE(answered(rig, b, "net.lobby.leave()").contains("error"));
+    REQUIRE(rig.until([&] { return eval(a, "net.lobby.info().lobby.members.length") == 1; }));
+}
+
+TEST_CASE("net lobby sessions: a relay without lobbies answers nobody, and the request says so") {
+    RelayRig rig;
+    Engine& a = rig.add();
+    const Json refused = answered(rig, a, std::string("net.lobby.create({") + kAt + "})");
+    CHECK(error_of(refused).find("answer") != std::string::npos);
+}
+
+TEST_CASE("net lobby sessions: the platform's lobbies by command, and a platform without them") {
+    RelayRig rig;
+    Engine& a = rig.add();
+    Engine& b = rig.add();
+    auto hub = std::make_shared<lobby::Hub>();
+    REQUIRE(a.platform_services()->fake());
+    REQUIRE(b.platform_services()->fake());
+    a.platform_services()->fake()->set_lobbies(hub);
+    b.platform_services()->fake()->set_lobbies(hub);
+
+    const Json made = call(a, "net.lobby.create", Json{{"name", "Ana's"}, {"data", {{"mode", "duel"}}}});
+    const std::string code = made["lobby"].value("code", std::string());
+    CHECK(call(b, "net.lobby.list", Json{{"filter", {{"mode", "duel"}}}})["lobbies"].size() == 1);
+    CHECK(call(b, "net.lobby.join", Json{{"code", code}})["lobby"]["members"].size() == 2);
+    CHECK(call(b, "net.lobby.info")["provider"] == "platform");
+    call(b, "net.lobby.set_member", Json{{"name", "Bo"}, {"ready", true}});
+    call(a, "net.lobby.set_data", Json{{"data", {{"mode", "race"}}}});
+    call(a, "net.lobby.chat", Json{{"text", "go"}});
+    rig.step(2);
+    CHECK(heard(b, "chat Player go"));
+    CHECK(call(b, "net.lobby.info")["lobby"]["data"]["mode"] == "race");
+    CHECK(b.commands().call("net.lobby.kick", Json{{"member", 1}}).error.dump().find("owner") != std::string::npos);
+    call(a, "net.lobby.kick", Json{{"member", 2}});
+    rig.step(2);
+    CHECK(heard(b, "left kicked"));
+    CHECK(call(b, "net.lobby.info")["lobby"].is_null());
+
+    // The game starts on a relay, told through the platform's lobby.
+    call(b, "net.lobby.join", Json{{"code", code}});
+    const Json started = answered(rig, a, "net.lobby.start({relay: 'relay.test:7778'})");
+    CHECK_MESSAGE(!started.contains("error"), started.dump());
+    REQUIRE(rig.until([&] { return joined(b); }));
+    CHECK(call(b, "net.info").value("role", std::string()) == "client");
 }

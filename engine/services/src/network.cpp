@@ -132,12 +132,13 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanPurpose", "lanIosMulticast"};
+    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanPurpose", "lanIosMulticast", "lobbies", "relay"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
                 "unknown key " + in_quotes(it.key()) +
-                    "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\" and \"lanIosMulticast\"",
+                    "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", \"lobbies\" "
+                "and \"relay\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
@@ -166,9 +167,33 @@ NetworkParse parse_network(const Json& section) {
         else
             p.out.policy.lanIosMulticast = it->get<bool>();
     }
+    if (auto it = section.find("lobbies"); it != section.end()) {
+        const std::string value = it->is_string() ? it->get<std::string>() : std::string();
+        if (value != "platform" && value != "relay")
+            p.issue("/network/lobbies",
+                    "must be \"platform\" or \"relay\", got " +
+                        (it->is_string() ? in_quotes(value) : describe_json_value(*it)),
+                    "\"platform\": the store's lobbies; \"relay\": your own server (\"relay\": \"host:port\"). " +
+                        did_you_mean(value, std::vector<std::string>{"platform", "relay"}));
+        else
+            p.out.policy.lobbies = value;
+    }
+    if (auto it = section.find("relay"); it != section.end()) {
+        const std::string value = it->is_string() ? it->get<std::string>() : std::string();
+        const bool spaces = std::any_of(value.begin(), value.end(),
+                                        [](char c) { return static_cast<unsigned char>(c) <= ' '; });
+        if (value.empty() || value.size() > 256 || spaces)
+            p.issue("/network/relay",
+                    "must be the address of your relay, got " +
+                        (it->is_string() ? std::string("an empty, long or spaced string") : describe_json_value(*it)),
+                    "\"host:port\", \"ws://host/path\" or \"wss://host/path\" (docs/NETWORKING_REALTIME.md).");
+        else
+            p.out.policy.relay = value;
+    }
     auto hosts = section.find("hosts");
     if (hosts == section.end()) {
-        if (p.out.policy.lan) return std::move(p.out);  // a game of the local network only
+        // A game whose network is its players needs no list of web hosts.
+        if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay")) return std::move(p.out);
         p.issue("/network/hosts", "missing: the section must list the hosts http.fetch may call",
                 std::string("Add e.g. ") + kHostsExample +
                     ", or remove the \"network\" section if the game does not use the network.");

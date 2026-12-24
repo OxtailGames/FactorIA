@@ -344,6 +344,7 @@ void FakeBackend::request(std::uint64_t id, const std::string& method, const Jso
         if (!lobbies_) lobbies_ = std::make_shared<lobby::Hub>();
         if (lobbyConnection_ == 0) lobbyConnection_ = lobbies_->open();
         lobbies_->send(lobbyConnection_, args.value("message", Json::object()));
+        for (Json& message : lobbies_->take(lobbyConnection_)) sink_.emit("lobby", std::move(message));
         return;
     }
     const std::uint64_t seq = ++seq_;

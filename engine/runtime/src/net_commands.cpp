@@ -18,6 +18,7 @@
 #include "fa/runtime/replication.h"
 #include "fa/services/network.h"
 #include "net_internal.h"
+#include "net_lobby.h"
 
 namespace fa {
 
@@ -544,6 +545,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
 
 void register_net_commands(Engine& engine, Engine::Impl& I) {
     register_session_commands(engine, I);
+    register_lobby_commands(engine, I);
     I.commands.add(
         {"net.stats", "The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.",
          "Returns {transports: [{name, kind, simulated, peers: [{id, address, rttMs, jitterMs, lossPercent, "

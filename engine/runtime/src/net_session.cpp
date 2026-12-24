@@ -341,6 +341,8 @@ void Replication::add_listener(NetListener listener) { s_->listeners.push_back(s
 
 void Replication::set_clock(std::function<std::uint64_t()> nowUs) { s_->clock = std::move(nowUs); }
 
+std::uint64_t Replication::now_us() const { return s_->now(); }
+
 Json Replication::info() const {
     State& s = *s_;
     if (s.role == SessionRole::Server) {

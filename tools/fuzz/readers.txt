@@ -144,5 +144,6 @@ reader:server_message                   net_session
 reader:relay::decode                    relay_protocol
 reader:RelayServer                      relay
 reader:RelayTransport                   relay
+reader:lobby::Book                      relay
 reader:lan::Host                        lan
 reader:lan::Browser                     lan

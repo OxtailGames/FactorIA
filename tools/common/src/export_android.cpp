@@ -459,7 +459,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (std::find(s.permissions.begin(), s.permissions.end(), permission) == s.permissions.end())
             permissions.push_back("<uses-permission android:name=\"" + permission + "\" />");
     };
-    if (a.live || network.lan || network.declared()) ask(internet);
+    if (a.live || network.lan || network.declared() || !network.relay.empty()) ask(internet);
     if (network.lan) ask("android.permission.CHANGE_WIFI_MULTICAST_STATE");  // fa/platform/net/lan.h holds the lock
     // Android 17 blocks the local network of an app that targets it, until the player allows it (lan.h asks).
     if (network.lan && s.targetSdk >= 37) ask("android.permission.ACCESS_LOCAL_NETWORK");

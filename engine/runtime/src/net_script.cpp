@@ -3,6 +3,7 @@
 #include <cmath>
 
 #include "net_internal.h"
+#include "net_lobby.h"
 
 namespace fa::net {
 
@@ -193,6 +194,16 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
         if (op == "host") return net::host_session(*this, args);
         if (op == "join") return net::join_session(*this, args);
         if (op == "discover") return net::discover_session(*this, args);
+        if (op == "lobby") {
+            // {method, id?, args}: the answer comes later as the reply `id`; "info" answers now.
+            const std::string method = args.value("method", std::string());
+            net::LobbyClient& lobby = net::LobbyClient::of(*this);
+            if (method == "info") return lobby.info();
+            const auto sent = lobby.request_for_script(method, args.contains("args") ? args["args"] : Json(nullptr),
+                                                       args.value("id", std::uint64_t{0}));
+            if (!sent) return sent.error();
+            return Json(nullptr);
+        }
     } catch (const CommandError& error) {
         return Error{error.what(), error.hint};
     }

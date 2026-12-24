@@ -118,6 +118,8 @@ public:
     void set_listen_port(std::uint16_t port);
     std::uint16_t listen_port() const;
     bool has_room() const;
+    // The session's clock, in microseconds (set_clock).
+    std::uint64_t now_us() const;
     // What relay rooms and LAN discovery run on; empty = this computer's sockets (tests give their own).
     void set_relay_dialer(RelayDialer dialer);
     void set_lan_system(lan::System system);
