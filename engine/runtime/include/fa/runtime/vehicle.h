@@ -44,11 +44,27 @@ public:
     virtual void after_step(const VehicleContext& context) = 0;
     // A scene load: forgets what it cached.
     virtual void clear() {}
-    // Adds to vehicle.info what this family knows about the vehicle on `e`; false when `e` is not one of its vehicles.
+    // Adds to vehicle.info what this family knows about the vehicle on `e` (every family is asked, in the table's order);
+    // false when it has nothing of its own to say about it.
     virtual bool describe(const World& world, const Physics& physics, Entity e, Json& out) const = 0;
 };
 
+std::unique_ptr<VehicleFamily> make_trailer_vehicle_family();  // runs first: it writes the inputs trailers follow
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
+std::unique_ptr<VehicleFamily> make_bike_vehicle_family();  // runs after wheeled: it narrows the steering of bikes
+
+// Coupling in play (vehicle.hitch, vehicle.unhitch).
+struct VehicleCoupling {
+    Entity trailer = kNullEntity;
+    Entity tractor = kNullEntity;
+    Entity hitch = kNullEntity;  // the tractor's hitch point
+    float distance = 0.0f;       // metres between the two points when they were coupled
+};
+// Couples `e` (a trailer, or a tractor) with the nearest free hitch or coupling within `range` metres; `other` (may be
+// null) names the second vehicle. Changes nothing when it fails.
+Result<VehicleCoupling> vehicle_hitch(World& world, Entity e, Entity other, float range);
+// Uncouples `e` from what pulls it, or, when nothing does, every trailer coupled to it; returns the trailers.
+Result<std::vector<Entity>> vehicle_unhitch(World& world, Entity e);
 
 class VehicleSystem {
 public:

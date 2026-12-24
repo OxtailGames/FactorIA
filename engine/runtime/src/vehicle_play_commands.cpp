@@ -1,4 +1,4 @@
-// vehicle.info and vehicle.set: what a game, a tool or an AI asks of a vehicle that is in the scene (docs/VEHICLES.md). The
+// vehicle.info, set, hitch and unhitch: what a game, a tool or an AI asks of a vehicle in the scene (docs/VEHICLES.md). The
 // commands that make and retune vehicles write project content and live in tools/authoring.
 #include <algorithm>
 #include <cmath>
@@ -177,8 +177,57 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
             if (!overridden.empty()) out["overridden"] = std::move(overridden);
             return out;
         });
-    declare_command_capabilities(
-        I.commands, {{"vehicle.info", capability_sets::reads()}, {"vehicle.set", capability_sets::changes_state()}});
+    I.commands.add(
+        {"vehicle.hitch", "Couple a trailer to a tractor that stands at it.",
+         "Joins `entity` (a trailer or a tractor) with the nearest free hitch within `range` metres, or with `other`. "
+         "A "
+         "tractor's hitch is a child entity named 'hitch'; a trailer's coupling is the anchor of its Joint3D (ball or "
+         "sixDof, broken or connected to nothing) or a child named 'coupling', which gets a ball joint. Nothing jumps: "
+         "the hitch point slides the two together. A trailer with no engine then takes the brakes of the tractor. "
+         "Fails, changing nothing, when nothing is in range or the trailer is turned past its joint's limits. Example: "
+         "vehicle.hitch {\"entity\": \"truck\"}",
+         parse_schema(R"({"type":"object","required":["entity"],"properties":{
+               "entity":{"type":"string","description":"Entity (id or name) with a Vehicle: the trailer or the tractor."},
+               "other":{"type":"string","description":"The vehicle to couple it with. Default: the nearest one."},
+               "range":{"type":"number","description":"Metres between hitch and coupling that still couple: 0..5, default 1."}}})"),
+         false, "physics"},
+        [&I](const Json& a) {
+            const Entity e = need_vehicle(I.world, a);
+            const Entity other =
+                a.contains("other") && !a["other"].is_null() ? need_entity(I.world, a, "other") : kNullEntity;
+            float range = 1.0f;
+            if (a.contains("range") && !a["range"].is_null())
+                range = static_cast<float>(read_number(a, "range", 0.0, 5.0));
+            const Result<VehicleCoupling> r = vehicle_hitch(I.world, e, other, range);
+            if (!r.ok()) throw CommandError("invalid_argument", "vehicle.hitch: " + r.error().message, r.error().hint);
+            const VehicleCoupling& c = r.value();
+            return Json{{"trailer", I.world.id_of(c.trailer)},
+                        {"tractor", I.world.id_of(c.tractor)},
+                        {"hitch", I.world.id_of(c.hitch)},
+                        {"distance", std::round(static_cast<double>(c.distance) * 1000.0) / 1000.0}};
+        });
+
+    I.commands.add(
+        {"vehicle.unhitch", "Uncouple a trailer.",
+         "Uncouples `entity` from the vehicle that pulls it; when nothing pulls it, every trailer coupled to it. The "
+         "joint stays on the trailer, broken, and vehicle.hitch couples it again. A trailer left with no engine holds "
+         "its handbrake. Example: vehicle.unhitch {\"entity\": \"truck\"}",
+         parse_schema(R"({"type":"object","required":["entity"],"properties":{
+               "entity":{"type":"string","description":"Entity (id or name) with a Vehicle: the trailer or the tractor."}}})"),
+         false, "physics"},
+        [&I](const Json& a) {
+            const Result<std::vector<Entity>> r = vehicle_unhitch(I.world, need_vehicle(I.world, a));
+            if (!r.ok())
+                throw CommandError("invalid_argument", "vehicle.unhitch: " + r.error().message, r.error().hint);
+            Json trailers = Json::array();
+            for (const Entity trailer : r.value()) trailers.push_back(I.world.id_of(trailer));
+            return Json{{"trailers", std::move(trailers)}};
+        });
+
+    declare_command_capabilities(I.commands, {{"vehicle.info", capability_sets::reads()},
+                                              {"vehicle.set", capability_sets::changes_state()},
+                                              {"vehicle.hitch", capability_sets::changes_state()},
+                                              {"vehicle.unhitch", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

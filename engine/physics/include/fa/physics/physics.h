@@ -332,6 +332,13 @@ struct StartOverlap {
     std::string message;  // one teaching sentence naming both entities, the depth and the fix
 };
 
+// A joint coupled or moved in play (vehicle.hitch), kept in the components so a save and the hash see it. The first writes
+// Joint3D.reference for the settings `joint` has now, as if this body stood turned `rest` from the connected one (in its
+// frame): limits are measured from that pose, not from the one the bodies have. The second moves connectedAnchor and its
+// copy in the reference, so the next step keeps the reference pose instead of taking a new one.
+void write_joint3d_reference(Joint3D& joint, Quat rest);
+void move_joint3d_anchor(Joint3D& joint, Vec3 connectedAnchor);
+
 class Physics {
 public:
     Physics();

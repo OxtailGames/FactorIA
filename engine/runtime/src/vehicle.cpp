@@ -16,7 +16,9 @@ namespace {
 // The families of vehicle, in the order they run.
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
+    make_trailer_vehicle_family,
     make_wheeled_vehicle_family,
+    make_bike_vehicle_family,
 };
 
 }  // namespace
@@ -58,8 +60,7 @@ void VehicleSystem::clear() {
 
 Json VehicleSystem::describe(const World& world, const Physics& physics, Entity e) const {
     Json out = Json::object({{"id", world.id_of(e)}});
-    for (const auto& family : families_)
-        if (family->describe(world, physics, e, out)) break;
+    for (const auto& family : families_) family->describe(world, physics, e, out);
     return out;
 }
 

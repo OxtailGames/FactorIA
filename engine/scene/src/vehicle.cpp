@@ -554,6 +554,23 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 1000)
         .field("downforceBalance", &Vehicle::downforceBalance, "Air: the share of the downforce on the front, 0..1.")
         .range(0, 1)
+        .enum_field("stand", &Vehicle::stand, {"auto", "rider", "none"},
+                    "Balance (wheels all on the centre line, a motorbike): what holds it up standing still. `auto`: it "
+                    "stays upright. `rider`: a foot down, upright until something tilts it past 20 degrees. `none`: "
+                    "nothing, it falls over below walking pace. Rolling, all three balance the same.")
+        .field("maxLean", &Vehicle::maxLean,
+               "Balance: the most it leans in a turn, degrees. At speed the steering turns no more than this lean "
+               "can hold.")
+        .range(0, 70)
+        .field("leanRate", &Vehicle::leanRate, "Balance: how fast the lean it aims for changes, degrees/s.")
+        .range(1, 720)
+        .field("fallAngle", &Vehicle::fallAngle,
+               "Balance: tilted more than this it is not held up any more and falls, degrees. 0 = nothing balances "
+               "it, and the steering is that of a car.")
+        .range(0, 85)
+        .field("pitchAssist", &Vehicle::pitchAssist,
+               "Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.")
+        .range(0, 1)
         .field("setup", &Vehicle::setup,
                "Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the "
                "model was taken apart). The simulation does not read it; {} on a vehicle made by hand.")
@@ -576,6 +593,12 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("upsetTime", &Vehicle::upsetTime,
                "State: seconds the vehicle has been lying on its side or roof, nearly still; 0 upright.")
+        .read_only()
+        .field("leanTarget", &Vehicle::leanTarget,
+               "State: the lean a balanced vehicle aims for, degrees, positive to the right.")
+        .read_only()
+        .field("couplingGap", &Vehicle::couplingGap,
+               "State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home.")
         .read_only();
 
     r.add<Wheel>(

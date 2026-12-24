@@ -22,6 +22,8 @@ namespace fa {
 // Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel.
 enum class VehicleKind : std::int32_t { Wheeled };
 enum class WheelCast : std::int32_t { Ray, Sphere };
+// What holds up a two-wheeled vehicle that is standing still.
+enum class VehicleStand : std::int32_t { Auto, Rider, None };
 
 // See the doc strings in vehicle.cpp (they are the documentation AIs read).
 struct Vehicle {
@@ -69,6 +71,12 @@ struct Vehicle {
     float dragArea = 0.66f;
     float downforceArea = 0.0f;
     float downforceBalance = 0.5f;
+    // Balance of a vehicle whose wheels are all in one line (a motorbike)
+    VehicleStand stand = VehicleStand::Auto;
+    float maxLean = 45.0f;
+    float leanRate = 90.0f;
+    float fallAngle = 65.0f;
+    float pitchAssist = 1.0f;
     Json setup = Json::object();  // what vehicle.create and vehicle.apply_preset note for themselves
     // State (read only, saved)
     float rpm = 0.0f;
@@ -80,6 +88,8 @@ struct Vehicle {
     float steeringAngle = 0.0f;
     float airTime = 0.0f;
     float upsetTime = 0.0f;
+    float leanTarget = 0.0f;
+    float couplingGap = 0.0f;
 
     static Json default_torque_curve();
     static Json default_gears();

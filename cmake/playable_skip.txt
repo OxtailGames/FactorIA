@@ -622,3 +622,5 @@ case: entity.animator.aim: the two parameters of an aim offset from a world poin
 file: vehicle_commands_tests.cpp
 # vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
 file: vehicle_drive_tests.cpp
+# vehicle_trailer_bike_tests.cpp: trailers and motorbikes need the 3D physics and its joints
+file: vehicle_trailer_bike_tests.cpp
