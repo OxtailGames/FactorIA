@@ -2,5 +2,48 @@
   "format": "factoria.feedback/1",
   "project": "Gem Scrum",
   "engineVersion": "0.1.0",
-  "entries": []
+  "entries": [
+    {
+      "id": "FB-0001",
+      "date": "2026-12-24",
+      "reporter": {
+        "kind": "ai",
+        "agent": "Claude Code",
+        "model": "claude-sonnet-5-6"
+      },
+      "category": "networking",
+      "severity": "major",
+      "title": "A *.test.js cannot run a server and its clients",
+      "missing": "factoria test runs one engine, so a game's own tests can only check how it plays with no session. That a client sees what the server does, that a call from the wrong player is refused or that a late joiner gets the world cannot be written as a test of the project.",
+      "workaround": "The tests of this example cover the game with no session; the sessions were checked in the engine's C++ tests, which a game project does not have.",
+      "workaroundFiles": [
+        "tests/scrum.test.js"
+      ],
+      "suggestion": "Let a test start more players in the same run (game.net.client() over an in-memory transport) and step them together.",
+      "occurrences": 1,
+      "status": "open",
+      "notes": []
+    },
+    {
+      "id": "FB-0002",
+      "date": "2026-12-24",
+      "reporter": {
+        "kind": "ai",
+        "agent": "Claude Code",
+        "model": "claude-sonnet-5-6"
+      },
+      "category": "networking",
+      "severity": "minor",
+      "title": "A server's public key changes at every start",
+      "missing": "net.join takes serverKey to accept one server only, but the server draws a new identity each time it starts, so a client cannot ship or remember the key of a dedicated server.",
+      "workaround": "Join without serverKey.",
+      "workaroundFiles": [
+        "scripts/hud.js"
+      ],
+      "suggestion": "A server setting that keeps the identity in a file the server reads at start.",
+      "occurrences": 1,
+      "status": "open",
+      "notes": []
+    }
+  ]
 }
