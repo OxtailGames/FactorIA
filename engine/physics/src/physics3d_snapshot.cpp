@@ -109,8 +109,8 @@ std::size_t Physics3D::image_bytes(const Image& img) {
     std::size_t total = sizeof(Image) + img.bodies.size() * sizeof(Body) + img.index.size() * 2 * sizeof(std::size_t) +
                         (img.touching.size() + img.frozen.size()) * sizeof(PairList::value_type) +
                         img.warm.size() * sizeof(WarmEntry) + img.joints.size() * sizeof(JointState) +
-                        img.wheels.size() * sizeof(Wheel3D) +
-                        img.wheelInput.size() * sizeof(WheelConstraint) + img.wheelStates.size() * sizeof(WheelState);
+                        img.wheels.size() * sizeof(Wheel3D) + img.wheelInput.size() * sizeof(WheelConstraint) +
+                        img.wheelStates.size() * sizeof(WheelState);
     total += static_cast<std::size_t>(img.bp.size()) * 2 * 48;  // about two tree nodes a leaf
     for (std::size_t i = 0; i < img.heightCount; ++i) {
         const HeightfieldShape& f = img.heights[i].shape;

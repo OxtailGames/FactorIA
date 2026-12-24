@@ -22,7 +22,7 @@ namespace detail {
 class Physics2D;
 class Physics3D;
 struct PhysicsImageData;
-}
+}  // namespace detail
 
 // One captured state. Its buffers are kept for the next capture: in a scene that has stopped growing, capturing and
 // restoring reuse them. A restore takes new memory for what was removed since the capture (a broken joint's entry, the
@@ -60,8 +60,8 @@ struct PhysicsSnapshotAccess {
     // "" when the two hashes are equal, else the name of the first part that differs.
     static std::string first_difference(const PhysicsStateHash& expected, const PhysicsStateHash& actual);
 
-    static detail::Physics2D& backend2d(Physics& physics);   // physics.cpp
-    static detail::Physics3D* backend3d(Physics& physics);   // physics.cpp; null without 3D physics
+    static detail::Physics2D& backend2d(Physics& physics);  // physics.cpp
+    static detail::Physics3D* backend3d(Physics& physics);  // physics.cpp; null without 3D physics
 };
 
 }  // namespace fa

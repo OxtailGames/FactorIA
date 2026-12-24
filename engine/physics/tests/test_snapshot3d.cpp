@@ -29,8 +29,8 @@ std::size_t fa_test_live_blocks();
 namespace {
 
 constexpr float kDt = 1.0f / 60.0f;
-constexpr int kWarmUp = 120;   // steps before the capture
-constexpr int kReplay = 300;   // steps compared after it
+constexpr int kWarmUp = 120;    // steps before the capture
+constexpr int kReplay = 300;    // steps compared after it
 constexpr int kPileSize = 270;  // past the rows (256) at which the pair search goes to the job threads
 
 std::uint32_t bits(float f) {
@@ -147,7 +147,8 @@ struct Scene {
         {  // a chain of hinges that swings down
             Entity prev = kNullEntity;
             for (int i = 0; i < 6; ++i) {
-                const Entity link = box("link" + std::to_string(i), {4.0f + 0.6f * float(i), 6, 8}, {0.5f, 0.15f, 0.3f}, true);
+                const Entity link =
+                    box("link" + std::to_string(i), {4.0f + 0.6f * float(i), 6, 8}, {0.5f, 0.15f, 0.3f}, true);
                 Joint3D& j = world.add<Joint3D>(link);
                 j.connected = prev;
                 j.anchor = {-0.6f, 0, 0};  // (scaled by the Transform, not by the collider)
@@ -181,7 +182,8 @@ struct Scene {
             walker = world.create("walker", "walker");
             world.get<Transform>(walker)->position = {-2, 1.0f, -12};
             world.add<CharacterController3D>(walker).velocity = {1.5f, -2.0f, 0};
-            for (int i = 0; i < 3; ++i) box("push" + std::to_string(i), {2.0f + 1.1f * float(i), 0.4f, -12}, {0.8f, 0.8f, 0.8f}, true);
+            for (int i = 0; i < 3; ++i)
+                box("push" + std::to_string(i), {2.0f + 1.1f * float(i), 0.4f, -12}, {0.8f, 0.8f, 0.8f}, true);
         }
         {  // a sensor the character and the pushed boxes pass through
             const Entity zone = box("zone", {1, 1, -12}, {1, 2, 3}, false);
@@ -271,9 +273,10 @@ struct Scene {
                 if (w.wheel == s.wheel) w.angularSpeed = s.angularSpeed;
         events.clear();
         for (const CollisionEvent& e : world.events().collisions)
-            events.push_back(std::string(e.phase == CollisionEvent::Phase::Begin ? "begin " : "end ") + world.id_of(e.a) +
-                             " " + world.id_of(e.b) + (e.trigger ? " trigger " : " ") + std::to_string(bits(e.impulse)) +
-                             " " + std::to_string(bits(e.point.x)) + " " + std::to_string(bits(e.point.y)));
+            events.push_back(std::string(e.phase == CollisionEvent::Phase::Begin ? "begin " : "end ") +
+                             world.id_of(e.a) + " " + world.id_of(e.b) + (e.trigger ? " trigger " : " ") +
+                             std::to_string(bits(e.impulse)) + " " + std::to_string(bits(e.point.x)) + " " +
+                             std::to_string(bits(e.point.y)));
         world.advance_clock(kDt);
         world.flush();
         ++step;

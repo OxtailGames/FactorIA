@@ -118,7 +118,8 @@ std::set<std::string> members_of(const std::string& body) {
                 statement.erase(at, std::string(label).size());
         const std::vector<std::string> w = words(statement);
         const bool skip = w.empty() || w[0] == "using" || w[0] == "friend" || w[0] == "static" || w[0] == "template" ||
-                          w[0] == "typedef" || ((w[0] == "struct" || w[0] == "class" || w[0] == "enum") && w.size() < 3) ||
+                          w[0] == "typedef" ||
+                          ((w[0] == "struct" || w[0] == "class" || w[0] == "enum") && w.size() < 3) ||
                           is_function(statement);
         if (!skip) {
             // one declarator per comma outside brackets; its name is the last word before '=', '[' or a brace
@@ -209,8 +210,9 @@ void check_copied(const std::string& klass, const std::string& body, const std::
     const std::set<std::string> captured = function(captureSignature), restored = function(restoreSignature);
     for (const std::string& member : members_of(body)) {
         if (without.count(member)) continue;
-        INFO(klass << "::" << member << " is not copied by the snapshot: add it to the Image, capture and restore (or "
-                                        "name it here as working storage or configuration)");
+        INFO(klass << "::" << member
+                   << " is not copied by the snapshot: add it to the Image, capture and restore (or "
+                      "name it here as working storage or configuration)");
         CHECK(captured.count(member) == 1);
         CHECK(restored.count(member) == 1);
     }
@@ -223,10 +225,11 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
     const std::string two = body_of(internal, "Physics2D"), three = body_of(internal, "Physics3D");
 
     check_members("Physics", body_of(code_of("src/physics.cpp"), "Physics::Impl"), "p2d p3d settings");
-    check_members("Physics2D", two,
-                  "bodies_ deadNow_ deadPrev_ ground_ inited_ jointWarned_ joints_ keys_ lastGravity_ lastWorld_ order_ "
-                  "seamSig_ seamsInUse_ settings_ shapes_ soft_ stepCounter_ tasks_ tileNoBody_ tileShapeNoted_ tiles_ "
-                  "world_");
+    check_members(
+        "Physics2D", two,
+        "bodies_ deadNow_ deadPrev_ ground_ inited_ jointWarned_ joints_ keys_ lastGravity_ lastWorld_ order_ "
+        "seamSig_ seamsInUse_ settings_ shapes_ soft_ stepCounter_ tasks_ tileNoBody_ tileShapeNoted_ tiles_ "
+        "world_");
     check_members("Physics2D::Body", body_of(two, "Body"),
                   "body carrier carryVel contAngle e enabled hasRigid hash id lastAngVel lastB2Angle lastB2Pos lastPos "
                   "lastRotZ lastVel seen shapes type");
@@ -302,7 +305,8 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
     check_members("Soft2D::Rec", body_of(soft, "Rec"),
                   "contacts e force ground oneWayHeld resting seen signatureDirty sleepSignature touchedBodies");
 
-    const std::string source2d = code_of("src/physics2d_snapshot.cpp"), source3d = code_of("src/physics3d_snapshot.cpp");
+    const std::string source2d = code_of("src/physics2d_snapshot.cpp"),
+                      source3d = code_of("src/physics3d_snapshot.cpp");
     check_copied("Physics2D", two, source2d, "void Physics2D::capture(", "Result<void> Physics2D::restore(",
                  {"settings_", "inited_", "tasks_", "keys_"});
     check_copied("Physics3D", three, source3d, "void Physics3D::capture(", "void Physics3D::restore(",

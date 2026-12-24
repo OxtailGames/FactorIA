@@ -79,8 +79,8 @@ Result<void> Physics2D::restore(const Image& img) {
         const b2WorldId into = made ? make_box2d_world() : world_;
         const B2Restore possible = b2_image_check(into, img.box2d);
         if (possible != B2Restore::Done) {
-            const std::string where = std::format("slot {}, the image was taken in slot {}", into.index1,
-                                                  img.box2d.id.index1);
+            const std::string where =
+                std::format("slot {}, the image was taken in slot {}", into.index1, img.box2d.id.index1);
             if (made) b2DestroyWorld(into);
             if (possible == B2Restore::OtherSlot)
                 return make_error("physics restore: the 2D world is now in " + where +
