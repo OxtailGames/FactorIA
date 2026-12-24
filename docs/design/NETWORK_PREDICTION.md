@@ -113,3 +113,6 @@ What it covers and what it does not:
   reaches about 40 MB, nearly all of it script heap. There is no byte cap: it grows with the world.
 - A correction replays the whole game, not only the predicted entity: in a large scene it costs that scene's steps.
 - A peer's input is a few bytes per step when nothing changes.
+- Measured once with the in-memory transport at 150 ms round trip (Apple M5, Debug `-O1`): a correction of 15 steps took
+  about 1 ms in a scene of a few entities and 16 ms with 2500 sprites added; a server with 100 players, each in its own
+  peer and running a script that moves it, took 2.5 ms a step.
