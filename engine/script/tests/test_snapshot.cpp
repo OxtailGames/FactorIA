@@ -418,6 +418,42 @@ TEST_CASE("snapshot: a background load's progress comes again, and the load is n
     }
 }
 
+TEST_CASE("snapshot: refused around an async scene load, whose switch a replay would not repeat") {
+    struct LoadingHost : TestHost {
+        using TestHost::TestHost;
+        int started = 0;
+        Result<int> background_load_start(int, const std::vector<std::string>&, const Json*) override {
+            return ++started;
+        }
+    } h("snap_scene_load");
+    h.scripts.set_snapshots(true);
+    h.file("scenes/next.scene.json", R"({"entities":[]})");
+    REQUIRE(h.start());
+    ScriptImage before, after;
+    capture(h, before);
+    restore(h, before);
+    run(h, "globalThis.load = scene.load('scenes/next.scene.json', null, { async: true }); load.promise.catch(() => "
+           "{}); 0");
+    REQUIRE(h.started == 1);
+    const auto reading = ScriptSnapshotAccess::capture(h.scripts, after);
+    REQUIRE_FALSE(reading.ok());
+    CHECK(reading.error().message.find("async: true") != std::string::npos);
+    CHECK(after.empty());
+    CHECK_FALSE(ScriptSnapshotAccess::issues(h.scripts).empty());
+    const auto older = ScriptSnapshotAccess::restore(h.scripts, before);
+    REQUIRE_FALSE(older.ok());
+    CHECK(older.error().message.find("async: true") != std::string::npos);
+    CHECK(run(h, "typeof load") == "object");  // nothing went back
+
+    h.scripts.deliver_background_loads(Json::parse(R"([{"id":1,"done":1,"total":1,"bytes":10,"finished":true}])"));
+    capture(h, after);
+    restore(h, after);
+    CHECK_FALSE(ScriptSnapshotAccess::restore(h.scripts, before).ok());
+
+    run(h, "globalThis.load = scene.load('scenes/next.scene.json', null, { async: true }); load.cancel(); 0");
+    capture(h, after);  // a cancelled one is not waited for
+}
+
 TEST_CASE("snapshot: a request made again by a replay is not sent twice; one it does not make is dropped") {
     TestHost h("snap_requests", Json::parse(R"({"platform":{"stats":[{"id":"kills"}]}})"));
     h.scripts.set_snapshots(true);
@@ -514,6 +550,14 @@ TEST_CASE("snapshot: web socket events come again, and nothing is sent or opened
     h.websockets.peer(1)->send_text("three");
     h.step_frames(2);
     CHECK(logged(h).find("b:three@") != std::string::npos);
+
+    // A scene change drops the connections with no event: the scripts of the image would wait for ever on theirs.
+    ScriptImage open;
+    capture(h, open);
+    h.scripts.on_scene_loaded();
+    const auto refused = ScriptSnapshotAccess::restore(h.scripts, open);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().message.find("WebSocket") != std::string::npos);
 }
 
 TEST_CASE("snapshot: the record is bounded; an image whose record was dropped is refused with what to do") {

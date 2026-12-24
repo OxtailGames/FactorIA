@@ -53,11 +53,13 @@ struct ScriptSnapshotAccess {
 
     // Between calls into the scripts (between frames or between two fixed steps). The first capture starts the record of
     // what arrives from outside. Refused, changing nothing, when there is no arena, a debugger is attached, a script is
-    // running, or a tilemap.generate or level.assemble is still running (its solver is outside the heap).
+    // running, a tilemap.generate or level.assemble is still running (its solver is outside the heap), or an async
+    // scene.load is still reading. The switch that load ends in is the engine's, at the end of the frame: wait for it too.
     static Result<void> capture(ScriptSystem& scripts, ScriptImage& into);
 
     // Puts back what `image` holds. Refused, changing nothing, when the image is of another runtime, a module or a tool
-    // was reloaded since, or the record of what arrived since is no longer complete. The fixed steps that follow (and
+    // was reloaded since, an async scene.load was started since, a WebSocket open at the capture was dropped by a scene
+    // change since, or the record of what arrived since is no longer complete. The fixed steps that follow (and
     // dispatch_platform) hand over again what arrived after the capture, each at the step it arrived.
     static Result<void> restore(ScriptSystem& scripts, const ScriptImage& image);
 

@@ -6123,6 +6123,9 @@ NATIVE(wsBuffered) {  // (id) -> bytes accepted by send and not yet handed to th
 NATIVE(wsRelease) {  // (id): drops the connection at once (no event follows); 0 or no argument: every connection
     SETUP;
     const int id = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
+    if (I->inbox.active())
+        for (const auto& [open, entry] : I->websockets)
+            if (id <= 0 || open == id) I->releasedSockets.insert(open);
     if (id <= 0) {
         I->websockets.clear();
         if (arg_bool(ctx, argc, argv, 1))  // a new test file: the scripted servers of the memory client go too
@@ -6520,6 +6523,10 @@ NATIVE(preloadStart) {
                           I->from_json(Json::object({{"message", r.error().message}, {"hint", r.error().hint}})));
         return o;
     }
+    if (kind == 2) {
+        ++I->sceneLoadsStarted;
+        I->readingSceneLoads.insert(r.value());
+    }
     JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, r.value()));
     return o;
 }
@@ -6533,7 +6540,9 @@ NATIVE(
 
 NATIVE(preloadRelease) {  // (id): stops a background load, or gives a finished one's files back
     SETUP;
-    I->host->background_load_cancel(static_cast<int>(arg_num(ctx, argc, argv, 0, 0)));
+    const int id = static_cast<int>(arg_num(ctx, argc, argv, 0, 0));
+    I->host->background_load_cancel(id);
+    I->readingSceneLoads.erase(id);
     return JS_UNDEFINED;
 }
 

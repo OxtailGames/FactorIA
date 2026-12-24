@@ -1325,6 +1325,14 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
         // Room for the cap's fragmentation; only address space (web: blocks taken as needed) until it is used.
         const std::uint64_t capacity = memoryBytes + memoryBytes / 2 + (16u << 20);
         arena = ScriptArena::create(static_cast<std::size_t>(std::min<std::uint64_t>(capacity, SIZE_MAX / 2)));
+        // The system gave less address space than the scripts may use: a game that asked for no snapshots keeps its memory.
+        const bool small = arena && arena->capacity() < memoryBytes;
+        if (small && !snapshotsWanted) arena.reset();
+        if (small && snapshotsWanted)
+            log(LogLevel::Warn, "script",
+                "the script heap can only grow to " + std::to_string(arena->capacity() >> 20) +
+                    " MB: the system has no room for the project's limit in one piece "
+                    "(lower runtime.scriptMemoryMB in factoria.json)");
         if (arena) {
             navRegistry = std::make_unique<NavRegistry>();
             static std::atomic<std::uint64_t> serials{0};
@@ -1332,7 +1340,7 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
         } else {
             log(LogLevel::Warn, "script",
                 "no memory for the script heap arena: the game runs, but its scripts cannot be captured or restored "
-                "(lower scripts.memoryLimitMB in project.json)");
+                "(lower runtime.scriptMemoryMB in factoria.json)");
         }
     }
     rt = arena ? JS_NewRuntime2(&ScriptArena::functions(), arena.get()) : JS_NewRuntime();
@@ -1491,6 +1499,8 @@ void ScriptSystem::Impl::shutdown() {
     assembleJobIds.clear();
     websockets.clear();  // the connections end with the context that held their handlers
     futureSockets.clear();
+    releasedSockets.clear();
+    readingSceneLoads.clear();
     inbox.clear();
     orphansLogged.clear();
     if (host) host->commands().set_before_call({});
@@ -1582,6 +1592,8 @@ void ScriptSystem::on_scene_loaded() {
 void ScriptSystem::deliver_background_loads(const Json& updates) {
     Impl& I = *impl_;
     if (!I.initialized || !updates.is_array() || updates.empty()) return;
+    for (const Json& u : updates)
+        if (u.value("finished", false)) I.readingSceneLoads.erase(u.value("id", 0));
     I.deliver({InboxKind::Preload, updates, {}});
 }
 

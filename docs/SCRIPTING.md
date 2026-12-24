@@ -327,7 +327,8 @@ listeners, behaviour instances, navigation grids and flow fields, `time.scale`.
 
 - what `storage` saved (a replay does not write it again);
 - open WebSockets and what was sent through them (a replay sends nothing twice);
-- sounds, achievements, purchases, ads and other effects of the platform;
+- sounds (the `onEnded` of `audio.play` comes when the real sound ends, once), achievements, purchases, ads and other
+  effects of the platform;
 - run-time textures: one made after the image is destroyed by the restore, one destroyed after it stays destroyed.
 
 **Answers from outside.** From the first image on, the engine records what reaches the scripts from outside: the answers of
@@ -343,10 +344,12 @@ replay that runs no frames does not make it again.
 `time.elapsed` or the `dt` of `onFixedUpdate`, and take the calendar date from `game.today()`. The engine can list each
 line of the loaded code that reads the wall clock.
 
-**When it is refused** (nothing changes): while a `tilemap.generate` or `level.assemble` is running, with a debugger
-attached, after a script or a tool was hot reloaded (the images taken before are of the old code), and past the end of the
-record. On the web and on phones images exist only when the engine was asked for them before the scripts started; on
-desktop always.
+**When it is refused** (nothing changes): while a `tilemap.generate`, a `level.assemble` or a `scene.load` with
+`{ async: true }` is running (and an image from before that load no longer goes back), after a scene change dropped a
+WebSocket that was open in the image, with a debugger attached, after a script or a tool was hot reloaded (the images
+taken before are of the old code), and past the end of the record. On the web and on phones images exist only when the
+engine was asked for them before the scripts started; on desktop always, unless the system has no address space for the
+script heap. A heap that can be captured keeps the memory of its largest moment until the game closes.
 
 ## Debugging
 

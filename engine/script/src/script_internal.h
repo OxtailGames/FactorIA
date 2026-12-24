@@ -159,6 +159,13 @@ struct ScriptSystem::Impl {
     int nextWebSocketId = 1;  // never reused, so an event can never be given to another connection
     // Connections opened after a restored capture, set aside until the replay opens them again (fa/script/snapshot.h).
     std::map<int, WebSocketEntry> futureSockets;
+    // Connections dropped without an event since the first capture (a scene change): the scripts of an older image still
+    // hold them, so that image is refused.
+    std::set<int> releasedSockets;
+    // scene.load with { async: true }: the engine switches the scene when the files are read, which a replay does not
+    // repeat. No image is taken while one is reading, and none survives the start of one.
+    std::set<int> readingSceneLoads;
+    std::uint64_t sceneLoadsStarted = 0;
     static constexpr std::size_t kMaxWebSockets = 32;  // open at once; a game talks to a few servers
     // Gives the script the events that arrived since the last frame: at most 256 events and 8 MB per frame, the rest next frame.
     void deliver_websockets();

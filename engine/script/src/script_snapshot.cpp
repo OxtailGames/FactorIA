@@ -66,6 +66,8 @@ struct ScriptImageData {
     int nextPlainTexture = 1;
     std::size_t wfcJobs = 0, assembleJobs = 0;  // generations the scripts had started
     int nextWebSocketId = 1;
+    std::vector<int> openSockets;
+    std::uint64_t sceneLoadsStarted = 0;
 
     struct NavImage {
         std::shared_ptr<NavHandle> handle;
@@ -225,6 +227,10 @@ std::vector<ScriptSnapshotIssue> ScriptSnapshotAccess::issues(ScriptSystem& scri
     if (I.generateJobs > 0)
         out.push_back({"", 0, "a tilemap.generate or level.assemble is running: its solver is outside the script heap",
                        "capture before it starts or after it has finished (await it while the level loads)"});
+    if (!I.readingSceneLoads.empty())
+        out.push_back({"", 0,
+                       "a scene.load with { async: true } is reading its files: a replay does not switch the scene",
+                       "capture before it starts or once the new scene runs"});
     return out;
 }
 
@@ -239,6 +245,9 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
     if (I.generateJobs > 0)
         return Error{"cannot capture the scripts: a tilemap.generate or level.assemble is still running",
                      "its solver is outside the script heap: capture before it starts or after it has finished"};
+    if (!I.readingSceneLoads.empty())
+        return Error{"cannot capture the scripts: a scene.load with { async: true } is still reading its files",
+                     "a replay would not switch the scene again: capture before it starts or once the new scene runs"};
     if (!into.data_) into.data_ = std::make_unique<ScriptImageData>();
     ScriptImageData& d = *into.data_;
     I.inbox.activate();
@@ -280,6 +289,9 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
     d.wfcJobs = I.wfcJobIds.size();
     d.assembleJobs = I.assembleJobIds.size();
     d.nextWebSocketId = I.nextWebSocketId;
+    d.openSockets.clear();
+    for (const auto& [id, entry] : I.websockets) d.openSockets.push_back(id);
+    d.sceneLoadsStarted = I.sceneLoadsStarted;
 
     d.nav.clear();
     for (const auto& [ptr, handle] : I.navRegistry->live) {
@@ -312,6 +324,14 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
         return Error{"cannot restore the scripts: the record of what arrived from outside since this capture is no "
                      "longer complete",
                      "restore a newer image (the record is capped: forget_before() the images you will not use)"};
+    if (d.sceneLoadsStarted != I.sceneLoadsStarted)
+        return Error{"cannot restore the scripts: a scene.load with { async: true } was started since the capture",
+                     "a replay would not switch the scene again: capture again once the new scene runs"};
+    for (const int id : d.openSockets)
+        if (I.releasedSockets.count(id))
+            return Error{"cannot restore the scripts: a WebSocket that was open at the capture was dropped by a scene "
+                         "change since",
+                         "the restored game would wait on it for ever: capture again in the new scene"};
     // The only step left that can fail, and it changes nothing when it does.
     if (!I.arena->restore(d.heap))
         return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
