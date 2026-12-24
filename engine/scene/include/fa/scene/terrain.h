@@ -30,6 +30,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/components_world.h"
+#include "fa/scene/snapshot_access.h"
 
 namespace fa {
 
@@ -358,6 +359,8 @@ public:
     void adopt(Entity e, const std::string& key, std::shared_ptr<TerrainHeights> heights);
 
 private:
+    template <class>
+    friend struct snap::Access;
     mutable std::mutex mutex_;
     mutable std::unordered_map<std::uint64_t, Entry> entries_;  // by Entity::bits()
 };

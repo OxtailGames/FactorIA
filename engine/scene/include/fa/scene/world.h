@@ -35,6 +35,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_store.h"
+#include "fa/scene/snapshot_access.h"
 #include "fa/scene/ui_tooltip.h"
 
 namespace fa {
@@ -552,6 +553,9 @@ public:
     }
 
 private:
+    // capture() and restore() (world_snapshot.h).
+    template <class>
+    friend struct snap::Access;
     // update_puppets2d (puppet2d.h) keeps the runtime state of every Puppet2D in puppets2d_; clear() empties it.
     friend Puppet2DStore& puppet2d_store(World& w);
     friend const Puppet2DStore& puppet2d_store(const World& w);

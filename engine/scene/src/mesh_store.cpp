@@ -315,6 +315,7 @@ Result<std::string> MeshStore::create(const MeshInput& in) {
     totalIndices_ += data->indices.size();
     auto e = std::make_unique<Entry>();
     e->id = "mesh:" + std::to_string(next_++);
+    e->version = versionFloor_ + 1;
     e->data = std::move(*data);
     const std::string id = e->id;
     entries_[id] = std::move(e);
@@ -369,6 +370,7 @@ Result<void> MeshStore::destroy(const std::string& id) {
     if (const Entry* e = find(id)) {
         totalVertices_ -= e->data.vertex_count();
         totalIndices_ -= e->data.indices.size();
+        highest_ = std::max(highest_, e->version);
     }
     entries_.erase(id);
     return {};

@@ -32,6 +32,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/components.h"
+#include "fa/scene/snapshot_access.h"
 
 namespace fa {
 
@@ -96,13 +97,16 @@ public:
     // ground). The roof wins where both hold.
     bool stops_at(Vec3 p, float* surfaceY = nullptr) const;
 
-private:
     struct Cell {
         std::int32_t ix = 0, iz = 0;
         float roof = 0.0f;
         float ground = 0.0f;  // NaN: none
         CoverState state = CoverState::Unknown;
     };
+
+private:
+    template <class>
+    friend struct snap::Access;
     static int slot_of(int ix, int iz);
     const Cell* known_cell(Vec3 p) const;  // the measured cell that holds p, or null
     bool in_window(int ix, int iz) const {

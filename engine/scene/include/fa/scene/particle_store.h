@@ -20,6 +20,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/scene/particles.h"
+#include "fa/scene/snapshot_access.h"
 
 namespace fa {
 
@@ -79,6 +80,8 @@ public:
     std::size_t particle_count() const;
 
 private:
+    template <class>
+    friend struct snap::Access;
     ParticleEmitterState& state_for(World& world, Entity e, const ParticleEmitter& em);
 
     std::unordered_map<std::uint64_t, ParticleEmitterState>

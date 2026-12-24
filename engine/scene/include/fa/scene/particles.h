@@ -32,6 +32,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/curve.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/snapshot_access.h"
 #include "fa/scene/tilemap.h"
 #include "fa/scene/wind.h"
 
@@ -91,6 +92,8 @@ struct ParticleStyle {
     void refresh(const ParticleEmitter& em);
 
 private:
+    template <class>
+    friend struct snap::Access;
     Json srcColor_, srcSize_, srcSpeed_, srcAlpha_, srcTrailWidth_, srcTrailColor_;
     bool valid_ = false;
 };
@@ -205,7 +208,7 @@ public:
     // Live particles of a group (after the last step).
     int live(int group) const { return group >= 0 && group < int(counts_.size()) ? counts_[std::size_t(group)] : 0; }
 
-private:
+    // The records the sim keeps, named here so that the World snapshot can list their members.
     struct Link {
         int group = -1;  // the sub-emitter's group index (>= 1)
         int count = 1;
@@ -251,6 +254,9 @@ private:
         Vec3 pos, vel, normal;
     };
 
+private:
+    template <class>
+    friend struct snap::Access;
     const ParticleEmitter& cfg(int g) const { return g == 0 ? *root_ : *groups_[std::size_t(g)].emitter; }
     void begin(const ParticleEmitter& em, const ParticleEnv& env, bool forceSync);
     Place root_place(const ParticleEnv& env) const;

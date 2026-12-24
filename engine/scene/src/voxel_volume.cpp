@@ -9,6 +9,7 @@
 #include <limits>
 
 #include "fa/core/jobs.h"
+#include "snapshot_structs.h"
 
 namespace fa {
 
@@ -451,7 +452,8 @@ int adopt(VoxelRuntime& rt) {
         rt.chunkErrors[std::size_t(s->index)] = error;
         m.mesh = error.empty() ? s->mesh : nullptr;
         m.transparent = error.empty() ? s->transparent : nullptr;
-        m.lods = error.empty() ? std::move(s->lods) : std::vector<VoxelChunkMesh::Lod>{};
+        // Copied, not moved: a World snapshot may hold the same batch and adopt it again.
+        m.lods = error.empty() ? s->lods : std::vector<VoxelChunkMesh::Lod>{};
         m.boxes = error.empty() ? s->boxes : nullptr;
         ++m.version;
         ++adopted;
@@ -983,5 +985,105 @@ std::vector<WorldProblem> voxel_volume_problems(const VoxelVolume& v) {
     }
     return out;
 }
+
+// -------------------------------------------------------------------------------------------------- World snapshots
+
+namespace snap {
+
+void Custom<VoxelRuntimeSlot>::assign(VoxelRuntimeSlot& d, const VoxelRuntimeSlot& s) {
+    if (!s.state)
+        d.state.reset();
+    else if (!d.state)
+        d.state = std::make_unique<VoxelRuntime>(*s.state);
+    else
+        *d.state = *s.state;  // the meshes, the document and the batch in flight are shared
+}
+
+// Not the runtime id nor what names a TypedArray (seenId, seenVersion): they are counters of this process.
+void Custom<VoxelRuntimeSlot>::describe(StateWriter& w, const VoxelRuntimeSlot& v) {
+    const auto value = [&w](const char* name, const auto& x) {
+        const auto scope = w.field(name);
+        snap::describe(w, x);
+    };
+    value("present", v.state != nullptr);
+    if (!v.state) return;
+    const VoxelRuntime& rt = *v.state;
+    value("docChecked", rt.docChecked);
+    value("docPath", rt.docPath);
+    value("docError", rt.docError);
+    value("sourceError", rt.sourceError);
+    value("fromDocument", rt.fromDocument);
+    value("shownFrame", rt.shownFrame);
+    value("shownSize", std::array<int, 3>{rt.shown.sx, rt.shown.sy, rt.shown.sz});
+    value("shownCells", rt.shown.cells);
+    value("seen", rt.seen);
+    value("size", std::array<int, 3>{rt.size.x, rt.size.y, rt.size.z});
+    value("chunks", std::array<int, 3>{rt.chunks.x, rt.chunks.y, rt.chunks.z});
+    value("dirty", rt.dirty);
+    for (std::size_t i = 0; i < rt.meshes.size(); ++i) {
+        const auto scope = w.field("meshes");
+        const auto item = w.index(i);
+        value("version", rt.meshes[i].version);
+        value("mesh", rt.meshes[i].mesh != nullptr);
+        value("boxes", rt.meshes[i].boxes != nullptr);
+    }
+    value("chunkErrors", rt.chunkErrors);
+    value("haveKey", rt.haveKey);
+    value("smooth", rt.key.smooth);
+    value("collision", rt.key.collision);
+    value("voxelSize", rt.key.voxelSize);
+    value("pivot", rt.key.pivot);
+    value("lodLevels", rt.key.lodLevels);
+    value("epoch", rt.epoch);
+    value("builtEpoch", rt.builtEpoch);
+    value("driven", rt.driven);
+    value("batch", rt.batch != nullptr);
+    if (rt.batch) {
+        value("batchEpoch", rt.batch->epoch);
+        for (std::size_t i = 0; i < rt.batch->slots.size(); ++i) {
+            const auto scope = w.field("batchChunks");
+            const auto item = w.index(i);
+            value("index", rt.batch->slots[i]->index);
+        }
+    }
+}
+
+void voxel_runtime_follow(const VoxelVolume& from, VoxelVolume& to) {
+    const VoxelRuntime* src = from.runtime.state.get();
+    VoxelRuntime* dst = to.runtime.state.get();
+    if (!src || !dst || !src->seen) return;
+    // Writes `from` had not looked at yet become marked chunks of `to`, as sync() would have done.
+    if (src->seenId != from.voxels.id() || src->seenVersion != from.voxels.version()) {
+        std::size_t b = 0, e = 0;
+        if (src->seenId == from.voxels.id() && from.voxels.dirty_since(src->seenVersion, b, e)) {
+            mark_index_range(*dst, b, std::min(e, to.voxels.size()));
+        } else {
+            mark_all(*dst);
+            dst->batch.reset();
+            ++dst->epoch;
+        }
+    }
+    dst->seenId = to.voxels.id();
+    dst->seenVersion = to.voxels.version();
+}
+
+std::uint64_t voxel_meshes_key(const VoxelVolume& v) {
+    const VoxelRuntime* rt = v.runtime.state.get();
+    if (!rt) return 0;
+    std::uint64_t h = fnv1a(&rt->id, sizeof rt->id, kFnvOffset);
+    h = fnv1a(&rt->epoch, sizeof rt->epoch, h);
+    for (const VoxelChunkMesh& m : rt->meshes) {
+        const void* shared[3] = {m.mesh.get(), m.transparent.get(), m.boxes.get()};
+        h = fnv1a(&m.version, sizeof m.version, h);
+        h = fnv1a(shared, sizeof shared, h);
+    }
+    return h;
+}
+
+void voxel_runtime_renew(VoxelVolume& v) {
+    if (v.runtime.state) v.runtime.state->id = g_next_runtime_id.fetch_add(1, std::memory_order_relaxed);
+}
+
+}  // namespace snap
 
 }  // namespace fa

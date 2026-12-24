@@ -1426,6 +1426,7 @@ struct VideoRuntime {
     std::string openedPath;                 // the `path` the decoder was opened from (a different `path` reopens)
     bool tried = false;                     // openedPath was tried (a failed open is not retried every step)
     double lastTime = 0.0;  // value `time` had after the last step (a different value means a script seeked)
+    bool resume = false;    // a World snapshot put the position back: the next update takes the decoder there
 };
 
 // A video on the screen: the picture of an .mpg (MPEG-1 video, MP2 audio) drawn in the rectangle of the UiBox, its sound

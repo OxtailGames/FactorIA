@@ -42,12 +42,31 @@ void open_video(World& w, Entity e, Video& v) {
     v.time = scriptTime;  // a value other than 0 is a seek, made by update_videos right after
 }
 
+// A World snapshot brought `time` and the flags back but not the open decoder: take it to the position of the last step.
+void resume_video(World& w, Entity e, Video& v) {
+    VideoRuntime& rt = v.rt;
+    rt.resume = false;
+    if (rt.openedPath != v.path) return;  // another file: the update opens it
+    if (!rt.decoder) {
+        if (v.duration <= 0) return;  // it never opened
+        const Video kept = v;
+        const double lastTime = rt.lastTime;
+        open_video(w, e, v);
+        v.time = kept.time;
+        v.playing = kept.playing;
+        v.ended = kept.ended;
+        rt.lastTime = lastTime;
+    }
+    if (rt.decoder) rt.decoder->seek(rt.lastTime);
+}
+
 }  // namespace
 
 void update_videos(World& w, float dt) {
     w.each<Video>([&](Entity e, Video& v) {
         if (!w.active_in_hierarchy(e)) return;
         VideoRuntime& rt = v.rt;
+        if (rt.resume) resume_video(w, e, v);
         if (!rt.tried || rt.openedPath != v.path) open_video(w, e, v);
         if (!rt.decoder) return;
         VideoDecoder& d = *rt.decoder;

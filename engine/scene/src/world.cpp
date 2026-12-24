@@ -22,6 +22,7 @@
 #include "fa/scene/weather.h"
 #include "fa/scene/terrain.h"
 #include "fa/scene/ui_rect.h"
+#include "snapshot_world.h"
 
 namespace fa {
 
@@ -101,17 +102,7 @@ Mat4 compose_bone_frame(const Mat4& target, const World::BoneFrame& f, const Fee
 }  // namespace
 
 struct World::Impl {
-    struct Slot {
-        std::uint32_t generation = 0;
-        bool alive = false;
-        bool pending = false;
-        bool pendingTree = false;     // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
-        bool onBone = false;          // boneFrames has an entry for it: most entities answer without a lookup
-        std::uint32_t teleports = 0;  // interp_teleport calls (never reset: only a change is looked for)
-        Entity parent;
-        std::vector<Entity> children;
-        std::uint64_t revision = 0;  // World::entity_revision: a value of `revClock`, see world.h
-    };
+    using Slot = WorldSlot;
     std::uint64_t revClock = 0;
 
     // The hierarchy cache (docs/design/ARCHITECTURE_CORE.md, "The hierarchy cache"): per entity index, the world matrix and the
@@ -1109,5 +1100,113 @@ void World::remove_observer(int id) {
 void decompose_trs(const Mat4& m, Vec3& position, Vec3& eulerDeg, Vec3& scale) {
     decompose(m, position, eulerDeg, scale);
 }
+
+// ------------------------------------------------------------------------------------------------- snapshots --
+namespace snap {
+namespace {
+
+struct ComponentCopy {
+    const TypeInfo* type;
+    ArrayStamps* stamps;
+};
+
+void copy_component(void* ctx, Entity, void* dst, const void* src) {
+    const auto& c = *static_cast<const ComponentCopy*>(ctx);
+    assign_component(*c.type, dst, src, c.stamps);
+}
+
+// Every pool of `to` holds what the pool of the same type of `from` holds.
+void mirror_pools(const std::vector<std::unique_ptr<ComponentPool>>& from, std::vector<std::unique_ptr<ComponentPool>>& to,
+                  ArrayStamps& stamps) {
+    if (to.size() < from.size()) to.resize(from.size());
+    for (std::size_t i = 0; i < to.size(); ++i) {
+        const ComponentPool* src = i < from.size() ? from[i].get() : nullptr;
+        if (!src) {
+            if (to[i]) to[i]->clear();  // a type that had no component yet: the pool stays, empty
+            continue;
+        }
+        if (!to[i]) to[i] = std::make_unique<ComponentPool>(src->type());
+        ComponentCopy c{&src->type(), &stamps};
+        to[i]->mirror(*src, &copy_component, &c);
+    }
+}
+
+}  // namespace
+
+void Access<World>::capture(const World& world, WorldState& out, ArrayStamps& stamps) {
+    const World::Impl& d = *world.impl_;
+    out.slots = d.slots;
+    out.freeIndices = d.freeIndices;
+    out.aliveCount = d.aliveCount;
+    mirror_pools(d.pools, out.pools, stamps);
+    assign(out.ids, d.ids);
+    out.autoId = d.autoId;
+    out.pending = d.pending;
+    assign(out.layoutOffsets, d.layoutOffsets);
+    assign(out.motionPoses, d.motionPoses);
+    assign(out.boneFrames, d.boneFrames);
+    assign(out.boneDependents, d.boneDependents);
+    assign(out.settings, world.settings_);
+    assign(out.events, world.events_);
+    out.rng = world.rng_;
+    assign(out.feel, world.feel_);
+    assign(out.interp, world.interp_);
+    out.boneTargets = world.boneTargets_;
+    assign(out.tooltip, world.tooltip_);
+    out.frame = world.frame_;
+    out.time = world.time_;
+    out.scenePath = world.scenePath_;
+    out.sceneGeneration = world.sceneGeneration_;
+    out.vfxLive = world.vfxLive_;
+    out.origin = world.origin_;
+    out.rebaseCount = world.rebaseCount_;
+}
+
+void Access<World>::restore(const WorldState& in, World& world, ArrayStamps& stamps) {
+    World::Impl& d = *world.impl_;
+    const std::size_t count = in.slots.size();
+    d.slots.resize(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        WorldSlot& live = d.slots[i];
+        const WorldSlot& was = in.slots[i];
+        // An entity nobody edited since keeps its revision; any other gets one no cache has seen.
+        const bool same = live.alive && was.alive && live.generation == was.generation && live.revision == was.revision;
+        live = was;
+        if (!same && live.alive) live.revision = ++d.revClock;
+    }
+    ++d.revClock;  // World::revision() moves: something read from the whole scene is read again
+    // The hierarchy cache is filled again as it is read.
+    d.hstate.clear();
+    d.hstate.resize(count);
+    d.hworld.resize(count);
+    d.hversion.fetch_add(1, std::memory_order_relaxed);
+    d.freeIndices = in.freeIndices;
+    d.aliveCount = in.aliveCount;
+    mirror_pools(in.pools, d.pools, stamps);
+    assign(d.ids, in.ids);
+    d.autoId = in.autoId;
+    d.pending = in.pending;
+    assign(d.layoutOffsets, in.layoutOffsets);
+    assign(d.motionPoses, in.motionPoses);
+    assign(d.boneFrames, in.boneFrames);
+    assign(d.boneDependents, in.boneDependents);
+    assign(world.settings_, in.settings);
+    assign(world.events_, in.events);
+    world.rng_ = in.rng;
+    assign(world.feel_, in.feel);
+    assign(world.interp_, in.interp);
+    world.boneTargets_ = in.boneTargets;
+    assign(world.tooltip_, in.tooltip);
+    world.frame_ = in.frame;
+    world.time_ = in.time;
+    world.scenePath_ = in.scenePath;
+    world.sceneGeneration_ = in.sceneGeneration;
+    world.vfxLive_ = in.vfxLive;
+    world.rebaseCount_ = in.rebaseCount;
+}
+
+void Access<World>::restore_origin(const WorldState& in, World& world) { world.set_origin(in.origin); }
+
+}  // namespace snap
 
 }  // namespace fa
