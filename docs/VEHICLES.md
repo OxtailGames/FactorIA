@@ -15,13 +15,16 @@ In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `
     "Transform": {"position": [0, 0.6, 0]},
     "RigidBody3D": {"mass": 1400},
     "Collider3D": {"size": [1.8, 0.8, 4.0]},
-    "Vehicle": {"inputActions": {"throttle": "accelerate", "brake": "brake", "steerLeft": "left", "steerRight": "right"}}},
+    "Vehicle": {"inputActions": {"throttle": "move_forward", "brake": "move_back", "steerLeft": "move_left", "steerRight": "move_right"}}},
  "children": [
     {"id": "wheelFL", "components": {"Transform": {"position": [-0.8, -0.28, -1.3]}, "Wheel": {}}},
     {"id": "wheelFR", "components": {"Transform": {"position": [0.8, -0.28, -1.3]}, "Wheel": {}}},
     {"id": "wheelRL", "components": {"Transform": {"position": [-0.8, -0.28, 1.3]}, "Wheel": {}}},
     {"id": "wheelRR", "components": {"Transform": {"position": [0.8, -0.28, 1.3]}, "Wheel": {}}}]}
 ```
+
+`inputActions` names actions of `input.actions` in `factoria.json` (these are the ones of a new 3D project); a name
+the project does not have reads nothing.
 
 The defaults are a mid-size front-wheel-drive car: 260 Nm, about 130 kW at 5500 rpm, six automatic gears. Forward is
 the vehicle's -Z, right is +X; a positive steering angle turns right.
@@ -171,6 +174,8 @@ dynamic `RigidBody3D` and at least one `Wheel` is driven; there is nothing to st
 
 ### From a script
 
+For a car whose `inputActions` is `{}`: an input `inputActions` names is written over every step.
+
 ```js
 import { Behaviour, input, world } from 'factoria';
 
@@ -181,9 +186,9 @@ export default class Driver extends Behaviour {
   }
   onFixedUpdate() {
     const car = world.find('car').vehicle;
-    car.throttle = input.value('accelerate');
-    car.steer = input.axis('left', 'right');
-    if (input.pressed('reset')) car.resetUpright();
+    car.throttle = input.value('move_forward');
+    car.steer = input.axis('move_left', 'move_right');
+    if (input.pressed('move_up')) car.resetUpright();
   }
 }
 ```
@@ -259,6 +264,8 @@ full throttle from rest on wet asphalt covers 40.6 m in 4 s with `tractionContro
 
 A trailer is a `Vehicle` with no engine (`torqueCurve: []`): a dynamic body with a collider, `Wheel` children and a
 `Joint3D` to what pulls it. There is no link field: the joint says who pulls whom.
+`connected` is the id of the vehicle that pulls (for one `vehicle.create` made, the `entity` it answered, not its
+`name`).
 
 ```json
 {"id": "trailer", "components": {
