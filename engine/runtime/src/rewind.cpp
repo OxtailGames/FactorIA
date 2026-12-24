@@ -52,6 +52,11 @@ bool PlayRewind::seen() const {
 }
 
 void PlayRewind::set_host(const std::optional<ProjectSettings::RewindSettings>& settings) {
+    // A host may say it every frame: the same again must not bring the "ring is full" line back.
+    const bool same = host_.has_value() == settings.has_value() &&
+                      (!settings || (host_->present == settings->present && host_->seconds == settings->seconds &&
+                                     host_->every == settings->every && host_->memoryMB == settings->memoryMB));
+    if (same) return;
     host_ = settings;
     warnedBudget_ = false;
     if (!on()) {

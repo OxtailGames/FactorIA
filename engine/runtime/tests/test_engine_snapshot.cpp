@@ -10,6 +10,7 @@
 
 #include "doctest.h"
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/audio/audio.h"
 #include "fa/core/command.h"
 #include "fa/core/json.h"
@@ -865,6 +866,22 @@ TEST_CASE("rewind: a host's ring changes nothing of the game, and the game does 
           std::string::npos);
     hosted.e.set_host_rewind(host_ring());
     CHECK_FALSE(hosted.e.rewind_status()["rewind"].contains("oldestStep"));
+}
+
+TEST_CASE("rewind: a host that sets its ring every frame is told once that the ring is full") {
+    const auto edit = [](const RewindProject& p) { p.write("game.js", kAsking); };
+    Game g("", edit);
+    ProjectSettings::RewindSettings small = host_ring();
+    small.memoryMB = 8;
+    const std::uint64_t from = log_last_seq();
+    for (int i = 0; i < 400; ++i) {
+        g.e.set_host_rewind(small);
+        run_frame(g.e, i, true);
+    }
+    int told = 0;
+    for (const LogEntry& entry : recent_logs(2000))
+        if (entry.seq > from && entry.message.find("the kept past is full") != std::string::npos) ++told;
+    CHECK(told == 1);
 }
 
 TEST_CASE("rewind: keepLater goes back and forth, and the game goes on from the step looked at") {
