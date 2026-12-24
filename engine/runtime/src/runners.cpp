@@ -176,25 +176,12 @@ bool start_game(WindowedState& st) {
     // that device, and makes the platform's swapchain itself when it falls back (Engine::init).
     GfxEnvironment env = st.deviceWindow ? app_gfx_formats() : app_gfx_environment();
     std::string err;
-    st.ok = st.engine.init(st.cfg, &env, &err);
-    if (!st.ok) {
-        if (const auto& quit = st.engine.startup_quit()) {
-            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
-            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
-            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
-                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
-            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
-            st.exitCode = quit->exitCode;
-        } else {
-            FA_ERROR("engine", "Cannot start: {}", err);
-            st.exitCode = 1;
-        }
-        app_request_quit();
-        return false;
-    }
-    apply_expand(st.engine, app_framebuffer_width(), app_framebuffer_height());
+    // The replay is read first: the engine must know before its graphics start that it asks no headset for anything.
     if (!st.cfg.inputReplayPath.empty()) {
-        auto r = load_json_file(st.cfg.inputReplayPath);
+        // A relative path is the project's, as it is once the engine has started.
+        const std::string& file = st.cfg.inputReplayPath;
+        auto r = load_json_file(fs::is_absolute(file) || st.cfg.projectDir.empty() ? file
+                                                                                 : fs::join(st.cfg.projectDir, file));
         const Json* frames =
             r.ok() && r.value().is_object() && r.value().contains("frames") ? &r.value()["frames"] : nullptr;
         if (!r.ok()) {
@@ -214,10 +201,27 @@ bool start_game(WindowedState& st) {
                 }
             }
             st.replayHasXr = replay_has_xr(*frames);
-            st.engine.set_replay_headset(st.replayHasXr);  // before the first frame: a script's onStart may ask
+            st.cfg.replayHeadset = st.replayHasXr;
             FA_INFO("player", "replaying {} ({} frames with input)", st.cfg.inputReplayPath, st.replay.size());
         }
     }
+    st.ok = st.engine.init(st.cfg, &env, &err);
+    if (!st.ok) {
+        if (const auto& quit = st.engine.startup_quit()) {
+            // A plugin ended the game before it started (a store that wants its own launcher): not an error of the engine.
+            // Where a player cannot show the message (the mobile and web players have no box) this line is where it is read.
+            FA_INFO("engine", "a plugin ended the game before it started ({}, exit code {}){}", quit->plugin,
+                    quit->exitCode, quit->message.empty() ? "" : ": " + quit->message);
+            if (!quit->message.empty() && st.cfg.startupMessage) st.cfg.startupMessage(quit->message);
+            st.exitCode = quit->exitCode;
+        } else {
+            FA_ERROR("engine", "Cannot start: {}", err);
+            st.exitCode = 1;
+        }
+        app_request_quit();
+        return false;
+    }
+    apply_expand(st.engine, app_framebuffer_width(), app_framebuffer_height());
     // The rectangle of a TextField for the platform's keyboard (a plugin's text input handler) is in window pixels.
     // A raw pointer: the engine keeps this function and `st` owns the engine (a shared_ptr would never be freed).
     st.engine.set_design_to_window([s = &st](Vec2 p) {

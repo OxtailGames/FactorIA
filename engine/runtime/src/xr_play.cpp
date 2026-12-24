@@ -513,7 +513,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
 void Engine::Impl::xr_prepare(GpuBackend backend, RendererDesc& desc) {
     xr_release_images();
     xrImagesApi = xr_images_for(backend);
-    if (!xrImagesApi || !xrStartPending) return;
+    if (!xrImagesApi || !xrStartPending || xrReplay) return;
     xrGraphics = render::make_xr_graphics(*xrImagesApi);
     xr::SessionOptions options = xr_session_options();
     options.graphics = xrGraphics;

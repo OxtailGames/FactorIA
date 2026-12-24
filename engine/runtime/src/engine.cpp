@@ -1607,7 +1607,8 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.apply_fallback_fonts();
 
     // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame. Known before
-    // the graphics, whose device goes on the headset's GPU.
+    // the graphics, whose device goes on the headset's GPU. So is a replay, which asks no headset for anything.
+    I.xrReplay = config.replayHeadset;
     I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
                        (I.windowed || config.xrWithoutWindow);
 
@@ -1982,7 +1983,6 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     }
     std::string serr;
     I.rewind = std::make_unique<PlayRewind>(I);
-    I.xrReplay = config.replayHeadset;
     // The web and phones copy the script heap only when asked before the scripts start.
     I.scripts.set_snapshots(I.project.rewind.present);
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);

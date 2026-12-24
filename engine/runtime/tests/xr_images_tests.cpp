@@ -565,3 +565,16 @@ TEST_CASE("xr images: a seated game is drawn with the head pose it is sent with"
     e.frame(kDt / 4);
     check_drawn_pose(e, runtime, Mat4::identity());
 }
+
+TEST_CASE("xr images: a replay asks no headset for anything, not even before its graphics start") {
+    Game game("required");
+    const fa_xr_fake::Control& runtime = simulated();
+    game.put("replay.json", R"({"frames":{"2":{"press":["jump"]}}})");
+    HeadlessRunOptions options;
+    options.frames = 4;
+    options.inputReplayPath = (game.dir / "replay.json").generic_string();
+    Json report;
+    CHECK_MESSAGE(run_headless(game.config(render::XrApi::D3d11), options, &report) == 0, report.dump());
+    CHECK(runtime.calls("xrNegotiateLoaderRuntimeInterface") == 0);
+    CHECK(runtime.calls("xrCreateInstance") == 0);
+}
