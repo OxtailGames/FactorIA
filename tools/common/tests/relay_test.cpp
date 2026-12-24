@@ -331,6 +331,24 @@ TEST_CASE("relay: players who reached each other do not need the relay any more"
     CHECK(client.count(Event::Type::Disconnected) == 0);
 }
 
+TEST_CASE("relay: a host still notices that the relay died after a player who reached it has left") {
+    World w;
+    End& server = w.host();
+    End& client = w.join(w.code_of(server));
+    REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+    const PeerId peer = w.seen(server);
+    REQUIRE(w.until([&] { return server.t->route(peer) == RelayRoute::Direct; }));
+    client.t->close("bye");
+    REQUIRE(w.until([&] { return server.count(Event::Type::Disconnected) == 1; }));
+    client.t.reset();
+    w.relay.reset();
+    w.run(45);  // longer than reconnectSeconds
+    REQUIRE(server.count(Event::Type::Disconnected) == 2);
+    CHECK(server.events.back().reason == DisconnectReason::Failed);
+    // A relay that closes says so on the way out (Busy); with none left to answer, that is what the host keeps.
+    CHECK(server.events.back().text == relay::denial_text(relay::Denial::Busy));
+}
+
 TEST_CASE("relay: a relay that never answers or stays away is said") {
     World w;
     w.relay.reset();

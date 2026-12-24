@@ -261,7 +261,7 @@ std::string frame(u8 opcode, const std::string& payload) {
     if (payload.size() < 126) {
         out += char(0x80 | payload.size());
     } else {
-        out += char(0x80 | 126);
+        out += '\xfe';  // masked, and a length of two bytes follows
         out += char(payload.size() >> 8);
         out += char(payload.size() & 0xff);
     }
@@ -398,6 +398,8 @@ TEST_CASE("net: a WebSocket server limits connections per address, behind a prox
     // What the client writes first in the header is its own claim: the proxy's entry, the last, counts.
     auto c = open("10.0.0.9:0", "X-Forwarded-For: 1.2.3.4, 10.0.0.2\r\n");
     CHECK(c.second == tooMany);
+    // A proxy that adds a line of its own instead: its line is the last one.
+    CHECK(open("10.0.0.9:0", "X-Forwarded-For: 1.2.3.4\r\nX-Forwarded-For: 10.0.0.2\r\n").second == tooMany);
     auto d = open("10.0.0.9:0", "X-Forwarded-For: 10.0.0.2, 10.0.0.7\r\n");
     auto e = open("10.0.0.9:0", "X-Forwarded-For: 10.0.0.7\r\n");
     CHECK(d.second == yes);

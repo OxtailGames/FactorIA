@@ -197,7 +197,10 @@ private:
                                      kWebSocketSubprotocol) != request->subprotocols.end();
         if (!named && !request->subprotocols.empty()) return reject(link, 400, "Bad Request");
         if (link.proxied) {
-            std::string forwarded = request->header("x-forwarded-for");
+            // Every line of it, in order: a proxy may add one of its own after the line the client made up.
+            std::string forwarded;
+            for (const auto& [name, value] : request->headers)
+                if (name == "x-forwarded-for") forwarded += "," + value;
             forwarded.erase(0, forwarded.find_last_of(',') + 1);
             forwarded.erase(0, forwarded.find_first_not_of(' '));
             const auto client = Address::parse(forwarded);

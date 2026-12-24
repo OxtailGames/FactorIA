@@ -38,7 +38,8 @@ struct Member {
     Punching punch;
     u16 slot = 0;
     bool present = false;
-    bool direct = false;  // its last datagram came straight
+    bool direct = false;  // it talks straight, until it is silent there for kLostUs
+    u64 directHeardUs = 0;
 };
 
 class RelayLink final : public DatagramSocket {
@@ -111,6 +112,11 @@ public:
         now_ = std::max(now_, nowUs);
         if (!error_.empty()) return;
         if (startUs_ == 0) startUs_ = now_;
+        // A straight path that went quiet is no path: without this a player who left would keep the host from ever
+        // noticing that the relay, or its own socket, is gone.
+        if (direct_ && now_ - directHeardUs_ >= kLostUs) direct_ = false;
+        for (auto& [id, m] : members_)
+            if (m.direct && now_ - m.directHeardUs >= kLostUs) m.direct = false;
         if (!inner_ && !dial()) return give_up_if_late();
         inner_->advance(now_);
         const std::string why = inner_->broken();
@@ -121,7 +127,6 @@ public:
             nextSendUs_ = now_ + 1'000'000;
             return;
         }
-        if (direct_ && now_ - directHeardUs_ >= kLostUs) direct_ = false;
         if (state_ == State::Joined) {
             if (now_ - heardUs_ >= kLostUs) {
                 // The socket itself may be dead (iOS takes away those of an app in the background) without saying so: a new
@@ -389,7 +394,10 @@ private:
             const auto m =
                 std::find_if(members_.begin(), members_.end(), [&](const auto& e) { return known(e.second.punch); });
             if (m == members_.end()) return false;
-            if (source == m->second.punch.confirmed) m->second.direct = true;
+            if (source == m->second.punch.confirmed) {
+                m->second.direct = true;
+                m->second.directHeardUs = now_;
+            }
             from = m->second.address;
         }
         data = raw_;
