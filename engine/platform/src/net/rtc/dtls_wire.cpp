@@ -129,8 +129,10 @@ std::optional<ServerHello> parse_server_hello(ByteView body) {
     if (!r.done()) return std::nullopt;
     while (e.ok && !e.in.empty()) {
         const std::uint16_t type = e.u16_();
-        e.vector(2);
+        Reader value{e.vector(2)};
         if (type == 23) h.extendedMasterSecret = true;
+        // RFC 5746, 3.4: anything but an empty renegotiation_info in a first handshake ends it.
+        if (type == 0xff01 && (!value.vector(1).empty() || !value.ok)) return std::nullopt;
     }
     if (!e.ok) return std::nullopt;
     return h;

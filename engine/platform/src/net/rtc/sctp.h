@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <deque>
+#include <optional>
 #include <vector>
 
 #include "stun.h"  // ByteView, Bytes
@@ -19,6 +20,8 @@ inline constexpr std::uint16_t kSctpPort = 5000;
 inline constexpr std::size_t kSctpHeader = 12;
 inline constexpr std::size_t kSctpDataOverhead = kSctpHeader + 16;  // common header and DATA chunk header
 inline constexpr std::size_t kSctpMtu = 1200;
+// A packet with a message and an acknowledgement: with the headers of DTLS (37), UDP and IPv6 (48) it fits in 1280.
+inline constexpr std::size_t kSctpPacketBytes = 1195;
 inline constexpr std::size_t kSctpMaxMessage = 2048;  // a reassembled message (kMaxDatagramBytes of the transport)
 inline constexpr std::size_t kSctpFragments = 32;     // chunks of fragmented messages kept
 inline constexpr std::uint32_t kSctpWindow = 1024;    // TSNs ahead of the cumulative one that are tracked
@@ -45,7 +48,8 @@ bool next_sctp_chunk(ByteView& rest, SctpChunk& out);
 class SctpAssociation {
 public:
     // `initiate` sends the INIT (the DTLS client's side); the other side waits for one.
-    explicit SctpAssociation(bool initiate);
+    // `firstTsn`: the number of the first message, random when not given (tests start next to the wrap).
+    explicit SctpAssociation(bool initiate, std::optional<std::uint32_t> firstTsn = std::nullopt);
 
     void update(std::uint64_t nowUs, std::vector<Bytes>& out);
     void input(ByteView packet, std::uint64_t nowUs, std::vector<Bytes>& out, std::vector<Bytes>& messages);

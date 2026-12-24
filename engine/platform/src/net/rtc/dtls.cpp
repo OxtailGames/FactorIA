@@ -76,6 +76,15 @@ Bytes der_signature(const ec::P256Signature& s) {
     return der(0x30, joined({r, t}));
 }
 
+// A private key for one handshake: any 32 bytes for X25519, a number below the order of the curve for P-256.
+Result<void> new_ephemeral(std::uint16_t group, std::array<std::uint8_t, 32>& out) {
+    if (group == kGroupX25519) return crypto::random_bytes(out);
+    const auto scalar = ec::p256_random_scalar();
+    if (!scalar) return scalar.error();
+    out = *scalar;
+    return {};
+}
+
 }  // namespace
 
 Result<std::shared_ptr<const DtlsIdentity>> make_dtls_identity() {
@@ -366,7 +375,7 @@ void DtlsSession::on_client_hello(const Slot& m, std::uint64_t nowUs, std::vecto
     sh.vector16(e.out);
 
     Bytes publicKey;
-    if (const auto r = crypto::random_bytes(ephemeral_); !r) return fail(kAlertInternal, r.error().message, out);
+    if (const auto r = new_ephemeral(group_, ephemeral_); !r) return fail(kAlertInternal, r.error().message, out);
     if (group_ == kGroupX25519) {
         const crypto::X25519Key pub = crypto::x25519_public_key(ephemeral_);
         publicKey.assign(pub.begin(), pub.end());
@@ -412,7 +421,7 @@ void DtlsSession::on_client_hello(const Slot& m, std::uint64_t nowUs, std::vecto
 
 void DtlsSession::on_server_flight_done(std::uint64_t nowUs, std::vector<Bytes>& out) {
     Bytes publicKey, shared;
-    if (const auto r = crypto::random_bytes(ephemeral_); !r) return fail(kAlertInternal, r.error().message, out);
+    if (const auto r = new_ephemeral(group_, ephemeral_); !r) return fail(kAlertInternal, r.error().message, out);
     if (group_ == kGroupX25519) {
         const crypto::X25519Key pub = crypto::x25519_public_key(ephemeral_);
         publicKey.assign(pub.begin(), pub.end());
@@ -659,7 +668,11 @@ void DtlsSession::handshake_record(ByteView bytes, std::uint16_t epoch, std::uin
             repeated = true;
             continue;
         }
-        if (f->sequence - nextReceive_ >= kDtlsMessageSlots || f->length > kDtlsMaxMessage) continue;
+        // Once connected no handshake message is new (there is no renegotiation): one that claims to be is forged, and
+        // in the clear anyone who knows the peer's address could send it.
+        if (state_ == State::Connected) continue;
+        if (static_cast<std::size_t>(f->sequence - nextReceive_) >= kDtlsMessageSlots || f->length > kDtlsMaxMessage)
+            continue;
         // Finished is the one message that travels encrypted, and nothing else may.
         if ((f->type == kHsFinished) != (epoch == 1)) continue;
         if (gather(slots_[f->sequence % kDtlsMessageSlots], *f)) drain(nowUs, out);

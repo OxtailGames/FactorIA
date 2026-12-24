@@ -26,9 +26,13 @@ std::uint32_t id_of(const Bytes& m) {
 }
 
 struct Pair {
-    SctpAssociation client{true};
-    SctpAssociation server{false};
+    SctpAssociation client;
+    SctpAssociation server;
     std::vector<Bytes> atServer, atClient;
+
+    explicit Pair(std::optional<std::uint32_t> clientTsn = std::nullopt,
+                  std::optional<std::uint32_t> serverTsn = std::nullopt)
+        : client(true, clientTsn), server(false, serverTsn) {}
 
     void step(rtc_test::Wire& wire, std::uint64_t nowUs) {
         std::vector<Bytes> out;
@@ -261,4 +265,52 @@ TEST_CASE("rtc sctp: over DTLS, as a data channel runs") {
         }
         CHECK(pair.atServer.size() >= 50);
     }
+}
+
+TEST_CASE("rtc sctp: the message numbers go round past 2^32") {
+    Pair pair(0xFFFFFFE0u, 0xFFFFFFF0u);
+    rtc_test::Wire wire(5, 10, 10, 30'000);
+    std::uint64_t now = 1'000'000;
+    REQUIRE(pair.connect(wire, now));
+    std::vector<Bytes> out;
+    for (std::uint32_t i = 0; i < 400; ++i, now += 10'000) {
+        if (pair.client.send(message(i, 40), now, out)) wire.send_all(0, out, now);  // 0 is the server
+        if (pair.server.send(message(i, 40), now, out)) wire.send_all(1, out, now);
+        pair.step(wire, now);
+    }
+    for (int i = 0; i < 300; ++i, now += 10'000) pair.step(wire, now);
+    for (const auto* got : {&pair.atServer, &pair.atClient}) {
+        std::set<std::uint32_t> ids;
+        for (const Bytes& m : *got) CHECK(ids.insert(id_of(m)).second);
+        CHECK(ids.size() > 250);
+        CHECK(*ids.rbegin() > 350);  // still delivering long after the wrap
+    }
+}
+
+TEST_CASE("rtc sctp: an acknowledgement with gaps does not make a full message's packet longer than the path") {
+    Pair pair;
+    rtc_test::Wire wire(1, 0, 0, 0);
+    std::uint64_t now = 1'000'000;
+    REQUIRE(pair.connect(wire, now));
+    std::vector<Bytes> sent, out, got;
+    for (std::uint32_t i = 0; i < 40; ++i) REQUIRE(pair.client.send(message(i, 8), now, sent));
+    pair.server.input(sent[0], now, out, got);
+    for (std::size_t i = 2; i < sent.size(); i += 2) pair.server.input(sent[i], now, out, got);
+    // The first hole is filled: the acknowledgement of this one waits, with all the other holes to report.
+    pair.server.input(sent[1], now, out, got);
+    out.clear();
+    REQUIRE(pair.server.send(message(99, 1150), now, out));
+    REQUIRE(out.size() == 2);
+    for (const Bytes& p : out) CHECK(p.size() <= kSctpPacketBytes);
+    got.clear();
+    std::vector<Bytes> back;
+    for (const Bytes& p : out) pair.client.input(p, now, back, got);
+    REQUIRE(got.size() == 1);
+    CHECK(id_of(got[0]) == 99u);
+
+    // A small one takes the acknowledgement with it.
+    pair.server.input(sent[3], now, out, got);
+    out.clear();
+    REQUIRE(pair.server.send(message(100, 8), now, out));
+    CHECK(out.size() == 1);
 }

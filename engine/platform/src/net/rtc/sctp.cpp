@@ -77,9 +77,10 @@ bool next_sctp_chunk(ByteView& rest, SctpChunk& out) {
     return true;
 }
 
-SctpAssociation::SctpAssociation(bool initiate) : state_(initiate ? State::CookieWait : State::Listen) {
+SctpAssociation::SctpAssociation(bool initiate, std::optional<std::uint32_t> firstTsn)
+    : state_(initiate ? State::CookieWait : State::Listen) {
     localTag_ = random32() | 1u;
-    nextTsn_ = random32();
+    nextTsn_ = firstTsn ? *firstTsn : random32();
     lastCumulative_ = forwarded_ = nextTsn_ - 1;
     if (!crypto::random_bytes(secret_)) state_ = State::Closed;
 }
@@ -381,6 +382,7 @@ void SctpAssociation::input(ByteView bytes, std::uint64_t nowUs, std::vector<Byt
     ByteView rest = p.chunks;
     SctpChunk c;
     bool first = true;
+    bool beat = false, denied = false;  // one answer a packet: a packet of many such chunks asks for no more
     while (next_sctp_chunk(rest, c)) {
         if (c.type == kInit) {
             // Alone in its packet, with tag zero. During our own INIT this is the simultaneous open of RFC 9260, 5.2.1.
@@ -407,10 +409,15 @@ void SctpAssociation::input(ByteView bytes, std::uint64_t nowUs, std::vector<Byt
             case kForwardTsn:
                 if (state_ == State::Established && c.value.size() >= 4) on_forward(get32(c.value.data()));
                 break;
-            case kHeartbeat: send_chunk(kHeartbeatAck, 0, c.value, out); break;
+            case kHeartbeat:
+                if (!beat) send_chunk(kHeartbeatAck, 0, c.value, out);
+                beat = true;
+                break;
             case kReconfig:
                 // An outgoing or incoming reset request (13, 14) is answered "denied".
-                if (c.value.size() >= 8 && (get16(c.value.data()) == 13 || get16(c.value.data()) == 14)) {
+                if (!denied && c.value.size() >= 8 &&
+                    (get16(c.value.data()) == 13 || get16(c.value.data()) == 14)) {
+                    denied = true;
                     Bytes b;
                     put16(b, 16);
                     put16(b, 12);
@@ -447,7 +454,15 @@ bool SctpAssociation::send(ByteView message, std::uint64_t nowUs, std::vector<By
     if (nextTsn_ - 1 - lastCumulative_ >= kSctpWindow - 1) return false;
     Bytes p = packet(peerTag_);
     p.reserve(kSctpDataOverhead + message.size() + 32);
-    if (unacked_ > 0) chunk(p, kSack, 0, sack_chunk());
+    if (unacked_ > 0) {
+        // The acknowledgement rides along while the packet stays small enough for the path, and goes alone otherwise:
+        // with gaps to report it grows to 80 bytes.
+        const Bytes sack = sack_chunk();
+        if (kSctpDataOverhead + ((message.size() + 3) & ~std::size_t(3)) + 4 + sack.size() <= kSctpPacketBytes)
+            chunk(p, kSack, 0, sack);
+        else
+            send_chunk(kSack, 0, sack, out);
+    }
     Bytes b;
     b.reserve(12 + message.size());
     put32(b, nextTsn_);

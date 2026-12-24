@@ -210,6 +210,27 @@ TEST_CASE("rtc dtls: repeated, forged and plaintext records change nothing once 
     CHECK(pair.server.connected());
     CHECK(data.size() == 1);
 
+    // A handshake fragment in the clear with any message number, the next one too: each end stays connected.
+    for (std::uint16_t number = 0; number < 16; ++number) {
+        for (const int type : {0, 1, 2, 11, 16, 20}) {
+            DtlsWriter w;
+            w.u8_(static_cast<std::uint8_t>(type));
+            w.u24_(4);
+            w.u16_(number);
+            w.u24_(0);
+            w.u24_(4);
+            w.bytes(Bytes(4, 0));
+            Bytes record;
+            write_dtls_record(record, kDtlsHandshake, 0, 200u + number, w.out);
+            pair.server.input(record, now, back, data);
+            pair.client.input(record, now, back, data);
+        }
+    }
+    CHECK(pair.server.connected());
+    CHECK(pair.client.connected());
+    CHECK_FALSE(pair.server.failed());
+    CHECK_FALSE(pair.client.failed());
+
     out.clear();
     pair.client.close(out);
     REQUIRE(out.size() == 1);
@@ -335,4 +356,48 @@ TEST_CASE("rtc dtls: overlapping and oversized handshake fragments") {
     fresh.client.update(1'000'000, out);
     fresh.client.input(huge, 1'000'000, out, data);
     CHECK_FALSE(fresh.client.failed());
+}
+
+TEST_CASE("rtc dtls: a signature by another key than the certificate's fails the handshake") {
+    for (const bool badServer : {true, false}) {
+        CAPTURE(badServer);
+        Pair good;
+        auto forged = std::make_shared<DtlsIdentity>(*(badServer ? good.serverId : good.clientId));
+        forged->key = identity()->key;  // the certificate, and so its fingerprint, stay
+        const std::shared_ptr<const DtlsIdentity> other = forged;
+        DtlsSession server(true, badServer ? other : good.serverId, good.clientId->fingerprint);
+        DtlsSession client(false, badServer ? good.clientId : other, good.serverId->fingerprint);
+        std::vector<Bytes> toServer, toClient, data;
+        std::uint64_t now = 1'000'000;
+        for (int i = 0; i < 100 && !server.failed() && !client.failed(); ++i, now += 20'000) {
+            server.update(now, toClient);
+            client.update(now, toServer);
+            for (const Bytes& d : toClient) client.input(d, now, toServer, data);
+            toClient.clear();
+            for (const Bytes& d : toServer) server.input(d, now, toClient, data);
+            toServer.clear();
+        }
+        CHECK((badServer ? client : server).failed());
+        CHECK_FALSE(server.connected());
+    }
+}
+
+TEST_CASE("rtc dtls: a ServerHello may only carry an empty renegotiation_info") {
+    for (const int length : {0, 1}) {
+        CAPTURE(int(length));
+        DtlsWriter w;
+        w.u16_(0xfefd);
+        w.bytes(Bytes(32, 7));
+        w.u8_(0);  // no session id
+        w.u16_(0xc02b);
+        w.u8_(0);
+        DtlsWriter info;
+        info.u8_(static_cast<std::uint8_t>(length));
+        info.bytes(Bytes(static_cast<std::size_t>(length), 9));
+        DtlsWriter extensions;
+        extensions.u16_(0xff01);
+        extensions.vector16(info.out);
+        w.vector16(extensions.out);
+        CHECK(parse_server_hello(w.out).has_value() == (length == 0));
+    }
 }
