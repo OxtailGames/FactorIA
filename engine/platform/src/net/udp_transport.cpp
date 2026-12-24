@@ -144,7 +144,7 @@ Event connected(PeerId peer) {
 // What both ends share: the sockets, the clock and the events.
 class UdpBase : public UdpTransport {
 public:
-    std::string_view kind() const override { return "udp"; }
+    std::string_view kind() const override { return sockets_.empty() ? "udp" : sockets_[0]->transport_kind(); }
 
     bool poll(Event& out) override { return events_.pop(out); }
 
@@ -158,7 +158,8 @@ public:
 
     std::vector<Address> local_addresses() const override {
         std::vector<Address> out;
-        for (const auto& s : sockets_) out.push_back(s->local_address());
+        for (const auto& s : sockets_)
+            for (const Address& a : s->local_addresses()) out.push_back(a);
         return out;
     }
 
@@ -212,6 +213,9 @@ public:
                 if (!sockets_[i]->receive(from, datagram_)) break;
                 handle(i, from);
             }
+            gone_.clear();
+            sockets_[i]->take_closed(gone_);
+            for (const Address& a : gone_) drop(a);
         }
         for (auto it = peers_.begin(); it != peers_.end();) {
             Peer& p = it->second;
@@ -260,7 +264,7 @@ public:
         const auto it = peers_.find(peer);
         if (it == peers_.end() || it->second.reported) return std::nullopt;
         PeerStats s = it->second.connection->stats(now_);
-        s.address = it->second.address.to_string();
+        s.address = sockets_[it->second.socket]->describe(it->second.address);
         return s;
     }
 
@@ -296,6 +300,19 @@ private:
         const auto at = byAddress_.find(p.address);
         if (at != byAddress_.end() && at->second == it->first) byAddress_.erase(at);
         return peers_.erase(it);
+    }
+
+    // The link under a peer's address ended: the peer is gone with it.
+    void drop(const Address& address) {
+        pending_.erase(address);
+        const auto known = byAddress_.find(address);
+        if (known == byAddress_.end()) return;
+        const auto it = peers_.find(known->second);
+        if (it == peers_.end()) return;
+        if (!it->second.reported)
+            events_.push(disconnected(it->first, DisconnectReason::Remote, "the peer's connection closed"));
+        it->second.reported = true;
+        erase(it);
     }
 
     void reply(std::size_t socket, const Address& to, const wire::Handshake& m) {
@@ -498,6 +515,7 @@ private:
     PeerId nextPeer_ = 1;
     bool closed_ = false;
     std::vector<u8> datagram_;
+    std::vector<Address> gone_;
 };
 
 // ---- client --------------------------------------------------------------------------------------------------------
@@ -563,6 +581,14 @@ public:
             if (state_ == State::Closed || !sockets_[0]->receive(from, datagram_)) break;
             if (from == server_) handle();
         }
+        if (state_ != State::Closed) {
+            const std::string why = sockets_[0]->broken();
+            if (!why.empty()) {
+                lost(why);
+                flush();
+                return;
+            }
+        }
         if (state_ == State::Open || state_ == State::Closing) {
             SocketSender out(*sockets_[0], server_);
             connection_->update(now_, out);
@@ -601,7 +627,7 @@ public:
     std::optional<PeerStats> stats(PeerId peer) const override {
         if (peer != 1 || state_ != State::Open) return std::nullopt;
         PeerStats s = connection_->stats(now_);
-        s.address = server_.to_string();
+        s.address = sockets_[0]->describe(server_);
         return s;
     }
     double pressure(PeerId peer) const override {
@@ -619,6 +645,14 @@ private:
     void fail(DisconnectReason reason, std::string text) {
         state_ = State::Closed;
         events_.push(disconnected(1, reason, std::move(text)));
+    }
+    // The link under the connection ended (a stream that closed): no goodbye can be sent or will come.
+    void lost(const std::string& why) {
+        if (state_ == State::Open)
+            events_.push(disconnected(1, DisconnectReason::Timeout, "the connection was lost: " + why));
+        else if (state_ != State::Closing)
+            events_.push(disconnected(1, DisconnectReason::Failed, why));
+        state_ = State::Closed;
     }
     void ended() {
         if (state_ == State::Open) events_.push(disconnected(1, connection_->reason(), connection_->reason_text()));
@@ -673,7 +707,7 @@ private:
 
     void handshake_timers() {
         if (now_ - startUs_ >= connection_config(config_).timeoutUs) {
-            fail(DisconnectReason::Timeout, "no answer from " + server_.to_string());
+            fail(DisconnectReason::Timeout, "no answer from " + sockets_[0]->describe(server_));
             return;
         }
         // The cookie may have expired or the server restarted: ask again from the start.

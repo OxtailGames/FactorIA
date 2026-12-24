@@ -8,6 +8,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/core/types.h"
@@ -30,8 +31,20 @@ public:
     virtual bool receive(Address& from, std::vector<u8>& data) = 0;
     // Hands the queued datagrams to the system.
     virtual void flush() {}
-    // The time of the current update, for layers that hold datagrams (the simulator).
+    // The time of the current update, for layers that hold datagrams (the simulator) or work on their own (streams).
     virtual void advance(u64 nowUs) { (void)nowUs; }
+
+    // What a socket that is not plain UDP says of itself (WebSocket, relay). A wrapper forwards all of it.
+    // What carries the datagrams: the transport's kind() ("udp", "websocket", "relay").
+    virtual std::string_view transport_kind() const { return "udp"; }
+    // A peer's address as stats and messages show it.
+    virtual std::string describe(const Address& peer) const { return peer.to_string(); }
+    // Why nothing more can be carried; "" while it can. A client's transport ends with it.
+    virtual std::string broken() const { return {}; }
+    // Appends the peers whose link ended (a closed stream) once all their datagrams were received.
+    virtual void take_closed(std::vector<Address>& out) { (void)out; }
+    // Every address the socket listens on.
+    virtual std::vector<Address> local_addresses() const { return {local_address()}; }
 };
 
 struct UdpSocketOptions {
