@@ -362,7 +362,7 @@ void ScriptArena::capture(std::vector<std::uint8_t>& out) const {
     }
 }
 
-bool ScriptArena::restore(const std::vector<std::uint8_t>& image) {
+bool ScriptArena::prepare_restore(const std::vector<std::uint8_t>& image) {
     if (image.size() < sizeof(Control)) return false;
     // The image's own bounds, read from the Control at its start.
     std::uint8_t* top = nullptr;
@@ -370,22 +370,38 @@ bool ScriptArena::restore(const std::vector<std::uint8_t>& image) {
     std::memcpy(&top, image.data() + offsetof(Control, top), sizeof(top));
     std::memcpy(&count, image.data() + offsetof(Control, chunks), sizeof(count));
     if (count == 0 || count > chunks_.size()) return false;
-    std::vector<std::size_t> sizes(count);
-    std::size_t total = 0;
+    std::size_t total = 0, first = 0;
     for (std::size_t i = 0; i < count; ++i) {
+        std::size_t size = 0;
         if (i + 1 < count)
-            std::memcpy(&sizes[i], image.data() + offsetof(Control, lengths) + i * sizeof(std::size_t),
+            std::memcpy(&size, image.data() + offsetof(Control, lengths) + i * sizeof(std::size_t),
                         sizeof(std::size_t));
         else
-            sizes[i] = static_cast<std::size_t>(top - chunks_[i].base);
-        if (sizes[i] > chunks_[i].size) return false;
-        total += sizes[i];
+            size = static_cast<std::size_t>(top - chunks_[i].base);
+        if (size > chunks_[i].size) return false;
+        total += size;
+        if (i == 0) first = size;
     }
-    if (total != image.size() || !ensure_committed(sizes[0])) return false;
+    return total == image.size() && ensure_committed(first);
+}
+
+bool ScriptArena::restore(const std::vector<std::uint8_t>& image) {
+    if (!prepare_restore(image)) return false;
+    std::uint8_t* top = nullptr;
+    std::size_t count = 0;
+    std::memcpy(&top, image.data() + offsetof(Control, top), sizeof(top));
+    std::memcpy(&count, image.data() + offsetof(Control, chunks), sizeof(count));
     std::size_t at = 0;
     for (std::size_t i = 0; i < count; ++i) {
-        std::memcpy(chunks_[i].base, image.data() + at, sizes[i]);
-        at += sizes[i];
+        // The length of each chunk but the last is in the image's Control; the last one runs to its top.
+        std::size_t size = 0;
+        if (i + 1 < count)
+            std::memcpy(&size, image.data() + offsetof(Control, lengths) + i * sizeof(std::size_t),
+                        sizeof(std::size_t));
+        else
+            size = static_cast<std::size_t>(top - chunks_[i].base);
+        std::memcpy(chunks_[i].base, image.data() + at, size);
+        at += size;
     }
     return true;
 }

@@ -53,6 +53,7 @@ public:
 
 private:
     friend void update_spline_followers(World& world, SplineRuntime& runtime, double dt);
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     struct Entry {
         std::uint64_t revision = 0;
         std::uint64_t used = 0;  // the step counter when it was asked for last

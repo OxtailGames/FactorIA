@@ -21,6 +21,7 @@ bool Speech::available() {
 
 bool Speech::speak(std::string_view text, std::string_view language, bool interrupt, bool say) {
     if (text.empty()) return true;
+    if (replaying_) return !say || !backend_ || backend_->available();
     spoken_.push_back({std::string(text), std::string(language), interrupt});
     if (spoken_.size() > kMaxRecorded) spoken_.erase(spoken_.begin());
     if (!say) return true;
@@ -42,6 +43,7 @@ bool Speech::speak(std::string_view text, std::string_view language, bool interr
 }
 
 void Speech::stop() {
+    if (replaying_) return;
     if (backend_ && backend_->available()) backend_->stop();  // never made = nothing is being said
 }
 

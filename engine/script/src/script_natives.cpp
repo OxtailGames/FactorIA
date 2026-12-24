@@ -7121,7 +7121,8 @@ JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, 
 // ---------------------------------------------------------------------------------------------------------------------
 namespace {
 
-constexpr std::string_view kRecorded[] = {"netRequest",
+constexpr std::string_view kRecorded[] = {"callCommand",  // (only the commands that leave the game, leaves_game())
+                                          "netRequest",
                                           "platformStart",
                                           "platformInfo",
                                           "pluginCall",
@@ -7152,6 +7153,53 @@ constexpr std::string_view kRecorded[] = {"netRequest",
                                           "clipboardSet",
                                           "today",
                                           "nowMs"};
+
+// Performed every time, and the answer of a step played again is the first one: what a script saw of the audio, which
+// does not go back in time with the game.
+constexpr std::string_view kObserved[] = {"audioPlay", "audioSetVoiceVolume", "audioActiveVoices", "audioTakeEnded"};
+
+// The commands a script may call that write files, or that answer through the platform, besides platform.* and those
+// that need more than reading and changing the game.
+constexpr std::string_view kWritingCommands[] = {"anim.filmstrip",
+                                                 "anim3d.preview",
+                                                 "assets.contact_sheet",
+                                                 "assets.preview_in_scene",
+                                                 "assets.preview_sheet",
+                                                 "assets.spectrogram",
+                                                 "audio.render",
+                                                 "game.screenshot",
+                                                 "game.screenshot_diff",
+                                                 "model.bake_maps",
+                                                 "model.compare_reference",
+                                                 "model.preview",
+                                                 "play.auto",
+                                                 "skin3d.preview",
+                                                 "vfx.filmstrip"};
+
+// Whether a command does something outside the game, which playing a step again must not repeat. The others change the
+// game itself: they are part of the step.
+bool leaves_game(ScriptSystem::Impl& I, std::string_view command) {
+    const CommandInfo* info = I.host->commands().info(command);
+    if (!info) return false;  // refused alike both times
+    return !capability_sets::changes_state().has_all(info->capabilities) || command.starts_with("platform.") ||
+           std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
+}
+
+std::string stringify(JSContext* ctx, JSValueConst value) {
+    std::string out;
+    JSValue text = JS_JSONStringify(ctx, value, JS_UNDEFINED, JS_UNDEFINED);
+    if (JS_IsException(text)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!JS_IsUndefined(text)) {
+        size_t len = 0;
+        if (const char* s = JS_ToCStringLen(ctx, &len, text)) {
+            out.assign(s, len);
+            JS_FreeCString(ctx, s);
+        }
+    }
+    JS_FreeValue(ctx, text);
+    return out;
+}
 
 // FNV-1a over the native's row and its arguments.
 std::uint64_t call_key(ScriptSystem::Impl& I, int row, int argc, JSValueConst* argv) {
@@ -7213,6 +7261,8 @@ JSValue n_recorded(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* a
     ScriptSystem::Impl& I = *impl_of(ctx);
     const Reg& reg = kRegs[row];
     if (!I.inbox.active()) return reg.fn(ctx, thisv, argc, argv);
+    if (std::string_view(reg.name) == "callCommand" && !leaves_game(I, arg_str(ctx, argc, argv, 0)))
+        return reg.fn(ctx, thisv, argc, argv);
     const std::uint64_t key = call_key(I, row, argc, argv);
     if (const std::string* told = I.inbox.replayed_call(key)) {
         if (told->empty()) return JS_UNDEFINED;
@@ -7226,20 +7276,47 @@ JSValue n_recorded(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* a
     }
     JSValue result = reg.fn(ctx, thisv, argc, argv);
     if (JS_IsException(result)) return result;  // a mistake in the arguments: the replay makes it again
-    std::string told;
-    JSValue text = JS_JSONStringify(ctx, result, JS_UNDEFINED, JS_UNDEFINED);
-    if (JS_IsException(text)) {
-        JS_FreeValue(ctx, JS_GetException(ctx));
-    } else if (!JS_IsUndefined(text)) {
-        size_t len = 0;
-        if (const char* s = JS_ToCStringLen(ctx, &len, text)) {
-            told.assign(s, len);
-            JS_FreeCString(ctx, s);
-        }
-    }
-    JS_FreeValue(ctx, text);
-    I.inbox.record_call(key, std::move(told), request_of(ctx, reg.name, result));
+    I.inbox.record_call(key, stringify(ctx, result), request_of(ctx, reg.name, result));
     return result;
+}
+
+// The script holds on to what it was told the first time: the audio is made to answer to it.
+void follow_first_answer(ScriptSystem::Impl& I, std::string_view name, JSValueConst now, JSValueConst first) {
+    Audio& audio = I.host->audio();
+    const Json a = I.to_json(now), b = I.to_json(first);
+    if (name == "audioPlay" && a.is_number() && b.is_number()) {
+        const auto is = a.get<VoiceId>(), was = b.get<VoiceId>();
+        if (was == 0 && is != 0)
+            audio.stop(is);  // the first time it did not play
+        else
+            audio.alias_voice(was, is);
+    } else if (name == "audioTakeEnded" && a.is_array() && b.is_array()) {
+        for (const Json& id : a)  // ended sooner this time: told when the first time told it
+            if (std::find(b.begin(), b.end(), id) == b.end()) audio.requeue_ended(id.get<VoiceId>());
+    }
+}
+
+JSValue n_observed(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv, int row) {
+    ScriptSystem::Impl& I = *impl_of(ctx);
+    const Reg& reg = kRegs[row];
+    if (!I.inbox.active()) return reg.fn(ctx, thisv, argc, argv);
+    const std::uint64_t key = call_key(I, row, argc, argv);
+    JSValue result = reg.fn(ctx, thisv, argc, argv);
+    if (JS_IsException(result)) return result;
+    if (!I.host->audio().replaying()) {
+        I.inbox.observe(key, stringify(ctx, result));
+        return result;
+    }
+    const std::string* told = I.inbox.observed(key);
+    if (!told || told->empty()) return result;
+    JSValue first = JS_ParseJSON(ctx, told->c_str(), told->size(), "<recorded>");
+    if (JS_IsException(first)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return result;
+    }
+    follow_first_answer(I, reg.name, result, first);
+    JS_FreeValue(ctx, result);
+    return first;
 }
 
 }  // namespace
@@ -7257,9 +7334,11 @@ void Impl::install_natives(JSValue N) {
     for (int row = 0; row < static_cast<int>(std::size(kRegs)); ++row) {
         const Reg& r = kRegs[row];
         const bool recorded = arena && std::ranges::find(kRecorded, std::string_view(r.name)) != std::end(kRecorded);
-        JS_SetPropertyStr(ctx, N, r.name,
-                          recorded ? JS_NewCFunctionMagic(ctx, n_recorded, r.name, r.argc, JS_CFUNC_generic_magic, row)
-                                   : JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+        const bool observed = arena && std::ranges::find(kObserved, std::string_view(r.name)) != std::end(kObserved);
+        JSValue fn = recorded   ? JS_NewCFunctionMagic(ctx, n_recorded, r.name, r.argc, JS_CFUNC_generic_magic, row)
+                     : observed ? JS_NewCFunctionMagic(ctx, n_observed, r.name, r.argc, JS_CFUNC_generic_magic, row)
+                                : JS_NewCFunction(ctx, r.fn, r.name, r.argc);
+        JS_SetPropertyStr(ctx, N, r.name, fn);
     }
     // The natives of a feature: the real ones when the profile has it, else one stub per name that throws the teaching error.
     if (feature_on(player_features(), Feature::Physics3D))

@@ -63,6 +63,13 @@ public:
     // The answer this call had at this step, when a replay makes it again. nullptr: perform it, then record_call().
     const std::string* replayed_call(std::uint64_t key);
     void record_call(std::uint64_t key, std::string result, std::uint64_t request = 0);
+    // What a call that is performed every time answered (the voice a sound took, which voices had ended): observe() it
+    // when the step runs, observed() gives it back to the same call of a step played again. Kept apart from the calls
+    // above: the oldest are dropped without making any capture unrestorable (the new answer then stands).
+    void observe(std::uint64_t key, std::string result);
+    const std::string* observed(std::uint64_t key);
+    static constexpr std::size_t kMaxObserved = 65536;
+    static constexpr std::size_t kMaxObservedBytes = 4u << 20;
     // Made after the restored point and not made again (yet): what answers it belongs to a future that was discarded.
     bool abandoned_request(std::uint64_t request) const;
 
@@ -85,6 +92,10 @@ private:
         std::uint32_t used = 0;  // the replay pass that made it last
         std::string result;
     };
+    struct Observation {
+        std::uint64_t step = 0, ordinal = 0, key = 0;
+        std::string result;
+    };
     bool before_mark(const Call& c) const {
         return c.step < mark_.step || (c.step == mark_.step && c.ordinal < mark_.ordinal);
     }
@@ -104,6 +115,8 @@ private:
     std::uint64_t firstCall_ = 0;
     std::unordered_map<std::uint64_t, std::deque<std::uint64_t>> byKey_;
     std::unordered_map<std::uint64_t, std::uint64_t> byRequest_;
+    std::deque<Observation> observations_;  // in the order of (step, ordinal)
+    std::size_t observedBytes_ = 0;
 
     std::size_t bytes_ = 0, maxBytes_ = kMaxBytes, maxEntries_ = kMaxEntries;
     std::uint64_t lostDelivery_ = 0;  // deliveries before this one are gone

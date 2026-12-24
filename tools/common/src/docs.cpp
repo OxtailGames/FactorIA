@@ -435,6 +435,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"networking-realtime", "The engine's own UDP transport, net.stats and net.simulate; no script API yet.",
          aud({kGameAi, kEngineDev})},
         {"particles", "Particle emitters: fields, presets and performance.", aud({kGameAi})},
+        {"rewind", "Going back in a running game: play.snapshot / play.restore, game.rewind, runtime.rewind.",
+         aud({kGameAi})},
         {"performance", "Performance budgets, profiling and the perf commands.", aud({kGameAi, kEngineDev})},
         {"performance-areas",
          "Performance, part: budgets by area (2D lights, path finding, startup, loading, scripts, background loading).",

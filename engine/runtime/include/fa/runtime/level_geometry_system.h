@@ -118,6 +118,7 @@ public:
 
 private:
     friend struct LevelGeometrySystem;
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     friend void update_level_geometry(World& world, LevelGeometryCache& cache, bool spendBudget);
     std::vector<State> states_;
     // Meshes whose entities were destroyed: released once every entity that used them is gone.

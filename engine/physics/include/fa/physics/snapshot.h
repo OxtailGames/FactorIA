@@ -55,6 +55,8 @@ struct PhysicsSnapshotAccess {
     // Puts the captured state back into `physics`, which steps `world`. An error changes nothing and says why: an empty
     // image, another Physics or World than the capture's, or a 2D world that now sits in another slot.
     static Result<void> restore(Physics& physics, World& world, const PhysicsImage& image);
+    // What restore() would refuse, without touching anything (`world` is the object restore() would be given).
+    static Result<void> can_restore(Physics& physics, World& world, const PhysicsImage& image);
     // For tests and desync reports: equal states give equal hashes, in the same process or another.
     static PhysicsStateHash hash(Physics& physics);
     // "" when the two hashes are equal, else the name of the first part that differs.

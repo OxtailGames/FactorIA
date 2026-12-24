@@ -3291,6 +3291,18 @@
        "doc": "True while time.scale is 0. Setting it true sets time.scale to 0 (physics, particles, animators, timers and onUpdate stop; runWhilePaused behaviours and the UI keep running), false restores the time.scale it had when it was set true (1 if it was already 0). Setting time.scale while paused changes the scale to restore, the game stays paused."
       },
       {
+       "sig": "snapshot(name?: string): void",
+       "doc": "Keeps the running game as it is, under `name` (\"default\"), to come back with game.restore: entities, components, physics, script fields, timers, tweens, pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taken at the end of the frame. Same as the play.snapshot command (docs/REWIND.md). Example: if (input.pressed(\"mark\")) game.snapshot(\"mark\");"
+      },
+      {
+       "sig": "restore(name?: string): void",
+       "doc": "Takes the game back to the snapshot `name` (\"default\") at the end of the frame; game.on(\"restored\") fires afterwards. A name that does not exist throws. The keys held now stay held; a behaviour's `static keepOnRestore = [\"tries\"]` fields keep their value of now. Example: if (this.entity.position.y < -10) game.restore(\"mark\");"
+      },
+      {
+       "sig": "rewind(seconds: number): void",
+       "doc": "Takes the game `seconds` back (as far as factoria.json runtime.rewind keeps) at the end of the frame, replaying from the nearest capture with the recorded input. Throws when the project has no runtime.rewind. Example: class Player extends Behaviour { static keepOnRestore = [\"rewinds\"]; onStart() { this.rewinds = 3; } onUpdate() { if (input.pressed(\"rewind\") && this.rewinds > 0) { this.rewinds--; game.rewind(2); } } }"
+      },
+      {
        "sig": "sceneProps(): Json",
        "doc": "The props the current scene was started with: scene.load(path, props), factoria run --props, or the scene.load command's props. A plain object, {} when none were given; available from the first onStart. A reload keeps them, a load without props drops them. A fresh copy each call. Example: const level = game.sceneProps().level ?? 1."
       },
@@ -3317,6 +3329,10 @@
       {
        "sig": "on(event: \"gamepadConnected\" | \"gamepadDisconnected\", fn: (pad: { readonly slot: number; readonly id: string; readonly name: string; readonly type: GamepadType }) => void): () => void",
        "doc": "Listens for a pad being plugged in or out (or paired or lost over Bluetooth). fn gets { slot, id, name, type }: slot is the number input.gamepad(slot) answers for (0 to 3), id is the same for the same physical pad every time (the vendor and product ids, the name and, where the platform has one, a serial number, GUID or device path: use it to give a player their pad back), name is what the OS calls it and type is \"xbox\", \"playstation\", \"nintendo\", \"steamdeck\" or \"generic\". A pad that comes back takes the slot it had when that is free (Windows, macOS, iOS, Android and the web; on Linux the kernel's joystick number is the slot). What each platform can put in the id: Windows XInput has no ids, so an XInput pad is \"an Xbox pad in XInput slot N\" (its id ends with \"#xinputN\"), while the other Windows pads (HID) give the vendor and product, the name and the serial number when the pad has one (a Bluetooth pad's address); Linux adds the kernel's serial (uniq) when the pad has one; macOS and iOS (GameController) and the web (Gamepad.id, no serial: browsers hide it) give the name and, on the web, the vendor and product; Android adds the InputDevice descriptor. Two pads of one model without a serial share an id. Losing the window focus does not disconnect a pad that is still plugged in. Pads already plugged in when the first scene starts are not announced: read input.gamepad(i).connected and .id at the start. Listeners end with the scene, like world.on. Example: game.on(\"gamepadConnected\", (pad) => hud.toast(`${pad.name} is player ${pad.slot + 1}`));"
+      },
+      {
+       "sig": "on(event: \"restored\", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void",
+       "doc": "Listens for the game having been taken back (game.restore, game.rewind, play.restore): the handler runs at the next frame, in the game as it was then, with the step it came back to (and the snapshot's name). Returns a function that stops listening. Example: game.on(\"restored\", (e) => console.log(\"back at step\", e.step));"
       },
       {
        "sig": "on(event: \"quit\", fn: (event: { readonly cancelled: boolean; cancel(): void }) => void): () => void",

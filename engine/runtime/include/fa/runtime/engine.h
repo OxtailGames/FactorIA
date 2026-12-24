@@ -43,6 +43,7 @@
 #include "fa/platform/input.h"
 #include "fa/render/renderer.h"
 #include "fa/runtime/project.h"
+#include "fa/runtime/snapshot.h"
 #include "fa/scene/world.h"
 #include "fa/script/script.h"
 #include "fa/services/platform.h"
@@ -256,6 +257,18 @@ public:
     void frame(double dt);
     // Deterministic frames of exactly 1/fixedHz (headless, tests, AI agents).
     void step(int frames = 1);
+    // One fixed step of the simulation and nothing else: no frame, no onUpdate or onLateUpdate, no UI, nothing drawn and no
+    // sound mixed. The step reads the input as it stands, and entities it destroyed are gone when it returns. For code that
+    // runs the simulation itself after restore() (a rollback). A game that only advances calls step(). No-op before init().
+    void simulate_step();
+
+    // Takes the whole state of the running game into `into` (fa/runtime/snapshot.h, docs/REWIND.md), between two frames or
+    // two fixed steps. An error says why it cannot be taken now and leaves `into` empty.
+    Result<void> capture(EngineSnapshot& into);
+    // Puts the game back as `from` found it, between two frames or two fixed steps: whole, or an error and nothing
+    // changed (another scene, scripts reloaded, a step running...). The snapshot can be restored again and again.
+    Result<void> restore(const EngineSnapshot& from, const RestoreOptions& options = {});
+    friend class PlayRewind;  // play.snapshot, play.restore and runtime.rewind (internal/rewind.h)
 
     bool load_scene(std::string_view path, std::string* error);  // immediate; the scene has no props
     // Immediate, and the scene starts with `props` (a JSON object, see EngineConfig::sceneProps): game.sceneProps().

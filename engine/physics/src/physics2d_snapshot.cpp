@@ -70,28 +70,34 @@ void Physics2D::capture(Image& out) {
     out.order = order_;
 }
 
+Result<void> Physics2D::can_restore(const Image& img) {
+    if (img.box2d.bytes.empty()) return {};
+    // After a reset there is no world to write into: a new one takes the first free slot. It is made to be asked and
+    // destroyed again, restore() makes its own.
+    const bool made = B2_IS_NULL(world_);
+    const b2WorldId into = made ? make_box2d_world() : world_;
+    const B2Restore possible = b2_image_check(into, img.box2d);
+    const int slot = into.index1;
+    if (made && B2_IS_NON_NULL(into)) b2DestroyWorld(into);
+    if (possible == B2Restore::Done) return {};
+    if (possible == B2Restore::OtherSlot)
+        return make_error("physics restore: the 2D world is now in " +
+                              std::format("slot {}, the image was taken in slot {}", slot, img.box2d.id.index1) +
+                              " (the physics was reset and another Box2D world took its place)",
+                          "capture a new image after a reset");
+    if (possible == B2Restore::OtherWorkers)
+        return make_error("physics restore: the 2D world has another number of workers than the captured one",
+                          "capture a new image with this world");
+    return make_error("physics restore: there is no 2D world to restore into",
+                      "Box2D has no free world slot: destroy a Physics that is not used");
+}
+
 Result<void> Physics2D::restore(const Image& img) {
     if (img.box2d.bytes.empty()) {
         reset();  // there was no world yet
     } else {
-        // After a reset there is no world to write into: make one, which takes the first free slot.
-        const bool made = B2_IS_NULL(world_);
-        const b2WorldId into = made ? make_box2d_world() : world_;
-        const B2Restore possible = b2_image_check(into, img.box2d);
-        if (possible != B2Restore::Done) {
-            const std::string where =
-                std::format("slot {}, the image was taken in slot {}", into.index1, img.box2d.id.index1);
-            if (made && B2_IS_NON_NULL(into)) b2DestroyWorld(into);
-            if (possible == B2Restore::OtherSlot)
-                return make_error("physics restore: the 2D world is now in " + where +
-                                      " (the physics was reset and another Box2D world took its place)",
-                                  "capture a new image after a reset");
-            if (possible == B2Restore::OtherWorkers)
-                return make_error("physics restore: the 2D world has another number of workers than the captured one",
-                                  "capture a new image with this world");
-            return make_error("physics restore: there is no 2D world to restore into",
-                              "Box2D has no free world slot: destroy a Physics that is not used");
-        }
+        if (Result<void> ok = can_restore(img); !ok) return ok;
+        const b2WorldId into = B2_IS_NULL(world_) ? make_box2d_world() : world_;
         b2_image_restore(into, img.box2d);
         world_ = img.box2d.id;
         inited_ = true;

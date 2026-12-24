@@ -897,6 +897,43 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         };
         FA_TRY(budget("loadBudgetMs", 100.0, s.loadBudgetMs, "4"));
         FA_TRY(budget("uploadBudgetMB", 1024.0, s.uploadBudgetMB, "16"));
+        if (auto ct = it->find("scriptClock"); ct != it->end() && !ct->is_null()) {
+            const std::vector<std::string> clocks = {"frame", "fixed"};
+            const std::string clock = ct->is_string() ? ct->get<std::string>() : std::string();
+            if (std::find(clocks.begin(), clocks.end(), clock) == clocks.end())
+                return ct->is_string()
+                           ? make_error(at("/runtime/scriptClock") + ": there is no clock '" + clock + "'",
+                                        did_you_mean(clock, clocks) + " \"frame\" (the default) or \"fixed\".")
+                           : field_error("/runtime/scriptClock", "\"frame\" or \"fixed\"", *ct);
+            s.scriptClockFixed = clock == "fixed";
+        }
+        if (auto rt = it->find("rewind"); rt != it->end() && !rt->is_null()) {
+            if (!rt->is_object()) return field_error("/runtime/rewind", "an object like {\"seconds\": 10}", *rt);
+            const std::vector<std::string> keys = {"seconds", "every", "memoryMB"};
+            for (auto e = rt->begin(); e != rt->end(); ++e)
+                if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
+                    return make_error(at("/runtime/rewind/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                                      did_you_mean(e.key(), keys) + " It takes seconds, every and memoryMB.");
+            auto number = [&](const char* key, double lo, double hi, double& out) -> Result<void> {
+                auto v = rt->find(key);
+                if (v == rt->end() || v->is_null()) return {};
+                const std::string ptr = std::string("/runtime/rewind/") + key;
+                if (!v->is_number()) return field_error(ptr, "a number", *v);
+                const double d = v->get<double>();
+                if (!(d >= lo && d <= hi))
+                    return make_error(at(ptr) + ": " + std::format("{}", d) + " is out of range (" +
+                                          std::format("{}", lo) + " to " + std::format("{}", hi) + ")",
+                                      "Remove the field to use the default.");
+                out = d;
+                return {};
+            };
+            s.rewind.present = true;
+            double every = s.rewind.every;
+            FA_TRY(number("seconds", 0.0, 600.0, s.rewind.seconds));
+            FA_TRY(number("every", 1.0, 600.0, every));
+            FA_TRY(number("memoryMB", 8.0, 2048.0, s.rewind.memoryMB));
+            s.rewind.every = static_cast<int>(every);
+        }
         // The script budgets: a number, or {"default": n, "<platform>": n}. The script system resolves the value for the platform
         // it runs on (fa/script/script_budget.h); here the file is only checked.
         auto per_platform = [&](const char* key, double lo, double hi, const char* unit, const char* example,
@@ -2068,7 +2105,7 @@ constexpr const char* kSchemaText =
     },
     "runtime": {
       "type": "object",
-      "description": "How the engine runs the game on the player's machine. These settings never change what the game computes: a game gives the same result with any of them (docs/PERFORMANCE.md, \"Job threads\").",
+      "description": "How the engine runs the game on the player's machine. Except for scriptClock, these settings never change what the game computes: a game gives the same result with any of them (docs/PERFORMANCE.md, \"Job threads\").",
       "properties": {
         "jobThreads": {
           "description": "Worker threads of the job system (docs/design/ARCHITECTURE_THREADS.md, \"Jobs and threads\"): \"auto\" (the default: hardware threads - 1, at most 8 on desktop and 4 on phones; 0 in a web build, which has no threads), a number from 0 to 32 written as a number, not in quotes (0: jobs run on the main thread when it waits for them or at the end of the frame), or \"inline\" (debugging: every job runs on the main thread when it is submitted, in order). The FA_JOB_THREADS environment variable overrides it.",
@@ -2086,6 +2123,22 @@ constexpr const char* kSchemaText =
               "maximum": 32
             }
           ]
+        },
+        "scriptClock": {
+          "type": "string",
+          "enum": ["frame", "fixed"],
+          "default": "frame",
+          "description": "When script timers (after, every, wait) and tweens advance: \"frame\" (the default) once per frame by the frame's time, smooth at any frame rate; \"fixed\" in the fixed step, right before onFixedUpdate, so they fire at the same step at any frame rate (for games with rollback or Networked entities). docs/REWIND.md."
+        },
+        "rewind": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The past a running game keeps so it can be taken back (docs/REWIND.md): game.rewind, play.restore {secondsAgo | step}. Without it nothing is kept and nothing is spent. On the web and phones its presence, even with seconds 0, is also what allows game.snapshot.",
+          "properties": {
+            "seconds": { "type": "number", "minimum": 0, "maximum": 600, "default": 0, "description": "How far back the game can go. 0 keeps no past." },
+            "every": { "type": "integer", "minimum": 1, "maximum": 600, "default": 30, "description": "Fixed steps between two captures. Smaller: going back runs fewer steps again, and more memory and time are spent capturing." },
+            "memoryMB": { "type": "number", "minimum": 8, "maximum": 2048, "default": 128, "description": "What the past may hold in memory. When it is full the oldest goes first, so it reaches back less than `seconds`." }
+          }
         },
         "loadBudgetMs": {
           "type": "number",

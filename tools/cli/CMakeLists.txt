@@ -278,6 +278,13 @@ if(FA_BUILD_TESTS)
         WORKING_DIRECTORY ${FA_ROOT})
     set_tests_properties(example_jobs_same_frames PROPERTIES LABELS "gpu;example" TIMEOUT ${fa_example_timeout}
         DISABLED ${fa_examples_disabled})
+    # Going back in a real game (docs/REWIND.md): Sky Hopper gives the same world hash after play.restore and the same input.
+    add_test(NAME example_rewind_same_hash
+        COMMAND ${CMAKE_COMMAND} -DFACTORIA=$<TARGET_FILE:factoria> -DROOT=${FA_ROOT}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/rewind_same_hash.cmake
+        WORKING_DIRECTORY ${FA_ROOT})
+    set_tests_properties(example_rewind_same_hash PROPERTIES LABELS "example" TIMEOUT ${fa_example_timeout}
+        DISABLED ${fa_examples_disabled})
     # The simulation does not depend on the renderer: every scene of an example gives the same sprite animator, sprite and
     # particle state after the same frames with a GPU renderer that draws and with --no-graphics (they advance in the fixed
     # step). One test per example, so a loaded CI VM does not need one huge timeout for all of them.
