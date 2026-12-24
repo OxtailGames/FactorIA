@@ -1,0 +1,44 @@
+// The `XROrigin` component: where in the world a headset's tracking origin is, so where the player stands. Data,
+// reflection and the questions about a scene with one; the engine that writes the head into its camera is
+// engine/runtime (docs/XR.md, docs/design/XR.md).
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "fa/core/reflect.h"
+#include "fa/core/types.h"
+
+namespace fa {
+
+class World;
+
+enum class XrSpace : std::int32_t { Floor, Stage, Local };
+
+// See the doc strings in xr_origin.cpp (they are the documentation AIs read).
+struct XROrigin {
+    Entity camera;
+    XrSpace space = XrSpace::Floor;
+    float heightWithoutFloor = 1.6f;
+    float nearClip = 0.0f;
+    float farClip = 0.0f;
+};
+
+// The XROrigin the player stands at: the first active one, in creation order. kNullEntity: the scene has none.
+Entity xr_active_origin(const World& world);
+// The camera that is the player's head: XROrigin.camera when it is an active Camera below the origin, else the first
+// active Camera below it (depth first, children in order). kNullEntity: the origin has none.
+Entity xr_head_camera(const World& world, Entity origin);
+
+// What is wrong with the XROrigins of a scene (scene load and `validate` report them as warnings).
+struct XrOriginProblem {
+    std::string entity;  // id
+    std::string message;
+    std::string hint;
+};
+std::vector<XrOriginProblem> xr_origin_problems(const World& world);
+
+void register_xr_origin_components(TypeRegistry& registry);
+
+}  // namespace fa

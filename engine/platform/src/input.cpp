@@ -896,6 +896,21 @@ int Input::choose_gamepad_slot(std::string_view id, std::span<const bool> occupi
 
 std::vector<GamepadEvent> Input::take_gamepad_events() { return std::exchange(padEvents_, {}); }
 
+void Input::on_xr_tracking(const xr::Tracking& tracking) {
+    if (tracking == xr_) return;
+    if (InputObserver* o = tap()) o->observe_xr(tracking);
+    auto push = [this](XrEvent event) {
+        if (xrEvents_.size() >= 64) xrEvents_.erase(xrEvents_.begin());
+        xrEvents_.push_back(event);
+    };
+    if (tracking.state != xr_.state) push({false, tracking.state, xr_.state, tracking.closedByRuntime});
+    if (tracking.recentred > xr_.recentred && xr_.state != xr::SessionState::Off)
+        push({true, tracking.state, tracking.state, false});
+    xr_ = tracking;
+}
+
+std::vector<XrEvent> Input::take_xr_events() { return std::exchange(xrEvents_, {}); }
+
 void Input::on_gamepad_button(int index, GamepadButton button, bool down) {
     if (InputObserver* o = tap()) o->observe_gamepad_button(index, button, down);
     if (index < 0 || index >= kMaxGamepads || size_t(button) >= size_t(GamepadButton::Count)) return;
@@ -964,6 +979,8 @@ void Input::reset_options() {
     }
     padEvents_.clear();
     padSlotMemory_.clear();
+    xr_ = {};
+    xrEvents_.clear();
     endedTouches_.clear();
     for (Touch& t : touches_)
         t.pressedThisFrame = t.pressedThisStep = t.pressedLate = false;  // a tap of the last test is not new
@@ -1784,6 +1801,7 @@ Json Input::snapshot() const {
     for (size_t i = 1; i < size_t(Key::Count); ++i)
         if (keys_[i]) keys.push_back(key_name(Key(i)));
     j["keysDown"] = keys;
+    if (xr_.state != xr::SessionState::Off) j["xr"] = std::string(xr::to_string(xr_.state));
     Json buttons = Json::array();
     for (int i = 0; i < 3; ++i)
         if (mouse_buttons_[i]) buttons.push_back(kMouseNames[i]);

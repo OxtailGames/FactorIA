@@ -3,12 +3,15 @@
 //                       "gamepad": [{"index": 0, "buttons": {"A": true}, "axes": {"LeftX": 0.5}}],
 //                       "touch": [{"id": 1, "position": [x, y], "down": true}], "actions": {"move_left": true}, "back": true,
 //                       "clipboard": "text",
-//                       "http": [{"result": {"status": 200, "headers": {}, "text": "..."}}], "loadUnits": 3}},
+//                       "http": [{"result": {"status": 200, "headers": {}, "text": "..."}}], "loadUnits": 3,
+//                       "xr": {"state": "focused", "floor": true, "head": {"position": [x, y, z],
+//                              "orientation": [x, y, z, w]}, "room": [width, depth], "recentred": 1}}},
 //    "timing": [[dt, steps], ...], "date": "2026-10-23"}
 // Frame numbers are relative to the start of the recording; an entry is applied BEFORE that frame runs, which is what the
 // events received between two frames mean. Each frame's dt and fixed-step count go to "timing", so the replay runs the same
 // frames (exact even when the window ran slower or faster than the fixed rate). An entry holds the LAST value of a key,
 // button or action in that frame: a press and release between two frames record only the release (no edge in the replay).
+// "xr" is what the game knows of a headset (fa/platform/xr_types.h) whenever it changes.
 //
 // The Engine owns one (Engine::start_input_recording / stop_input_recording, the `input.record` command) and installs it as
 // the Input observer: every key, mouse, touch, gamepad and Back event the game receives, from a window, a test, a script
@@ -28,6 +31,10 @@
 #include "fa/platform/input.h"
 
 namespace fa {
+
+// The "xr" field of a replay entry. Reading it takes any file: false with `error` for anything that is not one.
+Json xr_tracking_to_json(const xr::Tracking& tracking);
+bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error);
 
 class InputRecorder final : public InputObserver {
 public:
@@ -69,6 +76,8 @@ public:
     // loading"): a game with a window takes what is ready, so the replay takes the same count and gets the same frames.
     // The Engine records it on every frame a background load runs, 0 included.
     void load_units(std::uint64_t frame, int units);
+    // What the game knows of a headset from `frame` on ("xr" of the replay entry).
+    void xr_tracking(std::uint64_t frame, const xr::Tracking& tracking);
     // Everything held is let go (focus lost, Pause, Input::release_all): keys, mouse buttons, fingers, pads.
     void release_all(std::uint64_t frame);
     // After the engine ran up to frame `frameEnd` (exclusive): the last frame took `dt` and ran `steps` fixed steps.
@@ -88,6 +97,7 @@ public:
     void observe_touch_move(std::uint64_t id, Vec2 p) override;
     void observe_touch_end(std::uint64_t id) override;
     void observe_gamepad_connected(int index, bool connected) override;
+    void observe_xr(const xr::Tracking& tracking) override;
     void observe_gamepad_button(int index, GamepadButton b, bool down) override;
     void observe_gamepad_axis(int index, GamepadAxis a, float value) override;
     void observe_back() override;

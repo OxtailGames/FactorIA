@@ -1278,7 +1278,7 @@ NATIVE(timeInfo) {
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(
         ctx, a, 0,
-        JS_NewFloat64(ctx, I->lastDt * I->timeScale * W.feel().hit_stop_factor()));  // time.dt: a hit-stop slows it too
+        JS_NewFloat64(ctx, I->xrHold ? 0.0 : I->lastDt * I->timeScale * W.feel().hit_stop_factor()));  // time.dt
     JS_SetPropertyUint32(ctx, a, 1, JS_NewFloat64(ctx, I->host->fixed_dt()));
     JS_SetPropertyUint32(ctx, a, 2, JS_NewFloat64(ctx, W.time()));
     JS_SetPropertyUint32(ctx, a, 3, JS_NewFloat64(ctx, static_cast<double>(W.frame())));

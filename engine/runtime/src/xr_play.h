@@ -1,0 +1,74 @@
+// The headset of one running game (docs/design/XR.md, "Who owns the session"): a real xr::Session, or the simulated
+// headset of xr.simulate, which stands where the session would. The engine makes one only when asked (factoria.json
+// "xr", xr.start, xr.simulate), so a flat game has none of this. Once per frame it takes the head's pose and the state
+// and gives them to fa::Input, where the recorder, a snapshot and a replay find them: the simulation reads them there
+// and never here.
+#pragma once
+
+#include <memory>
+
+#include "fa/core/json.h"
+#include "fa/core/math.h"
+#include "fa/core/types.h"
+#include "fa/platform/xr.h"
+
+namespace fa {
+
+class Input;
+class World;
+
+class XrPlay {
+public:
+    XrPlay();
+    ~XrPlay();  // ends the session and gives the window its vsync back
+    XrPlay(const XrPlay&) = delete;
+    XrPlay& operator=(const XrPlay&) = delete;
+
+    // A real session. `ownsWindow`: the game has a window whose vsync must not pace it while the headset does.
+    Result<void> start(const xr::SessionOptions& options, bool ownsWindow);
+    // The simulated headset: starts it, or changes what `options` names (xr.simulate). `step`: the fixed step of the
+    // call, which the keys of a path count from. `localSpace`: the scene asked for the origin at the head's height.
+    // CommandError on a bad option, and then nothing changes.
+    void simulate(const Json& options, u64 step, bool localSpace);
+    bool simulated() const;
+    void stop();      // the next frames end the session; done() then
+    void recenter();  // at the next frame: where the head is now, and the way it looks, become the centre
+
+    // One frame of the game, before its fixed steps: `step` is the count of steps once they ran, `dt` the frame's time.
+    // Begins the headset's frame (a real session waits here for it) and feeds `input`.
+    void frame_begin(Input& input, u64 step, double dt);
+    void frame_end();  // hands the headset's frame back
+    void idle();       // a frame of a paused engine: the session is kept alive and nothing is fed
+    bool done() const { return done_; }
+
+    xr::SessionState state() const { return tracking_.state; }
+    const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
+    Json describe() const;                                // for xr.info
+
+private:
+    struct Simulated;
+    xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
+    xr::Tracking sample_session();
+    void apply_recentre(xr::Tracking& tracking);
+
+    std::unique_ptr<xr::Session> session_;
+    std::unique_ptr<Simulated> simulated_;
+    xr::Frame openFrame_;
+    xr::FrameData data_{};
+    xr::Tracking tracking_{.state = xr::SessionState::Waiting};
+    Vec3 centre_{};  // of the last recentre: a place on the floor and a heading
+    float heading_ = 0;
+    u32 recentred_ = 0;
+    int stopFrames_ = 0;
+    bool stopping_ = false;
+    bool recentreAsked_ = false;
+    bool closedByRuntime_ = false;
+    bool done_ = false;
+    bool restoreVsync_ = false;
+};
+
+// Writes the head's pose into the local Transform of the head camera of the active XROrigin: what scripts, sounds and
+// the gameplay of a step read. Nothing when the scene has no origin or the pose has no orientation.
+void xr_apply_head(World& world, const xr::Tracking& tracking);
+
+}  // namespace fa

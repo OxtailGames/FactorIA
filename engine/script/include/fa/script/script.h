@@ -630,6 +630,12 @@ public:
     // frame, with dispatch_platform(). Events that arrive before the scripts are initialised are dropped (a script reads the pads
     // already there with input.gamepad(i).connected).
     void dispatch_gamepads();
+    // The headset changed state or was recentred since the last frame (Input::take_xr_events): the game events
+    // "app.xrState" {state, previous, closed} and "app.xrRecentred", which game.on() listens to. Once per frame.
+    void dispatch_xr();
+    // The engine holds the game while a headset is not focused (factoria.json "xr": {"pauseUnfocused"}): the game
+    // clock stops like a pause, and the game's own time.scale is not touched.
+    void set_xr_hold(bool held);
 
     // An instance field of the behaviour on `e`, as JSON (what replication reads and writes, fa/runtime/replication.h).
     // False without a behaviour, or when the field is undefined or a function.

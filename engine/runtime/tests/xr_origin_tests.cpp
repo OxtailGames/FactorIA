@@ -1,0 +1,530 @@
+// The player's origin with a headset (XROrigin, fa/scene/xr_origin.h): the head camera follows the pose of each step,
+// xr.simulate is the headset without one, the poses are inputs (recordings and rewind play them without any headset)
+// and the game hears the session's state. The cases with the simulated OpenXR runtime also cover a real session.
+#include <doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+
+#include "fa/core/features.h"
+#include "fa/core/fs.h"
+#include "fa/platform/input.h"
+#include "fa/platform/xr.h"
+#include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
+#include "fa/scene/components.h"
+#include "fa/scene/world.h"
+#include "fa/scene/xr_origin.h"
+
+#if defined(FA_XR_FAKE_MANIFEST)
+#include "programs/xr_fake/fake_client.h"
+#endif
+
+using namespace fa;
+namespace stdfs = std::filesystem;
+
+namespace {
+
+constexpr double kDt = 1.0 / 60.0;
+
+// A walker that sums where the head is at every step, and keeps what the game heard of the headset.
+const char* kWalker = R"JS(
+import { Behaviour, game, world } from "factoria";
+export default class Walker extends Behaviour {
+    onStart() {
+        globalThis.heard = [];
+        game.on("xrState", (s) => globalThis.heard.push(s.previous + ">" + s.state + (s.closed ? "!" : "")));
+        game.on("xrRecentred", () => globalThis.heard.push("recentred"));
+    }
+    onFixedUpdate() {
+        const head = world.find("head");
+        const p = head.position, r = head.get("Transform").rotation, me = this.entity.position;
+        this.entity.position = { x: me.x + p.x * 0.01, y: me.y + p.y * 0.001 + r.y * 0.0001, z: me.z + p.z * 0.01 };
+    }
+}
+)JS";
+
+const char* kPlain = R"({"id":"player","components":{"Transform":{},"XROrigin":{}},
+    "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+    {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})";
+
+struct XrGame {
+    stdfs::path dir = fs::make_temp_dir("fa_xr_origin_test").value();
+    std::string entities;
+
+    explicit XrGame(const std::string& sceneEntities = kPlain, const std::string& project = "") : entities(sceneEntities) {
+        put("factoria.json", R"({"format":"factoria.project/1","name":"Origin","id":"com.example.origin",
+              "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60})" +
+                                 (project.empty() ? std::string() : "," + project) + "}");
+        put("main.scene.json", R"({"format":"factoria.scene/1","entities":[)" + entities + "]}");
+        put("walker.js", kWalker);
+    }
+    ~XrGame() {
+        xr::set_default_runtime_manifest({});
+        std::error_code ec;
+        stdfs::remove_all(dir, ec);
+    }
+    void put(const std::string& rel, const std::string& text) const {
+        std::ofstream(dir / rel, std::ios::binary) << text;
+    }
+    EngineConfig config(bool headsetAtStart = false) const {
+        EngineConfig c;
+        c.projectDir = dir.generic_string();
+        c.headless = true;
+        c.graphics = false;
+        c.hotReload = false;
+        c.memoryStorage = true;
+        c.xrWithoutWindow = headsetAtStart;
+        return c;
+    }
+};
+
+#define XR_INIT(engine, game, ...)                                      \
+    Engine engine;                                                      \
+    do {                                                                \
+        std::string err;                                                \
+        REQUIRE_MESSAGE(engine.init(game.config(__VA_ARGS__), nullptr, &err), err); \
+    } while (false)
+
+Json call(Engine& e, const char* command, const Json& args = Json::object()) {
+    auto r = e.commands().call(command, args);
+    REQUIRE_MESSAGE(r.ok, r.error.dump());
+    return r.result;
+}
+
+std::string refused(Engine& e, const char* command, const Json& args) {
+    auto r = e.commands().call(command, args);
+    CHECK_FALSE(r.ok);
+    return r.error.dump();
+}
+
+void frames(Engine& e, int count) {
+    for (int i = 0; i < count; ++i) e.frame(kDt);
+}
+
+Entity find(Engine& e, const char* id) {
+    const Entity found = e.world().find(id);
+    REQUIRE(found != kNullEntity);
+    return found;
+}
+
+Transform local(Engine& e, const char* id) { return *std::as_const(e.world()).get<Transform>(find(e, id)); }
+
+Vec3 where(Engine& e, const char* id) { return e.world().world_position(find(e, id)); }
+
+#define CHECK_VEC(value, X, Y, Z)                  \
+    do {                                           \
+        const Vec3 v_ = (value);                   \
+        CHECK(v_.x == doctest::Approx(X).epsilon(0.001)); \
+        CHECK(v_.y == doctest::Approx(Y).epsilon(0.001)); \
+        CHECK(v_.z == doctest::Approx(Z).epsilon(0.001)); \
+    } while (false)
+
+// What the walker has summed: it grows with every step the game's time moves.
+float walked(Engine& e) { return local(e, "walker").position.y; }
+
+std::string heard(Engine& e) {
+    const auto r = e.scripts().eval("globalThis.heard.splice(0).join(' ')");
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+    return r.value().get<std::string>();
+}
+
+}  // namespace
+
+TEST_CASE("xr origin: the head camera takes the headset's pose under a moved, turned and scaled origin") {
+    XrGame game(R"({"id":"player","components":{"Transform":{"position":[10,0,5],"rotation":[0,90,0],"scale":[2,2,2]},
+        "XROrigin":{}},"children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+        {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})");
+    XR_INIT(e, game);
+    frames(e, 2);
+    CHECK_VEC(local(e, "head").position, 0.0, 0.0, 0.0);  // no headset: the scene's own Transform
+    const Json r = call(e, "xr.simulate", {{"position", Json::array({1, 1.7, 0})}});
+    CHECK(r.value("simulated", false));
+    CHECK(r.value("origin", "") == "player");
+    CHECK(r.value("camera", "") == "head");
+    frames(e, 1);
+    CHECK_VEC(local(e, "head").position, 1.0, 1.7, 0.0);  // the pose is local to the origin
+    CHECK_VEC(where(e, "head"), 10.0, 3.4, 3.0);          // a player twice as big, turned a quarter to the left
+    CHECK_VEC(local(e, "player").position, 10.0, 0.0, 5.0);
+    CHECK(call(e, "xr.info").value("state", "") == "focused");
+}
+
+TEST_CASE("xr origin: entities between the origin and the camera keep their places") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"rig","components":{"Transform":{"position":[0,0,-1],"rotation":[0,90,0]}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]}]},
+        {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", {{"position", Json::array({1, 1.7, 0})}});
+    frames(e, 1);
+    CHECK_VEC(where(e, "head"), 1.0, 1.7, 0.0);
+    CHECK_VEC(local(e, "rig").position, 0.0, 0.0, -1.0);
+    CHECK(local(e, "head").rotation.y == doctest::Approx(-90.0).epsilon(0.001));
+}
+
+TEST_CASE("xr origin: a runtime with no floor adds the height, a seated game adds nothing") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{"heightWithoutFloor":1.25}},
+        "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+        {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", {{"floor", false}, {"position", Json::array({0, 0.5, 0})}});
+    frames(e, 1);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.75, 0.0);
+    e.world().get<XROrigin>(find(e, "player"))->space = XrSpace::Local;
+    frames(e, 1);
+    CHECK_VEC(local(e, "head").position, 0.0, 0.5, 0.0);
+}
+
+TEST_CASE("xr simulate: a path walks the head over fixed steps") {
+    XrGame game;
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         {{"path", Json::array({{{"step", 40}, {"position", Json::array({0, 1.7, -2})}},
+                                {{"step", 60}, {"rotation", Json::array({0, 90, 0})}}})}});
+    frames(e, 20);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -1.0);
+    frames(e, 20);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -2.0);
+    frames(e, 10);
+    CHECK(local(e, "head").rotation.y == doctest::Approx(45.0).epsilon(0.01));
+    frames(e, 30);
+    CHECK(local(e, "head").rotation.y == doctest::Approx(90.0).epsilon(0.001));
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -2.0);
+}
+
+TEST_CASE("xr simulate: the keys walk inside the room and the right button looks, only while it is focused") {
+    XrGame game;
+    XR_INIT(e, game);
+    call(e, "xr.simulate", {{"room", {{"width", 2.0}, {"depth", 2.0}}}});
+    e.input().on_key(Key::W, true);
+    frames(e, 30);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -0.75);
+    frames(e, 60);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -1.0);  // the edge of the room
+    call(e, "xr.simulate", {{"state", "visible"}});
+    e.input().on_key(Key::W, false);
+    e.input().on_key(Key::S, true);
+    frames(e, 30);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.7, -1.0);
+    call(e, "xr.simulate", {{"state", "focused"}});
+    e.input().on_key(Key::S, false);
+    e.input().on_mouse_button(MouseButton::Right, true);
+    e.input().on_mouse_delta({100, 0});
+    frames(e, 1);
+    CHECK(local(e, "head").rotation.y == doctest::Approx(-20.0).epsilon(0.001));
+}
+
+TEST_CASE("xr state: the game hears it, waits while it is not focused and ends the session") {
+    XrGame game;
+    XR_INIT(e, game);
+    frames(e, 2);
+    CHECK(heard(e) == "");
+    call(e, "xr.simulate");
+    frames(e, 2);
+    CHECK(heard(e) == "off>focused");
+    float sum = walked(e);
+    frames(e, 5);
+    CHECK(walked(e) > sum);
+
+    call(e, "xr.simulate", {{"state", "visible"}});  // the headset's own menu is over the game
+    frames(e, 2);
+    CHECK(heard(e) == "focused>visible");
+    sum = walked(e);
+    frames(e, 5);
+    CHECK(walked(e) == sum);
+    CHECK(e.scripts().time_scale() == 0.0);
+    call(e, "xr.simulate", {{"state", "asleep"}});
+    frames(e, 2);
+    CHECK(heard(e) == "visible>waiting");
+    call(e, "xr.simulate", {{"state", "focused"}});
+    frames(e, 3);
+    CHECK(heard(e) == "waiting>focused");
+    CHECK(walked(e) > sum);
+
+    call(e, "xr.simulate", {{"state", "quit"}});
+    frames(e, 3);
+    CHECK(heard(e) == "focused>off!");
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    sum = walked(e);
+    frames(e, 3);
+    CHECK(walked(e) > sum);  // the flat game goes on
+
+    call(e, "xr.simulate");
+    frames(e, 2);
+    CHECK(call(e, "xr.stop").value("stopping", false));
+    frames(e, 3);
+    CHECK(heard(e) == "off>focused focused>off");
+    CHECK_FALSE(call(e, "xr.stop").value("stopping", true));
+}
+
+TEST_CASE("xr state: a game that goes on unfocused does not wait") {
+    XrGame game(kPlain, R"("xr":{"pauseUnfocused":false})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", {{"state", "visible"}});
+    frames(e, 2);
+    const float sum = walked(e);
+    frames(e, 5);
+    CHECK(walked(e) > sum);
+}
+
+TEST_CASE("xr recenter: where the player stands and looks becomes the centre") {
+    XrGame game;
+    XR_INIT(e, game);
+    CHECK_FALSE(call(e, "xr.recenter").value("recentred", true));
+    call(e, "xr.simulate", {{"position", Json::array({1, 1.5, 2})}, {"rotation", Json::array({10, 90, 0})}});
+    frames(e, 2);
+    heard(e);
+    CHECK(call(e, "xr.recenter").value("recentred", false));
+    frames(e, 2);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.5, 0.0);
+    CHECK(local(e, "head").rotation.x == doctest::Approx(10.0).epsilon(0.001));
+    CHECK(local(e, "head").rotation.y == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(heard(e) == "recentred");
+}
+
+TEST_CASE("xr off: a game that does not ask for a headset has none") {
+    XrGame game;
+#if defined(FA_XR_FAKE_MANIFEST)
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    runtime.reset();
+    xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+#endif
+    XR_INIT(e, game, true);
+    frames(e, 10);
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    CHECK_FALSE(e.runtime_impl().xrStartPending);
+    CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+    CHECK_FALSE(e.input().snapshot().contains("xr"));
+    CHECK_VEC(local(e, "head").position, 0.0, 0.0, 0.0);
+#if defined(FA_XR_FAKE_MANIFEST)
+    CHECK(runtime.calls("xrCreateInstance") == 0);
+    CHECK(runtime.calls("xrNegotiateLoaderRuntimeInterface") == 0);
+#endif
+}
+
+TEST_CASE("xr refusals: xr.simulate and the project setting say what is wrong and change nothing") {
+    XrGame game;
+    XR_INIT(e, game);
+    CHECK(refused(e, "xr.simulate", {{"postion", Json::array({0, 1, 0})}}).find("position") != std::string::npos);
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    call(e, "xr.simulate", {{"position", Json::array({0, 1, 0})}});
+    frames(e, 1);
+    const Json bad[] = {
+        {{"position", Json::array({0, 1e30, 0})}},
+        {{"position", Json::array({0, 1})}},
+        {{"position", "here"}},
+        {{"rotation", Json::array({0, 0, 0})}, {"lookAt", Json::array({0, 0, -1})}},
+        {{"lookAt", Json::array({0, 1, 0})}},
+        {{"state", "sleeping"}},
+        {{"size", Json::array({1.0e30, 64})}},
+        {{"fov", {{"left", 90}}}},
+        {{"room", {{"width", -1}}}},
+        {{"path", Json::array()}},
+        {{"path", Json::array({{{"step", -1}}})}},
+        {{"path", Json::array({{{"step", 5}}, {{"step", 5}}})}},
+        {{"path", Json::array({{{"step", 1.0e300}}})}},
+        {{"position", Json::array({5, 5, 5})}, {"controls", 1}},
+    };
+    for (const Json& args : bad) {
+        CAPTURE(args.dump());
+        CHECK(refused(e, "xr.simulate", args).find("invalid_argument") != std::string::npos);
+    }
+    CHECK(refused(e, "xr.stop", {{"now", true}}).find("now") != std::string::npos);
+    frames(e, 1);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.0, 0.0);
+
+    XrGame wrong(kPlain, R"("xr":{"start":"always"})");
+    Engine other;
+    std::string err;
+    const bool started = other.init(wrong.config(), nullptr, &err);
+    CHECK_FALSE(started);
+    CHECK(err.find("/xr/start") != std::string::npos);
+}
+
+TEST_CASE("xr origin: what cannot work is said when the scene loads") {
+    XrGame game(R"({"id":"a","components":{"Transform":{"scale":[1,2,1]},"XROrigin":{}},
+        "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"orthographic"},"FollowCamera":{}}}]},
+        {"id":"b","components":{"Transform":{},"XROrigin":{}}},
+        {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})");
+    XR_INIT(e, game);
+    std::string all;
+    for (const std::string& issue : e.runtime_impl().sceneIssues) all += issue + "\n";
+    CAPTURE(all);
+    CHECK(all.find("unevenly") != std::string::npos);
+    CHECK(all.find("orthographic") != std::string::npos);
+    CHECK(all.find("FollowCamera") != std::string::npos);
+    CHECK(all.find("a second XROrigin") != std::string::npos);
+    CHECK(all.find("no Camera below it") != std::string::npos);
+    CHECK(xr_origin_problems(e.world()).size() == 5);
+}
+
+TEST_CASE("xr replay: 300 steps of a walking headset play the same with no headset at all") {
+    XrGame game;
+    EngineConfig c = game.config();
+    Json played;
+    int count = 0;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        const std::uint64_t first = e.frame_index();
+        e.start_input_recording();
+        call(e, "xr.simulate",
+             {{"path", Json::array({{{"step", 100}, {"position", Json::array({1, 1.6, -1})}},
+                                    {{"step", 250}, {"rotation", Json::array({5, 120, 0})}}})}});
+        const double dts[] = {0.016, 0.05, 0.004, 0.004, 0.033, 0.001, 0.02};
+        for (int i = 0; e.fixed_step_index() < 300; ++i) {
+            if (i == 40) call(e, "xr.simulate", {{"state", "visible"}});
+            if (i == 44) call(e, "xr.simulate", {{"state", "focused"}});
+            e.frame(dts[i % static_cast<int>(std::size(dts))]);
+            REQUIRE(i < 2000);
+        }
+        count = static_cast<int>(e.frame_index() - first);
+        played = call(e, "game.state_hash", {{"perEntity", true}});
+        const Json recorded = e.stop_input_recording();
+        e.shutdown();
+        game.put("input.json", recorded.dump());
+    }
+    Json replayed;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        auto recorded = load_json_file((game.dir / "input.json").generic_string());
+        REQUIRE(recorded.ok());
+        const Json& entries = recorded.value().at("frames");
+        const Json& timing = recorded.value().at("timing");
+        std::vector<std::string> problems;
+        for (int i = 0; i < count; ++i) {
+            const std::string key = std::to_string(i);
+            if (entries.contains(key)) e.apply_input_entry(entries.at(key), problems, i);
+            const Json& t = timing.at(static_cast<std::size_t>(i));
+            e.frame(t.at(0).get<double>());
+        }
+        CHECK(problems.empty());
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        replayed = call(e, "game.state_hash", {{"perEntity", true}});
+    }
+    CHECK(replayed.at("hash") == played.at("hash"));
+    CHECK(replayed.dump() == played.dump());
+}
+
+TEST_CASE("xr replay: a wrong entry is a problem, not a pose") {
+    XrGame game;
+    XR_INIT(e, game);
+    std::vector<std::string> problems;
+    e.apply_input_entry({{"xr", {{"state", "floating"}}}}, problems, 3);
+    e.apply_input_entry({{"xr", {{"state", "focused"}, {"head", {{"position", "up"}}}}}}, problems, 4);
+    CHECK(problems.size() == 2);
+    CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+}
+
+TEST_CASE("xr rewind: going back plays the recorded head poses again") {
+    XrGame game(kPlain, R"("runtime":{"rewind":{"seconds":30,"every":20}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", {{"path", Json::array({{{"step", 120}, {"position", Json::array({3, 1.2, -4})}}})}});
+    std::string at90;
+    for (int i = 0; i < 130; ++i) {
+        e.step(1);
+        if (e.fixed_step_index() == 90) at90 = call(e, "game.state_hash").at("hash").get<std::string>();
+    }
+    const Vec3 head = local(e, "head").position;
+    call(e, "play.restore", {{"step", 90}});
+    CHECK(call(e, "game.state_hash").at("hash").get<std::string>() == at90);
+    CHECK(local(e, "head").position.x != head.x);
+}
+
+#if defined(FA_XR_FAKE_MANIFEST)
+
+TEST_CASE("xr session: a game that starts with a headset follows it until the player quits") {
+    XrGame game(kPlain, R"("xr":{"start":"auto"})");
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    runtime.reset();
+    const float position[3] = {0.5f, 1.6f, 0};
+    const float perFrame[3] = {0, 0, -0.01f};
+    runtime.head(position, 90, perFrame, 0);
+    xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+    {
+        XR_INIT(e, game, true);
+        frames(e, 30);
+        CHECK(call(e, "xr.info").value("state", "") == "focused");
+        CHECK_FALSE(call(e, "xr.info").value("simulated", true));
+        CHECK(local(e, "head").position.x == doctest::Approx(0.5).epsilon(0.001));
+        CHECK(local(e, "head").position.z < -0.1f);
+        CHECK(local(e, "head").rotation.y == doctest::Approx(90.0).epsilon(0.001));
+        CHECK(heard(e).find(">focused") != std::string::npos);
+        CHECK(refused(e, "xr.simulate", Json::object()).find("invalid_state") != std::string::npos);
+
+        runtime.act("quit", 0);
+        frames(e, 10);
+        CHECK(heard(e).find(">off!") != std::string::npos);
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        CHECK_FALSE(e.quit_requested());
+    }
+    CHECK(std::string(runtime.violations()) == "");
+    CHECK(runtime.liveHandles() == 0);
+}
+
+TEST_CASE("xr session: xr.start and xr.stop, and a session that is lost") {
+    XrGame game;
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    runtime.reset();
+    xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+    {
+        XR_INIT(e, game);
+        CHECK(runtime.calls("xrCreateInstance") == 0);
+        call(e, "xr.start");
+        frames(e, 10);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Focused);
+        CHECK(local(e, "head").position.y == doctest::Approx(1.6).epsilon(0.001));
+        CHECK(call(e, "xr.stop").value("stopping", false));
+        frames(e, 10);
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+
+        call(e, "xr.start");
+        frames(e, 10);
+        runtime.act("instanceLoss", 0);
+        frames(e, 10);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Lost);
+        const float sum = walked(e);
+        frames(e, 3);
+        CHECK(walked(e) == sum);  // waiting for the headset, as any state but focused
+        runtime.reset();
+        call(e, "xr.start");
+        frames(e, 10);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Focused);
+    }
+    CHECK(runtime.liveHandles() == 0);
+}
+
+TEST_CASE("xr session: without a headset an auto game is the flat game and a required one says why it ends") {
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    runtime.reset();
+    runtime.set("headset", 0);
+    xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+    {
+        XrGame game(kPlain, R"("xr":{"start":"auto"})");
+        xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+        XR_INIT(e, game, true);
+        frames(e, 5);
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        CHECK_FALSE(e.quit_requested());
+        CHECK(e.fixed_step_index() >= 4);
+        CHECK(refused(e, "xr.start", Json::object()).find("unavailable") != std::string::npos);
+    }
+    {
+        XrGame game(kPlain, R"("xr":{"start":"required"})");
+        xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+        XR_INIT(e, game, true);
+        frames(e, 1);
+        CHECK(e.quit_requested());
+        std::string problems;
+        for (const std::string& p : e.runtime_impl().startupProblems) problems += p;
+        CHECK(problems.find("xr: ") != std::string::npos);
+    }
+    CHECK(runtime.liveHandles() == 0);
+}
+
+#endif

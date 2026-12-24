@@ -454,7 +454,8 @@ const std::vector<std::string>& reserved_plugin_names() {
         "ai",      "api",      "app",      "assets",  "audio",    "debug",  "docs",    "editor",   "engine",
         "fa",      "factoria", "feedback", "fs",      "game",     "i18n",   "input",   "jobs",     "level",
         "math",    "mcp",      "nav",      "physics", "play",     "plugin", "plugins", "platform", "prefab",
-        "project", "scene",    "script",   "session", "settings", "setup",  "test",    "ui",       "world"};
+        "project", "scene",    "script",   "session", "settings", "setup",  "test",    "ui",       "world",
+        "xr"};
     return names;
 }
 
@@ -731,6 +732,26 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
     FA_TRY(read_string(j, "feedbackFile", "", s.feedbackFile));
     FA_TRY(read_string(j, "icon", "", s.icon));
     FA_TRY(read_bool(j, "pauseOnSuspend", "", s.pauseOnSuspend));
+
+    if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
+        if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
+        const std::vector<std::string> keys = {"start", "pauseUnfocused"};
+        for (auto e = it->begin(); e != it->end(); ++e)
+            if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
+                return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                                  did_you_mean(e.key(), keys) + " It takes start and pauseUnfocused.");
+        if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
+            const std::vector<std::string> modes = {"off", "auto", "required"};
+            const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return st->is_string() ? make_error(at("/xr/start") + ": there is no start '" + mode + "'",
+                                                    did_you_mean(mode, modes) +
+                                                        " \"off\" (the default), \"auto\" or \"required\".")
+                                       : field_error("/xr/start", "\"off\", \"auto\" or \"required\"", *st);
+            s.xr.start = mode;
+        }
+        FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
+    }
 
     if (auto it = j.find("display"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/display", "an object like {\"width\": 1280, \"height\": 720}", *it);
@@ -1190,6 +1211,21 @@ constexpr const char* kSchemaText =
     "pauseOnSuspend": {
       "type": "boolean",
       "description": "Default true. While the app is in the background (a phone's home button or an incoming call) the engine freezes the game (game.paused becomes true, unless a game.on(\"suspend\") handler paused it already) and silences the music and every sound, and unfreezes both when the app comes back. Set false to decide yourself in game.on(\"suspend\") and game.on(\"resume\") handlers. A window that merely loses the focus is never paused (use game.on(\"blur\")). docs/MOBILE.md, Lifecycle."
+    },
+    "xr": {
+      "type": "object",
+      "description": "A headset (VR or AR), docs/XR.md. The scene's XROrigin says where the player stands.",
+      "properties": {
+        "start": {
+          "enum": ["off", "auto", "required"],
+          "description": "Default \"off\": nothing of a headset is loaded until a script or a command asks (xr.start). \"auto\": the game looks for one at its first frame and runs on the screen when there is none. \"required\": without one the game closes and says why. Only a game with a window starts one (never the editor, factoria test or a headless run)."
+        },
+        "pauseUnfocused": {
+          "type": "boolean",
+          "description": "Default true. While a headset is on and the game is not focused (taken off, a system menu over it) the game clock stands still; time.scale is not touched and game.on(\"xrState\") says what happened. Set false to decide in that handler."
+        }
+      },
+      "additionalProperties": false
     },
     "ui": {
       "type": "object",

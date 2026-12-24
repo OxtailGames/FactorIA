@@ -23,6 +23,7 @@
 #include "fa/services/fake_platform.h"
 #include "fa/runtime/play_session.h"
 #include "fa/runtime/startup_sequence.h"
+#include "xr_play.h"
 
 namespace fa {
 
@@ -480,13 +481,13 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
     }
     {
         // Misspelled entry fields used to be ignored silently ("pres" => nothing pressed).
-        static const std::vector<std::string> known = {"press",   "release", "keys",      "mouse", "gamepad",  "touch",
-                                                       "actions", "back",    "clipboard", "http",  "loadUnits"};
+        static const std::vector<std::string> known = {"press", "release",   "keys", "mouse",     "gamepad", "touch",
+                                                       "actions", "back", "clipboard", "http", "loadUnits", "xr"};
         for (auto it = entry.begin(); it != entry.end(); ++it)
             if (std::find(known.begin(), known.end(), it.key()) == known.end())
                 note("unknown field '" + it.key() + "' (ignored). " + did_you_mean(it.key(), known) +
-                     " A frame entry takes press, release, keys, actions, mouse, gamepad, touch, back, clipboard, http "
-                     "and loadUnits.");
+                     " A frame entry takes press, release, keys, actions, mouse, gamepad, touch, back, clipboard, http, "
+                     "loadUnits and xr.");
     }
     for (const char* key : {"press", "release"}) {
         if (!entry.contains(key)) continue;
@@ -501,6 +502,17 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
             }
             if (!I.inject_named(n.get<std::string>(), std::string(key) == "press", &err)) note(err);
         }
+    }
+    if (entry.contains("xr")) {
+        // What the game knew of a headset from this frame on: the replay needs none (docs/XR.md).
+        xr::Tracking tracking;
+        std::string why;
+        if (xr_tracking_from_json(entry["xr"], tracking, why)) {
+            I.xrPlay.reset();  // the recording is the headset from here on: a live or simulated one stops
+            I.xrStartPending = false;
+            I.input.on_xr_tracking(tracking);
+        } else
+            note(why);
     }
     if (entry.contains("clipboard")) {
         // What the player had copied: clipboard.read() and a TextField's Ctrl+V give it from this frame on.

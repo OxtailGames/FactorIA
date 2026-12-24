@@ -29,34 +29,15 @@
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/xr_types.h"  // SessionState, Pose, Tracking
 
 namespace fa::xr {
-
-// What a session is doing, as the game sees it.
-enum class SessionState : u8 {
-    Off,       // no session
-    Waiting,   // there is a session and the headset shows nothing of the game yet (or any more: it is asleep)
-    Visible,   // the game is on the display but does not have the input (a system menu is over it)
-    Focused,   // the game is on the display and has the input
-    Stopping,  // the runtime, or stop(), is ending the session
-    Lost,      // the runtime or the headset went away; start() may be called again
-    Error,     // the session failed; error() says why and start() may be called again
-};
-std::string_view to_string(SessionState state);  // "off", "waiting", "visible", ...
 
 // Where the origin of the tracked poses is wanted. The runtime may not have it: Info::originSpace says what it got.
 enum class OriginSpace : u8 {
     Floor,  // on the floor under the player, else the middle of the room, else at the height of the head
     Stage,  // the middle of the room on its floor, else under the player, else at the height of the head
     Local,  // at the height of the head where the session started (a seated game)
-};
-
-struct Pose {
-    Vec3 position{};  // metres from the origin
-    Quat orientation{};
-    bool positionValid = false;
-    bool orientationValid = false;
-    bool tracked = false;  // both come from tracking now, not from a guess
 };
 
 // The angles of one eye's view from its forward axis, in radians. left and down are negative in a symmetric view.

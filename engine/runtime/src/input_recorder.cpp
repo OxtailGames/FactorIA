@@ -1,8 +1,109 @@
 #include "fa/runtime/input_recorder.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace fa {
+
+namespace {
+
+constexpr double kXrFar = 100000.0;  // metres: no tracked pose is farther from its origin
+
+// `count` finite numbers within +-kXrFar, in `json[key]`; a missing key leaves `out` as it was.
+bool xr_numbers(const Json& json, const char* key, float* out, std::size_t count, std::string& error) {
+    auto it = json.find(key);
+    if (it == json.end()) return true;
+    bool ok = it->is_array() && it->size() == count;
+    for (std::size_t i = 0; ok && i < count; ++i) {
+        const Json& n = (*it)[i];
+        const double v = n.is_number() ? n.get<double>() : 0.0;
+        ok = n.is_number() && v >= -kXrFar && v <= kXrFar;  // false for NaN
+        if (ok) out[i] = static_cast<float>(v);
+    }
+    if (!ok) error = std::string("'xr.") + key + "' must be " + std::to_string(count) + " numbers";
+    return ok;
+}
+
+bool xr_flag(const Json& json, const char* key, bool& out, std::string& error) {
+    auto it = json.find(key);
+    if (it == json.end()) return true;
+    if (!it->is_boolean()) {
+        error = std::string("'xr.") + key + "' must be true or false";
+        return false;
+    }
+    out = it->get<bool>();
+    return true;
+}
+
+}  // namespace
+
+Json xr_tracking_to_json(const xr::Tracking& t) {
+    const Vec3 p = t.head.position;
+    const Quat q = t.head.orientation;
+    return Json::object({{"state", std::string(xr::to_string(t.state))},
+                         {"floor", t.floorOrigin},
+                         {"closed", t.closedByRuntime},
+                         {"head", Json::object({{"position", Json::array({p.x, p.y, p.z})},
+                                                {"orientation", Json::array({q.x, q.y, q.z, q.w})},
+                                                {"positionValid", t.head.positionValid},
+                                                {"orientationValid", t.head.orientationValid},
+                                                {"tracked", t.head.tracked}})},
+                         {"room", Json::array({t.boundsWidth, t.boundsDepth})},
+                         {"recentred", t.recentred}});
+}
+
+bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error) {
+    xr::Tracking t;
+    if (!json.is_object()) {
+        error = "'xr' must be an object like {\"state\": \"focused\", \"head\": {\"position\": [0, 1.7, 0]}}";
+        return false;
+    }
+    auto state = json.find("state");
+    if (state == json.end() || !state->is_string() ||
+        !xr::session_state_from_string(state->get<std::string>(), t.state)) {
+        error = "'xr.state' must be off, waiting, visible, focused, stopping, lost or error";
+        return false;
+    }
+    if (!xr_flag(json, "floor", t.floorOrigin, error) || !xr_flag(json, "closed", t.closedByRuntime, error))
+        return false;
+    if (auto head = json.find("head"); head != json.end()) {
+        if (!head->is_object()) {
+            error = "'xr.head' must be an object";
+            return false;
+        }
+        float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
+        if (!xr_numbers(*head, "position", p, 3, error) || !xr_numbers(*head, "orientation", q, 4, error))
+            return false;
+        t.head.position = {p[0], p[1], p[2]};
+        t.head.orientation = {q[0], q[1], q[2], q[3]};
+        const float length = dot(t.head.orientation, t.head.orientation);
+        if (!(length > 0.81f && length < 1.21f)) {
+            error = "'xr.head.orientation' must be a quaternion [x, y, z, w] of length 1";
+            return false;
+        }
+        t.head.positionValid = head->contains("position");
+        t.head.orientationValid = head->contains("orientation");
+        t.head.tracked = t.head.positionValid && t.head.orientationValid;
+        if (!xr_flag(*head, "positionValid", t.head.positionValid, error) ||
+            !xr_flag(*head, "orientationValid", t.head.orientationValid, error) ||
+            !xr_flag(*head, "tracked", t.head.tracked, error))
+            return false;
+    }
+    float room[2] = {0, 0};
+    if (!xr_numbers(json, "room", room, 2, error)) return false;
+    t.boundsWidth = std::max(room[0], 0.0f);
+    t.boundsDepth = std::max(room[1], 0.0f);
+    if (auto it = json.find("recentred"); it != json.end()) {
+        const double v = it->is_number() ? it->get<double>() : -1.0;
+        if (!(v >= 0.0 && v <= 1.0e9)) {
+            error = "'xr.recentred' must be a count";
+            return false;
+        }
+        t.recentred = static_cast<u32>(v);
+    }
+    out = t;
+    return true;
+}
 
 void InputRecorder::start(std::uint64_t startFrame) {
     active_ = true;
@@ -139,6 +240,10 @@ void InputRecorder::http(std::uint64_t frame, const Json& answer) {
 
 void InputRecorder::load_units(std::uint64_t frame, int units) { entry(frame)["loadUnits"] = units; }
 
+void InputRecorder::xr_tracking(std::uint64_t frame, const xr::Tracking& tracking) {
+    entry(frame)["xr"] = xr_tracking_to_json(tracking);
+}
+
 void InputRecorder::release_all(std::uint64_t frame) {
     for (Key k : std::set<Key>(keys_)) key(frame, k, false);
     for (MouseButton b : std::set<MouseButton>(buttons_)) mouse_button(frame, b, false);
@@ -189,6 +294,9 @@ void InputRecorder::observe_touch_end(std::uint64_t id) {
 }
 void InputRecorder::observe_gamepad_connected(int index, bool connected) {
     if (active_) gamepad_connected(now(), index, connected);
+}
+void InputRecorder::observe_xr(const xr::Tracking& tracking) {
+    if (active_) xr_tracking(now(), tracking);
 }
 void InputRecorder::observe_gamepad_button(int index, GamepadButton b, bool down) {
     if (active_) gamepad_button(now(), index, b, down);

@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "xr_play.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -58,6 +59,7 @@
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
 #include "fa/scene/voxel_volume.h"
+#include "fa/scene/xr_origin.h"
 
 namespace fa {
 
@@ -619,6 +621,10 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
         else
             FA_WARN("scene", "{}", m.to_string());
     }
+    for (const XrOriginProblem& p : xr_origin_problems(world)) {
+        sceneIssues.push_back("Entity '" + p.entity + "': " + p.message + " (" + p.hint + ")");
+        FA_WARN("xr", "{}", sceneIssues.back());
+    }
     physics.sync(world);        // bodies exist (and can be queried) right after the load, before the first step
     bind_pending_skins(world);  // a SpriteSkin records the pose the scene was authored in, before any clip moves a bone
     ui.reset();
@@ -1011,11 +1017,16 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
             // scene.preload / assets.preload / async scene.load: this frame's share, then their handles hear it
             tick_background_loads();
         }
+        // The headset: its frame begins here (a real one waits for the display) and its pose joins the input. A replay
+        // and a step played again have theirs already.
+        if (!resimulating && !replaying && (xrPlay || xrStartPending)) xr_frame_begin(dt, fixedSteps);
+        xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
         if (netSession) netSession->receive();
         scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
         scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
+        scripts.dispatch_xr();        // the headset changed state or was recentred: game.on("xrState" ...)
     }
     // A Spline that shapes a Terrain moved or changed: its modifier applies again (M110). No Terrain without Feature::Terrain.
     if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
@@ -1035,6 +1046,11 @@ void Engine::Impl::simulate_step() {
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
         if (netSession) netSession->before_step();
+        // The head camera takes the headset's pose first, so everything below (and the scripts) reads it there.
+        if (input.xr_tracking().state != xr::SessionState::Off) {
+            xr_update_hold();
+            if (!cfg.editorMode || playWorld) xr_apply_head(world, input.xr_tracking());
+        }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
         prepare_bone_attachments(world);
@@ -1310,6 +1326,7 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         }
     }
     inFrame = false;
+    if (xrPlay && !resimulating) xrPlay->frame_end();
     if (profiled && renderer && Profiler::on())
         Profiler::get().set_latency_ms(
             renderer->take_latency_ms());  // this frame's input-to-present (M78), -1 when none
@@ -1893,6 +1910,9 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     }
     std::string serr;
     I.rewind = std::make_unique<PlayRewind>(I);
+    // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame.
+    I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
+                       (I.windowed || config.xrWithoutWindow);
     // The web and phones copy the script heap only when asked before the scripts start.
     I.scripts.set_snapshots(I.project.rewind.present);
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);
@@ -2030,6 +2050,7 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.xrPlay.reset();           // the headset's session ends while the window and the renderer are still there
     I.netSession.reset();
     I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
@@ -2179,6 +2200,7 @@ void Engine::frame(double dt) {
         if (I.cfg.editorMode && feature_on(player_features(), Feature::Mesh3D)) update_voxel_volumes(I.world);
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
+        if (I.xrPlay) I.xrPlay->idle();  // the headset keeps getting frames
         I.render(0.0);
         I.end_of_frame(dt, false);
         I.inFrame = false;
@@ -2268,7 +2290,15 @@ void Engine::reload_scene() {
 
 bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBackForTrust; }
 bool Engine::play_world() const { return impl_->playWorld; }
-void Engine::set_play_world(bool on) { impl_->playWorld = on; }
+void Engine::set_play_world(bool on) {
+    impl_->playWorld = on;
+    if (!on && impl_->cfg.editorMode && impl_->xrPlay) {  // the editor's Stop: the headset stops with the game
+        impl_->xrPlay.reset();
+        impl_->input.on_xr_tracking({});
+        impl_->input.take_xr_events();
+        impl_->scripts.set_xr_hold(false);
+    }
+}
 bool Engine::paused() const { return impl_->paused; }
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;
@@ -2703,6 +2733,7 @@ void start_recording(Engine::Impl& I, bool withHttp) {
     for (const Touch& t : in.touches()) I.recorder.touch_begin(f, t.id, t.position);
     for (const std::string& name : in.action_overrides())
         I.recorder.action(f, name, true);  // game.input actions held now
+    if (in.xr_tracking().state != xr::SessionState::Off) I.recorder.xr_tracking(f, in.xr_tracking());
 }
 }  // namespace
 

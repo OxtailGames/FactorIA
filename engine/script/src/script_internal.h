@@ -368,6 +368,7 @@ struct ScriptSystem::Impl {
 
     // ---- time
     double timeScale = 1.0;
+    bool xrHold = false;  // ScriptSystem::set_xr_hold: the clock stands still whatever timeScale says
     float lastDt = 0.0f;
     std::uint64_t seed = 1;
 

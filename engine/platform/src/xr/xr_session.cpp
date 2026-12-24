@@ -659,19 +659,6 @@ private:
 
 std::shared_ptr<GraphicsBinding> headless_binding() { return std::make_shared<HeadlessBinding>(); }
 
-std::string_view to_string(SessionState state) {
-    switch (state) {
-        case SessionState::Off: return "off";
-        case SessionState::Waiting: return "waiting";
-        case SessionState::Visible: return "visible";
-        case SessionState::Focused: return "focused";
-        case SessionState::Stopping: return "stopping";
-        case SessionState::Lost: return "lost";
-        case SessionState::Error: return "error";
-    }
-    return "off";
-}
-
 // ---------------------------------------------------------------------------
 // Frame and Session
 // ---------------------------------------------------------------------------

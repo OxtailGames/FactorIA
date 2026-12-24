@@ -49,6 +49,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/xr_types.h"
 
 namespace fa {
 
@@ -210,6 +211,14 @@ struct GamepadInfo {
 // slots in plugging order.
 std::string make_gamepad_id(std::uint16_t vendor, std::uint16_t product, std::string_view name,
                             std::string_view unique);
+// The headset changed state, or the player recentred: what game.on("xrState" / "xrRecentred") hands to scripts.
+struct XrEvent {
+    bool recentred = false;  // else a change of state
+    xr::SessionState state = xr::SessionState::Off;
+    xr::SessionState previous = xr::SessionState::Off;
+    bool closedByRuntime = false;  // ended from the headset's menu
+};
+
 // A pad that came or went: what game.on("gamepadConnected" / "gamepadDisconnected") hands to scripts.
 struct GamepadEvent {
     bool connected = false;
@@ -286,6 +295,8 @@ public:
     // An action forced down or released with set_action_override (game.input by action name); only real changes.
     virtual void observe_action(const std::string& /*action*/, bool /*down*/) {}
     virtual void observe_release_all() {}
+    // What the game knows of the headset changed (on_xr_tracking).
+    virtual void observe_xr(const xr::Tracking&) {}
 };
 
 class Input {
@@ -416,6 +427,13 @@ public:
     // per real plug: the disconnect release_all() does when the window loses the focus is not one, and the pad coming
     // back after it is not a new connection. The script host calls this once a frame.
     std::vector<GamepadEvent> take_gamepad_events();
+
+    // What the game knows of the headset (fa/platform/xr_types.h). The engine feeds it once per frame, before the
+    // frame's fixed steps; a replay feeds what was recorded. A change is told to the observer and, for a new state or
+    // a recentre, kept for take_xr_events (at most 64), which the script host calls once a frame.
+    void on_xr_tracking(const xr::Tracking& tracking);
+    const xr::Tracking& xr_tracking() const { return xr_; }
+    std::vector<XrEvent> take_xr_events();
     // Test isolation (and nothing else): bindings back to the project's, the mouse back at (0, 0) with no delta or wheel
     // (as in a fresh process), cursor visible and unlocked, on-screen keyboard
     // hidden, last device the keyboard, every pad generic, no pending Back press, no recorded vibration, and no tap that
@@ -895,6 +913,8 @@ private:
     // queries stop before it.
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
+    xr::Tracking xr_;
+    std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last
     std::vector<TouchControl> touchControls_;
     float deadzone_ = 0.2f;

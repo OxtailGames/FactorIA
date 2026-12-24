@@ -226,6 +226,8 @@ struct EngineConfig {
     // sets it from fa::project_trusted (tools/common/include/fa/tooling/project_trust.h); the exported player sets it to return true (its
     // plugins come from the export: only the game next to the player's own executable). Empty: the project is not trusted.
     std::function<bool()> projectTrusted;
+    // Tests: factoria.json "xr": {"start"} also starts a headset session in a game without a window.
+    bool xrWithoutWindow = false;
 };
 
 // Why Engine::init returned false without an error: a native plugin asked the game to end before it started (plugin API 6,

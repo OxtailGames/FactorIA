@@ -2792,7 +2792,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2965,6 +2965,7 @@
     // physical pad every time (use it to give a player their pad back), the name is what the OS calls it and the type is
     // "xbox" | "playstation" | "nintendo" | "steamdeck" | "generic". A pad that comes back takes the slot it had when that is
     // free. Pads that are already plugged in when the first scene starts are not announced: read input.gamepad(i).connected.
+    // "xrState" (the headset changed state, docs/XR.md) gets { state, previous, closed }; "xrRecentred" no arguments.
     on(event, fn) {
       if (!APP_EVENTS.includes(event)) {
         const sug = closest(String(event), APP_EVENTS);
@@ -2987,6 +2988,8 @@
         return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
+      if (event === "xrState")
+        return addListener("app.xrState", (data) => fn(Object.freeze({ state: data.state, previous: data.previous, closed: data.closed })), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);
     },
     // The device the game runs on, to pick a graphics preset: { formFactor: "desktop" | "phone" | "tablet", gpuBackend ("metal",

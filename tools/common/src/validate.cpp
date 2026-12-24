@@ -40,6 +40,7 @@
 #include "fa/scene/ui_rect.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/world.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/services/network.h"
 #include "fa/services/platform.h"
 #include "fa/tooling/ads_release.h"
@@ -841,6 +842,12 @@ void check_start_overlaps(Ctx& c, const std::string& file, World& world) {
 
 void check_rich_text_use(Ctx& c, const std::string& file, const std::string& pointer, const std::string& typeName,
                          const Json& fields);
+
+// An XROrigin that moves no camera, a second one, a player scaled unevenly.
+void check_xr_origins(Ctx& c, const std::string& file, const World& world) {
+    for (const XrOriginProblem& p : xr_origin_problems(world))
+        c.warn(file, "", "Entity '" + p.entity + "': " + p.message, p.hint);
+}
 
 // Vehicles against the rest of the scene and the project (fa/scene/vehicle.h): wheels without a vehicle, a suspension too
 // stiff for physics.fixedHz, surface names that do not exist.
@@ -1841,6 +1848,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_offscreen_widgets(c, rel, world);
             check_start_overlaps(c, rel, world);
             check_vehicles(c, rel, world, false);
+            check_xr_origins(c, rel, world);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);
@@ -1905,6 +1913,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                 validate_detail::check_bone_constraints(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_puppet2d(rel, prefabWorld, parsed.value(), c.report);
                 check_vehicles(c, rel, prefabWorld, true);
+                check_xr_origins(c, rel, prefabWorld);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
                 if (!prefabShapes.empty() && !prefabRoot.is_null() && pj.is_object() && pj.contains("entity") &&

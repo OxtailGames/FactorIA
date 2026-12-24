@@ -846,7 +846,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
     if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.host, .join, .info, .stats, ...
-    if (feature_on(fs, Feature::XR)) register_xr_commands(engine, I);            // xr.info
+    if (feature_on(fs, Feature::XR)) register_xr_commands(engine, I);            // xr.info, .start, .stop, .recenter, .simulate
     if (feature_on(fs, Feature::Mesh3D))
         register_voxel_volume_commands(
             engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)

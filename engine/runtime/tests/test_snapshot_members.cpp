@@ -119,6 +119,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netRoster"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
+         {"left: the headset, a device; what the game knows of it is in Input", "xrPlay xrStartPending"},
          {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played "
           "again",
           "rewind resimulating"},

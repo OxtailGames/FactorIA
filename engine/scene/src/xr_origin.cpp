@@ -1,0 +1,130 @@
+#include "fa/scene/xr_origin.h"
+
+#include <cmath>
+
+#include "fa/scene/components.h"
+#include "fa/scene/follow_camera.h"
+#include "fa/scene/world.h"
+
+namespace fa {
+
+namespace {
+
+bool usable_camera(const World& world, Entity e) {
+    return world.alive(e) && world.get<Camera>(e) && world.active_in_hierarchy(e);
+}
+
+bool below(const World& world, Entity e, Entity ancestor) {
+    if (!world.alive(e)) return false;
+    for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
+        if (p == ancestor) return true;
+    return false;
+}
+
+Entity first_camera_below(const World& world, Entity e) {
+    for (Entity child : world.children(e)) {
+        if (usable_camera(world, child)) return child;
+        if (const Entity found = first_camera_below(world, child); found != kNullEntity) return found;
+    }
+    return kNullEntity;
+}
+
+bool uniform(const Vec3& s) {
+    const float tolerance = 1.0e-4f * std::fabs(s.x);
+    return s.x > 0 && std::fabs(s.y - s.x) <= tolerance && std::fabs(s.z - s.x) <= tolerance;
+}
+
+}  // namespace
+
+Entity xr_active_origin(const World& world) {
+    if (!world.any<XROrigin>()) return kNullEntity;
+    for (Entity e : world.entities())
+        if (world.get<XROrigin>(e) && world.active_in_hierarchy(e)) return e;
+    return kNullEntity;
+}
+
+Entity xr_head_camera(const World& world, Entity origin) {
+    if (!world.alive(origin)) return kNullEntity;
+    const XROrigin* xrOrigin = world.get<XROrigin>(origin);
+    if (!xrOrigin) return kNullEntity;
+    if (usable_camera(world, xrOrigin->camera) && below(world, xrOrigin->camera, origin)) return xrOrigin->camera;
+    return first_camera_below(world, origin);
+}
+
+std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
+    std::vector<XrOriginProblem> out;
+    if (!world.any<XROrigin>()) return out;
+    const Entity active = xr_active_origin(world);
+    for (Entity e : world.entities()) {
+        const XROrigin* origin = world.get<XROrigin>(e);
+        if (!origin) continue;
+        const std::string id = world.id_of(e);
+        if (active != kNullEntity && e != active && world.active_in_hierarchy(e))
+            out.push_back({id, "a second XROrigin: the player stands at '" + world.id_of(active) + "' and this is not used",
+                           "Keep one active XROrigin per scene; to move the player, move that entity's Transform."});
+        const Entity head = xr_head_camera(world, e);
+        if (head == kNullEntity) {
+            out.push_back({id, "XROrigin has no Camera below it, so no camera follows the headset",
+                           "Add a child entity with a Camera (projection \"perspective\"): it is the player's head."});
+        } else if (origin->camera != kNullEntity && origin->camera != head) {
+            out.push_back({id, "XROrigin.camera is not an active Camera below this entity, so '" + world.id_of(head) +
+                                   "' is used as the head",
+                           "Name a child of this entity that has a Camera, or leave `camera` empty."});
+        }
+        // Every scale between the player and the world: the origin's, its parents' and the head camera's parents'.
+        std::vector<Entity> chain;
+        for (Entity n = e; n != kNullEntity; n = world.parent(n)) chain.push_back(n);
+        for (Entity n = head == kNullEntity ? kNullEntity : world.parent(head); n != kNullEntity && n != e;
+             n = world.parent(n))
+            chain.push_back(n);
+        for (Entity n : chain) {
+            const Transform* t = world.get<Transform>(n);
+            if (t && !uniform(t->scale)) {
+                out.push_back({id, "'" + world.id_of(n) + "' scales the player unevenly (Transform.scale)",
+                               "Give it the same positive number in x, y and z: 10 makes a giant, 0.1 an ant."});
+                break;
+            }
+        }
+        if (head == kNullEntity) continue;
+        if (const Camera* camera = world.get<Camera>(head); camera && camera->projection != Projection::Perspective)
+            out.push_back({world.id_of(head), "the head camera of a XROrigin is orthographic: a headset view is not",
+                           "Set Camera.projection to \"perspective\"."});
+        if (world.get<FollowCamera>(head))
+            out.push_back({world.id_of(head),
+                           "FollowCamera on the head camera: the engine writes the headset's pose into this Transform",
+                           "Put the FollowCamera on the XROrigin entity, so it moves the whole player."});
+    }
+    return out;
+}
+
+void register_xr_origin_components(TypeRegistry& r) {
+    r.add<XROrigin>(
+         "XROrigin",
+         "Where the player of a headset stands: the entity's place is the headset's tracking origin, and its Transform "
+         "(and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose "
+         "eyes are also ten times as far apart). Put the Camera on a child entity: while a headset or xr.simulate is "
+         "on, the engine writes the head's pose into that child's Transform every simulation step, so scripts, sounds "
+         "and physics queries read it there; move the player by moving this entity, never the camera. Without a headset "
+         "nothing is written and the camera is an ordinary camera. docs/XR.md.",
+         "XR")
+        .field("camera", &XROrigin::camera,
+               "The entity (below this one, with a Camera) that is the player's head. Empty = the first active Camera "
+               "below.")
+        .enum_field("space", &XROrigin::space, {"floor", "stage", "local"},
+                    "Where the origin is wanted: floor (on the floor under the player), stage (the middle of the room "
+                    "the player marked, on its floor), local (at the height of the head when the session started: a "
+                    "seated game, so place this entity where the head should be). A runtime that lacks it gives the "
+                    "nearest one (xr.info). Read when a session starts.")
+        .field("heightWithoutFloor", &XROrigin::heightWithoutFloor,
+               "Metres added to the head's height when the runtime has no floor (space floor or stage), so a standing "
+               "game still stands.")
+        .range(0, 3)
+        .field("nearClip", &XROrigin::nearClip,
+               "Near clip of the eyes, metres, when a headset's views need another than the head camera's; 0 = the "
+               "camera's.")
+        .range(0, 10)
+        .field("farClip", &XROrigin::farClip, "Far clip of the eyes, metres; 0 = the camera's.")
+        .range(0, 100000);
+}
+
+}  // namespace fa

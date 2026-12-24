@@ -1,9 +1,14 @@
-// xr.info: the OpenXR runtime of this machine and the headset behind it (fa::xr::probe, fa/platform/xr.h;
-// docs/XR.md). It takes no manifest path: that would let a caller load any library.
+// The xr.* commands (docs/XR.md): the OpenXR runtime of this machine and the headset behind it (fa::xr::probe,
+// fa/platform/xr.h), the game's session and the simulated headset (xr_play.h). None takes a manifest path: that would
+// let a caller load any library.
 #include <cmath>
+#include <utility>
 
 #include "engine_impl.h"
 #include "fa/platform/xr.h"
+#include "fa/scene/world.h"
+#include "fa/scene/xr_origin.h"
+#include "xr_play.h"
 
 namespace fa {
 
@@ -57,31 +62,154 @@ Json info_json(const xr::Info& info) {
     return out;
 }
 
+void no_arguments(const Json& a, const char* command) {
+    if (a.is_object() && !a.empty())
+        throw CommandError("invalid_argument",
+                           std::string(command) + ": takes no arguments, got '" + a.begin().key() + "'.",
+                           std::string("Call ") + command + " {}.");
+}
+
+// The scene's XROrigin and the camera that follows the head, when it has them.
+void add_scene(Json& out, const World& world) {
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return;
+    out["origin"] = world.id_of(origin);
+    if (const Entity head = xr_head_camera(world, origin); head != kNullEntity) out["camera"] = world.id_of(head);
+}
+
+// What xr.info and the commands that change the session answer.
+Json session_json(Engine::Impl& I) {
+    XrPlay* play = I.xrPlay.get();
+    Json out = play && play->simulated() ? Json::object({{"headset", true}}) : info_json(xr::probe());
+    if (play) {
+        const Json described = play->describe();
+        for (auto it = described.begin(); it != described.end(); ++it) out[it.key()] = it.value();
+    } else if (const xr::SessionState state = I.input.xr_tracking().state; state != xr::SessionState::Off) {
+        out["state"] = std::string(xr::to_string(state));  // a replay of a session
+    }
+    add_scene(out, I.world);
+    return out;
+}
+
 }  // namespace
 
 void register_xr_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
         {"xr.info",
-         "Whether a headset runtime (OpenXR) is installed on this machine, and what it and the headset offer.",
+         "Whether a headset runtime (OpenXR) is installed, what it and the headset offer, and the game's session.",
          "Returns {installed, headset, state, tested, source, manifest, library, runtime: {name, version}, "
          "apiVersion, extensions, system: {name, vendorId, orientationTracking, positionTracking}, views: {count, "
          "width, height, maxWidth, maxHeight}, blendMode, blendModes, spaces, originSpace, floorOrigin, bounds: "
-         "{width, depth}, problem: {message, hint}}; a member is absent when it is not known. `installed` false: no "
-         "runtime, nothing else to read. `problem` says why a runtime that is installed cannot be used. `spaces` and "
-         "`bounds` (the play area, metres) need a session, which is only made here when the runtime has headless "
-         "sessions. Example: xr.info {}" FA_COMMAND_DETAILS
-         "It opens the runtime, asks and closes it again (some runtimes start their own software when opened); while a "
-         "session is running it answers from that session. Discovery reads XR_RUNTIME_JSON, else the Windows registry, "
-         "the Linux XDG folders or Android's system folders; macOS has none. The engine draws nothing to a headset "
-         "yet, and has been tried only with the simulated runtime of its tests. See docs/XR.md.",
+         "{width, depth}, problem: {message, hint}, origin, camera}; a member is absent when it is not known. "
+         "`installed` false: no runtime. `origin` and `camera` are the scene's XROrigin and the entity that follows "
+         "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
+         "tracked}}. Example: xr.info {}" FA_COMMAND_DETAILS
+         "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
+         "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
+         "XR_RUNTIME_JSON, else the Windows registry, the Linux XDG folders or Android's system folders; macOS has "
+         "none. With the simulated headset the runtime is not opened and it answers {headset: true, simulated: true, "
+         "state, views, refreshRate, eyeDistance, ...}. The engine draws nothing to a headset yet, and a real session "
+         "has been tried only with the simulated runtime of its tests. See docs/XR.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
-        [](const Json& a) {
-            if (a.is_object() && !a.empty())
-                throw CommandError("invalid_argument", "xr.info: takes no arguments, got '" + a.begin().key() + "'.",
-                                   "Call xr.info {}.");
-            return info_json(xr::probe());
+        [&I](const Json& a) {
+            no_arguments(a, "xr.info");
+            return session_json(I);
         });
+
+    I.commands.add(
+        {"xr.start", "Start a session with the machine's headset.",
+         "Returns what xr.info returns. The game's frames then follow the headset's, its pose reaches the XROrigin's "
+         "camera every step and game.on(\"xrState\") hears the state. Fails, and changes nothing, when there is no "
+         "runtime, no headset or the runtime cannot make the session. With xr.simulate on it succeeds and keeps the "
+         "simulated headset, so a game's own start button can be tried without one. A game may also start at launch: "
+         "factoria.json \"xr\": {\"start\": \"auto\"}. Today a session needs a runtime with headless sessions "
+         "(XR_MND_headless): the engine does not draw to a headset yet. Example: xr.start {}",
+         parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
+        [&I](const Json& a) {
+            no_arguments(a, "xr.start");
+            if (Result<void> started = I.xr_start(); !started)
+                throw CommandError("unavailable", "xr.start: " + started.error().message, started.error().hint);
+            return session_json(I);
+        });
+
+    I.commands.add(
+        {"xr.stop", "End the headset session (real or simulated).",
+         "Returns {stopping}: false when there was none. The next frames take the game back to the screen; the head "
+         "camera stays at its last pose. Example: xr.stop {}",
+         parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
+        [&I](const Json& a) {
+            no_arguments(a, "xr.stop");
+            const bool any = I.xrPlay != nullptr;
+            if (any) I.xrPlay->stop();
+            return Json::object({{"stopping", any}});
+        });
+
+    I.commands.add(
+        {"xr.recenter", "Make where the player stands and looks the centre.",
+         "Returns {recentred}: false without a session. At the next frame the head's place on the floor becomes the "
+         "XROrigin's and the way it looks its forward; height and tilt stay as they are. game.on(\"xrRecentred\") "
+         "hears it. Example: xr.recenter {}",
+         parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
+        [&I](const Json& a) {
+            no_arguments(a, "xr.recenter");
+            const bool any = I.xrPlay != nullptr;
+            if (any) I.xrPlay->recenter();
+            return Json::object({{"recentred", any}});
+        });
+
+    I.commands.add(
+        {"xr.simulate", "A headset without a headset: put its head somewhere, walk it, change its state.",
+         "Starts the simulated headset, or changes what the call names of it; the game then runs as with a real one "
+         "(XROrigin, poses in replays, xrState). {position: [x, y, z] metres from the origin (start: 0, 1.7, 0), "
+         "rotation: [pitch, yaw, roll] degrees or lookAt: [x, y, z], state: \"focused\"|\"visible\"|\"asleep\"|"
+         "\"lost\"|\"quit\", path: [{step, position?, rotation?}]}. A path moves the head over fixed steps counted "
+         "from the call. Examples: xr.simulate {\"lookAt\": [0, 1, -2]}; xr.simulate {\"path\": [{\"step\": 60, "
+         "\"position\": [1, 1.7, 0], \"rotation\": [0, 90, 0]}]}" FA_COMMAND_DETAILS
+         "Also: room {width, depth} metres of the marked play area (0: none), floor (false: a runtime with no floor), "
+         "eyeDistance (0.063 m), fov {left, right, up, down} degrees (45), size [width, height] of one eye's image "
+         "(1024), refreshRate (90), controls (default true: in Play the right mouse button looks, W A S D walk inside "
+         "the room and Q E crouch and rise; only while no path runs and the state is focused). The pose takes effect "
+         "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
+         "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
+         parse_schema(R"({"type":"object","properties":{
+            "position":{"type":"array","items":{"type":"number"},"description":"[x, y, z] metres from the origin."},
+            "rotation":{"type":"array","items":{"type":"number"},"description":"[pitch, yaw, roll] degrees."},
+            "lookAt":{"type":"array","items":{"type":"number"},"description":"A point to look at, from the origin."},
+            "room":{"type":"object","description":"{width, depth} metres of the play area; 0: none."},
+            "floor":{"type":"boolean","description":"false: the runtime has no floor."},
+            "eyeDistance":{"type":"number","description":"Metres between the eyes."},
+            "fov":{"type":"object","description":"{left, right, up, down} degrees of each eye."},
+            "size":{"type":"array","items":{"type":"number"},"description":"[width, height] of one eye's image."},
+            "refreshRate":{"type":"number","description":"Frames per second of the display."},
+            "state":{"type":"string","description":"focused, visible, asleep, lost or quit."},
+            "path":{"type":"array","items":{"type":"object"},"description":"[{step, position?, rotation?}]"},
+            "controls":{"type":"boolean","description":"The keyboard and mouse move the head."}}})"),
+         false, "xr"},
+        [&I](const Json& a) {
+            if (I.xrPlay && !I.xrPlay->simulated())
+                throw CommandError("invalid_state", "xr.simulate: a session with a real headset is running",
+                                   "Call xr.stop {} first.");
+            bool localSpace = false;
+            if (const Entity origin = xr_active_origin(I.world); origin != kNullEntity)
+                localSpace = std::as_const(I.world).get<XROrigin>(origin)->space == XrSpace::Local;
+            auto play = I.xrPlay ? std::move(I.xrPlay) : std::make_unique<XrPlay>();
+            const bool started = !play->simulated();
+            try {
+                play->simulate(a.is_object() ? a : Json::object(), I.fixedStep, localSpace);
+            } catch (...) {
+                if (!started) I.xrPlay = std::move(play);  // nothing changed
+                throw;
+            }
+            I.xrPlay = std::move(play);
+            return session_json(I);
+        });
+
+    declare_command_capabilities(I.commands, {{"xr.info", capability_sets::reads()},
+                                              {"xr.start", capability_sets::changes_state()},
+                                              {"xr.stop", capability_sets::changes_state()},
+                                              {"xr.recenter", capability_sets::changes_state()},
+                                              {"xr.simulate", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

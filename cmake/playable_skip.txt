@@ -655,3 +655,5 @@ file: vehicle_tracks_tests.cpp
 # xr_commands_tests.cpp: a playable has no xr.info (Feature::XR)
 case: xr commands: xr.info says what the runtime and the headset offer, and leaves nothing open
 case: xr commands: xr.info says why a runtime cannot be used
+# xr_origin_tests.cpp: the XROrigin, xr.simulate and the headset session are Feature::XR, which a playable has not
+file: xr_origin_tests.cpp

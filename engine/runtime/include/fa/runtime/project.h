@@ -211,6 +211,12 @@ struct ProjectSettings {
         double memoryMB = 128.0;  // what the ring may hold; the oldest goes first
     };
     RewindSettings rewind;
+    // "xr": {"start", "pauseUnfocused"}: the headset (docs/XR.md).
+    struct XrSettings {
+        std::string start = "off";   // "off", "auto" (when a runtime with a headset answers) or "required"
+        bool pauseUnfocused = true;  // the game clock stands still while a headset is on and the game is not focused
+    };
+    XrSettings xr;
     // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.
     bool scriptClockFixed = false;
     // "runtime": {"scriptMemoryMB", "scriptFrameBudgetMs"}: each a number or {"default": n, "<platform>": n}. load_project only

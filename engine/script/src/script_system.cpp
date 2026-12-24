@@ -1893,6 +1893,25 @@ void ScriptSystem::dispatch_gamepads() {
     dispatch_events();
 }
 
+void ScriptSystem::dispatch_xr() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<XrEvent> events = I.host->input().take_xr_events();
+    if (!I.initialized || events.empty()) return;
+    for (const XrEvent& e : events) {
+        Json data = Json::object();
+        if (!e.recentred)
+            data = Json::object({{"state", std::string(xr::to_string(e.state))},
+                                 {"previous", std::string(xr::to_string(e.previous))},
+                                 {"closed", e.closedByRuntime}});
+        I.host->world().events().game.push_back(
+            GameEvent{e.recentred ? "app.xrRecentred" : "app.xrState", std::move(data), kNullEntity});
+    }
+    dispatch_events();
+}
+
+void ScriptSystem::set_xr_hold(bool held) { impl_->xrHold = held; }
+
 void ScriptSystem::update(float dt) {
     if (!impl_->initialized) return;
     const Impl::FrameScope frameScope(*impl_);
@@ -2105,9 +2124,11 @@ std::string ScriptSystem::typescript_declarations(const SinceFn& since) const {
 }
 std::vector<std::string> ScriptSystem::script_api_keys() const { return impl_->script_api_keys(); }
 
-double ScriptSystem::time_scale() const { return impl_->timeScale * impl_->host->world().feel().hit_stop_factor(); }
+double ScriptSystem::time_scale() const {
+    return impl_->xrHold ? 0.0 : impl_->timeScale * impl_->host->world().feel().hit_stop_factor();
+}
 
-double ScriptSystem::user_time_scale() const { return impl_->timeScale; }
+double ScriptSystem::user_time_scale() const { return impl_->xrHold ? 0.0 : impl_->timeScale; }
 
 bool ScriptSystem::system_reduce_motion() const {
     return impl_->host->window() ? system_accessibility().reduceMotion : impl_->testAccessibility.reduceMotion;

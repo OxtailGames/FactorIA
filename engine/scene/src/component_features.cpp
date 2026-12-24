@@ -33,6 +33,8 @@ constexpr auto kComponentFeatures = std::to_array<ComponentFeature>({
     {"Water", Feature::Mesh3D},
     {"Shells", Feature::Mesh3D},
     {"GeometryCache", Feature::Mesh3D},
+    // XR: headsets.
+    {"XROrigin", Feature::XR},
     // Lighting3D: global illumination and probes.
     {"ReflectionProbe", Feature::Lighting3D},
     {"LightProbeGroup", Feature::Lighting3D},
