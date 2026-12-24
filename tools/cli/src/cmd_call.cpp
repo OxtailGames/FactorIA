@@ -10,6 +10,7 @@
 #include "fa/core/json.h"
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "fa/runtime/input_recorder.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/serialize.h"
 #include "fa/tooling/api_export.h"

@@ -1390,8 +1390,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // Ray traced ambient occlusion (M79-P2b) reads the prepass with its normals, from the camera that has the scene's meshes. It draws in place of the
     // camera's SSAO (the radius and the intensity of the SSAO stay), so it is asked for by the setting alone; a camera that cannot make the prepass
     // keeps whatever the stack has.
-    const bool wantRtAo =
-        rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
+    const bool wantRtAo = rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
     if (wantRtAo) ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
     // Per-pixel ray traced GI (M79-P4b-1) reads the prepass with its normals, from the camera that has the scene's meshes.
     const bool wantRtGiPixel = rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
@@ -2032,7 +2031,8 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     // A view job (a capture, a CameraView, a render target) never uses it: its pyramid could never be ready inside the capture
     // (hiz_submit runs when a frame begins), so the Occluders cull it and no reduce pass or buffer is made for it.
     if (cullable && hizOn && !ctx.plan.gi && !ctx.plan.view) ctx.hiz = hiz_cull(world, fr, meshes);
-    const bool occluded = cullable && !ctx.hiz && ctx.plan.eye < 0 && world.any<Occluder>() && occlude_meshes(world, fr, z01, meshes);
+    const bool occluded =
+        cullable && !ctx.hiz && ctx.plan.eye < 0 && world.any<Occluder>() && occlude_meshes(world, fr, z01, meshes);
     // The Foliage instances (renderer_foliage.h): after the culling, because the foliage culls its own chunks (with the buffer the
     // Occluders just filled) and its items are made visible or not by it.
     if (terrain_on() && (world.any<Foliage>() || foliage.size() != 0)) {

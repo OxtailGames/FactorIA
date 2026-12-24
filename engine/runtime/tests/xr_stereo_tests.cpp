@@ -34,8 +34,8 @@ std::string player(const std::string& transform, const std::string& origin, cons
 
 std::string card(const char* id, const std::string& position, float size) {
     const std::string side = std::to_string(size);
-    return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position +
-           R"(,"scale":[)" + side + "," + side + R"(,0.01]},"MeshRenderer":{"mesh":"cube","color":"#ff2010"}}})";
+    return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position + R"(,"scale":[)" +
+           side + "," + side + R"(,0.01]},"MeshRenderer":{"mesh":"cube","color":"#ff2010"}}})";
 }
 
 struct StereoGame {
@@ -99,7 +99,8 @@ Blob red(const Image& image) {
     Blob out;
     for (int y = 0; y < image.height; ++y)
         for (int x = 0; x < image.width; ++x) {
-            const std::uint8_t* px = image.rgba.data() + (std::size_t(y) * std::size_t(image.width) + std::size_t(x)) * 4;
+            const std::uint8_t* px =
+                image.rgba.data() + (std::size_t(y) * std::size_t(image.width) + std::size_t(x)) * 4;
             if (int(px[0]) - int(px[1]) > 40 && int(px[0]) - int(px[2]) > 40) {
                 out.x += x + 0.5;
                 out.y += y + 0.5;
@@ -188,8 +189,8 @@ TEST_CASE("xr stereo: sides of the field of view that differ lean the picture, a
 }
 
 TEST_CASE("xr stereo: a moved, turned and scaled origin carries both eyes, and their distance grows with it") {
-    StereoGame game(player(R"("position":[10,0,5],"rotation":[0,90,0],"scale":[3,3,3])", "",
-                           card("card", "[0,1.6,-1]", 0.2f)));
+    StereoGame game(
+        player(R"("position":[10,0,5],"rotation":[0,90,0],"scale":[3,3,3])", "", card("card", "[0,1.6,-1]", 0.2f)));
     STEREO_INIT(e, game);
     headset(e);
     Image left, right;
@@ -200,8 +201,8 @@ TEST_CASE("xr stereo: a moved, turned and scaled origin carries both eyes, and t
 }
 
 TEST_CASE("xr stereo: near and far clip of the origin cut both eyes") {
-    StereoGame game(player("", R"("farClip":2)", card("near", "[-0.3,1.6,-1]", 0.2f) + "," +
-                                                     card("far", "[1.5,1.6,-4]", 0.8f)));
+    StereoGame game(
+        player("", R"("farClip":2)", card("near", "[-0.3,1.6,-1]", 0.2f) + "," + card("far", "[1.5,1.6,-4]", 0.8f)));
     STEREO_INIT(e, game);
     headset(e, {{"eyeDistance", 0}});
     Image left;
@@ -209,7 +210,8 @@ TEST_CASE("xr stereo: near and far clip of the origin cut both eyes") {
     CHECK(std::abs(red(left).x - 70.0) < 1.0);  // only the near one is left
 }
 
-TEST_CASE("xr stereo: the window shows an eye, game.screenshot takes either, and xr.stop brings the flat picture back") {
+TEST_CASE(
+    "xr stereo: the window shows an eye, game.screenshot takes either, and xr.stop brings the flat picture back") {
     StereoGame game(player("", "", card("card", "[0,1.6,-1]", 0.2f)));
     STEREO_INIT(e, game);
     e.frame(kDt);
@@ -339,4 +341,28 @@ TEST_CASE("xr stereo: temporal antialiasing keeps a history per eye") {
     CHECK(std::abs(red(right).x - 90.0) < 1.0);
     CHECK(red(left).pixels < 500);  // the card is 20 px: no second one beside it
     CHECK(red(right).pixels < 500);
+}
+
+// A headset's frustum has unequal sides: the screen-space ambient occlusion reads positions through it, so a bare floor
+// stays as unoccluded as through a symmetric one.
+TEST_CASE("xr stereo: ambient occlusion of a flat floor does not darken it through a lopsided eye") {
+    Image with, without;
+    for (const bool ssao : {false, true}) {
+        const std::string head = ssao ? R"(,"PostProcess":{"ssaoEnabled":true,"ssaoIntensity":2})" : "";
+        const std::string floor =
+            R"({"id":"floor","components":{"Transform":{"position":[0,-0.1,-5],"scale":[60,0.2,60]},
+                "MeshRenderer":{"mesh":"cube","color":"#c0c0c0"}}})";
+        StereoGame game(player("", "", floor, head));
+        STEREO_INIT(e, game);
+        headset(e, {{"eyeDistance", 0},
+                    {"rotation", {-35, 0, 0}},
+                    {"fov", {{"left", 55}, {"right", 15}, {"up", 15}, {"down", 55}}}});
+        if (!eye_picture(e, 0, ssao ? with : without)) return;
+    }
+    // The levels it takes away over the whole picture: about 6000 (its rounding), ten times that when the positions are
+    // read as if the frustum were even.
+    long darkened = 0;
+    for (std::size_t i = 0; i < with.rgba.size(); i += 4)
+        darkened += std::abs(int(with.rgba[i]) - int(without.rgba[i]));
+    CHECK(darkened < 20000);
 }

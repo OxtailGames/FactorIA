@@ -1,8 +1,9 @@
 # Headsets (XR)
 
-The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop and moves the scene's
-camera with the player's head. It does not draw to a headset yet, so a game cannot be played in one. Everything below
-has been run only against the simulated runtime of the engine's tests: never against a real runtime or a headset.
+The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
+camera with the player's head and draws the picture of each eye. Those pictures do not reach a headset's display yet, so
+a game cannot be played in one. Everything below has been run only against the simulated runtime of the engine's tests:
+never against a real runtime or a headset.
 
 ## First steps
 
@@ -50,9 +51,29 @@ another. `xr.recenter {}` makes where the player stands and looks the centre.
 
 `XROrigin` also says which centre the runtime is asked for (`space`: `floor`, `stage` or `local` for a seated game),
 the height of the head over a runtime that knows no floor (`heightWithoutFloor`) and, for the eyes, other clip planes
-than the camera's (`nearClip`, `farClip`; nothing reads them until the engine draws to a headset). The command
+than the camera's (`nearClip`, `farClip`), and what the eyes show of the interface and of the screen effects (below).
+The command
 `docs.components {"name": "XROrigin"}` lists every field. A scene with a second `XROrigin`, one with no camera below it, an orthographic head
 camera or an uneven scale says so when it loads and in `factoria validate`.
+
+## Two eyes
+
+While a headset (or `xr.simulate`) is on and the scene has an `XROrigin` with a perspective camera below it, the game is
+drawn once for each eye, and the window shows the left eye, cut to the window's shape, with the screen-space UI over it.
+`game.screenshot {"eye": "left" | "right" | "both"}` takes the eyes' pictures. What one eye needs and the other does not
+is drawn for both: they have the same shadows, levels of detail and exposure.
+
+Not on the eyes:
+
+- The screen-space UI and HUD, unless `XROrigin.uiDistance` is above 0: then they are on a flat panel that many metres
+  in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns.
+- Depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts,
+  because the two pictures would not agree. `XROrigin.screenEffects: true` draws them anyway.
+- Ray tracing and path tracing, occlusion culling (hierarchical, `Occluder`, portals and areas), upscalers, the display
+  screen of `render.screen` and dynamic resolution.
+- The other cameras of the scene: only the player's head is drawn, so there is no split screen.
+
+The editor's view of a scene stays the camera's until you press Play.
 
 ## Testing without a headset
 
@@ -69,7 +90,16 @@ xr.stop {}
 `position` and `rotation` are relative to the `XROrigin`; a `path` walks the head over fixed steps counted from the
 call and is read once per frame (at its last step), so in a window the pose each step gets depends on the frame rate;
 headless and in tests every step is a frame. `state` is `focused`, `visible`, `asleep`, `lost` or `quit`. `room`, `floor`, `eyeDistance`, `fov`, `size` and
-`refreshRate` set the rest (`factoria docs commands`, `xr.simulate`). In Play, while the simulated headset is on and
+`refreshRate` set the rest (`factoria docs commands`, `xr.simulate`). Take a picture of both eyes, with the difference
+between them that gives depth, after a step:
+
+```
+xr.simulate {"position": [0, 1.7, 0], "size": [800, 800]}
+game.step {"frames": 2}
+game.screenshot {"eye": "both"}
+```
+
+In Play, while the simulated headset is on and
 focused, the right mouse button looks, `W A S D` walk inside the room and `Q E` crouch and rise.
 
 ## Recordings, replays and rewind
@@ -128,10 +158,11 @@ because they name code to load.
 | Head and eye poses | simulated | simulated | simulated | not built | not built |
 | `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not built | not built |
 | `xr.simulate` | built | built | built | not run | not run |
+| A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
 | Images in the headset | not built | not built | not built | not built | not built |
 | Controllers, hands, gaze | not built | not built | not built | not built | not built |
 
-A session made today has no images, which only a runtime with the `XR_MND_headless` extension can do. On any other
+A session made today sends no images to the headset, which only a runtime with the `XR_MND_headless` extension can do. On any other
 runtime `xr.info` still answers, without `spaces` and `bounds`.
 
 The player of playable ads has no XR (the feature `XR` of the feature profiles).

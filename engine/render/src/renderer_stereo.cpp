@@ -14,9 +14,9 @@ constexpr int kEyeMin = 16, kEyeMax = 8192;
 
 // What the eyes leave out unless StereoView::screenEffects: each one moves or shades the picture by where a pixel is on the
 // screen, which the two eyes do not share.
-constexpr PostEffect kScreenEffects[] = {PostEffect::DepthOfField,   PostEffect::MotionBlur,          PostEffect::FilmGrain,
-                                         PostEffect::Vignette,       PostEffect::ChromaticAberration, PostEffect::LensDistortion,
-                                         PostEffect::RadialBlur,     PostEffect::SunShafts};
+constexpr PostEffect kScreenEffects[] = {
+    PostEffect::DepthOfField,        PostEffect::MotionBlur,     PostEffect::FilmGrain,  PostEffect::Vignette,
+    PostEffect::ChromaticAberration, PostEffect::LensDistortion, PostEffect::RadialBlur, PostEffect::SunShafts};
 
 }  // namespace
 

@@ -657,3 +657,5 @@ case: xr commands: xr.info says what the runtime and the headset offer, and leav
 case: xr commands: xr.info says why a runtime cannot be used
 # xr_origin_tests.cpp: the XROrigin, xr.simulate and the headset session are Feature::XR, which a playable has not
 file: xr_origin_tests.cpp
+# xr_stereo_tests.cpp: the two eyes of a headset are Feature::XR and Feature::Mesh3D, which a playable has not
+file: xr_stereo_tests.cpp

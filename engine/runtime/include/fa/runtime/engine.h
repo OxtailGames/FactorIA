@@ -603,8 +603,8 @@ private:
     // hold_render_scale (player false) and set_render_scale (player true): validate, set the held scale and the player flag, and apply once;
     // nothing happens when both are as they were.
     bool hold(double scale, bool player, std::string* error);
-    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error,
-                         Image* left = nullptr, Image* right = nullptr);
+    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error, Image* left = nullptr,
+                         Image* right = nullptr);
     std::unique_ptr<Impl> impl_;
 };
 

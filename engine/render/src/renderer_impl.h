@@ -1134,7 +1134,7 @@ struct Renderer::Impl {
         ResourceId ev;
     };
     StereoExposure stereoExposure;
-    ResourceId frameShown;       // build_graph, the last job: the resource that holds its finished picture
+    ResourceId frameShown;          // build_graph, the last job: the resource that holds its finished picture
     DrawContext* hudJob = nullptr;  // plan_job with JobPlan::hudOnly
     bool stereo_prepare(World& world);
     void plan_stereo(World& world, Frame& left, Frame& right, Frame* screen, const std::vector<std::uint64_t>& shows);
@@ -1273,7 +1273,8 @@ struct Renderer::Impl {
         const Target* target = nullptr;
         CustomHistoryFrame history;
         int eye = -1;  // 0 (left) or 1 (right): this camera job draws one eye of a stereo frame
-        bool hudOnly = false;  // no passes: only the screen-space items are made ready (the panel and the mirror of a stereo frame)
+        bool hudOnly =
+            false;  // no passes: only the screen-space items are made ready (the panel and the mirror of a stereo frame)
         // A face of a realtime GI capture (renderer_gi.cpp): the job also draws the depth prepass of its camera twice (the front faces, the back
         // faces) and the "gi-distance" pass turns both into the distance picture `gi->distIndex` of the probe system. `gi->drawn` tells
         // whether it did (a face with no opaque mesh has no picture: every ray of it is maxDistance long).

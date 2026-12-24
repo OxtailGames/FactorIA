@@ -314,15 +314,15 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 const bool filmstrip = a.contains("frames");
                 std::string eye;
                 if (a.contains("eye")) {
-                    if (!a["eye"].is_string() ||
-                        (a["eye"] != "left" && a["eye"] != "right" && a["eye"] != "both"))
+                    if (!a["eye"].is_string() || (a["eye"] != "left" && a["eye"] != "right" && a["eye"] != "both"))
                         throw CommandError("invalid_argument", "eye must be \"left\", \"right\" or \"both\" (at /eye).",
                                            "Example: game.screenshot {\"eye\":\"both\"}");
                     eye = a["eye"].get<std::string>();
                     for (const char* other : {"region", "zoom", "frames"})
                         if (a.contains(other))
                             throw CommandError("invalid_argument",
-                                               std::string("eye and ") + other + " were both given (at /" + other + ").",
+                                               std::string("eye and ") + other + " were both given (at /" + other +
+                                                   ").",
                                                "An eye picture is whole: leave one of the two out.");
                     if (exr)
                         throw CommandError("invalid_argument", "An eye picture is a .png (at /eye).",

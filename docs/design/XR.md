@@ -127,39 +127,52 @@ so the whole of a binding is run without a GPU.
 Tests always name their manifest (`SessionOptions::runtimeManifest`, `set_default_runtime_manifest`): the runtime of the
 machine that runs them is never opened, and `XR_RUNTIME_JSON` is ignored by the elevated processes of some CI runners.
 
-## Two eyes: the plan (not built)
+## Two eyes
 
-Nothing draws in stereo yet. What follows was read from the pass list of the frame graph (`renderer.cpp`, the planning
-of the jobs; `renderer_draw.cpp`, `build_graph`), not checked pass by pass: whoever builds it verifies each row.
+`Renderer::set_stereo` takes a `render::StereoView`: the head camera, each eye's offset, turn and four angles relative
+to it, the size of an eye's image, the clip planes and the panel of the screen-space items. `Engine::Impl::sync_stereo`
+fills it from the session and the active `XROrigin` before every picture; it asks for no stereo in a replay, in the
+editor outside Play, without a tracked head, or without an origin and a head camera under it. The renderer half is
+`renderer_stereo.cpp`. An orthographic head camera is drawn flat, with one warning.
 
-Decided:
+The frame is one frame graph with one job per eye (`camera:0`, `camera:1`), a `screen` job that only makes the
+screen-space items ready, an `eye-copy` pass after each eye, `mirror` (the left eye cropped to the window's shape, the
+screen-space items over it) and one `ui-panel` pass per eye. The eye target is a `Target` per eye (`eyeImage`, display
+values, depth): `eye-copy` and `ui-panel` are the only writers, so a session gives them its swapchain images instead.
+`Mat4::frustum_angles` builds the projections. The second eye declares the same resource names, told apart by
+`FrameGraph::set_resource_suffix`.
 
-- An XR view is the head camera planned twice, inside the same frame graph as split screen and `CameraView`: one scene
-  gather, one set of shadow maps and probes, one culling volume that holds both eyes, level of detail measured from the
-  head.
-- Projections are built from the four angles of each eye, in both depth ranges (a `Mat4` next to the symmetric one,
-  tested against it).
-- The renderer draws each eye into an image of its own behind a small interface (the eye target), which the swapchains
-  of a session replace. The size is the session's times a render scale.
-- Histories are keyed by camera today (`prevViewProj`, `TaaFx`, the denoisers, the upscalers, the occlusion pyramid,
-  all by `Entity::bits()`): in stereo the key takes the eye as well. Exposure and the bloom threshold stay one for both.
-- Screen-space UI is on neither eye: a panel at a set distance in front of the origin.
+One culling camera, `stereoFrame->cull`, has the head's orientation, a frustum that holds what both eyes see and its
+apex a little behind the head. Whatever chooses *what* is drawn reads it: the 2D gather, the mesh gather, culling and
+batching, levels of detail, the lights, the decals, the shadow cascades and the cascade a pixel picks. So no object,
+level or cascade differs between the eyes. Billboards face it too.
 
-| Pass or use of the camera | In stereo |
+| Pass or use of the camera | In two eyes |
 |---|---|
-| Scene gather, skinning, particles, streaming, level of detail | once, from the head |
-| `shadow`, `light-cookies`, `sky-env`, probes, probe GI | once (cascades fitted to the volume of both eyes) |
-| `sky-view` | once, from the head |
+| `RenderScene` build, 2D gather, probes and probe GI, render targets, `CameraView` | once |
+| `shadow`, `light-cookies`, `sky-env`, `sky-view` | once, read by both eyes |
+| Mesh gather, culling, batching, lights and decals | twice on the CPU, both times with the culling camera |
+| Level of detail cross-fades | one state; the second eye lets no time pass |
 | `light-buffer`, 2D lighting and GI2D | per eye (screen space of the view) |
 | `prepass`, `velocity`, `quad-velocity`, `quad-reactive`, `gbuffer`, main pass, outline coverage, water | per eye |
-| `vol-march`, SSAO, SSR, fog, underwater, subsurface, bloom, custom post | per eye |
-| Ray traced shadows, reflections, AO and pixel GI with their denoisers | per eye, a history each |
-| TAA | per eye, a history each |
-| Auto exposure | once, both eyes get the same value |
-| Hierarchical occlusion | to decide: per eye, or off (one eye's result must not cull for the other) |
-| `CameraView` and render targets | once; a planar mirror computed for the head is wrong in stereo: off, with a warning |
-| Motion blur, depth of field, film grain, chromatic aberration, vignette, lens flares, light shafts | off by default |
-| Dynamic resolution, upscalers, frame generation | off by default |
-| Noise and dithering of screen effects | the same seed in both eyes |
-| Billboards | face the head, not the eye |
-| Screen-space UI and HUD | the mirror window only |
+| `vol-march`, SSAO, SSR, fog, underwater, subsurface, bloom, custom post, colour filter | per eye |
+| TAA, motion vectors, scene effect, custom pass and GI2D histories | per eye (`history_key`) |
+| Auto exposure | metered and adapted on the left eye, used by both |
+| Depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur, sun shafts | off unless `XROrigin.screenEffects` |
+| Hierarchical occlusion, `Occluder` culling, portal and area culling | off: what one point does not see an eye may |
+| Ray traced shadows, reflections, AO, GI, translucency and the path tracer | off |
+| Upscalers, frame generation, display screen (`render.screen`), dynamic resolution | off |
+| Screen-space UI and HUD | the window, and the panel when `XROrigin.uiDistance` is above 0 |
+
+SSAO rebuilds view positions from the depth, so it takes the frustum's lean (`SsaoCamera::leanX/leanY`); a new effect
+that does the same must too.
+
+Not built or not checked:
+
+- The images reach no headset: `game.screenshot` (`eye`) and `Engine::capture_eyes` read them. Waiting for the display,
+  the swapchains and their formats come with the session's graphics binding.
+- Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
+- No single pass for both eyes (multiview or instanced stereo): the draw calls of an eye's passes are made twice.
+- The design size (queries, input, the layout of screen items) stays the window's.
+- The engine has no planar mirror. A game's own, rendered from the head camera into a texture, is the same in both eyes.
+- Losing the graphics device while two eyes are drawn has no test. The two-eye tests have run on Metal only.

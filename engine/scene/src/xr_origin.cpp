@@ -132,10 +132,11 @@ void register_xr_origin_components(TypeRegistry& r) {
         .field("farClip", &XROrigin::farClip,
                "Far clip of the two eyes, metres (times the origin's scale); 0 = the camera's.")
         .range(0, 100000)
-        .field("uiDistance", &XROrigin::uiDistance,
-               "Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as "
-               "wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin "
-               "and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).")
+        .field(
+            "uiDistance", &XROrigin::uiDistance,
+            "Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as "
+            "wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin "
+            "and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).")
         .range(0, 100)
         .field("screenEffects", &XROrigin::screenEffects,
                "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "

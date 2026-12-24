@@ -2099,8 +2099,8 @@ void Renderer::update(World& world) {
     im.watch_world(world);  // before the cameras: a rebase between two frames has already moved them
     // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
     // picture is placed (the screen places the low-resolution picture itself).
-    im.screenLive = !im.stereoView && im.screen.mode != render::ScreenMode::None && !im.screenBroken &&
-                    im.gpu.screen_ready();
+    im.screenLive =
+        !im.stereoView && im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
     // Its images are made now, not when the picture is drawn: the cameras hand their colour filter to the screen pass, and a screen that cannot be
     // made leaves the filter with them (the picture is drawn without the screen, the filter included).
     if (im.screenLive && !im.screen_reserve()) im.screenLive = false;
