@@ -17,6 +17,7 @@
 #include "fa/platform/speech.h"
 #include "fa/render/renderer.h"
 #include "fa_test_paths.h"
+#include "script_arena_env.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components_world.h"
 #include "fa/scene/world_snapshot.h"
@@ -130,6 +131,7 @@ struct RewindProject {
 };
 
 struct Game {
+    ScriptArenaOn arena;
     RewindProject project;
     Engine e;
     explicit Game(const std::string& jobThreads = "", const std::function<void(const RewindProject&)>& edit = {}) {
@@ -347,7 +349,7 @@ void rewind_at_random(bool uneven) {
         CHECK(back["step"] == target);
         REQUIRE(e.fixed_step_index() == target);
         // The one thing a rewind adds to the game: the "restored" event, until the next frame hands it to the scripts.
-        CHECK(std::erase_if(e.world().events().game, [](const GameEvent& g) { return g.name == "app.restored"; }) == 1);
+        CHECK(std::erase_if(e.world().events().game, [](const GameEvent& ev) { return ev.name == "app.restored"; }) == 1);
         CHECK(state_of(e).world == state.world);
         CHECK(state_of(e).physics == state.physics);
         CHECK(state_of(e).crowd == state.crowd);
@@ -565,6 +567,21 @@ export default class Game extends Behaviour {
 }
 )JS";
 
+// One loop gives way to another of the same clip; the second is stopped later, by its id.
+const char* kCrossfadeScript = R"JS(
+import { Behaviour, audio } from "factoria";
+export default class Game extends Behaviour {
+    onStart() { this.count = 0; }
+    onFixedUpdate() {
+        ++this.count;
+        if (this.count === 5) this.a = audio.play("tone.wav", { loop: true });
+        if (this.count === 40) this.b = audio.play("tone.wav", { loop: true });
+        if (this.count === 45) audio.stop(this.a);
+        if (this.count === 70) audio.stop(this.b);
+    }
+}
+)JS";
+
 const char* kOutsideScript = R"JS(
 import { Behaviour, fa, ui } from "factoria";
 export default class Game extends Behaviour {
@@ -633,6 +650,17 @@ TEST_CASE("rewind: a loop started after the key plays on without a cut") {
     const Json after = e.audio().active_voices();
     REQUIRE(after.size() == 1);
     CHECK(after[0]["id"] == before[0]["id"]);
+}
+
+TEST_CASE("rewind: a loop of the capture does not take the voice of the one that replaced it") {
+    Game g("", with_sound(R"({"rewind": {"seconds": 30, "every": 30}})", kCrossfadeScript));
+    Engine& e = g.e;
+    e.step(60);
+    REQUIRE(e.audio().active_voices().size() == 1);
+    call_ok(e, "play.restore", {{"step", 50}});
+    CHECK(e.audio().active_voices().size() == 1);
+    e.step(30);  // the script still holds the voice that plays
+    CHECK(e.audio().active_voices().size() == 0);
 }
 
 TEST_CASE("engine snapshot: a loop started again keeps its place in space") {
@@ -712,7 +740,7 @@ TEST_CASE("rewind ring: part of a frame that a rewind stopped in is replayed by 
     const auto frame = [&e] { e.frame(3 * kFixedDt + kFixedDt * 1e-3); };
     const auto rewind = [&e](std::uint64_t step) {
         call_ok(e, "play.restore", Json::object({{"step", step}}));
-        std::erase_if(e.world().events().game, [](const GameEvent& g) { return g.name == "app.restored"; });
+        std::erase_if(e.world().events().game, [](const GameEvent& ev) { return ev.name == "app.restored"; });
         REQUIRE(e.fixed_step_index() == step);
     };
     std::map<std::uint64_t, State> seen;

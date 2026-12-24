@@ -10,6 +10,7 @@
 #include "fa/runtime/snapshot.h"
 #include "fa/runtime/weather_audio.h"
 #include "fa/scene/weather.h"
+#include "script_arena_env.h"
 
 using namespace fa;
 namespace stdfs = std::filesystem;
@@ -247,6 +248,7 @@ TEST_CASE("weather audio: the thunder follows the Weather's strength at the came
 }
 
 TEST_CASE("weather audio: a restore neither doubles the bed nor takes it for a sound of the game's") {
+    const ScriptArenaOn arena;
     TempProject p("restore");
     Engine e;
     std::string err;
