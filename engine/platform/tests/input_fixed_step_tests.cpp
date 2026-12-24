@@ -2,6 +2,7 @@
 #include <doctest.h>
 
 #include "fa/platform/input.h"
+#include "fa/platform/input_state.h"
 
 using namespace fa;
 
