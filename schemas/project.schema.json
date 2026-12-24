@@ -48,12 +48,24 @@
       "description": "A headset (VR or AR), docs/XR.md. The scene's XROrigin says where the player stands.",
       "properties": {
         "start": {
-          "enum": ["off", "auto", "required"],
+          "enum": [
+            "off",
+            "auto",
+            "required"
+          ],
           "description": "Default \"off\": nothing of a headset is loaded until a script or a command asks (xr.start). \"auto\": the game looks for one at its first frame and runs on the screen when there is none. \"required\": without one the game closes and says why. Only a game with a window starts one (never the editor, factoria test or a headless run)."
         },
         "pauseUnfocused": {
           "type": "boolean",
           "description": "Default true. While a headset is on and the game is not focused (taken off, a system menu over it) the game clock stands still; time.scale is not touched and game.on(\"xrState\") says what happened. Set false to decide in that handler."
+        },
+        "handsAsControllers": {
+          "type": "boolean",
+          "description": "Default true. A tracked bare hand presses the controllers' controls: its pinch is the trigger and its fist the grip, so a game made for controllers plays with hands. Set false when the game reads the hands itself (game.xr)."
+        },
+        "eyeGaze": {
+          "type": "boolean",
+          "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
         }
       },
       "additionalProperties": false
@@ -2187,7 +2199,11 @@
         },
         "licenseCheck": {
           "type": "string",
-          "enum": ["error", "warn", "off"],
+          "enum": [
+            "error",
+            "warn",
+            "off"
+          ],
           "default": "error",
           "description": "What an export does with the licences of the assets (the check of assets.check_licenses, the game counted as sold). \"error\" (the default) stops the export, listing the assets, when an asset's licence does not allow a game that is sold (a non-commercial one such as CC-BY-NC-4.0); \"warn\" reports those in the export's warnings and goes on; \"off\" does not check at all. In every mode but \"off\", an asset with no provenance record or no licence, a licence text that is not an SPDX id, a credit the licence asks for that has no author or attribution, and share-alike or no-derivatives licences are warnings, never errors, so a game made before licences were recorded still exports. See docs/EXPORTING.md, \"Asset source and licence check\"."
         },
@@ -2242,13 +2258,21 @@
           "properties": {
             "quantize": {
               "type": "string",
-              "enum": ["auto", "on", "off"],
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
               "default": "auto",
               "description": "KHR_mesh_quantization: static positions as int16 (one scale for the three axes and an offset, which the node or a child node carries), normals as 8 bit octahedral when compress is on (int16 normalised without it), UVs as unorm16, colours and skin weights as unorm8. Loses a little precision (positions: half of largest extent/65535 on every axis). Skinned, morphed and instanced meshes keep float positions; UVs, colours and normals that do not fit stay floats; a mesh on a node with children, animation or a skin joint gets a child node. auto: on for android, ios and web; off for windows, macos and linux."
             },
             "compress": {
               "type": "string",
-              "enum": ["auto", "on", "off"],
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
               "default": "auto",
               "description": "EXT_meshopt_compression: vertex and index streams through the meshoptimizer codecs (lossless on its own). auto: on for every platform."
             }

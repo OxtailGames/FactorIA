@@ -127,6 +127,33 @@ so the whole of a binding is run without a GPU.
 Tests always name their manifest (`SessionOptions::runtimeManifest`, `set_default_runtime_manifest`): the runtime of the
 machine that runs them is never opened, and `XR_RUNTIME_JSON` is ignored by the elevated processes of some CI runners.
 
+## Controllers, hands and gaze
+
+| File | What it holds |
+|---|---|
+| `include/fa/platform/openxr_input.h` | actions, spaces, hand tracking and haptics of OpenXR, declared by hand |
+| `src/xr/xr_input.*` (`SessionInput`) | the one action set, the suggested bindings, the spaces, hand trackers, haptics |
+| `include/fa/platform/xr_hands.h` | gestures, the hand made by code, quantisation and the packed joints |
+| `engine/runtime/src/xr_hand_look.*` | the capsule hand, and the joints given to a skinned model's bones |
+| `engine/platform/src/input.cpp` | the binding names and what each reads |
+
+The actions are made from the controls the engine offers, never from the game's names, and attached once per session,
+so rebinding needs no new session. A runtime refuses a whole profile for one path the profile lacks: the table in
+`SessionInput::suggest` follows the specification's, and the simulated runtime checks every path against its profile.
+An inactive action reads zero; without focus everything is released.
+
+A hand is filled in this order: the controller's actions, the joints, `complete_hand` (pinch and fist as trigger and
+grip, aim from the joints), `quantise_hand`. The quantised values are what the step and the recording get, so a replay
+reads exactly what the game read. Joints travel packed (`encode_joints`) and only when the hand changes.
+
+Poses reach entities as the head does: `xr_apply_tracked` writes the step's sample into `Transform` before each step,
+`xr_draw_late` gives the frame's pose to `World::set_drawn_pose`, which only the renderer reads and no snapshot holds.
+The capsule hand is a hidden mesh with an id made from the entity (`MeshStore::put_hidden`), so two runs name it the
+same; it is rebuilt when the joints move or the stored version is not the component's. A skinned hand is posed after
+the Animator and before bone constraints.
+
+`game.xr` and `XRTracked` read `Input`'s `Tracking`, never the session: they work the same in a replay.
+
 ## Two eyes
 
 `Renderer::set_stereo` takes a `render::StereoView`: the head camera, each eye's offset, turn and four angles relative

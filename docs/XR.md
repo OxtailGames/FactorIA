@@ -1,9 +1,9 @@
 # Headsets (XR)
 
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
-camera with the player's head and draws the picture of each eye. Those pictures do not reach a headset's display yet, so
-a game cannot be played in one. Everything below has been run only against the simulated runtime of the engine's tests:
-never against a real runtime or a headset.
+camera with the player's head, draws the picture of each eye and reads the controllers, the hands and the eyes. Those
+pictures do not reach a headset's display yet, so a game cannot be played in one. Everything below has been run only
+against the simulated runtime of the engine's tests: never against a real runtime or a headset.
 
 ## First steps
 
@@ -76,6 +76,114 @@ Not on the eyes:
 
 The editor's view of a scene stays the camera's until you press Play.
 
+## Controllers and hands
+
+### Actions
+
+The headset's controls are bindings of the engine's input, like keys and pad buttons: `input.actions` of
+`factoria.json`, `input.rebind`, `game.input` in tests. A game made for a keyboard or a pad plays in a headset by adding
+names to its actions:
+
+```json
+"input": {"actions": {
+  "jump": ["Space", "GamepadA", "XRRightPrimary"],
+  "fire": ["MouseLeft", "GamepadRightTrigger", "XRRightTrigger"],
+  "move_left": ["A", "GamepadLeftStickLeft", "XRLeftStickLeft"]
+}}
+```
+
+Every name is `XRLeft...` or `XRRight...` followed by the control, and says where it is, not what a maker prints on it:
+
+| Control | Value | Note |
+|---|---|---|
+| `Trigger`, `Grip` | 0..1 | past the deadzone, rescaled |
+| `StickLeft`, `StickRight`, `StickUp`, `StickDown` | 0..1 | thumbstick, radial deadzone |
+| `PadLeft`, `PadRight`, `PadUp`, `PadDown` | 0..1 | trackpad |
+| `Primary`, `Secondary` | 0 or 1 | the lower and upper face buttons: A and B on the right, X and Y on the left |
+| `StickClick`, `PadClick`, `Menu` | 0 or 1 | |
+| `TriggerTouch`, `StickTouch`, `PadTouch`, `PrimaryTouch`, `SecondaryTouch`, `ThumbrestTouch` | 0 or 1 | a finger resting |
+
+A control the controller does not have reads 0. For local players (`input.player(i)`) the headset belongs to player 0,
+in the `"pad"` family of its bindings, and rebinding that family replaces pad and headset names together. Chords (`"Ctrl+..."`)
+do not take headset names. An action is released, with its `released`, when the headset's session loses the focus or a
+controller sleeps or is lost; nothing stays held.
+
+The engine suggests bindings to the runtime for these interaction profiles, and `xr.info` says which one each hand has:
+
+| Profile | What it lacks |
+|---|---|
+| Oculus Touch, Meta Touch Plus and Touch Pro (the last two when the runtime offers their extensions) | trackpad; `Menu` on the right |
+| Valve Index | `Menu` |
+| HTC Vive | stick, face buttons, touches but the trackpad's; `Grip` is 0 or 1 |
+| Windows Mixed Reality | face buttons, touches but the trackpad's; `Grip` is 0 or 1 |
+| Khronos simple controller | everything but `Trigger` (0 or 1) and `Menu` |
+
+A controller of another make works when the runtime maps one of these onto it.
+
+### Poses in the scene
+
+A pose is not a binding. `XRTracked` keeps an entity at a hand or at the gaze, and `XRHand` shows the hand itself; both
+go below the `XROrigin`:
+
+```json
+{"id": "player", "components": {"Transform": {}, "XROrigin": {}}, "children": [
+  {"id": "head", "components": {"Transform": {}, "Camera": {"projection": "perspective"}}},
+  {"id": "wand", "components": {"Transform": {}, "XRTracked": {"track": "rightHand", "pose": "aim"},
+                                "MeshRenderer": {"mesh": "cube"}}},
+  {"id": "leftHand", "components": {"Transform": {}, "XRHand": {"hand": "left"}}},
+  {"id": "rightHand", "components": {"Transform": {}, "XRHand": {"hand": "right"}}}
+]}
+```
+
+- `XRTracked` `track` is `leftHand`, `rightHand` or `gaze`; `pose` is `grip` (where the hand holds: a tool, a controller
+  model), `aim` (the pointing ray, along -Z), `palm` or `poke` (the tip of the index finger). `whenLost` keeps the
+  entity where it was (`hold`, default) or makes it inactive until the pose is back (`hide`).
+- The engine writes `position` and `rotation`, never scale, at every step before scripts run, so physics and scripts
+  read them; don't move these entities yourself. Drawing uses the newest pose of the frame, without writing the World.
+- `XRHand` with no `Animator` draws a hand of capsules that the engine builds, in the entity's `MeshRenderer` (give it
+  one to choose the material). With an `Animator` whose model is a skinned hand, the bones follow the 26 tracked joints:
+  the engine reads the usual names of the fingers and joints, and `bones` maps the ones it does not know. It brings no
+  hand model. With `controllers` (default) a hand is also shown around a held controller, closing with the trigger and
+  grip.
+
+### Scripts
+
+```js
+import { game, input } from "factoria";
+const hand = game.xr.hand("right");            // source, grip, aim, palm, poke, trigger, gripValue, stick, pinch, grab...
+if (hand.grip) spawnAt(hand.grip.position, hand.grip.velocity);   // world space; throwing needs the velocity
+const tip = game.xr.joint("right", "indexTip"); // null without a tracked hand; game.xr.jointNames lists them
+const looking = game.xr.gaze;                   // null while unknown
+input.rumble("right", 0.6, 0.1);                // amplitude 0..1, seconds, optional frequency in Hz
+```
+
+`game.xr.head` and `game.xr.state` say what the step knows of the headset. `input.stopRumble("right")` stops a
+vibration, `game.xr.haptic(side, amplitude, seconds, frequency?)` is the same as `input.rumble` with a hand. Nothing
+vibrates while the session has no focus or the game holds the time it paused itself. In a test `game.haptics()` lists the
+requests.
+
+### Bare hands
+
+When the runtime offers hand tracking (`XR_EXT_hand_tracking`) and a hand holds no controller, the hand is the input
+(`source` is `"hand"`): pinching thumb and index is the trigger, closing the fist is the grip, and the aim ray and poke
+point are made from the joints when the runtime gives none. So a game made for controllers can be played with hands.
+`"xr": {"handsAsControllers": false}` turns the pinch and fist off; the joints and `game.xr.hand(side).pinch` and `grab`
+still say what the hand does.
+
+### Gaze
+
+Where the eyes look is personal data and many stores and Android ask the player for permission, so the engine asks for
+it only when `factoria.json` says `"xr": {"eyeGaze": true}`. It is a pose (`XRTracked` `gaze`, `game.xr.gaze`) that may
+be unknown; `xr.info` says when it is refused and why. The gaze is never written to a recording.
+
+## Multiplayer
+
+The headset, its hands and its gaze are input of the player's own machine, like the keyboard: nothing of them is sent
+by itself. Only the local player's entity should carry an `XROrigin`. To show a player's head and hands to the others,
+copy what `XRTracked` writes into plain entities with a `Networked` component, whose `Transform` replicates. Fingers are
+not replicated: send what the others should see (the trigger and grip, a gesture) as script fields and animate the
+avatar's hands from them.
+
 ## Testing without a headset
 
 `xr.simulate` is a headset made of commands (from the CLI, MCP, the editor, or a test with `fa.call`). From then on the
@@ -101,13 +209,30 @@ game.screenshot {"eye": "both"}
 ```
 
 In Play, while the simulated headset is on and
-focused, the right mouse button looks, `W A S D` walk inside the room and `Q E` crouch and rise.
+focused, the right mouse button looks, `W A S D` walk inside the room and `Q E` crouch and rise. Holding `Z` (left hand)
+or `C` (right hand) the mouse moves that hand, the wheel takes it nearer or further and the left and right mouse buttons
+are its trigger and grip.
+
+Controllers and bare hands are part of the same call, and a `path` moves them:
+
+```
+xr.simulate {"hands": {"right": {"position": [0.2, 1.3, -0.4], "trigger": 1, "buttons": ["primary"]},
+                       "left": {"source": "hand", "gesture": "pinch"}}}
+xr.simulate {"path": [{"step": 30, "hands": {"right": {"position": [0.2, 1.5, -0.6]}}}]}
+xr.simulate {"gaze": {"lookAt": [0, 1, -2]}}
+```
 
 ## Recordings, replays and rewind
 
-The pose of the head is an input of the game, like a key. `input.record` writes it, `factoria run --input` plays it with
-no headset and no runtime, and `play.restore` goes back through it. A test made from a session with `play.to_test`
-does not replay headset poses yet (it says so): in a test, move the head with `fa.call("xr.simulate", {...})`, which
+The pose of the head is an input of the game, like a key, and so are the controls, poses, velocities and joints of the
+hands. `input.record` writes them (a hand only when it changes, its joints to a tenth of a millimetre; a recording with
+two hands in it takes about 560 bytes a frame), `factoria run --input` plays them with no headset and no runtime, and `play.restore` goes
+back through them. The gaze is the exception: it is never written to a file, so a replay reads it as unknown, and a
+game whose state depends on where the player looks does not replay the same. A rewind does keep the gaze, which stays in
+memory.
+
+A test made from a session with `play.to_test`
+does not replay headset input yet (it says so): in a test, move the head with `fa.call("xr.simulate", {...})`, which
 `factoria test` takes off again between tests.
 
 In a replay no command touches a headset or a runtime: `xr.start` succeeds if the recording has one and fails as it
@@ -161,7 +286,7 @@ because they name code to load.
 | `xr.simulate` | built | built | built | not run | not run |
 | A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
 | Images in the headset | not built | not built | not built | not built | not built |
-| Controllers, hands, gaze | not built | not built | not built | not built | not built |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not built | not built |
 
 A session made today sends no images to the headset, which only a runtime with the `XR_MND_headless` extension can do. On any other
 runtime `xr.info` still answers, without `spaces` and `bounds`.

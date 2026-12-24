@@ -182,6 +182,9 @@ when a loop needs it many times.
   On phones the `TouchStick` and `TouchButton` components draw an on-screen pad whose fingers feed the same gamepad
   bindings, so these actions work there unchanged (docs/MOBILE.md, "On-screen gamepad"); `gamepad(index)` does not
   list it, and fingers on it are not in `touches`.
+- Headset controllers and hands: bind `"XRRightTrigger"`, `"XRRightPrimary"`, `"XRLeftStickLeft"`... in
+  `input.actions`; player 0 reads them in the `"pad"` family. Poses, joints and haptics are `game.xr` and
+  `input.rumble("left" | "right", amplitude, seconds, frequency?)` (docs/XR.md, "Controllers and hands").
 - Local players: `player(i)` (0..3) is one person's view of the same actions, for games where two to four people share the
   machine, each on their own pad and/or part of the keyboard. `player(i).use({ pad: 0, keys: "left" })` gives the player
   devices (every field is optional; `use()` takes them all away; a player with no device reads nothing). `pad` is a gamepad
