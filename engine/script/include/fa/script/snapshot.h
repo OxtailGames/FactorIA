@@ -51,9 +51,9 @@ struct ScriptSnapshotAccess {
     // was called before the scripts started.
     static bool available(const ScriptSystem& scripts);
 
-    // Between frames only. The first capture starts the record of what arrives from outside. Refused, changing nothing,
-    // when there is no arena, a debugger is attached, a script is running, or a tilemap.generate or level.assemble is
-    // still running (its solver is outside the heap).
+    // Between calls into the scripts (between frames or between two fixed steps). The first capture starts the record of
+    // what arrives from outside. Refused, changing nothing, when there is no arena, a debugger is attached, a script is
+    // running, or a tilemap.generate or level.assemble is still running (its solver is outside the heap).
     static Result<void> capture(ScriptSystem& scripts, ScriptImage& into);
 
     // Puts back what `image` holds. Refused, changing nothing, when the image is of another runtime, a module or a tool
