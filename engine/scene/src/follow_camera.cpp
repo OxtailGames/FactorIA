@@ -46,7 +46,8 @@ void register_follow_camera_components(TypeRegistry& r) {
                "Chase: 0 looks where the target points, 1 where it moves (a drifting car or boat); between, a blend. "
                "Below 2 m/s the target's own direction counts.")
         .range(0, 1)
-        .field("yaw", &FollowCamera::yaw, "Degrees the camera is turned round the target: added to chase, all of orbit.")
+        .field("yaw", &FollowCamera::yaw,
+               "Degrees the camera is turned round the target: added to chase, all of orbit.")
         .field("pitch", &FollowCamera::pitch, "Orbit: degrees the camera looks down (positive is from above), -80..80.")
         .range(-80, 80)
         .field("inputActions", &FollowCamera::inputActions,

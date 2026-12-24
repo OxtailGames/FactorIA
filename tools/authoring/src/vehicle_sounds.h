@@ -10,10 +10,10 @@
 namespace fa::authoring {
 
 struct VehicleSound {
-    std::string path;    // project-relative .wav
-    const char* field;   // the VehicleEffects field it goes in; "engineLoops" for the engine's
-    float rpm = 0.0f;    // engine loops only
-    Json patch;          // the sfx patch it is rendered from
+    std::string path;      // project-relative .wav
+    const char* field;     // the VehicleEffects field it goes in; "engineLoops" for the engine's
+    float rpm = 0.0f;      // engine loops only
+    Json patch;            // the sfx patch it is rendered from
     float overlap = 0.0f;  // seconds crossfaded to make it loop (0 = a one-shot)
     bool noise = false;    // a noise loop crossfades at equal power
 };

@@ -38,14 +38,14 @@ struct FollowCamera {
     float returnSmoothing = 0.4f;
     // State (everything the next step depends on)
     bool started = false;
-    Vec3 arm;          // how far the followed point trails the target
-    Vec3 armSpeed;     // ... and how fast it moves against it
-    Vec3 angles;       // heading (deg), pitch (deg), distance kept by the obstacle test (m)
+    Vec3 arm;       // how far the followed point trails the target
+    Vec3 armSpeed;  // ... and how fast it moves against it
+    Vec3 angles;    // heading (deg), pitch (deg), distance kept by the obstacle test (m)
     Vec3 angleSpeed;
-    Vec3 lead;         // the smoothed look-ahead
+    Vec3 lead;  // the smoothed look-ahead
     Vec3 leadSpeed;
-    Vec3 lastTarget;   // the target's position at the step before
-    Vec3 velocity;     // the target's velocity
+    Vec3 lastTarget;       // the target's position at the step before
+    Vec3 velocity;         // the target's velocity
     float baseFov = 0.0f;  // the camera's own fov, 0 = not read yet
 };
 

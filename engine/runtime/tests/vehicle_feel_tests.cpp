@@ -40,15 +40,15 @@ Json car_node(const Json& effects, const Json& vehicleFields = Json::object()) {
     const double low = preset.clearance, high = preset.size.y, middle = 0.5 * (low + high);
     Json vehicle = tuning.vehicle;
     vehicle.update(vehicleFields);
-    Json components = Json::object(
-        {{"Transform", Json::object()},
-         {"RigidBody3D", Json::object({{"type", "dynamic"},
-                                       {"mass", preset.mass},
-                                       {"centerOfMass", vec(0, double(preset.comHeight) - middle, 0)}})},
-         {"Collider3D", Json::object({{"shape", "box"},
-                                      {"size", vec(preset.size.x, high - low, preset.size.z)},
-                                      {"offset", vec(0, middle, 0)}})},
-         {"Vehicle", vehicle}});
+    Json components =
+        Json::object({{"Transform", Json::object()},
+                      {"RigidBody3D", Json::object({{"type", "dynamic"},
+                                                    {"mass", preset.mass},
+                                                    {"centerOfMass", vec(0, double(preset.comHeight) - middle, 0)}})},
+                      {"Collider3D", Json::object({{"shape", "box"},
+                                                   {"size", vec(preset.size.x, high - low, preset.size.z)},
+                                                   {"offset", vec(0, middle, 0)}})},
+                      {"Vehicle", vehicle}});
     if (!effects.is_null()) components["VehicleEffects"] = effects;
     Json children = Json::array();
     int n = 0;
@@ -249,10 +249,10 @@ TEST_CASE("vehicle feel: dirt raises dust, budgeted by distance to the camera") 
     Json dirt = ground_node();
     dirt["components"]["Collider3D"]["surface"] = "dirt";
     const auto particles = [&](double cameraZ) {
-        const Json camera = Json::object(
-            {{"id", "cam"},
-             {"components", Json::object({{"Transform", Json::object({{"position", vec(0, 3, cameraZ)}})},
-                                          {"Camera", Json::object({{"projection", "perspective"}})}})}});
+        const Json camera =
+            Json::object({{"id", "cam"},
+                          {"components", Json::object({{"Transform", Json::object({{"position", vec(0, 3, cameraZ)}})},
+                                                       {"Camera", Json::object({{"projection", "perspective"}})}})}});
         Game g({dirt, car_node(Json::object()), camera});
         g.skid();
         std::size_t n = 0;

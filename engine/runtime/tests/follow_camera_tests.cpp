@@ -23,16 +23,16 @@ Json vec(double x, double y, double z) { return Json::array({x, y, z}); }
 Json camera_node(const Json& fields = Json::object()) {
     Json follow = Json::object({{"target", "hero"}});
     follow.update(fields);
-    return Json::object({{"id", "cam"},
-                         {"components", Json::object({{"Transform", Json::object()},
-                                                      {"Camera", Json::object({{"projection", "perspective"},
-                                                                               {"fov", 60}})},
-                                                      {"FollowCamera", follow}})}});
+    return Json::object(
+        {{"id", "cam"},
+         {"components", Json::object({{"Transform", Json::object()},
+                                      {"Camera", Json::object({{"projection", "perspective"}, {"fov", 60}})},
+                                      {"FollowCamera", follow}})}});
 }
 
 Json hero_node(double z = 0.0) {
-    return Json::object({{"id", "hero"},
-                         {"components", Json::object({{"Transform", Json::object({{"position", vec(0, 0, z)}})}})}});
+    return Json::object(
+        {{"id", "hero"}, {"components", Json::object({{"Transform", Json::object({{"position", vec(0, 0, z)}})}})}});
 }
 
 struct Game {
@@ -76,7 +76,8 @@ struct Game {
 
 }  // namespace
 
-TEST_CASE("follow camera: it stands at its offset, keeps the distance at a steady speed and lets the target pull ahead") {
+TEST_CASE(
+    "follow camera: it stands at its offset, keeps the distance at a steady speed and lets the target pull ahead") {
     Game g({hero_node(), camera_node(Json::object({{"lookAhead", 0}, {"speedFov", 20}, {"speedFovAt", 12}}))});
     g.e.step(2);
     CHECK(g.gap().x == doctest::Approx(0.0).epsilon(0.001));
@@ -128,8 +129,8 @@ TEST_CASE("follow camera: chase comes round behind, orbit and fixed stay where t
         other.e.step(60);
         CHECK(other.gap().z == doctest::Approx(6.0));
     }
-    Game round({hero_node(), camera_node(Json::object({{"mode", "orbit"}, {"yaw", 90}, {"pitch", 45},
-                                                      {"offset", vec(0, 0, 10)}}))});
+    Game round({hero_node(),
+                camera_node(Json::object({{"mode", "orbit"}, {"yaw", 90}, {"pitch", 45}, {"offset", vec(0, 0, 10)}}))});
     round.e.step(2);
     CHECK(round.gap().x == doctest::Approx(7.071).epsilon(0.01));
     CHECK(round.gap().y == doctest::Approx(7.071).epsilon(0.01));

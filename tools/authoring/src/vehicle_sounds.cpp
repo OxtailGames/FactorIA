@@ -53,8 +53,12 @@ VehicleSound engine(const std::string& preset, const char* which, float rpm, int
     Json layers = {tone_layer("saw", fire, 0.55, bright), tone_layer("square", beat, 0.2, bright * 0.5),
                    tone_layer("sine", fire, 0.6, 4000.0), tone_layer("triangle", fire * 2.0, 0.25, bright),
                    std::move(breath)};
-    return {std::format("assets/audio/vehicles/{}_engine_{}.wav", preset, which), "engineLoops", rpm,
-            patch_of(length, std::move(layers), -19.0), 0.15f, false};
+    return {std::format("assets/audio/vehicles/{}_engine_{}.wav", preset, which),
+            "engineLoops",
+            rpm,
+            patch_of(length, std::move(layers), -19.0),
+            0.15f,
+            false};
 }
 
 VehicleSound shared(const char* name, const char* field, Json patch, float overlap, bool noise) {
@@ -64,8 +68,10 @@ VehicleSound shared(const char* name, const char* field, Json patch, float overl
 }  // namespace
 
 std::vector<VehicleSound> vehicle_sounds(const std::string& preset, float maxRpm) {
-    const int cylinders = preset == "kart" ? 1 : preset == "motorbike" ? 2 : preset == "lorry" ||
-                          preset == "sportsCar" || preset == "offRoad" ? 6 : 4;
+    const int cylinders = preset == "kart"                                                    ? 1
+                          : preset == "motorbike"                                             ? 2
+                          : preset == "lorry" || preset == "sportsCar" || preset == "offRoad" ? 6
+                                                                                              : 4;
     const float top = std::clamp(std::isfinite(maxRpm) ? maxRpm : 6000.0f, 1500.0f, 16000.0f);
     std::vector<VehicleSound> out;
     out.push_back(engine(preset, "low", std::round(top * 0.22f), cylinders));
@@ -89,14 +95,16 @@ std::vector<VehicleSound> vehicle_sounds(const std::string& preset, float maxRpm
     click["amp"] = {{"attack", 0.001}, {"decay", 0.03}, {"sustain", 0.0}, {"release", 0.02}};
     Json clunk = tone_layer("square", 120.0, 0.6, 900.0);
     clunk["amp"] = {{"attack", 0.001}, {"decay", 0.07}, {"sustain", 0.0}, {"release", 0.02}};
-    out.push_back(shared("gear", "gearSound", patch_of(0.14, {std::move(click), std::move(clunk)}, -20.0), 0.0f, false));
+    out.push_back(
+        shared("gear", "gearSound", patch_of(0.14, {std::move(click), std::move(clunk)}, -20.0), 0.0f, false));
 
     Json thud = tone_layer("sine", 90.0, 1.0, 500.0);
     thud["pitch"] = {{"freq", 90.0}, {"sweep", {{"semitones", -18.0}}}};
     thud["amp"] = {{"attack", 0.002}, {"decay", 0.22}, {"sustain", 0.0}, {"release", 0.05}};
     Json crunch = noise_layer("brown", "lowpass", 1200.0, 0.8);
     crunch["amp"] = {{"attack", 0.002}, {"decay", 0.16}, {"sustain", 0.0}, {"release", 0.05}};
-    out.push_back(shared("impact", "impactSound", patch_of(0.35, {std::move(thud), std::move(crunch)}, -16.0), 0.0f, false));
+    out.push_back(
+        shared("impact", "impactSound", patch_of(0.35, {std::move(thud), std::move(crunch)}, -16.0), 0.0f, false));
     return out;
 }
 

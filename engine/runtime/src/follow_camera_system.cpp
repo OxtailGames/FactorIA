@@ -155,7 +155,8 @@ void follow(World& world, Physics& physics, const Input& input, Entity cam, Foll
     }
 
     Vec3 lead = flat * std::max(fc.lookAhead, 0.0f);
-    if (const float l = length(lead); l > std::max(fc.maxLookAhead, 0.0f)) lead = lead * (std::max(fc.maxLookAhead, 0.0f) / l);
+    if (const float l = length(lead); l > std::max(fc.maxLookAhead, 0.0f))
+        lead = lead * (std::max(fc.maxLookAhead, 0.0f) / l);
     if (first) {
         fc.lead = lead;
     } else {

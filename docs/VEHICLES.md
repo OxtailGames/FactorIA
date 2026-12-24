@@ -318,9 +318,9 @@ marks, raises dust and rumbles with the defaults, and makes no sound. `vehicle.c
 **Skid marks** are one strip per wheel where a tyre slides (spinning or locked past 15 %, or 7 degrees sideways) and, on
 loose ground, wherever it rolls. `markColor` of the surface colours them and the tyre's `width` sizes them. A strip ends
 when the wheel leaves the ground or the surface changes. They are meshes the engine draws and not entities: nothing to
-save, nothing in the scene tree, gone at a scene load. `skidMarkPoints` in the scene's `settings` caps them all (4000,
-about 600 m; the oldest go first; 0 = none). They are drawn on static ground only: **a moving platform, a kinematic or
-a dynamic body gets no mark**.
+save, nothing in the scene tree, gone at a scene load, and not drawn once their vehicle is destroyed or inactive.
+`skidMarkPoints` in the scene's `settings` caps them all (4000, about 600 m; the oldest go first; 0 = none). They are
+drawn on static ground only: **a moving platform, a kinematic or a dynamic body gets no mark**.
 
 **Dust** takes the surface's `dust` and `dustColor`, grows with speed and slip, and thins from 60 m of the camera to
 nothing at 150 m. Water under a wheel, or rain on firm ground, throws spray.

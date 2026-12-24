@@ -24,16 +24,16 @@ namespace fa {
 
 namespace {
 
-constexpr float kPointSpacing = 0.15f;       // m between two points of a mark
-constexpr float kBreakDistance = 2.5f;       // m: a longer jump starts another strip
-constexpr std::size_t kStripPoints = 64;     // points of one strip, then the next one
-constexpr std::size_t kMaxStrips = 1024;     // whatever the points say
-constexpr std::size_t kMaxSprays = 64;       // wheel sprays alive at once
-constexpr std::size_t kMaxSoundCars = 8;     // vehicles that sound: the nearest
-constexpr float kMarkLift = 0.02f;           // m over the ground, against z-fighting
-constexpr float kDustNear = 60.0f;           // m from the camera: all the dust
-constexpr float kDustFar = 150.0f;           // none
-constexpr float kSoundRange = 150.0f;        // m
+constexpr float kPointSpacing = 0.15f;    // m between two points of a mark
+constexpr float kBreakDistance = 2.5f;    // m: a longer jump starts another strip
+constexpr std::size_t kStripPoints = 64;  // points of one strip, then the next one
+constexpr std::size_t kMaxStrips = 1024;  // whatever the points say
+constexpr std::size_t kMaxSprays = 64;    // wheel sprays alive at once
+constexpr std::size_t kMaxSoundCars = 8;  // vehicles that sound: the nearest
+constexpr float kMarkLift = 0.02f;        // m over the ground, against z-fighting
+constexpr float kDustNear = 60.0f;        // m from the camera: all the dust
+constexpr float kDustFar = 150.0f;        // none
+constexpr float kSoundRange = 150.0f;     // m
 constexpr float kDegrees = 57.29577951308232f;
 
 float unit(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; }
@@ -191,8 +191,8 @@ void keep_marks(World& world, GroundFx& fx, double now) {
     const std::size_t cap = std::size_t(std::max(world.settings().skidMarkPoints, 0));
     std::size_t strips = fx.marks.size();
     std::erase_if(fx.marks, [&](std::unique_ptr<GroundMark>& m) {
-        const bool expired = m->fadeSeconds > 0.0f &&
-                             (m->points.empty() || now - m->points.back().born >= double(m->fadeSeconds));
+        const bool expired =
+            m->fadeSeconds > 0.0f && (m->points.empty() || now - m->points.back().born >= double(m->fadeSeconds));
         const bool stub = !m->open && m->points.size() < 2;
         const bool over = total > cap || strips > kMaxStrips;  // the oldest first
         if (!expired && !stub && !over) return false;
@@ -292,9 +292,8 @@ void step_sprays(World& world, GroundFx& fx, float dt) {
         env.emitter = Mat4::trs(s->at, {tilt, det::atan2(a.x, a.z) * kDegrees, 0.0f}, {1.0f, 1.0f, 1.0f});
         s->state.sim.step(s->emitter, env, dt);
     }
-    std::erase_if(fx.sprays, [](const std::unique_ptr<GroundSpray>& s) {
-        return !s->emitter.emitting && s->state.sim.empty();
-    });
+    std::erase_if(fx.sprays,
+                  [](const std::unique_ptr<GroundSpray>& s) { return !s->emitter.emitting && s->state.sim.empty(); });
 }
 
 // ---- sound ----------------------------------------------------------------------------------------------------------------
@@ -327,7 +326,7 @@ bool has_sound(const VehicleEffects& e) {
 }  // namespace
 
 void VehiclePresentation::step(World& world, Physics& physics, Input& input, Audio* audio, const SurfaceTable& surfaces,
-                       std::size_t firstEvent, float dt) {
+                               std::size_t firstEvent, float dt) {
     if (!(dt > 0.0f)) return;  // a frozen step changes nothing; frame() silences the loops
     GroundFx& fx = world.ground_fx();
     const bool vehicles = world.count<Vehicle>() > 0;

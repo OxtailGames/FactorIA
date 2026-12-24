@@ -6638,7 +6638,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
     register_water_components(r, fs);            // fa/scene/water.h (M109): Water needs Mesh3D, Buoyancy Physics3D
     register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
-    register_follow_camera_components(r);        // fa/scene/follow_camera.h (M122)
+    if (feature_on(fs, Feature::Mesh3D))
+        register_follow_camera_components(r);  // fa/scene/follow_camera.h (M122): a 3D camera
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

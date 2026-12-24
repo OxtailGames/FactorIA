@@ -41,7 +41,7 @@ private:
         float low = 0.0f, high = 0.0f;
         double rumbledAt = -1.0;
     };
-    std::map<std::uint64_t, Car> cars_;         // by Entity::bits() of the vehicle
+    std::map<std::uint64_t, Car> cars_;           // by Entity::bits() of the vehicle
     std::map<std::uint64_t, float> compression_;  // by Entity::bits() of the wheel
 };
 
