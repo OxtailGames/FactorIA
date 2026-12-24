@@ -622,3 +622,8 @@ case: entity.animator.aim: the two parameters of an aim offset from a world poin
 file: vehicle_commands_tests.cpp
 # vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
 file: vehicle_drive_tests.cpp
+# test_physics.cpp, test_prefab_instance.cpp: the cases with 3D bodies, colliders and joints (Feature::Physics3D)
+case: 3d sleep: a kinematic body wakes and pushes a sleeping box when no other dynamic body is awake
+case: a half turn takes a 3D collider's offset with it
+case: prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff
+case: the joints inside a prefab join the entities of their own instance
