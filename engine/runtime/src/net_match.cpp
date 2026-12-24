@@ -200,11 +200,9 @@ void NetMatch::start_message(BitReader& in) {
     phase_ = Phase::Starting;
 }
 
-bool NetMatch::begin() {
-    if (I_.sceneFromJson || I_.currentScene.empty()) {
-        s_.lost("a match starts from a scene file, and this game's world did not come from one (scene.load it)");
-        return false;
-    }
+std::string NetMatch::begin() {
+    if (I_.sceneFromJson || I_.currentScene.empty())
+        return "a match starts from a scene file, and this game's world did not come from one (scene.load it)";
     // Every module as new: what one machine played before the match does not come into it.
     I_.scripts.reset_modules();
     I_.world.set_canonical_slots(true);
@@ -219,10 +217,7 @@ bool NetMatch::begin() {
     applying_ = false;
     I_.input.end_framed_frame();
     std::swap(I_.input, *framed_);
-    if (!ok) {
-        s_.lost("the match cannot start, the scene '" + scene + "' does not load: " + error);
-        return false;
-    }
+    if (!ok) return "the match cannot start, the scene '" + scene + "' does not load: " + error;
     phase_ = Phase::Running;
     I_.scripts.set_net_live(true);  // the match delivers its own events in the steps it plays again
     const std::uint64_t now = s_.now();
@@ -234,7 +229,7 @@ bool NetMatch::begin() {
     }
     for (auto& [id, remote] : remotes_) remote.acked.fill(static_cast<std::uint64_t>(delay_));
     step_ = 0;
-    return true;
+    return {};
 }
 
 void NetMatch::scene_loaded() {
@@ -262,7 +257,10 @@ bool NetMatch::steps(int count) {
         return false;
     }
     if (phase_ == Phase::Starting) {
-        if (!begin()) return false;
+        if (const std::string why = begin(); !why.empty()) {
+            s_.lost(why);
+            return false;
+        }
         send();
         return true;
     }
@@ -454,9 +452,11 @@ void NetMatch::run_step(bool replay) {
     for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, used[static_cast<std::size_t>(p)].input);
     current_ = &used;
     inStep_ = true;
+    I_.scripts.set_strict_clock(true);
     I_.match_step();
     // What the step queued for itself (a net.call, which runs on every machine) is delivered inside it, with its input.
     flush_scripts(s_);
+    I_.scripts.set_strict_clock(false);
     inStep_ = false;
     current_ = nullptr;
     I_.input.end_framed_frame();

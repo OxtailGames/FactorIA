@@ -2627,6 +2627,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"net.info", capability_sets::reads()},
             {"net.stats", capability_sets::reads()},
             {"net.simulate", capability_sets::changes_state()},
+            {"net.command", capability_sets::changes_state()},
+            {"net.sync_test", CapabilitySet{Capability::Read, Capability::State}},
             {"game.render_stats", capability_sets::reads()},
             {"game.logs", capability_sets::reads()},
             {"ui.state", capability_sets::reads()},

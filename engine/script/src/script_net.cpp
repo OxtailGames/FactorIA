@@ -17,6 +17,7 @@ void ScriptSystem::deliver_net(Json list) {
 
 void ScriptSystem::set_net_live(bool on) { impl_->netLive = on; }
 void ScriptSystem::reset_modules() { impl_->reset_modules(); }
+void ScriptSystem::set_strict_clock(bool on) { impl_->strictClock = on; }
 
 Json ScriptSystem::net_call_spec(std::string_view name, Entity e) {
     Impl& I = *impl_;

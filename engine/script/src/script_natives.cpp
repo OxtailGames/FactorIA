@@ -6079,6 +6079,11 @@ NATIVE(netRole) {  // 0 off, 1 server, 2 client
     return JS_NewInt32(ctx, static_cast<int>(I->host->net_role()));
 }
 
+NATIVE(strictClock) {
+    SETUP;
+    return JS_NewBool(ctx, I->strictClock);
+}
+
 NATIVE(netStatus) {
     SETUP;
     return I->from_json(I->host->net_status());
@@ -7148,6 +7153,7 @@ const Reg kRegs[] = {
     R(testAppReset, 0),
     R(netRole, 0),
     R(netStatus, 0),
+    R(strictClock, 0),
     R(netOwns, 1),
     R(netOwner, 1),
     R(netRequest, 3),

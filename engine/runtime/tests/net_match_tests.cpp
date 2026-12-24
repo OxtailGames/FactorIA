@@ -332,3 +332,98 @@ TEST_CASE("net match: a machine with other scripts is refused with the reason") 
     REQUIRE(r.ok);
     CHECK(r.result.value("disconnected", "").find("scripts") != std::string::npos);
 }
+
+namespace {
+
+Json sync_test(Node& node, const Json& args) {
+    auto r = node.engine.commands().call("net.sync_test", args);
+    INFO(r.error.dump());
+    REQUIRE(r.ok);
+    INFO(r.result.dump());
+    return r.result;
+}
+
+// A script for p0 that does `body` every step.
+std::string planted(const std::string& body) {
+    return "import { Behaviour, storage } from \"factoria\";\n"
+           "export default class Planted extends Behaviour {\n  onFixedUpdate() { " +
+           body + " }\n}\n";
+}
+
+}  // namespace
+
+TEST_CASE("net sync test: a game that keeps the rules gives the same hash every time, and the scene comes back") {
+    Rig rig(SessionMode::Rollback);
+    Node& node = *rig.server;
+    node.engine.step(3);
+    const Json first = sync_test(node, {{"steps", 150}, {"seed", 7}});
+    INFO(first.dump());
+    CHECK(first["ok"].get<bool>());
+    CHECK(first["rollback"]["checked"].get<bool>());
+    CHECK(first["rollback"]["ok"].get<bool>());
+    CHECK(first["twoRuns"]["ok"].get<bool>());
+    CHECK(first["scriptErrors"].empty());
+    const Json again = sync_test(node, {{"steps", 150}, {"seed", 7}});
+    CHECK(again["finalHash"] == first["finalHash"]);
+    CHECK(sync_test(node, {{"steps", 150}, {"seed", 8}})["finalHash"] != first["finalHash"]);
+    // What is pressed can be given: nobody pressing and player 1 walking end elsewhere.
+    const Json still = sync_test(node, {{"steps", 60}, {"random", false}});
+    const Json walking = sync_test(
+        node, {{"steps", 60}, {"inputs", Json::array({{{"step", 0}, {"player", 1}, {"actions", {{"right", true}}}}})}});
+    CHECK(still["finalHash"] != walking["finalHash"]);
+    CHECK(walking["inputs"] == "given");
+    // The game that was loaded is loaded again, and can go on.
+    node.engine.step(3);
+    CHECK(node.x("p1") == doctest::Approx(100.0f));
+}
+
+TEST_CASE("net sync test: a state kept outside the game is found and named") {
+    Rig rig(SessionMode::Rollback);
+    // storage is kept from one run to the next. A step taken back reads what it read the first time, so only the second
+    // run finds it.
+    rig.project.write("scripts/fighter.js",
+                      planted("const n = storage.get(\"n\", 0) + 1; storage.set(\"n\", n);"
+                              " this.entity.transform.position.y = n;"));
+    Node& node = *rig.server;
+    const Json out = sync_test(node, {{"steps", 40}});
+    INFO(out.dump());
+    CHECK_FALSE(out["ok"].get<bool>());
+    CHECK(out["rollback"]["ok"].get<bool>());
+    REQUIRE_FALSE(out["twoRuns"]["ok"].get<bool>());
+    const std::string what = out["twoRuns"]["difference"];
+    CHECK(what.find("p0") != std::string::npos);
+    CHECK(what.find("component Transform field position") != std::string::npos);
+    CHECK(out["likelyReasons"].size() >= 1);
+    // The player's own saves were not written.
+    CHECK(node.eval("storage.get(\"n\", 0)") == 0);
+}
+
+TEST_CASE("net sync test: reading the machine's clock inside a step is an error that says what to use") {
+    Rig rig(SessionMode::Rollback);
+    rig.project.write("scripts/fighter.js", planted("this.entity.transform.position.y = Date.now() % 7;"));
+    Node& node = *rig.server;
+    const Json out = sync_test(node, {{"steps", 20}});
+    INFO(out.dump());
+    CHECK_FALSE(out["ok"].get<bool>());
+    REQUIRE(out["scriptErrors"].size() >= 1);
+    CHECK(out["scriptErrors"][0]["message"].get<std::string>().find("time.elapsed") != std::string::npos);
+    // Outside a match the clock is there as always.
+    CHECK(node.eval("Date.now() > 1000000 && new Date().getFullYear() > 2000 && performance.now() >= 0").get<bool>());
+}
+
+TEST_CASE("net sync test: what it cannot run is refused") {
+    Rig rig(SessionMode::Rollback);
+    Node& node = *rig.server;
+    const auto error = [&](const Json& args) {
+        auto r = node.engine.commands().call("net.sync_test", args);
+        CHECK_FALSE(r.ok);
+        return r.error.dump();
+    };
+    CHECK(error({{"steps", 0}}).find("steps") != std::string::npos);
+    CHECK(error({{"inputs", Json::array({{{"actions", {{"rigth", true}}}}})}}).find("right") != std::string::npos);
+    CHECK(error({{"inputs", Json::array({{{"player", 3}}})}}).find("player") != std::string::npos);
+    CHECK(error({{"scene", "scenes/none.scene.json"}}).find("none") != std::string::npos);
+    // ...and a refused one leaves the game that was there.
+    node.engine.step(2);
+    CHECK(node.x("p1") == doctest::Approx(100.0f));
+}

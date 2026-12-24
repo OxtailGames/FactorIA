@@ -45,6 +45,11 @@ struct MatchFrame {
 // play the same game. factoria.json without what is of one machine or of a build.
 std::uint64_t project_data_hash();
 
+// How two dumps of the same entity (or, for an empty id, of what is not an entity's) differ: the first component and
+// field, with what each side holds. Starts with ": ".
+std::string describe_difference(const std::string& id, const Json& mine, const Json& theirs, const std::string& mineName,
+                                const std::string& theirName);
+
 class NetMatch {
 public:
     NetMatch(Replication::State& s, const MatchOptions& options);
@@ -75,6 +80,7 @@ public:
 
 private:
     friend struct MatchTestAccess;
+    friend class SyncDriver;  // net.sync_test (net_sync_test.cpp)
     enum class Phase { Waiting, Starting, Running };
     enum class Sub : std::uint8_t { Start = 1, Inputs, Drop, Hash, DesyncAsk, DesyncDump, DesyncResult };
 
@@ -118,7 +124,7 @@ private:
     // net_match.cpp
     void host_wait();
     void start_message(BitReader& in);
-    bool begin();
+    std::string begin();  // why the match cannot start, "" once its scene is loaded
     void frame(int steps);
     bool roll_back();
     bool can_advance() const;

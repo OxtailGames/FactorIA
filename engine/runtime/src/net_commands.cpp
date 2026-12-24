@@ -163,6 +163,42 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
     match.stopOnDesync = desync == "stop";
 }
 
+// net.sync_test's `inputs`: [{"step": 10, "player": 1, "actions": {"jump": true}, "command": "build", "args": {...}}].
+std::vector<net::SyncTestOptions::Input> sync_inputs(const Json& a) {
+    const auto wrong = [](std::size_t i, const std::string& what) {
+        return CommandError("invalid_argument", "net.sync_test: /inputs/" + std::to_string(i) + ": " + what,
+                            "Each entry is {\"step\": 10, \"player\": 0, \"actions\": {\"jump\": true}}; an action stays "
+                            "as it was said until an entry says otherwise.");
+    };
+    std::vector<net::SyncTestOptions::Input> out;
+    const auto list = a.find("inputs");
+    if (list == a.end()) return out;
+    if (!list->is_array() || list->size() > 10000) throw wrong(0, "inputs is an array of at most 10000 entries");
+    for (std::size_t i = 0; i < list->size(); ++i) {
+        const Json& e = (*list)[i];
+        if (!e.is_object()) throw wrong(i, "not an object");
+        for (const auto& [key, value] : e.items())
+            if (key != "step" && key != "player" && key != "actions" && key != "command" && key != "args")
+                throw wrong(i, "unknown key '" + key + "'");
+        net::SyncTestOptions::Input in;
+        in.step = static_cast<std::uint64_t>(whole_arg(e, "step", 0, 0, 1'000'000, "net.sync_test"));
+        in.player = whole_arg(e, "player", 0, 0, kMaxPlayers - 1, "net.sync_test");
+        if (const auto actions = e.find("actions"); actions != e.end()) {
+            if (!actions->is_object()) throw wrong(i, "actions is an object of action name to true or false");
+            for (const auto& [name, down] : actions->items()) {
+                if (!down.is_boolean()) throw wrong(i, "actions/" + name + " is true or false");
+                in.actions.emplace_back(name, down.get<bool>());
+            }
+        }
+        in.command = text_arg(e, "command", "", "net.sync_test");
+        if (in.command.size() > net::kMaxCommandName) throw wrong(i, "command is a name of at most 64 bytes");
+        in.args = e.contains("args") ? e["args"].dump(-1, ' ', false, Json::error_handler_t::replace) : "null";
+        if (in.args.size() > net::kMaxCommandBytes) throw wrong(i, "args take more than 1024 bytes");
+        out.push_back(std::move(in));
+    }
+    return out;
+}
+
 net::UdpConfig udp_config(const Engine::Impl& I) {
     net::UdpConfig config;
     config.gameVersion = I.project.version.substr(0, 32);
@@ -454,6 +490,55 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
             const auto done = net::Replication::of(engine).command(name, a.contains("args") ? a["args"] : Json());
             if (!done) failed("net.command", done.error());
             return Json::object({{"sent", true}});
+        });
+
+    I.commands.add(
+        {"net.sync_test",
+         "Runs a scene the way a rollback or lockstep match does and reports what would make two machines disagree.",
+         "Each step is taken back and run again (what a rollback does), and then the whole run is made a second time: "
+         "the first step, entity, component and field that differ are named, with the likely reasons. Returns {ok, "
+         "rollback: {checked, ok, step, difference}, twoRuns: {ok, step, difference}, scriptErrors, finalHash, ms}. "
+         "Example: net.sync_test {\"steps\": 600, \"seed\": 7}" FA_COMMAND_DETAILS
+         "The scene that was loaded is loaded again afterwards. Without inputs the players press the game's actions at "
+         "random. finalHash is the same on every machine and platform for the same project, scene, seed and inputs. "
+         "See docs/MULTIPLAYER.md.",
+         parse_schema(R"({"type":"object","properties":{
+               "scene":{"type":"string","description":"The scene file to run; default the current one."},
+               "steps":{"type":"integer","minimum":1,"maximum":36000,"description":"Fixed steps to run (default 600)."},
+               "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Of the random numbers and of the random input (default 1)."},
+               "players":{"type":"integer","minimum":1,"maximum":4,"description":"How many players press (default 2)."},
+               "rollback":{"type":"boolean","description":"Also take every step back and run it again (default true)."},
+               "random":{"type":"boolean","description":"Without inputs: the players press at random (default true)."},
+               "inputs":{"type":"array","description":"What is pressed, instead of random input.","items":{"type":"object","properties":{
+                   "step":{"type":"integer","description":"From which step on."},
+                   "player":{"type":"integer","description":"0 to players - 1."},
+                   "actions":{"type":"object","description":"Action name to true (held) or false (let go)."},
+                   "command":{"type":"string","description":"A net.command given at this step."},
+                   "args":{"description":"The command's arguments."}}}}}})"),
+         false, "net"},
+        [&engine](const Json& a) {
+            check_args_known(a, {"scene", "steps", "seed", "players", "rollback", "random", "inputs"}, "net.sync_test");
+            net::SyncTestOptions options;
+            options.scene = text_arg(a, "scene", "", "net.sync_test");
+            options.steps = whole_arg(a, "steps", options.steps, 1, 36000, "net.sync_test");
+            options.seed = static_cast<std::uint64_t>(whole_arg(a, "seed", 1, 0, 0x7fffffff, "net.sync_test"));
+            options.players = whole_arg(a, "players", options.players, 1, kMaxPlayers, "net.sync_test");
+            const auto flag = [&a](const char* key, bool fallback) {
+                const auto it = a.is_object() ? a.find(key) : a.end();
+                if (it == a.end()) return fallback;
+                if (!it->is_boolean())
+                    throw CommandError("invalid_argument", std::string("net.sync_test: ") + key + " is true or false.", "");
+                return it->get<bool>();
+            };
+            options.rollback = flag("rollback", true);
+            options.random = flag("random", true);
+            options.inputs = sync_inputs(a);
+            if (!options.inputs.empty() && a.contains("random") && options.random)
+                throw CommandError("invalid_argument", "net.sync_test: /random: inputs are given, so none are random.",
+                                   "Leave out random or inputs.");
+            auto done = net::Replication::of(engine).sync_test(options);
+            if (!done) failed("net.sync_test", done.error());
+            return std::move(done.value());
         });
 
     I.commands.add(

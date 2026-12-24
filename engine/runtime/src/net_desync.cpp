@@ -57,6 +57,26 @@ bool first_difference(const Json* a, const Json* b, std::string& path, const Jso
 
 }  // namespace
 
+std::string describe_difference(const std::string& id, const Json& mine, const Json& theirs,
+                                const std::string& mineName, const std::string& theirName) {
+    const std::string subject = id.empty() ? std::string("the world") : "entity '" + id + "'";
+    std::string path;
+    const Json* left = nullptr;
+    const Json* right = nullptr;
+    if (!mine.is_object() || !theirs.is_object() || !first_difference(&mine, &theirs, path, left, right))
+        return ": " + subject + " differs on " + theirName + " in what a dump does not show";
+    if (path == "entity") return ": " + subject + " exists on " + (left ? mineName : theirName) + " only";
+    if (path.starts_with("entity.")) path.erase(0, 7);
+    if (path.starts_with("components.")) {
+        path.erase(0, 11);
+        const std::size_t dot = path.find('.');
+        path = dot == std::string::npos ? "component " + path
+                                        : "component " + path.substr(0, dot) + " field " + path.substr(dot + 1);
+    }
+    return ": " + subject + " " + path + ": " + shown(left) + " on " + mineName + ", " + shown(right) + " on " +
+           theirName;
+}
+
 NetMatch::Checkpoint* NetMatch::checkpoint_at(std::uint64_t step) {
     for (Checkpoint& c : checkpoints_)
         if (c.step == step) return &c;
@@ -214,29 +234,9 @@ void NetMatch::desync_dump(std::uint32_t peer, BitReader& in) {
     const std::string them = "player " + std::to_string(remote ? remote->player : 0);
     const Json theirs = Json::parse(text, nullptr, false);
     const Json mine = dump_entity(step, id);
-    std::string what = "the state differs at step " + std::to_string(step);
-    const std::string subject = id.empty() ? std::string("the world") : "entity '" + id + "'";
-    std::string path;
-    const Json* left = nullptr;
-    const Json* right = nullptr;
-    if (mine.is_object() && theirs.is_object() && first_difference(&mine, &theirs, path, left, right)) {
-        if (path == "entity") {
-            what += ": " + subject + " exists on " + (left ? "the host" : them) + " only";
-        } else {
-            if (path.starts_with("entity.")) path.erase(0, 7);
-            if (path.starts_with("components.")) {
-                path.erase(0, 11);
-                const std::size_t dot = path.find('.');
-                path = dot == std::string::npos
-                           ? "component " + path
-                           : "component " + path.substr(0, dot) + " field " + path.substr(dot + 1);
-            }
-            what += ": " + subject + " " + path + ": " + shown(left) + " on the host, " + shown(right) + " on " + them;
-        }
-    } else {
-        what += ": " + subject + " differs on " + them + " in what a dump does not show";
-    }
-    what = cut(std::move(what), kMaxResultText);
+    const std::string what = cut("the state differs at step " + std::to_string(step) +
+                                     describe_difference(id, mine, theirs, "the host", them),
+                                 kMaxResultText);
     send_result(step, what);
     desynced(step, what);
 }

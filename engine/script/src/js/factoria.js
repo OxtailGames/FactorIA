@@ -104,6 +104,24 @@
 
   // Determinism: Math.random uses the world RNG (seeded per run) instead of the wall clock.
   Math.random = () => N.rngFloat();
+  // In a step of a match that runs on every machine (and in net.sync_test) the machine's own clock is not the game's.
+  const RealDate = globalThis.Date;
+  const ownClock = (what) => {
+    if (N.strictClock())
+      throw new Error(`${what} reads this machine's clock, and every machine of a match that runs on all of them must compute the same: ` +
+        "count time with time.elapsed or the dt of onFixedUpdate (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")");
+  };
+  const dateNow = () => { ownClock("Date.now()"); return RealDate.now(); };
+  globalThis.Date = new Proxy(RealDate, {
+    construct(target, args, newTarget) { if (args.length === 0) ownClock("new Date()"); return Reflect.construct(target, args, newTarget); },
+    apply(target, self, args) { ownClock("Date()"); return Reflect.apply(target, self, args); },
+    get(target, key, receiver) { return key === "now" ? dateNow : Reflect.get(target, key, receiver); },
+  });
+  if (globalThis.performance && typeof globalThis.performance.now === "function") {
+    const realPerformance = globalThis.performance, realNow = realPerformance.now.bind(realPerformance);
+    globalThis.performance = Object.freeze({ now: () => { ownClock("performance.now()"); return realNow(); },
+                                             get timeOrigin() { return realPerformance.timeOrigin; } });
+  }
 
   // =================================================================================================== vector values
   const Vec2Methods = {

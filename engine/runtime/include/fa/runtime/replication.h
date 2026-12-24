@@ -14,6 +14,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -116,6 +117,24 @@ struct NetEvent {
 };
 using NetListener = std::function<void(const NetEvent&)>;
 
+// net.sync_test: a run that looks for what would make the machines of a match disagree.
+struct SyncTestOptions {
+    struct Input {
+        std::uint64_t step = 0;
+        int player = 0;
+        std::vector<std::pair<std::string, bool>> actions;  // held from this step on (false: let go)
+        std::string command;                                // given at this step; "" = none
+        std::string args;                                   // its JSON text
+    };
+    std::string scene;  // "" = the current one
+    int steps = 600;
+    std::uint64_t seed = 1;
+    int players = 2;
+    bool rollback = true;       // also take every step back and run it again
+    bool random = true;         // with no inputs: every player presses at random, from the seed; false: nobody presses
+    std::vector<Input> inputs;
+};
+
 class Replication : public SessionHooks {
 public:
     // The session of this engine, made and hooked into its loop the first time.
@@ -181,6 +200,9 @@ public:
     // In a match (Rollback, Lockstep): `name` and `args` travel with this player's input, and every machine gets them in
     // the same step, in player order, as NetEvent::Command.
     Result<void> command(std::string_view name, const Json& args);
+    // The command net.sync_test. Loads the scene, runs it and loads the scene that was there again. Outside a session and
+    // outside scripts.
+    Result<Json> sync_test(const SyncTestOptions& options);
     SessionMode mode() const;  // Replicate while no session runs
 
     // Peers, entities and the bytes each entity and field has cost (net.info).
