@@ -108,7 +108,8 @@ of one address, and the log says so when that happens to a loopback or private o
 A web player starts on WebSocket, and a moment later its connection moves to a **WebRTC data channel**: real datagrams
 between the browser and the host, without order or retransmission, so a lost packet no longer holds what follows. It
 needs nothing from the game. (The small web player of playable ads leaves it out.) It is the same connection, with the same keys and channels: nothing is lost in the move, and
-if the channel does not open within 5 s, or stops carrying, the datagrams go by WebSocket again. It works when a browser
+if the channel does not open within 5 s (of running time: a long load does not count), or goes quiet, the datagrams go
+by WebSocket; a quiet one that speaks again within 10 s carries again. It works when a browser
 is at either end: a web client with a native host or dedicated server, and a native client with a web host.
 
 `net.info` and `net.stats` give each connection's `path`: `webrtc`, or the transport's kind (`relay`, `websocket`,
@@ -126,7 +127,14 @@ STUN servers of your choice so that each end learns the address it is seen at (n
 "network": {"iceServers": ["stun:stun.example.com:3478"]}
 ```
 
-A STUN server learns each player's IP address, and the two players learn each other's: say so in your privacy policy.
+**Who learns which addresses.** The two ends of a channel are told each other's, inside the encrypted connection, so
+a relay cannot read them. A native end sends the addresses of its network cards, a public one among them when it has
+one, and with a STUN server the address that one saw it at. A browser hides its cards' addresses behind `.local` names,
+but whoever its packets reach sees the address they come from. So two players who meet through a relay can learn each
+other's IP address, also with no STUN server named; a STUN server learns it too. A host sends its addresses only to a
+player its session has let in, never to one it refuses. Say this in your privacy policy, or set `"webrtc": "off"`, which
+leaves the addresses to the relay (as `holePunching = false` does in C++).
+
 Where no direct path exists (a symmetric NAT, a firewall that blocks UDP) the connection stays on the relay. There is no
 TURN: the relay already does that job. A host that receives the players needs its UDP port open (its own port when it
 listens on UDP, otherwise one the system chose), and the system's firewall may ask.
@@ -154,7 +162,7 @@ auto client = fa::net::join_via_relay(options, hostPublicKey, config);
 Over UDP the two ends also try to reach each other straight (hole punching: the relay tells each the address it sees the
 other at, and both send to it). Where the routers allow it the traffic leaves the relay; where they do not (a symmetric
 NAT on either side), it keeps going through it. `route(peer)` says which, and so does the `address` in `net.stats`. A web
-peer is always relayed (its datagrams may still take a [data channel](#web-players-over-webrtc) around the relay). Punching shows each player the other's IP address: `holePunching = false` keeps them hidden.
+peer is always relayed (its datagrams may still take a [data channel](#web-players-over-webrtc) around the relay). Punching and data channels show each player the other's IP address: `holePunching = false` turns both off and keeps them hidden.
 
 If the relay stops answering, both ends try again for `reconnectSeconds` (30) and get their room and their place back
 when it returns, also after a restart. The connection between the players is the transport's, and ends after
@@ -272,7 +280,8 @@ net.simulate {}
 to be sent, the congestion window, the datagram size found and how full the send queue is. `net.simulate` sets the delay,
 jitter, loss, duplicates, reorder and bandwidth of what this engine sends and receives (the delay is one way, so the
 round trip grows by twice `delayMs`); `{}` puts the real network back. The same seed, traffic and clock lose the same
-datagrams. Try a game at 100 ms and 5 % loss before anyone else does. Both are development commands: the playable web
+datagrams. A connection's [data channel](#web-players-over-webrtc) is closed for the rest of that connection, so that
+all of it goes through the bad network. Try a game at 100 ms and 5 % loss before anyone else does. Both are development commands: the playable web
 player leaves them out.
 
 In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a transport that cannot simulate by itself) and

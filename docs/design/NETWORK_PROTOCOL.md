@@ -136,6 +136,10 @@ datagrams: a data channel with `ordered: false`, `maxRetransmits: 0`, `negotiate
 channel is one datagram of this protocol, unchanged: keys, counters, acknowledgements and channels are the
 connection's, so changing way loses nothing and needs no handshake. There is no second reliability layer.
 
+A server offers the channel, and with it its addresses, only to a peer the game has admitted (`Transport::admit`,
+which the engine's sessions call when they send their welcome; `UdpConfig::webrtcOnAdmission`, off for a transport used
+on its own). Signalling that arrives before waits in the connection (4 messages at most).
+
 **Signalling** travels in `SIGNAL` frames of the connection itself, encrypted and authenticated, over the WebSocket or
 relay it opened: nothing of it is read before the handshake is done. Integers here are big-endian:
 `u8 version 1, u8 kind` (1 offer, 2 answer, 3 more candidates); an offer or answer has `u8 setup` (1 active, 2 passive,
@@ -149,7 +153,7 @@ browsers); the offer is repeated every second until answered, and the answer is 
 
 | Layer | What it does |
 |---|---|
-| STUN (RFC 8489), ICE (RFC 8445) | answers checks authenticated by the password; checks the candidates signalled (at most 8, never a `.local` name, which is left to the browser's own check) and the address a check came from; consent (RFC 7675) ends it after 30 s; `network.iceServers` are asked where the socket is seen from |
+| STUN (RFC 8489), ICE (RFC 8445) | answers checks authenticated by the password; checks up to 7 candidates signalled (never a `.local` name, which is left to the browser's own check) and, in the eighth place, the address a check came from; a native end signals its cards' IPv4, then IPv6, then loopback, as many as leave room for the STUN servers' answers; consent (RFC 7675) ends it after 30 s; `network.iceServers` are asked where the socket is seen from |
 | DTLS 1.2 (RFC 6347) | `ECDHE_ECDSA` with ChaCha20-Poly1305 or AES-128-GCM, X25519 or P-256, extended master secret, `HelloVerifyRequest` before any state; a self-signed P-256 certificate made per connection, checked against the signalled fingerprint both ways; no renegotiation, tickets or compression |
 | SCTP (RFC 9260, 8831) | one association, unordered `DATA`, `SACK`, `FORWARD-TSN` for what was lost, `HEARTBEAT`, signed cookie, CRC32c; the RFC's congestion window: what does not fit is dropped, not queued |
 
@@ -160,11 +164,14 @@ A browser may offer DTLS 1.3 as well; it is answered with 1.2, which browsers ac
 Where the connection runs over a relay or WebSocket, the native end opens UDP sockets of its own for the channel.
 
 **Choosing the way.** The channel carries while it is open and something arrived by it in the last 3 s; otherwise
-datagrams go by the socket. One datagram every 5 s goes by the socket anyway, so that a relay or proxy does not let the
-connection go. A datagram over 1150 bytes never goes by the channel, and MTU probing stops there while it is open: with
-SCTP, DTLS, UDP and IPv6 around it that stays under 1280 bytes. A path not open after 5 s, silent for 10 s, or failed in
-ICE, DTLS or SCTP is given up for good: the connection goes on over its socket. A simulated bad network
-(`net.simulate`) is on the sockets, so it drops the channels.
+datagrams go by the socket. One datagram every 5 s, and every second while an open channel is quiet, goes both ways, and
+the replay window drops the second copy: the socket's so that a relay or proxy does not let the connection go (alone on
+the slower way it would be taken for lost), the channel's so that a quiet channel is heard again. A datagram over 1150 bytes never goes by the channel, and MTU probing stops there while it is open: with
+SCTP, DTLS, UDP and IPv6 around it that stays under 1280 bytes. A path not open after 5 s (each update counts 100 ms at
+most, and the answering end counts from the offer on), silent for 10 s, or failed in ICE, DTLS or SCTP is given up for
+good: the connection goes on over its socket. A simulated bad network
+(`net.simulate`) is on the sockets, so it drops the channels, which are not opened again for those connections. What
+STUN and DTLS bring to a server's peer has the rate limit of its datagrams (`maxPacketsPerSecond`), counted apart.
 
 ## Relay
 
