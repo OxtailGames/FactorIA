@@ -680,6 +680,12 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
     else
         measured["zeroTo100"] = nullptr;
     check_braking(report, s, surfaces, settings, layout, accel.top, measured);
+    // Aids that steer would hide the balance of the vehicle itself, which is what the wheels' values change.
+    if (v.stability > 0.0f || v.steerAssist > 0.0f) {
+        v.stability = v.steerAssist = 0.0f;
+        report.notes.push_back(
+            "the circle is driven without Vehicle.stability and steerAssist: its balance is that of the car itself");
+    }
     check_circle(report, s, surfaces, settings, layout, measured);
     return finish();
 }

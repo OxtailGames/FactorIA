@@ -521,6 +521,17 @@ TEST_CASE("vehicle.tune_report finds a high centre of mass, understeer and overs
     CHECK_FALSE(finding(over, "oversteer").is_null());
 }
 
+TEST_CASE("vehicle.tune_report measures the balance without the aids that steer") {
+    const Json bare = car_with(Json{{"tyreGrip", 0.55}}, 2, 3);
+    Json helped = bare;
+    helped["components"]["Vehicle"].update(Json{{"stability", 1.0}, {"steerAssist", 1.0}});
+    Json none = bare;
+    none["components"]["Vehicle"].update(Json{{"stability", 0.0}, {"steerAssist", 0.0}});
+    const Json with = report_of(helped), without = report_of(none);
+    CHECK(with["measured"]["cornering"] == without["measured"]["cornering"]);
+    CHECK(with["notes"].size() == without["notes"].size() + 1);
+}
+
 TEST_CASE("vehicle.tune_report calls no preset broken") {
     // Not the lorry: its spin at the limit is too near the line between a note and a problem.
     for (const char* preset : {"cityCar", "sportsCar", "offRoad", "van", "motorbike", "kart"}) {

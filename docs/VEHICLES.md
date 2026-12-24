@@ -499,4 +499,5 @@ or oversteer. `measured` holds 0 to 100 km/h, top speed, braking distance, the m
 vehicle gives the same report on the same machine.
 
 The copy has its `Vehicle`, `Wheel`, `Collider3D` and `RigidBody3D` values; a mesh collider is its box, and scripts do
-not run on it.
+not run on it. `abs` and `tractionControl` work as in the game; `stability` and `steerAssist` are off in the circle, so
+that the balance it tells is that of the car and not of the aids (`notes` says so).
