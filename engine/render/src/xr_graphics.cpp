@@ -350,6 +350,7 @@ public:
             }
             index[i] = *acquired;
         }
+        restore_state();  // after the acquires and waits, right before the renderer draws again
         for (std::size_t i = 0; i < eyes_.size(); ++i)
             RendererDeviceAccess::copy_eye(*renderer_, static_cast<int>(i), eyes_[i].images[index[i]],
                                            eyes_[i].views[index[i]], format_.pixel, width_, height_);
@@ -618,9 +619,12 @@ private:
         eye.chain = std::move(made).value();
         const Result<u32> count = eye.chain.image_count();
         if (!count) return count.error();
-        if (*count == 0 || *count > 16) return Error{"The headset's runtime made a swapchain without images", ""};
+        if (*count == 0 || *count > 16)
+            return Error{"The headset's runtime made a swapchain without images",
+                         "restart the headset's software and try again"};
         const Result<std::vector<std::uint64_t>> handles = handles_of(eye.chain, *count);
         if (!handles) return handles.error();
+        restore_state();  // the runtime's calls may use the OpenGL context that sokol keeps a cache of
         gpu::Device* dev = device();
         for (const std::uint64_t handle : *handles) {
             gpu::ImageImport import;
