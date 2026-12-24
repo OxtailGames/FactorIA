@@ -66,6 +66,9 @@ Json car_node(const Car& car) {
     const double height = car.comHeight > 0.0f ? car.comHeight : preset->comHeight;
 
     Json vehicle = tuning.vehicle;
+    // These cases measure the car without the feel's driving aids (vehicle_assist_tests.cpp measures those).
+    vehicle.update(Json::parse(
+        R"({"abs":0,"tractionControl":0,"stability":0,"steerAssist":0,"airControl":0,"steerRise":0,"steerFall":0})"));
     vehicle.update(car.vehicle);
     Json body = Json::object({{"type", "dynamic"},
                               {"mass", preset->mass},

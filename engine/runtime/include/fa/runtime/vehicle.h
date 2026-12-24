@@ -54,6 +54,7 @@ public:
 
 std::unique_ptr<VehicleFamily> make_trailer_vehicle_family();  // runs first: it writes the inputs trailers follow
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
+std::unique_ptr<VehicleFamily> make_assist_vehicle_family();  // runs after wheeled: stability and air control
 std::unique_ptr<VehicleFamily> make_bike_vehicle_family();  // runs after wheeled: it narrows the steering of bikes
 
 // Coupling in play (vehicle.hitch, vehicle.unhitch).

@@ -35,6 +35,7 @@ struct VehiclePreset {
 struct VehicleFeel {
     std::string name, doc;
     Json scale;  // {"Vehicle": {field: factor}, "Wheel": {field: factor}}
+    Json set;    // {"Vehicle": {field: value}}: the driving aids, written as they are
 };
 
 const std::vector<VehiclePreset>& vehicle_presets();

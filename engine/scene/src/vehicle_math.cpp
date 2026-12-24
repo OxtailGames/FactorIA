@@ -273,6 +273,39 @@ float ackermann_angle(float angle, float wheelbase, float x, float ahead, float 
 
 float toe_angle(float toe, int side) { return side == 0 ? 0.0f : (side < 0 ? finite(toe) : -finite(toe)); }
 
+float keys_ramp(float current, float raw, float rise, float fall, float dt) {
+    const float to = finite(raw);
+    if (to != -1.0f && to != 0.0f && to != 1.0f) return to;
+    const float from = finite(current);
+    const bool letting = to == 0.0f || from * to < 0.0f;
+    const float rate = positive(letting ? fall : rise);
+    if (rate <= 0.0f) return to;
+    const float step = rate * positive(dt);
+    // The other side is reached through the middle.
+    const float next = from + std::clamp((from * to < 0.0f ? 0.0f : to) - from, -step, step);
+    return next;
+}
+
+float assist_slip_limit(float peakSlip, float strength) {
+    if (!(strength > 0.0f)) return 0.0f;
+    const float peak = std::clamp(finite(peakSlip), 0.02f, 1.0f);
+    return peak + (1.0f - unit(strength)) * (1.0f - peak);
+}
+
+float steer_assist(float angle, float speed, float sideSpeed, float wheelbase, float grip, float peakAngle,
+                   float maxAngle, float strength) {
+    const float asked = finite(angle), pace = finite(speed), base = positive(wheelbase);
+    if (!(strength > 0.0f) || base <= 0.0f || pace < 5.0f) return asked;
+    const float s = unit(strength), peak = positive(peakAngle);
+    const float hold = degrees(det::atan2(base * positive(grip) * kVehicleGravity, pace * pace)) + peak;
+    const float size = std::fabs(asked);
+    const float kept = std::copysign(size - s * std::max(size - hold, 0.0f), asked);
+    const float slide = degrees(det::atan2(finite(sideSpeed), pace));
+    const float counter = s * std::copysign(std::max(std::fabs(slide) - peak, 0.0f), slide);
+    const float most = std::max(positive(maxAngle), size);
+    return std::clamp(kept + counter, -most, most);
+}
+
 // ---- tyres ----------------------------------------------------------------------------------------------------------------
 
 bool tyre_preset(std::string_view name, TyreCurve& out) {

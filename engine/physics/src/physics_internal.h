@@ -1093,6 +1093,7 @@ private:
         float lambdaN = 0.0f, lambdaF = 0.0f, lambdaS = 0.0f;
         float muLong = 0.0f, muLat = 0.0f, slopeLong = 1.0f, slopeLat = 1.0f, vgf = 0.0f, vgs = 0.0f;
         float omega = 0.0f, omegaFree = 0.0f;
+        bool antiLock = false, traction = false;  // an aid limited the spin in a sub-step of this step
         Entity warmGround;
         Vec3 sumForce;
         float sumLoad = 0.0f, sumLong = 0.0f, sumLat = 0.0f;
@@ -1116,6 +1117,7 @@ private:
     void wheels_prepare(const World& world, Vec3 gravity, float dt, float h);
     void wheels_solve(float h);
     void wheel_differential(Wheel3D& w, float impulse, float h);
+    static float wheel_spin(Wheel3D& w, float friction, float h);
     void wheels_sleep_links(float restSpeed);
     void wheels_end(float dt);
     void wheels_wake_near(const Aabb3& box);
