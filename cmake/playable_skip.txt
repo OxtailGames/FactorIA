@@ -659,3 +659,5 @@ case: xr commands: xr.info says why a runtime cannot be used
 file: xr_origin_tests.cpp
 # xr_stereo_tests.cpp: the two eyes of a headset are Feature::XR and Feature::Mesh3D, which a playable has not
 file: xr_stereo_tests.cpp
+# xr_images_tests.cpp: the headset's images are Feature::XR, which a playable has not
+file: xr_images_tests.cpp

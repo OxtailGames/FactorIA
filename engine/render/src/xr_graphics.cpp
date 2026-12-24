@@ -119,13 +119,20 @@ std::string vulkan_device_name(const gpu::NativeDevice& native, const void* phys
 // Extensions that are part of the core of the device's Vulkan version: there without being enabled.
 bool in_vulkan_core(const std::string& name, std::uint32_t apiVersion) {
     const std::uint32_t minor = (apiVersion >> 12) & 0x3ffu;
-    static constexpr const char* kIn11[] = {
-        "VK_KHR_external_memory_capabilities", "VK_KHR_external_memory",
-        "VK_KHR_external_semaphore_capabilities", "VK_KHR_external_semaphore",
-        "VK_KHR_external_fence_capabilities", "VK_KHR_external_fence",
-        "VK_KHR_get_physical_device_properties2", "VK_KHR_get_memory_requirements2",
-        "VK_KHR_dedicated_allocation", "VK_KHR_maintenance1", "VK_KHR_maintenance2", "VK_KHR_maintenance3",
-        "VK_KHR_bind_memory2", "VK_KHR_multiview"};
+    static constexpr const char* kIn11[] = {"VK_KHR_external_memory_capabilities",
+                                            "VK_KHR_external_memory",
+                                            "VK_KHR_external_semaphore_capabilities",
+                                            "VK_KHR_external_semaphore",
+                                            "VK_KHR_external_fence_capabilities",
+                                            "VK_KHR_external_fence",
+                                            "VK_KHR_get_physical_device_properties2",
+                                            "VK_KHR_get_memory_requirements2",
+                                            "VK_KHR_dedicated_allocation",
+                                            "VK_KHR_maintenance1",
+                                            "VK_KHR_maintenance2",
+                                            "VK_KHR_maintenance3",
+                                            "VK_KHR_bind_memory2",
+                                            "VK_KHR_multiview"};
     static constexpr const char* kIn12[] = {"VK_KHR_create_renderpass2", "VK_KHR_timeline_semaphore",
                                             "VK_KHR_image_format_list"};
     const auto has = [&](const auto& list) {
@@ -215,8 +222,8 @@ public:
             return out;
         }
         out->createInstance = [this](void* gipa, const void* createInfo, void** instance) {
-            const auto create = reinterpret_cast<openxr::PFN_xrCreateVulkanInstanceKHR>(
-                runtime_->lookup("xrCreateVulkanInstanceKHR"));
+            const auto create =
+                reinterpret_cast<openxr::PFN_xrCreateVulkanInstanceKHR>(runtime_->lookup("xrCreateVulkanInstanceKHR"));
             openxr::XrVulkanInstanceCreateInfoKHR info{};
             info.type = openxr::XR_TYPE_VULKAN_INSTANCE_CREATE_INFO_KHR;
             info.systemId = system_;
@@ -228,8 +235,8 @@ public:
             return static_cast<int>(vk);
         };
         out->createDevice = [this](void* gipa, void* physical, const void* createInfo, void** made) {
-            const auto create = reinterpret_cast<openxr::PFN_xrCreateVulkanDeviceKHR>(
-                runtime_->lookup("xrCreateVulkanDeviceKHR"));
+            const auto create =
+                reinterpret_cast<openxr::PFN_xrCreateVulkanDeviceKHR>(runtime_->lookup("xrCreateVulkanDeviceKHR"));
             openxr::XrVulkanDeviceCreateInfoKHR info{};
             info.type = openxr::XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR;
             info.systemId = system_;
@@ -293,17 +300,15 @@ public:
         format_ = {};
         const std::span<const Format> wanted = formats_of(api_);
         for (const std::int64_t value : offered) {  // the runtime's order is its preference
-            const auto it = std::find_if(wanted.begin(), wanted.end(),
-                                         [value](const Format& f) { return f.value == value; });
+            const auto it =
+                std::find_if(wanted.begin(), wanted.end(), [value](const Format& f) { return f.value == value; });
             if (it == wanted.end()) continue;
             format_ = *it;
             break;
         }
         if (format_.value == 0) return no_format(offered);
 
-        const auto side = [](std::uint32_t px) {
-            return static_cast<int>(std::clamp<std::uint32_t>(px, 1u, 16384u));
-        };
+        const auto side = [](std::uint32_t px) { return static_cast<int>(std::clamp<std::uint32_t>(px, 1u, 16384u)); };
         maxWidth_ = side(std::min(views[0].maxImageRectWidth, views[1].maxImageRectWidth));
         maxHeight_ = side(std::min(views[0].maxImageRectHeight, views[1].maxImageRectHeight));
         gpuName_ = device_name();
@@ -314,8 +319,7 @@ public:
                                std::min(side(views[0].recommendedImageRectHeight), maxHeight_));
     }
 
-    void layers(const xr::FrameLayers& frame,
-                std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
+    void layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
         gpu::Device* dev = device();
         if (!dev || format_.value == 0 || failures_ >= kFailureLimit || frame.views.size() < 2) return;
         const RendererDeviceAccess::EyePictures pictures = RendererDeviceAccess::eye_pictures(*renderer_);
@@ -443,8 +447,7 @@ private:
                              "device exists already",
                          kAdapterHint};
         enable2_ = two && (!dev || madeByRuntime_);
-        const char* name =
-            enable2_ ? "xrGetVulkanGraphicsRequirements2KHR" : "xrGetVulkanGraphicsRequirementsKHR";
+        const char* name = enable2_ ? "xrGetVulkanGraphicsRequirements2KHR" : "xrGetVulkanGraphicsRequirementsKHR";
         const auto ask = function<openxr::PFN_xrGetGraphicsRequirementsKHR>(name);
         if (!ask) return missing(name);
         openxr::XrGraphicsRequirementsVulkanKHR out{};
@@ -511,8 +514,7 @@ private:
         void* out = nullptr;
         if (!instance) return nullptr;
         if (enable2_) {
-            const auto ask =
-                function<openxr::PFN_xrGetVulkanGraphicsDevice2KHR>("xrGetVulkanGraphicsDevice2KHR");
+            const auto ask = function<openxr::PFN_xrGetVulkanGraphicsDevice2KHR>("xrGetVulkanGraphicsDevice2KHR");
             openxr::XrVulkanGraphicsDeviceGetInfoKHR info{};
             info.type = openxr::XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR;
             info.systemId = system_;
@@ -560,8 +562,7 @@ private:
         Structure blank{};
         blank.type = type;
         std::vector<Structure> images(count, blank);
-        if (Result<void> r =
-                chain.images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), count);
+        if (Result<void> r = chain.images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), count);
             !r)
             return r.error();
         std::vector<std::uint64_t> out;
@@ -607,8 +608,7 @@ private:
     Result<void> make_eye(Eye& eye, int width, int height) {
         openxr::XrSwapchainCreateInfo info{};
         info.type = openxr::XR_TYPE_SWAPCHAIN_CREATE_INFO;
-        info.usageFlags =
-            openxr::XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        info.usageFlags = openxr::XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
         info.format = format_.value;
         info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
         info.width = static_cast<std::uint32_t>(width);

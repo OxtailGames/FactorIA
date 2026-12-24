@@ -38,8 +38,8 @@ public:
     // One frame of the game, before its fixed steps: `step` is the count of steps once they ran, `dt` the frame's time.
     // Begins the headset's frame (a real session waits here for it) and feeds `input`.
     void frame_begin(Input& input, u64 step, double dt);
-    void frame_end();  // hands the headset's frame back
-    void idle();       // a frame of a paused engine: the session is kept alive and nothing is fed
+    void frame_end();                      // hands the headset's frame back
+    void idle();                           // a frame of a paused engine: the session is kept alive and nothing is fed
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it

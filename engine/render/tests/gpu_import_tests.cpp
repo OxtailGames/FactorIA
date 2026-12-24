@@ -66,8 +66,7 @@ void round_trip(gpu::Device& device) {
     };
     // The owner hands its image over as a runtime does: drawn into already, so it is a render target.
     clear(owner, {0.0f, 0.0f, 0.0f, 1.0f});
-    const gpu::Image imported =
-        device.import_image(import_of(handle_of(device, owner), 8, 4, gpu::PixelFormat::Rgba8));
+    const gpu::Image imported = device.import_image(import_of(handle_of(device, owner), 8, 4, gpu::PixelFormat::Rgba8));
     REQUIRE(imported.valid());
     clear(imported, {0.2f, 0.4f, 0.6f, 1.0f});
     device.destroy_image(imported);  // forgets it: the owner's image is still there, with what was drawn

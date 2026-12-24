@@ -91,7 +91,7 @@ struct State {
     std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
-    int frames = 0;  // xrWaitFrame calls of this session
+    int frames = 0;                                // xrWaitFrame calls of this session
 
     // What the test reads.
     std::string violations, history, applicationName;
@@ -949,9 +949,8 @@ XrResult FA_XRAPI_CALL fakeCreateSwapchain(XrSession session, const XrSwapchainC
     made.height = info->height;
     made.layers = info->arraySize;
     for (std::uint32_t i = 0; i < kImages; ++i)
-        made.images.push_back(g.makeImage
-                                  ? g.makeImage(g.makeContext, info->format, info->width, info->height)
-                                  : 100 + i);
+        made.images.push_back(g.makeImage ? g.makeImage(g.makeContext, info->format, info->width, info->height)
+                                          : 100 + i);
     *out = to_handle<XrSwapchain>(id);
     return XR_SUCCESS;
 }
