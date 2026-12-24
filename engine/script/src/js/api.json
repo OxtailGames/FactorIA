@@ -3356,7 +3356,7 @@
       },
       {
        "sig": "on(event: \"netLeft\", fn: (e: { readonly peer: number }) => void): () => void",
-       "doc": "Multiplayer, on the server: a client left or was dropped."
+       "doc": "Multiplayer, on the server: a client left or was dropped. In a rollback or lockstep match it is raised on every machine, in the same step, with the number of the player."
       },
       {
         "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
@@ -3420,7 +3420,7 @@
       },
       {
        "sig": "on(event: \"netDesync\", fn: (e: { readonly reason: string }) => void): () => void",
-       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the machines no longer have the same game; reason names the step and, in development builds, the first entity, component and field that differ. With net.host desync \"stop\" (the default) the session ends next."
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the machines no longer have the same game; reason names the step and, when the machines still have it, the first entity, component and field that differ. With net.host desync \"stop\" (the default) the session ends next."
       },
       {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",

@@ -366,7 +366,7 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
         if (!s.match->in_step())
             return Error{"in a rollback or lockstep match a call runs on every machine by itself, so it is made from "
                          "inside a step",
-                         "Tell the others what this player chose with net.command, from net.on('sample')."};
+                         "Tell the others what this player chose with net.command, from game.on('netSample')."};
         if (target != CallTarget::Peer && entry && entry->handler) {
             const CallHandler handler = entry->handler;
             handler(RemoteCall{callName, args, 0, entity});

@@ -6,11 +6,12 @@ with no session is its own server, so **one code base** plays alone, hosted, joi
 [dedicated server](EXPORTING.md#a-server-of-its-own). It runs over the engine's
 [real-time connections](NETWORKING_REALTIME.md) (UDP, encrypted).
 
-**What it does not have yet:** rollback for deterministic games, and lobbies or matchmaking (a player types an
-address).
+There is a second way for games that compute the same on every machine (fighting, strategy): each one runs the whole
+game and only the players' inputs travel. See [games that run the same on every machine](#games-that-run-the-same-on-every-machine).
 
 This page: [a first game](#a-first-game) | [the model](#the-model) | [what runs where](#what-runs-where) |
 [your own character without delay](#your-own-character-without-delay) | [who judges a hit](#who-judges-a-hit) |
+[games that run the same on every machine](#games-that-run-the-same-on-every-machine) |
 [remote calls](#remote-calls) | [the component](#the-networked-component) | [who gets what](#who-gets-what) |
 [cheating](#cheating-what-the-server-must-judge) | [commands and C++](#commands-and-c) | [what it costs](#what-it-costs)
 | [limits](#limits). The example `gem-scrum` (`examples.get`) is a whole game built this way.
@@ -493,6 +494,126 @@ address.
 
 **The host** is not replaced: when the server leaves or dies, the session ends on every client (`netDisconnected`).
 
+## Games that run the same on every machine
+
+`net.host({ mode: "rollback" })` or `"lockstep"` changes what travels. There is no server's world to copy: **every
+machine runs the whole game** from the same scene and the same random seed, and sends only what its player presses.
+A game written for two at one keyboard, with `input.player(n)`, plays like this with no change. The example
+`push-duel` (`examples.get`) is one.
+
+| Mode | A player's own input | For | What it costs |
+|---|---|---|---|
+| `"replicate"` (default) | after a round trip, or at once with `predict` | most games | what moves, in bytes |
+| `"rollback"` | after `inputDelay` steps (2) | fighting, sports, action for 2 to 4 | steps run again when a guess was wrong |
+| `"lockstep"` | after the trip to the others | strategy, hundreds of units, few commands | waiting for the slowest |
+
+```js
+net.host({ mode: "rollback", players: 2, address: "*" });    // or { relay: "wss://..." }
+net.join("203.0.113.7:7777");                                // as in any session
+```
+
+`players` is 2 to 4, one each machine. The match starts when all of them are connected: every machine loads the host's
+scene from its beginning. `Networked` components do nothing in these modes. A client with another engine version, other
+scripts or data (every `.js` and `.json` of the project but the tests, and `factoria.json` without its export, network
+and editor settings), other components or another fixed step is refused with the reason.
+
+### In the scripts
+
+- **Who presses.** `input.player(n)` reads player `n` on every machine (the host is 0; `net.localPeer` is yours).
+  Every key, pad and finger of a machine is its player's, whatever device or scheme `use` gave it. `input.down(...)`
+  without a player is true when anybody presses; the pointer is player 0's.
+- **What only this machine knows** (a click on a menu, a drag) becomes the game's as a command:
+
+```js fragment
+game.on("netSample", () => {                      // on this machine only, when it reads its input
+  if (input.mouse.pressed) net.command("move", { to: camera.screenToWorld(input.mouse.position) });
+});
+game.on("netCommand", ({ player, name, args }) => this.order(player, args));   // everywhere, the same step
+```
+
+  A command has a name (64 bytes) and JSON arguments (1024 bytes), four per step and machine. Check them: they come
+  from another player. With no session a command is raised at once, so the same code plays alone.
+- **Events.** `netStart ({ player })` in the first step and `netLeft ({ peer })` when a player is gone (its input reads
+  nothing from then on) happen on every machine in the same step. `netLagging ({ player })` (the match waits for one)
+  and `netDesync ({ reason })` happen on this machine only, as `netSample` does: show them, do not change the world,
+  and do not let `netStart`'s `player` (different on each machine) change it either. `net.call` runs on every machine by
+  itself, so it is made from inside a step.
+- **Scene changes** happen at the same step everywhere, without `async`.
+- `net.info().match` has `player`, `step`, `confirmed`, `inputDelay`, `rollbacks`, `stalls` and the costs in ms.
+
+### Rules of a script that runs on every machine
+
+A step computes **only** from the scene, the entities' fields, what the scripts keep in memory, the input and
+`Math.random` (or `rng`). One machine computing something else is a desync.
+
+- No clock of the machine: `Date.now()`, `new Date()` and `performance.now()` throw inside a step. Count `time.elapsed`
+  or the `dt` of `onFixedUpdate`.
+- Nothing of one machine may move the game: `storage`, the language, the screen or window size, the safe area, the
+  graphics preset, accessibility settings. Use them to draw and to play sounds.
+- No answer that arrives when it arrives: a promise or `await` on the network, `fetch`, WebSocket, an async scene load.
+- Do not order by entity handle, and do not keep game state outside the world and the scripts' own objects.
+
+`factoria call net.sync_test '{"steps": 900}'` checks it on one machine: it runs the scene with random input, takes
+every step back and runs it again, and runs the whole thing twice. It names the first step, entity, component and field
+that differ. Run it in the project's tests after a change of the game's rules.
+
+### Rollback
+
+The game does not wait for the others: it guesses that they keep holding what they held (with no new press). When an
+input turns out different, the game goes back to before that step, takes the right one and plays up to the present
+within the same frame. Sounds and effects of steps played again are not started twice, and `restored` is not raised.
+
+- `inputDelay` (0 to 8 steps, default 2): the more delay, the fewer and shorter corrections.
+- `maxRollback` (1 to 16, default 8): how far it guesses. Past that the game waits.
+- A machine that runs ahead of the others skips a step now and then, so that nobody is always the one corrected.
+- A correction has to fit in a frame: a snapshot, a restore and up to `maxRollback` steps. The log says once which part
+  does not. In a game of more than 1500 entities a snapshot is taken every fourth step.
+
+On an Apple M5 laptop (a build with assertions, `-O1`): with 2 500 entities a snapshot and a restore take about 0.4 ms
+each and seven steps played again about 7 ms. The example duel takes 0.2 ms and 1 ms.
+
+### Lockstep
+
+A step runs when every player's input for it is here, so nothing is ever guessed or taken back: the cost does not grow
+with the size of the game. The delay grows by itself to the slowest trip (up to 30 steps) and shrinks again.
+
+### When the machines differ
+
+Every 30 steps the machines compare a hash of the state (about 1.3 ms with 2 500 entities). A difference is reported
+with the step, the entity, the component and the field, `netDesync` is raised and the match ends
+(`desync: "continue"` goes on).
+
+### Players that stop answering
+
+The match waits and tells the others (`netLagging`). After 10 seconds the player is dropped: `netLeft` on every
+machine at the same step, and the rest play on. A client that lost its connection and finds it again within that time
+takes the match up where it was; one that was restarted can only watch. **The host** cannot be replaced: its leaving
+ends the match.
+
+### Spectators and replays
+
+```js
+net.join(address, { spectate: true, delay: 5 });   // 5 seconds behind
+```
+
+A spectator joins at any time, on top of `players` (8 at most). It is sent the inputs since the start, runs the game
+from its beginning, fast until it has caught up, and takes no part in it. `spectatorDelay` in `net.host` keeps every
+spectator at least that many seconds behind, so that a player cannot learn from one what the others do.
+
+`factoria call net.replay_save` writes the match so far as an input replay, with every player, which
+`factoria run --headless --input <file>` plays to the same state. It is only inputs: it needs the engine version and the
+scripts and data that recorded it.
+
+### Limits of these modes
+
+- Only for games that keep the rules above. Physics, timers, tweens and the random generator do; what a script reads
+  from its machine does not.
+- The hash compares the entities and their components, not what scripts keep in their own memory: such a difference is
+  named when it reaches a component.
+- Across systems (Windows, macOS, Linux, ARM and x86) the engine compiles its simulation for the same results and a
+  test compares a short match on each; a long game of yours is only proved by playing it on both.
+- A match keeps 32 MB of inputs for spectators and replays (hours); past that it cannot be watched or saved.
+
 ## Cheating: what the server must judge
 
 A client's program is in the hands of its player, so whatever it sends may be made up.
@@ -553,7 +674,8 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - A correction replays at most half a second; past that the difference with the server is applied to the present.
 - Gamepads reach the server as the actions they are bound to: a behaviour that reads raw sticks reads none there.
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
-- A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs.
+- A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs (a rollback
+  match takes its own steps back, which is not `game.restore`).
 - No host migration: a session ends with its server.
 - A client cannot change the scene; `scene.load` there is an error that says so.
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.

@@ -494,7 +494,7 @@ namespace {
 void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.command", "Gives a command of the game's to every machine of a rollback or lockstep match.",
-         "Every machine hears it in the same step, in the same order: net.on('command', ({player, name, args}) => ...). "
+         "Every machine hears it in the same step, in the same order: game.on('netCommand', ({player, name, args}) => ...). "
          "Without a session it is heard at once, as player 0. Returns {sent: true}. Example: net.command "
          "{\"name\":\"move\",\"args\":{\"units\":[\"u1\"],\"to\":[4,2]}}" FA_COMMAND_DETAILS
          "A command is what a player chose, not the state: a name of 1 to 64 bytes and at most 1024 bytes of JSON. "

@@ -247,7 +247,7 @@ void NetMatch::watch(int count) {
 
 Result<Json> NetMatch::replay() const {
     if (phase_ != Phase::Running)
-        return Error{"the match has not started, so there is nothing to save", "Save it once net.on('start') ran."};
+        return Error{"the match has not started, so there is nothing to save", "Save it once game.on('netStart') ran."};
     Json match = Json::object({{"format", 1},
                                {"engine", engine_version()},
                                {"data", hex(dataHash_)},

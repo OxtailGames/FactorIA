@@ -14,6 +14,7 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_server.cpp` | tracking, interest, baselines, budget |
 | `engine/runtime/src/net_client.cpp` | creating entities, interpolation |
 | `engine/runtime/src/net_{input,history,predict,hits}.cpp` | peers' input, prediction, judging hits ([NETWORK_PREDICTION.md](NETWORK_PREDICTION.md)) |
+| `engine/runtime/src/net_{match,match_feed,desync,sync_test}.cpp` | rollback and lockstep, spectators, desyncs ([NETWORK_MATCH.md](NETWORK_MATCH.md)) |
 | `engine/runtime/src/net_resume.cpp` | the place kept for a lost connection, and coming back |
 | `engine/runtime/src/net_discovery.cpp` | relay rooms and LAN discovery as ways into a session |
 | `engine/runtime/src/net_lobby.cpp` | the engine's side of lobbies, and the session a lobby starts |
@@ -207,6 +208,7 @@ It is the ordinary player, so there is no second binary to build or ship per pla
 
 ## What comes on top
 
-Prediction and judging hits are in [NETWORK_PREDICTION.md](NETWORK_PREDICTION.md). Rollback for deterministic games can
-use the same input frames and `FrameHistory`. Whatever else puts a world back in time (the user's `play.restore`,
-`game.rewind`) still refuses with `rewind_refusal`.
+Prediction and judging hits are in [NETWORK_PREDICTION.md](NETWORK_PREDICTION.md). Rollback and lockstep for
+deterministic games are in [NETWORK_MATCH.md](NETWORK_MATCH.md): a rollback match takes steps back with the engine's
+snapshots. Whatever else puts a world back in time (the user's `play.restore`, `game.rewind`) still refuses with
+`rewind_refusal`.

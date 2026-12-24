@@ -876,11 +876,11 @@ Result<void> NetMatch::command(std::string_view name, const Json& args) {
     if (name.empty() || name.size() > kMaxCommandName)
         return Error{"a command needs a name of 1 to " + std::to_string(kMaxCommandName) + " bytes", ""};
     if (phase_ != Phase::Running)
-        return Error{"the match has not started", "Wait for net.on('start'), or for net.info().match.running."};
+        return Error{"the match has not started", "Wait for game.on('netStart'), or for net.info().match.running."};
     if (watching_) return Error{"a spectator does not play, and neither does a recording", ""};
     if (inStep_)
         return Error{"net.command says what this machine's player chose, and a step of the match runs on every machine",
-                     "Call it from net.on('sample', ...), which runs on this machine only."};
+                     "Call it from game.on('netSample', ...), which runs on this machine only."};
     std::string text = args.dump(-1, ' ', false, Json::error_handler_t::replace);
     if (text.size() > kMaxCommandBytes)
         return Error{"the arguments of '" + std::string(name) + "' take " + std::to_string(text.size()) +
