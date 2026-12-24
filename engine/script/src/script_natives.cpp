@@ -7040,15 +7040,36 @@ JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, 
 // ---------------------------------------------------------------------------------------------------------------------
 namespace {
 
-constexpr std::string_view kRecorded[] = {
-    "platformStart",      "platformInfo",     "pluginCall",           "playableEnd",
-    "playableInstall",    "wsInfo",           "wsOpen",               "wsSend",
-    "wsClose",            "wsBuffered",       "preloadStart",         "storageGet",
-    "storageIsEncrypted", "storageSize",      "storageKeys",          "storageCorrupt",
-    "storageProblems",    "storageFileText",  "storagePeekCloud",     "storageSet",
-    "storageSetAsync",    "storageRemove",    "storageClear",         "storageRestore",
-    "storageResetProtection", "clipboardSupported", "clipboardGet",   "clipboardSet",
-    "today",              "nowMs"};
+constexpr std::string_view kRecorded[] = {"platformStart",
+                                          "platformInfo",
+                                          "pluginCall",
+                                          "playableEnd",
+                                          "playableInstall",
+                                          "wsInfo",
+                                          "wsOpen",
+                                          "wsSend",
+                                          "wsClose",
+                                          "wsBuffered",
+                                          "preloadStart",
+                                          "storageGet",
+                                          "storageIsEncrypted",
+                                          "storageSize",
+                                          "storageKeys",
+                                          "storageCorrupt",
+                                          "storageProblems",
+                                          "storageFileText",
+                                          "storagePeekCloud",
+                                          "storageSet",
+                                          "storageSetAsync",
+                                          "storageRemove",
+                                          "storageClear",
+                                          "storageRestore",
+                                          "storageResetProtection",
+                                          "clipboardSupported",
+                                          "clipboardGet",
+                                          "clipboardSet",
+                                          "today",
+                                          "nowMs"};
 
 // FNV-1a over the native's row and its arguments.
 std::uint64_t call_key(ScriptSystem::Impl& I, int row, int argc, JSValueConst* argv) {
@@ -7096,7 +7117,7 @@ std::uint64_t request_of(JSContext* ctx, std::string_view name, JSValueConst res
         kind = InboxKind::StorageDone;
         id = number(result);
     } else if (name == "platformStart" || name == "preloadStart" || name == "wsOpen") {
-        kind = name == "platformStart" ? InboxKind::Platform
+        kind = name == "platformStart"  ? InboxKind::Platform
                : name == "preloadStart" ? InboxKind::Preload
                                         : InboxKind::WebSocket;
         JSValue v = JS_GetPropertyStr(ctx, result, "id");

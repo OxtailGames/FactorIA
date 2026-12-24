@@ -152,9 +152,8 @@ void ScriptArena::close_chunk() {
     }
     marker->sizeFlags = 0;
     marker->prevPhys = before;
-    c.lengths[c.chunks - 1] = static_cast<std::size_t>(reinterpret_cast<std::uint8_t*>(marker) -
-                                                       chunks_[c.chunks - 1].base) +
-                              sizeof(Block);
+    c.lengths[c.chunks - 1] =
+        static_cast<std::size_t>(reinterpret_cast<std::uint8_t*>(marker) - chunks_[c.chunks - 1].base) + sizeof(Block);
     if (tail) insert(tail);
 }
 
@@ -357,8 +356,7 @@ void ScriptArena::capture(std::vector<std::uint8_t>& out) const {
     out.resize(used());
     std::size_t at = 0;
     for (std::size_t i = 0; i < c.chunks; ++i) {
-        const std::size_t n =
-            i + 1 < c.chunks ? c.lengths[i] : static_cast<std::size_t>(c.top - chunks_[i].base);
+        const std::size_t n = i + 1 < c.chunks ? c.lengths[i] : static_cast<std::size_t>(c.top - chunks_[i].base);
         std::memcpy(out.data() + at, chunks_[i].base, n);
         at += n;
     }

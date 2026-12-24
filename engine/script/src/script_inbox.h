@@ -56,8 +56,8 @@ public:
     std::uint64_t step() const { return step_; }
     bool replaying() const { return replaying_; }
 
-    void push(InboxDelivery delivery);      // arrived now
-    bool take_due(InboxDelivery& out);      // the next one whose step has come, in the order of arrival
+    void push(InboxDelivery delivery);  // arrived now
+    bool take_due(InboxDelivery& out);  // the next one whose step has come, in the order of arrival
 
     // The answer this call had at this step, when a replay makes it again. nullptr: perform it, then record_call().
     const std::string* replayed_call(std::uint64_t key);

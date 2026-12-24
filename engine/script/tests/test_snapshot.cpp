@@ -367,11 +367,10 @@ TEST_CASE("snapshot: what an image refuses, and an answer that arrived after the
 
 namespace {
 void spawn(TestHost& h, const std::string& body) {
-    h.file("scripts/outside.js",
-           "import { Behaviour, platform, storage, websocket, render } from \"factoria\";\n"
-           "export default class Outside extends Behaviour {\n"
-           "  onFixedUpdate() { globalThis.tick++; const tick = globalThis.tick; " +
-               body + " }\n}\n");
+    h.file("scripts/outside.js", "import { Behaviour, platform, storage, websocket, render } from \"factoria\";\n"
+                                 "export default class Outside extends Behaviour {\n"
+                                 "  onFixedUpdate() { globalThis.tick++; const tick = globalThis.tick; " +
+                                     body + " }\n}\n");
     REQUIRE(h.start());
     run(h, "globalThis.tick = 0; globalThis.log = []; globalThis.fire = true");
     scripted(h, "outside", "scripts/outside.js");
@@ -542,7 +541,8 @@ TEST_CASE("snapshot: run-time textures made after the capture go, and are made a
     TestHost h("snap_textures");
     h.scripts.set_snapshots(true);
     REQUIRE(h.start());
-    const char* make = "render.textureFromPNG('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')";
+    const char* make = "render.textureFromPNG('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+"
+                       "M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')";
     run(h, std::string("globalThis.a = ") + make);
     ScriptImage image;
     capture(h, image);

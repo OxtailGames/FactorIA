@@ -165,13 +165,13 @@ struct ScriptSystem::Impl {
     // Everything that arrives from outside goes through here: handed to the scripts at once, and recorded when snapshots
     // are in use (script_inbox.h).
     void deliver(InboxDelivery what);
-    void drain_inbox();                        // hands over what is due after a restore
+    void drain_inbox();                         // hands over what is due after a restore
     void hand_over(const InboxDelivery& what);  // calls the prelude's hook for it
     void hand_over_sockets(const std::vector<std::pair<int, WebSocketEvent>>& events);
     void call_hook(const char* label, const char* hook, std::initializer_list<JSValue> args);  // and runs the jobs
     bool orphaned(InboxKind kind, std::uint64_t id);  // the answer of a request the restored game has not made
     Json without_orphans(InboxKind kind, const Json& list);
-    void begin_inbox_step();                   // a fixed step starts
+    void begin_inbox_step();                 // a fixed step starts
     std::vector<ScriptPlugin> plugins;       // set_plugins: the `plugins` object of scripts
     std::function<bool()> projectTrustedFn;  // set_project_trusted; empty = not trusted
     // The host's answer, kept until the next reload_tools / run_tests / refresh_modules / project_trust_changed (they reset it and
@@ -532,8 +532,8 @@ struct ScriptSystem::Impl {
     // The stack of the exception the watchdog raised (where the script was when it was stopped), or "".
     std::string cut_stack(JSValueConst exc);
     // The heap holds 90% of runtime.scriptMemoryMB or more (an uncaught null then means QuickJS ran out of memory).
-    void pause_for_suspend();   // the app is in the background: time.scale 0 unless the project says not to
-    void end_suspend_pause();   // back: undoes the pause the suspend made, if nothing else changed time.scale
+    void pause_for_suspend();  // the app is in the background: time.scale 0 unless the project says not to
+    void end_suspend_pause();  // back: undoes the pause the suspend made, if nothing else changed time.scale
     bool heap_near_cap() const;
     void record_error(ScriptError e, const std::string& where);
     void report_pending_exception(const std::string& entityId, const std::string& where);

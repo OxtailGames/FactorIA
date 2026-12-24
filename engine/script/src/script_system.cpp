@@ -44,7 +44,7 @@
 namespace fa {
 
 // The heap goes in the arena without being asked for where reserving address space is free.
-#if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE) || \
+#if defined(__EMSCRIPTEN__) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE) ||                     \
     defined(__SANITIZE_ADDRESS__)
 constexpr bool kArenaByDefault = false;  // ASan: the ordinary allocator keeps its checks
 #elif defined(__has_feature)
@@ -1648,11 +1648,11 @@ void ScriptSystem::Impl::hand_over_sockets(const std::vector<std::pair<int, WebS
             case WebSocketEvent::Type::Binary: {
                 static const std::uint8_t kNone = 0;  // an empty ArrayBuffer still needs a pointer
                 JS_SetPropertyStr(ctx, o, "type", JS_NewString(ctx, "binary"));
-                JS_SetPropertyStr(
-                    ctx, o, "data",
-                    JS_NewArrayBufferCopy(
-                        ctx, e.data.empty() ? &kNone : reinterpret_cast<const std::uint8_t*>(e.data.data()),
-                        e.data.size()));
+                JS_SetPropertyStr(ctx, o, "data",
+                                  JS_NewArrayBufferCopy(
+                                      ctx,
+                                      e.data.empty() ? &kNone : reinterpret_cast<const std::uint8_t*>(e.data.data()),
+                                      e.data.size()));
                 break;
             }
             case WebSocketEvent::Type::Error:
@@ -1821,7 +1821,7 @@ void ScriptSystem::dispatch_platform() {
     I.storageWriter
         .pump();  // storage.setAsync without a worker thread (the web, memory storage): its writes run here, between frames
     const Impl::FrameScope frameScope(I);  // the answers and loads below are script time of this frame
-    I.drain_inbox();  // what a restore put back and is due now
+    I.drain_inbox();                       // what a restore put back and is due now
     I.deliver_storage_done();
     // tilemap.generate and level.assemble: this frame's share of the work. A fixed amount while snapshots record, so a replay
     // finishes at the same step; a replay takes its shares from the record.

@@ -144,7 +144,8 @@ void ScriptSnapshotAccess::set_record_limits(ScriptSystem& scripts, std::size_t 
 
 namespace {
 bool identifier_char(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' || (static_cast<unsigned char>(c) & 0x80);
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' ||
+           (static_cast<unsigned char>(c) & 0x80);
 }
 
 // The word that ends right before `at`, white space skipped: its text and where it starts.
@@ -172,7 +173,8 @@ std::string_view member_after(std::string_view code, std::size_t at) {
 
 // Reads of the wall clock in the code of one module (comments and strings already blanked).
 void scan_wall_clock(const std::string& file, std::string_view code, std::vector<ScriptSnapshotIssue>& out) {
-    const std::string fix = "count time with time.elapsed or the dt of onFixedUpdate; for the calendar date use game.today()";
+    const std::string fix =
+        "count time with time.elapsed or the dt of onFixedUpdate; for the calendar date use game.today()";
     for (std::size_t at = 0; at < code.size(); ++at) {
         if (!identifier_char(code[at]) || (at > 0 && identifier_char(code[at - 1]))) continue;
         std::size_t end = at;
@@ -203,7 +205,8 @@ void scan_wall_clock(const std::string& file, std::string_view code, std::vector
                 what = "Date()";
         }
         if (what.empty()) continue;
-        const int line = 1 + static_cast<int>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
+        const int line =
+            1 + static_cast<int>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
         out.push_back({file, line, what + " reads the wall clock: a replay gets another value", fix});
     }
 }
@@ -306,9 +309,9 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
         return Error{"cannot restore the scripts: modules or tools were reloaded since the capture",
                      "a hot reload ends the images taken before it: capture again"};
     if (!I.inbox.can_rewind(d.mark))
-        return Error{
-            "cannot restore the scripts: the record of what arrived from outside since this capture is no longer complete",
-            "restore a newer image (the record is capped: forget_before() the images you will not use)"};
+        return Error{"cannot restore the scripts: the record of what arrived from outside since this capture is no "
+                     "longer complete",
+                     "restore a newer image (the record is capped: forget_before() the images you will not use)"};
     // The only step left that can fail, and it changes nothing when it does.
     if (!I.arena->restore(d.heap))
         return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};

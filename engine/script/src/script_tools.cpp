@@ -687,7 +687,7 @@ void Impl::reset_for_test_file() {
     appEnded = false;
     testSystemLanguages.clear();
     host->background_loads_reset();  // no background load and no warm file of the earlier test file
-    inbox.clear();             // no record of the outside (and no connection set aside) from the earlier test file
+    inbox.clear();  // no record of the outside (and no connection set aside) from the earlier test file
     futureSockets.clear();
     orphansLogged.clear();
     generateJobs = 0;          // resetSession (below) rejects the handles of tilemap.generate and cancels their jobs
