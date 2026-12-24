@@ -181,6 +181,26 @@ void register_xr_origin_components(TypeRegistry& r) {
                     "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
                     "or hide (the engine keeps Entity.active false until it is back, so a script's own `active` is "
                     "overwritten).");
+    r.add<XRHand>(
+         "XRHand",
+         "Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an "
+         "Animator whose model is a skinned hand, its bones follow the 26 tracked joints (told apart by their names, "
+         "or by `bones`); the model keeps its own size. Without an Animator the engine draws a hand of capsules it "
+         "builds itself, in the entity's MeshRenderer (added if missing; give it one to choose colour and material). "
+         "The entity is moved to the wrist every simulation step, and drawn at the newest pose of the frame. "
+         "docs/XR.md, \"Controllers and hands\".",
+         "XR")
+        .enum_field("hand", &XRHand::hand, {"left", "right"}, "Which hand this is.")
+        .enum_field("whenLost", &XRHand::whenLost, {"hold", "hide"},
+                    "While the hand is not known: hide (the engine keeps Entity.active false until it is back) or hold "
+                    "(it stays where it was).")
+        .field("controllers", &XRHand::controllers,
+               "Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. "
+               "Off: only a hand the headset itself sees (a game that draws its own controller models).")
+        .field("bones", &XRHand::bones,
+               "For a model whose bone names the engine does not know: an object from joint name (palm, wrist, "
+               "thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, "
+               "Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ.");
 }
 
 }  // namespace fa

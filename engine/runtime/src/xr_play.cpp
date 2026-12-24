@@ -18,6 +18,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
+#include "xr_hand_look.h"
 
 namespace fa {
 
@@ -792,10 +793,13 @@ void head_local(const World& world, Entity origin, Entity head, const xr::Tracki
     rotation = normalize(orientation).to_euler_deg();
 }
 
-// The XRTracked entities below `origin`, the ones higher in the tree first.
+// The XRTracked and XRHand entities below `origin`, the ones higher in the tree first.
 std::vector<Entity> tracked_below(const World& world, Entity origin) {
     std::vector<std::pair<int, Entity>> found;
-    for (Entity e : world.entities_with<XRTracked>()) {
+    std::vector<Entity> with = world.entities_with<XRTracked>();
+    for (Entity e : world.entities_with<XRHand>())
+        if (!world.get<XRTracked>(e)) with.push_back(e);
+    for (Entity e : with) {
         int depth = 0;
         bool under = false;
         for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p), ++depth) under = under || p == origin;
@@ -807,6 +811,22 @@ std::vector<Entity> tracked_below(const World& world, Entity origin) {
     std::vector<Entity> out;
     for (const auto& [depth, e] : found) out.push_back(e);
     return out;
+}
+
+// Where an entity below the origin goes, in tracking space, and what it does while that is not known. A XRHand stands
+// at its wrist (`joints` gets the hand it shows).
+bool followed_pose(const World& world, Entity e, const xr::Tracking& tracking, xr::Pose& pose, XrWhenLost& whenLost,
+                   xr::HandJoints& joints) {
+    if (const XRHand* hand = world.get<XRHand>(e)) {
+        whenLost = hand->whenLost;
+        if (!xr_hand_joints(tracking, *hand, joints)) return false;
+        const xr::Joint& wrist = joints.joints[1];
+        pose = {wrist.position, wrist.orientation, true, true, true};
+        return true;
+    }
+    const XRTracked& tracked = *world.get<XRTracked>(e);
+    whenLost = tracked.whenLost;
+    return xr_tracked_pose(tracking, tracked.track, tracked.pose, pose);
 }
 
 bool same(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
@@ -863,16 +883,17 @@ void xr_apply_head(World& world, const xr::Tracking& tracking) {
 }
 
 void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
-    if (tracking.state == xr::SessionState::Off || !std::as_const(world).any<XRTracked>()) return;
+    const World& read = world;
+    if (tracking.state == xr::SessionState::Off || (!read.any<XRTracked>() && !read.any<XRHand>())) return;
     const Entity origin = xr_active_origin(world);
     if (origin == kNullEntity) return;
-    const World& read = world;
     const float up = missing_floor(*read.get<XROrigin>(origin), tracking);
     for (Entity e : tracked_below(read, origin)) {
-        const XRTracked tracked = *read.get<XRTracked>(e);
         xr::Pose pose;
-        const bool known = xr_tracked_pose(tracking, tracked.track, tracked.pose, pose);
-        if (tracked.whenLost == XrWhenLost::Hide) {
+        XrWhenLost whenLost = XrWhenLost::Hold;
+        xr::HandJoints joints;
+        const bool known = followed_pose(read, e, tracking, pose, whenLost, joints);
+        if (whenLost == XrWhenLost::Hide) {
             if (read.info(e).active != known) world.set_active(e, known);
         }
         if (!known) continue;
@@ -880,6 +901,7 @@ void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
         Quat orientation = pose.orientation;
         local_pose(read, origin, e, position, orientation, false);
         write_pose(world, e, position, normalize(orientation).to_euler_deg());
+        if (read.get<XRHand>(e) && !read.get<Animator>(e)) xr_shape_hand(world, e, joints);
     }
 }
 
@@ -895,12 +917,13 @@ void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameDat
         head_local(read, origin, head, tracking, frame->head, position, rotation, true);
         world.set_drawn_pose(head, position, rotation);
     }
-    if (!read.any<XRTracked>()) return;
+    if (!read.any<XRTracked>() && !read.any<XRHand>()) return;
     const float up = missing_floor(*read.get<XROrigin>(origin), tracking);
     for (Entity e : tracked_below(read, origin)) {
-        const XRTracked tracked = *read.get<XRTracked>(e);
         xr::Pose pose;
-        if (!xr_tracked_pose(tracking, tracked.track, tracked.pose, pose)) continue;
+        XrWhenLost whenLost = XrWhenLost::Hold;
+        xr::HandJoints joints;
+        if (!followed_pose(read, e, tracking, pose, whenLost, joints)) continue;
         Vec3 position = pose.position + Vec3{0, up, 0};
         Quat orientation = pose.orientation;
         local_pose(read, origin, e, position, orientation, true);

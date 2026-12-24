@@ -8,15 +8,20 @@
 #include <string>
 #include <utility>
 
+#include "../src/xr_hand_look.h"
 #include "../src/xr_play.h"
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/platform/input.h"
+#include "fa/platform/xr_hands.h"
 #include "fa/platform/xr.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_store.h"
+#include "fa/scene/skeleton.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 
@@ -977,4 +982,123 @@ TEST_CASE("xr script: game.xr says where the head and the hands are in the world
     REQUIRE_FALSE(bad.ok());
     CHECK(bad.error().to_string().find("indexTip") != std::string::npos);
     CHECK_FALSE(e.scripts().eval("xr.hand('middle')").ok());
+}
+
+namespace {
+
+const char* kShownHands = R"({"id":"player","components":{"Transform":{"position":[10,0,0]},"XROrigin":{}},
+    "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"mine","components":{"Transform":{},"XRHand":{}}},
+        {"id":"other","components":{"Transform":{},"XRHand":{"hand":"left","controllers":false}}}]})";
+
+// A .glb of a right hand's bones alone, named as many rigs name them, under a turned armature in centimetres. The
+// fingers lie along +X with the palm down, which is nothing like the frame the headset's joints are in.
+std::string hand_glb() {
+    std::string nodes = R"({"name":"Armature","rotation":[0,0.7071068,0,0.7071068],"scale":[0.01,0.01,0.01],)"
+                        R"("children":[1]},{"name":"mixamorig:RightHand","translation":[0,100,0],"children":[)"
+                        R"(2,6,10,14,18]})";
+    const char* fingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
+    int node = 2;
+    for (int f = 0; f < 5; ++f) {
+        for (int k = 1; k <= 4; ++k, ++node) {
+            const std::string at = k == 1 ? std::to_string(f == 0 ? 3 : 8) + ",0," + std::to_string(f * 2 - 4)
+                                          : std::string("3,0,0");
+            nodes += std::string(R"(,{"name":"mixamorig:RightHand)") + fingers[f] + std::to_string(k) +
+                     R"(","translation":[)" + at + "]" +
+                     (k < 4 ? R"(,"children":[)" + std::to_string(node + 1) + "]" : std::string()) + "}";
+        }
+    }
+    std::string chunk = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[)" + nodes +
+                        R"(],"skins":[{"joints":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21],)"
+                        R"("skeleton":0}]})";
+    while (chunk.size() % 4 != 0) chunk.push_back(' ');
+    const auto u32 = [](std::string& out, std::size_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+    };
+    std::string glb = "glTF";
+    u32(glb, 2);
+    u32(glb, 12 + 8 + chunk.size());
+    u32(glb, chunk.size());
+    glb += "JSON";
+    glb += chunk;
+    return glb;
+}
+
+}  // namespace
+
+TEST_CASE("xr hands: a XRHand with no model is a hand of capsules at the wrist, hidden while the hand is lost") {
+    XrGame game(kShownHands);
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}, {"left", {{"position", {-0.2, 1.2, -0.3}}}}}));
+    frames(e, 2);
+    const MeshRenderer* shownMesh = std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"));
+    REQUIRE(shownMesh);
+    const std::string id = shownMesh->mesh;
+    const MeshStore::Entry* mesh = e.world().meshes().find(id);
+    REQUIRE(mesh);
+    CHECK(mesh->data.vertex_count() == 27 * 26);  // 24 bones and 3 across the knuckles
+    CHECK(e.world().meshes().ids().empty());      // the engine's own: not one of the game's meshes
+    CHECK(shown(e, "mine"));
+    CHECK(length(where(e, "mine") - Vec3{10.2f, 1.3f, -0.4f}) < 0.15f);  // the wrist, a little behind the grip
+    // The hand is around the wrist: nothing of it further than a hand is long.
+    CHECK(length(mesh->data.bmax - mesh->data.bmin) < 0.4f);
+    CHECK(mesh->data.bmin.z < -0.1f);
+    // A controller, with `controllers` off: no hand.
+    CHECK_FALSE(shown(e, "other"));
+    const std::uint64_t version = mesh->version;
+    frames(e, 3);
+    CHECK(e.world().meshes().find(id)->version == version);  // a still hand is not built again
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}, {"left", {{"gesture", "open"}}}}));
+    frames(e, 2);
+    CHECK(e.world().meshes().find(id)->version > version);
+    CHECK(shown(e, "other"));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "other"))->mesh != id);
+    call(e, "xr.simulate", hands({{"right", false}}));
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "mine"));
+}
+
+TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever way the rig points") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"mine","components":{"Transform":{},"XRHand":{},"MeshRenderer":{"mesh":"hand.glb"},"Animator":{}}}]})");
+    game.put("hand.glb", hand_glb());
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.2, 1.3, -0.4}}, {"gesture", "point"}}}}));
+    frames(e, 3);
+    const Animator* an = std::as_const(e.world()).get<Animator>(find(e, "mine"));
+    REQUIRE(an);
+    REQUIRE(an->rt.skeleton);
+    const SkeletonAsset& sk = *an->rt.skeleton;
+    const auto map = xr_hand_bones(sk, Json::object(), 1);
+    CHECK(map[1] == sk.find_node("mixamorig:RightHand"));
+    CHECK(map[2] == sk.find_node("mixamorig:RightHandThumb1"));
+    CHECK(map[7] == sk.find_node("mixamorig:RightHandIndex1"));
+    CHECK(map[25] == sk.find_node("mixamorig:RightHandPinky4"));
+    CHECK(map[6] == -1);                                                    // no metacarpals in this rig
+    CHECK(xr_hand_bones(sk, Json::object(), 0)[1] == -1);                   // a right hand's bones
+    CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);       // what the game says wins
+    const std::vector<Mat4> globals = pose_globals(sk, an->rt.pose);
+    const auto at = [&](int node) { return globals[static_cast<std::size_t>(node)].translation(); };
+    // The wrist bone is at the entity, which is at the tracked wrist.
+    CHECK(length(at(map[1])) < 0.001f);
+    const xr::HandJoints& joints = hand_of(e, xr::Hand::Right).joints;
+    REQUIRE(joints.active);
+    const Quat back = normalize(joints.joints[1].orientation).conjugate();
+    int checked = 0;
+    for (int finger = 1; finger < 5; ++finger) {
+        const int first = xr::finger_first_joint(finger);
+        for (int joint = first + 1; joint < first + 4; ++joint) {
+            const auto i = static_cast<std::size_t>(joint);
+            const Vec3 tracked = back.rotate(joints.joints[i + 1].position - joints.joints[i].position);
+            const Vec3 bone = at(map[i + 1]) - at(map[i]);
+            CHECK(dot(normalize(tracked), normalize(bone)) > 0.999f);
+            ++checked;
+        }
+    }
+    CHECK(checked == 12);
+    // The model keeps its own lengths (3 cm), and no capsule hand is made for it.
+    CHECK(length(at(map[8]) - at(map[7])) == doctest::Approx(0.03).epsilon(0.01));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"))->mesh == "hand.glb");
 }

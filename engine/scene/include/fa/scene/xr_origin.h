@@ -39,6 +39,20 @@ struct XRTracked {
     XrWhenLost whenLost = XrWhenLost::Hold;
 };
 
+enum class XrSide : std::int32_t { Left, Right };
+
+// The hand of the player, drawn. See the doc strings in xr_origin.cpp; what it looks like is engine/runtime.
+struct XRHand {
+    XrSide hand = XrSide::Right;
+    XrWhenLost whenLost = XrWhenLost::Hide;
+    bool controllers = true;
+    Json bones = Json::object();
+    // runtime, not reflected: the joints the capsule mesh was last built from, its version then, and one warning
+    std::vector<float> laid;
+    std::uint64_t meshVersion = 0;
+    bool warned = false;
+};
+
 // The XROrigin the player stands at: the first active one, in creation order. kNullEntity: the scene has none.
 Entity xr_active_origin(const World& world);
 // The camera that is the player's head: XROrigin.camera when it is an active Camera below the origin, else the first

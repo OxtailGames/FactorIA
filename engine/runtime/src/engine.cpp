@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "xr_hand_look.h"
 #include "xr_play.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
@@ -1233,6 +1234,8 @@ void Engine::Impl::simulate_step() {
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
             // them swings (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
+            // The hands of a headset's player (XRHand) take the tracked joints over their clips, and their twist bones follow.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
             if (player_features().has(Feature::Mesh3D)) update_bone_constraints(world);
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
@@ -1241,6 +1244,8 @@ void Engine::Impl::simulate_step() {
             update_bone_attachments(world);
         } else {
             physics.skip_step();  // what scripts move meanwhile is not a velocity of the bodies on bones
+            // The player's hands move in a paused game too.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
