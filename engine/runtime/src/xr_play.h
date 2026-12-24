@@ -5,6 +5,7 @@
 // and never here.
 #pragma once
 
+#include <array>
 #include <memory>
 
 #include "fa/core/json.h"
@@ -44,6 +45,8 @@ public:
 
     xr::SessionState state() const { return tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
+    // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
+    std::array<int, 2> eye_size() const;
     Json describe() const;                                // for xr.info
 
 private:

@@ -1,5 +1,6 @@
 // The commands that look at the picture: game.screenshot (whole view, a magnified region, a filmstrip of frames),
 // render.inspect (luminance profile along a line and the hard steps in it) and render.pick (what draws a pixel).
+#include <cstring>
 #include <optional>
 #include <algorithm>
 #include <cctype>
@@ -151,6 +152,21 @@ ImageF crop_nearest(const ImageF& full, double x0, double y0, double x1, double 
     return out;
 }
 
+// Two pictures of the same height next to each other, the first on the left.
+Image side_by_side(const Image& a, const Image& b) {
+    Image out;
+    out.width = a.width + b.width;
+    out.height = std::min(a.height, b.height);
+    out.rgba.resize(std::size_t(out.width) * std::size_t(out.height) * 4);
+    for (int y = 0; y < out.height; ++y) {
+        std::uint8_t* row = out.rgba.data() + std::size_t(y) * std::size_t(out.width) * 4;
+        std::memcpy(row, a.rgba.data() + std::size_t(y) * std::size_t(a.width) * 4, std::size_t(a.width) * 4);
+        std::memcpy(row + std::size_t(a.width) * 4, b.rgba.data() + std::size_t(y) * std::size_t(b.width) * 4,
+                    std::size_t(b.width) * 4);
+    }
+    return out;
+}
+
 }  // namespace
 
 void register_shot_commands(Engine& engine, Engine::Impl& I) {
@@ -211,8 +227,13 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "`forceTouch` true shows the touch interface first (the touch-only TouchStick and TouchButton, which a "
              "desktop hides): "
              "it is set just before the picture and put back afterwards (ui.force_touch {\"enabled\":true} keeps it "
-             "on).",
+             "on).\n"
+             "`eye` (\"left\", \"right\" or \"both\", side by side) captures what a headset's eye sees instead of the "
+             "window: it needs a headset on (xr.start or xr.simulate), an XROrigin over a perspective camera and a "
+             "frame stepped since. The picture has the eye's own size (times `scale`); not with `region`, `zoom`, "
+             "`frames` or .exr. See docs/XR.md.",
              parse_schema(R"({"type":"object","properties":{
+               "eye":{"type":"string","enum":["left","right","both"],"description":"Capture an eye of the headset (simulated or real) instead of the window: left, right, or both side by side. Needs a stereo frame: xr.simulate, step, then this."},
                "path":{"type":"string","x-fa-path":"write","description":"Output PNG (or .exr, see format), inside the project (needs the writeProject capability; absolute paths need writeAnywhere, and the managed folders are refused). Given: the file is kept. Omitted: a temporary PNG that the client deletes after reading it."},
                "format":{"type":"string","enum":["png","exr"],"description":"png = the picture as shown, 8 bits. exr = OpenEXR half floats of the scene's linear light before exposure, tone mapping, colour grading and the interface, so bright areas stay above 1; needs `path` ending in .exr, a linear colour space and float render targets, and returns no image to look at. Default: what the extension of `path` says, else png."},
                "keep":{"type":"string","pattern":"^[a-z0-9_-]{1,32}$","description":"Keep the picture as .factoria/screenshots/keep_<name>.png: not deleted after it is shown, needs no writeProject, the newest 16 stay. Pass the path it returns (or \"keep:<name>\") to game.screenshot_diff. Not together with path."},
@@ -228,7 +249,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
             [&engine, &I](const Json& a) {
                 check_args_known(a,
                                  {"path", "format", "keep", "scale", "region", "zoom", "frames", "everyFrames",
-                                  "columns", "simulate", "forceTouch"},
+                                  "columns", "simulate", "forceTouch", "eye"},
                                  "game.screenshot");
                 std::optional<bool> forceTouch;
                 if (a.contains("forceTouch")) {
@@ -291,6 +312,22 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                                            "Use [x, y, width, height] in design pixels, e.g. [600, 0, 80, 720].");
                 }
                 const bool filmstrip = a.contains("frames");
+                std::string eye;
+                if (a.contains("eye")) {
+                    if (!a["eye"].is_string() ||
+                        (a["eye"] != "left" && a["eye"] != "right" && a["eye"] != "both"))
+                        throw CommandError("invalid_argument", "eye must be \"left\", \"right\" or \"both\" (at /eye).",
+                                           "Example: game.screenshot {\"eye\":\"both\"}");
+                    eye = a["eye"].get<std::string>();
+                    for (const char* other : {"region", "zoom", "frames"})
+                        if (a.contains(other))
+                            throw CommandError("invalid_argument",
+                                               std::string("eye and ") + other + " were both given (at /" + other + ").",
+                                               "An eye picture is whole: leave one of the two out.");
+                    if (exr)
+                        throw CommandError("invalid_argument", "An eye picture is a .png (at /eye).",
+                                           "Leave out `format` and end `path` with .png.");
+                }
                 if (!filmstrip && (a.contains("everyFrames") || a.contains("columns")))
                     throw CommandError(
                         "invalid_argument", "everyFrames and columns belong to a filmstrip.",
@@ -340,7 +377,17 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     if (!plan.error.empty())
                         throw CommandError("invalid_argument", plan.error,
                                            "See the `region` and `zoom` arguments of game.screenshot.");
-                    if (region.w <= 0 && !a.contains("zoom")) {
+                    if (!eye.empty()) {
+                        Image left, right;
+                        const bool wantLeft = eye != "right", wantRight = eye != "left";
+                        if (!engine.capture_eyes(wantLeft ? &left : nullptr, wantRight ? &right : nullptr, scale, &err))
+                            throw CommandError("unavailable", err,
+                                               "Start a headset (xr.start or xr.simulate), put an XROrigin over a "
+                                               "perspective camera and step a frame first (xr.info says what is "
+                                               "there).");
+                        img = !wantRight ? std::move(left) : !wantLeft ? std::move(right) : side_by_side(left, right);
+                        kind = "_" + eye;
+                    } else if (region.w <= 0 && !a.contains("zoom")) {
                         // The whole view at a render scale: the old path (kept for its limits and messages).
                         if (!engine.capture_scaled(img, scale, &err))
                             throw CommandError("unavailable", err,

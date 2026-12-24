@@ -665,11 +665,18 @@ std::vector<FeatureDef> build_table() {
          "every "
          "GPU backend (M76-P6c).",
          nullptr},
+        {"xrEyes", "",
+         "The two eyes of an XR view (docs/XR.md): with a headset on and an XROrigin over a perspective camera the 3D "
+         "scene is drawn once per eye, with its own asymmetric projection, into images of the eye's size; the window "
+         "shows the left one cropped, with the HUD, and game.screenshot {\"eye\"} captures them. Shadow maps, probes "
+         "and the scene's gather are done once for both. Two full passes (no single-pass instancing or multiview). "
+         "Tested with the simulated headset (xr.simulate).",
+         nullptr},
         // Headsets (M124): planned until the engine draws into one.
         {"xr", "",
          "Showing the game in a headset through the OpenXR runtime installed on the machine (docs/XR.md). The engine "
-         "finds the runtime and runs a session (xr.info says what is there) and draws nothing to a headset yet. Tested "
-         "only with the simulated runtime of the engine's tests.",
+         "finds the runtime, runs a session (xr.info says what is there) and draws the two eyes (xrEyes), but their "
+         "pictures do not reach a headset's display yet. Tested only with the simulated runtime of the engine's tests.",
          "M124"}};
     for (const Planned& p : kLighting) {
         const std::string_view row = p.name;

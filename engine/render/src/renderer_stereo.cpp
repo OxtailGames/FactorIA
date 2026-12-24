@@ -286,8 +286,9 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     graph.add_pass(std::move(mirror));
     // After the mirror, which draws the items flat.
     if (hud && stereoView->hasPanel) {
+        const Mat4 shape = Mat4::scale(Vec3{1.0f, float(mirrorH) / float(mirrorW), 1.0f});
         for (int i = 0; i < 2; ++i) {
-            const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel;
+            const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel * shape;
             GraphPass panel;
             panel.name = "ui-panel:" + std::to_string(i);
             panel.reads = reads;

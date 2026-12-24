@@ -375,6 +375,9 @@ public:
     // items, before exposure, tone mapping and grading, so values go above 1. What an .exr screenshot holds. False + message in
     // gamma colour space, on a GPU without float render targets, and from inside a frame.
     bool capture_linear(ImageF& out, double scale, std::string* error);
+    // The two eyes of a headset in the frame capture_scaled draws at `scale` (their own size times it). Either pointer may
+    // be null. False + message when that frame was not drawn in two eyes.
+    bool capture_eyes(Image* left, Image* right, double scale, std::string* error);
     // The picture now, or the part of it inside `region` ({x, y, w, h} in design pixels; w or h <= 0 = the whole view),
     // magnified `zoom` times (0.25 .. 32, the result at most 8192 px per side). Up to 4x the frame is drawn again at that
     // render scale and cropped, so lines, text and shapes stay sharp (HUD and visible area as in a normal screenshot).
@@ -600,7 +603,8 @@ private:
     // hold_render_scale (player false) and set_render_scale (player true): validate, set the held scale and the player flag, and apply once;
     // nothing happens when both are as they were.
     bool hold(double scale, bool player, std::string* error);
-    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error);
+    bool capture_picture(double scale, Image* display, ImageF* linear, std::string* error,
+                         Image* left = nullptr, Image* right = nullptr);
     std::unique_ptr<Impl> impl_;
 };
 

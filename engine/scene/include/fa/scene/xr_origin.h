@@ -23,6 +23,8 @@ struct XROrigin {
     float heightWithoutFloor = 1.6f;
     float nearClip = 0.0f;
     float farClip = 0.0f;
+    float uiDistance = 0.0f;
+    bool screenEffects = false;
 };
 
 // The XROrigin the player stands at: the first active one, in creation order. kNullEntity: the scene has none.

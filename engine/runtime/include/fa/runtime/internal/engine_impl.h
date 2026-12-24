@@ -384,6 +384,7 @@ struct Engine::Impl {
     void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
     void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
     void xr_drop();                                  // the headset is off at once, and nothing is told to the game
+    void sync_stereo();                              // before a picture: the two eyes of the headset, or one view
     bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;

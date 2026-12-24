@@ -210,7 +210,8 @@ void Engine::Impl::sync_dynamic_resolution() {
 // frames late), the seconds after a scene load (shaders compile, assets arrive) and, where the GPU timer never
 // answers (a driver that reports every query as disjoint), the GPU time is given up for the time between frames.
 void Engine::Impl::dynamic_resolution_tick(double dt) {
-    if (!renderer || cfg.editorMode || !dynRes.settings().enabled) return;
+    // Not in a headset: its own frames set the pace, and the eyes' size is the session's.
+    if (!renderer || cfg.editorMode || !dynRes.settings().enabled || renderer->stereo()) return;
     double sample = -1.0;
     bool exact = false;
     const char* source = "none";
@@ -806,6 +807,48 @@ void Engine::set_force_touch(bool on) {
     I.renderStale = true;
 }
 
+void Engine::Impl::sync_stereo() {
+    // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
+    const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
+    const bool tracked = data && data->eyeCount == 2 && data->head.orientationValid;
+    const Entity origin = tracked ? xr_active_origin(world) : kNullEntity;
+    const Entity head = origin != kNullEntity ? xr_head_camera(world, origin) : kNullEntity;
+    const XROrigin* settings = origin != kNullEntity ? world.get<XROrigin>(origin) : nullptr;
+    if (head == kNullEntity || !settings) {
+        renderer->set_stereo(nullptr);
+        return;
+    }
+    const Mat4 place = world.world_matrix(origin);
+    const float scale = length(place.transform_dir(Vec3{1, 0, 0}));  // the player's size
+    render::StereoView view;
+    view.head = head;
+    const std::array<int, 2> size = xrPlay->eye_size();
+    view.width = size[0];
+    view.height = size[1];
+    // The eyes as the head sees them: a recentred origin moves both alike, so it needs no part here.
+    const Quat toHead = data->head.orientation.conjugate();
+    for (std::size_t i = 0; i < view.eyes.size(); ++i) {
+        const xr::Eye& from = data->eyes[i];
+        render::StereoEye& eye = view.eyes[i];
+        eye.offset = toHead.rotate(from.pose.position - data->head.position) * scale;
+        eye.turn = toHead * from.pose.orientation;
+        eye.left = from.fov.left;
+        eye.right = from.fov.right;
+        eye.up = from.fov.up;
+        eye.down = from.fov.down;
+    }
+    view.nearClip = settings->nearClip * scale;
+    view.farClip = settings->farClip * scale;
+    view.screenEffects = settings->screenEffects;
+    if (settings->uiDistance > 0.0f) {
+        const float height = settings->space == XrSpace::Local ? 0.0f : settings->heightWithoutFloor;
+        view.hasPanel = true;
+        view.panel = place * Mat4::translate(Vec3{0, height, -settings->uiDistance}) *
+                     Mat4::scale(Vec3{0.6f * settings->uiDistance, 0.6f * settings->uiDistance, 1});
+    }
+    renderer->set_stereo(&view);
+}
+
 void Engine::Impl::draw(double dt, bool settled) {
     if (!renderer) return;
     if (!settled)
@@ -816,6 +859,7 @@ void Engine::Impl::draw(double dt, bool settled) {
     apply_localization();  // entities created or keyed since the frame ended (a paused game, the editor) are drawn translated
     ui.layout(world, design_size(), measure());  // what scripts changed this frame is drawn in place
     if (input.force_touch()) ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
+    sync_stereo();
     renderer->begin_frame();
     ++drawCount;
     renderer->render_world(world, float(dt));
@@ -2346,8 +2390,14 @@ bool Engine::capture_linear(ImageF& out, double scale, std::string* error) {
     return capture_picture(scale, nullptr, &out, error);
 }
 
+bool Engine::capture_eyes(Image* left, Image* right, double scale, std::string* error) {
+    Image window;  // drawn and read first: the eyes are what that frame made
+    return capture_picture(scale, &window, nullptr, error, left, right);
+}
+
 // One of `display` (the picture as shown) and `linear` (the scene's light) is filled.
-bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error) {
+bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::string* error, Image* left,
+                             Image* right) {
     Impl& I = *impl_;
     auto fail = [&](const std::string& m) {
         if (error) *error = m;
@@ -2430,6 +2480,9 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
     std::string cerr;
     if (!(linear ? I.renderer->capture_linear(*linear, &cerr) : I.renderer->capture(*display, &cerr)))
         return fail("Screenshot capture failed: " + cerr);
+    // Here, before the scale goes back: that makes the eyes' images again.
+    if ((left && !I.renderer->capture_eye(0, *left, &cerr)) || (right && !I.renderer->capture_eye(1, *right, &cerr)))
+        return fail(cerr);
     if (linear) I.renderStale = true;  // the next picture has the interface again
     return true;
 }

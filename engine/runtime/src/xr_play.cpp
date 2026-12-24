@@ -224,6 +224,13 @@ void XrPlay::stop() {
 
 void XrPlay::recenter() { recentreAsked_ = true; }
 
+std::array<int, 2> XrPlay::eye_size() const {
+    if (simulated_) return {simulated_->width, simulated_->height};
+    const xr::Info info = session_ ? session_->info() : xr::Info{};
+    const auto side = [](u32 px) { return px > 0 ? static_cast<int>(std::min<u32>(px, 8192)) : 1024; };
+    return {side(info.eyeWidth), side(info.eyeHeight)};
+}
+
 xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
     Simulated& s = *simulated_;
     Quat orientation = Quat::from_euler_deg(s.rotation);

@@ -450,8 +450,9 @@ struct StereoView {
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
     std::array<StereoEye, 2> eyes{};
     float nearClip = 0, farClip = 0;  // 0: the head camera's own
-    bool hasPanel = false;            // the screen-space UI on a flat panel in the world, seen by both eyes
-    // The panel: its corners are (-1, -1) to (1, 1) of its own plane, brought to the world by this matrix.
+    bool hasPanel = false;
+    // Where the screen-space items are on the eyes: x in -1..1 is the panel's width, and its height follows the window's
+    // shape. To world space.
     Mat4 panel;
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
 };

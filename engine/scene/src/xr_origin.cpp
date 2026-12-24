@@ -126,12 +126,21 @@ void register_xr_origin_components(TypeRegistry& r) {
                "game still stands.")
         .range(0, 3)
         .field("nearClip", &XROrigin::nearClip,
-               "Near clip of the eyes, metres, when a headset's views need another than the head camera's; 0 = the "
-               "camera's. No effect until the engine draws the eyes.")
+               "Near clip of the two eyes, metres (times the origin's scale), when a headset's views need another than "
+               "the head camera's; 0 = the camera's.")
         .range(0, 10)
         .field("farClip", &XROrigin::farClip,
-               "Far clip of the eyes, metres; 0 = the camera's. No effect until the engine draws the eyes.")
-        .range(0, 100000);
+               "Far clip of the two eyes, metres (times the origin's scale); 0 = the camera's.")
+        .range(0, 100000)
+        .field("uiDistance", &XROrigin::uiDistance,
+               "Metres in front of the origin of a flat panel that shows the screen-space UI to both eyes: 1.2 times as "
+               "wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin "
+               "and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).")
+        .range(0, 100)
+        .field("screenEffects", &XROrigin::screenEffects,
+               "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "
+               "depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur "
+               "and sun shafts.");
 }
 
 }  // namespace fa

@@ -104,6 +104,7 @@ Json session_json(Engine::Impl& I) {
         for (auto it = described.begin(); it != described.end(); ++it) out[it.key()] = it.value();
     }
     add_scene(out, I.world);
+    if (play) out["stereo"] = I.renderer && I.renderer->stereo();
     return out;
 }
 
@@ -128,8 +129,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "state, views, refreshRate, eyeDistance, ...}. In a replay (and while play.restore runs steps again) it "
          "answers {headset, replay: true, state} of the recording and asks no runtime; xr.start then succeeds only if "
          "the recording has a headset, and xr.stop, xr.recenter and xr.simulate change nothing. "
-         "The engine draws nothing to a headset yet, and a real session "
-         "has been tried only with the simulated runtime of its tests. See docs/XR.md.",
+         "`stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {\"eye\"} shows them. "
+         "Their pictures do not reach a headset's display yet, and a real session has been tried only with the "
+         "simulated runtime of its tests. See docs/XR.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");
