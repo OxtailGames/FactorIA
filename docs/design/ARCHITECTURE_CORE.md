@@ -142,6 +142,42 @@ not load the tooling, an exported game, has an empty table and pays one atomic l
   script export has no record after its entry is deleted: say it in CHANGELOG.md. A rename that skips the deprecation is
   invisible to the check.
 
+## World snapshots
+`fa/scene/world_snapshot.h`: an exact copy of a running World, in memory. `capture(world, snapshot)` takes it,
+`restore(snapshot, world)` puts the same World back in place (nothing is saved, no scene is instantiated again), and
+`world_full_hash` / `first_difference` say whether two states are the same and where they differ first. Nothing here is a
+file format. Entity handles, slots, the free list, creation order, hierarchy, prefab origins, the random generator, clock,
+floating origin, scene generation, game feel, interpolation poses, pending events, every component with its runtime state
+and the World's stores (particles, script meshes, terrain heights, water ripples, weather, voxel cells) come back.
+Terrain, meshes, voxel chunks and large component arrays that did not change between two captures into the same snapshot
+are not copied again, and a capture of a World that did not grow allocates nothing.
+
+What a restore leaves to others:
+- The machine's and the watcher's settings stay as they are: observers, safe insets, UI scale, language, tooltip settings,
+  import limits. An open video decoder is not copied: the position is, and the next video update goes back to it.
+- The vehicles' marks and sprays (`GroundFx`) are presentation: a restore to an earlier time clears the sprays and cuts
+  the marks back to that time, so a rewound world does not show what did not happen yet. Marks that had already faded away
+  do not come back.
+- Destroy observers are not called for entities that did not exist at the capture, and their handles (index and
+  generation) can be handed out again: whoever keys state by `Entity` outside the World (physics bodies, script instances,
+  sounds) reconciles after a restore.
+- Numbers that only say "written since" (`AnimatorRuntime::poseSerial` and its copies, voxel and terrain ids, mesh
+  versions) are not state: the hash sees which of the serials are equal, and a restore gives ids and versions that no
+  cache has seen.
+
+**A new piece of state registers itself**, or a test or the build fails (`engine/scene/tests/test_world_snapshot.cpp`):
+- A reflected component field needs nothing.
+- A component member that is not reflected gets one line in `register_states()` (`src/snapshot_components.cpp`):
+  `Registration<X>(s, "X").member<&X::rt>("rt")` (copied and hashed), `.reset<>` (only saves work: the copy starts empty)
+  or `.keep<>` (what the component noticed about its own fields: it stays). A normal copy of a component keeps whatever
+  meaning its own copy operator gives it: the snapshot's copy is separate.
+- The type of a `.member<>` lists all its members with `FA_SNAPSHOT_STRUCT(Type, a, b, ...)` (`src/snapshot_structs.h`;
+  it stops compiling when the struct gains one) or specialises `snap::Custom<Type>` when it needs its own copy (shared
+  data, caches, identity). A member that holds a process-wide "written since" number is named by a `snapshot_serial`
+  overload next to the list.
+- A new member of `World` or `World::Impl` is copied by `Access<World>` (`src/snapshot_world.h`) or, for a store, by an
+  `Access<Store>` in `src/world_snapshot.cpp`, and added to the test's list of members a snapshot knows.
+
 
 ## Feature profiles (fa_core, M89)
 A player can leave out the big parts of the engine a game does not use: the small web player of a playable ad (preset
