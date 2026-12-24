@@ -456,3 +456,39 @@ TEST_CASE("replication: a hostile client is dropped and harms nobody") {
     rig.server->at("crate").position = {7, 7, 0};
     CHECK(rig.until([&] { return near(good.at("crate").position, {7, 7, 0}); }, 100));
 }
+
+TEST_CASE("replication: the net commands host and join over UDP on this machine") {
+    Rig rig;
+    auto call = [](Node& node, const char* name, const Json& args = Json::object()) {
+        auto r = node.engine.commands().call(name, args);
+        INFO(name << " " << r.error.dump());
+        REQUIRE(r.ok);
+        return r.result;
+    };
+    // A UDP transport takes real datagrams: the machine's clock, not the test's.
+    rig.server->net->set_clock({});
+    auto client = rig.start();
+    client->net->set_clock({});
+    CHECK(call(*rig.server, "net.info")["role"] == "off");
+    CHECK(call(*rig.server, "net.leave")["left"] == false);
+    const Json hosted = call(*rig.server, "net.host", Json::object({{"port", 0}}));
+    REQUIRE(hosted["addresses"].size() == 1);
+    const std::string address = hosted["addresses"][0].get<std::string>();
+    CHECK(address.rfind("127.0.0.1:", 0) == 0);
+    call(*client, "net.join", Json::object({{"server", address}, {"serverKey", hosted["publicKey"]}}));
+    CHECK_FALSE(client->engine.commands().call("net.join", Json::object({{"server", address}})).ok);
+    CHECK_FALSE(client->engine.commands().call("net.host", Json::object({{"port", 0}})).ok);
+    for (int i = 0; i < 200'000 && !client->net->joined(); ++i) {
+        rig.server->engine.step(1);
+        client->engine.step(1);
+    }
+    REQUIRE(client->net->joined());
+    const Json info = call(*rig.server, "net.info");
+    CHECK(info["role"] == "server");
+    CHECK(info["peers"].size() == 1);
+    CHECK(info["entities"].size() == 4);
+    CHECK(call(*client, "net.info")["entities"].size() == 4);
+    CHECK(call(*client, "net.stats")["transports"].size() == 1);
+    CHECK(call(*client, "net.leave")["left"] == true);
+    CHECK(call(*client, "net.info")["role"] == "off");
+}
