@@ -73,6 +73,12 @@ public:
         hash_ = fnv1a(p, n, hash_);
         if (leaves_) leaves_->push_back({path_, fnv1a(p, n, kFnvOffset), text()});
     }
+    // A number from a process-wide counter that says "written since": another run hands out other numbers, so what is
+    // state is which of them are equal. Each is written as the order in which the state first showed it.
+    void serial(std::uint64_t v) {
+        const std::uint64_t order = v == 0 ? 0 : serials_.try_emplace(v, serials_.size() + 1).first->second;
+        leaf(&order, sizeof order, [&] { return "serial #" + std::to_string(order); });
+    }
     void count(std::size_t n) {
         const std::uint64_t v = n;
         leaf(&v, sizeof v, [&] { return "count " + std::to_string(v); });
@@ -121,6 +127,7 @@ private:
     std::vector<Leaf>* leaves_;
     std::uint64_t hash_ = kFnvOffset;
     std::string path_;
+    std::unordered_map<std::uint64_t, std::uint64_t> serials_;
 };
 
 template <class T>
@@ -281,6 +288,15 @@ void describe(StateWriter& w, const T& v) {
             ((
                  [&] {
                      const auto scope = w.field(detail::nth_name(names, I));
+                     // snapshot_serial(v, member), where a struct has one, says which members are StateWriter::serial's.
+                     if constexpr (std::is_same_v<std::remove_cvref_t<std::tuple_element_t<I, decltype(members)>>,
+                                                  std::uint64_t> &&
+                                   requires { snapshot_serial(v, static_cast<const void*>(nullptr)); }) {
+                         if (snapshot_serial(v, &std::get<I>(members))) {
+                             w.serial(std::get<I>(members));
+                             return;
+                         }
+                     }
                      describe(w, std::get<I>(members));
                  }()),
              ...);

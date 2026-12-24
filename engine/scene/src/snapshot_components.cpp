@@ -18,6 +18,7 @@
 namespace fa {
 
 FA_SNAPSHOT_STRUCT(BoneConstraint, type, bone, source, axis, sourceFrame, weight, index)
+inline bool snapshot_serial(const BoneConstraintsRuntime& v, const void* m) { return m == &v.serial; }
 FA_SNAPSHOT_STRUCT(BoneConstraintsRuntime, skeleton, source, layout, built, reported, started, pose, serial)
 
 namespace snap {

@@ -184,6 +184,9 @@ FA_SNAPSHOT_STRUCT(AnimSource, clip, time, loop, weight, fadeElapsed, fadeDurati
                    travel, travelYaw, blend)
 FA_SNAPSHOT_STRUCT(AnimGraphRuntime, path, file, built, sincePoll, fromParams, fromStates, fromTransitions, params,
                    states, transitions, markers, problem, reloaded, stateGone, stateChanged)
+inline bool snapshot_serial(const AnimatorRuntime& v, const void* m) {
+    return m == &v.poseSerial || m == &v.baseSerial || m == &v.ragdollSerial;
+}
 FA_SNAPSHOT_STRUCT(AnimatorRuntime, skeleton, skeletonPath, skeletonLimitsGen, started, warned, activeClip, sources,
                    machine, log, frozenPose, aimSkeleton, aimFrom, aimOrigin, prevTime, lastTime, finished, triggers,
                    conditionsSeen, conditionsQuiet, graph, clip, extraClips, extraClipsFrom, extraClipsBuilt,
@@ -200,6 +203,9 @@ FA_SNAPSHOT_STRUCT(LipSyncRuntime, smooth, presence, t, lastTime, prevPlaying, p
                    warnedNoTarget, warnedSource, warnedSprite, warnedNames)
 FA_SNAPSHOT_STRUCT(FaceRuntime::Slot, pre, written, active)
 FA_SNAPSHOT_STRUCT(FaceRuntime::MoodTarget, index, name, level, mood)
+inline bool snapshot_serial(const FaceRuntime& v, const void* m) {
+    return m == &v.eyeSerial;
+}
 FA_SNAPSHOT_STRUCT(FaceRuntime, moodRaw, mood, moodTo, moodLeft, started, moodSeen, moodPath, docSeen, time, nextBlink,
                    blinkStart, blinking, blinkCurve, lookX, lookY, yawSign, eyeTarget, hasTarget, namesHash, mapped, pos,
                    neg, moodTargets, moodByTarget, morphSlots, morphValue, morphTouched, puppetSlots, eyeSkeleton,
@@ -224,6 +230,9 @@ FA_SNAPSHOT_STRUCT(SpringChainState, position, previous, started)
 FA_SNAPSHOT_STRUCT(SpringChainInput, root, rest, length, stiffness, damping, gravity, wind, radius, colliders)
 FA_SNAPSHOT_STRUCT(SpringStrand, chain, nodes, localDir, tipLength, stiffness, damping, gravity, radius, input)
 FA_SNAPSHOT_STRUCT(SpringColliderBinding, node, offset, radius, tail)
+inline bool snapshot_serial(const SpringBonesRuntime& v, const void* m) {
+    return m == &v.serial;
+}
 FA_SNAPSHOT_STRUCT(SpringBonesRuntime, chains, chainNames, lastOrigin, windAccel, started, warned, skeleton, strands,
                    colliderBindings, layoutBuilt, keyStiffness, keyDamping, keyGravity, keyChains, keyColliders, pose,
                    frame, worldColliders, asleep, serial, input, world)
