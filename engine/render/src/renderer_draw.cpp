@@ -146,6 +146,7 @@ struct Renderer::Impl::DrawContext {
     // M76-P3a: the upscale stage draws the screen-space items after it, at the output size (hud-over-upscale), not into the game image.
     // hudDisplay: the final pass ran, so the picture holds display values and the items are drawn as in hudAfterPost.
     bool hudOut = false, hudDisplay = false;
+    bool noClip = false;  // draw_group: the items are on a panel in the world, which has no clip rectangles
     PostPlan
         postPlan;  // the post-processing stack of this job's camera (empty for the screen-only job and the view jobs)
     // Does this job begin the main pass? The screen-space job of a frame whose HUD goes over the bloom draws it after instead.
@@ -1065,7 +1066,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         postCams.push_back(&ctx);
         // The camera's view-projection of the frame before, for the effects that reproject (motion blur); one entry per camera, and the
         // cameras that were not drawn last frame are forgotten.
-        const std::uint64_t camKey = fr.cam.entity.bits();
+        const std::uint64_t camKey = history_key(fr, plan.eye);
         int histJob = 0;  // which job of this camera in this frame (the custom passes' histories are one per job)
         // Counted in the frames of the game (postSerial): a capture_world between two of them neither reads nor writes the matrices,
         // so the next frame still reprojects from the one before the capture.
@@ -1276,11 +1277,18 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // The 3D phases (M89): a player without Mesh3D gathers, lights, shadows, culls and batches no mesh (the frame has only the
     // feel's flash to carry). Without Lighting3D the world has no 3D light (the meshes are lit by the ambient term only).
     if (mesh3d_on()) {
+        // Two eyes: what is drawn is chosen from the head (one culling volume, one set of levels of detail and cascades).
+        std::optional<CameraInfo> eye;
+        if (plan.eye >= 0) {
+            eye = fr.cam;
+            fr.cam = stereoFrame->cull;
+        }
         gather_meshes(ctx);
         if (lighting3d_on()) collect_lights(ctx);
         collect_decals(ctx);
         shadow_bounds(ctx);
         cull_and_batch(ctx);
+        if (eye) fr.cam = *eye;
     } else {
         fr.anyFlash = world.feel().any_flash();
     }
@@ -1361,19 +1369,20 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             make_underwater_plan(world, fr.cam, fr.cam.postStack.get(), fr.linear, true, &waterCache);
         if (ctx.postPlan.underwater.any()) ctx.postPlan.needsDepth = true;
     }
+    const bool rtView = raytracing_on() && plan.eye < 0;  // no traced effect on the eyes (docs/design/XR.md)
     // Ray traced hard shadows (M79-P2a-1) read the prepass too: the camera whose meshes are the ray tracing scene's, with a sun that casts.
     // A camera that cannot make the prepass keeps the cascades.
     // A frame without shadows or without cascades takes no mask (the lit pass ignores it), so it asks for no rays either.
-    const bool wantRtShadow = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
+    const bool wantRtShadow = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.haveShadowCaster &&
                               ctx.doShadows && ctx.cascades > 0 && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtShadow) ctx.postPlan.needsDepth = true;
     // Ray traced shadows of point, spot and area lights (M79-P2a-3) read the prepass too. They need no sun: the lights the maps were planned for (shadow_bounds)
     // are the candidates, and a frame whose shadows are off (no map placed: nothing receives) traces none.
-    const bool wantRtLocal = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows &&
+    const bool wantRtLocal = rtView && draws && !fr.cam.studio && ctx.rtCollected && ctx.doShadows &&
                              !ctx.localInputs.empty() && rtSettings.shadows != render::RtShadows::Off;
     if (wantRtLocal) ctx.postPlan.needsDepth = true;
     // Ray traced reflections (M79-P3a-1) read the prepass and the thin G-buffer's roughness, metalness and albedo.
-    const bool wantRtReflect = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
+    const bool wantRtReflect = rtView && draws && !fr.cam.studio && ctx.rtCollected && rtSettings.reflections;
     if (wantRtReflect) {
         ctx.postPlan.needsDepth = true;
         ctx.postPlan.request_gbuffer();
@@ -1382,19 +1391,19 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // camera's SSAO (the radius and the intensity of the SSAO stay), so it is asked for by the setting alone; a camera that cannot make the prepass
     // keeps whatever the stack has.
     const bool wantRtAo =
-        raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
+        rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && rtSettings.ao;
     if (wantRtAo) ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
     // Per-pixel ray traced GI (M79-P4b-1) reads the prepass with its normals, from the camera that has the scene's meshes.
-    const bool wantRtGiPixel = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
+    const bool wantRtGiPixel = rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
                                rtSettings.enabled && rtSettings.gi == render::RtGi::PerPixel;
     if (wantRtGiPixel) ctx.postPlan.needsDepth = ctx.postPlan.needsNormals = true;
     // Ray traced translucency (M79-P3b) reads the prepass: the glass in view (a transmissive mesh) is what it traces. A job with none asks for nothing.
-    const bool wantRtTranslucency = raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
+    const bool wantRtTranslucency = rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld &&
                                     rtSettings.translucency && transmissive_mesh_count(ctx) > 0;
     if (wantRtTranslucency) ctx.postPlan.needsDepth = true;
     // The path tracer (M79-P5a) reads the prepass: the surface the raster hides is not drawn over.
     const bool wantPathTrace =
-        raytracing_on() && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && ptSettings.enabled;
+        rtView && draws && !fr.cam.studio && ctx.rtCollected && fr.wantWorld && ptSettings.enabled;
     if (wantPathTrace) ctx.postPlan.needsDepth = true;
     // Subsurface scattering (M73.5): a camera with an opaque mesh that scatters asks for the prepass (the shader keeps only the surface the camera sees)
     // and for the images and programs of the passes. A camera that cannot make them draws the meshes as they are.
@@ -1620,6 +1629,10 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     scene_uniforms(ctx);
     light_plan(ctx);
     gi2d_plan(ctx);
+    if (plan.hudOnly) {  // two eyes: the items are drawn by plan_stereo's passes
+        hudJob = &ctx;
+        return;
+    }
     // The passes of the job join the frame graph (frame_graph.h), declared from what the phases above decided.
     build_graph(ctx);
 }
@@ -1703,7 +1716,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     const bool lodsOn = renderScene.has_lods();
     const bool lodFollow = fr.lodFollowMain;
     const bool lodMainJob = !lodFollow && ctx.plan.name.compare(0, 7, "camera:") == 0;
-    const std::uint64_t lodCam = std::hash<std::string>{}(ctx.plan.name);
+    // Both eyes hold one set of levels: the second asks with the first's name and lets no time pass.
+    const std::uint64_t lodCam = std::hash<std::string>{}(ctx.plan.eye == 1 ? std::string("camera:0") : ctx.plan.name);
+    const float lodDt = ctx.plan.eye == 1 ? 0.0f : fr.dt;
     // The main camera's picks are kept for the captures only where a capture will ask: a world with a ReflectionProbe or a RealtimeGI.
     const bool lodRemember = lodMainJob && lodsOn && (world.any<ReflectionProbe>() || world.any<RealtimeGI>());
     const LodView lodView{fr.cam.perspective, fr.cam.fov, fr.cam.halfH};
@@ -1715,7 +1730,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
                 p.level = m->level;  // settled: a capture never fades
             return p;
         }
-        const LodPick p = lodFades.step(lodCam, bits, kind, target, crossFade, fr.dt, farTarget);
+        const LodPick p = lodFades.step(lodCam, bits, kind, target, crossFade, lodDt, farTarget);
         if (lodRemember && !lodFades.main_set()) lodFades.remember(bits, kind, p);
         return p;
     };
@@ -2017,7 +2032,7 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     // A view job (a capture, a CameraView, a render target) never uses it: its pyramid could never be ready inside the capture
     // (hiz_submit runs when a frame begins), so the Occluders cull it and no reduce pass or buffer is made for it.
     if (cullable && hizOn && !ctx.plan.gi && !ctx.plan.view) ctx.hiz = hiz_cull(world, fr, meshes);
-    const bool occluded = cullable && !ctx.hiz && world.any<Occluder>() && occlude_meshes(world, fr, z01, meshes);
+    const bool occluded = cullable && !ctx.hiz && ctx.plan.eye < 0 && world.any<Occluder>() && occlude_meshes(world, fr, z01, meshes);
     // The Foliage instances (renderer_foliage.h): after the culling, because the foliage culls its own chunks (with the buffer the
     // Occluders just filled) and its items are made visible or not by it.
     if (terrain_on() && (world.any<Foliage>() || foliage.size() != 0)) {
@@ -3827,6 +3842,15 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     copy_mat(vuScene.fa_view_proj, fr.cam.drawViewProj);
     copy_mat(vuScene.fa_light_vp, ctx.doShadows && ctx.cascades > 0 ? ctx.fits[0].viewProj : Mat4::identity());
     if (mesh3d_on()) fill_shadow_block(ctx, gpu.is_gl(), debugView == DebugView::Cascades, ctx.shadowU);
+    if (mesh3d_on() && ctx.plan.eye >= 0) {  // both eyes pick a point's cascade from the head
+        const CameraInfo& head = stereoFrame->cull;
+        ctx.shadowU.fa_shadow_eye[0] = head.position.x;
+        ctx.shadowU.fa_shadow_eye[1] = head.position.y;
+        ctx.shadowU.fa_shadow_eye[2] = head.position.z;
+        ctx.shadowU.fa_shadow_fwd[0] = head.forward.x;
+        ctx.shadowU.fa_shadow_fwd[1] = head.forward.y;
+        ctx.shadowU.fa_shadow_fwd[2] = head.forward.z;
+    }
     vuScene.fa_time[0] = float(world.time());
     {  // the wind of the plants with the wind channel (mesh_common.glsl fa_wind_offset): the scene's wind and its gusts; w, the level, is set per draw
         const WindField wf = scene_wind_field(ss, double(world.time()));
@@ -4830,7 +4854,7 @@ void Renderer::Impl::gi2d_plan(DrawContext& ctx) {
     if (!field) return;
     field->settings = s;
     field->job = ctx.plan.name;
-    field->camera = fr.cam.entity.bits();
+    field->camera = history_key(fr, ctx.plan.eye);
     auto gather = std::make_shared<Gi2dGather>();
     gi2d_gather(ctx.world, fr, geom, *gather);
     field->stats = *gather;
@@ -6148,7 +6172,7 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
     Rect
         scissor;  // the clip applied now (w <= 0: `base`, the whole target or the camera's viewport); a ScrollList's content is cut at its rectangle
     auto apply_clip = [&](const Rect& c) {
-        if (c == scissor) return;
+        if (ctx.noClip || c == scissor) return;
         scissor = c;
         if (c.w <= 0) {
             cl.set_scissor(base.x, base.y, base.w, base.h, true);
@@ -7067,6 +7091,32 @@ void Renderer::Impl::hud_pass(DrawContext& ctx, const Target& into, const char* 
     ctx.fr.displayOverLinear = saveOver;
 }
 
+void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label) {
+    const JobEnv saved = job_env();
+    set_job_env(ctx.env);
+    const bool linear = ctx.fr.linear, over = ctx.fr.displayOverLinear;
+    ctx.fr.displayOverLinear = linear;  // `into` holds display values, as in hud_pass after a final pass
+    ctx.fr.linear = false;
+    PassDesc p = pass_into(into, label);
+    p.colorLoad = gpu::LoadAction::Load;
+    p.colorStore = gpu::StoreAction::Store;
+    p.depthLoad = gpu::LoadAction::Clear;
+    p.clearDepth = 1.0f;
+    p.stencilLoad = gpu::LoadAction::Clear;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(p);
+    const Px all{0, 0, into.w, into.h};
+    const Mat4 vp = panel ? *panel * Mat4::scale(Vec3{1, 1, 0}) * ctx.screenProj : ctx.screenProj;
+    ctx.noClip = panel != nullptr;
+    draw_group(ctx, ctx.gScreen.batches, vp, false, all, 0, &into.format);
+    draw_group(ctx, ctx.gDebugScreen.batches, vp, false, all, 0, &into.format);
+    ctx.noClip = false;
+    cl.end_pass();
+    ctx.fr.linear = linear;
+    ctx.fr.displayOverLinear = over;
+    set_job_env(saved);
+}
+
 // Declares the passes of the job in `graph` (the frame's), named "<job>/<pass>", in the order they always ran: the light buffer,
 // the shadow map, the main pass, and in the last job of the frame the post-processing stack of the frame (the postCams' plans, postprocess.h): bloom (its
 // stages), the HUD over the bloom (PostProcess.bloomScreenSpace false), the automatic exposure of each camera, the final pass `post` of each camera over its rectangle (exposure, tonemap, the
@@ -7151,7 +7201,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
              .empty()) {  // M74: the cookies of the lights, copied into the atlas the lit visuals and the light buffers read
         cookieRes = shared(sharedCookie, "light-cookies", cookieTarget.color.id,
                            import_desc(cookieTarget.w, cookieTarget.h, cookieTarget.format, "light-cookies"));
-        add("light-cookies", {}, {cookieRes}, [this, &ctx](const PassContext&) { cookie_pass(ctx.cookieCells); });
+        if (ctx.plan.eye != 1)
+            add("light-cookies", {}, {cookieRes}, [this, &ctx](const PassContext&) { cookie_pass(ctx.cookieCells); });
     }
     if (ctx.litMode == 1) {
         lightRes = shared(sharedLight, "light-buffer", lightTarget.color.id,
@@ -7163,7 +7214,8 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     if (mesh3d_on() && ctx.doShadows) {  // no shadow caster, no pass
         shadowRes = shared(sharedShadow, "shadow-map", ctx.shadowTgt.color.id,
                            import_desc(ctx.shadowTgt.w, ctx.shadowTgt.h, ctx.shadowTgt.format, "shadow-map"));
-        add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
+        if (ctx.plan.eye != 1)  // the first eye's map holds what both see
+            add("shadow", {}, {shadowRes}, [this, &ctx](const PassContext&) { shadow_pass(ctx); });
     }
     // The 2D GI field (gi2d_plan): its passes run before the camera's main pass, which P3b's cascades will read it in.
     if (ctx.gi2d.active) {
@@ -8413,6 +8465,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     }
     if (postCams.empty()) {  // no camera drew a pixel
         finish_output(game, &gameTarget, nullptr);
+        frameShown = shownRes;
         return;
     }
     for (DrawContext* c : postCams)
@@ -8709,13 +8762,17 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             if (cp.final_pass()) {
                 ResourceId evRes;
                 AutoExposure* exposure = nullptr;
-                if (cp.autoExposure) {
+                if (cp.autoExposure && c->plan.eye == 1 && stereoExposure.exposure) {
+                    exposure = stereoExposure.exposure;  // the first eye metered and adapted for both
+                    evRes = stereoExposure.ev;
+                } else if (cp.autoExposure) {
                     ExposureSlot& slot = autoExposures[c->fr.cam.entity.bits()];
                     if (!slot.exposure) slot.exposure = std::make_unique<AutoExposure>();
                     slot.frame = postSerial;
                     exposure = slot.exposure.get();
                     evRes = exposure->add_passes(graph, transient_targets(), gpu, cp, game, gameTarget.texView, fr.dt,
                                                  postSerial, &stats.drawCalls, c->plan.name, physW, physH);
+                    if (c->plan.eye == 0) stereoExposure = {exposure, evRes};
                 }
                 declare(c, c->plan.name, "post", cp, exposure, evRes, cp.rect);
                 continue;
@@ -8760,6 +8817,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         finishTarget = &filterTarget;
     }
     finish_output(finishRes, finishTarget, &pp);
+    frameShown = shownRes;
 }
 
 }  // namespace fa

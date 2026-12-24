@@ -66,7 +66,13 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
     destroy_targets();
     targetW = std::max(1, w);
     targetH = std::max(1, h);
-    if (lowActive) {
+    if (stereoView) {
+        // Two eyes: the images are one eye's. targetW / targetH stay the window's (renderer_stereo.cpp).
+        renderScale = requestedScale;
+        renderBaseScale = requestedBase;
+        physW = std::max(1, int(std::lround(double(stereoView->width) * renderScale)));
+        physH = std::max(1, int(std::lround(double(stereoView->height) * renderScale)));
+    } else if (lowActive) {
         // An absolute size: the render scale is what it amounts to at the design size (the glyphs and the CameraViews follow it), the player's
         // scale and the dynamic resolution are not read.
         const render::LowResSize s = low_size();
@@ -266,6 +272,7 @@ void Renderer::Impl::destroy_targets() {
         autoExposures.clear();
     }
     destroy_target(gpu.device(), editorTarget);
+    free_stereo_images();
     free_read_image();
     destroy_target(gpu.device(), gameTarget);
 }

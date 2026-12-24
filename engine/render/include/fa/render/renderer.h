@@ -25,6 +25,7 @@
 //   sg_commit() is done by end_frame()/present() as appropriate.
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -435,6 +436,27 @@ private:
 // its origin. The editor's bone overlay and `debug.bones()` both call it. Returns the number of bones drawn.
 int debug_draw_bones(DebugDraw& draw, const World& world, Entity root, Color color = Color{0.2f, 0.9f, 1.0f, 1.0f});
 
+// ---- Two eyes (XR; docs/design/XR.md) -----------------------------------------------------------------------------------------
+namespace render {
+// One eye of a stereo frame, seen from the head camera: the offset in the camera's own axes (x right, y up, z back), in world
+// units; the turn from the camera; and the lens, four angles from the view axis in radians (`left` and `down` negative).
+struct StereoEye {
+    Vec3 offset{};
+    Quat turn{};
+    float left = -0.785398f, right = 0.785398f, up = 0.785398f, down = -0.785398f;
+};
+struct StereoView {
+    Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
+    int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
+    std::array<StereoEye, 2> eyes{};
+    float nearClip = 0, farClip = 0;  // 0: the head camera's own
+    bool hasPanel = false;            // the screen-space UI on a flat panel in the world, seen by both eyes
+    // The panel: its corners are (-1, -1) to (1, 1) of its own plane, brought to the world by this matrix.
+    Mat4 panel;
+    bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
+};
+}  // namespace render
+
 class Renderer {
 public:
     Renderer();
@@ -544,6 +566,15 @@ public:
     // The size of the picture the renderer draws now (the GPU images): the design size times the render scale, or the low resolution. 0 x 0 before init().
     int render_width() const;
     int render_height() const;
+
+    // Two eyes (XR; docs/design/XR.md). While set, render() draws `view->head` twice, once per eye, each into an image of its
+    // own: render_width and render_height are an eye's pixels, the window's size (set_target_size) stays what queries, input
+    // and the screen-space items use, and capture() reads what the window shows (the left eye cropped to its shape, the
+    // screen-space items over it). nullptr: back to one picture, as before.
+    void set_stereo(const render::StereoView* view);
+    bool stereo() const;
+    // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
+    bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies
     // to what the scene, its cameras' PostProcess and its lights ask for, from the next frame on. The default (QualityLimits{}) limits nothing.
     // Nothing of the scene is changed, so setting the default again brings the game's own look back unchanged; the simulation never reads it.

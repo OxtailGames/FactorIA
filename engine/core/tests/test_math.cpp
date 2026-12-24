@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include <cmath>
 #include <type_traits>
 
 #include "fa/core/math.h"
@@ -149,4 +150,25 @@ TEST_CASE("math: DVec3 and Vec3 convert only by name, to_dvec3 exactly and to_ve
     CHECK(to_vec3(DVec3{0.1, 0, 0}).x == 0.1f);
     static_assert(!std::is_convertible_v<Vec3, DVec3>);
     static_assert(!std::is_convertible_v<DVec3, Vec3>);
+}
+
+TEST_CASE("math: a frustum from four angles is the perspective when its sides are equal, and leans when they are not") {
+    for (bool zeroToOne : {false, true}) {
+        const float half = 0.6f;
+        const float aspect = 1.0f;
+        const Mat4 a = Mat4::frustum_angles(-half, half, half, -half, 0.1f, 100.0f, zeroToOne);
+        const Mat4 p = Mat4::perspective(degrees(half) * 2.0f, aspect, 0.1f, 100.0f, zeroToOne);
+        for (int i = 0; i < 16; ++i) CHECK(a.m[i] == doctest::Approx(p.m[i]).epsilon(0.0001));
+    }
+    // 30 degrees to the left, 45 to the right: a point on each side lands on that edge of the picture.
+    const float left = radians(-30.0f), right = radians(45.0f), up = radians(20.0f), down = radians(-40.0f);
+    const Mat4 m = Mat4::frustum_angles(left, right, up, down, 0.1f, 100.0f, true);
+    const auto ndc = [&m](Vec3 v) {
+        const float x = m.at(0, 0) * v.x + m.at(2, 0) * v.z, y = m.at(1, 1) * v.y + m.at(2, 1) * v.z, w = -v.z;
+        return Vec2{x / w, y / w};
+    };
+    CHECK(ndc({5.0f * std::tan(left), 0, -5}).x == doctest::Approx(-1.0f).epsilon(0.0001));
+    CHECK(ndc({5.0f * std::tan(right), 0, -5}).x == doctest::Approx(1.0f).epsilon(0.0001));
+    CHECK(ndc({0, 5.0f * std::tan(up), -5}).y == doctest::Approx(1.0f).epsilon(0.0001));
+    CHECK(ndc({0, 5.0f * std::tan(down), -5}).y == doctest::Approx(-1.0f).epsilon(0.0001));
 }

@@ -10,6 +10,7 @@
 #include "fa/scene/lod.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <unordered_set>
 
@@ -1112,6 +1114,41 @@ struct Renderer::Impl {
     void release_view(ViewTarget& t);
     void release_unused_views();
 
+    // ---- Two eyes (renderer_stereo.cpp; docs/design/XR.md) ----
+    // What set_stereo asked for. While set, the images of the game target are one eye's size times the render scale;
+    // targetW / targetH stay the window's design size (queries, input and the screen-space items are the window's).
+    std::optional<render::StereoView> stereoView;
+    struct StereoFrame {
+        CameraInfo head;                 // as build_camera made it
+        CameraInfo cull;                 // one frustum that holds both eyes: the gather and the shadows use it
+        std::array<CameraInfo, 2> eyes;  // eyes[0] is also the camera whose bloom and colour filter the frame gets
+    };
+    std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
+    std::array<Target, 2> eyeImage;          // what each eye shows, display values
+    Target mirrorImage;                      // what the window shows in a stereo frame
+    bool eyesDrawn = false;                  // eyeImage holds pictures
+    bool mirrorActive = false;               // the finished picture of the frame is mirrorImage
+    bool warnedStereoHead = false;
+    struct StereoExposure {  // the first eye's adapted exposure, used by both
+        AutoExposure* exposure = nullptr;
+        ResourceId ev;
+    };
+    StereoExposure stereoExposure;
+    ResourceId frameShown;       // build_graph, the last job: the resource that holds its finished picture
+    DrawContext* hudJob = nullptr;  // plan_job with JobPlan::hudOnly
+    bool stereo_prepare(World& world);
+    void plan_stereo(World& world, Frame& left, Frame& right, Frame* screen, const std::vector<std::uint64_t>& shows);
+    bool make_stereo_images(int mirrorW, int mirrorH);
+    void free_stereo_images();
+    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label);
+    // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
+    // the panel's own plane), which has no clip rectangles.
+    void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label);
+    // The histories of a camera's job (TAA, motion, 2D GI, custom passes) are one per eye.
+    static std::uint64_t history_key(const Frame& fr, int eye) {
+        return fr.cam.entity.bits() | (eye == 1 ? std::uint64_t(1) << 63 : 0);
+    }
+
     // ---- Camera.renderTarget (docs/RENDERING.md, "Render targets") ----
     struct TargetCam {
         Entity entity;
@@ -1170,6 +1207,7 @@ struct Renderer::Impl {
     // The picture of the render resolution (what the upscale stage reads), else the image of the output size the stage made.
     const Target& scene_target() const { return filterActive ? filterTarget : hudActive ? hudTarget : gameTarget; }
     const Target& final_target() const {
+        if (mirrorActive) return mirrorImage;
         return screenActive ? screenTarget : outFilterActive ? outFilterTarget : outActive ? outTarget : scene_target();
     }
     int final_w() const { return final_target().w > 0 ? final_target().w : physW; }  // the size of the finished picture
@@ -1234,6 +1272,8 @@ struct Renderer::Impl {
         bool customPost = false;
         const Target* target = nullptr;
         CustomHistoryFrame history;
+        int eye = -1;  // 0 (left) or 1 (right): this camera job draws one eye of a stereo frame
+        bool hudOnly = false;  // no passes: only the screen-space items are made ready (the panel and the mirror of a stereo frame)
         // A face of a realtime GI capture (renderer_gi.cpp): the job also draws the depth prepass of its camera twice (the front faces, the back
         // faces) and the "gi-distance" pass turns both into the distance picture `gi->distIndex` of the probe system. `gi->drawn` tells
         // whether it did (a face with no opaque mesh has no picture: every ray of it is maxDistance long).

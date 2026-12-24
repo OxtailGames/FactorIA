@@ -2099,7 +2099,8 @@ void Renderer::update(World& world) {
     im.watch_world(world);  // before the cameras: a rebase between two frames has already moved them
     // The display screen (render.screen) of this frame: decided before the cameras are built (they hand the colour filter to it) and before the
     // picture is placed (the screen places the low-resolution picture itself).
-    im.screenLive = im.screen.mode != render::ScreenMode::None && !im.screenBroken && im.gpu.screen_ready();
+    im.screenLive = !im.stereoView && im.screen.mode != render::ScreenMode::None && !im.screenBroken &&
+                    im.gpu.screen_ready();
     // Its images are made now, not when the picture is drawn: the cameras hand their colour filter to the screen pass, and a screen that cannot be
     // made leaves the filter with them (the picture is drawn without the screen, the filter included).
     if (im.screenLive && !im.screen_reserve()) im.screenLive = false;
@@ -2281,6 +2282,8 @@ void Renderer::Impl::render(World& world, float dt) {
     // the spatial upscaler: each would need a history of its rectangle). The frame is decided here, before the cameras are built: the
     // cameras are collected with the jitter the last frame's count says (none after a several-camera frame), and collected again when
     // this frame's count says otherwise (a change of camera count, not every frame).
+    // Two eyes (set_stereo): decided first, since a head camera that cannot be drawn so makes the targets flat again.
+    const bool twoEyes = stereoView && stereo_prepare(world);
     temporalPhases = 0;
     temporalFrame = false;
     upscaleTaa = TaaPlan{};
@@ -2351,7 +2354,7 @@ void Renderer::Impl::render(World& world, float dt) {
     // Occlusion, areas and the depth pyramid are the Terrain feature: the slim player runs none of them.
     const bool bigWorld = feature_on(player_features(), Feature::Terrain);
     if (bigWorld) occlusion_overlay();
-    if (bigWorld) {
+    if (bigWorld && !twoEyes) {  // a depth pyramid is one eye's
         hiz_begin_frame(world);  // the mode, and the pictures of a world that is gone
     } else {
         // Terrain turned off while running (a test switching the profile): hiz_submit no longer runs, so the cameras' pictures and
@@ -2390,8 +2393,13 @@ void Renderer::Impl::render(World& world, float dt) {
         bool world = true, screen = true;
     };
     std::vector<JobSpec> specs;
-    const bool split = !(lastCams.size() == 1 && lastCams.front().fullViewport());
-    if (!split) {
+    const bool split = twoEyes || !(lastCams.size() == 1 && lastCams.front().fullViewport());
+    if (twoEyes) {
+        // The world once, from the head with the frustum that holds both eyes; the other cameras of the scene are not on
+        // the eyes. Then the screen-space items.
+        specs.push_back({stereoFrame->cull, true, false});
+        specs.push_back({stereoFrame->head, false, true});
+    } else if (!split) {
         specs.push_back({lastCams.front(), true, true});
     } else {
         for (const CameraInfo& c : lastCams) specs.push_back({c, true, false});
@@ -2442,6 +2450,11 @@ void Renderer::Impl::render(World& world, float dt) {
             fr.wantWorld = specs[i].world;
             fr.wantScreen = specs[i].screen && screenItems;
             setup(fr);
+            if (twoEyes && fr.wantWorld) {  // the eyes' design size is their own pixels
+                fr.targetW = stereoView->width;
+                fr.targetH = stereoView->height;
+                fr.screenScale = renderScale;
+            }
             // Once per rendered frame: it writes what each animator's `frame` says into Sprite.region, the same for every camera.
             if (attempt == 0 && i == 0) apply_sprite_frames(world, fr);
             scene2d.gather(world, fr);
@@ -2729,7 +2742,17 @@ void Renderer::Impl::render(World& world, float dt) {
     stats.views = int(viewFrames.size());
 
     const CameraInfo post = specs.front().cam;
-    for (std::size_t i = 0; i < frames.size(); ++i) {
+    Frame eyeLeft, eyeRight;  // the gathered world, seen by each eye; they live until the graph has run
+    if (twoEyes) {
+        eyeLeft = frames[0];
+        eyeLeft.cam = stereoFrame->eyes[0];
+        eyeRight = std::move(frames[0]);
+        eyeRight.cam = stereoFrame->eyes[1];
+        std::vector<std::uint64_t> shows = keys_of(mainShows[0]);
+        for (const ViewRequest& rq : eyeLeft.views) shows.push_back(rq.key);
+        plan_stereo(world, eyeLeft, eyeRight, frames.size() > 1 ? &frames[1] : nullptr, shows);
+    }
+    for (std::size_t i = twoEyes ? frames.size() : 0; i < frames.size(); ++i) {
         JobPlan plan;
         plan.name = frames[i].wantWorld ? "camera:" + std::to_string(i) : "screen";
         plan.first = i == 0;

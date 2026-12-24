@@ -1,0 +1,304 @@
+// Two eyes (Renderer::set_stereo; docs/design/XR.md): the head camera planned twice in one frame graph, each eye's picture
+// copied into its own image, and one eye cropped into the window's image with the screen-space items over it.
+#include "renderer_impl.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+namespace fa {
+
+namespace {
+
+constexpr int kEyeMin = 16, kEyeMax = 8192;
+
+// What the eyes leave out unless StereoView::screenEffects: each one moves or shades the picture by where a pixel is on the
+// screen, which the two eyes do not share.
+constexpr PostEffect kScreenEffects[] = {PostEffect::DepthOfField,   PostEffect::MotionBlur,          PostEffect::FilmGrain,
+                                         PostEffect::Vignette,       PostEffect::ChromaticAberration, PostEffect::LensDistortion,
+                                         PostEffect::RadialBlur,     PostEffect::SunShafts};
+
+}  // namespace
+
+void Renderer::set_stereo(const render::StereoView* view) {
+    if (!initialized()) return;
+    Impl& im = *impl_;
+    if (!view) {
+        if (!im.stereoView) return;
+        im.stereoView.reset();
+        im.stereoFrame.reset();
+        im.free_stereo_images();
+        im.create_targets(im.targetW, im.targetH);
+        return;
+    }
+    render::StereoView v = *view;
+    v.width = std::clamp(v.width, kEyeMin, kEyeMax);
+    v.height = std::clamp(v.height, kEyeMin, kEyeMax);
+    const bool resize = !im.stereoView || im.stereoView->width != v.width || im.stereoView->height != v.height;
+    im.stereoView = v;
+    if (resize) im.create_targets(im.targetW, im.targetH);
+}
+
+bool Renderer::stereo() const { return impl_ && impl_->stereoView.has_value(); }
+
+bool Renderer::capture_eye(int eye, Image& out, std::string* error) {
+    if (!initialized() || !impl_->eyesDrawn || eye < 0 || eye > 1) {
+        if (error) *error = "there is no eye picture: the last frame was not drawn in two eyes";
+        return false;
+    }
+    Impl& im = *impl_;
+    if (!im.gpu.committed()) {  // as capture()
+        im.gpu.commit_frame();
+        im.gpu.note_commit();
+    }
+    const Target& t = im.eyeImage[std::size_t(eye)];
+    std::vector<std::uint8_t> px;
+    if (!im.read_rgba8(t.texture_image(), t.texView, t.w, t.h, px, error, false, true)) return false;
+    out.width = t.w;
+    out.height = t.h;
+    out.rgba = std::move(px);
+    return true;
+}
+
+bool Renderer::Impl::stereo_prepare(World& world) {
+    stereoFrame.reset();
+    mirrorActive = false;
+    const render::StereoView& v = *stereoView;
+    CameraInfo head;
+    const bool found = world.alive(v.head) && world.get<Camera>(v.head);
+    if (found) head = build_camera(world, v.head);
+    if (!found || !head.perspective) {
+        if (!warnedStereoHead) {
+            warnedStereoHead = true;
+            FA_WARN("render",
+                    "Two eyes were asked for and the head camera is missing or orthographic: the frame is drawn flat. "
+                    "Hint: XROrigin.camera names a Camera with projection \"perspective\".");
+        }
+        stereoView.reset();
+        free_stereo_images();
+        create_targets(targetW, targetH);
+        return false;
+    }
+    const bool z01 = gpu.depth_zero_to_one();
+    const float nearP = v.nearClip > 0.0f ? v.nearClip : head.nearPlane;
+    const float farP = std::max(v.farClip > 0.0f ? v.farClip : head.farPlane, nearP + 0.01f);
+    const Mat4 headToWorld = head.view.inverse();
+    StereoFrame& sf = stereoFrame.emplace();
+    sf.head = head;
+
+    // The matrices of a camera `view` with a lens of four angles.
+    const auto lens = [&](CameraInfo& c, const Mat4& view, float left, float right, float up, float down, float zNear,
+                          float zFar) {
+        c.view = view;
+        c.proj = Mat4::frustum_angles(left, right, up, down, zNear, zFar, z01);
+        c.viewProj = c.proj * c.view;
+        c.invViewProj = c.viewProj.inverse();
+        c.drawProj = c.proj;
+        c.drawViewProj = c.viewProj;
+        c.drawInvViewProj = c.invViewProj;
+        c.queryViewProj = Mat4::frustum_angles(left, right, up, down, zNear, zFar, false) * c.view;
+        c.queryInvViewProj = c.queryViewProj.inverse();
+        c.jitterPx = Vec2{0, 0};
+        c.jitterNdc = Vec2{0, 0};
+        c.fov = degrees(up - down);
+        c.nearPlane = zNear;
+        c.farPlane = zFar;
+        c.viewport = head.viewport;
+    };
+
+    // The tangents of a frustum that holds what both eyes see, and how far behind the head its apex must be for that.
+    float right = 0.05f, left = -0.05f, up = 0.05f, down = -0.05f;
+    for (const render::StereoEye& e : v.eyes) {
+        for (const float x : {e.left, e.right}) {
+            for (const float y : {e.down, e.up}) {
+                const Vec3 d = e.turn.rotate(Vec3{std::tan(x), std::tan(y), -1.0f});
+                const float ahead = std::max(-d.z, 0.05f);
+                right = std::max(right, d.x / ahead);
+                left = std::min(left, d.x / ahead);
+                up = std::max(up, d.y / ahead);
+                down = std::min(down, d.y / ahead);
+            }
+        }
+    }
+    float back = 0.0f;
+    for (const render::StereoEye& e : v.eyes) {
+        const Vec3 o = e.offset;
+        back = std::max(back, std::max({o.x / right, o.x / left, o.y / up, o.y / down}) + o.z);
+    }
+
+    for (int i = 0; i < 2; ++i) {
+        const render::StereoEye& e = v.eyes[std::size_t(i)];
+        CameraInfo& c = sf.eyes[std::size_t(i)];
+        c = head;
+        const Mat4 eyeToHead = Mat4::translate(e.offset) * Mat4::from_quat(e.turn);
+        lens(c, eyeToHead.inverse() * head.view, e.left, e.right, e.up, e.down, nearP, farP);
+        c.position = headToWorld.transform_point(e.offset);
+        c.right = normalize(headToWorld.transform_dir(e.turn.rotate(Vec3{1, 0, 0})));
+        c.up = normalize(headToWorld.transform_dir(e.turn.rotate(Vec3{0, 1, 0})));
+        c.forward = normalize(headToWorld.transform_dir(e.turn.rotate(Vec3{0, 0, -1})));
+        c.apply_jitter(head.jitterPx, float(physW), float(physH));
+        if (!v.screenEffects && c.postStack) {
+            auto stack = std::make_shared<PostStack>(*c.postStack);
+            for (const PostEffect effect : kScreenEffects) stack->mask &= ~(1u << int(effect));
+            c.postStack = std::move(stack);
+        }
+    }
+
+    sf.cull = head;
+    sf.cull.postStack = sf.eyes[0].postStack;
+    // Rooms and portals are walked from one point, and an eye sees round a door frame that the head does not.
+    sf.cull.areaCulling = false;
+    lens(sf.cull, Mat4::translate(Vec3{0, 0, -back}) * head.view, std::atan(left), std::atan(right), std::atan(up),
+         std::atan(down), nearP, farP + back);
+    return true;
+}
+
+bool Renderer::Impl::make_stereo_images(int mirrorW, int mirrorH) {
+    const auto fit = [this](Target& t, int w, int h, const char* label) {
+        if (t.color.id && t.w == w && t.h == h) return true;
+        destroy_target(gpu.device(), t);
+        TargetDesc d;
+        d.label = label;
+        d.width = w;
+        d.height = h;
+        d.colorFormat = gpu::PixelFormat::Rgba8;
+        d.depthFormat = kSceneDepthFormat;  // the screen-space items are drawn into it
+        t = make_target(gpu.device(), d);
+        if (t.valid(gpu.device())) return true;
+        destroy_target(gpu.device(), t);
+        FA_ERROR("render", "Two eyes: cannot create the {}x{} image of '{}'", w, h, label);
+        return false;
+    };
+    return fit(eyeImage[0], physW, physH, "eye-left") && fit(eyeImage[1], physW, physH, "eye-right") &&
+           fit(mirrorImage, mirrorW, mirrorH, "eye-mirror");
+}
+
+void Renderer::Impl::free_stereo_images() {
+    for (Target& t : eyeImage) destroy_target(gpu.device(), t);
+    destroy_target(gpu.device(), mirrorImage);
+    eyesDrawn = false;
+    mirrorActive = false;
+}
+
+// `src` (the part `region` of it, in uv: x, y, width, height) over the whole of `dst`.
+void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label) {
+    PassDesc p = pass_into(dst, label);
+    p.colorLoad = gpu::LoadAction::DontCare;
+    p.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(p);
+    cl.set_pipeline(gpu.blit_keep_pipeline(p.format));
+    gpu::Bindings b;
+    b.vertexBuffers[0] = gpu.fullscreen_triangle();
+    b.views[VIEW_blit_tex] = src;
+    b.samplers[SMP_blit_smp] = gpu.sampler(SamplerKind::Linear);
+    cl.set_bindings(b);
+    blit_blit_vs_params_t u{};
+    u.region[0] = region.x;
+    u.region[1] = region.y;
+    u.region[2] = region.z;
+    u.region[3] = region.w;
+    apply_uniforms(cl, UB_blit_blit_vs_params, u);
+    blit_blit_fs_params_t fu{};
+    fu.encode[0] = encode ? 1.0f : 0.0f;
+    apply_uniforms(cl, UB_blit_blit_fs_params, fu);
+    cl.draw(0, 3, 1);
+    cl.end_pass();
+}
+
+void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame* screen,
+                                 const std::vector<std::uint64_t>& shows) {
+    const JobEnv window = job_env();
+    const float scale = renderScale;
+    const int mirrorW = std::max(1, int(std::lround(double(window.targetW) * scale)));
+    const int mirrorH = std::max(1, int(std::lround(double(window.targetH) * scale)));
+    const bool images = make_stereo_images(mirrorW, mirrorH);
+    JobEnv eyes = window;
+    eyes.targetW = stereoView->width;
+    eyes.targetH = stereoView->height;
+    stereoExposure = {};
+    for (int i = 0; i < 2; ++i) {
+        graph.set_resource_suffix(i == 0 ? "" : "~1");  // the second eye declares the same names
+        postCams.clear();
+        set_job_env(eyes);
+        JobPlan plan;
+        plan.name = "camera:" + std::to_string(i);
+        plan.first = plan.last = true;
+        plan.eye = i;
+        plan.post = &stereoFrame->eyes[0];
+        plan.shows = shows;
+        frameShown = {};
+        plan_job(world, i == 0 ? left : right, plan);
+        set_job_env(window);
+        GraphPass copy;
+        copy.name = "eye-copy:" + std::to_string(i);
+        if (frameShown.valid()) copy.reads.push_back(frameShown);
+        copy.sideEffect = true;
+        copy.execute = [this, i, images](const PassContext&) {
+            if (images)
+                blit_into(eyeImage[std::size_t(i)], final_view(), gpu.linear() && !finalEncoded, Vec4{}, "eye-copy");
+            // The next eye starts from the scene's own target again.
+            filterActive = hudActive = outActive = outFilterActive = screenActive = finalEncoded = false;
+        };
+        graph.add_pass(std::move(copy));
+    }
+    graph.set_resource_suffix("");
+
+    // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye.
+    hudJob = nullptr;
+    std::vector<ResourceId> reads;
+    if (screen) {
+        JobEnv env = window;
+        env.physW = mirrorW;
+        env.physH = mirrorH;
+        set_job_env(env);
+        JobPlan plan;
+        plan.name = "screen";
+        plan.first = false;
+        plan.last = false;
+        plan.hudOnly = true;
+        plan.post = &stereoFrame->eyes[0];
+        for (const ViewRequest& rq : screen->views) plan.shows.push_back(rq.key);
+        plan_job(world, *screen, plan);
+        set_job_env(window);
+        for (const std::uint64_t key : plan.shows)
+            if (const auto it = jobImages.find(key); it != jobImages.end()) reads.push_back(it->second.shown);
+        for (const std::uint64_t key : shows)
+            if (const auto it = jobImages.find(key); it != jobImages.end()) reads.push_back(it->second.shown);
+    }
+    if (!images) return;
+
+    // One eye, cropped to the window's shape.
+    const double cover = std::max(double(mirrorW) / physW, double(mirrorH) / physH);
+    const float w = float(mirrorW / (physW * cover)), h = float(mirrorH / (physH * cover));
+    const Vec4 crop{0.5f * (1.0f - w), 0.5f * (1.0f - h), w, h};
+    DrawContext* hud = hudJob;
+    GraphPass mirror;
+    mirror.name = "mirror";
+    mirror.reads = reads;
+    mirror.sideEffect = true;
+    mirror.execute = [this, hud, crop](const PassContext&) {
+        blit_into(mirrorImage, eyeImage[0].texView, false, crop, "mirror");
+        if (hud) hud_into(*hud, mirrorImage, nullptr, "mirror-hud");
+        mirrorActive = true;
+        finalEncoded = true;
+    };
+    graph.add_pass(std::move(mirror));
+    // After the mirror, which draws the items flat.
+    if (hud && stereoView->hasPanel) {
+        for (int i = 0; i < 2; ++i) {
+            const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel;
+            GraphPass panel;
+            panel.name = "ui-panel:" + std::to_string(i);
+            panel.reads = reads;
+            panel.sideEffect = true;
+            panel.execute = [this, hud, i, toClip](const PassContext&) {
+                hud_into(*hud, eyeImage[std::size_t(i)], &toClip, "ui-panel");
+            };
+            graph.add_pass(std::move(panel));
+        }
+    }
+    eyesDrawn = true;
+}
+
+}  // namespace fa
