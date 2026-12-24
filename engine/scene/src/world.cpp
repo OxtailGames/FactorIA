@@ -501,6 +501,7 @@ void World::clear() {
     meshes_.clear();
     feel_.clear_scene();
     interp_.clear_scene();
+    drawnPoses_.clear();
     vfxLive_ = 0;
     particles_->clear();
     groundFx_->clear();
@@ -854,7 +855,8 @@ Mat4 World::world_matrix(Entity e) const {
 
 Mat4 World::drawn_matrix(Entity e, bool blended) const {
     const InterpState* ip = blended && interp_.poseCount > 0 ? &interp_ : nullptr;
-    if (feel_.poseCount == 0 && !ip) return world_matrix(e);
+    const bool late = blended && !drawnPoses_.empty();
+    if (feel_.poseCount == 0 && !ip && !late) return world_matrix(e);
     if (!alive(e)) return Mat4::identity();
     // The same product as world_matrix (down from the root), with the visual pose of each entity of the chain; not cached
     // (the poses change every frame). The chain sits on the stack up to 32 levels; a chain with no pose in it is world_matrix.
@@ -864,7 +866,9 @@ Mat4 World::drawn_matrix(Entity e, bool blended) const {
     std::size_t n = 0;
     bool anyPose = false;
     for (Entity cur = e; !cur.is_null(); cur = impl_->transform_parent(cur)) {
-        anyPose = anyPose || feel_.pose_of(cur) != nullptr || (ip && ip->pose_of(cur) != nullptr);
+        Vec3 position, rotation;
+        anyPose = anyPose || feel_.pose_of(cur) != nullptr || (ip && ip->pose_of(cur) != nullptr) ||
+                  (late && drawn_pose(cur, position, rotation));
         if (n < kInline) {
             inlineChain[n] = cur;
         } else {
@@ -881,7 +885,7 @@ Mat4 World::drawn_matrix(Entity e, bool blended) const {
         if (const BoneFrame* f = impl_->bone_frame_of(chain[k])) {
             m = compose_bone_frame(m, *f, feel_.pose_of(chain[k]));
         } else {
-            const Mat4 local = drawn_local(chain[k], ip);
+            const Mat4 local = drawn_local(chain[k], ip, late);
             m = first ? local : m * local;
         }
         first = false;
@@ -889,9 +893,35 @@ Mat4 World::drawn_matrix(Entity e, bool blended) const {
     return m;
 }
 
-Mat4 World::drawn_local(Entity e, const InterpState* ip) const {
+void World::set_drawn_pose(Entity e, const Vec3& position, const Vec3& rotation) {
+    if (!alive(e)) return;
+    for (DrawnPose& pose : drawnPoses_)
+        if (pose.bits == e.bits()) {
+            pose.position = position;
+            pose.rotation = rotation;
+            return;
+        }
+    drawnPoses_.push_back({e.bits(), position, rotation});
+}
+
+bool World::drawn_pose(Entity e, Vec3& position, Vec3& rotation) const {
+    for (const DrawnPose& pose : drawnPoses_)
+        if (pose.bits == e.bits()) {
+            position = pose.position;
+            rotation = pose.rotation;
+            return true;
+        }
+    return false;
+}
+
+Mat4 World::drawn_local(Entity e, const InterpState* ip, bool late) const {
     const auto* t = static_cast<const Transform*>(impl_->transformPool->get(e));
     if (const Transform* bp = ip ? ip->pose_of(e) : nullptr) t = bp;  // the blend between the last two fixed steps
+    Transform held;
+    if (late && !drawnPoses_.empty()) {
+        held = *t;
+        if (drawn_pose(e, held.position, held.rotation)) t = &held;
+    }
     if (const FeelPose* p = feel_.pose_of(e))
         return Mat4::trs(impl_->effective_position(e, t->position + p->position), t->rotation + p->rotation,
                          {t->scale.x * p->scale.x, t->scale.y * p->scale.y, t->scale.z * p->scale.z});
@@ -948,7 +978,7 @@ std::vector<Entity> World::bone_frame_entities() const {
 
 Mat4 World::drawn_local_matrix(Entity e, bool blended) const {
     if (!alive(e)) return Mat4::identity();
-    return drawn_local(e, blended && interp_.poseCount > 0 ? &interp_ : nullptr);
+    return drawn_local(e, blended && interp_.poseCount > 0 ? &interp_ : nullptr, blended);
 }
 
 std::uint32_t World::teleport_count(Entity e) const { return alive(e) ? impl_->slots[e.index].teleports : 0; }

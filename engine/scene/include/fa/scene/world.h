@@ -303,6 +303,12 @@ public:
     // to its parent. drawn_matrix(e) == drawn_matrix(parent) * drawn_local_matrix(e) in exact arithmetic; building it directly
     // never inverts the parent, so a parent that scales to zero cannot turn it into garbage. Identity for a dead entity.
     Mat4 drawn_local_matrix(Entity e, bool blended = true) const;
+    // A local position and rotation that drawing uses instead of the Transform's (a headset's pose of this frame, newer
+    // than the last step's). Never part of the game's state: not saved, not snapshotted, nothing but drawing reads it
+    // (blended = false leaves it out). clear_drawn_poses() drops them all.
+    void set_drawn_pose(Entity e, const Vec3& position, const Vec3& rotation);
+    void clear_drawn_poses() { drawnPoses_.clear(); }
+    bool drawn_pose(Entity e, Vec3& position, Vec3& rotation) const;
     // Converts into the parent's space. Does NOT move entity_revision(): physics and the feel system call it every frame; a caller
     // that makes an edit with it (a script setting a position, a command) calls bump_revision(e).
     void set_world_position(Entity e, Vec3 p);
@@ -575,7 +581,13 @@ private:
     // keeps when it is a Transform or an EntityInfo.
     void note_mutable_access(Entity e, const TypeInfo& type);
     // The local matrix of `e` with its game feel and (when `ip` is not null) render interpolation poses.
-    Mat4 drawn_local(Entity e, const InterpState* ip) const;
+    // `late`: with the pose of set_drawn_pose.
+    Mat4 drawn_local(Entity e, const InterpState* ip, bool late) const;
+    struct DrawnPose {
+        std::uint64_t bits = 0;
+        Vec3 position, rotation;
+    };
+    std::vector<DrawnPose> drawnPoses_;  // a few at most: a headset's camera and hands
     std::unique_ptr<Impl> impl_;
     SceneSettings settings_;
     WorldEvents events_;

@@ -1749,16 +1749,29 @@
     // reaches the pad), loses the focus, changes scene or quits. A pad that is not there or cannot rumble (input.gamepad(pad).canRumble) ignores it; a headless run or test
     // records it (game.rumbles()).
     rumble(pad, low, high, seconds) {
+      // A headset's controller: rumble("left"|"right", amplitude, seconds, frequency?).
+      if (pad === "left" || pad === "right") {
+        const hand = pad === "left" ? 0 : 1;
+        if (typeof low !== "number" || typeof high !== "number" || (seconds !== undefined && typeof seconds !== "number"))
+          throw new Error(`input.rumble(hand, amplitude, seconds, frequency?) expects "left" or "right" and numbers, e.g. input.rumble("right", 0.6, 0.1), but got (${inspect(pad)}, ${inspect(low)}, ${inspect(high)}, ${inspect(seconds)})`);
+        N.inHaptic(hand, low, high, seconds === undefined ? 0 : seconds);
+        return;
+      }
       for (const [name, v] of [["pad", pad], ["low", low], ["high", high], ["seconds", seconds]])
         if (typeof v !== "number")
-          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}`);
+          throw new Error(`input.rumble(pad, low, high, seconds) expects four numbers, e.g. input.rumble(0, 0.6, 0.2, 0.15) for a thump on pad 0, but ${name} is ${inspect(v)}${typeof v === "string" ? ' (a headset\'s hand is "left" or "right")' : ""}`);
       N.inRumble(pad, low, high, seconds);
     },
     // Stops the rumble of gamepad `pad` now; without an argument it stops every pad. A pad outside 0..3 (-1 too) throws.
     stopRumble(pad) {
+      if (pad === "left" || pad === "right") {
+        N.inStopHaptics(pad === "left" ? 0 : 1);
+        return;
+      }
       if (pad !== undefined && typeof pad !== "number")
-        throw new Error(`input.stopRumble(pad) expects a pad number from 0 to 3 (or nothing for every pad), but got ${inspect(pad)}`);
+        throw new Error(`input.stopRumble(pad) expects a pad number from 0 to 3, "left" or "right" (or nothing for every pad and hand), but got ${inspect(pad)}`);
       N.inStopRumble(pad);
+      if (pad === undefined) N.inStopHaptics(-1);
     },
     // Rebinding. rebind() replaces an action's bindings and validates the names (an unknown action or binding throws with
     // a suggestion); resetBindings() goes back to factoria.json (one action, or all of them).
@@ -2891,7 +2904,38 @@
     return new SecureNumber(value, name === undefined ? "" : name);
   };
 
+  // game.xr: the headset as this step knows it (docs/XR.md, "Controllers and hands").
+  const XR_HANDS = ["left", "right"];
+  function xrSide(side, what) {
+    const index = XR_HANDS.indexOf(side);
+    if (index < 0)
+      throw new Error(`game.xr.${what} expects the hand "left" or "right", but got ${inspect(side)}`);
+    return index;
+  }
+  const xrApi = Object.freeze({
+    get state() { return N.xrState(); },
+    get head() { return N.xrPose(0); },
+    get gaze() { return N.xrPose(1); },
+    get jointNames() { return N.xrJointNames(); },
+    hand(side) { return N.xrHand(xrSide(side, "hand(side)")); },
+    joint(side, name) {
+      const index = xrSide(side, "joint(side, name)");
+      const names = N.xrJointNames();
+      const joint = names.indexOf(name);
+      if (joint < 0) {
+        const sug = closest(String(name), names);
+        throw new Error(`game.xr.joint(side, name): there is no joint ${inspect(name)}${sug ? ` (did you mean "${sug}"?)` : ""}; game.xr.jointNames lists them`);
+      }
+      return N.xrJoint(index, joint);
+    },
+    haptic(side, amplitude, seconds, frequency) {
+      xrSide(side, "haptic(side, amplitude, seconds, frequency?)");
+      input.rumble(side, amplitude, seconds, frequency);
+    },
+  });
+
   const game = {
+    get xr() { return xrApi; },
     quit() { N.quit(); },
     get paused() { return N.timeInfo()[4] === 0; },
     set paused(v) {
@@ -6417,6 +6461,7 @@
     // The requests input.rumble() and input.stopRumble() made since the test started (cleared before each test), oldest first:
     // { pad, low, high, seconds } with the strengths clamped to 0..1 and seconds 0 for a stop.
     rumbles() { return N.testRumbles(); },
+    haptics() { return N.testHaptics(); },
     // What the motors of pad `pad` do now: { low, high, seconds } with seconds the time left, all 0 when the pad is not
     // connected or its rumble ended, was stopped, or was cut by pause, a scene change or focus loss.
     rumbleState(pad = 0) { return N.testRumbleState(pad); },

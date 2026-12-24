@@ -55,7 +55,7 @@
     {
      "kind": "alias",
      "name": "InputDevice",
-     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\"",
+     "type": "\"keyboard\" | \"mouse\" | \"gamepad\" | \"touch\" | \"xr\"",
      "doc": "The kind of device that produced input last (input.lastDevice): choose keyboard or gamepad button prompts with it."
     },
     {
@@ -1123,8 +1123,16 @@
        "doc": "Shakes the motors of gamepad pad (0..3, the slot input.gamepad(i) reads): low is the heavy, low-frequency motor (the left one of an Xbox pad) and high the light, high-frequency one, each 0..1 (a value outside is clamped), for seconds above 0 and up to 10 (0.05 to 0.15 is a tap, 0.3 a hit, 1 an explosion). A new call on the same pad replaces the one playing; both strengths 0 is a stop. It ends by itself when the seconds run out, counted in the frames' own duration (not scaled by time.scale); to go on, ask again before. The engine also stops every pad when the game pauses itself (game.paused = true or time.scale 0, the editor's pause), loses the window focus, changes scene or quits, so a pad never keeps shaking: a rumble asked in the same frame that pauses never reaches the pad, one asked while the game stays paused plays, and one asked in a scene's onStart plays. The editor's Game view reads no physical pad, so nothing rumbles there; run the game on its own (factoria run, an export). A pad that is not connected or cannot rumble (input.gamepad(pad).canRumble) ignores it; on the web a browser may refuse it until the player clicked the page or pressed a key (a button of the pad may not count). Phones vibrate with input.vibrate(), a different motor. Throws for a pad outside 0..3, a strength or seconds that is not a number, and seconds outside 0..10; a headless run or test records the request (game.rumbles(), game.rumbleState(pad)). Example: input.rumble(0, 0.7, 0.3, 0.2) when the player is hit."
       },
       {
+       "sig": "rumble(hand: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "Vibrates the headset's controller of one hand: amplitude 0..1 (a value outside is clamped, 0 stops it), for seconds above 0 and up to 10, at frequency Hz (0 or left out: the controller's own; most ignore it or round it). A new call on the same hand replaces the one playing. The engine stops it when the game pauses itself, changes scene or quits, and while the headset's session has no focus nothing vibrates. Without a headset, and with a tracked bare hand, it does nothing; a headless run or test records the request (game.haptics()). Example: input.rumble(\"right\", 0.6, 0.05) when the trigger clicks."
+      },
+      {
        "sig": "stopRumble(pad?: number): void",
-       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad. Does nothing for a pad that is not rumbling. A pad outside 0..3 throws."
+       "doc": "Stops the rumble of gamepad pad (0..3) now; without an argument, of every pad and both hands. Does nothing for one that is not rumbling. A pad outside 0..3 throws."
+      },
+      {
+       "sig": "stopRumble(hand: \"left\" | \"right\"): void",
+       "doc": "Stops the vibration of the headset's controller of one hand now. Does nothing when it is not vibrating."
       },
       {
        "sig": "vibrate(seconds?: number): void",
@@ -3260,8 +3268,130 @@
     },
     {
      "kind": "interface",
+     "name": "XrPose",
+     "members": [
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "Where it is in the world, metres: the tracked place below the scene's XROrigin, as the last fixed step knows it."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "How it is turned in the world, degrees, like Transform.rotation."
+      },
+      {
+       "sig": "readonly forward: { x: number; y: number; z: number }",
+       "doc": "The unit vector it points along (-Z of the pose): the ray of an aim or a gaze."
+      },
+      {
+       "sig": "readonly tracked: boolean",
+       "doc": "False while the headset is guessing (a hand behind the back): good to draw, not to judge a hit by."
+      },
+      {
+       "sig": "readonly velocity: { x: number; y: number; z: number }",
+       "doc": "Metres per second in the world (all 0 when the runtime does not say): what a thrown object gets."
+      },
+      {
+       "sig": "readonly angularVelocity: { x: number; y: number; z: number }",
+       "doc": "Degrees per second around the world's axes, like RigidBody3D.angularVelocity."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrHand",
+     "members": [
+      {
+       "sig": "readonly source: \"none\" | \"controller\" | \"hand\"",
+       "doc": "What gives this hand its controls now: a controller, the tracked bare hand, or nothing (no controller in it, asleep, or the session has no focus)."
+      },
+      {
+       "sig": "readonly grip: XrPose | null",
+       "doc": "Where the hand holds: the pose of an object in the fist. null while unknown."
+      },
+      {
+       "sig": "readonly aim: XrPose | null",
+       "doc": "Where the hand points: a ray from position along forward. null while unknown."
+      },
+      {
+       "sig": "readonly palm: XrPose | null",
+       "doc": "The palm: the tracked joint, or the grip with a controller."
+      },
+      {
+       "sig": "readonly poke: XrPose | null",
+       "doc": "The point that presses a button in the air: the tip of the index finger, or the aim with a controller."
+      },
+      {
+       "sig": "readonly trigger: number",
+       "doc": "0..1. A bare hand's pinch (unless factoria.json xr.handsAsControllers is false)."
+      },
+      {
+       "sig": "readonly gripValue: number",
+       "doc": "0..1, how hard the grip button or the bare hand's fist is closed."
+      },
+      {
+       "sig": "readonly stick: { x: number; y: number }",
+       "doc": "The thumbstick, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly pad: { x: number; y: number }",
+       "doc": "The trackpad, -1..1, +y away from the player."
+      },
+      {
+       "sig": "readonly buttons: string[]",
+       "doc": "The buttons held or touched: \"primary\" (A or X), \"secondary\" (B or Y), \"menu\", \"stickClick\", \"triggerTouch\", \"stickTouch\", \"padClick\", \"padTouch\", \"primaryTouch\", \"secondaryTouch\", \"thumbrestTouch\". Actions bound to XR... names (input.pressed) are the usual way to read them."
+      },
+      {
+       "sig": "readonly pinch: { index: number; middle: number }",
+       "doc": "0..1, how near the thumb tip is to the index and middle tips of a bare hand; with a controller, index is the trigger."
+      },
+      {
+       "sig": "readonly grab: number",
+       "doc": "0..1, how closed a bare hand is; with a controller, the grip."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAPI",
+     "members": [
+      {
+       "sig": "readonly state: \"off\" | \"waiting\" | \"visible\" | \"focused\" | \"stopping\" | \"lost\" | \"error\"",
+       "doc": "The headset's session as this step knows it; \"off\" without a headset. game.on(\"xrState\") says when it changes."
+      },
+      {
+       "sig": "readonly head: XrPose | null",
+       "doc": "The player's head; null without a headset."
+      },
+      {
+       "sig": "readonly gaze: XrPose | null",
+       "doc": "Where the eyes look (factoria.json xr.eyeGaze, on a headset that follows them), from the eyes along forward; null otherwise. It is personal data: recordings do not keep it, so a game whose rules depend on it does not replay."
+      },
+      {
+       "sig": "readonly jointNames: string[]",
+       "doc": "The 26 joints of a hand: \"palm\", \"wrist\", \"thumbMetacarpal\" ... \"littleTip\"."
+      },
+      {
+       "sig": "hand(side: \"left\" | \"right\"): XrHand",
+       "doc": "One hand of this step, a fresh object. Example: const right = game.xr.hand(\"right\"); if (right.aim) world.raycast(right.aim.position, right.aim.forward, 5);"
+      },
+      {
+       "sig": "joint(side: \"left\" | \"right\", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null",
+       "doc": "One joint of a tracked bare hand, in the world; null with a controller or no hand."
+      },
+      {
+       "sig": "haptic(side: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
+       "doc": "input.rumble(side, amplitude, seconds, frequency): vibrates that hand's controller."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "GameAPI",
      "members": [
+      {
+       "sig": "readonly xr: XrAPI",
+       "doc": "The headset: its state, the head, the hands and the gaze, and the controllers' vibration (docs/XR.md, \"Controllers and hands\"). Simulation reads it from the step's input, so a replay says the same with no headset."
+      },
       {
        "sig": "quit(): void",
        "doc": "Ends the game: the analytics events that wait are sent first (up to 3 seconds for the request), then the window closes (desktop) or the activity finishes (Android: the system destroys it and the process ends). Does not raise game.on(\"quit\"). In a test it only sets game.quitRequested. Example: if (input.pressed(\"quit\")) game.quit();"
@@ -7877,6 +8007,10 @@
       {
        "sig": "rumbles(): { pad: number; low: number; high: number; seconds: number }[]",
        "doc": "The requests input.rumble() and input.stopRumble() made since the test started, oldest first (cleared before each test, at most 256): pad, the strengths low and high already clamped to 0..1, and seconds (0 for a stop). They are recorded for any pad, connected or not; what a pad does is rumbleState(pad)."
+      },
+      {
+       "sig": "haptics(): { hand: \"left\" | \"right\"; amplitude: number; seconds: number; frequency: number }[]",
+       "doc": "The requests input.rumble(\"left\" | \"right\", ...) and input.stopRumble() made of the headset's controllers since the test started, oldest first (at most 256): the hand, the amplitude clamped to 0..1, seconds (0 for a stop) and the frequency (0: the controller's own)."
       },
       {
        "sig": "rumbleState(pad?: number): { low: number; high: number; seconds: number }",

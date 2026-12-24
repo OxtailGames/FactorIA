@@ -46,6 +46,12 @@ Entity xr_active_origin(const World& world) {
     return kNullEntity;
 }
 
+Mat4 xr_tracking_to_world(const World& world, Entity origin, bool floorOrigin) {
+    const XROrigin* o = world.get<XROrigin>(origin);
+    const float up = o && o->space != XrSpace::Local && !floorOrigin ? o->heightWithoutFloor : 0.0f;
+    return world.world_matrix(origin) * Mat4::translate(Vec3{0, up, 0});
+}
+
 Entity xr_head_camera(const World& world, Entity origin) {
     if (!world.alive(origin)) return kNullEntity;
     const XROrigin* xrOrigin = world.get<XROrigin>(origin);
@@ -56,6 +62,20 @@ Entity xr_head_camera(const World& world, Entity origin) {
 
 std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
     std::vector<XrOriginProblem> out;
+    if (world.any<XRTracked>()) {
+        const Entity origin = xr_active_origin(world);
+        for (Entity e : world.entities()) {
+            if (!world.get<XRTracked>(e)) continue;
+            bool under = false;
+            for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
+                under = under || world.get<XROrigin>(p) != nullptr;
+            if (!under)
+                out.push_back({world.id_of(e), "XRTracked is not below an XROrigin, so nothing moves it",
+                               origin == kNullEntity
+                                   ? "Add an entity with an XROrigin and make this one its child."
+                                   : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});
+        }
+    }
     if (!world.any<XROrigin>()) return out;
     const Entity active = xr_active_origin(world);
     for (Entity e : world.entities()) {
@@ -142,6 +162,47 @@ void register_xr_origin_components(TypeRegistry& r) {
                "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "
                "depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur "
                "and sun shafts.");
+    r.add<XRTracked>(
+         "XRTracked",
+         "Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and "
+         "put a controller model, a tool or a pointer on it. Every simulation step the engine writes the tracked pose "
+         "into its Transform (position and rotation, never scale), so scripts and physics read it there; drawing uses "
+         "the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. "
+         "docs/XR.md, \"Controllers and hands\".",
+         "XR")
+        .enum_field(
+            "track", &XRTracked::track, {"leftHand", "rightHand", "gaze"},
+            "What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or "
+            "where the eyes look (factoria.json \"xr\": {\"eyeGaze\": true}).")
+        .enum_field(
+            "pose", &XRTracked::pose, {"grip", "aim", "palm", "poke"},
+            "Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer "
+            "ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the "
+            "aim pose with a controller). Ignored for gaze.")
+        .enum_field("whenLost", &XRTracked::whenLost, {"hold", "hide"},
+                    "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
+                    "or hide (the engine keeps Entity.active false until it is back, so a script's own `active` is "
+                    "overwritten).");
+    r.add<XRHand>(
+         "XRHand",
+         "Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an "
+         "Animator whose model is a skinned hand, its bones follow the 26 tracked joints (told apart by their names, "
+         "or by `bones`); the model keeps its own size. Without an Animator the engine draws a hand of capsules it "
+         "builds itself, in the entity's MeshRenderer (added if missing; give it one to choose colour and material). "
+         "The entity is moved to the wrist every simulation step, and drawn at the newest pose of the frame. "
+         "docs/XR.md, \"Controllers and hands\".",
+         "XR")
+        .enum_field("hand", &XRHand::hand, {"left", "right"}, "Which hand this is.")
+        .enum_field("whenLost", &XRHand::whenLost, {"hold", "hide"},
+                    "While the hand is not known: hide (the engine keeps Entity.active false until it is back) or hold "
+                    "(it stays where it was).")
+        .field("controllers", &XRHand::controllers,
+               "Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. "
+               "Off: only a hand the headset itself sees (a game that draws its own controller models).")
+        .field("bones", &XRHand::bones,
+               "For a model whose bone names the engine does not know: an object from joint name (palm, wrist, "
+               "thumbMetacarpal, thumbProximal, thumbDistal, thumbTip, and Metacarpal, Proximal, Intermediate, Distal, "
+               "Tip of index, middle, ring, little) to the name of the model's bone. Only the ones that differ.");
 }
 
 }  // namespace fa

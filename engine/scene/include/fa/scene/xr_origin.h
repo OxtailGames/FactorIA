@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/math.h"
 #include "fa/core/reflect.h"
 #include "fa/core/types.h"
 
@@ -27,11 +28,41 @@ struct XROrigin {
     bool screenEffects = false;
 };
 
+enum class XrTrack : std::int32_t { LeftHand, RightHand, Gaze };
+enum class XrPoint : std::int32_t { Grip, Aim, Palm, Poke };
+enum class XrWhenLost : std::int32_t { Hold, Hide };
+
+// An entity the engine keeps at a tracked thing (a hand, the gaze). See the doc strings in xr_origin.cpp.
+struct XRTracked {
+    XrTrack track = XrTrack::RightHand;
+    XrPoint pose = XrPoint::Grip;
+    XrWhenLost whenLost = XrWhenLost::Hold;
+};
+
+enum class XrSide : std::int32_t { Left, Right };
+
+// The hand of the player, drawn. See the doc strings in xr_origin.cpp; what it looks like is engine/runtime.
+struct XRHand {
+    XrSide hand = XrSide::Right;
+    XrWhenLost whenLost = XrWhenLost::Hide;
+    bool controllers = true;
+    Json bones = Json::object();
+    // runtime, not reflected: the joints the capsule mesh was last built from, its version then, and one warning
+    std::vector<float> laid;
+    std::uint64_t meshVersion = 0;
+    bool warned = false;
+};
+
 // The XROrigin the player stands at: the first active one, in creation order. kNullEntity: the scene has none.
 Entity xr_active_origin(const World& world);
 // The camera that is the player's head: XROrigin.camera when it is an active Camera below the origin, else the first
 // active Camera below it (depth first, children in order). kNullEntity: the origin has none.
 Entity xr_head_camera(const World& world, Entity origin);
+
+// From the headset's tracking space to the world: the origin's place, raised by XROrigin.heightWithoutFloor when the
+// runtime measures from where the headset started and not from the floor (`floorOrigin` false) and the space is not
+// local. `origin`: an entity with XROrigin.
+Mat4 xr_tracking_to_world(const World& world, Entity origin, bool floorOrigin);
 
 // What is wrong with the XROrigins of a scene (scene load and `validate` report them as warnings).
 struct XrOriginProblem {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,9 +13,12 @@
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/platform/input.h"
+#include "fa/platform/xr_hands.h"
+#include "fa/platform/xr_types.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
+#include "xr_hand_look.h"
 
 namespace fa {
 
@@ -25,7 +29,9 @@ constexpr float kWalkSpeed = 1.5f;       // metres per second, the simulated pla
 constexpr float kLookSpeed = 0.2f;       // degrees per pixel of the mouse
 constexpr float kFar = 1000.0f;          // metres a simulated pose may be from the origin
 constexpr std::size_t kMaxPathKeys = 1000;
-constexpr int kStopFrames = 600;  // a runtime that never answers a request to stop is closed after these frames
+constexpr int kStopFrames = 600;      // a runtime that never answers a request to stop is closed after these frames
+constexpr float kHandSpeed = 0.002f;  // metres per pixel of the mouse, a simulated hand moved with the keyboard held
+constexpr float kHandWheel = 0.05f;   // metres per notch of the wheel
 
 double rounded(float value) { return std::round(static_cast<double>(value) * 1000.0) / 1000.0; }
 
@@ -67,6 +73,202 @@ Vec3 look_at_rotation(const Vec3& from, const Vec3& to) {
     return {degrees(det::atan2(d.y, level)), level < 1.0e-6f ? 0.0f : degrees(det::atan2(-d.x, -d.z)), 0.0f};
 }
 
+// One hand of the simulated headset.
+struct SimHand {
+    xr::HandSource source = xr::HandSource::None;
+    Vec3 position, rotation;                   // the grip, from the origin; degrees as Transform's
+    std::optional<std::pair<Vec3, Vec3>> aim;  // position and rotation; unset: the grip's
+    float trigger = 0, grip = 0;
+    Vec2 stick, pad;
+    u32 buttons = 0;
+    xr::Gesture gesture = xr::Gesture::Open;
+    float amount = 1;
+    bool tracked = true;
+};
+
+constexpr const char* kHandExample =
+    "{\"hands\": {\"right\": {\"position\": [0.2, 1.3, -0.4], \"trigger\": 1}, \"left\": {\"gesture\": \"pinch\"}}}";
+
+Vec3 pair_of(const Json& value, const std::string& where) {
+    if (!value.is_array() || value.size() != 2) refuse("'" + where + "' must be [x, y]", "Example: [0, 1]");
+    return {number(value[0], where + "[0]", -1, 1), number(value[1], where + "[1]", -1, 1), 0};
+}
+
+Quat from_degrees(const Vec3& rotation) { return Quat::from_euler_deg(rotation); }
+
+// Changes `hand` by what `value` names. `head`: where a hand that was not there appears beside.
+void read_hand(const Json& value, SimHand& hand, const std::string& where, int side, const Vec3& headPosition,
+               const Vec3& headRotation) {
+    const bool gone = value.is_null() || (value.is_boolean() && !value.get<bool>());
+    if (gone) {
+        hand = SimHand{};
+        return;
+    }
+    if (!value.is_object()) refuse("'" + where + "' must be an object, or false to take the hand away", kHandExample);
+    known_keys(value,
+               {"source", "position", "rotation", "aim", "trigger", "grip", "stick", "pad", "buttons", "gesture",
+                "amount", "tracked"},
+               "'" + where + "'");
+    xr::HandSource source = hand.source == xr::HandSource::None ? xr::HandSource::Controller : hand.source;
+    if (value.contains("gesture") || value.contains("amount")) source = xr::HandSource::Hand;
+    if (auto it = value.find("source"); it != value.end()) {
+        const std::string name = it->is_string() ? it->get<std::string>() : it->dump().substr(0, 40);
+        if (!xr::hand_source_from_string(name, source))
+            refuse("there is no source '" + name + "' in '" + where + "'",
+                   did_you_mean(name, std::vector<std::string>{"controller", "hand", "none"}) +
+                       " It takes controller, hand and none.");
+    }
+    if (source == xr::HandSource::None) {
+        hand = SimHand{};
+        return;
+    }
+    const bool bare = source == xr::HandSource::Hand;
+    for (const char* key : {"trigger", "grip", "stick", "pad", "buttons"})
+        if (bare && value.contains(key))
+            refuse("'" + where + "." + key + "': a tracked hand has no controls of its own",
+                   "Its pinch is the trigger and its fist the grip: give \"gesture\": \"pinch\" or \"fist\".");
+    for (const char* key : {"gesture", "amount"})
+        if (!bare && value.contains(key))
+            refuse("'" + where + "." + key + "': a controller makes no gesture",
+                   "Leave out \"source\": \"controller\", or give \"trigger\" and \"grip\".");
+    if (hand.source == xr::HandSource::None) {
+        const Quat heading = from_degrees({0, headRotation.y, 0});
+        hand.position = headPosition + heading.rotate(Vec3{side == 0 ? -0.2f : 0.2f, -0.35f, -0.35f});
+        hand.rotation = {0, headRotation.y, 0};
+    }
+    if (source != hand.source) {
+        hand.trigger = hand.grip = 0;
+        hand.stick = hand.pad = {};
+        hand.buttons = 0;
+        hand.gesture = xr::Gesture::Open;
+        hand.amount = 1;
+    }
+    hand.source = source;
+    if (auto it = value.find("position"); it != value.end()) hand.position = vector(*it, where + ".position", kFar);
+    if (auto it = value.find("rotation"); it != value.end()) hand.rotation = vector(*it, where + ".rotation", 36000);
+    if (auto it = value.find("aim"); it != value.end()) {
+        if (it->is_null()) {
+            hand.aim.reset();
+        } else {
+            if (!it->is_object()) refuse("'" + where + ".aim' must be {\"position\", \"rotation\"}", kHandExample);
+            known_keys(*it, {"position", "rotation"}, "'" + where + ".aim'");
+            std::pair<Vec3, Vec3> aim = hand.aim.value_or(std::pair{hand.position, hand.rotation});
+            if (it->contains("position")) aim.first = vector((*it)["position"], where + ".aim.position", kFar);
+            if (it->contains("rotation")) aim.second = vector((*it)["rotation"], where + ".aim.rotation", 36000);
+            hand.aim = aim;
+        }
+    }
+    if (auto it = value.find("trigger"); it != value.end()) hand.trigger = number(*it, where + ".trigger", 0, 1);
+    if (auto it = value.find("grip"); it != value.end()) hand.grip = number(*it, where + ".grip", 0, 1);
+    if (auto it = value.find("stick"); it != value.end()) {
+        const Vec3 v = pair_of(*it, where + ".stick");
+        hand.stick = {v.x, v.y};
+    }
+    if (auto it = value.find("pad"); it != value.end()) {
+        const Vec3 v = pair_of(*it, where + ".pad");
+        hand.pad = {v.x, v.y};
+    }
+    if (auto it = value.find("buttons"); it != value.end()) {
+        std::vector<std::string> names;
+        for (int b = 0; b < static_cast<int>(xr::Button::Count); ++b)
+            names.emplace_back(xr::to_string(static_cast<xr::Button>(b)));
+        if (!it->is_array() || it->size() > names.size())
+            refuse("'" + where + ".buttons' must be a list of button names", "[\"primary\", \"menu\"]");
+        hand.buttons = 0;
+        for (const Json& entry : *it) {
+            const std::string name = entry.is_string() ? entry.get<std::string>() : entry.dump().substr(0, 40);
+            const auto found = std::find(names.begin(), names.end(), name);
+            if (found == names.end())
+                refuse("there is no button '" + name + "' in '" + where + ".buttons'", did_you_mean(name, names));
+            hand.buttons |= xr::button_bit(static_cast<xr::Button>(found - names.begin()));
+        }
+    }
+    if (auto it = value.find("gesture"); it != value.end()) {
+        const std::vector<std::string> names = {"open", "pinch", "fist", "point"};
+        const std::string name = it->is_string() ? it->get<std::string>() : it->dump().substr(0, 40);
+        const auto found = std::find(names.begin(), names.end(), name);
+        if (found == names.end())
+            refuse("there is no gesture '" + name + "'",
+                   did_you_mean(name, names) + " It takes open, pinch, fist and point.");
+        hand.gesture = static_cast<xr::Gesture>(found - names.begin());
+    }
+    if (auto it = value.find("amount"); it != value.end()) hand.amount = number(*it, where + ".amount", 0, 1);
+    if (auto it = value.find("tracked"); it != value.end()) {
+        if (!it->is_boolean()) refuse("'" + where + ".tracked' must be true or false", "false: the pose is a guess.");
+        hand.tracked = it->get<bool>();
+    }
+}
+
+void read_hands(const Json& value, std::array<SimHand, xr::kHandCount>& hands, const std::string& where,
+                const Vec3& headPosition, const Vec3& headRotation) {
+    if (!value.is_object()) refuse("'" + where + "' must be {\"left\": {...}, \"right\": {...}}", kHandExample);
+    known_keys(value, {"left", "right"}, "'" + where + "'");
+    for (int side = 0; side < xr::kHandCount; ++side) {
+        const std::string name(xr::to_string(static_cast<xr::Hand>(side)));
+        if (auto it = value.find(name); it != value.end())
+            read_hand(*it, hands[static_cast<std::size_t>(side)], where + "." + name, side, headPosition, headRotation);
+    }
+}
+
+// The hand `t` of the way from one key of a path to the next: places and amounts move, what is held or shown changes at
+// the key.
+SimHand between(const SimHand& from, const SimHand& to, float t) {
+    SimHand out = from;
+    if (from.source != to.source) return out;
+    const auto turn = [t](const Vec3& a, const Vec3& b) {
+        return slerp(from_degrees(a), from_degrees(b), t).to_euler_deg();
+    };
+    out.position = lerp(from.position, to.position, t);
+    out.rotation = turn(from.rotation, to.rotation);
+    if (from.aim && to.aim)
+        out.aim = std::pair{lerp(from.aim->first, to.aim->first, t), turn(from.aim->second, to.aim->second)};
+    const auto mix = [t](float a, float b) { return a + (b - a) * t; };
+    out.trigger = mix(from.trigger, to.trigger);
+    out.grip = mix(from.grip, to.grip);
+    out.stick = {mix(from.stick.x, to.stick.x), mix(from.stick.y, to.stick.y)};
+    out.pad = {mix(from.pad.x, to.pad.x), mix(from.pad.y, to.pad.y)};
+    if (from.gesture == to.gesture) out.amount = mix(from.amount, to.amount);
+    return out;
+}
+
+// What a simulated hand is to the game.
+xr::HandState hand_state(const SimHand& s, int side, bool focused) {
+    xr::HandState out;
+    // A runtime gives no controller to a game without the focus; a hand it tracks is still seen.
+    if (s.source == xr::HandSource::None || (!focused && s.source == xr::HandSource::Controller)) return out;
+    out.source = s.source;
+    const xr::Pose grip{s.position, from_degrees(s.rotation), true, true, s.tracked};
+    if (s.source == xr::HandSource::Hand) {
+        out.joints = xr::make_hand(static_cast<xr::Hand>(side), grip, s.gesture, s.amount);
+        return out;
+    }
+    out.controls = {s.buttons, s.trigger, s.grip, s.stick, s.pad};
+    out.grip.pose = grip;
+    out.aim.pose = grip;
+    if (s.aim) out.aim.pose = {s.aim->first, from_degrees(s.aim->second), true, true, s.tracked};
+    return out;
+}
+
+// How fast a pose moved since the frame before, when the runtime does not say.
+void derive_velocity(xr::MovingPose& moving, xr::Pose& before, double dt) {
+    const xr::Pose now = moving.pose;
+    if (dt > 0 && before.positionValid && now.positionValid && !moving.velocityValid) {
+        moving.velocity = (now.position - before.position) * static_cast<float>(1.0 / dt);
+        moving.velocityValid = true;
+    }
+    if (dt > 0 && before.orientationValid && now.orientationValid && !moving.angularValid) {
+        Quat turn = now.orientation * before.orientation.conjugate();
+        if (turn.w < 0) turn = {-turn.x, -turn.y, -turn.z, -turn.w};
+        const float sine = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
+        if (sine > 1e-7f) {
+            const float speed = 2.0f * det::atan2(sine, turn.w) / (sine * static_cast<float>(dt));
+            moving.angularVelocity = {turn.x * speed, turn.y * speed, turn.z * speed};
+        }
+        moving.angularValid = true;
+    }
+    before = now;
+}
+
 // The heading of an orientation: its turn around +Y, read from the right vector, which pitch leaves level.
 float heading_of(const Quat& q) {
     const Vec3 right = q.rotate(Vec3{1, 0, 0});
@@ -80,7 +282,11 @@ struct XrPlay::Simulated {
         u64 step = 0;
         Vec3 position;
         Vec3 rotation;
+        std::array<SimHand, xr::kHandCount> hands;
     };
+    std::array<SimHand, xr::kHandCount> hands;
+    std::array<bool, xr::kHandCount> keyboardPressed{};  // the trigger and grip are the mouse buttons' to let go
+    std::optional<Vec3> gaze;                            // rotation of the eyes, from the head's place
     Vec3 position{0, kStandingHeight, 0};
     Vec3 rotation{};  // pitch, yaw, roll in degrees
     float roomWidth = 0, roomDepth = 0;
@@ -129,7 +335,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
 void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     known_keys(a,
                {"position", "rotation", "lookAt", "room", "floor", "eyeDistance", "fov", "size", "refreshRate", "state",
-                "path", "controls"},
+                "path", "controls", "hands", "gaze"},
                "xr.simulate");
     Simulated next;
     if (simulated_) {
@@ -181,20 +387,37 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         if (!it->is_boolean()) refuse("'controls' must be true or false", "{\"controls\": false}");
         next.controls = it->get<bool>();
     }
+    if (auto it = a.find("hands"); it != a.end()) read_hands(*it, next.hands, "hands", next.position, next.rotation);
+    if (auto it = a.find("gaze"); it != a.end()) {
+        if (it->is_null() || (it->is_boolean() && !it->get<bool>())) {
+            next.gaze.reset();
+        } else {
+            if (!eyeGaze_)
+                refuse("'gaze': this game does not ask where the eyes look",
+                       "Set factoria.json \"xr\": {\"eyeGaze\": true}: a headset asks the player before it says.");
+            if (!it->is_object() || it->size() != 1 || (!it->contains("rotation") && !it->contains("lookAt")))
+                refuse("'gaze' must be {\"rotation\": [p, y, r]} or {\"lookAt\": [x, y, z]}, or false",
+                       "{\"gaze\": {\"lookAt\": [0, 1, -2]}}");
+            next.gaze = it->contains("rotation")
+                            ? vector((*it)["rotation"], "gaze.rotation", 36000)
+                            : look_at_rotation(next.position, vector((*it)["lookAt"], "gaze.lookAt", 1.0e6));
+        }
+    }
     // A new pose ends the path of an earlier call.
-    if (a.contains("position") || a.contains("rotation") || a.contains("lookAt")) next.path.clear();
+    if (a.contains("position") || a.contains("rotation") || a.contains("lookAt") || a.contains("hands"))
+        next.path.clear();
     if (auto it = a.find("path"); it != a.end()) {
         if (!it->is_array() || it->empty() || it->size() > kMaxPathKeys)
             refuse("'path' must be a list of 1 to 1000 keys",
                    "Example: {\"path\": [{\"step\": 60, \"position\": [1, 1.7, 0]}]}");
-        next.path = {{0, next.position, next.rotation}};
+        next.path = {{0, next.position, next.rotation, next.hands}};
         for (std::size_t i = 0; i < it->size(); ++i) {
             const Json& key = (*it)[i];
             const std::string where = "path[" + std::to_string(i) + "]";
             if (!key.is_object() || !key.contains("step"))
-                refuse("'" + where + "' must be {\"step\": n, \"position\"?, \"rotation\"?}",
+                refuse("'" + where + "' must be {\"step\": n, \"position\"?, \"rotation\"?, \"hands\"?}",
                        "'step' counts fixed steps from this call.");
-            known_keys(key, {"step", "position", "rotation"}, "'" + where + "'");
+            known_keys(key, {"step", "position", "rotation", "hands"}, "'" + where + "'");
             const double at = key["step"].is_number_integer() ? key["step"].get<double>() : -1.0;
             Simulated::Key k = next.path.back();
             if (!(at >= 0 && at <= 1.0e9) || (at <= static_cast<double>(k.step) && !(i == 0 && at == 0)))
@@ -203,6 +426,7 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
             k.step = static_cast<u64>(at);
             if (key.contains("position")) k.position = vector(key["position"], where + ".position", kFar);
             if (key.contains("rotation")) k.rotation = vector(key["rotation"], where + ".rotation", 36000);
+            if (key.contains("hands")) read_hands(key["hands"], k.hands, where + ".hands", k.position, k.rotation);
             if (k.step == 0)
                 next.path.back() = k;
             else
@@ -211,6 +435,8 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         next.pathStart = step;
     }
     if (!simulated_) simulated_ = std::make_unique<Simulated>();
+    // A hand a call puts somewhere else jumped there: it was not thrown.
+    if (a.contains("hands")) previous_ = {};
     *simulated_ = std::move(next);
     stopping_ = false;
     tracking_.state = simulated_->state == "visible"  ? xr::SessionState::Visible
@@ -244,6 +470,7 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
         const Simulated::Key& from = s.path[next == 0 ? 0 : next - 1];
         s.position = from.position;
         s.rotation = from.rotation;
+        s.hands = from.hands;
         orientation = Quat::from_euler_deg(s.rotation);
         if (next == s.path.size()) {
             s.path.clear();
@@ -253,10 +480,16 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
             s.position = lerp(from.position, to.position, t);
             orientation = slerp(orientation, Quat::from_euler_deg(to.rotation), t);
             s.rotation = orientation.to_euler_deg();
+            for (std::size_t h = 0; h < s.hands.size(); ++h) s.hands[h] = between(from.hands[h], to.hands[h], t);
         }
     } else if (s.controls && s.state == "focused") {
+        const Vec3 headBefore = s.position;
+        const float yawBefore = s.rotation.y;
+        // Z and C hold the left and the right hand: the mouse moves it, the wheel takes it further or nearer, and the
+        // mouse buttons are its trigger and grip.
+        const std::array<bool, 2> holding = {input.key_down(Key::Z), input.key_down(Key::C)};
         // The right button looks, W A S D walk inside the room and Q E crouch and rise.
-        if (input.mouse_down(MouseButton::Right)) {
+        if (input.mouse_down(MouseButton::Right) && !holding[0] && !holding[1]) {
             const Vec2 moved = input.mouse_delta();
             s.rotation.y -= moved.x * kLookSpeed;
             s.rotation.x = std::clamp(s.rotation.x - moved.y * kLookSpeed, -89.0f, 89.0f);
@@ -275,6 +508,40 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
             if (s.roomDepth > 0) s.position.z = std::clamp(s.position.z, -s.roomDepth * 0.5f, s.roomDepth * 0.5f);
         }
         orientation = Quat::from_euler_deg(s.rotation);
+        // Hands go with the body: what walking and turning did to the head, they do too.
+        const Quat turned = from_degrees({0, s.rotation.y - yawBefore, 0});
+        for (std::size_t h = 0; h < s.hands.size(); ++h) {
+            SimHand& hand = s.hands[h];
+            if (hand.source != xr::HandSource::None) {
+                hand.position = s.position + turned.rotate(hand.position - headBefore);
+                hand.rotation.y += s.rotation.y - yawBefore;
+                if (hand.aim) {
+                    hand.aim->first = s.position + turned.rotate(hand.aim->first - headBefore);
+                    hand.aim->second.y += s.rotation.y - yawBefore;
+                }
+            }
+            if (holding[h]) {
+                if (hand.source == xr::HandSource::None)
+                    read_hand(Json::object(), hand, "", static_cast<int>(h), s.position, s.rotation);
+                const Vec2 moved = input.mouse_delta();
+                const Vec3 step = orientation.rotate(
+                    Vec3{moved.x * kHandSpeed, -moved.y * kHandSpeed, -input.mouse_wheel() * kHandWheel});
+                hand.position = hand.position + step;
+                if (hand.aim) hand.aim->first = hand.aim->first + step;
+                if (hand.source == xr::HandSource::Controller) {
+                    hand.trigger = input.mouse_down(MouseButton::Left) ? 1.0f : 0.0f;
+                    hand.grip = input.mouse_down(MouseButton::Right) ? 1.0f : 0.0f;
+                } else {
+                    hand.gesture = input.mouse_down(MouseButton::Right)  ? xr::Gesture::Fist
+                                   : input.mouse_down(MouseButton::Left) ? xr::Gesture::Pinch
+                                                                         : xr::Gesture::Open;
+                }
+                s.keyboardPressed[h] = true;
+            } else if (std::exchange(s.keyboardPressed[h], false)) {
+                hand.trigger = hand.grip = 0;
+                hand.gesture = xr::Gesture::Open;
+            }
+        }
     }
 
     xr::Tracking t;
@@ -292,6 +559,9 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
     data_.shouldRender = t.head.tracked;
     data_.displayPeriod = static_cast<i64>(1.0e9 / static_cast<double>(s.refreshRate));
     data_.head = t.head;
+    for (std::size_t h = 0; h < data_.hands.size(); ++h)
+        data_.hands[h] = hand_state(s.hands[h], static_cast<int>(h), s.state == "focused");
+    if (s.gaze && s.state == "focused") data_.gaze = {t.head.position, from_degrees(*s.gaze), true, true, true};
     data_.eyeCount = 2;
     for (int i = 0; i < 2; ++i) {
         const float side = (i == 0 ? -0.5f : 0.5f) * s.eyeDistance;
@@ -351,6 +621,20 @@ void XrPlay::apply_recentre(xr::Tracking& t) {
     move(t.head);
     move(data_.head);
     for (xr::Eye& eye : data_.eyes) move(eye.pose);
+    const auto move_hand = [&](xr::HandState& hand) {
+        for (xr::MovingPose* moving : {&hand.grip, &hand.aim}) {
+            if (moving->pose.positionValid || moving->pose.orientationValid) move(moving->pose);
+            moving->velocity = back.rotate(moving->velocity);
+            moving->angularVelocity = back.rotate(moving->angularVelocity);
+        }
+        if (!hand.joints.active) return;
+        for (xr::Joint& joint : hand.joints.joints) {
+            joint.position = back.rotate(joint.position - centre_);
+            joint.orientation = normalize(back * joint.orientation);
+        }
+    };
+    for (xr::HandState& hand : data_.hands) move_hand(hand);
+    if (data_.gaze.orientationValid) move(data_.gaze);
 }
 
 void XrPlay::frame_begin(Input& input, u64 step, double dt) {
@@ -365,6 +649,17 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     }
     xr::Tracking t = simulated_ ? sample_simulated(input, step, dt) : sample_session();
     apply_recentre(t);
+    // Hands and gaze of this frame: what a tracked hand lacks is made from its joints, and everything the step reads is
+    // rounded to what a recording keeps.
+    for (std::size_t h = 0; h < data_.hands.size(); ++h) {
+        xr::HandState& hand = data_.hands[h];
+        xr::complete_hand(hand, handsAsControllers_ && t.state == xr::SessionState::Focused);
+        derive_velocity(hand.grip, previous_[h][0], dt);
+        derive_velocity(hand.aim, previous_[h][1], dt);
+        t.hands[h] = hand;
+        xr::quantise_hand(t.hands[h]);
+    }
+    t.gaze = xr::quantised(data_.gaze);
     t.recentred = recentred_;
     if (t.state == xr::SessionState::Off) {
         done_ = true;
@@ -378,7 +673,20 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     if (t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error) stopping_ = true;
 }
 
-void XrPlay::frame_end() { (void)openFrame_.end(); }
+void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
+    if (!session_) return;
+    // A game that lost the focus vibrates nothing, and what it had playing stops.
+    if (tracking_.state != xr::SessionState::Focused) {
+        if (vibrating_) session_->stop_haptics();
+        vibrating_ = false;
+        return;
+    }
+    for (const HapticRequest& r : requests) {
+        const xr::Hand hand = r.hand == 0 ? xr::Hand::Left : xr::Hand::Right;
+        session_->haptic(hand, r.amplitude, r.seconds, r.frequency);
+        if (r.seconds > 0) vibrating_ = true;
+    }
+}
 
 std::optional<xr::Tracking> XrPlay::frame_tracking() const {
     if (simulated_ || data_.eyeCount == 0 || !data_.head.orientationValid) return std::nullopt;
@@ -387,10 +695,16 @@ std::optional<xr::Tracking> XrPlay::frame_tracking() const {
     return t;
 }
 
-void XrPlay::idle() {
+void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
+    haptics(requests);
+    (void)openFrame_.end();
+}
+
+void XrPlay::idle(const std::vector<HapticRequest>& requests) {
     (void)openFrame_.end();
     if (!session_) return;
     poll_session();
+    haptics(requests);
     openFrame_ = session_->begin_frame();
     pace(static_cast<bool>(openFrame_));
     // What a paused engine draws has the poses of the frame it is sent in.
@@ -422,7 +736,30 @@ Json XrPlay::describe() const {
                                       {"width", info.imageWidth},
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
+    Json hands = Json::object();
+    for (std::size_t h = 0; h < tracking_.hands.size(); ++h) {
+        const xr::HandState& hand = tracking_.hands[h];
+        Json one = Json::object({{"source", std::string(xr::to_string(hand.source))}});
+        if (session_) {
+            const std::string profile = session_->info().profiles[h];
+            if (!profile.empty()) one["profile"] = profile;
+        }
+        if (hand.grip.pose.positionValid) {
+            one["position"] = vec_json(hand.grip.pose.position);
+            one["tracked"] = hand.grip.pose.tracked;
+        }
+        hands[std::string(xr::to_string(static_cast<xr::Hand>(h)))] = one;
+    }
+    out["hands"] = hands;
+    if (session_) {
+        const xr::Info info = session_->info();
+        out["handTracking"] = info.handTracking;
+        out["eyeGaze"] = info.eyeGaze;
+        if (!info.eyeGazeProblem.empty()) out["eyeGazeProblem"] = info.eyeGazeProblem;
+        if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;
+    }
     if (simulated_) {
+        out["eyeGaze"] = simulated_->gaze.has_value();
         out["views"] = Json::object({{"count", 2}, {"width", simulated_->width}, {"height", simulated_->height}});
         out["refreshRate"] = rounded(simulated_->refreshRate);
         out["eyeDistance"] = rounded(simulated_->eyeDistance);
@@ -440,37 +777,186 @@ xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking) 
     return out;
 }
 
+namespace {
+
+// The local position and rotation that put `entity`, somewhere below `origin`, at a pose of tracking space. Entities
+// between the two (a seat, a rig) keep their places: the entity takes what is left. `late`: with their drawn poses.
+void local_pose(const World& world, Entity origin, Entity entity, Vec3& position, Quat& orientation, bool late) {
+    std::vector<Entity> between;
+    for (Entity p = world.parent(entity); p != kNullEntity && p != origin; p = world.parent(p)) between.push_back(p);
+    for (auto it = between.rbegin(); it != between.rend(); ++it) {
+        const Transform* t = world.get<Transform>(*it);
+        if (!t) continue;
+        Vec3 at = t->position, turned = t->rotation;
+        if (late) world.drawn_pose(*it, at, turned);
+        const Quat turn = Quat::from_euler_deg(turned);
+        const Vec3 moved = turn.conjugate().rotate(position - at);
+        const float scale = t->scale.x != 0 ? t->scale.x : 1.0f;
+        position = moved * (1.0f / scale);
+        orientation = turn.conjugate() * orientation;
+    }
+}
+
+// Metres added to every pose's height: a runtime without a floor still shows a standing game from standing height.
+float missing_floor(const XROrigin& origin, const xr::Tracking& tracking) {
+    return origin.space != XrSpace::Local && !tracking.floorOrigin ? origin.heightWithoutFloor : 0.0f;
+}
+
+bool below(const World& world, Entity e, Entity ancestor) {
+    for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
+        if (p == ancestor) return true;
+    return false;
+}
+
+// The local Transform values of the head camera for a head pose.
+void head_local(const World& world, Entity origin, Entity head, const xr::Tracking& tracking, const xr::Pose& pose,
+                Vec3& position, Vec3& rotation, bool late) {
+    const XROrigin& xrOrigin = *world.get<XROrigin>(origin);
+    xr::Tracking at = tracking;
+    at.head = pose;
+    const xr::Pose placed = xr_origin_pose(xrOrigin, at);
+    position = placed.position;
+    Quat orientation = placed.orientation;
+    local_pose(world, origin, head, position, orientation, late);
+    rotation = normalize(orientation).to_euler_deg();
+}
+
+// The XRTracked and XRHand entities below `origin`, the ones higher in the tree first.
+std::vector<Entity> tracked_below(const World& world, Entity origin) {
+    std::vector<std::pair<int, Entity>> found;
+    std::vector<Entity> with = world.entities_with<XRTracked>();
+    for (Entity e : world.entities_with<XRHand>())
+        if (!world.get<XRTracked>(e)) with.push_back(e);
+    for (Entity e : with) {
+        int depth = 0;
+        bool under = false;
+        for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p), ++depth) under = under || p == origin;
+        if (under) found.emplace_back(depth, e);
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first < b.first : a.second.bits() < b.second.bits();
+    });
+    std::vector<Entity> out;
+    for (const auto& [depth, e] : found) out.push_back(e);
+    return out;
+}
+
+// Where an entity below the origin goes, in tracking space, and what it does while that is not known. A XRHand stands
+// at its wrist (`joints` gets the hand it shows).
+bool followed_pose(const World& world, Entity e, const xr::Tracking& tracking, xr::Pose& pose, XrWhenLost& whenLost,
+                   xr::HandJoints& joints) {
+    if (const XRHand* hand = world.get<XRHand>(e)) {
+        whenLost = hand->whenLost;
+        if (!xr_hand_joints(tracking, *hand, joints)) return false;
+        const xr::Joint& wrist = joints.joints[1];
+        pose = {wrist.position, wrist.orientation, true, true, true};
+        return true;
+    }
+    const XRTracked& tracked = *world.get<XRTracked>(e);
+    whenLost = tracked.whenLost;
+    return xr_tracked_pose(tracking, tracked.track, tracked.pose, pose);
+}
+
+bool same(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+
+// Writes only a change, so an entity held still is not marked as edited every step.
+void write_pose(World& world, Entity e, const Vec3& position, const Vec3& rotation) {
+    const Transform* current = std::as_const(world).get<Transform>(e);
+    if (!current || (same(current->position, position) && same(current->rotation, rotation))) return;
+    Transform* written = world.get<Transform>(e);
+    written->position = position;
+    written->rotation = rotation;
+}
+
+}  // namespace
+
+bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point, xr::Pose& out) {
+    if (track == XrTrack::Gaze) {
+        out = tracking.gaze;
+    } else {
+        const xr::HandState& hand = tracking.hands[track == XrTrack::LeftHand ? 0 : 1];
+        if (hand.source == xr::HandSource::None) return false;
+        const bool joints = hand.joints.active;
+        switch (point) {
+            case XrPoint::Grip: out = hand.grip.pose; break;
+            case XrPoint::Aim: out = hand.aim.pose; break;
+            case XrPoint::Palm:
+                if (joints) {
+                    const xr::Joint& palm = hand.joints.joints[0];
+                    out = {palm.position, palm.orientation, true, true, true};
+                } else {
+                    out = hand.grip.pose;
+                }
+                break;
+            case XrPoint::Poke: out = joints ? xr::hand_poke(hand.joints) : hand.aim.pose; break;
+        }
+    }
+    return out.positionValid && out.orientationValid;
+}
+
+Mat4 xr_world_from_tracking(const World& world, const xr::Tracking& tracking) {
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return Mat4::identity();
+    return xr_tracking_to_world(world, origin, tracking.floorOrigin);
+}
+
 void xr_apply_head(World& world, const xr::Tracking& tracking) {
     if (tracking.state == xr::SessionState::Off || !tracking.head.orientationValid) return;
     const Entity origin = xr_active_origin(world);
     const Entity head = xr_head_camera(world, origin);
     if (head == kNullEntity) return;
-    const World& read = world;
-    const xr::Pose pose = xr_origin_pose(*read.get<XROrigin>(origin), tracking);
-    Vec3 position = pose.position;
-    Quat orientation = pose.orientation;
+    Vec3 position, rotation;
+    head_local(world, origin, head, tracking, tracking.head, position, rotation, false);
+    write_pose(world, head, position, rotation);
+}
 
-    // Entities between the origin and the camera (a seat, a rig) keep their places: the camera takes what is left.
-    std::vector<Entity> between;
-    for (Entity p = world.parent(head); p != kNullEntity && p != origin; p = world.parent(p)) between.push_back(p);
-    for (auto it = between.rbegin(); it != between.rend(); ++it) {
-        const Transform* t = read.get<Transform>(*it);
-        if (!t) continue;
-        const Quat turn = Quat::from_euler_deg(t->rotation);
-        const Vec3 moved = turn.conjugate().rotate(position - t->position);
-        const float scale = t->scale.x != 0 ? t->scale.x : 1.0f;
-        position = moved * (1.0f / scale);
-        orientation = turn.conjugate() * orientation;
+void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
+    const World& read = world;
+    if (tracking.state == xr::SessionState::Off || (!read.any<XRTracked>() && !read.any<XRHand>())) return;
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return;
+    const float up = missing_floor(*read.get<XROrigin>(origin), tracking);
+    for (Entity e : tracked_below(read, origin)) {
+        xr::Pose pose;
+        XrWhenLost whenLost = XrWhenLost::Hold;
+        xr::HandJoints joints;
+        const bool known = followed_pose(read, e, tracking, pose, whenLost, joints);
+        if (whenLost == XrWhenLost::Hide) {
+            if (read.info(e).active != known) world.set_active(e, known);
+        }
+        if (!known) continue;
+        Vec3 position = pose.position + Vec3{0, up, 0};
+        Quat orientation = pose.orientation;
+        local_pose(read, origin, e, position, orientation, false);
+        write_pose(world, e, position, normalize(orientation).to_euler_deg());
+        if (read.get<XRHand>(e) && !read.get<Animator>(e)) xr_shape_hand(world, e, joints);
     }
-    const Transform* current = read.get<Transform>(head);
-    if (!current) return;
-    const Vec3 rotation = normalize(orientation).to_euler_deg();
-    if (current->position.x == position.x && current->position.y == position.y && current->position.z == position.z &&
-        current->rotation.x == rotation.x && current->rotation.y == rotation.y && current->rotation.z == rotation.z)
-        return;
-    Transform* written = world.get<Transform>(head);
-    written->position = position;
-    written->rotation = rotation;
+}
+
+void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameData* frame) {
+    world.clear_drawn_poses();
+    if (!frame || tracking.state == xr::SessionState::Off) return;
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return;
+    const World& read = world;
+    const Entity head = xr_head_camera(read, origin);
+    if (head != kNullEntity && frame->head.orientationValid && below(read, head, origin)) {
+        Vec3 position, rotation;
+        head_local(read, origin, head, tracking, frame->head, position, rotation, true);
+        world.set_drawn_pose(head, position, rotation);
+    }
+    if (!read.any<XRTracked>() && !read.any<XRHand>()) return;
+    const float up = missing_floor(*read.get<XROrigin>(origin), tracking);
+    for (Entity e : tracked_below(read, origin)) {
+        xr::Pose pose;
+        XrWhenLost whenLost = XrWhenLost::Hold;
+        xr::HandJoints joints;
+        if (!followed_pose(read, e, tracking, pose, whenLost, joints)) continue;
+        Vec3 position = pose.position + Vec3{0, up, 0};
+        Quat orientation = pose.orientation;
+        local_pose(read, origin, e, position, orientation, true);
+        world.set_drawn_pose(e, position, normalize(orientation).to_euler_deg());
+    }
 }
 
 Result<void> Engine::Impl::xr_start() {
@@ -489,6 +975,8 @@ Result<void> Engine::Impl::xr_start() {
     }
     xrPrepared.reset();
     auto play = std::make_unique<XrPlay>();
+    play->set_hands_as_controllers(project.xr.handsAsControllers);
+    play->set_eye_gaze(project.xr.eyeGaze);
     if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) {
         xr_after_runtime();  // the session this one replaced no longer paces the window
         return started.error();
@@ -513,6 +1001,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
                          : space == XrSpace::Stage ? xr::OriginSpace::Stage
                                                    : xr::OriginSpace::Floor;
     }
+    options.eyeGaze = project.xr.eyeGaze;
     return options;
 }
 

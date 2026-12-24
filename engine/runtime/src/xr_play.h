@@ -8,11 +8,14 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/input.h"
 #include "fa/platform/xr.h"
+#include "fa/scene/xr_origin.h"
 
 namespace fa {
 
@@ -34,16 +37,20 @@ public:
     // CommandError on a bad option, and then nothing changes.
     void simulate(const Json& options, u64 step, bool localSpace);
     bool simulated() const;
-    void stop();      // the next frames end the session; done() then
+    void stop();  // the next frames end the session; done() then
+    // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
+    void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
+    // factoria.json "xr": {"eyeGaze"}: the simulated headset has a gaze only then, as a real one.
+    void set_eye_gaze(bool on) { eyeGaze_ = on; }
     void recenter();  // at the next frame: where the head is now, and the way it looks, become the centre
 
     // One frame of the game, before its fixed steps: `step` is the count of steps once they ran, `dt` the frame's time.
     // Begins the headset's frame (a real session waits here for it) and feeds `input`.
     void frame_begin(Input& input, u64 step, double dt);
-    void frame_end();  // hands the headset's frame back
+    void frame_end(const std::vector<HapticRequest>& haptics);  // hands the headset's frame back
     // A frame of a paused engine: the session is kept alive and nothing is fed to the game. Its headset frame stays open
     // for what is drawn: frame_end() hands it back.
-    void idle();
+    void idle(const std::vector<HapticRequest>& haptics);
     bool paced() const { return paced_; }  // the headset's frames pace the loop
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
@@ -53,11 +60,13 @@ public:
     // The head of this frame's headset frame, recentred, for drawing. Nothing for the simulated headset (the camera's
     // Transform is what is drawn), without a frame, or while the orientation is not valid.
     std::optional<xr::Tracking> frame_tracking() const;
+    const xr::Tracking& tracking() const { return tracking_; }  // of this frame, what the next step reads
     // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
     std::array<int, 2> eye_size() const;
     Json describe() const;  // for xr.info
 
 private:
+    void haptics(const std::vector<HapticRequest>& requests);
     struct Simulated;
     xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
     xr::Tracking sample_session();
@@ -80,6 +89,10 @@ private:
     bool closedByRuntime_ = false;
     bool done_ = false;
     bool ownsWindow_ = false;  // the window's vsync is the session's to turn off
+    bool handsAsControllers_ = true;
+    bool eyeGaze_ = false;
+    bool vibrating_ = false;                                          // a controller may still be vibrating
+    std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
     bool restoreVsync_ = false;
     bool paced_ = false;
 };
@@ -91,5 +104,19 @@ xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking);
 // Writes the head's pose into the local Transform of the head camera of the active XROrigin: what scripts, sounds and
 // the gameplay of a step read. Nothing when the scene has no origin or the pose has no orientation.
 void xr_apply_head(World& world, const xr::Tracking& tracking);
+
+// The same for every XRTracked entity below the active XROrigin, and hides or shows the ones that ask for it.
+void xr_apply_tracked(World& world, const xr::Tracking& tracking);
+
+// The pose `point` of `track` has in tracking space; false when it is not known.
+bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point, xr::Pose& out);
+
+// Where the tracking origin of the scene is in the world, with the height a runtime without a floor lacks: what a pose
+// of tracking space is multiplied by to be a world pose. Identity when the scene has no XROrigin.
+Mat4 xr_world_from_tracking(const World& world, const xr::Tracking& tracking);
+
+// Sets the drawn poses (World::set_drawn_pose) of the head camera and the XRTracked entities from this frame's poses,
+// which the simulation reads only at its next step. Clears them when `frame` is null.
+void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameData* frame);
 
 }  // namespace fa

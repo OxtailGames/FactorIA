@@ -33,6 +33,8 @@
 #include "fa/platform/system_language.h"
 #include "fa/platform/websocket.h"
 #include "fa/platform/websocket_codec.h"
+#include "fa/platform/xr_hands.h"
+#include "fa/platform/xr_types.h"
 #include "fa/physics/physics.h"
 #include "fa/render/renderer.h"
 #include "fa/render/text_measure.h"
@@ -50,6 +52,7 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
 #include "fa/scene/tilemap.h"
@@ -3910,12 +3913,161 @@ NATIVE(inStopRumble) {  // (pad | undefined = every pad); a pad outside 0..3, -1
     return JS_UNDEFINED;
 }
 
+NATIVE(inHaptic) {  // (hand 0|1, amplitude, seconds, frequency)
+    SETUP;
+    auto r = make_haptic_request("input.rumble", arg_num(ctx, argc, argv, 0, -1), arg_num(ctx, argc, argv, 1, 0),
+                                 arg_num(ctx, argc, argv, 2, 0), arg_num(ctx, argc, argv, 3, 0));
+    if (!r.ok()) return throw_err(ctx, r.error().message + " " + r.error().hint);
+    I->host->input().haptic(*r);
+    return JS_UNDEFINED;
+}
+
+NATIVE(inStopHaptics) {  // (hand 0|1, -1 both)
+    SETUP;
+    const double hand = arg_num(ctx, argc, argv, 0, -1);
+    I->host->input().stop_haptics(hand == 0 ? 0 : hand == 1 ? 1 : -1);
+    return JS_UNDEFINED;
+}
+
+NATIVE(testHaptics) {  // every controller vibration asked for since the test started
+    SETUP;
+    Json out = Json::array();
+    for (const HapticRequest& r : I->host->input().haptic_requests())
+        out.push_back(Json::object({{"hand", r.hand == 0 ? "left" : "right"},
+                                    {"amplitude", std::round(r.amplitude * 1e4) / 1e4},
+                                    {"seconds", std::round(r.seconds * 1e6) / 1e6},
+                                    {"frequency", std::round(r.frequency * 1e3) / 1e3}}));
+    return I->from_json(out);
+}
+
 NATIVE(inPadCanRumble) {  // (index)
     SETUP;
     int i = 0;
     JSValue exc = JS_UNDEFINED;
     if (!pad_index(ctx, argc, argv, 0, i, exc)) return exc;
     return JS_NewBool(ctx, I->host->input().gamepad_can_rumble(i));
+}
+
+// ---------------- game.xr: what the step knows of the headset (the input's, so a replay says the same), in the world
+
+namespace {
+
+struct XrSpaceOfWorld {
+    Mat4 place = Mat4::identity();  // from the tracking space to the world
+    Quat turn;
+};
+
+XrSpaceOfWorld xr_space(const World& world, const xr::Tracking& tracking) {
+    XrSpaceOfWorld out;
+    const Entity origin = xr_active_origin(world);
+    if (origin == kNullEntity) return out;
+    out.place = xr_tracking_to_world(world, origin, tracking.floorOrigin);
+    for (Entity e = origin; e != kNullEntity; e = world.parent(e))
+        if (const Transform* t = world.get<Transform>(e)) out.turn = Quat::from_euler_deg(t->rotation) * out.turn;
+    return out;
+}
+
+Json xr_vec(const Vec3& v) {
+    const auto n = [](float x) { return std::round(static_cast<double>(x) * 1e5) / 1e5; };
+    return Json::object({{"x", n(v.x)}, {"y", n(v.y)}, {"z", n(v.z)}});
+}
+
+// A pose in the world, null while the headset does not know where it is.
+Json xr_pose_json(const XrSpaceOfWorld& space, const xr::Pose& pose, const Vec3& velocity = {},
+                  const Vec3& angular = {}) {
+    if (!pose.positionValid || !pose.orientationValid) return Json();
+    const Quat q = normalize(space.turn * pose.orientation);
+    return Json::object({{"position", xr_vec(space.place.transform_point(pose.position))},
+                         {"rotation", xr_vec(q.to_euler_deg())},
+                         {"forward", xr_vec(q.rotate(Vec3{0, 0, -1}))},
+                         {"tracked", pose.tracked},
+                         {"velocity", xr_vec(space.place.transform_dir(velocity))},
+                         {"angularVelocity", xr_vec(space.turn.rotate(angular) * (180.0f / 3.14159265358979f))}});
+}
+
+}  // namespace
+
+NATIVE(xrState) {
+    SETUP;
+    const std::string_view state = xr::to_string(I->host->input().xr_tracking().state);
+    return JS_NewStringLen(ctx, state.data(), state.size());
+}
+
+NATIVE(xrPose) {  // (0 head, 1 gaze)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    if (t.state == xr::SessionState::Off) return JS_NULL;
+    xr::Pose pose = arg_num(ctx, argc, argv, 0, 0) == 0 ? t.head : t.gaze;
+    // A headset that only turns has its eyes at standing height, as its camera does.
+    if (pose.orientationValid && !pose.positionValid) {
+        const Entity origin = xr_active_origin(W);
+        const XROrigin* o = origin != kNullEntity ? std::as_const(W).get<XROrigin>(origin) : nullptr;
+        pose.position = {0, o && o->space != XrSpace::Local && t.floorOrigin ? o->heightWithoutFloor : 0.0f, 0};
+        pose.positionValid = true;
+    }
+    return I->from_json(xr_pose_json(xr_space(W, t), pose));
+}
+
+NATIVE(xrHand) {  // (0 left, 1 right)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    const xr::HandState& hand = t.hands[arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1];
+    const XrSpaceOfWorld space = xr_space(W, t);
+    const auto moving = [&](const xr::MovingPose& m) {
+        return xr_pose_json(space, m.pose, m.velocityValid ? m.velocity : Vec3{},
+                            m.angularValid ? m.angularVelocity : Vec3{});
+    };
+    const bool bare = hand.joints.active;
+    xr::Pose palm = hand.grip.pose, poke = hand.aim.pose;
+    if (bare) {
+        const xr::Joint& joint = hand.joints.joints[0];
+        palm = xr::Pose{joint.position, joint.orientation, true, true, true};
+        poke = xr::hand_poke(hand.joints);
+    }
+    const auto amount = [](float v) { return std::round(static_cast<double>(v) * 1e4) / 1e4; };
+    Json buttons = Json::array();
+    for (int b = 0; b < static_cast<int>(xr::Button::Count); ++b)
+        if (hand.controls.down(static_cast<xr::Button>(b)))
+            buttons.push_back(std::string(xr::to_string(static_cast<xr::Button>(b))));
+    const auto flat = [&](const Vec2& v) { return Json::object({{"x", amount(v.x)}, {"y", amount(v.y)}}); };
+    return I->from_json(Json::object(
+        {{"source", std::string(xr::to_string(hand.source))},
+         {"grip", moving(hand.grip)},
+         {"aim", moving(hand.aim)},
+         {"palm", xr_pose_json(space, palm)},
+         {"poke", xr_pose_json(space, poke)},
+         {"trigger", amount(hand.controls.trigger)},
+         {"gripValue", amount(hand.controls.grip)},
+         {"stick", flat(hand.controls.stick)},
+         {"pad", flat(hand.controls.pad)},
+         {"buttons", buttons},
+         {"pinch", Json::object({{"index", amount(bare ? xr::pinch_strength(hand.joints, 1) : hand.controls.trigger)},
+                                 {"middle", amount(bare ? xr::pinch_strength(hand.joints, 2) : 0.0f)}})},
+         {"grab", amount(bare ? xr::grab_strength(hand.joints) : hand.controls.grip)}}));
+}
+
+NATIVE(xrJoint) {  // (0 left, 1 right, joint)
+    SETUP;
+    const xr::Tracking& t = I->host->input().xr_tracking();
+    const xr::HandState& hand = t.hands[arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1];
+    const double index = arg_num(ctx, argc, argv, 1, -1);
+    if (!hand.joints.active || !(index >= 0 && index < xr::kHandJoints)) return JS_NULL;
+    const xr::Joint& joint = hand.joints.joints[static_cast<std::size_t>(index)];
+    const XrSpaceOfWorld space = xr_space(W, t);
+    const Quat q = normalize(space.turn * joint.orientation);
+    return I->from_json(Json::object(
+        {{"position", xr_vec(space.place.transform_point(joint.position))},
+         {"rotation", xr_vec(q.to_euler_deg())},
+         {"radius",
+          std::round(static_cast<double>(joint.radius * length(space.place.transform_dir(Vec3{1, 0, 0}))) * 1e5) /
+              1e5}}));
+}
+
+NATIVE(xrJointNames) {
+    SETUP;
+    Json names = Json::array();
+    for (int i = 0; i < xr::kHandJoints; ++i) names.push_back(std::string(xr::hand_joint_name(i)));
+    return I->from_json(names);
 }
 
 NATIVE(screenInsets) {  // [left, top, right, bottom] of the safe area, in design pixels
@@ -6782,6 +6934,13 @@ const Reg kRegs[] = {
     R(playableInstall, 0),
     R(inRumble, 4),
     R(inStopRumble, 1),
+    R(inHaptic, 4),
+    R(inStopHaptics, 1),
+    R(xrState, 0),
+    R(xrPose, 1),
+    R(xrHand, 1),
+    R(xrJoint, 2),
+    R(xrJointNames, 0),
     R(inPadCanRumble, 1),
     R(screenInsets, 0),
     R(testSafeInsets, 4),
@@ -6801,6 +6960,7 @@ const Reg kRegs[] = {
     R(testVibrations, 0),
     R(testPlayableEvents, 0),
     R(testRumbles, 0),
+    R(testHaptics, 0),
     R(testRumbleState, 1),
     R(inKeyEvent, 2),
     R(inMouseMove, 2),

@@ -6,15 +6,22 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
 
+#include "../src/xr_hand_look.h"
+#include "../src/xr_play.h"
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/platform/input.h"
+#include "fa/platform/xr_hands.h"
 #include "fa/platform/xr.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/scene/animation.h"
 #include "fa/scene/components.h"
+#include "fa/scene/mesh_store.h"
+#include "fa/scene/skeleton.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 
@@ -689,3 +696,438 @@ TEST_CASE("xr session: without a headset an auto game is the flat game and a req
 }
 
 #endif
+
+namespace {
+
+// A player whose hands and eyes are followed by entities below the origin, which stands ten metres to the side.
+const char* kHanded = R"({"id":"player","components":{"Transform":{"position":[10,0,0]},"XROrigin":{}},
+    "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"right","components":{"Transform":{},"XRTracked":{}}},
+        {"id":"leftAim","components":{"Transform":{},"XRTracked":{"track":"leftHand","pose":"aim","whenLost":"hide"}}},
+        {"id":"look","components":{"Transform":{},"XRTracked":{"track":"gaze"}}}]},
+    {"id":"walker","components":{"Transform":{},"Script":{"path":"walker.js"}}})";
+const char* kHandedProject =
+    R"("xr":{"eyeGaze":true},"input":{"actions":{"fire":["XRRightTrigger"],"hold":["XRRightGrip"]}})";
+
+Json hands(const Json& both) { return Json::object({{"hands", both}}); }
+
+bool shown(Engine& e, const char* id) { return std::as_const(e.world()).info(find(e, id)).active; }
+
+const xr::HandState& hand_of(Engine& e, xr::Hand hand) {
+    return e.input().xr_tracking().hands[static_cast<std::size_t>(hand)];
+}
+
+}  // namespace
+
+TEST_CASE("xr hands: XRTracked entities follow a grip, an aim and the gaze below the origin, and hide when lost") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         {{"hands",
+           {{"right", {{"position", {0.2, 1.3, -0.4}}}},
+            {"left", {{"position", {-0.2, 1.2, -0.3}}, {"aim", {{"position", {-0.2, 1.25, -0.35}}}}}}}},
+          {"gaze", {{"rotation", {-10, 30, 0}}}}});
+    frames(e, 2);
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+    CHECK_VEC(where(e, "leftAim"), 9.8, 1.25, -0.35);
+    CHECK_VEC(local(e, "look").rotation, -10.0, 30.0, 0.0);
+    CHECK(shown(e, "leftAim"));
+    call(e, "xr.simulate", hands({{"left", false}}));
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "leftAim"));
+    CHECK(shown(e, "right"));
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+    call(e, "xr.simulate", hands({{"left", Json::object()}}));
+    frames(e, 2);
+    CHECK(shown(e, "leftAim"));
+    // Without the focus a runtime gives no controller: the right one holds where it was.
+    call(e, "xr.simulate", {{"state", "visible"}});
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "leftAim"));
+    CHECK_VEC(where(e, "right"), 10.2, 1.3, -0.4);
+}
+
+TEST_CASE("xr hands: a path moves them, and the poses say how fast") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0, 1, 0}}}}}));
+    call(e, "xr.simulate",
+         {{"path", {{{"step", 60}, {"hands", {{"right", {{"position", {1, 1, 0}}, {"rotation", {0, 90, 0}}}}}}}}}});
+    frames(e, 30);
+    const xr::HandState& right = hand_of(e, xr::Hand::Right);
+    REQUIRE(right.grip.velocityValid);
+    CHECK(right.grip.velocity.x == doctest::Approx(1.0).epsilon(0.02));
+    REQUIRE(right.grip.angularValid);
+    CHECK(right.grip.angularVelocity.y == doctest::Approx(1.5708).epsilon(0.02));
+    frames(e, 60);
+    CHECK_VEC(where(e, "right"), 11.0, 1.0, 0.0);
+    CHECK(hand_of(e, xr::Hand::Right).grip.velocity.x == doctest::Approx(0.0));
+}
+
+TEST_CASE("xr hands: a controller's trigger and a bare hand's pinch reach the actions, and letting go releases") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"trigger", 1}}}}));
+    frames(e, 1);
+    CHECK(e.input().action_down("fire"));
+    CHECK_FALSE(e.input().action_down("hold"));
+    call(e, "xr.simulate", {{"state", "visible"}});
+    frames(e, 1);
+    CHECK_FALSE(e.input().action_down("fire"));
+    call(e, "xr.simulate", {{"state", "focused"}});
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "pinch"}}}}));
+    frames(e, 1);
+    CHECK(hand_of(e, xr::Hand::Right).source == xr::HandSource::Hand);
+    CHECK(e.input().action_down("fire"));
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}}));
+    frames(e, 1);
+    CHECK(e.input().action_down("hold"));
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    frames(e, 1);
+    CHECK_FALSE(e.input().action_down("fire"));
+    CHECK_FALSE(e.input().action_down("hold"));
+}
+
+TEST_CASE("xr hands: a game can keep bare hands out of the controls") {
+    XrGame game(kHanded, R"("xr":{"handsAsControllers":false},"input":{"actions":{"fire":["XRRightTrigger"]}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "pinch"}}}}));
+    frames(e, 2);
+    CHECK_FALSE(e.input().action_down("fire"));
+}
+
+TEST_CASE("xr hands: what is drawn follows this frame's pose, the World the pose of the last step") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0, 1, 0}}}}}));
+    frames(e, 2);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.5, 1, 0}}}}}));
+    e.frame(0.0001);  // samples the headset; no step runs
+    auto& play = e.runtime_impl().xrPlay;
+    REQUIRE(play != nullptr);
+    xr_draw_late(e.world(), play->tracking(), &play->frame());
+    const Mat4 drawn = e.world().drawn_matrix(find(e, "right"), 1.0f);
+    CHECK_VEC((Vec3{drawn.m[12], drawn.m[13], drawn.m[14]}), 10.5, 1.0, 0.0);
+    CHECK_VEC(where(e, "right"), 10.0, 1.0, 0.0);
+    xr_draw_late(e.world(), {}, nullptr);
+    const Mat4 back = e.world().drawn_matrix(find(e, "right"), 1.0f);
+    CHECK_VEC((Vec3{back.m[12], back.m[13], back.m[14]}), 10.0, 1.0, 0.0);
+}
+
+TEST_CASE("xr hands: holding Z or C moves a simulated hand with the mouse and presses with its buttons") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate");
+    frames(e, 1);
+    e.input().on_key(Key::C, true);
+    frames(e, 1);
+    const Vec3 start = where(e, "right");
+    CHECK_VEC(start, 10.2, 1.35, -0.35);
+    e.input().on_mouse_delta({100, 0});
+    e.input().on_mouse_button(MouseButton::Left, true);
+    e.input().on_mouse_button(MouseButton::Right, true);
+    frames(e, 2);
+    CHECK_VEC(where(e, "right"), 10.4, 1.35, -0.35);
+    CHECK_VEC(local(e, "head").rotation, 0.0, 0.0, 0.0);  // the right button grips, it does not look
+    CHECK(e.input().action_down("fire"));
+    CHECK(e.input().action_down("hold"));
+    e.input().on_key(Key::C, false);
+    frames(e, 2);
+    CHECK_FALSE(e.input().action_down("fire"));
+}
+
+TEST_CASE("xr hands: haptics are asked for by hand, and a stop or a bad request says so") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    REQUIRE(e.scripts().eval(R"(import("factoria").then(({ input }) => { globalThis.input = input; }))").ok());
+    frames(e, 1);
+    const auto asked = e.scripts().eval("input.rumble('right', 3, 0.1, 160); input.stopRumble('left'); 1");
+    REQUIRE_MESSAGE(asked.ok(), (asked.ok() ? std::string() : asked.error().to_string()));
+    const std::vector<HapticRequest>& log = e.input().haptic_requests();
+    REQUIRE(log.size() == 2);
+    CHECK(log[0] == HapticRequest{1, 1.0f, 0.1f, 160.0f});
+    CHECK(log[1] == HapticRequest{0, 0.0f, 0.0f, 0.0f});
+    const auto bad = e.scripts().eval("input.rumble('middle', 1, 0.1)");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().to_string().find("\"left\" or \"right\"") != std::string::npos);
+    CHECK_FALSE(e.scripts().eval("input.rumble('left', 1, 11)").ok());
+}
+
+TEST_CASE("xr hands: xr.simulate says what a hand cannot be, and changes nothing") {
+    XrGame game(kHanded);
+    XR_INIT(e, game);
+    CHECK(refused(e, "xr.simulate", {{"gaze", {{"rotation", {0, 0, 0}}}}}).find("eyeGaze") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"middle", Json::object()}})).find("left") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"buttons", {"primry"}}}}})).find("primary") !=
+          std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"gesture", "pinsh"}}}})).find("pinch") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"source", "controller"}, {"gesture", "fist"}}}}))
+              .find("gesture") != std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}, {"trigger", 1}}}})).find("fist") !=
+          std::string::npos);
+    CHECK(refused(e, "xr.simulate", hands({{"right", {{"trigger", 2}}}})).find("trigger") != std::string::npos);
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+}
+
+TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, and the gaze is not in the file") {
+    XrGame game(kHanded, kHandedProject);
+    EngineConfig c = game.config();
+    Json played;
+    int count = 0;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        const std::uint64_t first = e.frame_index();
+        e.start_input_recording();
+        call(e, "xr.simulate",
+             hands({{"right", {{"trigger", 1}, {"buttons", {"primary"}}}}, {"left", {{"gesture", "open"}}}}));
+        call(e, "xr.simulate", Json::parse(R"({"path": [
+            {"step": 80, "hands": {"right": {"position": [1, 1, 0], "trigger": 0.25}}},
+            {"step": 150, "hands": {"left": {"gesture": "pinch"}, "right": false}},
+            {"step": 250, "hands": {"left": {"gesture": "fist", "position": [-1, 1.4, -0.5]}}}]})"));
+        for (int i = 0; e.fixed_step_index() < 300; ++i) {
+            e.frame(i % 3 == 0 ? 0.004 : 0.02);
+            REQUIRE(i < 2000);
+        }
+        count = static_cast<int>(e.frame_index() - first);
+        played = call(e, "game.state_hash", {{"perEntity", true}});
+        const Json recorded = e.stop_input_recording();
+        e.shutdown();
+        game.put("input.json", recorded.dump());
+        MESSAGE("a recording of two hands: " << recorded.dump().size() / static_cast<std::size_t>(count)
+                                             << " bytes a frame over " << count << " frames");
+        CHECK(recorded.dump().find("gaze") == std::string::npos);
+    }
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    auto recorded = load_json_file((game.dir / "input.json").generic_string());
+    REQUIRE(recorded.ok());
+    const Json& entries = recorded.value().at("frames");
+    std::vector<std::string> problems;
+    for (int i = 0; i < count; ++i) {
+        const std::string key = std::to_string(i);
+        if (entries.contains(key)) e.apply_input_entry(entries.at(key), problems, i);
+        e.frame(recorded.value().at("timing").at(static_cast<std::size_t>(i)).at(0).get<double>());
+    }
+    CHECK(problems.empty());
+    CHECK(call(e, "game.state_hash", {{"perEntity", true}}).dump() == played.dump());
+}
+
+TEST_CASE("xr replay: the hands of a recorded frame read back as they were") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         hands({{"right", {{"trigger", 0.5}, {"stick", {0.25, -1}}}}, {"left", {{"gesture", "point"}}}}));
+    frames(e, 2);
+    const xr::Tracking live = e.input().xr_tracking();
+    const Json first = xr_tracking_to_json(live);
+    xr::Tracking read;
+    std::string why;
+    REQUIRE_MESSAGE(xr_tracking_from_json(first, read, why), why);
+    CHECK(read.hands[0] == live.hands[0]);
+    CHECK(read.hands[1] == live.hands[1]);
+    // Nothing moved: the next entry names no hand, and reading it keeps them.
+    CHECK_FALSE(xr_tracking_to_json(live, live).contains("hands"));
+    xr::Tracking again = read;
+    REQUIRE(xr_tracking_from_json(xr_tracking_to_json(live, live), again, why));
+    CHECK(again.hands[0] == live.hands[0]);
+    for (const char* wrong : {R"({"state":"focused","hands":{"left":{"source":"paw"}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"controller","trigger":2}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"hand","joints":"AAAA"}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"controller","buttons":[7]}}})",
+                              R"({"state":"focused","hands":[]})"}) {
+        CAPTURE(wrong);
+        CHECK_FALSE(xr_tracking_from_json(Json::parse(wrong), read, why));
+        CHECK(why.find("xr.hands") != std::string::npos);
+    }
+}
+
+TEST_CASE("xr script: game.xr says where the head and the hands are in the world, and how fast") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    REQUIRE(e.scripts().eval(R"(import("factoria").then(({ game }) => { globalThis.xr = game.xr; }))").ok());
+    frames(e, 1);
+    const auto read = [&](const char* code) {
+        const auto r = e.scripts().eval(code);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? std::string() : r.error().to_string()));
+        return r.value();
+    };
+    CHECK(read("[xr.state, xr.head, xr.hand('left').source]").dump() == R"(["off",null,"none"])");
+    call(e, "xr.simulate",
+         {{"hands",
+           {{"right", {{"position", {0.2, 1.3, -0.4}}, {"trigger", 0.5}, {"buttons", {"primary"}}}},
+            {"left", {{"gesture", "pinch"}, {"position", {-0.2, 1.2, -0.3}}}}}},
+          {"gaze", {{"rotation", {0, 0, 0}}}}});
+    frames(e, 2);
+    CHECK(read("xr.state").get<std::string>() == "focused");
+    CHECK(read("Math.round(xr.head.position.x * 100) / 100").get<double>() == doctest::Approx(10.0));
+    CHECK(read("Math.round(xr.hand('right').grip.position.x * 100) / 100").get<double>() == doctest::Approx(10.2));
+    CHECK(read("[xr.hand('right').trigger, xr.hand('right').buttons, xr.hand('right').palm.tracked]").dump() ==
+          R"([0.5,["primary"],true])");
+    CHECK(read("xr.gaze.forward.z").get<double>() == doctest::Approx(-1.0));
+    CHECK(read("xr.hand('left').pinch.index").get<double>() == doctest::Approx(1.0));
+    CHECK(read("xr.joint('left', 'indexTip').radius > 0").get<bool>());
+    CHECK(read("xr.joint('right', 'indexTip')").is_null());
+    CHECK(read("xr.jointNames.length").get<int>() == 26);
+    call(e, "xr.simulate",
+         {{"path", Json::parse(R"([{"step": 60, "hands": {"right": {"position": [1.2, 1.3, -0.4]}}}])")}});
+    frames(e, 10);
+    CHECK(read("xr.hand('right').grip.velocity.x").get<double>() == doctest::Approx(1.0).epsilon(0.02));
+    read("xr.haptic('left', 0.5, 0.1); 1");
+    CHECK(e.input().haptic_requests().back().hand == 0);
+    const auto bad = e.scripts().eval("xr.joint('left', 'indexTp')");
+    REQUIRE_FALSE(bad.ok());
+    CHECK(bad.error().to_string().find("indexTip") != std::string::npos);
+    CHECK_FALSE(e.scripts().eval("xr.hand('middle')").ok());
+}
+
+namespace {
+
+const char* kShownHands = R"({"id":"player","components":{"Transform":{"position":[10,0,0]},"XROrigin":{}},
+    "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"mine","components":{"Transform":{},"XRHand":{}}},
+        {"id":"other","components":{"Transform":{},"XRHand":{"hand":"left","controllers":false}}}]})";
+
+// A .glb of a right hand's bones alone, named as many rigs name them, under a turned armature in centimetres. The
+// fingers lie along +X with the palm down, which is nothing like the frame the headset's joints are in.
+std::string hand_glb() {
+    std::string nodes = R"({"name":"Armature","rotation":[0,0.7071068,0,0.7071068],"scale":[0.01,0.01,0.01],)"
+                        R"("children":[1]},{"name":"mixamorig:RightHand","translation":[0,100,0],"children":[)"
+                        R"(2,6,10,14,18]})";
+    const char* fingers[] = {"Thumb", "Index", "Middle", "Ring", "Pinky"};
+    int node = 2;
+    for (int f = 0; f < 5; ++f) {
+        for (int k = 1; k <= 4; ++k, ++node) {
+            const std::string at =
+                k == 1 ? std::to_string(f == 0 ? 3 : 8) + ",0," + std::to_string(f * 2 - 4) : std::string("3,0,0");
+            nodes += std::string(R"(,{"name":"mixamorig:RightHand)") + fingers[f] + std::to_string(k) +
+                     R"(","translation":[)" + at + "]" +
+                     (k < 4 ? R"(,"children":[)" + std::to_string(node + 1) + "]" : std::string()) + "}";
+        }
+    }
+    std::string chunk = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[)" + nodes +
+                        R"(],"skins":[{"joints":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21],)"
+                        R"("skeleton":0}]})";
+    while (chunk.size() % 4 != 0) chunk.push_back(' ');
+    const auto u32 = [](std::string& out, std::size_t v) {
+        for (int i = 0; i < 4; ++i) out.push_back(static_cast<char>((v >> (8 * i)) & 0xFF));
+    };
+    std::string glb = "glTF";
+    u32(glb, 2);
+    u32(glb, 12 + 8 + chunk.size());
+    u32(glb, chunk.size());
+    glb += "JSON";
+    glb += chunk;
+    return glb;
+}
+
+}  // namespace
+
+TEST_CASE("xr hands: a XRHand with no model is a hand of capsules at the wrist, hidden while the hand is lost") {
+    XrGame game(kShownHands);
+    XR_INIT(e, game);
+    call(e, "xr.simulate",
+         hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}, {"left", {{"position", {-0.2, 1.2, -0.3}}}}}));
+    frames(e, 2);
+    const MeshRenderer* shownMesh = std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"));
+    REQUIRE(shownMesh);
+    const std::string id = shownMesh->mesh;
+    const MeshStore::Entry* mesh = e.world().meshes().find(id);
+    REQUIRE(mesh);
+    CHECK(mesh->data.vertex_count() == 27 * 26);  // 24 bones and 3 across the knuckles
+    CHECK(e.world().meshes().ids().empty());      // the engine's own: not one of the game's meshes
+    CHECK(shown(e, "mine"));
+    CHECK(length(where(e, "mine") - Vec3{10.2f, 1.3f, -0.4f}) < 0.15f);  // the wrist, a little behind the grip
+    // The hand is around the wrist: nothing of it further than a hand is long.
+    CHECK(length(mesh->data.bmax - mesh->data.bmin) < 0.4f);
+    CHECK(mesh->data.bmin.z < -0.1f);
+    // A controller, with `controllers` off: no hand.
+    CHECK_FALSE(shown(e, "other"));
+    const std::uint64_t version = mesh->version;
+    frames(e, 3);
+    CHECK(e.world().meshes().find(id)->version == version);  // a still hand is not built again
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}, {"left", {{"gesture", "open"}}}}));
+    frames(e, 2);
+    CHECK(e.world().meshes().find(id)->version > version);
+    CHECK(shown(e, "other"));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "other"))->mesh != id);
+    call(e, "xr.simulate", hands({{"right", false}}));
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "mine"));
+}
+
+TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever way the rig points") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"mine","components":{"Transform":{},"XRHand":{},"MeshRenderer":{"mesh":"hand.glb"},"Animator":{}}}]})");
+    game.put("hand.glb", hand_glb());
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.2, 1.3, -0.4}}, {"gesture", "point"}}}}));
+    frames(e, 3);
+    const Animator* an = std::as_const(e.world()).get<Animator>(find(e, "mine"));
+    REQUIRE(an);
+    REQUIRE(an->rt.skeleton);
+    const SkeletonAsset& sk = *an->rt.skeleton;
+    const auto map = xr_hand_bones(sk, Json::object(), 1);
+    CHECK(map[1] == sk.find_node("mixamorig:RightHand"));
+    CHECK(map[2] == sk.find_node("mixamorig:RightHandThumb1"));
+    CHECK(map[7] == sk.find_node("mixamorig:RightHandIndex1"));
+    CHECK(map[25] == sk.find_node("mixamorig:RightHandPinky4"));
+    CHECK(map[6] == -1);                                               // no metacarpals in this rig
+    CHECK(xr_hand_bones(sk, Json::object(), 0)[1] == -1);              // a right hand's bones
+    CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);  // what the game says wins
+    const std::vector<Mat4> globals = pose_globals(sk, an->rt.pose);
+    const auto at = [&](int node) { return globals[static_cast<std::size_t>(node)].translation(); };
+    // The wrist bone is at the entity, which is at the tracked wrist.
+    CHECK(length(at(map[1])) < 0.001f);
+    const xr::HandJoints& joints = hand_of(e, xr::Hand::Right).joints;
+    REQUIRE(joints.active);
+    const Quat back = normalize(joints.joints[1].orientation).conjugate();
+    int checked = 0;
+    for (int finger = 1; finger < 5; ++finger) {
+        const int first = xr::finger_first_joint(finger);
+        for (int joint = first + 1; joint < first + 4; ++joint) {
+            const auto i = static_cast<std::size_t>(joint);
+            const Vec3 tracked = back.rotate(joints.joints[i + 1].position - joints.joints[i].position);
+            const Vec3 bone = at(map[i + 1]) - at(map[i]);
+            CHECK(dot(normalize(tracked), normalize(bone)) > 0.999f);
+            ++checked;
+        }
+    }
+    CHECK(checked == 12);
+    // The model keeps its own lengths (3 cm), and no capsule hand is made for it.
+    CHECK(length(at(map[8]) - at(map[7])) == doctest::Approx(0.03).epsilon(0.01));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"))->mesh == "hand.glb");
+}
+
+TEST_CASE("xr rewind: going back gives the hands of that step again, and their mesh is built again") {
+    XrGame game(kShownHands, R"("runtime":{"rewind":{"seconds":30,"every":20}})");
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    const auto length_of_hand = [&e] {
+        const MeshRenderer* shownMesh = std::as_const(e.world()).get<MeshRenderer>(find(e, "mine"));
+        REQUIRE(shownMesh);
+        const MeshStore::Entry* entry = e.world().meshes().find(shownMesh->mesh);
+        REQUIRE(entry);
+        return entry->data.bmax.z - entry->data.bmin.z;
+    };
+    std::string at90;
+    float open = 0;
+    for (int i = 0; i < 130; ++i) {
+        e.step(1);
+        if (e.fixed_step_index() != 90) continue;
+        at90 = call(e, "game.state_hash").at("hash").get<std::string>();
+        open = length_of_hand();
+        call(e, "xr.simulate", hands({{"right", {{"gesture", "fist"}}}}));
+    }
+    CHECK(length_of_hand() < open * 0.8f);
+    call(e, "play.restore", {{"step", 90}});
+    CHECK(call(e, "game.state_hash").at("hash").get<std::string>() == at90);
+    // The mesh is the engine's own and no snapshot holds it: the next step lays it again, though the hand it gets is the
+    // one the restored component remembers.
+    call(e, "xr.simulate", hands({{"right", {{"gesture", "open"}}}}));
+    e.step(1);
+    CHECK(length_of_hand() == doctest::Approx(open).epsilon(0.02));
+}

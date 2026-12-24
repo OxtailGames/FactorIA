@@ -1528,3 +1528,111 @@ TEST_CASE("IME hook: the requests are kept, repeated ones change nothing, the re
     ime_cancel();
     CHECK(ime_state().cancels == 1);
 }
+
+namespace {
+
+// A tracking frame of a headset with its two controllers on.
+xr::Tracking headset() {
+    xr::Tracking t;
+    t.state = xr::SessionState::Focused;
+    for (xr::HandState& hand : t.hands) hand.source = xr::HandSource::Controller;
+    return t;
+}
+
+}  // namespace
+
+TEST_CASE("headset bindings: a game's actions read the controllers by data alone") {
+    Input in;
+    CHECK(in.set_actions(Json{{"jump", {"Space", "GamepadA", "XRRightPrimary"}},
+                              {"fire", {"xrrighttrigger"}},
+                              {"left", {"XRLeftStickLeft"}},
+                              {"right", {"XRLeftStickRight"}},
+                              {"back", {"XRLeftStickDown"}},
+                              {"forward", {"XRLeftStickUp"}}})
+              .empty());
+    CHECK(in.bindings("fire") == std::vector<std::string>{"XRRightTrigger"});
+    in.begin_frame();
+    xr::Tracking t = headset();
+    t.hands[1].controls.buttons = xr::button_bit(xr::Button::Primary);
+    t.hands[1].controls.trigger = 0.6f;
+    t.hands[0].controls.stick = {0.0f, 1.0f};
+    in.on_xr_tracking(t);
+    CHECK(in.action_down("jump"));
+    CHECK(in.action_pressed("jump"));
+    CHECK(in.action_down("fire"));
+    CHECK(in.action_pressed("fire"));
+    CHECK(in.action_value("fire") == doctest::Approx(0.5f));  // past the deadzone of 0.2
+    CHECK(in.action_value("forward") == doctest::Approx(1.0f));
+    CHECK(in.action_value("back") == 0.0f);
+    CHECK(in.vector("left", "right", "back", "forward").y == doctest::Approx(1.0f));
+    CHECK(in.last_device() == InputDevice::Xr);
+    CHECK(std::string(input_device_name(in.last_device())) == "xr");
+    CHECK(in.button_name("jump") == "A");
+    CHECK(in.button_name("XRLeftStickUp") == "Left Stick Up");
+    CHECK(in.button_name("XRLeftSecondary") == "Y");
+    CHECK(in.last_pressed() == "XRRightPrimary");
+    CHECK(in.snapshot()["xrHands"][1]["buttonsDown"] == Json{"Primary"});
+
+    in.begin_frame();
+    CHECK(in.action_down("jump"));
+    CHECK_FALSE(in.action_pressed("jump"));
+    CHECK_FALSE(in.action_pressed("fire"));
+    CHECK(in.last_pressed().empty());
+
+    // The controller falls asleep: everything lets go, and says so.
+    xr::Tracking gone = headset();
+    gone.hands = {};
+    in.on_xr_tracking(gone);
+    CHECK_FALSE(in.action_down("jump"));
+    CHECK(in.action_released("jump"));
+    CHECK(in.action_released("fire"));
+    CHECK(in.action_value("forward") == 0.0f);
+
+    // A window that loses the focus does not let go of what the headset still sees.
+    in.on_xr_tracking(t);
+    in.release_all();
+    CHECK(in.action_down("jump"));
+}
+
+TEST_CASE("headset bindings: a press between two fixed steps reaches the next one") {
+    Input in;
+    in.set_actions(Json{{"jump", {"XRLeftPrimary"}}});
+    in.end_fixed_step();
+    xr::Tracking t = headset();
+    t.hands[0].controls.buttons = xr::button_bit(xr::Button::Primary);
+    in.on_xr_tracking(t);
+    in.begin_frame();
+    in.on_xr_tracking(headset());  // released before any step ran
+    Input::FixedScope step(in);
+    CHECK(in.action_pressed("jump"));
+    CHECK(in.action_released("jump"));
+}
+
+TEST_CASE("headset bindings: players, chords and mistakes") {
+    Input in;
+    in.set_actions(Json{{"jump", {"Space", "GamepadA", "XRRightPrimary"}}});
+    in.on_xr_tracking(headset());
+    xr::Tracking t = headset();
+    t.hands[1].controls.buttons = xr::button_bit(xr::Button::Primary);
+    in.on_xr_tracking(t);
+    // The headset is the first player's.
+    CHECK(in.player_action_down(0, "jump"));
+    CHECK(in.player_action_pressed(0, "jump"));
+    CHECK_FALSE(in.player_action_down(1, "jump"));
+    CHECK(in.player_last_pressed(0) == "XRRightPrimary");
+    CHECK(in.player_last_pressed(1).empty());
+    CHECK(in.player_bindings(0, "jump") == std::vector<std::string>{"GamepadA", "XRRightPrimary"});
+    CHECK(in.player_bindings(1, "jump").empty());
+    CHECK(in.player_rebind(0, "jump", {"XRLeftTrigger"}).empty());
+    CHECK(in.player_bindings(0, "jump", "pad") == std::vector<std::string>{"XRLeftTrigger"});
+    CHECK_FALSE(in.player_action_down(0, "jump"));
+    CHECK(in.player_export(0)["pad"]["jump"] == Json{"XRLeftTrigger"});
+
+    CHECK(in.rebind("jump", {"XRLeftGrip"}).empty());
+    CHECK(Input::is_binding_name("XRRightPadClick"));
+    CHECK_FALSE(Input::is_binding_name("Ctrl+XRRightTrigger"));
+    CHECK(Input::binding_problem("Ctrl+XRRightTrigger").find("headset binding") != std::string::npos);
+    CHECK(Input::binding_problem("XRRightTriger").find("XRRightTrigger") != std::string::npos);
+    in.reset_options();
+    CHECK(in.xr_tracking() == xr::Tracking{});
+}

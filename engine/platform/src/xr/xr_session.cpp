@@ -14,6 +14,7 @@
 #include "xr/xr_backend.h"
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
+#include "xr/xr_input.h"
 #include "fa/platform/xr_runtime.h"
 
 namespace fa::xr {
@@ -66,25 +67,6 @@ XrPosef identity_pose() {
 
 // The same axes on both sides (metres, right handed, +Y up, -Z forward): a pose is copied. What a runtime has not
 // located, or numbers that are not numbers, stay at the origin and are marked invalid.
-Pose to_pose(const XrPosef& p, XrFlags64 flags) {
-    Pose out;
-    const XrVector3f& t = p.position;
-    const XrQuaternionf& q = p.orientation;
-    if ((flags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0 && std::isfinite(t.x) && std::isfinite(t.y) &&
-        std::isfinite(t.z)) {
-        out.position = {t.x, t.y, t.z};
-        out.positionValid = true;
-    }
-    const float length = std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w);
-    if ((flags & XR_SPACE_LOCATION_ORIENTATION_VALID_BIT) != 0 && std::isfinite(length) && length > 0.5f) {
-        out.orientation = {q.x / length, q.y / length, q.z / length, q.w / length};
-        out.orientationValid = true;
-    }
-    const XrFlags64 tracked = XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
-    out.tracked = out.positionValid && out.orientationValid && (flags & tracked) == tracked;
-    return out;
-}
-
 float finite(float v) { return std::isfinite(v) ? v : 0.0f; }
 
 const char* blend_name(XrEnvironmentBlendMode mode) {
@@ -260,6 +242,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     request.optional.emplace_back(XR_EXT_LOCAL_FLOOR_EXTENSION_NAME);
     request.optional.push_back(graphics);
     if (!fallback.empty()) request.optional.push_back(fallback);
+    SessionInput::add_extensions(options, request.optional);
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
     const Runtime& rt = **runtime;
@@ -389,6 +372,14 @@ public:
         return why;
     }
 
+    void haptic(Hand hand, float amplitude, float seconds, float frequency) override {
+        if (rt_ && state_ == SessionState::Focused) input_.haptic(*rt_, hand, amplitude, seconds, frequency);
+    }
+
+    void stop_haptics() override {
+        if (rt_ && running_) input_.stop_haptics(*rt_);
+    }
+
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
     Error error() const override { return error_; }
@@ -435,6 +426,7 @@ private:
         }
         bound_ = true;  // session_ending is called also when what follows fails half way
         if (Result<void> s = create_spaces(options.origin); !s) return s;
+        input_.create(*rt_, session_, system->id, options, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -476,6 +468,13 @@ private:
             if (event.session == session_) on_session_state(event.state);
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             lose(Error{"the OpenXR runtime " + rt_->name + " is shutting down or updating", ""});
+        } else if (buffer.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {
+            XrEventDataInteractionProfileChanged event{};
+            std::memcpy(&event, &buffer, sizeof(event));
+            if (event.session == session_) {
+                input_.read_profiles(*rt_, info_);
+                publish();
+            }
         } else if (buffer.type == XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING) {
             XrEventDataReferenceSpaceChangePending event{};
             std::memcpy(&event, &buffer, sizeof(event));
@@ -560,7 +559,7 @@ private:
         if (succeeded(r) && count == 2) {
             data.eyeCount = 2;
             for (std::size_t i = 0; i < 2; ++i) {
-                data.eyes[i].pose = to_pose(views_[i].pose, viewState.viewStateFlags);
+                data.eyes[i].pose = pose_from(views_[i].pose, viewState.viewStateFlags);
                 const XrFovf& f = views_[i].fov;
                 data.eyes[i].fov = {finite(f.angleLeft), finite(f.angleRight), finite(f.angleUp), finite(f.angleDown)};
             }
@@ -573,7 +572,12 @@ private:
             on_failure("xrLocateSpace", r);
             return false;
         }
-        if (succeeded(r)) data.head = to_pose(location.pose, location.locationFlags);
+        if (succeeded(r)) data.head = pose_from(location.pose, location.locationFlags);
+        XrResult lost = XR_SUCCESS;
+        if (!input_.sample(*rt_, origin_, frame_.predictedDisplayTime, data, lost)) {
+            on_failure("reading the controllers", lost);
+            return false;
+        }
         return true;
     }
 
@@ -606,6 +610,7 @@ private:
         if (rt_) {
             finish_frame();
             if (session_ != XrSession{}) {
+                input_.destroy(*rt_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -680,6 +685,7 @@ private:
     XrFrameState frame_{};
     std::array<XrView, 2> views_{};
     std::vector<const XrCompositionLayerBaseHeader*> layers_;
+    SessionInput input_;
 };
 
 }  // namespace
@@ -752,6 +758,14 @@ void Session::stop() {
 
 void Session::close() {
     if (backend_) backend_->close();
+}
+
+void Session::haptic(Hand hand, float amplitude, float seconds, float frequency) {
+    if (backend_) backend_->haptic(hand, amplitude, seconds, frequency);
+}
+
+void Session::stop_haptics() {
+    if (backend_) backend_->stop_haptics();
 }
 
 Frame Session::begin_frame() {

@@ -55,8 +55,10 @@ struct FrameData {
     i64 displayPeriod = 0;  // nanoseconds between two frames of the display
     bool shouldRender = false;
     Pose head;
-    std::array<Eye, 2> eyes{};  // left, right
-    u32 eyeCount = 0;           // 0 when the views could not be located
+    std::array<Eye, 2> eyes{};                  // left, right
+    u32 eyeCount = 0;                           // 0 when the views could not be located
+    std::array<HandState, kHandCount> hands{};  // left, right, at displayTime
+    Pose gaze;                                  // SessionOptions::eyeGaze and a headset that has it
 };
 
 // The room the player marked, centred on the stage origin, in metres.
@@ -93,6 +95,13 @@ struct Info {
     bool floorOrigin = false;                  // of a session: y = 0 is the floor
     std::optional<StageBounds> stageBounds;
 
+    // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
+    std::array<std::string, kHandCount> profiles;
+    bool handTracking = false;   // the runtime and the headset track bare hands
+    bool eyeGaze = false;        // the eyes are followed (asked for, and granted)
+    std::string eyeGazeProblem;  // asked for and not given: why
+    std::string inputProblem;    // why the session has no controllers
+
     SessionState state = SessionState::Off;  // of the session of this process
     // Of a session whose images reach the headset (its graphics binding says them); empty otherwise.
     std::string graphicsApi;  // "d3d11", "d3d12", "vulkan", "opengl"
@@ -117,6 +126,8 @@ struct SessionOptions {
     std::vector<std::string> optionalExtensions;  // enabled when the runtime has them
     // Null: a session without images (XR_MND_headless), which only the runtimes that offer it can make.
     std::shared_ptr<GraphicsBinding> graphics;
+    bool handTracking = true;  // follow bare hands where the headset can
+    bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // From prepare(): start() takes its runtime instead of opening another one.
     std::shared_ptr<PreparedRuntime> prepared;
 };
@@ -178,6 +189,10 @@ public:
     void close();  // ends everything now, without waiting for the runtime
     // Waits for the runtime's next frame and begins it. Empty when the session is not running or a frame is open.
     Frame begin_frame();
+    // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
+    // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
+    void haptic(Hand hand, float amplitude, float seconds, float frequency = 0.0f);
+    void stop_haptics();  // both hands
 
     SessionState state() const;
     bool running() const;  // the runtime wants frames

@@ -72,6 +72,14 @@ struct Control {
     void (*vulkanPhysicalDevice)(void* device);
     // The pose (x, y, z and x, y, z, w) of one view of the last frame's projection layer; false without a layer.
     bool (*layerPose)(int view, float position[3], float orientation[4]);
+    // Controllers, hands and eyes. "handTracking" and "eyeGaze" of set() (1) say whether the headset has them.
+    void (*profile)(int hand, const char* profile);  // the profile bound to a hand (0 left, 1 right); "": none
+    void (*input)(int hand, const char* component, float x, float y);  // "/input/trigger/value"; y for a stick
+    // 0 left hand, 1 right hand, 2 eyes. flags: 0 lost, 1 valid but not tracked, 2 tracked.
+    void (*pose)(int which, const float position[3], float yawDegrees, const float velocity[3], int flags);
+    void (*joints)(int hand, const float* positions);  // 26 joints x 3 floats; null: the hand is not seen
+    const char* (*haptics)();                          // "left 0.50 100000000 160" or "stop left", one per line
+    const char* (*suggested)(const char* profile);     // "action=path" per binding suggested for a profile
 };
 
 using ControlFunction = const Control* (*)();

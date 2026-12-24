@@ -234,6 +234,13 @@ void check_drawn_pose(Engine& e, const fa_xr_fake::Control& runtime, const Mat4&
     }
 }
 
+// Where the last frame's layer puts the left eye.
+Vec3 sent_position(const fa_xr_fake::Control& runtime) {
+    float p[3] = {}, q[4] = {};
+    REQUIRE(runtime.layerPose(0, p, q));
+    return {p[0], p[1], p[2]};
+}
+
 // A head that walks and turns with every frame of the headset.
 void walking_head(const fa_xr_fake::Control& runtime) {
     const float at[3] = {0.1f, 1.6f, 0.2f}, per[3] = {0.01f, 0.002f, -0.01f};
@@ -529,15 +536,13 @@ TEST_CASE("xr images: a Vulkan device that cannot be made for the headset is mad
     runtime.fail("xrCreateVulkanInstanceKHR", -2, 0, 100);  // XR_ERROR_RUNTIME_FAILURE
     Owner owner;
     XR_GAME(e, game, game.config(render::XrApi::Vulkan, "vulkan"));
-    CHECK(runtime.calls("xrCreateVulkanInstanceKHR") == 1);  // the second start asks the runtime nothing
     if (!vulkan_engine(e)) return;
+    CHECK(runtime.calls("xrCreateVulkanInstanceKHR") == 1);  // the second start asks the runtime nothing
     frames(e, 4);
     CHECK(runtime.calls("xrCreateInstance") == 1);  // the game did not try the headset at its first frame
     CHECK(runtime.calls("xrCreateSession") == 0);
     CHECK(call(e, "xr.info").value("state", "") == "off");
 }
-
-#endif
 
 TEST_CASE("xr images: a frame without a fixed step is drawn with the head pose it is sent with") {
     Game game("auto");
@@ -549,7 +554,9 @@ TEST_CASE("xr images: a frame without a fixed step is drawn with the head pose i
     frames(e, 8);
     for (int i = 0; i < 4; ++i) {  // a display at four times the fixed rate: three of these have no step
         CAPTURE(i);
+        const Vec3 before = sent_position(runtime);
         e.frame(kDt / 4);
+        CHECK(length(sent_position(runtime) - before) > 1e-3f);  // a new frame, not the last one again
         check_drawn_pose(e, runtime, Mat4::identity());
     }
 }
@@ -565,7 +572,9 @@ TEST_CASE("xr images: a paused game is drawn with the head pose it is sent with"
     e.set_paused(true);
     for (int i = 0; i < 4; ++i) {
         CAPTURE(i);
+        const Vec3 before = sent_position(runtime);
         e.frame(kDt);
+        CHECK(length(sent_position(runtime) - before) > 1e-3f);  // a new frame, not the last one again
         check_drawn_pose(e, runtime, Mat4::identity());
     }
     e.set_paused(false);
@@ -630,3 +639,5 @@ TEST_CASE("xr images: a game that needs a headset ends when the headset's images
     CHECK(e.runtime_impl().xrRequiredFailure.find("xrCreateSwapchain") != std::string::npos);
     CHECK(runtime.liveHandles() == 0);
 }
+
+#endif

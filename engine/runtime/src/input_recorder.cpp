@@ -2,6 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <initializer_list>
+
+#include "fa/platform/xr_hands.h"
+#include "fa/platform/xr_types.h"
 
 namespace fa {
 
@@ -35,6 +39,146 @@ bool xr_flag(const Json& json, const char* key, bool& out, std::string& error) {
     return true;
 }
 
+// A float as the shortest JSON number that reads back as the same float, where five decimals are enough for it.
+double short_number(float value) {
+    const double rounded = std::round(static_cast<double>(value) * 1e5) / 1e5;
+    return static_cast<float>(rounded) == value ? rounded : static_cast<double>(value);
+}
+
+Json short_array(std::initializer_list<float> values) {
+    Json out = Json::array();
+    for (float v : values) out.push_back(short_number(v));
+    return out;
+}
+
+Json moving_json(const xr::MovingPose& m) {
+    Json out = Json::object();
+    const Vec3 p = m.pose.position;
+    const Quat q = m.pose.orientation;
+    if (m.pose.positionValid) out["position"] = short_array({p.x, p.y, p.z});
+    if (m.pose.orientationValid) out["orientation"] = short_array({q.x, q.y, q.z, q.w});
+    if (m.velocityValid) out["velocity"] = short_array({m.velocity.x, m.velocity.y, m.velocity.z});
+    if (m.angularValid)
+        out["angularVelocity"] = short_array({m.angularVelocity.x, m.angularVelocity.y, m.angularVelocity.z});
+    if (m.pose.tracked) out["tracked"] = true;
+    return out;
+}
+
+bool moving_from_json(const Json& json, const char* key, xr::MovingPose& out, std::string& error) {
+    auto it = json.find(key);
+    if (it == json.end()) return true;
+    if (!it->is_object()) {
+        error = std::string("'xr.hands.") + key + "' must be an object";
+        return false;
+    }
+    float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1}, v[3] = {0, 0, 0}, w[3] = {0, 0, 0};
+    if (!xr_numbers(*it, "position", p, 3, error) || !xr_numbers(*it, "orientation", q, 4, error) ||
+        !xr_numbers(*it, "velocity", v, 3, error) || !xr_numbers(*it, "angularVelocity", w, 3, error) ||
+        !xr_flag(*it, "tracked", out.pose.tracked, error))
+        return false;
+    out.pose.positionValid = it->contains("position");
+    out.pose.orientationValid = it->contains("orientation");
+    if (out.pose.positionValid) out.pose.position = {p[0], p[1], p[2]};
+    if (out.pose.orientationValid) {
+        out.pose.orientation = {q[0], q[1], q[2], q[3]};
+        const float length = dot(out.pose.orientation, out.pose.orientation);
+        if (!(length > 0.81f && length < 1.21f)) {
+            error = std::string("'xr.hands.") + key + ".orientation' must be a quaternion of length 1";
+            return false;
+        }
+    }
+    out.velocityValid = it->contains("velocity");
+    out.angularValid = it->contains("angularVelocity");
+    out.velocity = {v[0], v[1], v[2]};
+    out.angularVelocity = {w[0], w[1], w[2]};
+    return true;
+}
+
+// One hand whole, but for the radii of its joints when they are those of `before`: a hand does not change its size.
+Json hand_json(const xr::HandState& hand, const xr::HandState& before) {
+    Json out = Json::object({{"source", std::string(xr::to_string(hand.source))}});
+    const xr::ControllerState& c = hand.controls;
+    if (c.buttons != 0) {
+        Json names = Json::array();
+        for (int b = 0; b < static_cast<int>(xr::Button::Count); ++b)
+            if (c.down(static_cast<xr::Button>(b)))
+                names.push_back(std::string(xr::to_string(static_cast<xr::Button>(b))));
+        out["buttons"] = names;
+    }
+    if (c.trigger != 0.0f) out["trigger"] = short_number(c.trigger);
+    if (c.grip != 0.0f) out["grip"] = short_number(c.grip);
+    if (c.stick.x != 0.0f || c.stick.y != 0.0f) out["stick"] = short_array({c.stick.x, c.stick.y});
+    if (c.pad.x != 0.0f || c.pad.y != 0.0f) out["pad"] = short_array({c.pad.x, c.pad.y});
+    if (Json grip = moving_json(hand.grip); !grip.empty()) out["gripPose"] = grip;
+    if (Json aim = moving_json(hand.aim); !aim.empty()) out["aimPose"] = aim;
+    if (hand.joints.active) {
+        out["joints"] = xr::encode_joints(hand.joints);
+        const std::string radii = xr::encode_radii(hand.joints);
+        if (!before.joints.active || xr::encode_radii(before.joints) != radii) out["radii"] = radii;
+    }
+    return out;
+}
+
+// `out` holds the hand before the entry: the radii stay unless the entry has them.
+bool hand_from_json(const Json& json, xr::HandState& out, std::string& error) {
+    if (!json.is_object()) {
+        error = "'xr.hands.left' and 'right' must be objects like {\"source\": \"controller\", \"trigger\": 1}";
+        return false;
+    }
+    xr::HandState hand;
+    auto source = json.find("source");
+    if (source == json.end() || !source->is_string() ||
+        !xr::hand_source_from_string(source->get<std::string>(), hand.source)) {
+        error = "'xr.hands.source' must be none, controller or hand";
+        return false;
+    }
+    if (auto it = json.find("buttons"); it != json.end()) {
+        bool ok = it->is_array() && it->size() <= static_cast<std::size_t>(xr::Button::Count);
+        for (std::size_t i = 0; ok && i < it->size(); ++i) {
+            ok = false;
+            for (int b = 0; (*it)[i].is_string() && b < static_cast<int>(xr::Button::Count); ++b)
+                if ((*it)[i].get<std::string>() == xr::to_string(static_cast<xr::Button>(b))) {
+                    hand.controls.buttons |= xr::button_bit(static_cast<xr::Button>(b));
+                    ok = true;
+                }
+        }
+        if (!ok) {
+            error = "'xr.hands.buttons' must be a list of button names like \"primary\"";
+            return false;
+        }
+    }
+    for (auto [key, value] : {std::pair{"trigger", &hand.controls.trigger}, std::pair{"grip", &hand.controls.grip}}) {
+        auto it = json.find(key);
+        if (it == json.end()) continue;
+        const double v = it->is_number() ? it->get<double>() : -1.0;
+        if (!(v >= 0.0 && v <= 1.0)) {
+            error = std::string("'xr.hands.") + key + "' must be from 0 to 1";
+            return false;
+        }
+        *value = static_cast<float>(v);
+    }
+    float stick[2] = {0, 0}, pad[2] = {0, 0};
+    if (!xr_numbers(json, "stick", stick, 2, error) || !xr_numbers(json, "pad", pad, 2, error)) return false;
+    hand.controls.stick = {stick[0], stick[1]};
+    hand.controls.pad = {pad[0], pad[1]};
+    if (!moving_from_json(json, "gripPose", hand.grip, error) || !moving_from_json(json, "aimPose", hand.aim, error))
+        return false;
+    if (auto it = json.find("joints"); it != json.end()) {
+        if (out.joints.active) hand.joints = out.joints;
+        if (!it->is_string() || !xr::decode_joints(it->get<std::string>(), hand.joints)) {
+            error = "'xr.hands.joints' is not the joints of a hand as a recording writes them";
+            return false;
+        }
+        if (auto radii = json.find("radii");
+            radii != json.end() && (!radii->is_string() || !xr::decode_radii(radii->get<std::string>(), hand.joints))) {
+            error = "'xr.hands.radii' is not the radii of a hand as a recording writes them";
+            return false;
+        }
+    }
+    out = hand;
+    return true;
+}
+
 }  // namespace
 
 bool replay_has_xr(const Json& frames) {
@@ -44,23 +188,29 @@ bool replay_has_xr(const Json& frames) {
     return false;
 }
 
-Json xr_tracking_to_json(const xr::Tracking& t) {
+Json xr_tracking_to_json(const xr::Tracking& t, const xr::Tracking& before) {
     const Vec3 p = t.head.position;
     const Quat q = t.head.orientation;
-    return Json::object({{"state", std::string(xr::to_string(t.state))},
-                         {"floor", t.floorOrigin},
-                         {"closed", t.closedByRuntime},
-                         {"head", Json::object({{"position", Json::array({p.x, p.y, p.z})},
-                                                {"orientation", Json::array({q.x, q.y, q.z, q.w})},
-                                                {"positionValid", t.head.positionValid},
-                                                {"orientationValid", t.head.orientationValid},
-                                                {"tracked", t.head.tracked}})},
-                         {"room", Json::array({t.boundsWidth, t.boundsDepth})},
-                         {"recentred", t.recentred}});
+    Json out = Json::object({{"state", std::string(xr::to_string(t.state))},
+                             {"floor", t.floorOrigin},
+                             {"closed", t.closedByRuntime},
+                             {"head", Json::object({{"position", short_array({p.x, p.y, p.z})},
+                                                    {"orientation", short_array({q.x, q.y, q.z, q.w})},
+                                                    {"positionValid", t.head.positionValid},
+                                                    {"orientationValid", t.head.orientationValid},
+                                                    {"tracked", t.head.tracked}})},
+                             {"room", short_array({t.boundsWidth, t.boundsDepth})},
+                             {"recentred", t.recentred}});
+    // The hands that are not as they were. Never the gaze: where a player looks is personal data.
+    for (std::size_t h = 0; h < t.hands.size(); ++h)
+        if (!(t.hands[h] == before.hands[h]))
+            out["hands"][std::string(xr::to_string(static_cast<xr::Hand>(h)))] = hand_json(t.hands[h], before.hands[h]);
+    return out;
 }
 
 bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error) {
     xr::Tracking t;
+    t.hands = out.hands;  // a hand the entry does not name is as it was
     if (!json.is_object()) {
         error = "'xr' must be an object like {\"state\": \"focused\", \"head\": {\"position\": [0, 1.7, 0]}}";
         return false;
@@ -107,6 +257,16 @@ bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& err
         }
         t.recentred = static_cast<u32>(v);
     }
+    if (auto hands = json.find("hands"); hands != json.end()) {
+        if (!hands->is_object()) {
+            error = "'xr.hands' must be an object with 'left' and 'right'";
+            return false;
+        }
+        for (std::size_t h = 0; h < t.hands.size(); ++h) {
+            auto it = hands->find(std::string(xr::to_string(static_cast<xr::Hand>(h))));
+            if (it != hands->end() && !hand_from_json(*it, t.hands[h], error)) return false;
+        }
+    }
     out = t;
     return true;
 }
@@ -124,6 +284,7 @@ void InputRecorder::start(std::uint64_t startFrame) {
     fingers_.clear();
     actions_.clear();
     pads_ = {};
+    xrLast_ = {};
 }
 
 const char* InputRecorder::button_name(MouseButton b) {
@@ -247,7 +408,19 @@ void InputRecorder::http(std::uint64_t frame, const Json& answer) {
 void InputRecorder::load_units(std::uint64_t frame, int units) { entry(frame)["loadUnits"] = units; }
 
 void InputRecorder::xr_tracking(std::uint64_t frame, const xr::Tracking& tracking) {
-    entry(frame)["xr"] = xr_tracking_to_json(tracking);
+    Json& at = entry(frame);
+    Json xr = xr_tracking_to_json(tracking, xrLast_);
+    // A frame that changed twice keeps what its first change said of the hands the second left alone.
+    if (auto old = at.find("xr"); old != at.end() && old->contains("hands"))
+        for (const auto& [name, hand] : (*old)["hands"].items()) {
+            Json& now = xr["hands"][name];
+            if (now.is_null())
+                now = hand;
+            else if (now.contains("joints") && !now.contains("radii") && hand.contains("radii"))
+                now["radii"] = hand["radii"];
+        }
+    at["xr"] = std::move(xr);
+    xrLast_ = tracking;
 }
 
 void InputRecorder::release_all(std::uint64_t frame) {

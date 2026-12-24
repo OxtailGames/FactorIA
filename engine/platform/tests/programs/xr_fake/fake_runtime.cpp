@@ -21,6 +21,7 @@
 #include "fake_runtime.h"
 #include "fa/platform/openxr.h"
 #include "fa/platform/openxr_graphics.h"
+#include "fake_input_state.h"
 
 #if defined(_WIN32)
 #define FA_XR_FAKE_EXPORT extern "C" __declspec(dllexport)
@@ -37,7 +38,7 @@ constexpr XrTime kStartTime = 1'000'000'000;
 constexpr float kEyeHeight = 1.6f;
 constexpr std::uint32_t kImages = 3;
 
-enum class Kind { Instance, Session, Space, Swapchain };
+enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker };
 
 struct Object {
     Kind kind = Kind::Instance;
@@ -47,6 +48,9 @@ struct Object {
     int acquired = -1, last = -1;  // last: the image released last
     bool waited = false, released = false;
     std::vector<std::uint64_t> images;  // handles, in the order enumerated
+    // Of an action space (its action) and of a hand tracker: 0 left, 1 right, 2 the eyes; -1 neither.
+    std::uint64_t action = 0;
+    int hand = -1;
 };
 
 // The API of a session: none (headless), the fake one or a real one.
@@ -100,6 +104,7 @@ struct State {
     std::string violations, history, applicationName;
     std::map<std::string, int> calls;
     std::int64_t requestedApiVersion = 0;
+    fa_xr_fake::InputState input;
 };
 
 State g;
@@ -233,6 +238,7 @@ void forget_session() {
     g.shown[0] = g.shown[1] = 0;
     g.events.clear();
     g.frames = 0;
+    g.input.attached = g.input.synced = false;  // what the program suggested belongs to the instance
 }
 
 void forget_instance() {
@@ -240,6 +246,9 @@ void forget_instance() {
     g.instance = 0;
     g.enabled.clear();
     g.lost = g.instanceLost = g.requirementsAsked = false;
+    g.input.paths.clear();
+    g.input.actions.clear();
+    g.input.suggested.clear();
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +275,8 @@ XrFlags64 pose_flags() {
         flags |= XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT | XR_SPACE_LOCATION_POSITION_TRACKED_BIT;
     return flags;
 }
+
+#include "fake_input.inl"
 
 // The two-call idiom.
 template <class T>
@@ -392,6 +403,7 @@ XrResult FA_XRAPI_CALL fakeGetSystemProperties(XrInstance instance, XrSystemId s
     std::snprintf(out->systemName, XR_MAX_SYSTEM_NAME_SIZE, "%s", "Simulated headset");
     out->graphicsProperties = {4096, 4096, 16};
     out->trackingProperties = {1, 1};
+    fill_system_chain(out->next);
     return XR_SUCCESS;
 }
 
@@ -644,7 +656,8 @@ XrResult FA_XRAPI_CALL fakeDestroySession(XrSession session) {
     if (g.frameBegun && !g.lost) violation("session_destroyed_with_frame_open");
     // Spaces and swapchains go with it; the engine destroys them itself, first.
     for (auto it = g.objects.begin(); it != g.objects.end();) {
-        if (it->second.kind == Kind::Space || it->second.kind == Kind::Swapchain) {
+        if (it->second.kind == Kind::Space || it->second.kind == Kind::Swapchain ||
+            it->second.kind == Kind::HandTracker) {
             violation("session_destroyed_with_children");
             it = g.objects.erase(it);
         } else {
@@ -784,6 +797,10 @@ XrResult FA_XRAPI_CALL fakeLocateSpace(XrSpace space, XrSpace base, XrTime time,
         return XR_ERROR_TIME_INVALID;
     }
     if (g.lost) return lost_result();
+    if (what->action != 0) {
+        locate_action_space(*what, *out);
+        return XR_SUCCESS;
+    }
     if (what->space != XR_REFERENCE_SPACE_TYPE_VIEW) violation("test_only_locates_view");
     out->locationFlags = pose_flags();
     out->pose = head_in_space(origin->space);
@@ -1107,6 +1124,27 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     FA_XR_GIVE(AcquireSwapchainImage)
     FA_XR_GIVE(WaitSwapchainImage)
     FA_XR_GIVE(ReleaseSwapchainImage)
+    FA_XR_GIVE(StringToPath)
+    FA_XR_GIVE(PathToString)
+    FA_XR_GIVE(CreateActionSet)
+    FA_XR_GIVE(DestroyActionSet)
+    FA_XR_GIVE(CreateAction)
+    FA_XR_GIVE(SuggestInteractionProfileBindings)
+    FA_XR_GIVE(AttachSessionActionSets)
+    FA_XR_GIVE(GetCurrentInteractionProfile)
+    FA_XR_GIVE(SyncActions)
+    FA_XR_GIVE(GetActionStateBoolean)
+    FA_XR_GIVE(GetActionStateFloat)
+    FA_XR_GIVE(GetActionStateVector2f)
+    FA_XR_GIVE(GetActionStatePose)
+    FA_XR_GIVE(CreateActionSpace)
+    FA_XR_GIVE(ApplyHapticFeedback)
+    FA_XR_GIVE(StopHapticFeedback)
+    if (g.enabled.count("XR_EXT_hand_tracking") != 0) {
+        FA_XR_GIVE(CreateHandTrackerEXT)
+        FA_XR_GIVE(DestroyHandTrackerEXT)
+        FA_XR_GIVE(LocateHandJointsEXT)
+    }
 #undef FA_XR_GIVE
     // The extension functions of the real graphics APIs, given when their extension is enabled.
     const auto give = [&](const char* extension, const char* function, auto* made) {
@@ -1293,6 +1331,12 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_shown,
                                              control_vulkan_extensions,
                                              control_vulkan_physical_device,
-                                             control_layer_pose};
+                                             control_layer_pose,
+                                             control_profile,
+                                             control_input,
+                                             control_pose,
+                                             control_joints,
+                                             control_haptics,
+                                             control_suggested};
     return &control;
 }

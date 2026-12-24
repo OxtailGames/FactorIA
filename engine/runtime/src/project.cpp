@@ -734,11 +734,12 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start", "pauseUnfocused"};
+        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
-                                  did_you_mean(e.key(), keys) + " It takes start and pauseUnfocused.");
+                                  did_you_mean(e.key(), keys) +
+                                      " It takes start, pauseUnfocused, handsAsControllers and eyeGaze.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -750,6 +751,8 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             s.xr.start = mode;
         }
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
+        FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
+        FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
     }
 
     if (auto it = j.find("display"); it != j.end() && !it->is_null()) {
@@ -1222,6 +1225,14 @@ constexpr const char* kSchemaText =
         "pauseUnfocused": {
           "type": "boolean",
           "description": "Default true. While a headset is on and the game is not focused (taken off, a system menu over it) the game clock stands still; time.scale is not touched and game.on(\"xrState\") says what happened. Set false to decide in that handler."
+        },
+        "handsAsControllers": {
+          "type": "boolean",
+          "description": "Default true. A tracked bare hand presses the controllers' controls: its pinch is the trigger and its fist the grip, so a game made for controllers plays with hands. Set false when the game reads the hands itself (game.xr)."
+        },
+        "eyeGaze": {
+          "type": "boolean",
+          "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
         }
       },
       "additionalProperties": false

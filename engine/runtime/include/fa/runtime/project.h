@@ -215,6 +215,8 @@ struct ProjectSettings {
     struct XrSettings {
         std::string start = "off";   // "off", "auto" (when a runtime with a headset answers) or "required"
         bool pauseUnfocused = true;  // the game clock stands still while a headset is on and the game is not focused
+        bool handsAsControllers = true;  // a tracked hand's pinch is the trigger and its fist the grip
+        bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
     };
     XrSettings xr;
     // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.

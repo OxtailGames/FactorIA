@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "xr_hand_look.h"
 #include "xr_play.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
@@ -810,6 +811,8 @@ void Engine::set_force_touch(bool on) {
 void Engine::Impl::sync_stereo() {
     // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
     const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
+    // The camera and the hands are drawn where this frame says they are; the steps read them from the input.
+    xr_draw_late(world, data ? xrPlay->tracking() : xr::Tracking{}, data);
     const bool tracked = !flatPicture && data && data->eyeCount == 2 && data->head.orientationValid;
     const Entity origin = tracked ? xr_active_origin(world) : kNullEntity;
     const Entity head = origin != kNullEntity ? xr_head_camera(world, origin) : kNullEntity;
@@ -1109,7 +1112,10 @@ void Engine::Impl::simulate_step() {
         // The head camera takes the headset's pose first, so everything below (and the scripts) reads it there.
         if (input.xr_tracking().state != xr::SessionState::Off) {
             xr_update_hold();
-            if (!cfg.editorMode || playWorld) xr_apply_head(world, input.xr_tracking());
+            if (!cfg.editorMode || playWorld) {
+                xr_apply_head(world, input.xr_tracking());
+                xr_apply_tracked(world, input.xr_tracking());
+            }
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
@@ -1235,6 +1241,8 @@ void Engine::Impl::simulate_step() {
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
             // them swings (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
+            // The hands of a headset's player (XRHand) take the tracked joints over their clips, and their twist bones follow.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
             if (player_features().has(Feature::Mesh3D)) update_bone_constraints(world);
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
@@ -1243,6 +1251,8 @@ void Engine::Impl::simulate_step() {
             update_bone_attachments(world);
         } else {
             physics.skip_step();  // what scripts move meanwhile is not a velocity of the bodies on bones
+            // The player's hands move in a paused game too.
+            if (player_features().has(Feature::Mesh3D)) xr_pose_hands(world, input.xr_tracking());
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
@@ -1386,8 +1396,10 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         }
     }
     inFrame = false;
+    // The headset's controllers follow what the game asked for this frame; a replayed past frame vibrates nothing.
+    const std::vector<HapticRequest> haptics = input.take_haptics();
     if (xrPlay && !resimulating) {
-        xrPlay->frame_end();
+        xrPlay->frame_end(haptics);
         xr_after_runtime();
     }
     if (profiled && renderer && Profiler::on())
@@ -2291,12 +2303,12 @@ void Engine::frame(double dt) {
         // The editor edits splines and terrains while paused: the ground follows them.
         if (player_features().has(Feature::Terrain)) terrain_splines_refresh(I.world);
         if (I.xrPlay) {
-            I.xrPlay->idle();  // the headset keeps getting frames
+            I.xrPlay->idle(I.input.take_haptics());  // the headset keeps getting frames
             I.xr_after_runtime();
         }
         I.render(0.0);
         if (I.xrPlay) {
-            I.xrPlay->frame_end();
+            I.xrPlay->frame_end({});  // idle() took what the game asked the controllers for
             I.xr_after_runtime();
         }
         I.end_of_frame(dt, false);

@@ -255,6 +255,19 @@ struct RumbleState {
 // kMaxRumbleSeconds. A request that is valid for a pad nobody holds is still valid: it does nothing.
 Result<RumbleRequest> make_rumble_request(std::string_view who, double pad, double low, double high, double seconds);
 
+// -------- the headset's controllers' vibration: game input, like the pads' rumble, and nothing without a headset.
+struct HapticRequest {
+    int hand = 0;         // 0 left, 1 right
+    float amplitude = 0;  // 0..1, already clamped
+    float seconds = 0;    // 0 = a stop request
+    float frequency = 0;  // Hz; 0: the runtime's choice
+    bool operator==(const HapticRequest&) const = default;
+};
+inline constexpr float kMaxHapticFrequency = 1000.0f;
+// make_rumble_request for a hand (0 left, 1 right): an amplitude outside 0..1 is clamped and 0 is a stop.
+Result<HapticRequest> make_haptic_request(std::string_view who, double hand, double amplitude, double seconds,
+                                          double frequency);
+
 // What a local player reads (Input::use_player_device): a gamepad, a key scheme, both or neither.
 inline constexpr int kMaxPlayers = kMaxGamepads;
 struct PlayerDevice {
@@ -265,8 +278,8 @@ struct PlayerDevice {
 };
 
 // The kind of device that produced input last (Input::last_device()), for showing the matching button prompts.
-enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch };
-const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch"
+enum class InputDevice : std::uint8_t { Keyboard, Mouse, Gamepad, Touch, Xr };
+const char* input_device_name(InputDevice d);  // "keyboard", "mouse", "gamepad", "touch", "xr"
 
 struct Touch {
     std::uint64_t id = 0;
@@ -580,6 +593,15 @@ public:
     RumbleState rumble_state(int pad) const;  // all zero for an out-of-range pad or a pad that is not connected
     const std::vector<RumbleRequest>& rumble_requests() const { return rumbleLog_; }
     void clear_rumble_requests() { rumbleLog_.clear(); }
+
+    // -------- controller haptics (see HapticRequest above)
+    // Asks the controller of one hand to vibrate. Logged as rumble() does (haptic_requests()), and queued for the headset
+    // (take_haptics(), which the engine drains each frame), whether or not there is one.
+    void haptic(const HapticRequest& r);
+    void stop_haptics(int hand);  // -1: both hands. Logs a request of 0 seconds each, what input.stopRumble() does
+    std::vector<HapticRequest> take_haptics();
+    const std::vector<HapticRequest>& haptic_requests() const { return hapticLog_; }
+    void clear_haptic_requests() { hapticLog_.clear(); }
     // Whether the pad in this slot has motors the platform can drive; false for a slot with no pad. The backend tells it
     // (set_gamepad_rumble_support, from refresh_gamepad_rumble_support and apply_gamepad_rumble, so it is known in the frame
     // the pad connects); `why` is what it says when the answer is no ("" when yes). A pad that disconnects forgets it, and
@@ -768,7 +790,16 @@ private:
     int observerDepth_ = 0;
     struct Binding {
         // Mod: a modifier by itself ("Shift": either Shift key); `modBit` says which one.
-        enum class Kind : std::uint8_t { Key, Mouse, Touch, PadButton, PadAxis, Mod } kind = Kind::Key;
+        enum class Kind : std::uint8_t {
+            Key,
+            Mouse,
+            Touch,
+            PadButton,
+            PadAxis,
+            XrButton,
+            XrAxis,
+            Mod
+        } kind = Kind::Key;
         std::uint8_t mods = 0;    // modifier:: bits that must be held too (a chord); 0 for a plain binding
         std::uint8_t modBit = 0;  // Kind::Mod: the modifier
         Key key = Key::Unknown;
@@ -776,7 +807,18 @@ private:
         GamepadButton button = GamepadButton::A;
         GamepadAxis axis = GamepadAxis::LeftX;  // PadAxis: the axis and the direction (+1/-1) that counts
         int sign = 1;
+        std::uint8_t xr = 0;  // XrButton, XrAxis: which headset control (input.cpp, xr_binding_names)
     };
+    // The buttons of the headset's two controllers, what one view remembers of them (as PadEdges of a pad).
+    struct XrEdges {
+        static constexpr size_t kButtons = size_t(xr::kHandCount) * size_t(xr::Button::Count);
+        std::array<xr::ControllerState, xr::kHandCount> prev{};
+        std::array<bool, kButtons> pressed{}, released{};
+    };
+    // What a headset binding reads now (previous: as of the last advance of the view being read), 0..1.
+    float xr_value(const Binding& b, bool previous) const;
+    // The headset belongs to whoever reads every pad, and to the first local player.
+    static bool reads_headset(bool anyPad, int player) { return anyPad || player == 0; }
     struct PadEdges {  // what one view remembers of a pad: its state at the last advance and the edges since
         std::array<bool, size_t(GamepadButton::Count)> prevButtons{}, pressed{}, released{};
         std::array<float, size_t(GamepadAxis::Count)> prevAxes{};
@@ -817,6 +859,12 @@ private:
     std::string lone_modifier_release(const View& view) const;
     static bool same_input(const Binding& a, const Binding& b);
     static bool is_key_family(const Binding& b) { return b.kind == Binding::Kind::Key || b.kind == Binding::Kind::Mod; }
+    static bool is_xr(const Binding& b) { return b.kind == Binding::Kind::XrButton || b.kind == Binding::Kind::XrAxis; }
+    // Held in the hands: a gamepad's or a headset controller's (the "pad" family of a player's bindings).
+    static bool is_held(const Binding& b) {
+        return b.kind == Binding::Kind::PadButton || b.kind == Binding::Kind::PadAxis || is_xr(b);
+    }
+    std::string xr_last_pressed() const;
     static bool in_key_set(const Binding& b,
                            const KeySet& set);  // the keys (and modifiers' keys) of `b` are all in `set`
     float binding_value_in(const Binding& b, bool previous, const View& view) const;
@@ -914,6 +962,7 @@ private:
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
+    std::array<XrEdges, 3> xrEdges_;  // per layer
     std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last
     std::vector<TouchControl> touchControls_;
@@ -925,6 +974,8 @@ private:
     std::vector<float> vibrations_;
     std::vector<PlayableEvent> playableEvents_;
     std::vector<RumbleRequest> rumbleLog_;
+    std::vector<HapticRequest> hapticLog_, hapticPending_;
+    bool hapticsLive_ = false;  // something may still vibrate: stop_all_rumble() has to stop it
     // What the last set_actions() was given (reset_bindings). Shared and never changed in place: copying an Input, which
     // a game snapshot does every time, then allocates nothing for it.
     std::shared_ptr<const Json> projectActions_ = std::make_shared<const Json>();
