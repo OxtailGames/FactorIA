@@ -566,8 +566,22 @@ TEST_CASE(
     const Entity root = f.find(r["entity"]);
     REQUIRE(f.world().get<Tracks>(root) != nullptr);
 
+    // Taking the tracks off and putting them on is reported, in the dry run too.
+    auto tracksRows = [](const Json& rows) {
+        return std::count_if(rows.begin(), rows.end(), [](const Json& row) { return row["component"] == "Tracks"; });
+    };
+    f.world().get<Tracks>(root)->turnRate = 30.0f;  // yours, so taking it off overwrites it
+    const Json dry = f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "offRoad"}, {"dryRun", true}});
+    CHECK(tracksRows(dry["changed"]) > 0);
+    CHECK(tracksRows(dry["overwritten"]) == 1);
+    CHECK(f.world().get<Tracks>(root) != nullptr);
+
     f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "offRoad"}});
     CHECK(f.world().get<Tracks>(root) == nullptr);
+    const Json added =
+        f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}, {"dryRun", true}});
+    CHECK(tracksRows(added["changed"]) > 0);
+    CHECK(tracksRows(added["overwritten"]) == 0);
     f.ok("vehicle.apply_preset", {{"entity", r["entity"]}, {"preset", "excavator"}});
     REQUIRE(f.world().get<Tracks>(root) != nullptr);
     // The same preset again leaves a track field you set as it is.
@@ -601,6 +615,15 @@ TEST_CASE("vehicle.create builds a hovercraft: it rides its cushion over land an
         const std::string error = f.err(refused, {{"entity", r["entity"]}, {"preset", "cityCar"}});
         CHECK(error.find("is a hovercraft") != std::string::npos);
     }
+}
+
+TEST_CASE("vehicle.create scales the skirt of a hovercraft with its length") {
+    Fixture f;
+    const BoatPreset& preset = hover_presets().front();
+    const Json small = f.ok("vehicle.create", {{"preset", preset.name}, {"scale", 0.2}});
+    const HoverCushion* cushion = f.world().get<HoverCushion>(f.find(small["entity"]));
+    REQUIRE(cushion != nullptr);
+    CHECK(cushion->height == doctest::Approx(0.2 * preset.cushion.value("height", 0.0)).epsilon(0.01));
 }
 
 TEST_CASE("vehicle.apply_preset tunes, keeps what it is told to and reports hand edits") {

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -13,6 +14,7 @@
 #include "fa/runtime/vehicle.h"
 #include "fa/scene/components.h"
 #include "fa/scene/hover.h"
+#include "fa/scene/mesh_store.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/vehicle_math.h"
 #include "fa/scene/water.h"
@@ -54,16 +56,37 @@ bool hover_step(const VehicleContext& context, Entity e, HoverCushion& cushion) 
     if (!(scale.x > 1e-6f && scale.y > 1e-6f && scale.z > 1e-6f)) return true;
     const Vec3 right = x * (1.0f / scale.x), up = y * (1.0f / scale.y), back = z * (1.0f / scale.z);
 
-    // The bottom of the collider, in metres along the entity's axes, and its footprint.
+    // The bottom of the collider and its footprint, in metres along the entity's axes, and how thick the hull is.
     Vec3 bottom{};
     Vec2 size{2.0f, 3.0f};
+    float thickness = std::numeric_limits<float>::max();  // without a collider nothing can rest on it
     Vec3 massAt = body->centerOfMass;
     if (const Collider3D* c = world.get<Collider3D>(e)) {
         massAt += c->offset;
-        const bool box = c->shape == ColliderShape3D::Box;
-        const float half = box ? 0.5f * c->size.y : c->shape == ColliderShape3D::Sphere ? c->radius : 0.5f * c->height;
-        bottom = {c->offset.x * scale.x, (c->offset.y - half) * scale.y, c->offset.z * scale.z};
-        size = {(box ? c->size.x : 2.0f * c->radius) * scale.x, (box ? c->size.z : 2.0f * c->radius) * scale.z};
+        Vec3 centre = c->offset, half{};
+        bool known = true;
+        switch (c->shape) {
+            case ColliderShape3D::Box: half = c->size * 0.5f; break;
+            case ColliderShape3D::Sphere: half = {c->radius, c->radius, c->radius}; break;
+            case ColliderShape3D::Capsule: half = {c->radius, std::max(0.5f * c->height, c->radius), c->radius}; break;
+            case ColliderShape3D::Convex:
+            case ColliderShape3D::Mesh: {
+                // The model the physics shapes the hull with.
+                const auto mesh = mesh_geometry_for(context.world.meshes(), c->mesh, nullptr, world.import_limits());
+                known = mesh != nullptr;
+                if (mesh) {
+                    centre += (mesh->bmin + mesh->bmax) * 0.5f;
+                    half = (mesh->bmax - mesh->bmin) * 0.5f;
+                }
+                break;
+            }
+            case ColliderShape3D::Heightfield: known = false; break;
+        }
+        if (known) {
+            bottom = {centre.x * scale.x, (centre.y - half.y) * scale.y, centre.z * scale.z};
+            size = {2.0f * half.x * scale.x, 2.0f * half.z * scale.z};
+            thickness = 2.0f * half.y * scale.y;
+        }
     }
     if (cushion.size.x > 0.0f) size.x = cushion.size.x;
     if (cushion.size.y > 0.0f) size.y = cushion.size.y;
@@ -81,7 +104,9 @@ bool hover_step(const VehicleContext& context, Entity e, HoverCushion& cushion) 
     std::array<std::optional<WaterSample>, kPoints> water;
     water_sample_many(world, at, water, &context.water);
 
-    // What is under each point: the ground (a ray from a skirt above it) or the water, whichever is higher.
+    // What is under each point: the ground (a ray from a skirt above it) or the water, whichever is higher. The ray never
+    // starts above the middle of the hull: what rests on the deck is not ground.
+    const float above = std::min(height, 0.5f * finite_or_zero(thickness));
     std::array<float, kPoints> gap{};
     std::array<bool, kPoints> sealed{};
     Vec3 normal{};
@@ -90,7 +115,7 @@ bool hover_step(const VehicleContext& context, Entity e, HoverCushion& cushion) 
     RaycastOptions options;
     options.ignore = e;
     for (std::size_t i = 0; i < at.size(); ++i) {
-        const Vec3 from = at[i] + Vec3{0.0f, height, 0.0f};
+        const Vec3 from = at[i] + Vec3{0.0f, above, 0.0f};
         const auto hit = context.physics.raycast3d(context.world, from, {0.0f, -1.0f, 0.0f}, 3.0f * height, options);
         bool found = hit.has_value();
         float surface = found ? hit->point.y : 0.0f;
@@ -129,7 +154,8 @@ bool hover_step(const VehicleContext& context, Entity e, HoverCushion& cushion) 
     for (std::size_t i = 0; i < at.size(); ++i) {
         if (!sealed[i]) continue;
         const float closing = dot(velocity + cross(spin, at[i] - com), up);
-        const float push = share * gravity * seal * hover_support(gap[i], height) - damper * closing;
+        // A cushion only pushes: the damper never pulls the hull down.
+        const float push = std::max(share * gravity * seal * hover_support(gap[i], height) - damper * closing, 0.0f);
         context.physics.apply_force_at_point(context.world, e, up * push, at[i]);
     }
 

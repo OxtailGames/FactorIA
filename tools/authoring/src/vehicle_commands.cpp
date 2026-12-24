@@ -1121,16 +1121,22 @@ Json transform(Vec3 position, Vec3 rotation = {0, 0, 0}, Vec3 scale = {1, 1, 1})
     return {{"position", numbers(position)}, {"rotation", numbers(rotation)}, {"scale", numbers(scale)}};
 }
 
-// The Tracks of a tracked preset, its links as big as the wheels are; a wheeled preset takes them off.
+// The Tracks a tracked preset sets, its links as big as the wheels are; null for a wheeled preset.
+Json preset_tracks(const VehiclePreset& preset, float radiusRatio) {
+    Json tracks = preset.tracks;
+    if (tracks.is_null()) return tracks;
+    for (const char* key : {"linkLength", "thickness"})
+        tracks[key] = tidy(tracks.value(key, 0.1) * double(radiusRatio));
+    return tracks;
+}
+
+// Puts the preset's Tracks on; a wheeled preset takes them off.
 void set_tracks(const World& world, Journal& j, const std::string& id, const VehiclePreset& preset, float radiusRatio) {
     if (preset.tracks.is_null()) {
         if (world.get<Tracks>(j.entity(id))) j.remove(id, "Tracks");
         return;
     }
-    Json tracks = preset.tracks;
-    for (const char* key : {"linkLength", "thickness"})
-        tracks[key] = tidy(tracks.value(key, 0.1) * double(radiusRatio));
-    j.set(id, "Tracks", tracks);
+    j.set(id, "Tracks", preset_tracks(preset, radiusRatio));
 }
 
 // Takes back what an earlier vehicle.create made, so the plan's view of the entity is the real one.
@@ -1873,7 +1879,11 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
         j.set(id, "Buoyancy", buoyancy);
         j.set(id, "Vehicle",
               {{"kind", kind}, {"setup", {{"preset", preset.name}, {"mode", mode}, {"mass", tidy(mass)}}}});
-        if (hover) j.set(id, "HoverCushion", preset.cushion);
+        if (hover) {
+            Json cushion = preset.cushion;  // the skirt is as tall as the craft is long, the rest does not scale
+            cushion["height"] = tidy(std::clamp(cushion.value("height", 0.4) * double(lengthRatio), 0.02, 20.0));
+            j.set(id, "HoverCushion", cushion);
+        }
         for (std::size_t i = 0; i < units.size(); ++i) {
             const Unit& u = units[i];
             made.push_back(j.spawn({{"name", u.name},
@@ -2215,6 +2225,27 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
         if (!fields.empty()) sets.push_back({wheelIds.back(), {"Wheel", fields}});
     }
 
+    // Another preset puts its tracks on or takes them off; the same one again leaves yours as they are.
+    const bool otherPreset = preset->name != text(setup, "preset");
+    if (otherPreset) {
+        const Json target = preset_tracks(*preset, wheelRadius / preset->wheelRadius);
+        const VehiclePreset* was = find_vehicle_preset(text(setup, "preset"));
+        const Json previous = was ? preset_tracks(*was, wasRadius / was->wheelRadius) : Json();
+        const Json now = w.get<Tracks>(e) ? writable(w, e, "Tracks") : Json::object();
+        // Adding lists what the preset sets; removing lists every field that goes.
+        const Json& fields = target.is_null() ? now : target;
+        for (auto it = fields.begin(); it != fields.end(); ++it) {
+            const Json from = now.contains(it.key()) ? now[it.key()] : Json();
+            const Json to = target.is_null() ? Json() : it.value();
+            if (same_value(from, to)) continue;
+            const Json row = {{"entity", id}, {"component", "Tracks"}, {"field", it.key()}, {"from", from}, {"to", to}};
+            changed.push_back(row);
+            if (!from.is_null() && previous.is_object() && previous.contains(it.key()) &&
+                !same_value(from, previous[it.key()]))
+                overwritten.push_back(row);
+        }
+    }
+
     const bool dryRun = a.value("dryRun", false);
     std::vector<std::string> warnings;
     if (curve) warnings.push_back("a wheel has its own tyreCurve, which still replaces what the preset's tyre says");
@@ -2228,8 +2259,7 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     Journal j(I);
     try {
         for (const auto& [who, what] : sets) j.set(who, what.first, what.second);
-        // Another preset puts its tracks on or takes them off; the same one again leaves yours as they are.
-        if (preset->name != text(setup, "preset")) set_tracks(w, j, id, *preset, wheelRadius / preset->wheelRadius);
+        if (otherPreset) set_tracks(w, j, id, *preset, wheelRadius / preset->wheelRadius);
     } catch (const CommandError&) {
         j.roll_back();
         throw;

@@ -514,7 +514,8 @@ vehicle.create {"preset": "excavator", "model": "assets/digger.glb"}
 
 `vehicle.create` takes what it takes for a car ("Making one with `vehicle.create`"), `feel` included, and finds the
 wheels of a model by the same search: each road wheel a part of its own. `vehicle.apply_preset` with a tracked preset
-adds `Tracks`, and with a wheeled one removes it.
+adds `Tracks`, and with a wheeled one removes it; `changed` and `overwritten` list those fields too (`keep` does not
+cover them).
 
 | `preset` | Mass (kg) | Wheels | `turnRate` (deg/s) | Top speed (km/h) |
 |---|---|---|---|---|
@@ -552,7 +553,8 @@ A hovercraft is a dynamic `RigidBody3D` with a `HoverCushion`, pushed by `Propel
 vehicle.create {"preset": "hovercraft", "position": [0, 0.5, 0]}
 ```
 
-`vehicle.create` makes it as it makes a boat, with the same arguments, and the scene needs no `Water`. The preset is
+`vehicle.create` makes it as it makes a boat, with the same arguments (`scale` also scales the skirt's height, by the
+length), and the scene needs no `Water`. The preset is
 1200 kg, 2.4 x 1.3 x 4.6 m, with a 0.35 m skirt and a 4500 N fan that steers and has a rudder; it reaches about
 35 m/s on flat ground and on still water.
 

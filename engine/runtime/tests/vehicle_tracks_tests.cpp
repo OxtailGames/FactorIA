@@ -3,6 +3,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <filesystem>
@@ -461,6 +462,40 @@ TEST_CASE("hovercraft: it holds its height over land, over water and across the 
     f.cushion().lift = 0.0f;
     f.seconds(5.0f);
     CHECK(f.cushion().inflation == 0.0f);
+}
+
+TEST_CASE("hovercraft: a box on the deck of a hull thinner than its skirt is not ground") {
+    Json craft = craft_node("craft", {0, 1.0f, 0});
+    craft["components"]["Collider3D"] = Json::object({{"shape", "box"}, {"size", vec(3, 0.1, 5)}});
+    Json cargo = block("cargo", {2.8f, 0.2f, 4.6f}, {0, 1.5f, 0});  // over every point of the cushion
+    cargo["components"]["RigidBody3D"] = Json::object({{"type", "dynamic"}, {"mass", 20}});
+    Field f(std::vector<Json>{ground_node(), craft, cargo});
+    f.seconds(6.0f);
+    const float held = f.pos("craft").y;
+    f.seconds(4.0f);
+    CHECK(held > 0.1f);
+    CHECK(held < f.cushion("craft").height + 0.1f);
+    CHECK(f.pos("craft").y == doctest::Approx(held).epsilon(0.05));
+    CHECK(f.pos("cargo").y > f.pos("craft").y);  // still on the deck
+}
+
+TEST_CASE("hovercraft: a convex hull is measured by its model") {
+    // The same 3 x 0.6 x 5 m hull twice: a box, and a convex hull of a scaled cube.
+    auto rest = [](const Json& collider, Vec3 scale) {
+        Json craft = craft_node("craft", {0, 1.0f, 0});
+        craft["components"]["Collider3D"] = collider;
+        craft["components"]["Transform"]["scale"] = vec(scale.x, scale.y, scale.z);
+        craft["children"] = Json::array();
+        Field f(std::vector<Json>{ground_node(), craft});
+        f.seconds(8.0f);
+        return std::array<float, 2>{f.pos("craft").y, f.cushion("craft").gap};
+    };
+    const auto box =
+        rest(Json::object({{"shape", "box"}, {"size", vec(3, 0.6, 5)}, {"offset", vec(0, 0.3, 0)}}), {1, 1, 1});
+    const auto hull =
+        rest(Json::object({{"shape", "convex"}, {"mesh", "cube"}, {"offset", vec(0, 0.5, 0)}}), {3, 0.6f, 5});
+    CHECK(hull[0] == doctest::Approx(box[0]).epsilon(0.05));
+    CHECK(hull[1] == doctest::Approx(box[1]).epsilon(0.05));
 }
 
 TEST_CASE("hovercraft: stable at a tenth and ten times the mass, and it floats with the cushion off") {

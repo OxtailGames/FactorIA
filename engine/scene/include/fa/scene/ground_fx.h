@@ -58,8 +58,11 @@ struct TrackBelt {
     std::string mesh;       // a hidden mesh of the whole track ("" with linkMesh)
     std::string linkMesh;   // one link, drawn at each of `links`
     std::vector<Mat4> links;
-    MeshRenderer look;  // the colour of the links
-    Mat4 now, before;   // the vehicle's pose at this step and the one before (motion vectors)
+    std::vector<float> laid;  // positions and uvs of `mesh` as uploaded, so that a track at rest is not again
+    std::string laidTexture;
+    std::uint32_t teleports = 0;  // World::teleport_count of the owner at `now`
+    MeshRenderer look;            // the colour of the links
+    Mat4 now, before;             // the vehicle's pose at this step and the one before (motion vectors)
 };
 
 struct GroundFx {

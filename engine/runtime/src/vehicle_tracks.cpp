@@ -164,6 +164,14 @@ void build_band(World& world, TrackBelt& belt, const std::vector<Vec2>& outline,
     sm.material.roughness = 0.9f;
     sm.count = kSubmeshToEnd;
     in.submeshes.push_back(std::move(sm));
+    std::vector<float> laid = in.positions;
+    laid.insert(laid.end(), in.uvs.begin(), in.uvs.end());
+    const auto close = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    if (!belt.mesh.empty() && belt.laidTexture == tracks.texture &&
+        std::equal(laid.begin(), laid.end(), belt.laid.begin(), belt.laid.end(), close))
+        return;
+    belt.laid = std::move(laid);
+    belt.laidTexture = tracks.texture;
     if (belt.mesh.empty()) {
         if (auto id = world.meshes().create_hidden(in)) belt.mesh = *id;
     } else {
@@ -252,7 +260,8 @@ void draw_tracks(const VehicleContext& context) {
         for (last = first + 1; last < wheels.size() && wheels[last].chassis == e;) ++last;
         if (!read.alive(e)) continue;
         const Tracks* tracks = read.get<Tracks>(e);
-        if (!tracks || !tracks->draw) continue;
+        const Vehicle* v = read.get<Vehicle>(e);
+        if (!tracks || !tracks->draw || !v || v->kind != VehicleKind::Wheeled) continue;
         const Mat4 at = read.world_matrix(e);
         const Vec3 origin = at.transform_point({});
         const Vec3 scale{std::max(length(at.transform_point({1, 0, 0}) - origin), 1e-3f),
@@ -289,7 +298,10 @@ void draw_tracks(const VehicleContext& context) {
                 belt->owner = e;
                 belt->side = side;
             }
-            belt->before = fresh ? at : belt->now;
+            // A teleport (vehicle.set) is not motion: no motion vectors from the old place.
+            const std::uint32_t teleports = read.teleport_count(e);
+            belt->before = fresh || belt->teleports != teleports ? at : belt->now;
+            belt->teleports = teleports;
             belt->now = at;
             lay_track(world, *belt, *tracks, on, scale, context.dt);
             kept.push_back(std::move(belt));
@@ -309,7 +321,7 @@ public:
             for (last = first + 1; last < wheels.size() && wheels[last].chassis == e;) ++last;
             const Tracks* tracks = read.get<Tracks>(e);
             const Vehicle* v = read.get<Vehicle>(e);
-            if (!tracks || !v) continue;
+            if (!tracks || !v || v->kind != VehicleKind::Wheeled) continue;
             const auto own = std::span(wheels).subspan(first, last - first);
             if (drive_tracks(read, *tracks, *v, own)) hold_pivot(context, e, own);
             if (v->steerAssistActive) context.world.get<Vehicle>(e)->steerAssistActive = false;
