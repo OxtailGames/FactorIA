@@ -5,14 +5,10 @@
 // A game only VERIFIES (fa::crypto::ecdsa_verify, jws_verify); signing is for the developer tools and the validator, so it lives
 // here and a game's binary never links it (like rsa_sign.h).
 //
-// WHAT PROTECTS THE KEY. The nonce k is DETERMINISTIC (RFC 6979, HMAC-SHA256): the same key and message give the same signature, so
-// a broken random source can never leak the key through a repeated or biased nonce. The point k*G is computed with the
-// complete addition formulas of Renes, Costello and Batina (2015, algorithm 4, curves with a = -3), so no input has a special
-// case, over the constant-time Montgomery arithmetic of fa/core/detail/bignum.h, with a fixed number of doublings and
-// additions and a MASKED choice of the result of each step (no branch and no table read depends on a secret bit). The scalar is
-// BLINDED (k + r * n for a fresh random 64-bit r, which gives the same point), and s is found with Fermat's inverse. The result
-// is VERIFIED with the public key before it is returned: a computation a fault disturbed gives an Error and no bytes. The
-// buffers this code owns that hold the key, the nonce or the HMAC state are overwritten before the function returns (best
+// WHAT PROTECTS THE KEY. The arithmetic is fa/core/detail/p256.h: the nonce k is DETERMINISTIC (RFC 6979, HMAC-SHA256), so a
+// broken random source can never leak the key through a repeated or biased nonce, and the multiplication is constant time and
+// blinded. The result is VERIFIED with the public key before it is returned: a computation a fault disturbed gives an Error and
+// no bytes. The buffers that hold the key, the nonce or the HMAC state are overwritten before the function returns (best
 // effort: the standard library's HMAC and SHA-256 keep their own temporaries, which this code cannot reach).
 //
 // WHAT IT DOES NOT PROTECT: the PEM text or DER bytes the caller holds, and the process's memory against someone who can read it.
