@@ -713,6 +713,7 @@ bool Editor::boot(const std::string& dirIn) {
         graph_release_textures();  // the Graph panel: its picture belongs to this context
         graph_ = GraphUi{};        // (its preview waits at most two seconds for a compile in flight)
         reset_browser_action();  // the Project panel's art action: its child process stops, its popup and result are dropped
+        vehiclePanel_ = VehiclePanelState{};  // its ids, changes and report belong to the closed project
         reset_review_state();      // the Review window's reader and its sheet of seeds stop; its pictures are freed
         artCheck_ = ArtCheckUi{};  // the Art check window: its picture, rows and fix belong to the closed project
         sound_.player.reset();     // before the engine: it owns a voice of the mixer
@@ -1624,6 +1625,7 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
     if (name == "prefab.save" || name == "scene.format" || name == "scene.ascii_edit" || name == "fs.delete")
         return false;                          // files only
     if (name == "project.test") return false;  // puts the edited scene back (install_command_overrides)
+    if (name == "vehicle.telemetry") return false;  // records what the game does; the scene is not written
     if (name.rfind("anim.", 0) == 0 && name != "anim.pose" && name != "anim.check" && name != "anim.filmstrip" &&
         name != "anim.exposure")
         return false;  // clip files only
@@ -2383,7 +2385,7 @@ std::uint64_t Editor::panels_mask() const {
         showPostFx_,      showGraph_,     showSceneSettings_, showLightmap_,     showTerrainTool_, showCells_,
         showFoliageTool_, showGraphics_,  showTimeline_,      showModelCompare_, showTilemapTool_, showDialogue_,
         showTable_,       showDressup_,   showSplineTool_,    showWorldMap_,     showVoxel_,       showLevel_,
-        showScenePaint_,  showSoftTool_,  showDevices_};
+        showScenePaint_,  showSoftTool_,  showDevices_,      showVehicle_};
     std::uint64_t mask = 0;
     for (std::size_t i = 0; i < std::size(flags); ++i)
         if (flags[i]) mask |= std::uint64_t(1) << i;
@@ -2398,7 +2400,7 @@ void Editor::set_panels_mask(std::uint64_t mask) {
         &showPostFx_,      &showGraph_,     &showSceneSettings_, &showLightmap_,     &showTerrainTool_, &showCells_,
         &showFoliageTool_, &showGraphics_,  &showTimeline_,      &showModelCompare_, &showTilemapTool_, &showDialogue_,
         &showTable_,       &showDressup_,   &showSplineTool_,    &showWorldMap_,     &showVoxel_,       &showLevel_,
-        &showScenePaint_,  &showSoftTool_,  &showDevices_};
+        &showScenePaint_,  &showSoftTool_,  &showDevices_,      &showVehicle_};
     for (std::size_t i = 0; i < std::size(flags); ++i) *flags[i] = ((mask >> i) & 1) != 0;
 }
 
@@ -2575,6 +2577,10 @@ void Editor::build_ui() {
         }
         if (showAudio_) draw_audio_panel();
         if (showProfiler_) draw_profiler_panel();
+        if (showVehicle_)
+            draw_vehicle_panel();
+        else
+            update_vehicle_recording();  // stops what the closed panel was recording
         draw_devices_panel();
         if (showPostFx_)
             draw_postfx_panel();

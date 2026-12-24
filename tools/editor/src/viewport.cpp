@@ -635,6 +635,7 @@ void Editor::draw_viewport() {
         r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
         draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
     }
+    if (showColliders_ && !primary_is_ortho()) draw_vehicle_debug(dl, *r, imgMin, sz);
     draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.

@@ -299,6 +299,9 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "Edit a greybox level document (*.level.json): its brushes, groups and material slots, and hollow, "
              "mirror, array and clip on the selection; every edit is one undo step. Double click a "
              "*.level.json in the Project panel to open it"));
+    view.push_back(with(
+        toggle("Vehicle", showVehicle_), "menu:vehicle",
+        "Graphs, the grip of each wheel, engine and tyre curves, live tuning and a check of the selected vehicle"));
     view.push_back(menu::separator());
     view.push_back(toggle("Show colliders", showColliders_));
     view.push_back(toggle("Show joints", showJoints_));
