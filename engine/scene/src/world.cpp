@@ -1116,8 +1116,8 @@ void copy_component(void* ctx, Entity, void* dst, const void* src) {
 }
 
 // Every pool of `to` holds what the pool of the same type of `from` holds.
-void mirror_pools(const std::vector<std::unique_ptr<ComponentPool>>& from, std::vector<std::unique_ptr<ComponentPool>>& to,
-                  ArrayStamps& stamps) {
+void mirror_pools(const std::vector<std::unique_ptr<ComponentPool>>& from,
+                  std::vector<std::unique_ptr<ComponentPool>>& to, ArrayStamps& stamps) {
     if (to.size() < from.size()) to.resize(from.size());
     for (std::size_t i = 0; i < to.size(); ++i) {
         const ComponentPool* src = i < from.size() ? from[i].get() : nullptr;

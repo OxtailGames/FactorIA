@@ -49,9 +49,7 @@ struct Access;
 // Components that live inside another piece of state.
 template <class C>
 struct NestedComponent {
-    static void assign(C& d, const C& s) {
-        assign_component(*TypeRegistry::global().of<C>(), &d, &s, nullptr);
-    }
+    static void assign(C& d, const C& s) { assign_component(*TypeRegistry::global().of<C>(), &d, &s, nullptr); }
     static void describe(StateWriter& w, const C& v) { describe_component(w, *TypeRegistry::global().of<C>(), &v); }
 };
 template <>
@@ -138,7 +136,8 @@ FA_SNAPSHOT_STRUCT(FeelSound, options, source)
 FA_SNAPSHOT_STRUCT(SpawnOptions, prefab, offset, local, lifetime)
 FA_SNAPSHOT_STRUCT(FeelSpawn, options, position)
 FA_SNAPSHOT_STRUCT(FeelLifetime, entity, remaining)
-FA_SNAPSHOT_STRUCT(FloatingTextOptions, text, preset, space, at, anchor, color, size, duration, distance, font, capacity)
+FA_SNAPSHOT_STRUCT(FloatingTextOptions, text, preset, space, at, anchor, color, size, duration, distance, font,
+                   capacity)
 FA_SNAPSHOT_STRUCT(FloatingTextRequest, options, side)
 FA_SNAPSHOT_STRUCT(FloatingTextLabel, entity, live, serial, age, req)
 FA_SNAPSHOT_STRUCT(ScreenFxOptions, kind, duration, screen, atWorld, world, color, strength, intensity, radius, width,
@@ -163,17 +162,18 @@ FA_SNAPSHOT_STRUCT(DialogueListedChoice, choice, enabled)
 FA_SNAPSHOT_STRUCT(DialogueRuntime, doc, loadedFile, seen, listedValid, listed)
 FA_SNAPSHOT_STRUCT(ClipIssue, pointer, message, hint)
 FA_SNAPSHOT_STRUCT(ClipBinding, name, file, asset, targets, slot, issues)
-FA_SNAPSHOT_STRUCT(ClipSlot, entity, type, field, stepped, angle, rest, restJson, channels, refs, dead, written, hasWritten)
+FA_SNAPSHOT_STRUCT(ClipSlot, entity, type, field, stepped, angle, rest, restJson, channels, refs, dead, written,
+                   hasWritten)
 FA_SNAPSHOT_STRUCT(AnimMachineRuntime, active, cycles, history, fadeFrom, interrupt, reverse, fadeTail, shortStates,
                    shortWarned)
 FA_SNAPSHOT_STRUCT(ClipLayer, name, config, player, state, machine, started, weight, additive, speed, stateSpeed,
                    cfgLoopSet, cfgLoop, stateLoopSet, stateLoop, mask, maskKey, clipSeen)
 FA_SNAPSHOT_STRUCT(ClipRuntime, bindings, slots, main, loopForced, layers, layersSeen, warned, sincePoll)
 FA_SNAPSHOT_STRUCT(AnimMaskDef, bones, without, weights, morphs, children, feather)
-FA_SNAPSHOT_STRUCT(AnimLayerDef, name, weight, weightParam, additive, modelSpace, root, clip, blend, states, transitions,
-                   state, sync, speed, hasLoop, loop, masked, mask)
-FA_SNAPSHOT_STRUCT(AnimLayer, def, play, weight, rate, overrideWeight, gain, gainRate, once, fadeOut, emptied, live, posed,
-                   restored, nodeWeight)
+FA_SNAPSHOT_STRUCT(AnimLayerDef, name, weight, weightParam, additive, modelSpace, root, clip, blend, states,
+                   transitions, state, sync, speed, hasLoop, loop, masked, mask)
+FA_SNAPSHOT_STRUCT(AnimLayer, def, play, weight, rate, overrideWeight, gain, gainRate, once, fadeOut, emptied, live,
+                   posed, restored, nodeWeight)
 FA_SNAPSHOT_STRUCT(AnimLayers, list, from, file, built, redraw)
 FA_SNAPSHOT_STRUCT(AnimRootStart, clip, pos, yaw)
 FA_SNAPSHOT_STRUCT(AnimTransitionRecord, step, layer, from, to, reason)
@@ -203,17 +203,15 @@ FA_SNAPSHOT_STRUCT(LipSyncRuntime, smooth, presence, t, lastTime, prevPlaying, p
                    warnedNoTarget, warnedSource, warnedSprite, warnedNames)
 FA_SNAPSHOT_STRUCT(FaceRuntime::Slot, pre, written, active)
 FA_SNAPSHOT_STRUCT(FaceRuntime::MoodTarget, index, name, level, mood)
-inline bool snapshot_serial(const FaceRuntime& v, const void* m) {
-    return m == &v.eyeSerial;
-}
+inline bool snapshot_serial(const FaceRuntime& v, const void* m) { return m == &v.eyeSerial; }
 FA_SNAPSHOT_STRUCT(FaceRuntime, moodRaw, mood, moodTo, moodLeft, started, moodSeen, moodPath, docSeen, time, nextBlink,
-                   blinkStart, blinking, blinkCurve, lookX, lookY, yawSign, eyeTarget, hasTarget, namesHash, mapped, pos,
-                   neg, moodTargets, moodByTarget, morphSlots, morphValue, morphTouched, puppetSlots, eyeSkeleton,
+                   blinkStart, blinking, blinkCurve, lookX, lookY, yawSign, eyeTarget, hasTarget, namesHash, mapped,
+                   pos, neg, moodTargets, moodByTarget, morphSlots, morphValue, morphTouched, puppetSlots, eyeSkeleton,
                    eyeNode, eyeTurn, eyeApplied, eyeSerial, eyesDriven, warned)
 FA_SNAPSHOT_STRUCT(IK3DRuntime, turn, lift, pelvisShift, started, warned)
 FA_SNAPSHOT_STRUCT(BoneAttachmentRuntime, warned)
-FA_SNAPSHOT_STRUCT(CrowdRuntime, position, velocity, facing, phase, clipIndex, tint, tier, alive, speedFactor, stuckTime,
-                   arrived, prevPosition, prevFacing, version, started, warned)
+FA_SNAPSHOT_STRUCT(CrowdRuntime, position, velocity, facing, phase, clipIndex, tint, tier, alive, speedFactor,
+                   stuckTime, arrived, prevPosition, prevFacing, version, started, warned)
 FA_SNAPSHOT_STRUCT(MotionMatcherRuntime::FootLock, locked, weight, target, contact)
 FA_SNAPSHOT_STRUCT(MotionMatcherRuntime::Jump, step, from, to, cost, stayCost)
 FA_SNAPSHOT_STRUCT(MotionMatcherRuntime, entry, clipTime, sinceSearch, costTrajectory, costFeet, costHips, costTotal,
@@ -223,26 +221,25 @@ FA_SNAPSHOT_STRUCT(MotionMatcherRuntime, entry, clipTime, sinceSearch, costTraje
 
 // ------------------------------------------------------------------------------------------------ 2D bodies, bones --
 FA_SNAPSHOT_STRUCT(SoftBody2DRuntime, owner, signature, scale, points, previous, velocities, rest, plastic, center,
-                   previousCenter, angle, previousAngle, lastPos, lastRotZ, lastVelocity, dents, stillTime, tangledSteps,
-                   asleep)
+                   previousCenter, angle, previousAngle, lastPos, lastRotZ, lastVelocity, dents, stillTime,
+                   tangledSteps, asleep)
 FA_SNAPSHOT_STRUCT(SpringColliderShape, centre, radius, tail)
 FA_SNAPSHOT_STRUCT(SpringChainState, position, previous, started)
 FA_SNAPSHOT_STRUCT(SpringChainInput, root, rest, length, stiffness, damping, gravity, wind, radius, colliders)
 FA_SNAPSHOT_STRUCT(SpringStrand, chain, nodes, localDir, tipLength, stiffness, damping, gravity, radius, input)
 FA_SNAPSHOT_STRUCT(SpringColliderBinding, node, offset, radius, tail)
-inline bool snapshot_serial(const SpringBonesRuntime& v, const void* m) {
-    return m == &v.serial;
-}
+inline bool snapshot_serial(const SpringBonesRuntime& v, const void* m) { return m == &v.serial; }
 FA_SNAPSHOT_STRUCT(SpringBonesRuntime, chains, chainNames, lastOrigin, windAccel, started, warned, skeleton, strands,
                    colliderBindings, layoutBuilt, keyStiffness, keyDamping, keyGravity, keyChains, keyColliders, pose,
                    frame, worldColliders, asleep, serial, input, world)
-FA_SNAPSHOT_STRUCT(SpringBones2DRuntime, bones, restAngle, written, chain, input, colliderEntities, keyRoot, keyColliders,
-                   layoutBuilt, lastOrigin, started, warned, statusBones, statusActive, sceneEntities, sinceLookup)
+FA_SNAPSHOT_STRUCT(SpringBones2DRuntime, bones, restAngle, written, chain, input, colliderEntities, keyRoot,
+                   keyColliders, layoutBuilt, lastOrigin, started, warned, statusBones, statusActive, sceneEntities,
+                   sinceLookup)
 FA_SNAPSHOT_STRUCT(Puppet2DKey, value, position, rotation, scale)
 FA_SNAPSHOT_STRUCT(Puppet2DRuntime::Entry, param, slot, keys)
 FA_SNAPSHOT_STRUCT(Puppet2DRuntime::Slot, bone, base, written, delta)
-FA_SNAPSHOT_STRUCT(Puppet2DRuntime, entries, slots, key, built, hasProblems, sinceBuild, warned, registered, sceneEntities,
-                   systemCounts, releases)
+FA_SNAPSHOT_STRUCT(Puppet2DRuntime, entries, slots, key, built, hasProblems, sinceBuild, warned, registered,
+                   sceneEntities, systemCounts, releases)
 
 // ------------------------------------------------------------------------------------------------ characters --
 FA_SNAPSHOT_STRUCT(KitLayer, slot, item, ramp)
@@ -260,8 +257,8 @@ FA_SNAPSHOT_STRUCT(WeatherBed, clip, volume, bus)
 FA_SNAPSHOT_STRUCT(WeatherOutput, active, state, precipitation, kind, wetness, snowCover, puddles, lightningFlash, wind,
                    cloudCoverage, fogDensity, sunDim, beds, bedCount)
 FA_SNAPSHOT_STRUCT(WeatherOv, av, a)
-FA_SNAPSHOT_STRUCT(WeatherValues, cloudCoverage, cloudDensity, fogColor, wind, windSpeed, windGust, fogDensity, exposure,
-                   sunDim, precipitation, wetness, snowCover, puddles, lightning, kind)
+FA_SNAPSHOT_STRUCT(WeatherValues, cloudCoverage, cloudDensity, fogColor, wind, windSpeed, windGust, fogDensity,
+                   exposure, sunDim, precipitation, wetness, snowCover, puddles, lightning, kind)
 FA_SNAPSHOT_STRUCT(WeatherRuntime, seen, initialized, from, to, fromName, toName, blending, elapsed, duration, wetness,
                    snowCover, puddles, flash, lightAcc, lightThreshold, rngPick, rngLight, seedUsed, seededRemaining,
                    scheduleIndex, clock, lastWritten, doc, fromDoc, fromDocTried, docTried, docMtime, docSize,
@@ -290,15 +287,15 @@ FA_SNAPSHOT_STRUCT(ParticleSim::Event, kind, group, pos, vel, normal)
 FA_SNAPSHOT_STRUCT(ParticleEmitterState::GroupPalette, src, colors, valid)
 FA_SNAPSHOT_STRUCT(ParticleEmitterState, sim, seen, mesh, meshName, meshWarned, meshLimitsGen, palettes)
 FA_SNAPSHOT_STRUCT(MeshMaterial, name, color, texture, metallic, roughness, emissive, doubleSided, blend, clip,
-                   alphaCutoff, layers, metalRoughTexture, normalTexture, occlusionTexture, emissiveTexture, normalScale,
-                   occlusionStrength)
+                   alphaCutoff, layers, metalRoughTexture, normalTexture, occlusionTexture, emissiveTexture,
+                   normalScale, occlusionStrength)
 FA_SNAPSHOT_STRUCT(MaterialLayers, clearcoat, clearcoatRoughness, sheenColor, sheenRoughness, anisotropy,
                    anisotropyRotation, specular, specularColor, ior, transmission, thickness, attenuationColor,
                    attenuationDistance, hair, hairShift, hairSecondaryShift, hairSecondaryColor, hairWrap, hairFlowMap,
                    leafTransmission, leafTransmissionColor, leafBacklightFalloff)
 FA_SNAPSHOT_STRUCT(MeshSubmesh, material, start, count, part, quads)
-FA_SNAPSHOT_STRUCT(MeshData, positions, normals, uvs, uvs1, tangents, colors, windData, indices, submeshes, hasUvs, bmin,
-                   bmax)
+FA_SNAPSHOT_STRUCT(MeshData, positions, normals, uvs, uvs1, tangents, colors, windData, indices, submeshes, hasUvs,
+                   bmin, bmax)
 FA_SNAPSHOT_STRUCT(LevelRuntime, loadedDocument)
 FA_SNAPSHOT_STRUCT(WaterRippleRequest, x, z, radius, strength, water, time)
 
@@ -364,8 +361,8 @@ struct Access<ParticleSim> {
                subSpec_, subSpecValid_, problems_, reported_, counts_, events_, retries_, nextLinkSync_, trailPool_,
                freeSlots_, trailsInUse_, cdfSurface_, cdfTriangles_, cdf_] = s;
         return std::tie(particles, emitterTrail, everSpawned, rng_, seeded_, noiseSeed_, clock_, acc_, wasEmitting_,
-                        fresh_, prewarming_, pendingBurst_, subBudget_, haveLastPos_, lastPos_, emitterVel_, root_, env_,
-                        groups_, subSpec_, subSpecValid_, problems_, reported_, counts_, events_, retries_,
+                        fresh_, prewarming_, pendingBurst_, subBudget_, haveLastPos_, lastPos_, emitterVel_, root_,
+                        env_, groups_, subSpec_, subSpecValid_, problems_, reported_, counts_, events_, retries_,
                         nextLinkSync_, trailPool_, freeSlots_, trailsInUse_, cdfSurface_, cdfTriangles_, cdf_);
     }
     static constexpr const char* names =
@@ -382,9 +379,7 @@ template <class S>
 auto snapshot_tie(S& s) {
     return snap::Access<ParticleSim>::tie(s);
 }
-constexpr const char* snapshot_names(const ParticleSim*) {
-    return snap::Access<ParticleSim>::names;
-}
+constexpr const char* snapshot_names(const ParticleSim*) { return snap::Access<ParticleSim>::names; }
 
 namespace snap {
 

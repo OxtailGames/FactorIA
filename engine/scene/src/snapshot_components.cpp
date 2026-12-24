@@ -26,8 +26,8 @@ namespace {
 
 struct Member {
     const char* name;
-    void (*assign)(void* dst, const void* src);             // null: the destination keeps its own
-    void (*describe)(StateWriter& w, const void* object);   // null: not part of the state
+    void (*assign)(void* dst, const void* src);            // null: the destination keeps its own
+    void (*describe)(StateWriter& w, const void* object);  // null: not part of the state
 };
 
 using ComponentStates = std::map<std::string, std::vector<Member>, std::less<>>;
@@ -40,9 +40,9 @@ public:
     // State of the simulation: copied by a snapshot and part of the full hash.
     template <auto M>
     Registration& member(const char* name) {
-        members_.push_back({name,
-                            [](void* d, const void* s) { snap::assign(static_cast<C*>(d)->*M, static_cast<const C*>(s)->*M); },
-                            [](StateWriter& w, const void* o) { snap::describe(w, static_cast<const C*>(o)->*M); }});
+        members_.push_back(
+            {name, [](void* d, const void* s) { snap::assign(static_cast<C*>(d)->*M, static_cast<const C*>(s)->*M); },
+             [](StateWriter& w, const void* o) { snap::describe(w, static_cast<const C*>(o)->*M); }});
         return *this;
     }
     // What only saves work and is made again when it is found empty: the copy starts empty.
@@ -128,7 +128,9 @@ ComponentStates register_states() {
     Registration<BoneAttachment>(s, "BoneAttachment").member<&BoneAttachment::rt>("rt");
     Registration<Crowd>(s, "Crowd").member<&Crowd::rt>("rt");
     Registration<MotionMatcher>(s, "MotionMatcher").member<&MotionMatcher::rt>("rt");
-    Registration<Ragdoll>(s, "Ragdoll").member<&Ragdoll::warnedBones>("warnedBones").member<&Ragdoll::holdsSeen>("holdsSeen");
+    Registration<Ragdoll>(s, "Ragdoll")
+        .member<&Ragdoll::warnedBones>("warnedBones")
+        .member<&Ragdoll::holdsSeen>("holdsSeen");
     Registration<UiMeter>(s, "UiMeter")
         .member<&UiMeter::shownFill>("shownFill")
         .member<&UiMeter::shownOther>("shownOther")

@@ -70,7 +70,7 @@ struct TerrainCopy {
 // ---- the stores that list the runtime state behind a component's shared pointer ----
 template <class R>
 struct OwnedState {
-    std::vector<std::uint64_t> owners;       // in the store's order; 0 = the state of a component that is gone
+    std::vector<std::uint64_t> owners;        // in the store's order; 0 = the state of a component that is gone
     std::vector<std::unique_ptr<R>> orphans;  // the content of those, parallel to `owners`
 };
 
@@ -131,7 +131,8 @@ struct Access<MeshStore> {
                 const auto it = std::lower_bound(out.entries.begin(), out.entries.end(), id,
                                                  [](const MeshCopy& c, const std::string& k) { return c.id < k; });
                 if (it != out.entries.end() && it->id == id && it->data)
-                    next.push_back({id, it->data, it->version});  // copied, not moved: the search goes on over the old list
+                    next.push_back(
+                        {id, it->data, it->version});  // copied, not moved: the search goes on over the old list
                 else
                     next.push_back({id, nullptr, 0});
             }
@@ -526,13 +527,15 @@ void capture(const World& world, WorldSnapshot& out) {
 Result<void> restore(const WorldSnapshot& snapshot, World& world) {
     WorldSnapshot::Impl* s = SnapshotImplAccess::get(snapshot);
     if (!s || !s->filled)
-        return make_error("cannot restore: the WorldSnapshot holds nothing", "Call fa::capture(world, snapshot) first.");
+        return make_error("cannot restore: the WorldSnapshot holds nothing",
+                          "Call fa::capture(world, snapshot) first.");
     if (s->world != world.meshes().serial())
         return make_error("cannot restore: the WorldSnapshot was captured from another World",
                           "Restore it into the World it was captured from.");
     snap::trim_ground(world, s->state);
     s->voxels.clear();
-    world.each<VoxelVolume>([&](Entity e, VoxelVolume& v) { s->voxels.push_back({e.bits(), snap::voxel_meshes_key(v)}); });
+    world.each<VoxelVolume>(
+        [&](Entity e, VoxelVolume& v) { s->voxels.push_back({e.bits(), snap::voxel_meshes_key(v)}); });
     snap::Access<World>::restore(s->state, world, s->stamps);
     snap::Access<MeshStore>::restore(s->meshes, world.meshes());
     snap::Access<TerrainStore>::restore(s->terrains, world.terrain());

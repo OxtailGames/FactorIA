@@ -31,6 +31,7 @@
 #include "fa/scene/precipitation.h"
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/soft_body2d.h"
+#include "fa/scene/spline.h"
 #include "fa/scene/sprite_animator.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/terrain.h"
@@ -64,13 +65,15 @@ std::string read_source(const std::filesystem::path& file) {
         } else if (in.compare(i, 2, "/*") == 0) {
             const std::size_t end = in.find("*/", i + 2);
             i = end == std::string::npos ? in.size() : end + 1;
-        } else if (in[i] == '"' || (in[i] == '\'' && (i == 0 || !std::isalnum(static_cast<unsigned char>(in[i - 1]))))) {
+        } else if (in[i] == '"' ||
+                   (in[i] == '\'' && (i == 0 || !std::isalnum(static_cast<unsigned char>(in[i - 1]))))) {
             const char quote = in[i];
             for (++i; i < in.size() && in[i] != quote; ++i)
                 if (in[i] == '\\') ++i;
             out += "\"\"";
         } else if (in[i] == '#' && (i == 0 || in[i - 1] == '\n')) {
-            while (i < in.size() && (in[i] != '\n' || in[i - 1] == '\\' || (in[i - 1] == '\r' && in[i - 2] == '\\'))) ++i;
+            while (i < in.size() && (in[i] != '\n' || in[i - 1] == '\\' || (in[i - 1] == '\r' && in[i - 2] == '\\')))
+                ++i;
             out += '\n';
         } else {
             out += in[i];
@@ -233,8 +236,8 @@ std::vector<std::string> data_members(const std::string& body) {
 
 std::string scene_headers() {
     std::vector<std::filesystem::path> files;
-    for (const auto& f : std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) /
-                                                             "engine/scene/include/fa/scene"))
+    for (const auto& f :
+         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "engine/scene/include/fa/scene"))
         if (f.path().extension() == ".h") files.push_back(f.path());
     std::sort(files.begin(), files.end());
     std::string all;
@@ -253,7 +256,8 @@ void all_members(const std::string& source, const std::string& name, std::vector
 // "Terrain" is Terrain3D).
 std::map<std::string, std::string> registered_structs() {
     std::map<std::string, std::string> structs;
-    for (const auto& f : std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "engine/scene/src")) {
+    for (const auto& f :
+         std::filesystem::directory_iterator(std::filesystem::path(FA_REPO_ROOT) / "engine/scene/src")) {
         if (f.path().extension() != ".cpp") continue;
         const auto text = fs::read_text(f.path().generic_string());
         REQUIRE(text.ok());
@@ -287,13 +291,14 @@ TEST_CASE("snapshot: every member of a component is reflected or registered for 
                       "` in engine/scene/include, so its members cannot be checked");
         const std::vector<std::string> registered = snapshot_members(type->name);
         for (const std::string& m : members) {
-            const bool reflected = std::any_of(type->fields.begin(), type->fields.end(),
-                                               [&](const FieldInfo& f) { return f.name == m; });
+            const bool reflected =
+                std::any_of(type->fields.begin(), type->fields.end(), [&](const FieldInfo& f) { return f.name == m; });
             const bool listed = std::find(registered.begin(), registered.end(), m) != registered.end();
-            CHECK_MESSAGE((reflected || listed), "component ", type->name, " has a member `", m,
-                          "` that a World snapshot would lose: add Registration<", name, ">(s, \"", type->name,
-                          "\").member<&", name, "::", m, ">(\"", m,
-                          "\") (or .reset<> / .keep<>) to register_states() in engine/scene/src/snapshot_components.cpp");
+            CHECK_MESSAGE(
+                (reflected || listed), "component ", type->name, " has a member `", m,
+                "` that a World snapshot would lose: add Registration<", name, ">(s, \"", type->name, "\").member<&",
+                name, "::", m, ">(\"", m,
+                "\") (or .reset<> / .keep<>) to register_states() in engine/scene/src/snapshot_components.cpp");
             ++checked;
         }
     }
@@ -302,7 +307,8 @@ TEST_CASE("snapshot: every member of a component is reflected or registered for 
 
 TEST_CASE("snapshot: the member reader sees the members of a struct") {
     const ClassText c = find_class(
-        "struct B { int base = 0; }; struct X; struct X : public B { enum E { A }; std::array<int, (2 + 1)> a[2] = {};\n"
+        "struct B { int base = 0; }; struct X; struct X : public B { enum E { A }; std::array<int, (2 + 1)> a[2] = "
+        "{};\n"
         "  std::shared_ptr<int> p, q; void f(int x) { int local; } static int s; bool operator==(const X&) const;\n"
         "  struct N { int inner; } nested; float g{1.0f}; };",
         "X");
@@ -325,15 +331,16 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
         // the machine's or the watcher's, not the simulation's
         "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "tooltip_", "rtl_",
         "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_"};
-    const std::vector<std::string> impl = {
-        // copied
-        "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending", "layoutOffsets", "motionPoses",
-        "boneFrames", "boneDependents",
-        // caches and their locks
-        "revClock", "hstate", "hworld", "hlock", "hchain", "hversion", "infoPool", "transformPool",
-        // whoever watches the World
-        "observers", "removalObservers", "nextObserver", "flushing"};
-    const auto check = [](const std::vector<std::string>& found, const std::vector<std::string>& known, const char* of) {
+    const std::vector<std::string> impl = {// copied
+                                           "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending",
+                                           "layoutOffsets", "motionPoses", "boneFrames", "boneDependents",
+                                           // caches and their locks
+                                           "revClock", "hstate", "hworld", "hlock", "hchain", "hversion", "infoPool",
+                                           "transformPool",
+                                           // whoever watches the World
+                                           "observers", "removalObservers", "nextObserver", "flushing"};
+    const auto check = [](const std::vector<std::string>& found, const std::vector<std::string>& known,
+                          const char* of) {
         REQUIRE(found.size() > 10);
         for (const std::string& m : found)
             CHECK_MESSAGE(std::find(known.begin(), known.end(), m) != known.end(), of, "::", m,
@@ -374,8 +381,9 @@ struct Project {
         clear_vfx_cache();
         clear_timeline_cache();
         std::error_code ec;
-        std::filesystem::copy_file(
-            std::filesystem::path(FA_REPO_ROOT) / "engine/render/tests/data/skinned_two_bone.gltf", dir / "rig.gltf", ec);
+        std::filesystem::copy_file(std::filesystem::path(FA_REPO_ROOT) /
+                                       "engine/render/tests/data/skinned_two_bone.gltf",
+                                   dir / "rig.gltf", ec);
         REQUIRE_FALSE(ec);
         write("base.anim.json", R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
             {"bone":"Tip","channel":"rotation","keys":[{"t":0,"value":[0,0,0]},{"t":0.5,"value":[0,0,60]},
@@ -416,7 +424,7 @@ struct Stage {
     Project project;
     World world;
     Entity hero, child, bone0, bone2, puppet, sprite, sky, talk, show, mover, camera, ground, blocks, soft, counter,
-        emitter;
+        emitter, crowd, cart;
     std::string mesh;
     DialogueHost talkHost;
     VfxHost vfxHost;
@@ -503,6 +511,11 @@ struct Stage {
         patch(world.add<ParticleEmitter>(emitter), "ParticleEmitter",
               R"({"rate":90,"lifetime":0.5,"speed":40,"maxParticles":100,"spread":180})");
 
+        crowd = world.create("crowd", "crowd");
+        world.add<Crowd>(crowd);
+        cart = world.create("cart", "cart");
+        world.add<SplineFollower>(cart).speed = 3.0f;
+
         MeshInput triangle;
         triangle.positions = {0, 0, 0, 1, 0, 0, 0, 1, 0};
         mesh = world.meshes().create(triangle).value();
@@ -567,6 +580,22 @@ struct Stage {
         n.elapsed += dt;
         n.shown = n.shown + 3;
         world.get<UiMeter>(counter)->shownFill += dt;
+
+        // The systems of crowds and spline followers live above this module: what they keep is written the same way.
+        CrowdRuntime& agents = world.get<Crowd>(crowd)->rt;
+        if (frame % 7 == 0 && agents.position.size() < 12) {
+            agents.position.push_back({float(world.rng().range(-5.0, 5.0)), 0, 0});
+            agents.velocity.push_back({});
+            agents.alive.push_back(1);
+            ++agents.version;
+        }
+        for (std::size_t i = 0; i < agents.position.size(); ++i) {
+            agents.velocity[i].x += float(world.rng().range(-1.0, 1.0));
+            agents.position[i].x += agents.velocity[i].x * dt;
+        }
+        SplineFollower& follower = *world.get<SplineFollower>(cart);
+        follower.distance += float(follower.direction) * follower.speed * dt;
+        if (follower.distance > 1.0f || follower.distance < 0.0f) follower.direction = -follower.direction;
 
         auto heights = world.terrain().heights(world, ground);
         REQUIRE(heights);
@@ -666,6 +695,9 @@ TEST_CASE("snapshot: the full hash sees runtime state, and the first difference 
     changed("NumberCounter.elapsed", [&] { w.get<NumberCounter>(s.counter)->elapsed += 1; });
     changed("Puppet2D.rt", [&] { w.get<Puppet2D>(s.puppet)->rt->sinceBuild += 1; });
     changed("SoftBody2D.rt.points", [&] { w.get<SoftBody2D>(s.soft)->rt.points[0].x += 1; });
+    changed("Crowd.rt.velocity", [&] { w.get<Crowd>(s.crowd)->rt.velocity.at(0).z += 1; });
+    changed("SplineFollower.direction",
+            [&] { w.get<SplineFollower>(s.cart)->direction = -w.get<SplineFollower>(s.cart)->direction; });
     changed("rng", [&] { w.rng().next_u32(); });
     changed("frame", [&] { w.advance_clock(kDt); });
     changed("Transform.position", [&] { w.get<Transform>(s.mover)->position.y += 1; });

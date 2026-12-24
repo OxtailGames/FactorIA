@@ -82,8 +82,8 @@ private:
     std::vector<std::uint32_t> posByEntity_;  // entity.index -> position in order_ (kNone if absent)
     std::size_t count_ = 0;
     std::size_t tombstones_ = 0;
-    std::uint32_t walking_ = 0;     // walks in progress: compaction waits for 0
-    std::uint32_t generation_ = 0;  // bumped by clear() and mirror(): a walk in progress ends
+    std::uint32_t walking_ = 0;                      // walks in progress: compaction waits for 0
+    std::uint32_t generation_ = 0;                   // bumped by clear() and mirror(): a walk in progress ends
     std::vector<Entity> mineBySlot_, theirsBySlot_;  // scratch of mirror()
 };
 

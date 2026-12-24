@@ -28,16 +28,14 @@
 
 // Lists the members of `Type`, all of them in declaration order. Use it at namespace fa scope (the functions are found by
 // argument-dependent lookup). The structured binding does not compile when the number of names is not the number of members.
-#define FA_SNAPSHOT_STRUCT(Type, ...)                             \
-    template <class S>                                            \
-        requires std::is_same_v<std::remove_const_t<S>, Type>     \
-    auto snapshot_tie(S& s) {                                     \
-        auto& [__VA_ARGS__] = s;                                  \
-        return std::tie(__VA_ARGS__);                             \
-    }                                                             \
-    constexpr const char* snapshot_names(const Type*) {           \
-        return #__VA_ARGS__;                                      \
-    }
+#define FA_SNAPSHOT_STRUCT(Type, ...)                                                                                  \
+    template <class S>                                                                                                 \
+        requires std::is_same_v<std::remove_const_t<S>, Type>                                                          \
+    auto snapshot_tie(S& s) {                                                                                          \
+        auto& [__VA_ARGS__] = s;                                                                                       \
+        return std::tie(__VA_ARGS__);                                                                                  \
+    }                                                                                                                  \
+    constexpr const char* snapshot_names(const Type*) { return #__VA_ARGS__; }
 
 namespace fa::snap {
 
@@ -135,9 +133,9 @@ concept Tied = requires(T& t) { snapshot_tie(t); };
 
 // Types made of floats (or of one kind of number) with no padding between or after them: their bytes are their value.
 template <class T>
-inline constexpr bool kFlat = std::is_same_v<T, Vec2> || std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4> ||
-                              std::is_same_v<T, Quat> || std::is_same_v<T, Mat4> || std::is_same_v<T, Color> ||
-                              std::is_same_v<T, Rect> || std::is_same_v<T, DVec3>;
+inline constexpr bool kFlat =
+    std::is_same_v<T, Vec2> || std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4> || std::is_same_v<T, Quat> ||
+    std::is_same_v<T, Mat4> || std::is_same_v<T, Color> || std::is_same_v<T, Rect> || std::is_same_v<T, DVec3>;
 
 template <class T>
 struct IsVector : std::false_type {};
@@ -285,20 +283,19 @@ void describe(StateWriter& w, const T& v) {
         const std::string_view names = snapshot_names(static_cast<const T*>(nullptr));
         const auto members = snapshot_tie(v);
         [&]<std::size_t... I>(std::index_sequence<I...>) {
-            ((
-                 [&] {
-                     const auto scope = w.field(detail::nth_name(names, I));
-                     // snapshot_serial(v, member), where a struct has one, says which members are StateWriter::serial's.
-                     if constexpr (std::is_same_v<std::remove_cvref_t<std::tuple_element_t<I, decltype(members)>>,
-                                                  std::uint64_t> &&
-                                   requires { snapshot_serial(v, static_cast<const void*>(nullptr)); }) {
-                         if (snapshot_serial(v, &std::get<I>(members))) {
-                             w.serial(std::get<I>(members));
-                             return;
-                         }
+            (([&] {
+                 const auto scope = w.field(detail::nth_name(names, I));
+                 // snapshot_serial(v, member), where a struct has one, says which members are StateWriter::serial's.
+                 if constexpr (std::is_same_v<std::remove_cvref_t<std::tuple_element_t<I, decltype(members)>>,
+                                              std::uint64_t> &&
+                               requires { snapshot_serial(v, static_cast<const void*>(nullptr)); }) {
+                     if (snapshot_serial(v, &std::get<I>(members))) {
+                         w.serial(std::get<I>(members));
+                         return;
                      }
-                     describe(w, std::get<I>(members));
-                 }()),
+                 }
+                 describe(w, std::get<I>(members));
+             }()),
              ...);
         }(std::make_index_sequence<std::tuple_size_v<decltype(members)>>{});
     } else if constexpr (std::is_same_v<T, bool>) {
@@ -398,7 +395,8 @@ void describe(StateWriter& w, const T& v) {
         w.count(v.size());
         for (const auto& value : v) describe(w, value);
     } else {
-        static_assert(sizeof(T) == 0, "no way to hash this type: list it with FA_SNAPSHOT_STRUCT or specialise snap::Custom");
+        static_assert(sizeof(T) == 0,
+                      "no way to hash this type: list it with FA_SNAPSHOT_STRUCT or specialise snap::Custom");
     }
 }
 
