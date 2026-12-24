@@ -65,6 +65,8 @@ Address from_sockaddr(const sockaddr_storage& in) {
 }
 
 bool set_up(SOCKET s) {
+    // A child process the engine starts (with inherited handles) must not keep the port taken.
+    (void)SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
     u_long nonBlocking = 1;
     return ioctlsocket(s, static_cast<long>(FIONBIO), &nonBlocking) == 0;
 }
@@ -82,7 +84,8 @@ public:
         const int size = int(std::min<std::size_t>(data.size(), 1u << 20));
         const int n = ::send(fd_, reinterpret_cast<const char*>(data.data()), size, 0);
         if (n != SOCKET_ERROR) return std::ptrdiff_t(n);
-        return WSAGetLastError() == WSAEWOULDBLOCK ? 0 : -1;
+        const int error = WSAGetLastError();
+        return error == WSAEWOULDBLOCK || error == WSAENOBUFS ? 0 : -1;  // no buffer space: later, not never
     }
 
     bool read(std::vector<u8>& data, std::size_t maxBytes) override {

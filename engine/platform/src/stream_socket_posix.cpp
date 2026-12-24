@@ -86,7 +86,8 @@ public:
     std::ptrdiff_t write(std::span<const u8> data) override {
         const auto n = ::send(fd_, data.data(), data.size(), kSendFlags);
         if (n >= 0) return std::ptrdiff_t(n);
-        return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR ? 0 : -1;
+        // ENOBUFS: no buffer space: later, not never.
+        return errno == EWOULDBLOCK || errno == EAGAIN || errno == EINTR || errno == ENOBUFS ? 0 : -1;
     }
 
     bool read(std::vector<u8>& data, std::size_t maxBytes) override {

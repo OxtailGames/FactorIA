@@ -149,6 +149,8 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
     const bool v4 = bind.family == Address::Family::IPv4;
     const SOCKET s = ::socket(v4 ? AF_INET : AF_INET6, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return make_error(os_error("open a socket for", bind));
+    // A child process the engine starts (with inherited handles) must not keep the port taken.
+    (void)SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0);
     u_long nonBlocking = 1;
     if (ioctlsocket(s, static_cast<long>(FIONBIO), &nonBlocking) != 0) {
         const std::string message = os_error("set up the socket for", bind);
