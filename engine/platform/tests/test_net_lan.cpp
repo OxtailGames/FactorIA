@@ -384,8 +384,7 @@ TEST_CASE("net: the address a browser shows stays while it answers") {
         w.run(0.1);
         CHECK(w.browser->hosts()[0].address == first);
     }
-    w.net.set_intercept(
-        [&](const Address& from, const Address&, std::vector<u8>&) { return !from.same_host(first); });
+    w.net.set_intercept([&](const Address& from, const Address&, std::vector<u8>&) { return !from.same_host(first); });
     w.run(4.5);
     REQUIRE(w.browser->hosts().size() == 1);
     CHECK_FALSE(w.browser->hosts()[0].address.same_host(first));

@@ -283,7 +283,8 @@ TEST_CASE("sign.macos appStore: the sandbox asks for the network the game declar
     CHECK(lan.value(client, false));
     CHECK(lan.value(server, false));
     // The game's own word wins.
-    const Json off = signed_with(R"({"lan": true})", R"({"entitlements": {"com.apple.security.network.server": false}})");
+    const Json off =
+        signed_with(R"({"lan": true})", R"({"entitlements": {"com.apple.security.network.server": false}})");
     CHECK(off.value(client, false));
     CHECK_FALSE(off.value(server, true));
 }

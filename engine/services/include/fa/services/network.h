@@ -32,7 +32,7 @@ struct NetworkPolicy {
         hosts;            // lower case, as written: "api.example.com", "*.example.com", "localhost", "127.0.0.1", "::1"
     std::string purpose;  // one sentence for the privacy notice; optional
     bool lan = false;     // the game looks for players on the local network (fa/platform/net/lan.h)
-    std::string lanPurpose;  // ...and what an Apple system tells the player then; "" = the engine's sentence
+    std::string lanPurpose;       // ...and what an Apple system tells the player then; "" = the engine's sentence
     bool lanIosMulticast = true;  // ...and an iOS export asks for Apple's multicast entitlement
     bool declared() const { return !hosts.empty(); }
     // True when `host` (lower case, no port, IPv6 without brackets) is covered by an entry.

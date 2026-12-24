@@ -252,9 +252,8 @@ TEST_CASE("relay: a hitch of seconds keeps the room, the places and the direct p
     End& client = w.join(code);
     REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
     const PeerId peer = w.seen(server);
-    REQUIRE(w.until([&] {
-        return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct;
-    }));
+    REQUIRE(w.until(
+        [&] { return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct; }));
     w.run(2);
     const auto kept = [&] {
         CHECK(server.t->room_code() == code);
@@ -283,9 +282,7 @@ TEST_CASE("relay: a hitch of seconds keeps the room, the places and the direct p
         w.run(5);
         stopped->stalled = false;
         CHECK(w.until(
-            [&] {
-                return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct;
-            },
+            [&] { return server.t->route(peer) == RelayRoute::Direct && client.t->route(1) == RelayRoute::Direct; },
             3));
         w.run(1);
         CHECK(w.talk(server, client, peer, stopped == &server ? "after the host" : "after the client"));
@@ -359,8 +356,7 @@ TEST_CASE("relay: a player who comes back is not refused for what others behind 
     REQUIRE(made.type == relay::Type::Welcome);
     REQUIRE(player.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
     Raw neighbour(w, "10.2.0.1:4001");
-    for (int i = 0; i < 2; ++i)
-        CHECK(refusal(neighbour.ask(relay::Type::Join, "BCDFG", 9)) == relay::Denial::NoRoom);
+    for (int i = 0; i < 2; ++i) CHECK(refusal(neighbour.ask(relay::Type::Join, "BCDFG", 9)) == relay::Denial::NoRoom);
     CHECK(refusal(neighbour.ask(relay::Type::Join, made.code, 9)) == relay::Denial::TooManyTries);
     Raw again(w, "10.2.0.1:4002");
     CHECK(again.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
@@ -474,9 +470,8 @@ TEST_CASE("relay: a host puts the parts of the list together") {
                })) == players.size();
     }));
     for (const PeerId peer : server.t->peers()) REQUIRE(server.t->send(peer, bytes("all"), {}).ok());
-    CHECK(w.until([&] {
-        return std::all_of(players.begin(), players.end(), [](const End* e) { return e->has("all"); });
-    }));
+    CHECK(w.until(
+        [&] { return std::all_of(players.begin(), players.end(), [](const End* e) { return e->has("all"); }); }));
 }
 
 TEST_CASE("relay: a client refused while its host is away asks less and less often") {

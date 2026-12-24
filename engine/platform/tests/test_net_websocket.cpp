@@ -397,8 +397,8 @@ TEST_CASE("net: a WebSocket server limits connections per address, behind a prox
     CHECK(b.second == yes);
     // Once, and only for an address a terminator of one's own could have, the log says what to do if it is one.
     int told = 0;
-    const int sink = add_log_sink(
-        [&](const LogEntry& e) { told += e.message.find("trustedProxies") != std::string::npos ? 1 : 0; });
+    const int sink =
+        add_log_sink([&](const LogEntry& e) { told += e.message.find("trustedProxies") != std::string::npos ? 1 : 0; });
     CHECK(open("10.0.0.2:0", "").second == tooMany);
     CHECK(open("10.0.0.2:0", "").second == tooMany);
     remove_log_sink(sink);

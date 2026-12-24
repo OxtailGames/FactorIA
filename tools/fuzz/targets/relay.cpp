@@ -187,7 +187,8 @@ void relay_at_a_link(const std::vector<Datagram>& input, bool host) {
     }};
     RelayOptions options;
     if (!host) options.code = "BCDFGH";
-    auto made = host ? host_via_relay(options, identity, {}, dialer) : join_via_relay(options, std::nullopt, {}, dialer);
+    auto made =
+        host ? host_via_relay(options, identity, {}, dialer) : join_via_relay(options, std::nullopt, {}, dialer);
     if (!made.ok()) fa::fuzz::fail("a link cannot start");
     u64 now = 1'000'000;
     u64 session = 0;
@@ -207,8 +208,10 @@ void relay_at_a_link(const std::vector<Datagram>& input, bool host) {
         if (relay::decode(d.bytes, m)) {
             if ((d.flags & 2) != 0) {
                 m.nonce = m.type == relay::Type::PunchAck ? wire.punch : wire.nonce;
-                if (m.type == relay::Type::Welcome) session = m.session;
-                else m.session = session;
+                if (m.type == relay::Type::Welcome)
+                    session = m.session;
+                else
+                    m.session = session;
             }
             if ((d.flags & 4) != 0) {
                 if (m.type == relay::Type::Punch || m.type == relay::Type::PunchAck) m.token = token;

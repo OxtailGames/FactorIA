@@ -79,7 +79,7 @@ struct Message {
     u32 list = 0;         // Peers: which list this is a part of; a later one has a higher number
     u8 part = 0, parts = 1;
     std::vector<PeerEntry> peers;  // Peers: at most kPeersPerPart
-    std::span<const u8> payload;  // Data: points into the decoded bytes
+    std::span<const u8> payload;   // Data: points into the decoded bytes
 };
 
 // Replaces `out`.

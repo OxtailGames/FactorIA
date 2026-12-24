@@ -68,16 +68,15 @@ void ask_local_network_permission() {
     const auto failed = [env] { return android_clear_exception(env); };
     jclass activityClass = env->GetObjectClass(activity->clazz);
     jstring name = env->NewStringUTF("android.permission.ACCESS_LOCAL_NETWORK");
-    jmethodID check = failed() || !name
-                          ? nullptr
-                          : env->GetMethodID(activityClass, "checkSelfPermission", "(Ljava/lang/String;)I");
+    jmethodID check =
+        failed() || !name ? nullptr : env->GetMethodID(activityClass, "checkSelfPermission", "(Ljava/lang/String;)I");
     const bool granted = !failed() && check && env->CallIntMethod(activity->clazz, check, name) == 0;
     if (!failed() && check && !granted) {
         jclass stringClass = env->FindClass("java/lang/String");
         jobjectArray names = failed() || !stringClass ? nullptr : env->NewObjectArray(1, stringClass, name);
-        jmethodID request =
-            failed() || !names ? nullptr
-                               : env->GetMethodID(activityClass, "requestPermissions", "([Ljava/lang/String;I)V");
+        jmethodID request = failed() || !names
+                                ? nullptr
+                                : env->GetMethodID(activityClass, "requestPermissions", "([Ljava/lang/String;I)V");
         if (!failed() && request) {
             env->CallVoidMethod(activity->clazz, request, names, jint(0x4c41));  // nobody reads the answer's code
             failed();

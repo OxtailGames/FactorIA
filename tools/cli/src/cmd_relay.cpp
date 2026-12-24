@@ -32,7 +32,8 @@ Command make_relay_command() {
         "\"host:7778\") or, on the web, over WebSocket (\"wss://host\", with a TLS terminator in front of port 7779).\n"
         "What it passes on is sealed between the players: when the clients pin the host's key (serverKey), the relay\n"
         "cannot read or change it. With a token (--token-env, --token-file, or the environment variable\n"
-        "FACTORIA_RELAY_TOKEN when neither is given) only a host that knows it makes rooms. Listening on anything but 127.0.0.1 or ::1 is the `publish` capability of the command; the\n"
+        "FACTORIA_RELAY_TOKEN when neither is given) only a host that knows it makes rooms. Listening on anything but "
+        "127.0.0.1 or ::1 is the `publish` capability of the command; the\n"
         "CLI user has it.";
     c.flags = {
         {"host", "ADDR", "IP address to listen on (default 127.0.0.1; 0.0.0.0 = every IPv4; * = IPv4 and IPv6)."},

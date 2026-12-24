@@ -121,7 +121,8 @@ struct Refresh {
 
 class HostImpl final : public Host {
 public:
-    HostImpl(std::string gameId, Advert advert, u64 id) : gameId_(std::move(gameId)), advert_(std::move(advert)), id_(id) {}
+    HostImpl(std::string gameId, Advert advert, u64 id)
+        : gameId_(std::move(gameId)), advert_(std::move(advert)), id_(id) {}
 
     // Sockets of the caller: answered on as they are.
     void use(std::vector<std::unique_ptr<DatagramSocket>> sockets) {
@@ -301,9 +302,8 @@ private:
     void refresh(bool all) {
         std::vector<NetworkInterface> cards = system_.cards();
         // IPv4 first: the IPv6 address that every virtual card has must not push the Wi-Fi out of the links.
-        std::stable_partition(cards.begin(), cards.end(), [](const NetworkInterface& c) {
-            return c.address.family == Address::Family::IPv4;
-        });
+        std::stable_partition(cards.begin(), cards.end(),
+                              [](const NetworkInterface& c) { return c.address.family == Address::Family::IPv4; });
         std::vector<Asking> next;
         for (const NetworkInterface& card : cards) {
             if (next.size() >= kMaxLinks) break;

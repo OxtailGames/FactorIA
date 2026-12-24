@@ -95,8 +95,8 @@ TEST_CASE("export ios: network.lan writes the local network reason and the multi
         const std::string file = (stdfs::path(proj) / "factoria.json").generic_string();
         auto project = load_json_file(file);
         REQUIRE(project.ok());
-        (*project)["network"] = Json::object(
-            {{"lan", true}, {"lanIosMulticast", multicast}, {"purpose", "Only for the privacy policy."}});
+        (*project)["network"] =
+            Json::object({{"lan", true}, {"lanIosMulticast", multicast}, {"purpose", "Only for the privacy policy."}});
         testing::write_all(file, dump_json(*project));
         auto r = export_ios(proj, tmp);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
