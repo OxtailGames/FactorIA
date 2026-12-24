@@ -42,9 +42,9 @@ const char* kScene = R"({"format":"factoria.scene/1","settings":{"gravity3D":[0,
   {"id":"hero","components":{"Transform":{"position":[3,1,0]},"MeshRenderer":{"mesh":"models/hero.gltf"},
       "Animator":{},"Ragdoll":{"state":"ragdoll"}},"children":[
     {"id":"hips","components":{"Transform":{},"BoneAttachment":{"bone":"Root","offset":[0,0.5,0]},
-        "RigidBody3D":{"type":"kinematic"},"Collider3D":{"shape":"sphere","radius":0.3,"noCollideGroup":"ragdoll:hero"}}},
+        "RigidBody3D":{},"Collider3D":{"shape":"sphere","radius":0.3,"noCollideGroup":"ragdoll:hero"}}},
     {"id":"chest","components":{"Transform":{},"BoneAttachment":{"bone":"Tip","offset":[0,0.5,0]},
-        "RigidBody3D":{"type":"kinematic"},"Collider3D":{"shape":"sphere","radius":0.3,"noCollideGroup":"ragdoll:hero"}}}]},
+        "RigidBody3D":{},"Collider3D":{"shape":"sphere","radius":0.3,"noCollideGroup":"ragdoll:hero"}}}]},
   {"id":"car","components":{"Transform":{"position":[8,0,8]},"RigidBody3D":{"mass":900},
       "Collider3D":{"size":[1.8,0.8,4],"offset":[0,0.8,0]},"Vehicle":{"throttle":0.6,"steer":0.2}},"children":[
     {"id":"w0","components":{"Transform":{"position":[-0.9,0.35,-1.4]},"Wheel":{}}},
