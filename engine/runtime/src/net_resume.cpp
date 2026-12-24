@@ -2,6 +2,7 @@
 // secret with its Welcome and keeps the place of one whose connection was lost, its number and its entities with it,
 // for ServerOptions::reconnectSeconds; the client connects again by itself and shows the secret. A client that left on
 // purpose, was refused or broke the protocol is not waited for.
+#include <algorithm>
 #include <span>
 
 #include "fa/core/crypto.h"

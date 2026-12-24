@@ -79,6 +79,7 @@ void handshake_as_client(Game& game, Transport& from, PeerId server) {
         hello.str(c.name);
         hello.bits(c.hash, 64);
     }
+    hello.flag(false);  // not coming back for a lost place
     send(game, from, server, hello.data());
     BitWriter ready;
     ready.u8(2);
@@ -97,6 +98,7 @@ void handshake_as_server(Game& game, Transport& from, PeerId client) {
     welcome.bits(impl.netRoster.hash, 64);
     welcome.f64(impl.fixedDt);
     welcome.flag(false);
+    welcome.varuint(0);  // no place is kept for a lost connection
     send(game, from, client, welcome.data());
 }
 

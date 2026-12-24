@@ -1,5 +1,6 @@
 #include "net_lobby.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <deque>
