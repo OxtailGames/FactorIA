@@ -129,7 +129,8 @@ TEST_CASE("xr manifest: what is wrong is said with its place") {
         CHECK(error(std::string(R"({"file_format_version":"1.0.0","runtime":{"library_path":"r","functions":)") +
                     functions + "}}")
                   .find("/runtime/functions") != std::string::npos);
-    error(std::string(100000, '['));
+    error(std::string(60000, '['));   // deep, and under the size limit
+    error(std::string(100000, '['));  // over it
 }
 
 TEST_CASE("xr manifest: a file that is too big, a folder or nothing") {

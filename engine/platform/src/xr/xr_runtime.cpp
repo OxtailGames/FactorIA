@@ -207,15 +207,15 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
     // 1.1 when the runtime has it (it brings LOCAL_FLOOR), else 1.0, which is all the engine needs.
     rt->apiVersion = make_version(1, version_minor(answer.runtimeApiVersion) >= 1 ? 1 : 0, 0);
     create.applicationInfo.apiVersion = rt->apiVersion;
-    XrInstance instance{};
-    r = rt->api.xrCreateInstance(&create, &instance);
+    XrInstance made{};
+    r = rt->api.xrCreateInstance(&create, &made);
     if (r == XR_ERROR_API_VERSION_UNSUPPORTED && version_minor(rt->apiVersion) != 0) {
         rt->apiVersion = make_version(1, 0, 0);
         create.applicationInfo.apiVersion = rt->apiVersion;
-        r = rt->api.xrCreateInstance(&create, &instance);
+        r = rt->api.xrCreateInstance(&create, &made);
     }
     if (!succeeded(r)) return rt->failure("xrCreateInstance", r);
-    rt->instance = instance;
+    rt->instance = made;
 
     // xrDestroyInstance first: from here on the destructor can undo the instance.
     rt->api.xrDestroyInstance = reinterpret_cast<PFN_xrDestroyInstance>(rt->lookup("xrDestroyInstance"));
@@ -225,7 +225,7 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
 
     XrInstanceProperties about{};
     about.type = XR_TYPE_INSTANCE_PROPERTIES;
-    r = rt->api.xrGetInstanceProperties(instance, &about);
+    r = rt->api.xrGetInstanceProperties(made, &about);
     if (!succeeded(r)) return rt->failure("xrGetInstanceProperties", r);
     if (std::string said = runtime_text(about.runtimeName, XR_MAX_RUNTIME_NAME_SIZE); !said.empty())
         rt->name = std::move(said);

@@ -69,6 +69,7 @@ TEST_CASE("xr commands: xr.info says what the runtime and the headset offer, and
     Engine engine;
     std::string err;
     REQUIRE_MESSAGE(engine.init(p.config(), nullptr, &err), err);
+    REQUIRE(engine.commands().info("xr.info") != nullptr);
     CHECK(engine.commands().info("xr.info")->readOnly);
     CHECK(runtime.calls("xrCreateInstance") == 0);  // a game that does not ask opens nothing
 

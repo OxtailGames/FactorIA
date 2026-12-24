@@ -44,8 +44,8 @@ struct Registry {
 };
 
 Registry& registry() {
-    static Registry r;
-    return r;
+    static Registry* r = new Registry;  // never destroyed: a session of static life may end after it
+    return *r;
 }
 
 std::filesystem::path manifest_to_use(const std::filesystem::path& given) {
@@ -349,9 +349,9 @@ public:
             binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime}, layers_);
         const XrResult r = submit(layers_);
         if (succeeded(r)) return {};
-        const Error error = rt_->failure("xrEndFrame", r);
+        Error why = rt_->failure("xrEndFrame", r);
         on_failure("xrEndFrame", r);
-        return error;
+        return why;
     }
 
     SessionState state() const override { return state_; }
@@ -398,17 +398,17 @@ private:
         blend_ = system->blend;
         if (Result<void> r = binding_->requirements(*rt_, system->id); !r) return r.error();
 
-        XrSessionCreateInfo create{};
-        create.type = XR_TYPE_SESSION_CREATE_INFO;
-        create.next = binding_->session_binding();
-        create.systemId = system->id;
-        XrResult r = rt_->api.xrCreateSession(rt_->instance, &create, &session_);
+        XrSessionCreateInfo sessionInfo{};
+        sessionInfo.type = XR_TYPE_SESSION_CREATE_INFO;
+        sessionInfo.next = binding_->session_binding();
+        sessionInfo.systemId = system->id;
+        XrResult r = rt_->api.xrCreateSession(rt_->instance, &sessionInfo, &session_);
         if (!succeeded(r)) {
             session_ = XrSession{};
             return rt_->failure("xrCreateSession", r);
         }
+        bound_ = true;  // session_ending is called also when what follows fails half way
         if (Result<void> s = create_spaces(options.origin); !s) return s;
-        bound_ = true;  // session_ending is called also when session_created fails half way
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -416,28 +416,28 @@ private:
         Result<std::vector<XrReferenceSpaceType>> types = query_spaces(*rt_, session_, info_);
         if (!types) return types.error();
         spaceTypes_ = *types;
-        constexpr XrReferenceSpaceType floor = XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR,
-                                       stage = XR_REFERENCE_SPACE_TYPE_STAGE, local = XR_REFERENCE_SPACE_TYPE_LOCAL;
-        std::array<XrReferenceSpaceType, 3> order{floor, stage, local};
-        if (wanted == OriginSpace::Stage) order = {stage, floor, local};
-        if (wanted == OriginSpace::Local) order = {local, local, local};
-        XrReferenceSpaceType chosen = local;  // every runtime has it
+        constexpr XrReferenceSpaceType onFloor = XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR,
+                                       onStage = XR_REFERENCE_SPACE_TYPE_STAGE, seated = XR_REFERENCE_SPACE_TYPE_LOCAL;
+        std::array<XrReferenceSpaceType, 3> order{onFloor, onStage, seated};
+        if (wanted == OriginSpace::Stage) order = {onStage, onFloor, seated};
+        if (wanted == OriginSpace::Local) order = {seated, seated, seated};
+        XrReferenceSpaceType chosen = seated;  // every runtime has it
         for (XrReferenceSpaceType type : order)
             if (offers(spaceTypes_, type)) {
                 chosen = type;
                 break;
             }
-        XrReferenceSpaceCreateInfo create{};
-        create.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
-        create.referenceSpaceType = chosen;
-        create.poseInReferenceSpace = identity_pose();
-        XrResult r = rt_->api.xrCreateReferenceSpace(session_, &create, &origin_);
+        XrReferenceSpaceCreateInfo spaceInfo{};
+        spaceInfo.type = XR_TYPE_REFERENCE_SPACE_CREATE_INFO;
+        spaceInfo.referenceSpaceType = chosen;
+        spaceInfo.poseInReferenceSpace = identity_pose();
+        XrResult r = rt_->api.xrCreateReferenceSpace(session_, &spaceInfo, &origin_);
         if (!succeeded(r)) return rt_->failure("xrCreateReferenceSpace", r);
-        create.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
-        r = rt_->api.xrCreateReferenceSpace(session_, &create, &head_);
+        spaceInfo.referenceSpaceType = XR_REFERENCE_SPACE_TYPE_VIEW;
+        r = rt_->api.xrCreateReferenceSpace(session_, &spaceInfo, &head_);
         if (!succeeded(r)) return rt_->failure("xrCreateReferenceSpace", r);
         info_.originSpace = space_name(chosen);
-        info_.floorOrigin = chosen != local;
+        info_.floorOrigin = chosen != seated;
         query_bounds(*rt_, session_, spaceTypes_, info_);
         return {};
     }
@@ -461,8 +461,8 @@ private:
         }
     }
 
-    void on_session_state(XrSessionState state) {
-        switch (state) {
+    void on_session_state(XrSessionState now) {
+        switch (now) {
             case XR_SESSION_STATE_IDLE:
                 if (!stopRequested_) set_state(SessionState::Waiting);  // the headset sleeps, or was just created
                 break;
@@ -518,15 +518,15 @@ private:
         XrView blank{};
         blank.type = XR_TYPE_VIEW;
         views_.fill(blank);
-        XrViewLocateInfo info{};
-        info.type = XR_TYPE_VIEW_LOCATE_INFO;
-        info.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-        info.displayTime = frame_.predictedDisplayTime;
-        info.space = origin_;
+        XrViewLocateInfo locateInfo{};
+        locateInfo.type = XR_TYPE_VIEW_LOCATE_INFO;
+        locateInfo.viewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+        locateInfo.displayTime = frame_.predictedDisplayTime;
+        locateInfo.space = origin_;
         XrViewState viewState{};
         viewState.type = XR_TYPE_VIEW_STATE;
         std::uint32_t count = 0;
-        XrResult r = rt_->api.xrLocateViews(session_, &info, &viewState, 2, &count, views_.data());
+        XrResult r = rt_->api.xrLocateViews(session_, &locateInfo, &viewState, 2, &count, views_.data());
         if (is_loss(r)) {
             on_failure("xrLocateViews", r);
             return false;
@@ -597,11 +597,11 @@ private:
         }
     }
 
-    void set_state(SessionState state) {
-        if (state == state_) return;
-        state_ = state;
-        info_.state = state;
-        if (changes_.size() < kMaxStateChanges) changes_.push_back(state);
+    void set_state(SessionState next) {
+        if (next == state_) return;
+        state_ = next;
+        info_.state = next;
+        if (changes_.size() < kMaxStateChanges) changes_.push_back(next);
         publish();
     }
 
@@ -610,29 +610,29 @@ private:
         if (registry().owner == this) registry().live = info_;
     }
 
-    Error fail(Error error) {
+    Error fail(Error why) {
         teardown();
-        error_ = std::move(error);
+        error_ = std::move(why);
         info_.problem = error_;
         set_state(SessionState::Error);
         return error_;
     }
 
-    void lose(Error error) {
+    void lose(Error why) {
         lost_ = true;
         teardown();
-        error_ = std::move(error);
+        error_ = std::move(why);
         error_.hint = "start another session (Session::start) when the headset and its software are back";
         info_.problem = error_;
         set_state(SessionState::Lost);
     }
 
     void on_failure(std::string_view call, XrResult result) {
-        Error error = rt_->failure(call, result);
+        Error why = rt_->failure(call, result);
         if (is_loss(result))
-            lose(std::move(error));
+            lose(std::move(why));
         else
-            fail(std::move(error));
+            fail(std::move(why));
     }
 
     std::unique_ptr<Runtime> rt_;

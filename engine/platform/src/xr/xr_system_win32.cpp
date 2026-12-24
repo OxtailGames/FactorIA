@@ -20,7 +20,7 @@ bool process_is_elevated() {
     if (GetTokenInformation(token, TokenIntegrityLevel, buffer.data(), size, &size)) {
         const auto* label = reinterpret_cast<const TOKEN_MANDATORY_LABEL*>(buffer.data());
         const DWORD count = *GetSidSubAuthorityCount(label->Label.Sid);
-        high = count > 0 && *GetSidSubAuthority(label->Label.Sid, count - 1) >= SECURITY_MANDATORY_HIGH_RID;
+        high = count > 0 && *GetSidSubAuthority(label->Label.Sid, count - 1) > SECURITY_MANDATORY_MEDIUM_RID;
     }
     CloseHandle(token);
     return high;
