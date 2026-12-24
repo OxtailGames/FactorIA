@@ -1597,7 +1597,8 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                            : r.forward == "-z" ? Vec3{0, 0, -1}
                                                : Vec3{0, 0, 1};
         if (r.forward.empty())
-            warnings.push_back("the front of the model is taken to be +z (as glTF has it): pass `forward` if it is not");
+            warnings.push_back(
+                "the front of the model is taken to be +z (as glTF has it): pass `forward` if it is not");
         yaw = -yaw_of(front);
         for (const Part& part : gltf_parts(I, r.model))
             for (const Vec3& p : part.points) box.add(turn_yaw(p, yaw) * scale);
@@ -1627,8 +1628,8 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                fromModel ? "Pass `scale`: 0.01 for a model in centimetres."
                          : "Check the mesh and its Transform.scale, or pass `scale`.");
 
-    const double volumeRatio = double(dims.x) * dims.y * dims.z /
-                               (double(preset.size.x) * preset.size.y * preset.size.z);
+    const double volumeRatio =
+        double(dims.x) * dims.y * dims.z / (double(preset.size.x) * preset.size.y * preset.size.z);
     const double mass = r.mass > 0.0 ? r.mass : std::clamp(tidy(preset.mass * volumeRatio), 1.0, 1e6);
     const double massRatio = mass / preset.mass;
     const float lengthRatio = dims.z / preset.size.z;
@@ -1680,14 +1681,10 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
     Json rows = Json::array();
     for (const Unit& u : units)
         rows.push_back({{"name", u.name}, {"component", u.component}, {"position", numbers(u.position)}});
-    Json result = {{"preset", preset.name},
-                   {"mode", mode},
-                   {"dryRun", r.dryRun},
-                   {"mass", tidy(mass)},
-                   {"size", numbers(dims)},
-                   {"draught", tidy(double(preset.draft) * dims.y)},
-                   {"volume", volume},
-                   {"centerOfMass", numbers(com * (1.0f / unit))},
+    Json result = {{"preset", preset.name},   {"mode", mode},
+                   {"dryRun", r.dryRun},      {"mass", tidy(mass)},
+                   {"size", numbers(dims)},   {"draught", tidy(double(preset.draft) * dims.y)},
+                   {"volume", volume},        {"centerOfMass", numbers(com * (1.0f / unit))},
                    {"units", std::move(rows)}};
     if (!r.id.empty()) result["entity"] = r.id;
     if (r.dryRun) {
@@ -1722,8 +1719,7 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
             made.push_back(j.spawn({{"name", u.name},
                                     {"parent", id},
                                     {"tags", Json::array({kPartTag})},
-                                    {"components",
-                                     {{"Transform", transform(u.position)}, {u.component, u.fields}}}}));
+                                    {"components", {{"Transform", transform(u.position)}, {u.component, u.fields}}}}));
             result["units"][i]["id"] = made.back();
         }
         if (fromModel)
@@ -1766,8 +1762,8 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
     Request r = read_request(I, a);
     if (!r.entity.is_null())
         if (const Vehicle* had = std::as_const(I.world).get<Vehicle>(r.entity); had && had->kind == VehicleKind::Boat)
-            refuse("'" + r.id + "' is a boat", "Pass a boat preset (" + join(boat_preset_names(), ", ") +
-                                                    "), or remove its Vehicle first.");
+            refuse("'" + r.id + "' is a boat",
+                   "Pass a boat preset (" + join(boat_preset_names(), ", ") + "), or remove its Vehicle first.");
     const View v = view_of(I, r);
     // What the first run was given stays, unless this one says otherwise.
     const bool otherModel = !r.model.empty() && r.model != setup_text(v.setup, "source");
@@ -2078,7 +2074,8 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          "simulation. A boat preset (rowingBoat, motorboat, ship, sailingBoat, jetSki) makes a hull that floats "
          "instead: a box Collider3D of the model's (or the entity's meshes') size, Buoyancy that sets its draught, "
          "Vehicle kind boat and one child per Propeller and Sail; nothing is written to disk, `model` faces +z unless "
-         "`forward` says else, and `feel`, `wheels`, `dir` and `replace` are refused. Example: vehicle.create {\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
+         "`forward` says else, and `feel`, `wheels`, `dir` and `replace` are refused. Example: vehicle.create "
+         "{\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
          "\"arcade\", \"position\": [0, 0, 0]}" FA_COMMAND_DETAILS "",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one."},

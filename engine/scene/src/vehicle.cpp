@@ -439,16 +439,18 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
     r.add<Vehicle>(
          "Vehicle",
          "A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child "
-         "entities with a Wheel component (kind wheeled) or with Propeller and Sail components (kind boat). It holds what the driver asks (throttle, brake, steer...), the engine, the "
+         "entities with a Wheel component (kind wheeled) or with Propeller and Sail components (kind boat). It holds "
+         "what the driver asks (throttle, brake, steer...), the engine, the "
          "gearbox, which wheels are driven and through which differentials, the steering and the air, and the state "
          "the "
          "simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car "
          "(give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.",
          "3D")
-        .enum_field("kind", &Vehicle::kind, {"wheeled", "boat"},
-                    "The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and "
-                    "Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, "
-                    "brake, steer, gear and inputActions, and writes speed.")
+        .enum_field(
+            "kind", &Vehicle::kind, {"wheeled", "boat"},
+            "The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and "
+            "Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, "
+            "brake, steer, gear and inputActions, and writes speed.")
         .field("throttle", &Vehicle::throttle, "Input: the accelerator pedal, 0 released to 1 floored.")
         .range(0, 1)
         .field(

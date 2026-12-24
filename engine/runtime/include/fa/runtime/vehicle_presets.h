@@ -51,8 +51,8 @@ struct BoatPreset {
     std::string name, doc;
     Vec3 size{};  // width, height, length
     float mass = 0;
-    float draft = 0.3f;    // the share of the height under water at rest
-    float comHeight = 0;   // of the centre of mass above the bottom, as a share of the height (below it: a keel)
+    float draft = 0.3f;        // the share of the height under water at rest
+    float comHeight = 0;       // of the centre of mass above the bottom, as a share of the height (below it: a keel)
     std::vector<Vec3> points;  // Buoyancy.points, as shares like BoatUnit::at
     Json buoyancy;             // Buoyancy fields
     std::vector<BoatUnit> propellers;

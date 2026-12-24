@@ -13,7 +13,8 @@
 //     weight;
 //   * drag against the water's velocity (the current times flowForce) and the body's spin, only while a point is submerged, scaled by the
 //     submerged share of the points and kept stable at any step length (the factor never passes kBuoyancyMaxDragStep of the
-//     step). With Buoyancy.hullDrag other than [1, 1, 1] each axis of the body has its own factor (a keel);
+//     step). With Buoyancy.hullDrag other than [1, 1, 1] each axis of the body has its own factor (a keel), and the one
+//     along the body's up axis acts at the wet points, so it damps pitching and rolling too;
 //   * planing (Buoyancy.planingLift): going ahead, a lift at the bow that grows with the speed squared.
 #pragma once
 

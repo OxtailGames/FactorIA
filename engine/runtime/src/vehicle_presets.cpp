@@ -81,8 +81,8 @@ Data load_data() {
             for (const Json& u : p.at("propellers")) b.propellers.push_back(unit_of(u, "propeller"));
             if (p.contains("sail")) b.sails.push_back(unit_of(p.at("sail"), "sail"));
             for (const Json& part : p.at("parts"))
-                b.parts.push_back({part.at("name").get<std::string>(), vec3_of(part.at("size")),
-                                   vec3_of(part.at("centre"))});
+                b.parts.push_back(
+                    {part.at("name").get<std::string>(), vec3_of(part.at("size")), vec3_of(part.at("centre"))});
             out.boats.push_back(std::move(b));
         }
     }

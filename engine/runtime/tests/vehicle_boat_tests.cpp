@@ -42,9 +42,9 @@ struct Hull {
     std::string id = "boat";
     Vec3 position{0, kRestY, 0};
     Vec3 rotation{};
-    Json vehicle = Json::object();   // Vehicle fields besides kind
-    Json buoyancy = Json::object();  // over angularDrag 4
-    Json body = Json::object();      // over mass, no damping
+    Json vehicle = Json::object();                    // Vehicle fields besides kind
+    Json buoyancy = Json::object();                   // over angularDrag 4
+    Json body = Json::object();                       // over mass, no damping
     std::vector<std::pair<std::string, Json>> units;  // child id -> its components
 };
 
@@ -86,8 +86,8 @@ Json hull_node(const Hull& h) {
 Json lake(const Json& fields = Json::object()) {
     Json water = Json::object({{"shape", "plane"}, {"size", Json::array({20000, 20000})}, {"waveHeight", 0}});
     water.update(fields);
-    return Json::object({{"id", "lake"},
-                         {"components", Json::object({{"Transform", Json::object()}, {"Water", water}})}});
+    return Json::object(
+        {{"id", "lake"}, {"components", Json::object({{"Transform", Json::object()}, {"Water", water}})}});
 }
 
 std::string scene_text(const std::vector<Json>& entities, const Json& settings = Json::object()) {
@@ -189,8 +189,7 @@ float turning_radius(Sea& s) {
 }  // namespace
 
 TEST_CASE("boat: it rests at the draught of its weight and waterplane, whatever its hull drag") {
-    for (const Json& buoyancy :
-         {Json::object(), Json::object({{"hullDrag", vec(6, 2, 0.3)}, {"planingLift", 0.05}})}) {
+    for (const Json& buoyancy : {Json::object(), Json::object({{"hullDrag", vec(6, 2, 0.3)}, {"planingLift", 0.05}})}) {
         CAPTURE(buoyancy.dump());
         Hull h;
         h.position.y = 0.4f;
@@ -251,8 +250,8 @@ TEST_CASE("boat: a propeller out of the water pushes nothing, and half out pushe
     CHECK(info.at("why").dump().find("in the water") != std::string::npos);
 
     // The disc's centre at the waterline.
-    h.units = {{"screw", unit("Propeller", {0, -kRestY, 2}, Json::object({{"maxThrust", 100}, {"spoolTime", 0},
-                                                                          {"radius", 0.2}}))}};
+    h.units = {{"screw", unit("Propeller", {0, -kRestY, 2},
+                              Json::object({{"maxThrust", 100}, {"spoolTime", 0}, {"radius", 0.2}}))}};
     Sea half({lake(), hull_node(h)});
     half.boat().throttle = 1.0f;
     half.seconds(5.0f);
@@ -262,17 +261,18 @@ TEST_CASE("boat: a propeller out of the water pushes nothing, and half out pushe
 
 TEST_CASE("boat: thrust in air: any body, its own throttle, spool and the speed it stops at") {
     const auto node = [](const std::string& id, float x, const Json& fields) {
-        Json p = Json::object({{"medium", "air"}, {"control", "own"}, {"throttle", 1}, {"maxThrust", 100},
-                               {"spoolTime", 0}});
+        Json p = Json::object(
+            {{"medium", "air"}, {"control", "own"}, {"throttle", 1}, {"maxThrust", 100}, {"spoolTime", 0}});
         p.update(fields);
         return Json::object(
             {{"id", id},
              {"components",
-              Json::object({{"Transform", Json::object({{"position", vec(x, 50, 0)}})},
-                            {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 10}, {"linearDamping", 0},
-                                                          {"angularDamping", 0}})},
-                            {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1, 1, 1)}})},
-                            {"Propeller", p}})}});
+              Json::object(
+                  {{"Transform", Json::object({{"position", vec(x, 50, 0)}})},
+                   {"RigidBody3D",
+                    Json::object({{"type", "dynamic"}, {"mass", 10}, {"linearDamping", 0}, {"angularDamping", 0}})},
+                   {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1, 1, 1)}})},
+                   {"Propeller", p}})}});
     };
     Sea s({node("plain", 0, Json::object()), node("limited", 10, Json::object({{"zeroThrustSpeed", 20}})),
            node("wet", 20, Json::object({{"medium", "water"}})), node("spool", 30, Json::object({{"spoolTime", 1}})),
@@ -301,8 +301,8 @@ TEST_CASE("boat: a steered unit turns it right or left on a circle") {
         CHECK(s.up().y > 0.99f);
         return turning_radius(s);
     };
-    for (const Json& fields : {Json::object({{"steerAngle", 20}}),
-                               Json::object({{"rudderArea", 0.1}, {"rudderAngle", 30}})}) {
+    for (const Json& fields :
+         {Json::object({{"steerAngle", 20}}), Json::object({{"rudderArea", 0.1}, {"rudderAngle", 30}})}) {
         const float right = radius(1.0f, fields);
         const float left = radius(-1.0f, fields);
         CHECK(right > 2.0f);
@@ -391,9 +391,12 @@ TEST_CASE("boat: it drifts with a current, and a rope to the bottom holds it hea
         m.units = {{"screw", screw(1000)}};
         return m;
     }());
-    moored["components"]["Joint3D"] =
-        Json::object({{"type", "distance"}, {"anchor", vec(0, 0, -2)}, {"connectedAnchor", vec(0, kRestY, -6)},
-                      {"useLimits", true}, {"lowerLimit", 0}, {"upperLimit", 4}});
+    moored["components"]["Joint3D"] = Json::object({{"type", "distance"},
+                                                    {"anchor", vec(0, 0, -2)},
+                                                    {"connectedAnchor", vec(0, kRestY, -6)},
+                                                    {"useLimits", true},
+                                                    {"lowerLimit", 0},
+                                                    {"upperLimit", 4}});
     Sea s({lake(stream), moored});
     s.seconds(90.0f);
     const Vec3 bow = s.world().world_matrix(s.find("boat")).transform_point({0, 0, -2});

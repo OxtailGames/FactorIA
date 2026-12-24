@@ -624,8 +624,9 @@ void register_water_components(TypeRegistry& r, FeatureSet fs) {
                    "covers the point.")
             .field("hullDrag", &Buoyancy::hullDrag,
                    "[side, up, long]: times linearDrag along the body's own x, y and z, each 0..100. [1, 1, 1] "
-                   "(default) = the water slows it alike every way. A boat: high to the side (a keel), low along, "
-                   "for example [10, 3, 1].")
+                   "(default) = the water slows it alike every way, through its centre. Otherwise the up part "
+                   "acts at the float points in the water, so it damps pitching and rolling too. A boat: high to the "
+                   "side (a keel) and up, low along, for example [10, 8, 1].")
             .field("planingLift", &Buoyancy::planingLift,
                    "Square metres of planing surface, 0..10000: moving ahead (along -Z) through the water, the bow is "
                    "lifted by half waterDensity times this times the speed squared, at most a quarter of the weight, "

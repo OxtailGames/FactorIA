@@ -1005,7 +1005,8 @@ TEST_CASE("vehicle.create: the sailing boat rights itself and a preset scales wi
     f.e.step(60 * 60);
     CHECK(f.world().world_matrix(root).transform_point({0, 1, 0}).y - f.at(root).y > 0.98f);
 
-    const Json small = f.ok("vehicle.create", {{"preset", "motorboat"}, {"mass", 450}, {"scale", 0.8}, {"dryRun", true}});
+    const Json small =
+        f.ok("vehicle.create", {{"preset", "motorboat"}, {"mass", 450}, {"scale", 0.8}, {"dryRun", true}});
     const Json full = f.ok("vehicle.create", {{"preset", "motorboat"}, {"dryRun", true}});
     CHECK(small["mass"].get<double>() == doctest::Approx(450));
     CHECK(small["size"][2].get<double>() == doctest::Approx(0.8 * full["size"][2].get<double>()));
@@ -1042,16 +1043,14 @@ TEST_CASE("vehicle.create and apply_preset refuse what does not fit a boat, and 
     CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"feel", "balanced"}}).find("/feel") != std::string::npos);
     CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"wheels", {"a"}}}).find("/wheels") != std::string::npos);
     CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"dir", "assets/x"}}).find("/dir") != std::string::npos);
-    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"replace", true}}).find("/replace") !=
-          std::string::npos);
+    CHECK(f.err("vehicle.create", {{"preset", "motorboat"}, {"replace", true}}).find("/replace") != std::string::npos);
     CHECK_FALSE(f.call("vehicle.create", {{"preset", "motorboat"}, {"scale", 1000}}).ok);
     CHECK(f.entities() == 0);
 
     const Json r = f.ok("vehicle.create", {{"preset", "motorboat"}});
     CHECK(r["warnings"].size() == 1);  // no Water in the scene
     const std::string id = r["entity"];
-    CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "ship"}}).find("already a vehicle") !=
-          std::string::npos);
+    CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "ship"}}).find("already a vehicle") != std::string::npos);
     CHECK_FALSE(f.call("vehicle.create", {{"entity", id}}).ok);
     CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("boat") != std::string::npos);
     CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "ship"}}).find("boat") != std::string::npos);

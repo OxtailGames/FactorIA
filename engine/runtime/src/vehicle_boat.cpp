@@ -20,9 +20,10 @@
 namespace fa {
 namespace {
 
-constexpr float kSleepyFlow = 0.2f;    // m/s of flow past a blade or a sail under which nothing pushes: a force wakes a body
-constexpr float kMaxStep = 0.2f;       // the most of a body's speed (through its medium) one step of a blade or sail takes
-constexpr float kFreshWater = 1000.0f;  // kg/m^3, for a body with no Buoyancy
+constexpr float kSleepyFlow =
+    0.2f;                         // m/s of flow past a blade or a sail under which nothing pushes: a force wakes a body
+constexpr float kMaxStep = 0.2f;  // the most of a body's speed (through its medium) one step of a blade or sail takes
+constexpr float kFreshWater = 1000.0f;     // kg/m^3, for a body with no Buoyancy
 constexpr std::uint64_t kRippleEvery = 6;  // steps between the ripples of a wake
 constexpr float kWakeSpeed = 2.0f;         // m/s from which a unit in the water leaves a wake with its engine off
 
@@ -210,8 +211,8 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
             if (flow > kSleepyFlow) {
                 const float angle = steer * sense * clamp(finite_or_zero(p.rudderAngle), 0.0f, 60.0f);
                 const Vec2 in = rudder_force(rho * share, washed, angle, ahead, aside);
-                const Vec2 out = rudder_force(rho * share, area - washed, angle, dot(rel, hull->forward),
-                                              dot(rel, hull->right));
+                const Vec2 out =
+                    rudder_force(rho * share, area - washed, angle, dot(rel, hull->forward), dot(rel, hull->right));
                 const Vec3 force =
                     capped(hull->right * (in.x + out.x) + hull->forward * (in.y + out.y), hull->mass, flow, dt);
                 if (force != Vec3{}) physics.apply_force_at_point(world, hull->entity, force, pos);
@@ -285,10 +286,8 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
     out["kind"] = "boat";
     out["speed"] = round3(v->speed);
     out["speedKmh"] = round3(v->speed * 3.6f);
-    out["inputs"] = {{"throttle", round3(v->throttle)},
-                     {"brake", round3(v->brake)},
-                     {"steer", round3(v->steer)},
-                     {"gear", v->gear}};
+    out["inputs"] = {
+        {"throttle", round3(v->throttle)}, {"brake", round3(v->brake)}, {"steer", round3(v->steer)}, {"gear", v->gear}};
     out["sleeping"] = physics.sleeping3d(e);
     Json propellers = Json::array(), sails = Json::array();
     std::vector<Entity> open{e};
@@ -315,14 +314,12 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
         why.push_back("the entity has no RigidBody3D: add a dynamic one with the boat's mass");
     else if (body->type != BodyType::Dynamic)
         why.push_back("RigidBody3D.type is not \"dynamic\"");
-    if (propellers.empty() && sails.empty())
-        why.push_back("nothing pushes it: add a child with a Propeller or a Sail");
+    if (propellers.empty() && sails.empty()) why.push_back("nothing pushes it: add a child with a Propeller or a Sail");
     if (sails.empty() && !propellers.empty()) {
         if (v->gear == 0) why.push_back("gear is 0 (neutral)");
         if (v->throttle <= 0.0f && v->brake <= 0.0f) why.push_back("no throttle");
-        const bool dry = std::all_of(propellers.begin(), propellers.end(), [](const Json& p) {
-            return p["immersion"].get<double>() <= 0.0;
-        });
+        const bool dry = std::all_of(propellers.begin(), propellers.end(),
+                                     [](const Json& p) { return p["immersion"].get<double>() <= 0.0; });
         if (dry) why.push_back("no propeller was in the water at the last step");
     }
     out["why"] = std::move(why);

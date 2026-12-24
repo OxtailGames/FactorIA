@@ -12,12 +12,12 @@ namespace fa {
 namespace {
 
 constexpr float kAirRho = kAirDensity;
-constexpr float kSailDrag = 0.05f;         // of the dynamic pressure on the area, along the wind
-constexpr float kSailMaxNormal = 1.2f;     // the highest normal force coefficient of the cloth
-constexpr float kSailDeadWind = 170.0f;    // degrees: a wind this close to dead astern leaves the boom on its side
-constexpr float kSailTrimAttack = 35.0f;   // degrees of attack autoTrim aims for
-constexpr float kSailHauled = 5.0f;        // degrees the boom swings with the sheet fully in
-constexpr float kRudderAstern = 0.5f;      // of the force, backing
+constexpr float kSailDrag = 0.05f;        // of the dynamic pressure on the area, along the wind
+constexpr float kSailMaxNormal = 1.2f;    // the highest normal force coefficient of the cloth
+constexpr float kSailDeadWind = 170.0f;   // degrees: a wind this close to dead astern leaves the boom on its side
+constexpr float kSailTrimAttack = 35.0f;  // degrees of attack autoTrim aims for
+constexpr float kSailHauled = 5.0f;       // degrees the boom swings with the sheet fully in
+constexpr float kRudderAstern = 0.5f;     // of the force, backing
 
 float finite(float v) { return std::isfinite(v) ? v : 0.0f; }
 
@@ -134,9 +134,9 @@ void thrust_scene_problems(std::vector<VehicleSceneProblem>& out, const World& w
             while (body != kNullEntity && !world.get<RigidBody3D>(body)) body = world.parent(body);
             if (body == kNullEntity) {
                 if (!part)
-                    out.push_back({true, world.id_of(e), name + " has no RigidBody3D on it or above it to push",
-                                   "Make the entity a child of the one with the RigidBody3D, or remove the " + name +
-                                       "."});
+                    out.push_back(
+                        {true, world.id_of(e), name + " has no RigidBody3D on it or above it to push",
+                         "Make the entity a child of the one with the RigidBody3D, or remove the " + name + "."});
             } else if (world.get<RigidBody3D>(body)->type != BodyType::Dynamic) {
                 out.push_back({true, world.id_of(e), name + " pushes a RigidBody3D that is not dynamic",
                                "Set RigidBody3D.type of '" + world.id_of(body) + "' to \"dynamic\"."});
@@ -160,7 +160,8 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
          "Propeller",
          "A propeller, water jet or fan: it pushes the RigidBody3D on its entity or above it, at the point where the "
          "entity is and along the entity's -Z (turned by `pitch` and `yaw`), and can carry a rudder blade there. "
-         "In water it pushes only while it is under the surface and fades as it comes out. A Vehicle above it drives it "
+         "In water it pushes only while it is under the surface and fades as it comes out. A Vehicle above it drives "
+         "it "
          "with its pedals. docs/VEHICLES.md, \"Boats\".",
          "3D")
         .enum_field("medium", &Propeller::medium, {"water", "air", "any"},
@@ -173,8 +174,7 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
         .field("throttle", &Propeller::throttle,
                "Input: -1 full astern to 1 full ahead, for `control` own or with no Vehicle above.")
         .range(-1, 1)
-        .field("maxThrust", &Propeller::maxThrust,
-               "Newtons at full throttle. 0 = no engine: a rudder alone.")
+        .field("maxThrust", &Propeller::maxThrust, "Newtons at full throttle. 0 = no engine: a rudder alone.")
         .range(0, 100000000)
         .field("reverse", &Propeller::reverse, "Share of maxThrust it gives astern, 0..1.")
         .range(0, 1)
@@ -194,8 +194,9 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
         .field("steerAngle", &Propeller::steerAngle,
                "Degrees the thrust turns at full Vehicle.steer (an outboard, a jet's nozzle). 0 = a fixed shaft.")
         .range(0, 90)
-        .field("rudderArea", &Propeller::rudderArea,
-               "Square metres of a rudder blade behind it, which feels the boat's speed and, ahead, the wash. 0 = none.")
+        .field(
+            "rudderArea", &Propeller::rudderArea,
+            "Square metres of a rudder blade behind it, which feels the boat's speed and, ahead, the wash. 0 = none.")
         .range(0, 1000)
         .field("rudderAngle", &Propeller::rudderAngle, "Degrees the rudder turns at full Vehicle.steer.")
         .range(0, 60)
@@ -208,8 +209,8 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
 
     r.add<Sail>(
          "Sail",
-         "A sail on the entity or above it with the RigidBody3D: the scene's wind (SceneSettings.wind) pushes the body "
-         "at the point where the entity is (put it at the middle of the cloth). The boom swings to leeward as far as "
+         "A sail: the scene's wind (SceneSettings.wind) pushes the RigidBody3D on its entity or above it, at the point "
+         "where the entity is (put it at the middle of the cloth). The boom swings to leeward as far as "
          "the sheet lets it. Sailing into the wind needs a keel: Buoyancy.hullDrag high to the side. docs/VEHICLES.md, "
          "\"Boats\".",
          "3D")
@@ -217,11 +218,9 @@ void register_thrust_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 10000)
         .field("maxBoomAngle", &Sail::maxBoomAngle, "Degrees from the middle the boom reaches with the sheet let out.")
         .range(0, 90)
-        .field("sheet", &Sail::sheet,
-               "Input: 0 hauled in (the boom swings 5 degrees) to 1 let out (maxBoomAngle).")
+        .field("sheet", &Sail::sheet, "Input: 0 hauled in (the boom swings 5 degrees) to 1 let out (maxBoomAngle).")
         .range(0, 1)
-        .field("autoTrim", &Sail::autoTrim,
-               "true: the sheet is set for the wind every step and `sheet` is not read.")
+        .field("autoTrim", &Sail::autoTrim, "true: the sheet is set for the wind every step and `sheet` is not read.")
         .field("boomAngle", &Sail::boomAngle, "State: degrees the boom is out, positive to the right.")
         .read_only()
         .field("force", &Sail::force, "State: newtons the wind pushed with in the last step.")
