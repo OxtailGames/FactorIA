@@ -135,3 +135,5 @@ reader:parse_song                       audio_docs
 reader:parse_sfx                        audio_docs
 reader:parse_audio_doc                  audio_docs
 reader:GeoCache::open_bytes             geocache
+reader:decode_handshake                 udp_transport
+reader:parse_frame                      udp_transport
