@@ -323,6 +323,11 @@ Result<void> patch_settings(World& world, const Json& fields);
 // `index` is the place among the parent's children (-1 = last).
 Entity instantiate_prefab(World& world, std::string_view prefabPath, Entity parent, LoadReport& report,
                           const Json& overrides = Json::object(), int index = -1);
+// The same two for JSON another machine sent: a path anywhere in it (a "prefab" of the entity or of a child, an
+// override, a component field) that could leave the project is an error and is not opened or set (fa/scene/net_codec.h).
+Entity entity_from_network(World& world, const Json& entity, LoadReport& report);
+Entity instantiate_prefab_from_network(World& world, std::string_view prefabPath, LoadReport& report,
+                                       const Json& overrides);
 Json make_prefab(const World& world, Entity root);
 
 // Schemas (generated from the TypeRegistry) — used by validation and docs.

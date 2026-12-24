@@ -24,6 +24,8 @@
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
+#include "fa/runtime/internal/net_hooks.h"
+#include "fa/scene/networked.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
@@ -413,6 +415,9 @@ struct Engine::Impl {
     std::vector<std::function<void()>> shutdownHooks;
     net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
+    bool sceneFromJson = false;  // the world was last loaded from JSON: currentScene may not be what it holds
+    NetRoster netRoster;         // of the scene as it was loaded
+    std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
     // and no scene was loaded since. scene.import_ascii refuses `save` without `path` then: see tools/authoring/src/level_commands.cpp.
@@ -578,8 +583,9 @@ void register_voxel_volume_commands(
 void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
-void register_net_commands(Engine& engine, Engine::Impl& impl);      // net_commands.cpp: net.stats, net.simulate
-void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
+void register_net_commands(Engine& engine,
+                           Engine::Impl& impl);  // net_commands.cpp: net.host, .join, .leave, .info, .stats, ...
+void register_water_commands(Engine& engine, Engine::Impl& impl);  // water_commands.cpp: water.sample
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_ragdoll_play_commands(Engine& engine,

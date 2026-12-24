@@ -492,3 +492,58 @@ TEST_CASE("the joints inside a prefab join the entities of their own instance") 
     REQUIRE(load_scene(again, Json::parse(saved), "scenes/p.scene.json").ok());
     CHECK(saved_text(again) == saved);
 }
+
+TEST_CASE("prefab: JSON from another machine opens and names nothing outside the project") {
+    TempProject project;
+    write_panel();
+    // A prefab file that exists, but beside the project and not in it.
+    const std::string outside = fs::path_to_utf8(project.dir) + "_outside.prefab.json";
+    REQUIRE(fs::write_text(outside, R"({"format":"factoria.prefab/1","entity":{"id":"secret"}})").ok());
+    // The same JSON from a file of the project opens it; from another machine it does not.
+    {
+        World world;
+        LoadReport report;
+        entity_from_json(world, Json{{"prefab", outside}}, kNullEntity, report);
+        CHECK_FALSE(world.find_by_id("secret").is_null());
+    }
+    for (const Json& json :
+         {Json{{"prefab", outside}}, Json{{"id", "a"}, {"children", Json::array({Json{{"prefab", outside}}})}},
+          Json{{"prefab", "prefabs/panel.prefab.json"}, {"children", Json::array({Json{{"prefab", outside}}})}}}) {
+        World world;
+        LoadReport report;
+        entity_from_network(world, json, report);
+        CHECK_MESSAGE(report.error_count() == 1, report.summary());
+        CHECK(report.summary().find("from another machine") != std::string::npos);
+        CHECK(world.find_by_id("secret").is_null());
+    }
+    {
+        World world;
+        LoadReport report;
+        instantiate_prefab_from_network(world, outside, report, Json::object());
+        CHECK(report.error_count() == 1);
+        CHECK(world.find_by_id("secret").is_null());
+    }
+    {
+        World world;
+        LoadReport report;
+        const Entity e = entity_from_network(
+            world,
+            Json{{"$prefab", "../x.prefab.json"},
+                 {"components",
+                  {{"Sprite", {{"texture", "../../secret.png"}, {"normalMap", "assets/ok.png"}}},
+                   {"Script", {{"path", "/tmp/evil.js"}}},
+                   {"AudioSource", {{"clip", "C:/a.wav"}}},
+                   {"MeshRenderer", {{"mesh", "//host/share/a.glb"}, {"materials", {{"Hair", "../m.json"}}}}},
+                   {"Text", {{"text", "see http://example.org"}}}}}},
+            report);
+        CHECK_MESSAGE(report.error_count() == 5, report.summary());
+        CHECK(world.get<Sprite>(e)->texture.empty());
+        CHECK(world.get<Sprite>(e)->normalMap == "assets/ok.png");
+        CHECK(world.get<Script>(e)->path.empty());
+        CHECK(world.get<AudioSource>(e)->clip.empty());
+        CHECK(world.get<Text>(e)->text == "see http://example.org");
+        CHECK(world.get<EntityInfo>(e)->prefab.empty());
+    }
+    std::error_code ec;
+    std::filesystem::remove(fs::path_from_utf8(outside), ec);
+}

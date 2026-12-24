@@ -1943,6 +1943,34 @@ void ScriptSystem::settle_activation() {
     impl_->run_jobs();
 }
 
+bool ScriptSystem::instance_field(Entity e, std::string_view name, Json& out) {
+    if (!impl_->initialized) return false;
+    Behaviour* b = impl_->find_behaviour(e);
+    if (!b || b->dead || b->loadFailed || !JS_IsObject(b->instance.get())) return false;
+    JSContext* ctx = impl_->ctx;
+    JSValue v = JS_GetPropertyStr(ctx, b->instance.get(), std::string(name).c_str());
+    if (JS_IsException(v)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    const bool has = !JS_IsUndefined(v) && !JS_IsFunction(ctx, v);
+    if (has) out = impl_->to_json(v);
+    JS_FreeValue(ctx, v);
+    return has;
+}
+
+bool ScriptSystem::set_instance_field(Entity e, std::string_view name, const Json& value) {
+    if (!impl_->initialized) return false;
+    Behaviour* b = impl_->find_behaviour(e);
+    if (!b || b->dead || b->loadFailed || !JS_IsObject(b->instance.get())) return false;
+    JSContext* ctx = impl_->ctx;
+    if (JS_SetPropertyStr(ctx, b->instance.get(), std::string(name).c_str(), impl_->from_json(value)) < 0) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return false;
+    }
+    return true;
+}
+
 Result<Json> ScriptSystem::eval(std::string_view code) {
     if (!impl_->initialized) return Error{"script system is not initialized", ""};
     return impl_->eval(code);
