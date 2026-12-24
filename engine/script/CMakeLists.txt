@@ -32,3 +32,29 @@ if(MSVC)
 else()
     target_compile_options(fa_ext_quickjs PRIVATE "SHELL:-include quickjs_det_math.h")
 endif()
+
+# ---- a leak of QuickJS when a module fails to link --------------------------------------------------------------------
+# A module whose import names something that does not exist stays loaded, unlinked, and the next import of it links it
+# again: the imports bound by the first attempt are bound again and their old references are never released, so
+# JS_FreeRuntime aborts (assertions on) or the memory is lost. Every entity with the same broken script repeats the
+# attempt. external/ stays untouched: a copy of quickjs.c that releases the old reference first is compiled instead.
+set(FA_QUICKJS_C ${FA_ROOT}/external/quickjs/quickjs.c)
+set(FA_QUICKJS_PATCHED ${CMAKE_CURRENT_BINARY_DIR}/quickjs_patched/quickjs.c)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${FA_QUICKJS_C})
+file(READ ${FA_QUICKJS_C} quickjs_text)
+foreach(slot "var_refs[mi->var_idx]" "me->u.local.var_ref")
+    set(broken "${slot} = var_ref;")
+    string(FIND "${quickjs_text}" "${broken}" found)
+    if(found EQUAL -1)
+        message(FATAL_ERROR "engine/script: '${broken}' is not in external/quickjs/quickjs.c any more. If this QuickJS "
+                            "releases the old reference before linking a module again, remove the patched copy from "
+                            "engine/script/CMakeLists.txt; else update its pattern.")
+    endif()
+    string(REPLACE "${broken}" "if (${slot}) free_var_ref(ctx->rt, ${slot}); ${broken}" quickjs_text "${quickjs_text}")
+endforeach()
+file(WRITE ${FA_QUICKJS_PATCHED}.new "${quickjs_text}")
+configure_file(${FA_QUICKJS_PATCHED}.new ${FA_QUICKJS_PATCHED} COPYONLY)  # keeps the old time when nothing changed
+get_target_property(quickjs_sources fa_ext_quickjs SOURCES)
+list(TRANSFORM quickjs_sources REPLACE "^.*/quickjs/quickjs\\.c$" "${FA_QUICKJS_PATCHED}")
+set_property(TARGET fa_ext_quickjs PROPERTY SOURCES ${quickjs_sources})
+unset(quickjs_text)
