@@ -98,6 +98,9 @@ void Replication::State::teardown() {
     links.clear();
     server.reset();
     client.reset();
+    lanHost.reset();
+    identity.reset();
+    listenPort = 0;
     if (game.streamer) game.streamer->set_session({});
     if (lastDisconnect.empty())  // left, not lost: a net.join that still waits is told
         scriptEvents.push_back(Json::object({{"k", "event"}, {"type", "closed"}}));
@@ -326,7 +329,11 @@ void Replication::set_clock(std::function<std::uint64_t()> nowUs) { s_->clock = 
 
 Json Replication::info() const {
     State& s = *s_;
-    if (s.role == SessionRole::Server) return server_info(s);
+    if (s.role == SessionRole::Server) {
+        Json out = server_info(s);
+        ways_info(s, out);
+        return out;
+    }
     if (s.role == SessionRole::Client) return client_info(s);
     Json off = Json::object({{"role", "off"}});
     if (!s.lastDisconnect.empty()) off["disconnected"] = s.lastDisconnect;
@@ -335,6 +342,7 @@ Json Replication::info() const {
 
 void Replication::receive() {
     State& s = *s_;
+    ways_update(s);
     if (s.role == SessionRole::Off) return flush_scripts(s);  // what a session that has just ended still has to say
     s.processing = true;
     Event event;
@@ -345,8 +353,10 @@ void Replication::receive() {
             if (s.role == SessionRole::Server) {
                 if (event.type == Event::Type::Message)
                     server_message(s, i, event.peer, event.data);
-                else if (event.type == Event::Type::Disconnected)
+                else if (event.type == Event::Type::Disconnected && event.peer != 0)
                     server_disconnected(s, i, event.peer);
+                else if (event.type == Event::Type::Disconnected)  // the way in itself, not a client
+                    link_failed(s, i, event.text);
             } else {
                 if (event.type == Event::Type::Connected) {
                     client_connected(s, event.peer);

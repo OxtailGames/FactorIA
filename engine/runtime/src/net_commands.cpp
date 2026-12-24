@@ -2,14 +2,21 @@
 // real-time connections are doing and a bad network on purpose (fa::net::NetHub, fa/platform/net/hub.h;
 // docs/NETWORKING_REALTIME.md).
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
+#if defined(__APPLE__)
+#include <TargetConditionals.h>
+#endif
 
 #include "engine_impl.h"
 #include "fa/core/crypto.h"
 #include "fa/core/strings.h"
 #include "fa/platform/net/hub.h"
+#include "fa/platform/net/relay_protocol.h"
 #include "fa/platform/net/udp_transport.h"
 #include "fa/runtime/replication.h"
+#include "fa/services/network.h"
 #include "net_internal.h"
 
 namespace fa {
@@ -133,26 +140,142 @@ net::UdpConfig udp_config(const Engine::Impl& I) {
     throw CommandError("failed", std::string(command) + ": " + error.message, error.hint);
 }
 
-// Where net.join goes. A relay room or a LAN entry (docs/NETWORKING_REALTIME.md) gets its branch here.
-std::string join_target(const Json& a) {
-    if (a.is_object() && a.contains("server") && a["server"].is_object())
+// Where net.join goes: a server's address, or a room of a relay (docs/NETWORKING_REALTIME.md).
+struct JoinTarget {
+    std::string server;  // "host:port"; empty with a room
+    std::string relay;
+    std::string room;
+};
+
+JoinTarget join_target(const Json& a) {
+    const char* const how =
+        "Pass \"server\" as \"host:port\" (net.discover lists those of the local network), or as {\"relay\": "
+        "\"wss://...\", \"room\": \"ABC234\"}.";
+    if (!a.is_object() || !a.contains("server") || !a["server"].is_object()) {
+        const std::string server = text_arg(a, "server", "", "net.join");
+        if (server.empty()) throw CommandError("invalid_argument", "net.join: server is missing.", how);
+        return {server, {}, {}};
+    }
+    const Json& v = a["server"];
+    check_args_known(v, {"relay", "room"}, "net.join: server");
+    JoinTarget out;
+    out.relay = text_arg(v, "relay", "", "net.join: server");
+    const std::string room = text_arg(v, "room", "", "net.join: server");
+    if (out.relay.empty() || room.empty())
         throw CommandError("invalid_argument",
-                           "net.join: server: this version joins a server by its address, not by a relay room or a LAN "
-                           "entry.",
-                           "Pass the server as \"host:port\".");
-    const std::string server = text_arg(a, "server", "", "net.join");
-    if (server.empty())
-        throw CommandError("invalid_argument", "net.join: server is missing.", "Pass \"server\" as \"host:port\".");
-    return server;
+                           std::string("net.join: server: ") + (out.relay.empty() ? "relay" : "room") + " is missing.",
+                           how);
+    out.room = net::relay::normal_code(room);
+    if (out.room.empty())
+        throw CommandError("invalid_argument", "net.join: server/room: \"" + room + "\" is not a room code.",
+                           "A code is 6 letters and digits, without 0, 1, I and O; the host reads it in net.info.");
+    return out;
+}
+
+// Phones hide the local network from a game that did not declare it.
+void check_lan_allowed(const Engine::Impl& I, const char* command) {
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+    const Json& raw = I.project.raw;
+    const auto policy = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
+    if (!policy.ok() || !policy.value().lan)
+        throw CommandError("failed",
+                           std::string(command) + ": this phone hides the local network from the game, for "
+                                                  "factoria.json does not declare it.",
+                           "Set \"network\": {\"lan\": true} in factoria.json and export the game again.");
+#else
+    static_cast<void>(I);
+    static_cast<void>(command);
+#endif
+}
+
+std::string cut_utf8(std::string text, std::size_t bytes) {
+    if (text.size() <= bytes) return text;
+    while (bytes > 0 && (static_cast<unsigned char>(text[bytes]) & 0xC0) == 0x80) --bytes;
+    text.resize(bytes);
+    return text;
+}
+
+constexpr double kDefaultSearchSeconds = 1.5;
+constexpr double kMaxSearchSeconds = 10;
+
+double search_seconds(const Json& a) {
+    check_args_known(a, {"seconds"}, "net.discover");
+    if (!a.is_object() || !a.contains("seconds")) return kDefaultSearchSeconds;
+    return number_arg(a, "seconds", kMaxSearchSeconds, "net.discover");
+}
+
+std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
+    const Engine::Impl& I = engine.runtime_impl();
+    check_lan_allowed(I, "net.discover");
+    auto browser = net::lan::Browser::open(I.project.id, net::lan::kDefaultPort,
+                                           net::Replication::of(engine).lan_system());
+    if (!browser) failed("net.discover", browser.error());
+    return std::move(browser.value());
 }
 
 }  // namespace
 
 Json net::host_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
-    check_args_known(a, {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"}, "net.host");
+    check_args_known(a,
+                     {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
+                      "code", "lan"},
+                     "net.host");
+    const bool object = a.is_object();
+    const std::string relay = text_arg(a, "relay", "", "net.host");
+    const std::string token = text_arg(a, "token", "", "net.host");
+    std::string code = text_arg(a, "code", "", "net.host");
+    for (const char* key : {"token", "code"})
+        if (relay.empty() && object && a.contains(key))
+            throw CommandError("invalid_argument",
+                               std::string("net.host: ") + key + " is for a room on a relay, and no relay was given.",
+                               "Add \"relay\": \"host:port\" or \"wss://...\".");
+    if (!code.empty()) {
+        const std::string normal = net::relay::normal_code(code);
+        if (normal.empty())
+            throw CommandError("invalid_argument", "net.host: code: \"" + code + "\" cannot be a room code.",
+                               "A code is 6 letters and digits, without 0, 1, I and O; leave it out for any.");
+        code = normal;
+    }
+    const bool lan = object && a.contains("lan");
+    net::lan::Advert advert;
+    if (lan) {
+        const Json& v = a["lan"];
+        if (!v.is_object())
+            throw CommandError("invalid_argument", "net.host: lan: " + describe_json_value(v) + " is not an object.",
+                               "Pass {\"lan\": {}}, or {\"lan\": {\"name\": \"Ana's game\", \"extra\": \"ctf\"}}.");
+        check_args_known(v, {"name", "extra"}, "net.host: lan");
+        advert.name = text_arg(v, "name", cut_utf8(I.project.name, net::lan::kMaxNameBytes), "net.host: lan");
+        advert.extra = v.contains("extra") && v["extra"] == "" ? std::string()
+                                                                : text_arg(v, "extra", "", "net.host: lan");
+        advert.version = cut_utf8(I.project.version, net::lan::kMaxVersionBytes);
+        check_lan_allowed(I, "net.host");
+    }
+
+    net::Replication& session = net::Replication::of(engine);
+    if (session.role() == net::SessionRole::Client)
+        failed("net.host", {"this engine is a client of a session", "Call net.leave first, then host."});
+    if (!relay.empty() && session.has_room())
+        failed("net.host", {"this session already has a room on a relay", "Call net.leave first to make another one."});
+    // A way in added to a running server takes its options.
+    net::ServerOptions options;
+    if (const net::ServerOptions* first = session.hosted_options()) options = *first;
+    options.radius = object && a.contains("radius")
+                         ? static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"))
+                         : options.radius;
+    options.maxPeers = whole_arg(a, "maxPeers", options.maxPeers, 1, 256, "net.host");
+    options.maxBytesPerSecond =
+        static_cast<std::size_t>(whole_arg(a, "kilobytesPerSecond", static_cast<int>(options.maxBytesPerSecond / 1024u),
+                                           1, 100'000, "net.host")) *
+        1024u;
+    options.sendRate = whole_arg(a, "sendRate", options.sendRate, 1, 120, "net.host");
+
+    // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
+    const bool listens = (object && (a.contains("port") || a.contains("address"))) ||
+                         (lan ? session.listen_port() == 0 : relay.empty());
     const u16 port = static_cast<u16>(whole_arg(a, "port", kDefaultPort, 0, 65535, "net.host"));
-    const std::string where = text_arg(a, "address", "127.0.0.1", "net.host");
+    // Who searches the local network has to be able to arrive.
+    const std::string where = text_arg(a, "address", lan ? "*" : "127.0.0.1", "net.host");
     std::vector<net::Address> addresses;
     if (where == "*") {
         addresses = {net::Address::any(net::Address::Family::IPv4, port),
@@ -165,31 +288,78 @@ Json net::host_session(Engine& engine, const Json& a) {
         addresses = {parsed.value()};
         addresses.front().port = port;
     }
-    net::ServerOptions options;
-    options.radius = static_cast<float>(number_arg(a, "radius", 1'000'000, "net.host"));
-    options.maxPeers = whole_arg(a, "maxPeers", options.maxPeers, 1, 256, "net.host");
-    options.maxBytesPerSecond =
-        static_cast<std::size_t>(whole_arg(a, "kilobytesPerSecond", 64, 1, 100'000, "net.host")) * 1024u;
-    options.sendRate = whole_arg(a, "sendRate", options.sendRate, 1, 120, "net.host");
-    auto identity = net::NetIdentity::generate();
+
+    // Everything is opened before anything is added to the session: a way in that fails leaves it as it was.
+    const auto identity = session.identity();
     if (!identity) failed("net.host", identity.error());
     net::UdpConfig config = udp_config(I);
     config.maxConnections = options.maxPeers;
-    auto transport = net::listen_udp(addresses, identity.value(), config);
-    if (!transport) failed("net.host", transport.error());
+    std::unique_ptr<net::UdpTransport> udp;
     Json listening = Json::array();
-    for (const net::Address& address : transport.value()->local_addresses()) listening.push_back(address.to_string());
-    const auto started = net::Replication::of(engine).host(std::move(transport.value()), options);
-    if (!started) failed("net.host", started.error());
-    return Json::object({{"role", "server"},
-                         {"addresses", std::move(listening)},
-                         {"publicKey", crypto::hex_encode(identity.value().publicKey)}});
+    u16 listenPort = session.listen_port();
+    if (listens) {
+        auto made = net::listen_udp(addresses, identity.value(), config);
+        if (!made) failed("net.host", made.error());
+        udp = std::move(made.value());
+        for (const net::Address& address : udp->local_addresses()) {
+            listening.push_back(address.to_string());
+            listenPort = address.port;
+        }
+    }
+    std::unique_ptr<net::RelayTransport> room;
+    if (!relay.empty()) {
+        net::RelayOptions through;
+        through.server = relay;
+        through.token = token;
+        through.code = code;
+        through.maxPeers = options.maxPeers;
+        auto made = net::host_via_relay(through, identity.value(), config, session.relay_dialer());
+        if (!made) failed("net.host", made.error());
+        room = std::move(made.value());
+    }
+    std::unique_ptr<net::lan::Host> announced;
+    if (lan) {
+        const int self = I.cfg.dedicatedServer ? 0 : 1;
+        advert.port = listenPort;
+        advert.players = self + static_cast<int>(session.peers().size());
+        advert.maxPlayers = options.maxPeers + self;
+        auto made = net::lan::Host::open(I.project.id, advert, net::lan::kDefaultPort, session.lan_system());
+        if (!made) failed("net.host", made.error());
+        announced = std::move(made.value());
+    }
+
+    if (udp) {
+        if (const auto added = session.host(std::move(udp), options); !added) failed("net.host", added.error());
+        session.set_listen_port(listenPort);
+    }
+    if (room) {
+        if (const auto added = session.host_room(std::move(room), relay, options); !added)
+            failed("net.host", added.error());
+    }
+    if (announced) {
+        if (const auto added = session.announce(std::move(announced), advert); !added)
+            failed("net.host", added.error());
+    }
+    Json out = Json::object({{"role", "server"},
+                             {"addresses", std::move(listening)},
+                             {"publicKey", crypto::hex_encode(identity.value().publicKey)}});
+    const Json info = session.info();
+    for (const char* key : {"relay", "lan"})
+        if (info.contains(key)) out[key] = info[key];
+    return out;
+}
+
+Json net::discover_session(Engine& engine, const Json& a) {
+    const double seconds = search_seconds(a);
+    const auto started = net::Replication::of(engine).discover(open_browser(engine), seconds);
+    if (!started) failed("net.discover", started.error());
+    return Json(nullptr);
 }
 
 Json net::join_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
     check_args_known(a, {"server", "serverKey"}, "net.join");
-    const std::string server = join_target(a);
+    const JoinTarget target = join_target(a);
     std::optional<crypto::Ed25519PublicKey> key;
     if (const std::string hex = text_arg(a, "serverKey", "", "net.join"); !hex.empty()) {
         auto parsed = crypto::public_key_from_hex(hex);
@@ -198,11 +368,25 @@ Json net::join_session(Engine& engine, const Json& a) {
                                parsed.error().hint);
         key = parsed.value();
     }
-    auto transport = net::connect_udp(server, key, udp_config(I));
-    if (!transport) failed("net.join", transport.error());
-    const auto started = net::Replication::of(engine).join(std::move(transport.value()));
+    net::Replication& session = net::Replication::of(engine);
+    std::unique_ptr<net::Transport> transport;
+    if (target.relay.empty()) {
+        auto made = net::connect_udp(target.server, key, udp_config(I));
+        if (!made) failed("net.join", made.error());
+        transport = std::move(made.value());
+    } else {
+        net::RelayOptions through;
+        through.server = target.relay;
+        through.code = target.room;
+        auto made = net::join_via_relay(through, key, udp_config(I), session.relay_dialer());
+        if (!made) failed("net.join", made.error());
+        transport = std::move(made.value());
+    }
+    const auto started = session.join(std::move(transport));
     if (!started) failed("net.join", started.error());
-    return Json::object({{"role", "client"}, {"server", server}});
+    if (target.relay.empty()) return Json::object({{"role", "client"}, {"server", target.server}});
+    return Json::object(
+        {{"role", "client"}, {"server", Json::object({{"relay", target.relay}, {"room", target.room}})}});
 }
 
 namespace {
@@ -210,19 +394,28 @@ namespace {
 void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.host", "Makes this engine the server of a multiplayer session: its world is replicated to who joins.",
-         "Listens on UDP. Only entities with a Networked component travel. Without `address` only this machine can "
-         "connect (127.0.0.1); \"*\" listens on every address of the machine. Returns {role, addresses, publicKey}: a "
-         "client given the public key accepts no other server. Example: net.host "
-         "{\"port\":7777,\"address\":\"*\"}" FA_COMMAND_DETAILS
-         "The server is the engine that runs the game: it simulates, and the clients are told. A new key is made each "
-         "time. See docs/MULTIPLAYER.md.",
+         "Listens on UDP, opens a room on a relay (`relay`) or both; `lan` answers who searches the local network. "
+         "Only entities with a Networked component travel. Without `address` only this machine can connect "
+         "(127.0.0.1); \"*\" listens on every address of the machine. Returns {role, addresses, publicKey, relay?, "
+         "lan?}: a client given the public key accepts no other server. Examples: net.host "
+         "{\"port\":7777,\"address\":\"*\"}, net.host {\"relay\":\"wss://relay.example.com\"}" FA_COMMAND_DETAILS
+         "The server is the engine that runs the game: it simulates, and the clients are told. The key is new for "
+         "each session. The room's code arrives when the relay answers: net.info gives it (relay.room) and the "
+         "scripts get netRoom; a relay that refuses ends the session with the reason when nothing else lets players "
+         "in. Calling net.host again on a running server adds a way in. See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{
                "port":{"type":"integer","minimum":0,"maximum":65535,"description":"UDP port; default 7777, 0 takes a free one."},
                "address":{"type":"string","description":"Address to listen on; default 127.0.0.1 (this machine only), \"*\" every address."},
                "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world."},
                "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
                "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
-               "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."}}})"),
+               "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."},
+               "relay":{"type":"string","description":"A relay to open a room on (net.serve_relay): \"host:port\" (UDP), \"ws://host:port\" or \"wss://host\". Without port or address the room is the only way in."},
+               "token":{"type":"string","description":"The relay's secret, when it asks for one to make a room."},
+               "code":{"type":"string","description":"The room code wanted (6 letters and digits without 0, 1, I, O); default any."},
+               "lan":{"type":"object","description":"Answer who searches the local network (net.discover). Listens on every address unless `address` says otherwise.","properties":{
+                   "name":{"type":"string","description":"Shown to players, at most 64 bytes; default the project's name."},
+                   "extra":{"type":"string","description":"Anything else players should see (a map, a mode), at most 256 bytes."}}}}})"),
          false, "net"},
         [&engine](const Json& a) { return net::host_session(engine, a); });
 
@@ -233,10 +426,35 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Both ends need the same game version, scene and components, or the server refuses and says what differs. "
          "See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","required":["server"],"properties":{
-               "server":{"type":"string","description":"\"host:port\", \"1.2.3.4:port\" or \"[::1]:port\"."},
+               "server":{"type":["string","object"],"description":"\"host:port\", \"1.2.3.4:port\" or \"[::1]:port\"; or a room of a relay, {\"relay\": \"wss://host\", \"room\": \"ABC234\"}.","properties":{
+                   "relay":{"type":"string","description":"The relay the host opened its room on."},
+                   "room":{"type":"string","description":"The room's code."}}},
                "serverKey":{"type":"string","description":"The publicKey net.host returned (64 hex digits): accept only that server."}}})"),
          false, "net"},
         [&engine](const Json& a) { return net::join_session(engine, a); });
+
+    I.commands.add(
+        {"net.discover", "Looks for games of this project on the local network and lists those that answered.",
+         "Waits `seconds`, then returns {games: [{name, players, maxPlayers, version, extra, address}]}; `address` "
+         "joins with net.join. A host answers when it was started with `lan`. Example: net.discover {}" FA_COMMAND_DETAILS
+         "Scripts have net.discover, which does not stop the game. A web build cannot search; phones need "
+         "network.lan in factoria.json. See docs/NETWORKING_REALTIME.md.",
+         parse_schema(R"({"type":"object","properties":{
+               "seconds":{"type":"number","minimum":0,"maximum":10,"description":"How long to listen; default 1.5."}}})"),
+         false, "net"},
+        [&engine](const Json& a) {
+            const double seconds = search_seconds(a);
+            const auto browser = open_browser(engine);
+            const u64 start = net::clock_us();
+            const u64 lasts = static_cast<u64>(seconds * 1e6);
+            for (;;) {
+                const u64 now = net::clock_us();
+                browser->update(now);
+                if (now - start >= lasts) break;
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            }
+            return Json::object({{"games", net::found_games(browser->hosts())}});
+        });
 
     I.commands.add({"net.leave", "Ends the multiplayer session of this engine, as server or client.",
                     "Returns {left}: false when no session was running. A server's clients are disconnected. Example: "

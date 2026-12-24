@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -299,7 +300,18 @@ struct ClientState {
 struct Link {
     std::string name;  // in the engine's NetHub
     Transport* transport = nullptr;
+    // A room on a relay (server): the transport above seen as what it is, the relay's address and the code it gave.
+    RelayTransport* relay = nullptr;
+    std::string relayServer;
+    std::string room;
+    std::string failure;  // why nobody can arrive this way any more (server)
 };
+
+// net_discovery.cpp: relay rooms and games on the local network.
+void ways_update(Replication::State& s);
+void ways_info(const Replication::State& s, Json& out);
+void link_failed(Replication::State& s, std::size_t link, std::string why);
+Json found_games(const std::vector<lan::FoundHost>& hosts);
 
 // net_script.cpp: the session's side of the scripts' `net`.
 void attach_scripts(Replication::State& s);
@@ -307,9 +319,11 @@ bool script_call(Replication::State& s, std::string_view name, Entity e, CallEnt
 CallEntry script_sink(Replication::State& s);  // a call from the server nothing here declares yet: the scripts hear it
 void flush_scripts(Replication::State& s);
 
-// net.host and net.join, for the commands and the scripts: the same options and errors. They throw CommandError.
+// net.host, net.join and net.discover, for the commands and the scripts: the same options and errors. They throw
+// CommandError.
 Json host_session(Engine& engine, const Json& args);
 Json join_session(Engine& engine, const Json& args);
+Json discover_session(Engine& engine, const Json& args);  // returns at once: the scripts get the list later
 
 struct Replication::State {
     Engine& engine;
@@ -331,6 +345,16 @@ struct Replication::State {
     std::map<std::uint64_t, std::vector<std::string>> scriptChanged;
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
+
+    // Ways in besides an address (net_discovery.cpp).
+    RelayDialer relayDialer;
+    lan::System lanSystem;
+    std::optional<NetIdentity> identity;
+    std::uint16_t listenPort = 0;  // of the server's UDP way in
+    std::unique_ptr<lan::Host> lanHost;
+    lan::Advert advert;
+    std::unique_ptr<lan::Browser> browser;  // a search of the scripts, on its own of any session
+    std::uint64_t browseUntil = 0;
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }

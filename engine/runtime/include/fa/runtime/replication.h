@@ -19,6 +19,8 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/net/lan.h"
+#include "fa/platform/net/relay.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/internal/net_hooks.h"
 
@@ -65,7 +67,8 @@ struct NetEvent {
         Despawned,     // client: `entity` was destroyed on the server
         Irrelevant,    // client: `entity` is too far (or otherwise not of interest); it still lives on the server
         Owner,         // `entity` belongs to `peer` now
-        Disconnected,  // client: the session ended; `text` says why
+        Disconnected,  // the session ended; `text` says why. A server: nobody can reach it any more
+        Room,          // server: the relay gave the room its code (`text`)
     };
     Type type = Type::Joined;
     std::uint32_t peer = 0;
@@ -89,6 +92,30 @@ public:
     // Takes a connecting transport. The client loads the server's scene, is told the world, and is joined().
     Result<void> join(std::unique_ptr<Transport> transport);
     void leave(std::string_view reason = "left");
+
+    // Ways in besides an address (docs/NETWORKING_REALTIME.md).
+    // Server: a room on a relay as one more way in, or the only one. `relay` is the address it was given (net.info).
+    // At most one room a session; its code comes with NetEvent::Type::Room.
+    Result<void> host_room(std::unique_ptr<RelayTransport> transport, std::string relay,
+                           const ServerOptions& options = {});
+    // Server: answers who looks for games on the local network. The number of players is kept up to date.
+    Result<void> announce(std::unique_ptr<lan::Host> host, lan::Advert advert);
+    // Looks for games on the local network for `seconds` while the game runs; the scripts then get the list.
+    Result<void> discover(std::unique_ptr<lan::Browser> browser, double seconds);
+    // The server's key, made the first time and the same for every way in until the session ends.
+    Result<NetIdentity> identity();
+    // The options of the running server session, or null.
+    const ServerOptions* hosted_options() const;
+    // The UDP port a server listens on, told by who opened it; 0 = none.
+    void set_listen_port(std::uint16_t port);
+    std::uint16_t listen_port() const;
+    bool has_room() const;
+    // What relay rooms and LAN discovery run on; empty = this computer's sockets (tests give their own).
+    void set_relay_dialer(RelayDialer dialer);
+    void set_lan_system(lan::System system);
+    const RelayDialer& relay_dialer() const;
+    const lan::System& lan_system() const;
+
     bool joined() const;
     std::uint32_t local_peer() const;          // 0 on the server
     std::vector<std::uint32_t> peers() const;  // server: the clients that said hello, ascending

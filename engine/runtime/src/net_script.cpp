@@ -26,6 +26,7 @@ std::string_view event_name(NetEvent::Type type) {
         case NetEvent::Type::Irrelevant: return "irrelevant";
         case NetEvent::Type::Owner: return "owner";
         case NetEvent::Type::Disconnected: return "disconnected";
+        case NetEvent::Type::Room: return "room";
     }
     return "";
 }
@@ -189,6 +190,7 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
     try {
         if (op == "host") return net::host_session(*this, args);
         if (op == "join") return net::join_session(*this, args);
+        if (op == "discover") return net::discover_session(*this, args);
     } catch (const CommandError& error) {
         return Error{error.what(), error.hint};
     }

@@ -2809,12 +2809,13 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netSpawn", "netDespawn", "netOwner", "netDisconnected"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
   const netCallSpecs = new WeakMap();  // behaviour class -> Map(name -> spec), from its `static calls`
   let netJoinWait = null;  // { resolve, reject } of the net.join that has no answer yet
+  let netDiscoverWait = null;  // resolve of the net.discover that is still listening
   const netUnhandled = new Set();  // names of arrived calls that nothing here handles, warned about once each
   const netRole = () => N.netRole();  // 0 off, 1 server, 2 client
   const suggest = (word, choices) => { const s = closest(String(word), choices); return s ? ` (did you mean '${s}'?)` : ""; };
@@ -2994,6 +2995,11 @@
       else if (item.type === "owner") {
         netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onOwnerChanged", [item.peer]);
+      } else if (item.type === "room") netEmit("netRoom", { code: item.text });
+      else if (item.type === "discovered") {
+        const resolve = netDiscoverWait;
+        netDiscoverWait = null;
+        if (resolve) resolve(Object.freeze(item.games.map((game) => Object.freeze(game))));
       } else if (item.type === "disconnected") {
         if (!item.stale) netJoinFailed(item.text);
         netEmit("netDisconnected", { reason: item.text });
@@ -3016,7 +3022,15 @@
     }
   }
   const net = {
-    host(options) { return netRequest("net.host", "host", netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"], "net.host"), null); },
+    host(options) {
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token", "code", "lan"], "net.host")), null);
+    },
+    discover(options) {
+      const o = netOptions(options, ["seconds"], "net.discover");
+      if (netDiscoverWait) throw new Error("net.discover: a search is already waiting for its answer");
+      netRequest("net.discover", "discover", o, null);
+      return new Promise((resolve) => { netDiscoverWait = resolve; });
+    },
     join(target, options) {
       const o = netOptions(options, ["serverKey"], "net.join");
       if (netJoinWait) throw new Error("net.join: a join is already waiting for its answer");
@@ -3540,7 +3554,7 @@
 
   // Cross-scene game state: a plain object that survives scene loads for the whole run (reset per test file).
   const session = {};
-  function resetSession() { netJoinWait = null; netUnhandled.clear(); for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
+  function resetSession() { netJoinWait = null; netDiscoverWait = null; netUnhandled.clear(); for (const k of Object.keys(session)) delete session[k]; platformReset(); preloadReset(); generateReset(); storageReset(); servicesReset(); wsReset(true); }
 
   class ToolError extends Error {
     // Expected failure of a tool: `hint` says how to fix it, `data` (optional object) is reported with the error.
