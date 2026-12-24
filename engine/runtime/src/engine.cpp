@@ -592,6 +592,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
     LoadReport report = load_scene_file(world, path);
     world.set_scene_path(path);
     currentScene = path;
+    sceneFromJson = false;
     finish_scene_load(report, path, error);
     return report.ok();
 }
@@ -656,6 +657,7 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
     LoadReport report = fa::load_scene(world, scene, sourceName);
     world.set_scene_path(keptPath);
     // The scene path (world + currentScene) is deliberately left alone.
+    sceneFromJson = true;
     finish_scene_load(report, std::string(sourceName), error);
     return report.ok();
 }
@@ -2205,6 +2207,7 @@ bool Engine::render_pending() const { return impl_->renderStale; }
 
 void Engine::set_scene_path(std::string_view path) {
     impl_->currentScene = std::string(path);
+    impl_->sceneFromJson = false;
     impl_->world.set_scene_path(impl_->currentScene);
 }
 

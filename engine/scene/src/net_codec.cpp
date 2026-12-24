@@ -54,15 +54,15 @@ void BitWriter::raw(std::span<const std::uint8_t> bytes, std::size_t bitCount) {
     }
 }
 
-std::uint64_t BitReader::bits(int count) {
-    if (!ok_ || static_cast<std::size_t>(count) > remaining_bits()) {
+std::uint64_t BitReader::bits(int width) {
+    if (!ok_ || static_cast<std::size_t>(width) > remaining_bits()) {
         ok_ = false;
         return 0;
     }
     std::uint64_t value = 0;
-    for (int done = 0; done < count;) {
+    for (int done = 0; done < width;) {
         const int off = static_cast<int>(pos_ & 7);
-        const int n = std::min(8 - off, count - done);
+        const int n = std::min(8 - off, width - done);
         const unsigned chunk = (data_[pos_ >> 3] >> off) & ((1u << n) - 1u);
         value |= static_cast<std::uint64_t>(chunk) << done;
         done += n;
@@ -330,8 +330,13 @@ bool decode_value(BitReader& in, const NetField& field, NetValue& out) {
         case FieldKind::Vec4:
         case FieldKind::Color:
         case FieldKind::Rect:
-            for (int i = 0; i < components_of(f.kind); ++i)
-                out.num.push_back(in_range(&f, get_number(in, field.step, is_position(field))));
+            for (int i = 0; i < components_of(f.kind); ++i) {
+                const bool position = is_position(field);
+                double v = get_number(in, field.step, position);
+                if (position)
+                    v = std::clamp(v, -kMaxNetCoordinate, kMaxNetCoordinate);  // a finite f64 can be inf as f32
+                out.num.push_back(in_range(&f, v));
+            }
             break;
         case FieldKind::String:
         case FieldKind::Asset:

@@ -238,10 +238,12 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "entities, "
          "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, "
          "bytes, "
-         "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, rttMs, delayTicks, "
-         "entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
+         "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
+         "rttMs, "
+         "delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
-         "not part of the deterministic simulation. See docs/MULTIPLAYER.md.",
+         "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
+         "shown yet. See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "net"},
         [&engine](const Json& a) {
             check_args_known(a, {}, "net.info");

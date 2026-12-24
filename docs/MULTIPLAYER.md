@@ -47,7 +47,14 @@ other server. Test with a bad network before anyone else does:
 - **Both ends must match.** The game version (`factoria.json`), the fixed step, the components and fields of the two
   builds and the replicated entities of the scene are compared when a client connects. A difference refuses the client
   and says what differs. A client that was refused or lost the connection logs why, and `net.info` keeps the reason in
-  `disconnected` until the next session.
+  `disconnected` until the next session. A server whose world was loaded from JSON rather than from a scene file refuses
+  clients whose scene file differs from it, and says so: save it with `scene.save` and give the clients that file.
+- **Leaving.** A client that leaves removes what the session spawned and switches back on what it had switched off for
+  being out of interest.
+- **Hosting twice.** `net.host` on a server listens on one more port. It takes the same radius, peer, byte and send
+  options as the first time; others are refused.
+- **A client that stops taking data** is disconnected: when a message that must arrive cannot be queued for it any more,
+  the server drops it and logs why.
 - **Joining.** The client loads the server's scene, is sent the whole world it is interested in (over several packets if
   it is large), and only then counts as joined. A scene change on the server takes the clients along.
 - **Spawns.** An entity with `Networked` that appears on the server (a script's `world.spawn` or `world.spawnPrefab`) is created on
@@ -104,6 +111,8 @@ the radius it entered at, so one on the border does not flicker.
 A spawned entity that stops being relevant is destroyed on that client and made again when it returns. A scene entity is
 switched off and on. The game can tell this from a real destroy (`NetEvent::Irrelevant` and `Despawned`).
 
+A client that owns a part of a spawned tree gets the whole tree, wherever it is.
+
 When a client leaves, what it owned returns to the server.
 
 ## From C++
@@ -126,6 +135,12 @@ A call has a name (1 to 64 bytes), JSON arguments and a target: a client can onl
 the owner of an entity, one peer or all. The **receiver** checks who may call (`server`, `owner`, `any`), the size (8 KB
 unless the registration says otherwise, never over 64 KB) and the rate (20 a second per caller unless it says
 otherwise). The server may always call. Unreliable calls may be lost.
+
+The server's calls reach the clients that have loaded the scene: a call to one peer before that returns an error, a call
+to all skips it. A call about an entity that is still on its way to a client (spawned in the same step, or waiting for
+room in the budget) waits for it, and the reliable calls made after it wait behind it, for at most 600 fixed steps. One
+about an entity the client is not going to have (destroyed, out of its interest) is not sent; the server logs it for a
+reliable call. An unreliable call never waits past the server's next send.
 
 ## What it costs
 
@@ -153,4 +168,8 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - A session cannot follow a world that goes back: leave before rewinding (`fa::net::rewind_refusal`).
 - A client that loads another scene by itself leaves the session. Entities it destroys by itself stay destroyed there.
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.
+- At most 4096 different lists of fields and precisions in a session: past that, an entity's fields do not travel and the
+  server warns.
+- A client keeps about 16 MB of received values waiting to be shown at most. Past that it drops the oldest, and movement
+  is less smooth.
 - No UDP in a browser: `net.host` and `net.join` are left out of the playable web player.

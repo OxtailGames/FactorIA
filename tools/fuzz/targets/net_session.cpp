@@ -82,7 +82,7 @@ void handshake_as_client(Game& game, Transport& from, PeerId server) {
     send(game, from, server, hello.data());
     BitWriter ready;
     ready.u8(2);
-    ready.varuint(0);
+    ready.varuint(1);  // the generation the server's first welcome says
     ready.bits(impl.netRoster.hash, 64);
     send(game, from, server, ready.data());
 }
@@ -96,6 +96,7 @@ void handshake_as_server(Game& game, Transport& from, PeerId client) {
     welcome.str("");  // no scene to load: the client keeps its own
     welcome.bits(impl.netRoster.hash, 64);
     welcome.f64(impl.fixedDt);
+    welcome.flag(false);
     send(game, from, client, welcome.data());
 }
 
@@ -122,9 +123,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     while (mine->poll(event))
         if (event.type == Event::Type::Connected) other = event.peer;
     if (other != 0) {
-        if (toServer)
+        if (toServer) {
             handshake_as_client(game, *mine, other);
-        else
+            // Without this the messages below would never reach what only a ready peer is heard on.
+            game.step();
+            game.step();
+            const Json peers = session.info()["peers"];
+            if (peers.empty() || !peers[0]["joined"].get<bool>()) fa::fuzz::fail("the handshake did not join the peer");
+        } else
             handshake_as_server(game, *mine, other);
         std::size_t at = 1;
         for (int message = 0; message < 32 && at + 2 <= size; ++message) {

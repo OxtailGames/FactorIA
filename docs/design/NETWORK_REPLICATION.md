@@ -34,7 +34,8 @@ when the entity is there.
 Values are bit-packed (`BitWriter`/`BitReader`). Integers are varints, quantized numbers are a varint of value / step,
 others 32-bit floats; enums are checked against their names; rotations are Euler degrees. A reader that runs past the
 end, meets NaN, an infinity or a count over its limit fails and stays failed. `Transform.position` is sent in absolute
-coordinates, so two machines with different floating origins agree.
+coordinates for a root, so two machines with different floating origins agree; a child's is local to its parent. A
+position is held to within 1e12 of zero.
 
 The **schema** is, per component, its serialized fields with their types, enum values and default steps, in name order,
 and a hash of that. A client sends the hashes; a server that finds a difference answers with its signature of the
@@ -51,7 +52,7 @@ channel 1 the state.
 | Message | From | Delivery | Content |
 |---|---|---|---|
 | `Hello` | client | reliable | magic, protocol, game version, component hashes |
-| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step |
+| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
 | `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach` |
@@ -77,12 +78,21 @@ another net id.
 Per client and entity the server keeps, per field, the version it sent and the state packet that carried it. A version
 that differs from the entity's is sent again. A state packet that is not acknowledged within a few round trips marks its
 fields unsent, unless a newer packet carried them since. A client does not acknowledge a packet that names an entity or
-a layout it does not have yet. Structure travels reliably and needs none of this.
+a layout it does not have yet. Structure travels reliably and needs none of this. An acknowledgement of a packet already
+given up still measures the round trip, so one longer than the first guess is learnt. A reliable message that cannot be
+queued would be noted as sent and never go again: the server drops that peer.
 
 A state packet stays under 1100 bytes, one datagram: a lost one loses nothing else. A record larger than that goes by
 itself, reliably and in order on channel 0, behind the `Spawn` and `Layout` it speaks of. Each send has a byte budget (the client's share per second, a quarter of it when the transport's queue
 is half full, nothing when it is nearly full); candidates are ordered by priority x steps waiting x closeness, then net
 id, so the order is total and none starves.
+
+A `ServerCall` waits in a queue of its peer and goes after the structure of a send, so that the entity it is about is
+there. What still has none then waits for a later send (reliable ones, in order, 600 ticks and 1024 calls at most) or is
+dropped. On a scene change the queue is sent before the `Welcome`, without the calls whose entity never got a net id.
+
+A client's samples share the values that did not change; the memory they hold is estimated and, past 16 MB, the oldest
+samples of an entity go as new ones arrive.
 
 ## Hostile input
 

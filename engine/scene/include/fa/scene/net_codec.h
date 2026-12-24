@@ -50,7 +50,7 @@ public:
     bool ok() const { return ok_; }
     void fail() { ok_ = false; }
     std::size_t remaining_bits() const { return data_.size() * 8 - pos_; }
-    std::uint64_t bits(int count);
+    std::uint64_t bits(int width);
     bool flag() { return bits(1) != 0; }
     std::uint8_t u8() { return static_cast<std::uint8_t>(bits(8)); }
     std::uint64_t varuint();
@@ -68,6 +68,9 @@ private:
 };
 
 // A reference to an entity on the wire: a net id, or the stable id of a scene entity that is not replicated.
+// A decoded position is held to this far from the origin, so that it stays a finite float.
+inline constexpr double kMaxNetCoordinate = 1e12;
+
 struct NetRef {
     std::uint32_t netId = 0;
     std::string id;

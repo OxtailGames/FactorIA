@@ -7,6 +7,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <set>
 #include <unordered_map>
 
@@ -39,10 +40,11 @@ enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
 inline constexpr std::uint32_t kNetProtocol = 1;
-inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
-inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
-inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
-inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;       // a spawned entity tree as JSON text
+inline constexpr std::size_t kStatePacketBytes = 1100;           // fits a datagram: a lost fragment loses no more
+inline constexpr std::size_t kMaxClientMessage = 128u * 1024;    // anything longer from a client is hostile
+inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;    // a structural message is closed beyond this
+inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;         // a spawned entity tree as JSON text
+inline constexpr std::size_t kMaxHeldBytes = 16u * 1024 * 1024;  // received values waiting to be shown, about
 inline constexpr std::size_t kMaxLayouts = 4096;
 inline constexpr std::size_t kMaxRemotes = 65536;
 inline constexpr std::size_t kMaxInflight = 1024;
@@ -100,6 +102,9 @@ struct ServerEntity {
     std::string spawnPrefab;
     std::string spawnJson;
     std::uint64_t spawnTick = ~0ull;
+    // A tree too large to spawn is not serialized again while nothing of it was edited (until a retry much later).
+    std::uint64_t tooLargeRevision = 0;
+    std::uint64_t tooLargeTick = 0;
 };
 
 struct PeerEntity {
@@ -126,6 +131,18 @@ struct Inflight {
     std::vector<SentRecord> records;
 };
 
+// A call of the server's on its way to one client: it waits for the client to have the entity it is about.
+struct PendingCall {
+    Entity e = kNullEntity;
+    std::uint32_t netId = 0;  // of `e`, 0 while it is not tracked
+    bool replicated = false;  // `e` has Networked: the client has to be told of it first
+    NetRef about;             // what to say when `e` is not replicated
+    std::string name;
+    std::string args;
+    bool reliable = true;
+    std::uint64_t tick = 0;
+};
+
 struct Peer {
     std::uint32_t id = 0;
     std::size_t link = 0;
@@ -134,6 +151,7 @@ struct Peer {
     bool ready = false;    // it has loaded the scene
     bool joined = false;   // and has the whole world
     bool closing = false;  // refused: dropped after a while
+    bool stuck = false;    // a reliable message could not be queued for it: dropped at once
     std::uint64_t since = 0;
     std::uint32_t generation = 0;  // of the Welcome it has to answer
     std::int32_t team = 0;
@@ -144,6 +162,9 @@ struct Peer {
     std::set<std::uint32_t> layouts;  // told to it
     std::set<std::uint32_t> gone;     // roster net ids it was told are destroyed
     std::deque<Inflight> inflight;
+    std::deque<std::pair<std::uint32_t, std::uint64_t>> givenUp;  // sequence and tick of late packets: a late ack still
+                                                                  // measures the round trip
+    std::deque<PendingCall> calls;
     double rtt = 30;  // ticks
     double rttVar = 8;
     std::uint64_t lastStateTick = 0;
@@ -157,6 +178,7 @@ struct Peer {
 
 struct ServerState {
     ServerOptions options;
+    ServerOptions hosted;                            // as `options` were first given
     std::map<std::uint32_t, ServerEntity> entities;  // by net id: a tree's root comes before its parts
     std::unordered_map<std::uint64_t, std::uint32_t> byEntity;
     std::vector<std::vector<std::uint8_t>> layouts;  // layout id - 1 -> its encoding
@@ -172,10 +194,24 @@ struct ServerState {
 
 // Client.
 
+// A value received, shared by the samples that hold it; it is counted while any does.
+struct HeldValue {
+    HeldValue(NetValue v, std::size_t size, std::shared_ptr<std::size_t> held)
+        : value(std::move(v)), bytes(size), total(std::move(held)) {
+        *total += bytes;
+    }
+    ~HeldValue() { *total -= bytes; }
+    HeldValue(const HeldValue&) = delete;
+    HeldValue& operator=(const HeldValue&) = delete;
+
+    NetValue value;
+    std::size_t bytes;
+    std::shared_ptr<std::size_t> total;
+};
+
 struct Sample {
     double tick = 0;
-    std::vector<NetValue> values;
-    std::vector<bool> has;
+    std::vector<std::shared_ptr<const HeldValue>> values;  // null: not heard of
 };
 
 struct Remote {
@@ -198,6 +234,7 @@ struct Remote {
     NetRef parent;
     bool parentDirty = false;
     bool orphaned = false;     // moved out from under a parent that left; keeps its place until the parent is told
+    bool hidden = false;       // switched off here for being out of interest
     std::vector<Entity> tree;  // of a spawn: the entities made, in the order parts are numbered
     std::uint64_t bits = 0;    // received (net.info)
 };
@@ -230,6 +267,9 @@ struct ClientState {
     DVec3 view;
     std::uint64_t stateBytes = 0;
     std::uint64_t worldBytes = 0;
+    bool looseScene = false;  // the server's world did not come from the file it names
+    // Estimated memory of the values waiting in the samples of every entity, bounded by kMaxHeldBytes.
+    std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
 };
 
 struct Link {
@@ -243,7 +283,7 @@ struct Replication::State {
     SessionRole role = SessionRole::Off;
     std::vector<Link> links;
     std::function<std::uint64_t()> clock;
-    std::vector<NetListener> listeners;
+    std::deque<NetListener> listeners;  // a deque: a listener may add one while it runs
     std::map<std::string, CallEntry, std::less<>> calls;
     std::unique_ptr<CallEntry> fallback;
     std::uint64_t tick = 0;  // fixed steps the session has seen
@@ -276,6 +316,7 @@ void server_disconnected(Replication::State& s, std::size_t link, PeerId from);
 void server_tick(Replication::State& s);
 void server_scene_loaded(Replication::State& s);
 NetRef server_ref(Replication::State& s, Entity e);
+void server_flush_calls(Replication::State& s, Peer& peer, bool final);
 Json server_info(Replication::State& s);
 
 // net_client.cpp

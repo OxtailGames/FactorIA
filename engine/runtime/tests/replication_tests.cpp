@@ -785,3 +785,254 @@ TEST_CASE("replication: a refused client keeps the reason where net.info shows i
     client->net->leave();
     CHECK_FALSE(reason(*client).empty());
 }
+
+TEST_CASE("replication: a round trip longer than the first guess is measured, not resent for ever") {
+    Rig rig;
+    Conditions link;
+    link.delayMs = 1500;  // each way
+    Node& client = rig.connect(link, 3);
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    const auto peer = [&] { return rig.server->net->info()["peers"][0]; };
+    const auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rig.server->at("crate").position = {static_cast<float>(i) * 0.01f, 2, 0};
+            rig.step();
+        }
+    };
+    run(1500);
+    const std::uint64_t settled = peer()["resentFields"].get<std::uint64_t>();
+    run(300);
+    CHECK(peer()["resentFields"].get<std::uint64_t>() == settled);
+    CHECK(peer()["ackMs"].get<double>() > 2500);
+}
+
+TEST_CASE("replication: leaving puts back what interest switched off and removes what was spawned") {
+    Rig rig;
+    rig.options.radius = 10;
+    Node& client = rig.connect();
+    client.net->set_view({0, 0, 0});
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    const Entity bullet = rig.spawn({1, 1, 0});
+    rig.server->at("crate").position = {30, 0, 0};
+    rig.step(20);
+    const Entity replica = client.replica(rig.id_of(bullet));
+    REQUIRE(replica != kNullEntity);
+    REQUIRE_FALSE(client.world().get<EntityInfo>(client.find("crate"))->active);
+    client.net->leave();
+    client.engine.step(3);
+    CHECK(client.world().get<EntityInfo>(client.find("crate"))->active);
+    CHECK_FALSE(client.world().alive(replica));
+}
+
+TEST_CASE("replication: a call about an entity on its way waits for it, and the order is kept") {
+    Rig rig;
+    rig.options.radius = 10;
+    Node& client = rig.connect();
+    client.net->set_view({0, 0, 0});
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    std::vector<std::string> heard;
+    client.net->register_call("mark", CallSpec{}, [&](const RemoteCall& c) {
+        const Networked* n = c.entity != kNullEntity ? client.world().get<Networked>(c.entity) : nullptr;
+        heard.push_back(c.args.dump() + (n ? "@" + std::to_string(n->netId) : std::string()));
+    });
+    const Entity bullet = rig.spawn({1, 1, 0});
+    const Entity far = rig.make("far");
+    rig.server->world().get<Transform>(far)->position = {500, 0, 0};
+    rig.server->world().get<Networked>(far)->relevance = NetRelevance::Distance;
+    REQUIRE(rig.server->net->call("mark", 1, CallTarget::All, 0, bullet));
+    REQUIRE(rig.server->net->call("mark", 2, CallTarget::All));
+    REQUIRE(rig.server->net->call("mark", 3, CallTarget::All, 0, far));  // the client is never told of it
+    REQUIRE(rig.server->net->call("mark", 4, CallTarget::All));
+    rig.step(20);
+    CHECK(heard == std::vector<std::string>{"1@" + std::to_string(rig.id_of(bullet)), "2", "4"});
+}
+
+TEST_CASE("replication: a waiting call whose entity goes with the scene is not run without it") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    std::vector<std::string> heard;
+    client.net->register_call("mark", CallSpec{}, [&](const RemoteCall& c) { heard.push_back(c.args.dump()); });
+    const Entity bullet = rig.spawn({1, 1, 0});
+    REQUIRE(rig.server->net->call("mark", 1, CallTarget::All, 0, bullet));  // waits for the spawn
+    REQUIRE(rig.server->net->call("mark", 2, CallTarget::All));             // and waits behind it
+    std::string error;
+    REQUIRE_MESSAGE(rig.server->engine.load_scene("scenes/cave.scene.json", &error), error);
+    rig.step(20);
+    CHECK(heard == std::vector<std::string>{"2"});
+}
+
+TEST_CASE("replication: a child's position is local, whatever the floating origin of each side") {
+    Rig rig;
+    const Entity rack = rig.make("rack");
+    const Entity shelf = rig.make("shelf", rack);
+    rig.server->world().get<Transform>(shelf)->position = {1, 0, 0};
+    rig.server->world().set_origin({500, 0, 0});
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(10);
+    client.world().set_origin({-200, 0, 0});
+    rig.server->world().get<Transform>(shelf)->position = {2, 0, 0};
+    const Entity late = rig.make("late", rack);
+    rig.server->world().get<Transform>(late)->position = {0, 3, 0};
+    rig.server->world().get<Transform>(rack)->position = {4, 0, 0};
+    rig.step(20);
+    const auto local = [&](Entity e) { return client.world().get<Transform>(client.replica(rig.id_of(e)))->position; };
+    CHECK(near(local(rack), {704, 0, 0}));
+    CHECK(near(local(shelf), {2, 0, 0}));
+    CHECK(near(local(late), {0, 3, 0}));
+}
+
+TEST_CASE("replication: a part the client owns brings its whole tree into interest") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    const Entity bullet = rig.spawn({1, 1, 0});
+    const Entity tip = rig.server->world().children(bullet).front();
+    rig.server->world().get<Networked>(bullet)->relevance = NetRelevance::Owner;
+    rig.server->world().get<Networked>(tip)->owner = static_cast<std::int32_t>(client.net->local_peer());
+    rig.step(20);
+    CHECK(client.replica(rig.id_of(bullet)) != kNullEntity);
+    CHECK(client.replica(rig.id_of(tip)) != kNullEntity);
+}
+
+TEST_CASE("replication: a spawn that takes a destroyed scene entity's id does not leave a late client with both") {
+    Rig rig;
+    rig.server->world().destroy(rig.server->find("crate"));
+    rig.server->engine.step(2);
+    REQUIRE(rig.server->find("crate") == kNullEntity);
+    World& world = rig.server->world();
+    const Entity again = world.create("crate", "crate");
+    world.add<Transform>(again).position = {9, 9, 0};
+    world.add<Networked>(again).relevance = NetRelevance::Always;
+    Node& late = rig.connect();
+    REQUIRE(rig.until([&] { return late.net->joined(); }));
+    rig.step(10);
+    int old = 0, fresh = 0;
+    late.world().each<Transform>([&](Entity, Transform& t) {
+        old += near(t.position, {1, 2, 0}) ? 1 : 0;
+        fresh += near(t.position, {9, 9, 0}) ? 1 : 0;
+    });
+    CHECK(old == 0);
+    CHECK(fresh == 1);
+}
+
+TEST_CASE("replication: a world the server loaded from JSON is refused for what it is") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    std::string error;
+    const Json scene = Json::parse(R"({"format":"factoria.scene/1","entities":[
+        {"id":"made-up","components":{"Transform":{},"Networked":{}}}]})");
+    REQUIRE_MESSAGE(rig.server->engine.load_scene_json(scene, "preview", &error), error);
+    REQUIRE(rig.until([&] { return client.net->role() == SessionRole::Off; }));
+    const std::string why = client.net->info()["disconnected"].get<std::string>();
+    INFO(why);
+    CHECK(why.find("loaded from JSON") != std::string::npos);
+}
+
+TEST_CASE("replication: spawns and despawns arrive over a network that loses much") {
+    Rig rig;
+    Conditions link;
+    link.delayMs = 60;
+    link.loss = 0.3;
+    link.reorder = 0.2;
+    Node& client = rig.connect(link, 11);
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    std::vector<Entity> kept;
+    for (int i = 0; i < 40; ++i) {
+        const Entity e = rig.spawn({static_cast<float>(i), 1, 0});
+        rig.step(5);
+        if (i % 2)
+            rig.server->world().destroy(e);
+        else
+            kept.push_back(e);
+        rig.step(3);
+    }
+    CHECK(rig.until([&] {
+        return same_world(*rig.server, client) &&
+               client.count(NetEvent::Type::Spawned) - client.count(NetEvent::Type::Despawned) == 20;
+    }));
+    for (const Entity e : kept) CHECK(client.replica(rig.id_of(e)) != kNullEntity);
+}
+
+TEST_CASE("replication: with a tiny budget every entity still gets its turn") {
+    Rig rig;
+    rig.options.maxBytesPerSecond = 2048;
+    std::vector<Entity> many;
+    for (int i = 0; i < 40; ++i) many.push_back(rig.make("m" + std::to_string(i)));
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    for (int i = 0; i < 900; ++i) {
+        for (std::size_t m = 0; m < many.size(); ++m)
+            rig.server->world().get<Transform>(many[m])->position = {static_cast<float>(i) * 0.01f,
+                                                                     static_cast<float>(m), 0};
+        rig.step();
+    }
+    int behind = 0;
+    for (const Entity e : many) {
+        const Entity replica = client.replica(rig.id_of(e));
+        REQUIRE(replica != kNullEntity);
+        behind += client.world().get<Transform>(replica)->position.x < 6.0f ? 1 : 0;
+    }
+    CHECK(behind == 0);
+}
+
+TEST_CASE("replication: Networked taken away and given back starts over on every peer") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(10);  // the client has version 1 of everything, which is what a new tracking starts from
+    World& world = rig.server->world();
+    const Entity crate = rig.server->find("crate");
+    world.remove<Networked>(crate);
+    rig.step(10);
+    rig.server->at("crate").position = {7, 7, 0};
+    world.add<Networked>(crate);
+    CHECK(rig.until([&] { return near(client.at("crate").position, {7, 7, 0}); }, 200));
+}
+
+TEST_CASE("replication: a client that takes nothing is dropped, not left behind") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    CallSpec big;
+    big.maxBytes = kMaxCallBytes;
+    rig.server->net->register_call("blob", big, {});
+    const std::string payload(60000, 'x');
+    for (int i = 0; i < 200; ++i) REQUIRE(rig.server->net->call("blob", payload, CallTarget::All));
+    rig.server->engine.step(3);
+    CHECK(rig.server->net->peers().empty());
+    CHECK(rig.server->count(NetEvent::Type::Left) == 1);
+}
+
+TEST_CASE("replication: values waiting to be shown are held once, however many samples share them") {
+    Rig rig;
+    Conditions link;
+    link.delayMs = 80;
+    link.jitterMs = 60;
+    Node& client = rig.connect(link, 5);
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    auto r = rig.server->engine.commands().call(
+        "script.eval", Json::object({{"code", "world.find('hero').behaviour.score = 'x'.repeat(4000)"}}));
+    REQUIRE(r.ok);
+    std::uint64_t most = 0;
+    for (int i = 0; i < 300; ++i) {
+        rig.server->at("hero").position = {static_cast<float>(i) * 0.1f, 0, 0};
+        rig.step();
+        most = std::max(most, client.net->info()["bufferedBytes"].get<std::uint64_t>());
+    }
+    CHECK(most > 4000);
+    CHECK(most < 16000);  // a copy of the text in every sample would be many times this
+}
+
+TEST_CASE("replication: hosting again with other options is refused") {
+    Rig rig;
+    (void)rig.connect();
+    ServerOptions other = rig.options;
+    other.maxPeers = 2;
+    auto [a, b] = make_memory_pair();
+    const auto again = rig.server->net->host(std::move(a), other);
+    REQUIRE_FALSE(again);
+    CHECK(again.error().message.find("options") != std::string::npos);
+}

@@ -80,23 +80,23 @@ void bind(State& s, Remote& r) {
 void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double t) {
     World& world = s.world();
     const RefToEntity refs = [&s](const NetRef& ref, Entity& out) { return find_ref(s, ref, out); };
+    // A child's values are local to its parent: the floating origin is only a root's business.
+    const DVec3 origin = r.parent.null() && world.parent(r.e) == kNullEntity ? world.origin() : DVec3{};
     for (std::size_t i = 0; i < r.fields.size() && i < a.values.size(); ++i) {
-        if (!a.has[i]) {
-            continue;
-        }
+        if (!a.values[i]) continue;
         const NetField& field = r.fields[i];
         // The values are local to a parent that is not here: it stays where it was until there is one.
         if (r.orphaned && !field.script() && field.type->name == "Transform") continue;
         NetValue blended;
-        const NetValue* value = &a.values[i];
-        if (b && i < b->values.size() && b->has[i]) {
-            blended = blend_values(field, a.values[i], b->values[i], t);
+        const NetValue* value = &a.values[i]->value;
+        if (b && i < b->values.size() && b->values[i] && b->values[i] != a.values[i]) {
+            blended = blend_values(field, *value, b->values[i]->value, t);
             value = &blended;
         }
         if (field.script()) {
             s.game.scripts.set_instance_field(r.e, field.name, value->json);
         } else if (void* component = world.get(r.e, *field.type)) {
-            apply_field(field, component, *value, refs, world.origin());
+            apply_field(field, component, *value, refs, origin);
         }
     }
 }
@@ -114,6 +114,10 @@ void apply(State& s, Remote& r, double at) {
         n->owner = r.owner;
         const EntityInfo* info = world.get<EntityInfo>(r.e);
         const bool active = r.active && r.relevant;
+        if (r.relevant)
+            r.hidden = false;
+        else if (info && info->active)
+            r.hidden = true;
         if (info && info->active != active) world.set_active(r.e, active);
         r.stateDirty = false;
     }
@@ -139,6 +143,16 @@ void apply(State& s, Remote& r, double at) {
     }
 }
 
+// What a decoded value takes in memory, about. `encodedBits` stands for a Json document: its bytes times eight.
+std::size_t held_size(const NetValue& v, std::size_t encodedBits) {
+    std::size_t size = sizeof(HeldValue) + v.num.size() * sizeof(double) + v.text.size();
+    if (v.json.is_string())
+        size += v.json.get_ref<const std::string&>().size();
+    else if (v.json.is_structured())
+        size += encodedBits;
+    return size;
+}
+
 // Mask and values, as of message `seq`, sent at server tick `tick`. False when they cannot be read.
 bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, double tick) {
     const std::size_t n = r.fields.size();
@@ -151,14 +165,18 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
     if (!in.ok()) return false;
     if (!any) return true;
     std::vector<NetValue> values(n);
-    for (std::size_t i = 0; i < n; ++i)
-        if (present[i] && !decode_value(in, r.fields[i], values[i])) return false;
+    std::vector<std::size_t> sizes(n);  // what each takes in memory, at most about
+    for (std::size_t i = 0; i < n; ++i) {
+        if (!present[i]) continue;
+        const std::size_t before = in.remaining_bits();
+        if (!decode_value(in, r.fields[i], values[i])) return false;
+        sizes[i] = held_size(values[i], before - in.remaining_bits());
+    }
 
     if (r.samples.empty() || tick > r.samples.back().tick) {
         Sample next;
         if (r.samples.empty()) {
             next.values.resize(n);
-            next.has.assign(n, false);
         } else {
             next = r.samples.back();
             // After a silence the old value held until just before this one: without that it would creep.
@@ -178,10 +196,10 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
             FA_WARN("net", "entity {}: {}", r.netId, values[i].refused);
             continue;
         }
-        last.values[i] = std::move(values[i]);
-        last.has[i] = true;
+        last.values[i] = std::make_shared<const HeldValue>(std::move(values[i]), sizes[i], c.heldBytes);
     }
     while (r.samples.size() > kMaxSamples) r.samples.pop_front();
+    while (r.samples.size() > 1 && *c.heldBytes > kMaxHeldBytes) r.samples.pop_front();  // less smooth, never larger
     return true;
 }
 
@@ -215,7 +233,7 @@ bool read_state(State& s, Remote& r, BitReader& in, std::uint32_t seq, double ti
 }
 
 // Makes the entity of a spawned tree.
-Entity make_entity(State& s, SpawnKind kind, const std::string& prefab, const Json& json, const DVec3& at) {
+Entity make_entity(State& s, SpawnKind kind, const std::string& prefab, const Json& json) {
     World& world = s.world();
     LoadReport report;
     const Entity e = kind == SpawnKind::Prefab ? instantiate_prefab_from_network(world, prefab, report, json)
@@ -223,11 +241,18 @@ Entity make_entity(State& s, SpawnKind kind, const std::string& prefab, const Js
     if (report.error_count() > 0) FA_WARN("net", "a spawned entity: {}", report.summary());
     if (e == kNullEntity) return e;
     if (EntityInfo* info = world.get<EntityInfo>(e)) info->scriptSpawned = true;  // the server's, never saved
-    if (Transform* t = world.get<Transform>(e)) {
-        const DVec3 local = at - world.origin();
-        t->position = {static_cast<float>(local.x), static_cast<float>(local.y), static_cast<float>(local.z)};
-    }
     return e;
+}
+
+// Where the server said a spawned entity is: absolute for a root, local to its parent for a child.
+void place(State& s, Entity e, const DVec3& at, bool root) {
+    World& world = s.world();
+    Transform* t = world.alive(e) ? world.get<Transform>(e) : nullptr;
+    if (!t) return;
+    const auto bounded = [](double v) { return std::clamp(v, -kMaxNetCoordinate, kMaxNetCoordinate); };
+    DVec3 local{bounded(at.x), bounded(at.y), bounded(at.z)};
+    if (root) local = local - world.origin();
+    t->position = {static_cast<float>(local.x), static_cast<float>(local.y), static_cast<float>(local.z)};
 }
 
 bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
@@ -243,6 +268,7 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     r.netId = netId;
     r.kind = kind;
     bool made = false;
+    DVec3 at;
     switch (kind) {
         case SpawnKind::Roster: break;
         case SpawnKind::ById: r.sceneId = in.str(kMaxNetEntityId); break;
@@ -255,7 +281,6 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
         case SpawnKind::Full: {
             const std::string prefab = kind == SpawnKind::Prefab ? in.str(kMaxPrefabText) : std::string();
             const std::string text = in.str(kMaxSpawnJson);
-            DVec3 at;
             at.x = in.f64();
             at.y = in.f64();
             at.z = in.f64();
@@ -263,7 +288,7 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
             const Json json = parse_json_lenient(text);
             if (json.is_discarded() || !json.is_object()) return false;
             if (r.e != kNullEntity && s.world().alive(r.e)) s.world().destroy(r.e);
-            r.e = make_entity(s, kind, prefab, json, at);
+            r.e = make_entity(s, kind, prefab, json);
             r.tree.clear();
             if (r.e != kNullEntity) collect_tree(s.world(), r.e, r.tree);
             r.bound = true;
@@ -273,6 +298,7 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     }
     bool ownerChanged = false;
     if (!in.ok() || !read_state(s, r, in, seq, tick, ownerChanged)) return false;
+    if (made) place(s, r.e, at, r.parent.null());
     r.relevant = true;
     r.stateDirty = r.parentDirty = true;
     apply(s, r, kNow);
@@ -452,7 +478,11 @@ void send_ready(State& s) {
     ClientState& c = *s.client;
     c.awaitingScene = false;
     if (s.game.netRoster.hash != c.rosterHash)
-        return stop(s, "the scene '" + c.scene + "' differs between the server and this client");
+        return stop(s, c.looseScene
+                           ? "the server's world was loaded from JSON, not from the file '" + c.scene +
+                                 "' it names, and the two differ: load a scene file on the server (scene.load), or "
+                                 "save its world there (scene.save) and give the clients that file"
+                           : "the scene '" + c.scene + "' differs between the server and this client");
     for (std::size_t i = 0; i < s.game.netRoster.ids.size(); ++i) {
         const Entity e = roster_entity(s, static_cast<std::uint32_t>(i + 1));
         if (e == kNullEntity) continue;
@@ -476,6 +506,7 @@ bool on_welcome(State& s, BitReader& in) {
     const std::string scene = in.str(kMaxSceneText);
     const std::uint64_t hash = in.bits(64);
     const double step = in.f64();
+    const bool looseScene = in.flag();
     if (!in.ok() || (!scene.empty() && !safe_path(scene))) return false;
     if (std::abs(step - s.game.fixedDt) > 1e-9) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
@@ -485,6 +516,7 @@ bool on_welcome(State& s, BitReader& in) {
     c.generation = generation;
     c.scene = scene;
     c.rosterHash = hash;
+    c.looseScene = looseScene;
     c.welcomed = true;
     c.ready = c.joined = false;
     c.layouts.clear();
@@ -526,7 +558,11 @@ bool on_server_call(State& s, BitReader& in) {
     const Json args = parse_json_lenient(text);
     if (args.is_discarded()) return false;
     Entity e = kNullEntity;
-    find_ref(s, about, e);
+    // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
+    if (!find_ref(s, about, e) && about.netId != 0) {
+        FA_WARN("net", "the call '{}' is about an entity this client does not have: not run", name);
+        return true;
+    }
     s.run_call(name, args, 0, e);
     return true;
 }
@@ -621,7 +657,18 @@ void client_scene_loaded(State& s) {
 }
 
 void client_release(State& s) {
-    s.world().each<Networked>([](Entity, Networked& n) {
+    World& world = s.world();
+    // What the session spawned goes; what it switched off for being out of interest comes back.
+    for (const auto& [netId, r] : s.client->remotes) {
+        if (!world.alive(r.e) || world.pending_destroy(r.e)) continue;
+        if (r.kind == SpawnKind::Prefab || r.kind == SpawnKind::Full) {
+            keep_independent(s, r.e, netId);
+            world.destroy(r.e);
+        } else if (r.hidden) {
+            world.set_active(r.e, true);
+        }
+    }
+    world.each<Networked>([](Entity, Networked& n) {
         n.netId = 0;
         n.remote = false;
     });
@@ -646,6 +693,7 @@ Json client_info(State& s) {
                          {"peer", c.localPeer},
                          {"stateBytes", c.stateBytes},
                          {"worldBytes", c.worldBytes},
+                         {"bufferedBytes", *c.heldBytes},
                          {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
                          {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
                          {"entities", std::move(entities)}});

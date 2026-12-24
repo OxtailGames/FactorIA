@@ -13,14 +13,18 @@ using State = Replication::State;
 
 constexpr double kLeaveAt = 1.2;  // an entity leaves interest this much farther than it entered it
 constexpr std::uint64_t kRefusedGraceTicks = 120;
-constexpr double kMaxViewCoordinate = 1e12;
+constexpr std::uint64_t kTooLargeRetryTicks = 600;
+constexpr std::uint64_t kCallWaitTicks = 600;  // how long a call waits for the client to have its entity
+constexpr std::size_t kMaxPendingCalls = 1024;
 
 void warn_once(ServerState& server, const std::string& message) {
     if (server.warned.size() < 256 && server.warned.insert(message).second) FA_WARN("net", "{}", message);
 }
 
-void send_to(State& s, const Peer& peer, const BitWriter& message, Delivery delivery, std::uint8_t channel) {
-    s.send(s.links[peer.link], peer.remote, message, delivery, channel);
+void send_to(State& s, Peer& peer, const BitWriter& message, Delivery delivery, std::uint8_t channel) {
+    if (peer.stuck) return;
+    if (!s.send(s.links[peer.link], peer.remote, message, delivery, channel) && delivery != Delivery::Unreliable)
+        peer.stuck = true;  // what was not queued is noted as sent: nothing would ever send it again
 }
 
 void send_welcome(State& s, Peer& peer) {
@@ -31,6 +35,8 @@ void send_welcome(State& s, Peer& peer) {
     peer.layouts.clear();
     peer.gone.clear();
     peer.inflight.clear();
+    peer.givenUp.clear();
+    peer.calls.clear();
     BitWriter out;
     out.u8(static_cast<std::uint8_t>(Msg::Welcome));
     out.varuint(peer.id);
@@ -38,6 +44,7 @@ void send_welcome(State& s, Peer& peer) {
     out.str(s.game.currentScene);
     out.bits(s.game.netRoster.hash, 64);
     out.f64(s.game.fixedDt);
+    out.flag(s.game.sceneFromJson);
     send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -141,6 +148,18 @@ void on_ack(State& s, Peer& peer, BitReader& in) {
     const std::uint64_t latest = in.varuint();
     const std::uint64_t mask = in.bits(64);
     if (!in.ok() || latest >= peer.nextSeq) return violation(s, peer, "an acknowledgement of nothing");
+    const auto measure = [&](std::uint64_t sentAt) {
+        const double sample = static_cast<double>(s.tick - sentAt);
+        peer.rttVar += (std::abs(sample - peer.rtt) - peer.rttVar) / 4;
+        peer.rtt += (sample - peer.rtt) / 8;
+    };
+    // A packet taken for lost and acknowledged after all: the round trip is longer than was thought.
+    for (auto it = peer.givenUp.begin(); it != peer.givenUp.end(); ++it)
+        if (it->first == latest) {
+            measure(it->second);
+            peer.givenUp.erase(it);
+            break;
+        }
     for (auto it = peer.inflight.begin(); it != peer.inflight.end();) {
         const std::uint64_t seq = it->seq;
         const bool acked =
@@ -149,11 +168,7 @@ void on_ack(State& s, Peer& peer, BitReader& in) {
             ++it;
             continue;
         }
-        if (seq == latest) {
-            const double sample = static_cast<double>(s.tick - it->tick);
-            peer.rttVar += (std::abs(sample - peer.rtt) - peer.rttVar) / 4;
-            peer.rtt += (sample - peer.rtt) / 8;
-        }
+        if (seq == latest) measure(it->tick);
         it = peer.inflight.erase(it);
     }
 }
@@ -188,11 +203,18 @@ void on_call(State& s, Peer& peer, BitReader& in) {
 
 // ------------------------------------------------------------------------------------------------------------- tracking
 
+// The id of the layout of `fields`, 0 when there are as many as a client accepts already. The empty one is always 1.
 std::uint32_t intern_layout(ServerState& server, const std::vector<NetField>& fields) {
+    if (server.layouts.empty()) {
+        BitWriter none;
+        encode_layout(none, {});
+        server.layouts.push_back(none.data());
+    }
     BitWriter w;
     encode_layout(w, fields);
     for (std::size_t i = 0; i < server.layouts.size(); ++i)
         if (server.layouts[i] == w.data()) return static_cast<std::uint32_t>(i + 1);
+    if (server.layouts.size() >= kMaxLayouts) return 0;
     server.layouts.push_back(w.data());
     return static_cast<std::uint32_t>(server.layouts.size());
 }
@@ -283,8 +305,12 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
             ++it;
             continue;
         }
-        // A scene entity that only lost its Networked stays where it is on the clients.
-        if (dead || ent.kind != SpawnKind::Roster) destroyed.push_back(ent.netId);
+        // A scene entity that only lost its Networked stays where it is on the clients. Added again it has the same net
+        // id and counts its versions from the start: what the peers remember of it goes.
+        if (dead || ent.kind != SpawnKind::Roster)
+            destroyed.push_back(ent.netId);
+        else
+            for (auto& [id, peer] : server.peers) peer.entities.erase(ent.netId);
         server.byEntity.erase(ent.e.bits());
         it = server.entities.erase(it);
     }
@@ -310,7 +336,15 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
                 ent.fieldNames = n->fields;
                 ent.precision = n->precision;
                 ent.fields = resolve_net_fields(n->fields, n->precision);
-                const std::uint32_t layout = intern_layout(server, ent.fields);
+                std::uint32_t layout = intern_layout(server, ent.fields);
+                if (layout == 0) {
+                    warn_once(server, world.id_of(ent.e) + ": its fields do not travel: there are " +
+                                          std::to_string(kMaxLayouts) +
+                                          " different lists of fields and precisions already; give entities that "
+                                          "replicate the same the same ones");
+                    ent.fields.clear();
+                    layout = 1;
+                }
                 if (layout != ent.layout) {
                     ent.layout = layout;
                     ent.values.assign(ent.fields.size(), {});
@@ -336,6 +370,8 @@ void encode(State& s, ServerEntity& ent) {
     ent.encodedTick = s.tick;
     World& world = s.world();
     const EntityToRef refs = [&s](Entity e) { return server_ref(s, e); };
+    // Absolute for a root, so that two floating origins agree; a child's position is local to its parent.
+    const DVec3 origin = world.parent(ent.e) == kNullEntity ? world.origin() : DVec3{};
     for (std::size_t i = 0; i < ent.fields.size(); ++i) {
         const NetField& field = ent.fields[i];
         BitWriter w;
@@ -346,7 +382,7 @@ void encode(State& s, ServerEntity& ent) {
             if (s.game.scripts.instance_field(ent.e, field.name, value))
                 ok = encode_script_value(w, value, field.step, &why);
         } else if (const void* component = world.get(ent.e, *field.type)) {
-            ok = encode_field(w, field, component, refs, world.origin(), &why);
+            ok = encode_field(w, field, component, refs, origin, &why);
         }
         if (!ok) {
             if (!why.empty()) warn_once(*s.server, world.id_of(ent.e) + "." + field.key() + " does not travel: " + why);
@@ -399,8 +435,20 @@ void prune_children(Json& node, const std::unordered_set<std::string>& ids) {
     *it = std::move(kept);
 }
 
+// A number that changes when something of the tree of `e` is edited, added or removed.
+std::uint64_t tree_revision(const World& world, Entity e) {
+    std::vector<Entity> tree;
+    collect_tree(world, e, tree);
+    std::uint64_t sum = tree.size();
+    for (const Entity x : tree) sum += world.entity_revision(x);
+    return sum;
+}
+
 bool make_spawn(State& s, ServerEntity& ent) {
     if (ent.spawnTick == s.tick) return !ent.spawnJson.empty();
+    if (ent.tooLargeRevision != 0 && s.tick - ent.tooLargeTick < kTooLargeRetryTicks &&
+        ent.tooLargeRevision == tree_revision(s.world(), ent.e))
+        return false;
     ent.spawnTick = s.tick;
     ServerState& server = *s.server;
     World& world = s.world();
@@ -432,6 +480,10 @@ bool make_spawn(State& s, ServerEntity& ent) {
         warn_once(server, world.id_of(ent.e) + " is not replicated: spawning it takes more than " +
                               std::to_string(kMaxSpawnJson) + " bytes");
         ent.spawnJson.clear();
+        ent.tooLargeRevision = tree_revision(world, ent.e);
+        ent.tooLargeTick = s.tick;
+    } else {
+        ent.tooLargeRevision = 0;
     }
     return !ent.spawnJson.empty();
 }
@@ -463,6 +515,14 @@ bool relevant(const View& view, const Peer& peer, const ServerEntity& ent, bool 
     const double radius = ent.distance > 0 ? ent.distance : view.radius;
     if (radius <= 0 || view.focus.empty()) return true;
     return view.distance(ent.position) <= (was ? radius * kLeaveAt : radius);
+}
+
+// The spawned trees with a part that is the peer's own: the whole of each goes to it.
+std::unordered_set<std::uint32_t> owned_trees(const ServerState& server, const Peer& peer) {
+    std::unordered_set<std::uint32_t> out;
+    for (const auto& [netId, ent] : server.entities)
+        if (ent.root != 0 && ent.owner == static_cast<std::int32_t>(peer.id)) out.insert(ent.root);
+    return out;
 }
 
 // The structural messages of one send to one peer.
@@ -567,12 +627,17 @@ bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, Pe
             out.varuint(part);
             break;
         case SpawnKind::Prefab: out.str(ent.spawnPrefab); [[fallthrough]];
-        case SpawnKind::Full:
+        case SpawnKind::Full: {
             out.str(ent.spawnJson);
-            out.f64(ent.position.x);
-            out.f64(ent.position.y);
-            out.f64(ent.position.z);
+            DVec3 at = ent.position;  // absolute for a root, local to its parent for a child
+            if (!ent.parent.null())
+                if (const Transform* t = s.world().get<Transform>(ent.e))
+                    at = {t->position.x, t->position.y, t->position.z};
+            out.f64(at.x);
+            out.f64(at.y);
+            out.f64(at.z);
             break;
+        }
     }
     pe.layout = 0;  // everything of it is new to the client
     write_state(out, ent, pe, true);
@@ -622,19 +687,22 @@ bool send_structure(State& s, Peer& peer, const View& view, const std::vector<st
     for (std::size_t i = 0; i < s.game.netRoster.ids.size(); ++i) {
         const std::uint32_t netId = static_cast<std::uint32_t>(i + 1);
         if (server.entities.count(netId) || peer.gone.count(netId)) continue;
-        if (s.world().find_by_id(s.game.netRoster.ids[i]) != kNullEntity) continue;
+        // A spawn that took the id of a destroyed scene entity is not that entity.
+        const Entity found = s.world().find_by_id(s.game.netRoster.ids[i]);
+        if (found != kNullEntity && from_scene(s.game.netRoster, found)) continue;
         write_despawn(world, netId, false);
         peer.gone.insert(netId);
     }
     const double pressure = s.links[peer.link].transport->pressure(peer.remote);
     bool waiting = false;
+    const std::unordered_set<std::uint32_t> mine = owned_trees(server, peer);
     for (auto& [netId, ent] : server.entities) {
         const ServerEntity* rule = &ent;
         if (ent.root != 0)
             if (const auto it = server.entities.find(ent.root); it != server.entities.end()) rule = &it->second;
         auto found = peer.entities.find(netId);
         const bool was = found != peer.entities.end() && found->second.relevant;
-        if (!relevant(view, peer, *rule, was)) {
+        if (!mine.count(ent.root != 0 ? ent.root : netId) && !relevant(view, peer, *rule, was)) {
             const bool listed = ent.kind == SpawnKind::Roster;
             if (found == peer.entities.end()) {
                 if (!listed) continue;
@@ -687,6 +755,8 @@ void take_losses(State& s, Peer& peer, int sendEvery) {
                 ++peer.resentFields;
             }
         }
+        peer.givenUp.push_back({lost.seq, lost.tick});
+        if (peer.givenUp.size() > 256) peer.givenUp.pop_front();
         peer.inflight.pop_front();
     }
 }
@@ -838,7 +908,7 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
         case Msg::View: {
             const double x = in.f64(), y = in.f64(), z = in.f64();
             if (!in.ok()) return violation(s, *peer, "a view point that is not a number");
-            const auto bounded = [](double v) { return std::clamp(v, -kMaxViewCoordinate, kMaxViewCoordinate); };
+            const auto bounded = [](double v) { return std::clamp(v, -kMaxNetCoordinate, kMaxNetCoordinate); };
             peer->view = DVec3{bounded(x), bounded(y), bounded(z)};
             peer->hasView = true;
             return;
@@ -853,7 +923,107 @@ void server_disconnected(State& s, std::size_t link, PeerId from) {
         if (p.link == link && p.remote == from) return remove_peer(s, id);
 }
 
+namespace {
+
+// The radius of interest of an entity that gives none.
+float fallback_radius(State& s) {
+    float radius = s.server->options.radius;
+    if (radius <= 0) s.world().each<StreamedWorld>([&](Entity, StreamedWorld& w) { radius = w.cameraLoadRadius; });
+    return radius;
+}
+
+enum class CallState { Send, Wait, Never };
+
+// Whether the client can be told of the entity of `call` now, and how to name it.
+CallState resolve_call(State& s, const Peer& peer, const PendingCall& call, NetRef& about) {
+    ServerState& server = *s.server;
+    World& world = s.world();
+    about = call.about;
+    if (call.e == kNullEntity) return CallState::Send;
+    std::uint32_t netId = call.netId;
+    if (netId == 0)
+        if (const auto it = server.byEntity.find(call.e.bits()); it != server.byEntity.end()) netId = it->second;
+    if (netId == 0) {
+        if (!call.replicated) return CallState::Send;
+        return world.alive(call.e) && !world.pending_destroy(call.e) ? CallState::Wait : CallState::Never;
+    }
+    about = {};
+    about.netId = netId;
+    if (netId <= s.game.netRoster.ids.size())  // a scene entity: the client has its own
+        return peer.gone.count(netId) ? CallState::Never : CallState::Send;
+    const auto known = peer.entities.find(netId);
+    if (known != peer.entities.end() && known->second.known && known->second.relevant) return CallState::Send;
+    const auto it = server.entities.find(netId);
+    if (it == server.entities.end()) return CallState::Never;
+    const std::uint32_t root = it->second.root;
+    const auto rule = root != 0 ? server.entities.find(root) : it;
+    if (rule == server.entities.end()) return CallState::Never;
+    if (owned_trees(server, peer).count(root != 0 ? root : netId)) return CallState::Wait;
+    return relevant(view_of(s, peer, fallback_radius(s)), peer, rule->second, false) ? CallState::Wait
+                                                                                     : CallState::Never;
+}
+
+}  // namespace
+
+// Sends the calls that can go, reliable ones in the order they were made. `final`: the send's spawns are out, so what
+// still has no entity is waiting for a later one, or is not going to have it.
+void server_flush_calls(State& s, Peer& peer, bool final) {
+    std::deque<PendingCall> left;
+    bool blocked = false;
+    for (PendingCall& call : peer.calls) {
+        if (blocked && call.reliable) {
+            left.push_back(std::move(call));
+            continue;
+        }
+        NetRef about;
+        CallState state = resolve_call(s, peer, call, about);
+        if (state == CallState::Never && !final) state = CallState::Wait;  // the next scan may still take it in
+        if (state == CallState::Wait) {
+            const bool expired = s.tick - call.tick > kCallWaitTicks || peer.calls.size() > kMaxPendingCalls;
+            if (call.reliable && !expired) {
+                blocked = true;
+                left.push_back(std::move(call));
+                continue;
+            }
+            if (!call.reliable && !final) {
+                left.push_back(std::move(call));
+                continue;
+            }
+        }
+        if (state != CallState::Send) {
+            if (call.reliable)
+                warn_once(*s.server, "the call '" + call.name + "' was not sent to peer " + std::to_string(peer.id) +
+                                         ": the client does not have the entity it is about (destroyed, out of its "
+                                         "interest or not spawned in time)");
+            continue;
+        }
+        BitWriter out;
+        write_call(out, Msg::ServerCall, call.name, call.args, about);
+        send_to(s, peer, out, call.reliable ? Delivery::ReliableOrdered : Delivery::Unreliable, kWorldChannel);
+    }
+    peer.calls = std::move(left);
+}
+
+namespace {
+
+void drop_stuck(State& s) {
+    std::vector<std::uint32_t> stuck;
+    for (const auto& [id, peer] : s.server->peers)
+        if (peer.stuck) stuck.push_back(id);
+    for (const std::uint32_t id : stuck) {
+        const Peer& peer = s.server->peers[id];
+        const std::string why = "the server could not queue a reliable message for this client: its connection takes "
+                                "nothing";
+        FA_WARN("net", "dropped peer {}: {}", id, why);
+        s.links[peer.link].transport->disconnect(peer.remote, why);
+        remove_peer(s, id);
+    }
+}
+
+}  // namespace
+
 void server_tick(State& s) {
+    drop_stuck(s);
     ServerState& server = *s.server;
     const int sendRate = std::max(1, server.options.sendRate);
     const int sendEvery = std::max(1, (s.tick_rate() + sendRate - 1) / sendRate);  // never more often than asked
@@ -869,14 +1039,14 @@ void server_tick(State& s) {
 
     std::vector<std::uint32_t> destroyed, detached;
     scan(s, destroyed, detached);
-    float radius = server.options.radius;
-    if (radius <= 0) s.world().each<StreamedWorld>([&](Entity, StreamedWorld& w) { radius = w.cameraLoadRadius; });
+    const float radius = fallback_radius(s);
     std::vector<std::uint32_t> joinedNow;
     for (auto& [id, peer] : server.peers) {
         if (!peer.ready) continue;
         take_losses(s, peer, sendEvery);
         const View view = view_of(s, peer, radius);
         const bool waiting = send_structure(s, peer, view, destroyed, detached);
+        server_flush_calls(s, peer, true);
         send_state(s, peer, view, sendEvery);
         if (!peer.joined && !waiting) {
             peer.joined = true;
@@ -898,8 +1068,19 @@ void server_scene_loaded(State& s) {
     server.layouts.clear();
     server.warned.clear();
     server.nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
-    for (auto& [id, peer] : server.peers)
-        if (peer.hello) send_welcome(s, peer);
+    for (auto& [id, peer] : server.peers) {
+        if (!peer.hello) continue;
+        // Calls made before the change go first: their entities are of the scene the client still has.
+        for (const PendingCall& call : peer.calls) {
+            if (call.replicated && call.netId == 0) continue;  // its entity never reached the client, and is gone
+            NetRef about = call.about;
+            if (call.netId != 0) about = {call.netId, {}};
+            BitWriter out;
+            write_call(out, Msg::ServerCall, call.name, call.args, about);
+            send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+        }
+        send_welcome(s, peer);
+    }
 }
 
 Json server_info(State& s) {

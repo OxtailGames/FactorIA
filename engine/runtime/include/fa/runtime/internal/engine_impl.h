@@ -415,7 +415,8 @@ struct Engine::Impl {
     std::vector<std::function<void()>> shutdownHooks;
     net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
-    NetRoster netRoster;                            // of the scene as it was loaded
+    bool sceneFromJson = false;  // the world was last loaded from JSON: currentScene may not be what it holds
+    NetRoster netRoster;         // of the scene as it was loaded
     std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),

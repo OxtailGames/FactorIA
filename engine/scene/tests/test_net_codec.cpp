@@ -218,3 +218,17 @@ TEST_CASE("net codec: a path field or a Json field with a foreign path is read b
     REQUIRE(decode_value(r, text, value));
     CHECK(value.refused.empty());
 }
+
+TEST_CASE("net codec: a position too large for a float is held in range") {
+    ensure_builtin_components();
+    BitWriter w;
+    w.f64(1e300);
+    w.f64(-1e300);
+    w.f64(2);
+    BitReader r(w.data());
+    NetValue value;
+    NetField exact = field_of("Transform.position");
+    exact.step = 0;  // a precision of 0: the numbers travel as they are
+    REQUIRE(decode_value(r, exact, value));
+    CHECK(value.num == std::vector<double>{kMaxNetCoordinate, -kMaxNetCoordinate, 2.0});
+}

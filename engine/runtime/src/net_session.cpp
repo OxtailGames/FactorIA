@@ -147,10 +147,17 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
     State& s = *s_;
     if (s.role == SessionRole::Client)
         return Error{"this engine is a client of a session", "Call net.leave first, then host."};
+    if (s.role == SessionRole::Server) {
+        const ServerOptions& first = s.server->hosted;
+        if (options.radius != first.radius || options.maxPeers != first.maxPeers ||
+            options.maxBytesPerSecond != first.maxBytesPerSecond || options.sendRate != first.sendRate)
+            return Error{"this session already has other options (radius, maxPeers, bytes or sends a second)",
+                         "Listen with the same options, or call net.leave first and host again."};
+    }
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
     if (s.role == SessionRole::Off) {
         s.server = std::make_unique<ServerState>();
-        s.server->options = options;
+        s.server->options = s.server->hosted = options;
         s.server->nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
         s.role = SessionRole::Server;
         s.lastDisconnect.clear();
@@ -257,7 +264,9 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
             if (const Networked* n = s.world().get<Networked>(entity)) about.netId = n->netId;
         BitWriter out;
         write_call(out, Msg::Call, callName, text, about);
-        s.send(s.links.front(), c.server, out, delivery, kWorldChannel);
+        if (!s.send(s.links.front(), c.server, out, delivery, kWorldChannel) && reliable)
+            return Error{"the call '" + callName + "' could not be queued: the server takes nothing",
+                         "See net.info; leave and join again if it stays so."};
         return {};
     }
 
@@ -275,13 +284,27 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
         }
         peer = static_cast<std::uint32_t>(n->owner);
     }
-    if (target != CallTarget::All && !server.peers.count(peer))
-        return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
-    BitWriter out;
-    write_call(out, Msg::ServerCall, callName, text, server_ref(s, entity));
-    for (const auto& [id, p] : server.peers) {
-        if (!p.hello || p.closing || (target != CallTarget::All && id != peer)) continue;
-        s.send(s.links[p.link], p.remote, out, delivery, kWorldChannel);
+    if (target != CallTarget::All) {
+        const auto found = server.peers.find(peer);
+        if (found == server.peers.end())
+            return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
+        if (!found->second.ready)
+            return Error{"peer " + std::to_string(peer) + " has not loaded the scene yet",
+                         "Call it after its NetEvent::Joined."};
+    }
+    PendingCall pending;
+    pending.e = entity;
+    pending.about = server_ref(s, entity);
+    pending.replicated = entity != kNullEntity && s.world().alive(entity) && s.world().get<Networked>(entity);
+    pending.netId = pending.about.netId;
+    pending.name = callName;
+    pending.args = text;
+    pending.reliable = reliable;
+    pending.tick = s.tick;
+    for (auto& [id, p] : server.peers) {
+        if (!p.hello || p.closing || !p.ready || (target != CallTarget::All && id != peer)) continue;
+        p.calls.push_back(pending);
+        server_flush_calls(s, p, false);  // at once, unless its entity is still on the way
     }
     return {};
 }
