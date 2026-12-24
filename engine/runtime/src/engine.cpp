@@ -1993,6 +1993,7 @@ void Engine::shutdown() {
     for (auto& hook : I.shutdownHooks) hook();  // a long job of a command is told to stop before the wait below
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
+    I.netHub.clear();           // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
     // are dropped. Other engines' jobs keep running: the pool joins its threads when the last engine stops it.
     {
@@ -2246,6 +2247,7 @@ std::string Engine::set_language(std::string_view language) {
 }
 
 ScriptSystem& Engine::scripts() { return impl_->scripts; }
+net::NetHub& Engine::net_hub() { return impl_->netHub; }
 
 bool Engine::capture_scaled(Image& img, double scale, std::string* error) {
     return capture_picture(scale, &img, nullptr, error);

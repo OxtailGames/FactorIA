@@ -17,6 +17,7 @@ public:
 
     std::string_view kind() const override { return inner_->kind(); }
 
+    bool can_simulate() const override { return true; }
     bool simulate(const Conditions& conditions, u64 seed) override {
         active_ = conditions.any();
         up_.reset(conditions, seed);

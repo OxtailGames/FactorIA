@@ -102,7 +102,9 @@ public:
     virtual std::optional<PeerStats> stats(PeerId peer) const = 0;
     // How full the peer's send queue is, 0..1: stop sending what can wait well before 1.
     virtual double pressure(PeerId peer) const = 0;
-    // Applies a simulated bad network. False when the transport cannot do it itself (wrap it in a SimulatedTransport).
+    // Whether simulate() does something; false means: wrap it with make_simulated_transport().
+    virtual bool can_simulate() const { return false; }
+    // Applies a simulated bad network (all zero: none). False when the transport cannot do it itself.
     virtual bool simulate(const Conditions& conditions, u64 seed) {
         (void)conditions;
         (void)seed;

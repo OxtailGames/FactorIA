@@ -146,6 +146,7 @@ public:
         return true;
     }
 
+    bool can_simulate() const override { return true; }
     bool simulate(const Conditions& conditions, u64 seed) override {
         conditions_ = conditions;
         seed_ = seed;

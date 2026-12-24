@@ -23,6 +23,7 @@
 #include "fa/audio/visemes.h"
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
+#include "fa/platform/net/hub.h"
 #include "fa/platform/websocket.h"
 #include "fa/render/text_measure.h"
 #include "fa/runtime/character_appearance.h"
@@ -410,6 +411,7 @@ struct Engine::Impl {
     // Called first thing in Engine::shutdown, before it waits for this engine's jobs: a command that started a long job (the lightmap
     // bake of tools/authoring) adds one that asks the job to stop, so quitting does not wait for it. Run on the engine's thread, in order.
     std::vector<std::function<void()>> shutdownHooks;
+    net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
@@ -576,6 +578,7 @@ void register_voxel_volume_commands(
 void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
+void register_net_commands(Engine& engine, Engine::Impl& impl);      // net_commands.cpp: net.stats, net.simulate
 void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
