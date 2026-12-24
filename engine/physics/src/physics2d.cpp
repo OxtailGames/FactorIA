@@ -270,7 +270,8 @@ b2WorldId Physics2D::make_box2d_world() {
     wd.finishTask = &B2JobTasks::finish;
     wd.userTaskContext = &tasks_;
     const b2WorldId made = b2CreateWorld(&wd);
-    b2World_SetPreSolveCallback(made, &Physics2D::pre_solve, this);
+    // (null when every world slot of Box2D is taken)
+    if (B2_IS_NON_NULL(made)) b2World_SetPreSolveCallback(made, &Physics2D::pre_solve, this);
     return made;
 }
 

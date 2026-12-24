@@ -13,6 +13,7 @@
 
 #include "../src/b2_image.h"
 #include "box2d/box2d.h"
+#include "fa/core/jobs.h"
 #include "fa/physics/snapshot.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/tilemap.h"
@@ -804,4 +805,52 @@ TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and cap
     const Result<void> none = PhysicsSnapshotAccess::restore(s.physics, s.world, PhysicsImage{});
     REQUIRE_FALSE(none.ok());
     CHECK(none.error().message.find("empty") != std::string::npos);
+}
+
+TEST_CASE("snapshot physics2d: steps recorded without threads replay the same on them") {
+    const ScopedPhysicsJobThresholds everyStep({1, 1});
+    EngineScene s;
+    for (int i = 0; i < 100; ++i) s.play();
+    Components world;
+    world.save(s);
+    PhysicsImage image;
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    std::vector<PhysicsStateHash> expected;
+    std::vector<std::uint64_t> seen;
+    for (int i = 0; i < 300; ++i) {
+        s.play();
+        expected.push_back(PhysicsSnapshotAccess::hash(s.physics));
+        seen.push_back(s.hash());
+    }
+    world.load(s);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+    REQUIRE(jobs::start(jobs::Settings::threads(3)));
+    std::size_t submitted = 0;
+    std::string difference;
+    int at = -1;
+    for (int i = 0; i < 300 && at < 0; ++i) {
+        s.play();
+        difference =
+            PhysicsSnapshotAccess::first_difference(expected[std::size_t(i)], PhysicsSnapshotAccess::hash(s.physics));
+        if (difference.empty() && s.hash() != seen[std::size_t(i)]) difference = "components";
+        if (!difference.empty()) at = i;
+        jobs::end_frame();
+        submitted += std::size_t(jobs::info().submittedLastFrame);
+    }
+    jobs::stop();
+    CAPTURE(at);
+    CHECK(difference == "");
+    CHECK(submitted > 0);
+}
+
+TEST_CASE("snapshot physics2d: the state hash sees what a soft body carries to the next step") {
+    EngineScene s;
+    for (int i = 0; i < 10; ++i) s.play();
+    const PhysicsStateHash before = PhysicsSnapshotAccess::hash(s.physics);
+    CHECK(PhysicsSnapshotAccess::first_difference(before, PhysicsSnapshotAccess::hash(s.physics)) == "");
+    s.physics.apply_force(s.world, s.soft, {50, 0, 0});  // waits for the next step: no component has it
+    const std::string difference =
+        PhysicsSnapshotAccess::first_difference(before, PhysicsSnapshotAccess::hash(s.physics));
+    CAPTURE(difference);
+    CHECK(difference.find("soft body") != std::string::npos);
 }

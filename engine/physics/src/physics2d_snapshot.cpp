@@ -81,7 +81,7 @@ Result<void> Physics2D::restore(const Image& img) {
         if (possible != B2Restore::Done) {
             const std::string where =
                 std::format("slot {}, the image was taken in slot {}", into.index1, img.box2d.id.index1);
-            if (made) b2DestroyWorld(into);
+            if (made && B2_IS_NON_NULL(into)) b2DestroyWorld(into);
             if (possible == B2Restore::OtherSlot)
                 return make_error("physics restore: the 2D world is now in " + where +
                                       " (the physics was reset and another Box2D world took its place)",
@@ -114,6 +114,30 @@ Result<void> Physics2D::restore(const Image& img) {
     lastGravity_ = img.lastGravity;
     order_ = img.order;
     return {};
+}
+
+void Soft2D::hash_state(StateHasher& out) const {
+    const auto bodies = [&](const std::vector<b2BodyId>& list) {
+        out.add(list.size());
+        for (const b2BodyId b : list) out.add(b.index1, b.generation);
+    };
+    for (const auto& [key, rec] : recs_) {
+        out.part("2d soft body (entity " + std::to_string(rec.e.index) + ")");
+        out.add(rec.seen, rec.force, rec.sleepSignature, rec.signatureDirty);
+        out.add(rec.contacts.size());
+        for (const Contact& c : rec.contacts) out.add(c.other, c.normal, c.point, c.speed);
+        out.add(rec.oneWayHeld.size());
+        for (const std::uint64_t shape : rec.oneWayHeld) out.add(shape);
+        bodies(rec.touchedBodies);
+        bodies(rec.resting);
+        out.add(rec.ground.size());
+        for (const Vec2 dir : rec.ground) out.add(dir);
+    }
+    if (recs_.empty() && touches_.empty()) return;
+    out.part("2d soft bodies");
+    out.add(stamp_, order_.size(), touches_.size());
+    for (const std::uint64_t key : order_) out.add(key);
+    for (const auto& [pair, touch] : touches_) out.add(pair.first, pair.second, touch.trigger, touch.missing);
 }
 
 void Physics2D::hash_state(StateHasher& out) {
@@ -182,6 +206,7 @@ void Physics2D::hash_state(StateHasher& out) {
             out.add(b2Joint_GetConstraintTorque(j.joint));
         }
     }
+    soft_.hash_state(out);
     out.part("2d events");
     out.add(deadNow_.size(), deadPrev_.size(), jointWarned_.size(), shapes_.size());
     for (const std::uint64_t k : deadNow_) out.add(k);

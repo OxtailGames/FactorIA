@@ -465,3 +465,80 @@ TEST_CASE("snapshot physics3d: once warm, capture and restore allocate nothing a
     CHECK(inCapture <= 2 * 990);
 #endif  // MSVC's containers allocate on their own (test_physics3d_alloc.cpp): printed, not compared
 }
+
+TEST_CASE("snapshot physics3d: terrain raised, a body gone and one made since the capture are undone") {
+    Scene s;
+    s.build();
+    const Entity spare = s.world.create("spare", "spare");
+    s.world.get<Transform>(spare)->position = {-20, 6, -20};
+    for (int i = 0; i < kWarmUp; ++i) s.tick();
+    PhysicsImage image;
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    const PhysicsStateHash atCapture = PhysicsSnapshotAccess::hash(s.physics);
+    const Saved saved = s.save();
+    const Entity terrain = s.world.find_by_id("terrain");
+    const Heightfield3D flat = *s.world.get<Heightfield3D>(terrain);
+    std::vector<StepRecord> first;
+    for (int i = 0; i < kReplay; ++i) first.push_back(s.record());
+
+    s.load(saved);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+    // another future: other ground under everything, a crate less, a ball more
+    Heightfield3D& h = *s.world.get<Heightfield3D>(terrain);
+    const std::vector<float> raised(49 * 49, 0.4f);
+    h.heights.assign(raised.data(), raised.size());
+    const Entity gone = s.world.find_by_id("crate");
+    const Collider3D shape = *s.world.get<Collider3D>(gone);
+    s.world.remove<Collider3D>(gone);
+    s.world.remove<RigidBody3D>(gone);
+    s.world.add<Collider3D>(spare).shape = ColliderShape3D::Sphere;
+    s.world.add<RigidBody3D>(spare);
+    for (int i = 0; i < 40; ++i) s.tick();
+    CHECK(PhysicsSnapshotAccess::first_difference(first[39].state, PhysicsSnapshotAccess::hash(s.physics)) != "");
+    const auto down = [&](Vec3 from) {
+        const auto hit = s.physics.raycast3d(s.world, from, {0, -1, 0}, 20.0f);
+        return hit ? hit->point.y : -100.0f;
+    };
+    CHECK(down({30, 10, -40}) == doctest::Approx(0.4f));
+
+    s.world.remove<Collider3D>(spare);
+    s.world.remove<RigidBody3D>(spare);
+    s.world.add<Collider3D>(gone) = shape;
+    s.world.add<RigidBody3D>(gone);
+    *s.world.get<Heightfield3D>(terrain) = flat;
+    s.world.flush();
+    s.load(saved);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+    REQUIRE(PhysicsSnapshotAccess::first_difference(atCapture, PhysicsSnapshotAccess::hash(s.physics)) == "");
+    std::vector<StepRecord> again;
+    for (int i = 0; i < kReplay; ++i) again.push_back(s.record());
+    check_same(first, again);
+}
+
+TEST_CASE("snapshot physics3d: ground dug since the capture is whole again") {
+    Scene s;
+    s.build();
+    for (int i = 0; i < kWarmUp; ++i) s.tick();
+    const Entity e = s.world.find_by_id("voxels");
+    const ArrayU8 cells = s.world.get<VoxelVolume>(e)->voxels;
+    PhysicsImage image;
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    const PhysicsStateHash atCapture = PhysicsSnapshotAccess::hash(s.physics);
+    const Saved saved = s.save();
+    const auto top = [&] {
+        const auto hit = s.physics.raycast3d(s.world, {-14.5f, 10, -14.5f}, {0, -1, 0}, 15.0f);
+        return hit ? hit->point.y : -100.0f;
+    };
+    const float whole = top();
+    CHECK(whole > 0.5f);
+    REQUIRE(voxel_volume_box(*s.world.get<VoxelVolume>(e), {0, 1, 0}, {23, 3, 23}, 0).ok());
+    for (int i = 0; i < 40; ++i) s.tick();
+    CHECK(top() < whole - 0.5f);
+
+    s.world.get<VoxelVolume>(e)->voxels = cells;
+    s.load(saved);
+    REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+    CHECK(PhysicsSnapshotAccess::first_difference(atCapture, PhysicsSnapshotAccess::hash(s.physics)) == "");
+    for (int i = 0; i < 40; ++i) s.tick();
+    CHECK(top() == doctest::Approx(whole));
+}
