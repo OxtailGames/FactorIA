@@ -139,7 +139,9 @@ bool PathLink::send(std::span<const u8> datagram, u64 nowUs) {
     // that a relay or a proxy keeps the link: sent only that way it would arrive after later ones of a faster channel,
     // and be taken for lost. By the channel, so that the other end goes on hearing it, also after it went quiet: neither
     // end sends on a channel it hears nothing from, and these copies are what brings it back.
-    if (nowUs - bothUs_ >= (path_->usable(nowUs) ? kBothUs : kBothQuietUs)) {
+    // One too large for the channel goes by the socket alone and does not count.
+    const u64 every = path_->usable(nowUs) ? kBothUs : kBothQuietUs;
+    if (datagram.size() <= rtc::kPathDatagram && nowUs - bothUs_ >= every) {
         bothUs_ = nowUs;
         path_->probe(datagram, nowUs);
         return false;
