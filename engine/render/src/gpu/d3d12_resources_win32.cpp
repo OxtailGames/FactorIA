@@ -418,6 +418,29 @@ void D3d12Device::upload_initial_image(const ImageRecord& rec, const ImageDesc& 
     }
 }
 
+Image D3d12Device::import_image(const ImageImport& import) {
+    const std::string label = label_of(import.label);
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        report("gpu d3d12: import_image '" + label + "': " + why);
+        return {};
+    }
+    auto* const resource = reinterpret_cast<ID3D12Resource*>(static_cast<std::uintptr_t>(import.handle));
+    auto t = std::make_shared<TrackedResource>();
+    resource->AddRef();  // released with the record; the owner keeps its own reference
+    *t->resource.put() = resource;
+    t->states.assign(1, StateBits(D3D12_RESOURCE_STATE_RENDER_TARGET));
+    t->label = "image '" + label + "'";
+    ImageRecord rec;
+    rec.tracked = std::move(t);
+    rec.type = ImageType::Tex2d;
+    rec.usage.colorAttachment = true;
+    rec.format = import.format;
+    rec.width = import.width;
+    rec.height = import.height;
+    rec.label = label;
+    return adopt_image(std::move(rec));
+}
+
 void D3d12Device::destroy_image(Image image) {
     if (!image.valid()) return;
     ImageRecord rec;

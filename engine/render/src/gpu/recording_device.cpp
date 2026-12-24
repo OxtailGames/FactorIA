@@ -550,6 +550,26 @@ Image RecordingDevice::make_image(const ImageDesc& d) {
     return Image{id};
 }
 
+Image RecordingDevice::import_image(const ImageImport& in) {
+    const std::string why = import_problem(in, pixel_format_caps(in.format));
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!why.empty()) {
+        fail_locked("import_image", in.label, why, "hand over the image's native handle, size and format");
+        return {};
+    }
+    ImageInfo info;
+    info.usage.colorAttachment = true;
+    info.width = in.width;
+    info.height = in.height;
+    info.format = in.format;
+    const std::uint32_t id = state_->images.add(in.label, ResourceState::Valid, info);
+    if (!id)
+        fail_locked("import_image", in.label,
+                    "the image pool is full (" + std::to_string(state_->images.capacity) + ")",
+                    "destroy images no longer used, or raise DeviceInit::imagePoolSize");
+    return Image{id};
+}
+
 View RecordingDevice::make_view(const ViewDesc& d) {
     std::lock_guard<std::mutex> lock(mutex_);
     State& s = *state_;

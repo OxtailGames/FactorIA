@@ -501,6 +501,45 @@ void VulkanDevice::upload_initial_image(const ImageRecord& rec, const ImageDesc&
     }
 }
 
+Image VulkanDevice::import_image(const ImageImport& import) {
+    const std::string label = label_of(import.label);
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        report("gpu vulkan: import_image '" + label + "': " + why);
+        return {};
+    }
+    auto t = std::make_shared<TrackedResource>();
+    t->device = this;
+#if VK_USE_64_BIT_PTR_DEFINES == 1
+    t->image = reinterpret_cast<VkImage>(static_cast<std::uintptr_t>(import.handle));
+#else
+    t->image = static_cast<VkImage>(import.handle);
+#endif
+    t->external = true;  // the owner's: never destroyed here
+    t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
+    t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    t->format = vk_format(import.format);
+    t->states.assign(1,
+                     SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    ImageRecord rec;
+    rec.tracked = std::move(t);
+    rec.type = ImageType::Tex2d;
+    rec.usage.colorAttachment = true;
+    rec.format = import.format;
+    rec.width = import.width;
+    rec.height = import.height;
+    rec.label = label;
+    std::lock_guard<std::mutex> lock(resMutex_);
+    const std::uint32_t id = images_.add(std::move(rec));
+    if (id == 0) {
+        report("gpu vulkan: import_image '" + label + "': the image pool is full (" +
+               std::to_string(images_.capacity()) + " images)");
+        return {};
+    }
+    count_make(stats_.images, true);
+    return Image{id};
+}
+
 void VulkanDevice::destroy_image(Image image) {
     if (!image.valid()) return;
     ImageRecord rec;

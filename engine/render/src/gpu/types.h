@@ -560,6 +560,18 @@ struct ImageDesc {
     const char* label = "";
 };
 
+// An image that something else made (a headset runtime's swapchain image), for Device::import_image: the device draws
+// into it and never destroys it.
+struct ImageImport {
+    // ID3D11Texture2D*, ID3D12Resource*, VkImage, the GL texture name or id<MTLTexture>, as a number.
+    std::uint64_t handle = 0;
+    int width = 0;
+    int height = 0;
+    // The format of the views made of it (a D3D resource may be typeless).
+    PixelFormat format = PixelFormat::None;
+    const char* label = "imported image";
+};
+
 // A sampler (sg_sampler_desc).
 struct SamplerDesc {
     Filter minFilter = Filter::Default;  // Default = Nearest

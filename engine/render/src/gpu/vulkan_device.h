@@ -1113,6 +1113,9 @@ public:
 
     Buffer make_buffer(const BufferDesc& desc) override;
     Image make_image(const ImageDesc& desc) override;
+    Image import_image(const ImageImport& import) override;
+    std::unique_lock<std::mutex> lock_queue() override { return std::unique_lock<std::mutex>(queueMutex_); }
+    std::vector<std::string> native_extensions() const override { return extensionsInUse_; }
     View make_view(const ViewDesc& desc) override;
     Sampler make_sampler(const SamplerDesc& desc) override;
     Shader make_shader(const ShaderDesc& desc) override;
@@ -1617,6 +1620,7 @@ private:
     bool syncValidation_ = false;
     bool debugUtils_ = false;
     bool portability_ = false;
+    std::vector<std::string> extensionsInUse_;  // instance and device (native_extensions)
     bool imageView2DOn3D_ = true;
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)
     bool anisotropy_ = false;

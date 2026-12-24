@@ -254,6 +254,15 @@ bool device_backend_compiled(Backend backend) {
     }
 }
 
+std::string import_problem(const ImageImport& import, const PixelFormatCaps& caps) {
+    if (import.handle == 0) return "the native handle is null";
+    if (import.width <= 0 || import.height <= 0)
+        return "the size is " + std::to_string(import.width) + "x" + std::to_string(import.height);
+    if (!caps.render || caps.depth)
+        return std::string("pixelFormat ") + pixel_format_name(import.format) + " cannot be a colour attachment";
+    return {};
+}
+
 Result<std::unique_ptr<Device>> make_device(Backend backend, const DeviceInit& initIn) {
     // The registered hooks take part in every device; a backend that calls none says so in each hook's reason.
     DeviceInit init = initIn;

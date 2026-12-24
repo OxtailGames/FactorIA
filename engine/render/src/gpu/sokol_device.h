@@ -194,6 +194,7 @@ public:
 
     Buffer make_buffer(const BufferDesc& desc) override;
     Image make_image(const ImageDesc& desc) override;
+    Image import_image(const ImageImport& import) override;
     View make_view(const ViewDesc& desc) override;
     Sampler make_sampler(const SamplerDesc& desc) override;
     Shader make_shader(const ShaderDesc& desc) override;

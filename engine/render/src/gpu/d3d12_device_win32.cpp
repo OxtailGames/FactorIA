@@ -246,6 +246,10 @@ Result<void> D3d12Device::init_adapter(const D3d12Options& options) {
             DXGI_ADAPTER_DESC1 ad{};
             candidate->GetDesc1(&ad);
             if (ad.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) continue;  // WARP only when asked for
+            const AdapterRequest* const wanted = options.init.adapter.get();
+            if (wanted && wanted->luidSet &&  // the card a headset is on
+                (ad.AdapterLuid.LowPart != wanted->luidLow || ad.AdapterLuid.HighPart != wanted->luidHigh))
+                continue;
             Com<ID3D12Device> dev;
             if (!hooks_.empty()) hooks_before_device(candidate.get(), false);
             deviceHr =
@@ -260,6 +264,9 @@ Result<void> D3d12Device::init_adapter(const D3d12Options& options) {
         if (!device_)
             return make_error(
                 "gpu d3d12: no hardware adapter makes a Direct3D 12 device at feature level 11.0" +
+                    (options.init.adapter && options.init.adapter->luidSet
+                         ? std::string(" (only the card the headset is on was tried)")
+                         : std::string()) +
                     (tried.empty() ? std::string(" (no hardware adapter was found)") : ": tried " + tried),
                 "update the GPU driver, use the D3D11 backend, or WARP (D3d12Options::warp) for tests");
     }

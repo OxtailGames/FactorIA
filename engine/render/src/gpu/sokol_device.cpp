@@ -1747,6 +1747,34 @@ Image SokolDevice::make_image(const ImageDesc& desc) {
     return image;
 }
 
+Image SokolDevice::import_image(const ImageImport& import) {
+    check_thread("Device::import_image");
+    if (const std::string why = import_problem(import, pixel_format_caps(import.format)); !why.empty()) {
+        FA_ERROR("render", "gpu: import_image '{}': {}", import.label, why);
+        return {};
+    }
+    sg_image_desc d{};
+    d.usage.color_attachment = true;
+    d.width = import.width;
+    d.height = import.height;
+    d.pixel_format = static_cast<sg_pixel_format>(import.format);
+    d.sample_count = 1;
+    d.label = import.label;
+    const auto pointer = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(import.handle));
+#if defined(SOKOL_D3D11)
+    d.d3d11_texture = pointer;
+#elif defined(SOKOL_METAL)
+    d.mtl_texture = pointer;
+#else
+    (void)pointer;
+    d.gl_texture = static_cast<std::uint32_t>(import.handle);
+#endif
+    const sg_image image = sg_make_image(&d);
+    if (sg_query_image_state(image) == SG_RESOURCESTATE_VALID) return from_sg(image);
+    sg_destroy_image(image);
+    return {};
+}
+
 View SokolDevice::make_view(const ViewDesc& desc) {
     check_thread("Device::make_view");
     const sg_view_desc d = to_sg(desc);
