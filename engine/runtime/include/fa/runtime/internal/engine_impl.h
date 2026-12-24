@@ -440,6 +440,9 @@ struct Engine::Impl {
 
     // Lifecycle helpers
     void run_frame(double dt, int fixedSteps);
+    void frame_begin(double dt, bool profiled);  // profiled: not a frame nested in another one
+    void simulate_step();                        // one fixed step
+    void frame_end(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
     // Moves the origin by `offset` (a whole multiple of the project's step per axis): World::rebase (Transforms, particles, queued
     // effects, origin observers = the renderer), then the physics, the audio and the navigation, then one `originShifted` game event.

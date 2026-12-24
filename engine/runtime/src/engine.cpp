@@ -956,6 +956,13 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
     const jobs::OwnerScope jobScope(&jobOwner);  // the jobs a system or script of this frame queues are this engine's
     const LoadTrace::ReadingFor reading(traceOwner);  // play.auto and the headless runner call this directly
     const bool profiled = !inFrame;  // a nested frame (a script stepping the game) belongs to the outer one
+    frame_begin(dt, profiled);
+    for (int i = 0; i < fixedSteps; ++i) simulate_step();
+    frame_end(dt, fixedSteps, profiled);
+}
+
+// What a frame does before its fixed steps.
+void Engine::Impl::frame_begin(double dt, bool profiled) {
     if (profiled) Profiler::get().begin_frame();  // no-op unless the profiler is on (fa/core/profiler.h); measures only
     if (profiled)
         scripts.begin_frame();  // so a scene load applied at the end of this frame is told apart (script budget)
@@ -1001,8 +1008,13 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
     // "reduce motion" for the actions that start this frame (fa/scene/feel.h).
     feel_begin_frame(world, dt, scripts.system_reduce_motion());
+}
+
+// One fixed step of the simulation: the only code that advances the game's state on the fixed clock, so a step played
+// again (engine/runtime/src/snapshot.cpp) does what it did the first time.
+void Engine::Impl::simulate_step() {
     const float fdt = float(fixedDt);
-    for (int i = 0; i < fixedSteps; ++i) {
+    {
         // Everything this step reads of the input (scripts' onFixedUpdate and the events they get) answers for the fixed-step
         // view: a press or release reaches exactly one step, however many (0 to 5) a frame runs, and one that arrives in a
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
@@ -1214,6 +1226,10 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         input.end_fixed_step();  // what this step saw is taken: the next one gets only what arrives from now on
         ++fixedStep;
     }
+}
+
+// What a frame does after its fixed steps: the UI, onUpdate, audio, onLateUpdate, drawing and the end of the frame.
+void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // Render interpolation: the poses the steps left are the "after" poses; this frame is drawn interpAlpha of the way there.
     interp_update(world, interpAlpha, fixedSteps > 0);
     // The UI reads this frame's input and sends its events, which scripts get right away. Real time: it works at time.scale 0.
@@ -2165,6 +2181,18 @@ void Engine::step(int frames) {
     if (frames > 0 && I.cfg.editorMode && I.paused)
         I.settle_visuals(true);  // the edit view's texts leave "whole" with the first step
     for (int i = 0; i < frames && !I.quit; ++i) I.run_frame(I.fixedDt, 1);
+}
+
+void Engine::simulate_step() {
+    const LoadTrace::ReadingFor reading(impl_->traceOwner);
+    Impl& I = *impl_;
+    if (!I.initialized || I.quit) return;
+    const jobs::OwnerScope jobScope(&I.jobOwner);
+    const bool nested = I.inFrame;
+    I.inFrame = true;  // what a script asks for in the step is deferred, as inside a frame
+    I.simulate_step();
+    I.world.flush();
+    I.inFrame = nested;
 }
 
 bool Engine::load_scene(std::string_view path, std::string* error) {

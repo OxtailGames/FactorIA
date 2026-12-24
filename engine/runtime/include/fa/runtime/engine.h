@@ -253,6 +253,10 @@ public:
     void frame(double dt);
     // Deterministic frames of exactly 1/fixedHz (headless, tests, AI agents).
     void step(int frames = 1);
+    // One fixed step of the simulation and nothing else: no frame, no onUpdate or onLateUpdate, no UI, nothing drawn and no
+    // sound mixed. The step reads the input as it stands, and entities it destroyed are gone when it returns. For code that
+    // runs the simulation itself after restore() (a rollback). A game that only advances calls step(). No-op before init().
+    void simulate_step();
 
     bool load_scene(std::string_view path, std::string* error);  // immediate; the scene has no props
     // Immediate, and the scene starts with `props` (a JSON object, see EngineConfig::sceneProps): game.sceneProps().
