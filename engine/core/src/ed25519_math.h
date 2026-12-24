@@ -1,5 +1,6 @@
-// The arithmetic under Ed25519 (ed25519_math.cpp): the field GF(2^255 - 19), the curve in extended coordinates and the
-// scalars mod the group order L. Private to fa_core: use fa/core/crypto.h (verify) or fa/core/detail/ed25519_internal.h.
+// The arithmetic under Ed25519 and X25519 (ed25519_math.cpp): the field GF(2^255 - 19), the curve in extended coordinates,
+// the Montgomery ladder and the scalars mod the group order L. Private to fa_core: use fa/core/crypto.h or
+// fa/core/detail/ed25519_internal.h.
 #pragma once
 
 #include <cstdint>
@@ -34,6 +35,12 @@ bool ge_is_small_order(const Ge& p);
 // r = [scalar] p for a 256-bit little-endian scalar (any value, not only below L). Constant time in `scalar` and in `p`:
 // fixed 4-bit windows over all 64 digits with a table lookup that reads every entry. `r` must not be `p`.
 void ge_scalarmult(Ge& r, const std::uint8_t scalar[32], const Ge& p);
+
+// ---- Montgomery ladder (X25519) ----------------------------------------------------------------------------------------
+
+// The u coordinate of [scalar] P, for the point P of Curve25519 with u coordinate `u` (RFC 7748, section 5). `scalar` is
+// used as it is (the caller clamps it); the top bit of `u` is ignored. Constant time in `scalar`.
+void montgomery_ladder(std::uint8_t out[32], const std::uint8_t scalar[32], const std::uint8_t u[32]);
 
 // ---- Scalars mod L = 2^252 + 27742317777372353535851937790883648493 --------------------------------------------------
 
