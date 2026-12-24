@@ -35,7 +35,9 @@ docs/design/CUSTOM_SHADERS.md). `CMakeLists.txt`'s `FA_TEMPLATE_FILES_*` lists a
 **Heavy helpers keep ONE call site (D3D compile time).** The fragment shader is the whole lighting, and on Windows
 `D3DCompile` (d3dcompiler_47) inlines every function: each extra call site of a big helper is a full copy in the DXBC,
 and the compile time grows about quadratically with the final size (no optimisation flag changes it;
-`PREFER_FLOW_CONTROL` stays, without it the compiler overflows its stack). The first version took about 16.6 s and 7120
+`PREFER_FLOW_CONTROL` stays, without it the compiler overflows its stack; for the programs that still
+overflow it, `gpu::d3d_compile` (`src/gpu/d3d_compile_win32.h`) runs the compiler on a thread with 64 MB of stack, stops an
+overflow there and compiles the text again without the optimizer). The first version took about 16.6 s and 7120
 instruction slots on a desktop CPU. So `fa_shadow_factor` reads the traced visibility first and calls `fa_shadow_sun`
 once afterwards, `fa_shadow_local_rt` the same with `fa_shadow_local` (the eight texel reads around the fragment's own
 stay written out, never a loop: a `texelFetch` loop made the in-box WARP of Windows Server 2022 lose the device),

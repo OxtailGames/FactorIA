@@ -346,8 +346,10 @@ struct PlayProject : AssetsProject {
     }
     ~PlayProject() { fs::set_project_root(previousRoot); }
 
-    void start(Engine& engine) const {
+    // One engine of a process may hold the graphics: a second one alive at the same time passes `graphics` false.
+    void start(Engine& engine, bool graphics = true) const {
         EngineConfig cfg;
+        cfg.graphics = graphics;
         cfg.projectDir = dir;
         cfg.headless = true;
         cfg.hotReload = false;
@@ -818,7 +820,7 @@ TEST_CASE("geometry cache in the engine: the clock, its event, the state hash an
     PlayProject p;
     Engine one, two;
     p.start(one);
-    p.start(two);
+    p.start(two, false);
     run(one, "script.eval", {{"code", "globalThis.done = []; world.on('geocache.finished', (d) => done.push(d.id))"}});
     one.step(45);
     two.step(45);
