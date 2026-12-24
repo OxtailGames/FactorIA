@@ -39,8 +39,8 @@ private:
 };
 
 // Replaces what `out` holds with the state of `world`. A snapshot that already holds an earlier state reuses its memory:
-// capturing into it again allocates nothing while the World does not grow, and terrain, meshes and large arrays that did
-// not change are not copied again.
+// capturing into it again allocates nothing while the World does not grow (terrain edited in between included), and terrain,
+// meshes and large arrays that did not change are not copied again.
 void capture(const World& world, WorldSnapshot& out);
 
 // Puts `world` back as capture() found it. The snapshot stays as it is and can be restored again. Entities that did not

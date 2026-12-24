@@ -23,7 +23,8 @@ std::atomic<std::uint64_t> g_highestVersion{0};
 
 std::uint64_t raise_highest_version(std::uint64_t v) {
     std::uint64_t seen = g_highestVersion.load(std::memory_order_relaxed);
-    while (seen < v && !g_highestVersion.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {}
+    while (seen < v && !g_highestVersion.compare_exchange_weak(seen, v, std::memory_order_relaxed)) {
+    }
     return std::max(seen, v);
 }
 
@@ -512,7 +513,8 @@ void rewind_plane(std::vector<Edit>& edits, std::uint64_t& oldestKept, TerrainRe
                   std::uint64_t v, bool sameLine) {
     if (sameLine && v <= live && !rewind.undone(v)) {
         std::erase_if(edits, [v](const Edit& e) { return e.version > v; });
-        if (v > rewind.to) oldestKept = std::max(oldestKept, rewind.to);  // only one undone span is remembered
+        // Only one undone span is remembered: what a reader saw before the end of the last one is no longer told apart.
+        if (rewind.to > 0 && v > rewind.to) oldestKept = std::max(oldestKept, rewind.to + 1);
         oldestKept = std::min(oldestKept, v);
     } else {
         edits.clear();

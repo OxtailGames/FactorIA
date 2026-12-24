@@ -18,7 +18,9 @@
 #include "fa/physics/wheels.h"
 #include "fa/scene/components.h"
 #include "fa/scene/serialize.h"
+#include "fa/scene/terrain.h"
 #include "fa/scene/voxel_volume.h"
+#include "fa/scene/world_snapshot.h"
 
 using namespace fa;
 
@@ -256,12 +258,12 @@ struct Scene {
 
     void tick() {
         // the script: the doll changes its pose and the walker turns round
-        if (step % 45 == 30) {
+        if (doll && step % 45 == 30) {
             const float bend = step % 90 == 30 ? 40.0f : -20.0f;
             for (const char* id : {"l_arm", "r_thigh", "r_forearm"})
                 world.get<Joint3D>(world.find_by_id(id))->targetRotation = {bend, 0, 0};
         }
-        if (step == 260) world.get<CharacterController3D>(walker)->velocity = {-1.5f, -2.0f, 0};
+        if (walker && step == 260) world.get<CharacterController3D>(walker)->velocity = {-1.5f, -2.0f, 0};
         if (pile > 0 && step % 20 == 0)  // the pile is kept hopping: sleeping bodies are not work for the job threads
             for (int i = 0; i < pile; ++i)
                 world.get<RigidBody3D>(world.find_by_id("pile" + std::to_string(i)))->velocity = {0, 1.0f, 0};
@@ -541,4 +543,71 @@ TEST_CASE("snapshot physics3d: ground dug since the capture is whole again") {
     CHECK(PhysicsSnapshotAccess::first_difference(atCapture, PhysicsSnapshotAccess::hash(s.physics)) == "");
     for (int i = 0; i < 40; ++i) s.tick();
     CHECK(top() == doctest::Approx(whole));
+}
+
+TEST_CASE("snapshot physics3d: with the World's snapshot, dug terrain and voxels step the same and rebuild nothing") {
+    Scene s;
+    World& w = s.world;
+    const Entity ground = w.create("ground", "ground");
+    Terrain3D& t = w.add<Terrain3D>(ground);
+    t.size = {32, 32};
+    t.heightScale = 10.0f;
+    w.terrain().adopt(ground, "", TerrainHeights::flat(33, 20000));
+    const Entity blocks = w.create("blocks", "blocks");
+    w.get<Transform>(blocks)->position = {0, 6, 0};
+    VoxelVolume& v = w.add<VoxelVolume>(blocks);
+    v.voxelSize = 0.25f;
+    v.collision = true;
+    REQUIRE(voxel_volume_create(v, {40, 4, 24}).ok());
+    REQUIRE(voxel_volume_box(v, {0, 0, 0}, {39, 3, 23}, 1).ok());
+    s.box("on_voxels", {0, 8, 0}, {1, 1, 1}, true);
+    s.box("on_terrain", {10, 5, 10}, {1, 1, 1}, true);
+    s.round("rolling", {-10, 5, -10}, 0.5f);
+    w.get<RigidBody3D>(w.find_by_id("rolling"))->velocity = {1, 0, 0};
+    const auto step = [&] {
+        StepRecord r;
+        s.tick();
+        r.state = PhysicsSnapshotAccess::hash(s.physics);
+        r.events = s.events;
+        return r;
+    };
+    const auto dig = [&](int c, std::uint8_t id) {
+        auto h = w.terrain().heights(w, ground);
+        for (int r = 0; r < 33; ++r) h->set(c, r, 15000);
+        h->mark_dirty({c, 0, c, 32});
+        REQUIRE(voxel_volume_box(*w.get<VoxelVolume>(blocks), {c, 1, 0}, {c + 6, 3, 23}, id).ok());
+    };
+    for (int i = 0; i < 90; ++i) step();
+    dig(20, 0);  // an edit the physics takes in the first step after the capture
+    WorldSnapshot world;
+    PhysicsImage image;
+    capture(w, world);
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    const int clock = s.step;
+    const PhysicsStateHash atCapture = PhysicsSnapshotAccess::hash(s.physics);
+    std::vector<StepRecord> first;
+    for (int i = 0; i < 80; ++i) {
+        if (i == 30) dig(5, 0);
+        first.push_back(step());
+    }
+    for (int round = 0; round < 3; ++round) {
+        INFO("round ", round);
+        REQUIRE(restore(world, w).ok());
+        REQUIRE(PhysicsSnapshotAccess::restore(s.physics, w, image).ok());
+        s.step = clock;
+        REQUIRE(PhysicsSnapshotAccess::first_difference(atCapture, PhysicsSnapshotAccess::hash(s.physics)) == "");
+        if (round == 1) {  // another future in between: other holes with the same number of edits
+            for (int i = 0; i < 40; ++i) {
+                if (i == 10) dig(26, 0);
+                step();
+            }
+            continue;
+        }
+        std::vector<StepRecord> again;
+        for (int i = 0; i < 80; ++i) {
+            if (i == 30) dig(5, 0);
+            again.push_back(step());
+        }
+        check_same(first, again);
+    }
 }

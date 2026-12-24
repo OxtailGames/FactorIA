@@ -38,6 +38,7 @@
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/timeline.h"
 #include "fa/scene/vfx.h"
+#include "fa/scene/video.h"
 #include "fa/scene/voxel_volume.h"
 #include "fa/scene/water.h"
 #include "fa/scene/weather.h"
@@ -329,8 +330,8 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
         // cut back to the past, not copied
         "groundFx_",
         // the machine's or the watcher's, not the simulation's
-        "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "warnedSpriteClips_", "rtl_",
-        "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_"};
+        "importLimits_", "importLimitsGeneration_", "safeInsets_", "uiScale_", "tooltipSettings_", "warnedSpriteClips_",
+        "rtl_", "uiMirrorRtl_", "language_", "originObservers_", "nextOriginObserver_", "lifetime_"};
     const std::vector<std::string> impl = {// copied
                                            "slots", "freeIndices", "aliveCount", "pools", "ids", "autoId", "pending",
                                            "layoutOffsets", "motionPoses", "boneFrames", "boneDependents",
@@ -773,6 +774,132 @@ TEST_CASE("snapshot: what was unloaded, deleted or cleared since the capture com
         INFO("step ", i);
         REQUIRE(difference(s.world, ahead[i]) == "");
     }
+}
+
+TEST_CASE("snapshot: terrain goes back to the version it had, and the next edits take numbers nobody saw") {
+    Stage s;
+    s.run(1);
+    World& w = s.world;
+    const auto dig = [&](int c, std::uint16_t raw) {
+        auto h = w.terrain().heights(w, s.ground);
+        h->set(c, 2, raw);
+        h->mark_dirty({c, 2, c, 2});
+        return h->version;
+    };
+    const std::uint64_t first = dig(1, 100);
+    const std::uint64_t kept = dig(2, 200);
+    WorldSnapshot snap;
+    capture(w, snap);
+    const auto live = w.terrain().heights(w, s.ground);
+    const std::uint64_t id = live->id;
+    const std::uint64_t undone = dig(3, 300);
+    live->mark_holes_dirty({1, 1, 1, 1});
+    const std::uint64_t undoneHoles = live->holesVersion;
+    CHECK(undone > kept);
+
+    REQUIRE(restore(snap, w).ok());
+    CHECK(w.terrain().heights(w, s.ground) == live);  // the same object: nobody has to look it up again
+    CHECK(live->id == id);
+    CHECK(live->version == kept);
+    CHECK(live->at(3, 2) != 300);
+    TerrainRect r;
+    CHECK_FALSE(live->dirty_since(undone, r));  // what that reader has is gone
+    CHECK_FALSE(live->holes_dirty_since(undoneHoles, r));
+    REQUIRE(live->dirty_since(first, r));  // the edits before the capture are still known one by one
+    CHECK(r.c0 == 2);
+    CHECK(r.c1 == 2);
+    REQUIRE(live->dirty_since(kept, r));
+    CHECK(r.empty());
+
+    const std::uint64_t other = dig(5, 500);
+    CHECK(other > undone);
+    CHECK_FALSE(live->dirty_since(undone, r));
+    REQUIRE(live->dirty_since(kept, r));
+    CHECK(r.c0 == 5);
+    CHECK(r.c1 == 5);
+    live->mark_holes_dirty({2, 2, 2, 2});
+    CHECK(live->holesVersion > undoneHoles);
+    REQUIRE(live->holes_dirty_since(0, r));
+    CHECK(r.c0 == 2);
+
+    // Back to a later capture and from there to the first one.
+    WorldSnapshot later;
+    capture(w, later);
+    dig(6, 600);
+    REQUIRE(restore(later, w).ok());
+    CHECK(live->version == other);
+    CHECK_FALSE(live->dirty_since(undone, r));  // undone by the restore before the last one
+    REQUIRE(live->dirty_since(other, r));
+    CHECK(r.empty());
+    REQUIRE(restore(snap, w).ok());
+    CHECK(live->version == kept);
+    CHECK_FALSE(live->dirty_since(other, r));
+    CHECK(live->at(5, 2) != 500);
+
+    // Forgotten and restored: other memory, the same identity.
+    w.terrain().clear();
+    REQUIRE(restore(snap, w).ok());
+    const auto again = w.terrain().heights(w, s.ground);
+    CHECK(again->id == id);
+    CHECK(again->version == kept);
+    CHECK(again->at(2, 2) == 200);
+    CHECK(dig(7, 700) > other);
+}
+
+TEST_CASE("snapshot: voxel chunks go back to the version they had, and the next ones take numbers nobody saw") {
+    Stage s;
+    s.run(1);
+    World& w = s.world;
+    const auto place = [&](int x, std::uint8_t id) {
+        VoxelVolume& v = *w.get<VoxelVolume>(s.blocks);
+        REQUIRE(voxel_volume_set(v, {x, 3, 2}, id).ok());
+        voxel_volume_build_all(v);
+        return voxel_volume_chunks(*w.get<VoxelVolume>(s.blocks))[0].version;
+    };
+    place(1, 1);
+    const std::uint32_t kept = place(2, 1);
+    const VoxelVolumeInfo at = voxel_volume_info(*w.get<VoxelVolume>(s.blocks));
+    WorldSnapshot snap;
+    capture(w, snap);
+    const std::uint32_t undone = place(3, 1);
+    CHECK(undone > kept);
+    for (int i = 0; i < 2; ++i) {
+        INFO("round ", i);
+        if (i == 1) w.destroy_immediate(s.blocks);
+        REQUIRE(restore(snap, w).ok());
+        const VoxelVolumeInfo now = voxel_volume_info(*w.get<VoxelVolume>(s.blocks));
+        CHECK(now.id == at.id);
+        CHECK(now.epoch == at.epoch);
+        CHECK(voxel_volume_chunks(*w.get<VoxelVolume>(s.blocks))[0].version == kept);
+        CHECK(place(4 + i, 2) > undone);
+    }
+}
+
+TEST_CASE("snapshot: a Video that changed file since the capture opens the one it had") {
+    ensure_builtin_components();
+    World w;
+    const Entity e = w.create("clip", "clip");
+    w.add<Video>(e).path = FA_VIDEO_FIXTURE;
+    update_videos(w, 0.1f);
+    REQUIRE(w.get<Video>(e)->rt.decoder);
+    WorldSnapshot snap;
+    capture(w, snap);
+    const VideoDecoder* first = w.get<Video>(e)->rt.decoder.get();
+    update_videos(w, 0.1f);
+    REQUIRE(restore(snap, w).ok());
+    CHECK(w.get<Video>(e)->rt.decoder.get() == first);  // the same file: the open decoder seeks
+
+    const std::shared_ptr<VideoDecoder> held = w.get<Video>(e)->rt.decoder;
+    w.get<Video>(e)->path = FA_REPO_ROOT "/engine/core/tests/data/long_gop.mpg";
+    update_videos(w, 0.1f);
+    REQUIRE(w.get<Video>(e)->rt.decoder);
+    const std::shared_ptr<VideoDecoder> other = w.get<Video>(e)->rt.decoder;
+    CHECK(other != held);
+    REQUIRE(restore(snap, w).ok());
+    update_videos(w, 0.1f);
+    REQUIRE(w.get<Video>(e)->rt.decoder);
+    CHECK(w.get<Video>(e)->rt.decoder != other);
+    CHECK(w.get<Video>(e)->duration == doctest::Approx(1.2f).epsilon(0.05));
 }
 
 TEST_CASE("snapshot: restoring needs a snapshot of this World") {

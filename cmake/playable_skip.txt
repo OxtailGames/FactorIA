@@ -21,6 +21,8 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
 file: test_anim_layers.cpp
+# test_world_snapshot.cpp: its stage has a Terrain3D, a VoxelVolume, an Animator with a glTF rig and a Video, none of which the profile registers
+file: test_world_snapshot.cpp
 # test_vehicle.cpp: every case but the Terrain one builds a Vehicle and its Wheels, which are Feature::Physics3D
 file: test_vehicle.cpp
 # vehicle_feel_tests.cpp: every case drives a Vehicle (Feature::Physics3D)

@@ -161,9 +161,10 @@ What a restore leaves to others:
 - Destroy observers are not called for entities that did not exist at the capture, and their handles (index and
   generation) can be handed out again: whoever keys state by `Entity` outside the World (physics bodies, script instances,
   sounds) reconciles after a restore.
-- Numbers that only say "written since" (`AnimatorRuntime::poseSerial` and its copies, voxel and terrain ids, mesh
-  versions) are not state: the hash sees which of the serials are equal, and a restore gives ids and versions that no
-  cache has seen.
+- Numbers that only say "written since" (`AnimatorRuntime::poseSerial` and its copies, voxel and terrain ids and
+  versions) are not state: the hash only sees which of the serials are equal. A terrain or a voxel volume that goes back
+  gets the id and the versions it had, so what physics or the renderer built from them then is still good, and its next
+  edits take numbers above every one that was undone, so a cache of what was undone is never taken for the new contents.
 
 **A new piece of state registers itself**, or a test or the build fails (`engine/scene/tests/test_world_snapshot.cpp`):
 - A reflected component field needs nothing.
