@@ -506,10 +506,9 @@ TEST_CASE("prefab: JSON from another machine opens and names nothing outside the
         entity_from_json(world, Json{{"prefab", outside}}, kNullEntity, report);
         CHECK_FALSE(world.find_by_id("secret").is_null());
     }
-    for (const Json& json : {Json{{"prefab", outside}},
-                             Json{{"id", "a"}, {"children", Json::array({Json{{"prefab", outside}}})}},
-                             Json{{"prefab", "prefabs/panel.prefab.json"},
-                                  {"children", Json::array({Json{{"prefab", outside}}})}}}) {
+    for (const Json& json :
+         {Json{{"prefab", outside}}, Json{{"id", "a"}, {"children", Json::array({Json{{"prefab", outside}}})}},
+          Json{{"prefab", "prefabs/panel.prefab.json"}, {"children", Json::array({Json{{"prefab", outside}}})}}}) {
         World world;
         LoadReport report;
         entity_from_network(world, json, report);

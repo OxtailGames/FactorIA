@@ -253,8 +253,26 @@ void track_new(State& s) {
     }
 }
 
-// Drops what is gone and tells the clients; then takes in what is new and reads every entity's settings.
-void scan(State& s, std::vector<std::uint32_t>& destroyed) {
+// Whether `e` is replicated on its own: it is spawned by itself, not inside the tree above it.
+bool tracked_alone(const ServerState& server, Entity e) {
+    const auto found = server.byEntity.find(e.bits());
+    if (found == server.byEntity.end()) return false;
+    const auto ent = server.entities.find(found->second);
+    return ent != server.entities.end() && ent->second.root == 0;
+}
+
+// Whether `e` is still inside the tree of `root`, with nothing that travels by itself in between.
+bool in_tree(const World& world, const ServerState& server, Entity e, Entity root) {
+    for (Entity x = world.parent(e); x != kNullEntity; x = world.parent(x)) {
+        if (x == root) return true;
+        if (tracked_alone(server, x)) return false;
+    }
+    return false;
+}
+
+// Drops what is gone and tells the clients; then takes in what is new and reads every entity's settings. A part that
+// left its tree, or whose root is not replicated any more, goes to `detached` and stands on its own from here on.
+void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint32_t>& detached) {
     ServerState& server = *s.server;
     World& world = s.world();
     for (auto it = server.entities.begin(); it != server.entities.end();) {
@@ -271,6 +289,15 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed) {
         it = server.entities.erase(it);
     }
     track_new(s);
+    for (auto& [netId, ent] : server.entities) {
+        if (ent.root == 0) continue;
+        const auto root = server.entities.find(ent.root);
+        if (root != server.entities.end() && in_tree(world, server, ent.e, root->second.e)) continue;
+        ent.root = 0;
+        ent.kind = SpawnKind::Full;
+        ent.spawnTick = ~0ull;
+        detached.push_back(netId);
+    }
     for (auto& [netId, ent] : server.entities) {
         Networked* n = world.get<Networked>(ent.e);
         const EntityInfo* info = world.get<EntityInfo>(ent.e);
@@ -513,19 +540,21 @@ void write_state(BitWriter& out, ServerEntity& ent, PeerEntity& pe, bool allValu
 bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, PeerEntity& pe) {
     ServerState& server = *s.server;
     std::uint64_t part = 0;
-    if (ent.kind == SpawnKind::Full && !make_spawn(s, ent)) return false;
-    if (ent.kind == SpawnKind::Part) {
-        const auto root = server.entities.find(ent.root);
-        if (root == server.entities.end()) return false;
-        std::vector<Entity> tree;
-        collect_tree(s.world(), root->second.e, tree);
+    SpawnKind kind = ent.kind;
+    if (kind == SpawnKind::Part) {
+        // A part is numbered in the tree the client was given, so the client has to have the root first.
+        const auto root = peer.entities.find(ent.root);
+        if (root == peer.entities.end() || !root->second.known) return false;
+        const std::vector<Entity>& tree = root->second.tree;
         const auto at = std::find(tree.begin(), tree.end(), ent.e);
-        if (at == tree.end()) return false;
-        part = static_cast<std::uint64_t>(at - tree.begin());
+        if (at == tree.end())
+            kind = SpawnKind::Full;  // it was not there when the client got the tree: it gets one of its own
+        else
+            part = static_cast<std::uint64_t>(at - tree.begin());
     }
+    if (kind == SpawnKind::Full && !make_spawn(s, ent)) return false;
     encode(s, ent);
     tell_layout(server, peer, world, ent.layout);
-    SpawnKind kind = ent.kind;
     if (kind == SpawnKind::Full && !ent.spawnPrefab.empty()) kind = SpawnKind::Prefab;
     BitWriter& out = world.op(Op::Spawn);
     out.varuint(ent.netId);
@@ -547,6 +576,9 @@ bool write_spawn(State& s, Peer& peer, WorldWriter& world, ServerEntity& ent, Pe
     }
     pe.layout = 0;  // everything of it is new to the client
     write_state(out, ent, pe, true);
+    pe.tree.clear();
+    if (kind == SpawnKind::Prefab || kind == SpawnKind::Full)
+        collect_tree(s.world(), ent.e, pe.tree, [&server](Entity e) { return tracked_alone(server, e); });
     pe.known = pe.relevant = true;
     pe.lastSent = s.tick;
     return true;
@@ -568,9 +600,16 @@ View view_of(State& s, const Peer& peer, float fallbackRadius) {
 }
 
 // Spawns, despawns and what else changes the shape of the world. True when some spawns wait for the next send.
-bool send_structure(State& s, Peer& peer, const View& view, const std::vector<std::uint32_t>& destroyed) {
+bool send_structure(State& s, Peer& peer, const View& view, const std::vector<std::uint32_t>& destroyed,
+                    const std::vector<std::uint32_t>& detached) {
     ServerState& server = *s.server;
     WorldWriter world(s, peer);
+    // Before any despawn: a client must not destroy with its old root what has left the tree.
+    for (const std::uint32_t netId : detached) {
+        const auto it = peer.entities.find(netId);
+        if (it == peer.entities.end() || !it->second.known) continue;
+        world.op(Op::Detach).varuint(netId);
+    }
     for (const std::uint32_t netId : destroyed) {
         const auto it = peer.entities.find(netId);
         const bool listed = netId <= s.game.netRoster.ids.size();
@@ -828,8 +867,8 @@ void server_tick(State& s) {
         remove_peer(s, id);
     }
 
-    std::vector<std::uint32_t> destroyed;
-    scan(s, destroyed);
+    std::vector<std::uint32_t> destroyed, detached;
+    scan(s, destroyed, detached);
     float radius = server.options.radius;
     if (radius <= 0) s.world().each<StreamedWorld>([&](Entity, StreamedWorld& w) { radius = w.cameraLoadRadius; });
     std::vector<std::uint32_t> joinedNow;
@@ -837,7 +876,7 @@ void server_tick(State& s) {
         if (!peer.ready) continue;
         take_losses(s, peer, sendEvery);
         const View view = view_of(s, peer, radius);
-        const bool waiting = send_structure(s, peer, view, destroyed);
+        const bool waiting = send_structure(s, peer, view, destroyed, detached);
         send_state(s, peer, view, sendEvery);
         if (!peer.joined && !waiting) {
             peer.joined = true;

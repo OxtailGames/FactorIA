@@ -47,6 +47,12 @@ export default class Hero extends Behaviour {
 }
 )JS";
 
+// A spawn with two parts side by side, for the numbering of parts.
+const char* kGun = R"({"format":"factoria.prefab/1","entity":{"id":"gun","components":{
+  "Transform":{},"Networked":{"fields":["Transform"],"relevance":"always"}},
+  "children":[{"id":"barrel","components":{"Transform":{"position":[1,0,0]},"Networked":{"fields":["Transform.scale"]}}},
+              {"id":"sight","components":{"Transform":{"position":[0,1,0]},"Networked":{"fields":["Transform.scale"]}}}]}})";
+
 const char* kBullet = R"({"format":"factoria.prefab/1","entity":{"id":"bullet","components":{
   "Transform":{},"Sprite":{},"Networked":{"fields":["Transform","Sprite.color"],"relevance":"always"}},
   "children":[{"id":"tip","components":{"Transform":{"position":[1,0,0]},"Networked":{"fields":["Transform.scale"]}}}]}})";
@@ -61,6 +67,7 @@ struct Project {
         write("scenes/cave.scene.json", R"({"format":"factoria.scene/1","entities":[
           {"id":"bat","components":{"Transform":{"position":[2,3,0]},"Networked":{"relevance":"always"}}}]})");
         write("prefabs/bullet.prefab.json", kBullet);
+        write("prefabs/gun.prefab.json", kGun);
     }
     ~Project() {
         std::error_code ec;
@@ -155,6 +162,21 @@ struct Rig {
         return e;
     }
     std::uint32_t id_of(Entity e) { return server->world().get<Networked>(e)->netId; }
+    Entity spawn_gun() {
+        LoadReport report;
+        const Entity e = instantiate_prefab(server->world(), "prefabs/gun.prefab.json", kNullEntity, report);
+        REQUIRE_MESSAGE(report.error_count() == 0, report.summary());
+        return e;
+    }
+    // A Networked entity made in code, always relevant.
+    Entity make(const std::string& name, Entity parent = kNullEntity) {
+        World& world = server->world();
+        const Entity e = world.create(name);
+        world.add<Transform>(e);
+        world.add<Networked>(e).relevance = NetRelevance::Always;
+        if (parent != kNullEntity) world.set_parent(e, parent);
+        return e;
+    }
 };
 
 bool near(const Vec3& a, const Vec3& b) {
@@ -576,4 +598,190 @@ TEST_CASE("replication: the net commands host and join over UDP on this machine"
     CHECK(call(*client, "net.stats")["transports"].size() == 1);
     CHECK(call(*client, "net.leave")["left"] == true);
     CHECK(call(*client, "net.info")["role"] == "off");
+}
+
+TEST_CASE("replication: what travels by itself outlives the parent it was moved out of") {
+    Rig rig;
+    const Entity hand = rig.make("hand");
+    const Entity cup = rig.make("cup", hand);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.net->joined() && rig.id_of(cup) != 0; }));
+    const std::uint32_t handId = rig.id_of(hand), cupId = rig.id_of(cup);
+    const auto parent_of_cup = [&] { return client.world().parent(client.replica(cupId)); };
+    REQUIRE(rig.until([&] { return client.replica(cupId) != kNullEntity && parent_of_cup() != kNullEntity; }));
+    const Entity before = client.replica(cupId);
+
+    // Moved out and its old parent destroyed in one step: the client hears of the destroy first.
+    rig.server->world().set_parent(cup, kNullEntity);
+    rig.server->world().get<Transform>(cup)->position = {4, 0, 0};
+    rig.server->world().destroy(hand);
+    REQUIRE(rig.until([&] { return client.replica(handId) == kNullEntity; }, 300));
+    rig.step(10);
+    REQUIRE(client.replica(cupId) == before);
+    CHECK(client.world().parent(before) == kNullEntity);
+    CHECK(near(client.world().get<Transform>(before)->position, {4, 0, 0}));
+}
+
+TEST_CASE("replication: a parent that leaves interest does not take with it a child that stays") {
+    Rig rig;
+    rig.options.radius = 10;
+    const Entity cart = rig.make("cart");
+    rig.server->world().get<Networked>(cart)->relevance = NetRelevance::Distance;
+    const Entity flag = rig.make("flag", cart);
+    rig.server->world().get<Transform>(flag)->position = {0, 2, 0};
+    Node& client = rig.connect();
+    client.net->set_view({0, 0, 0});
+    REQUIRE(rig.until([&] { return client.net->joined() && rig.id_of(flag) != 0; }));
+    const std::uint32_t cartId = rig.id_of(cart), flagId = rig.id_of(flag);
+    REQUIRE(rig.until([&] { return client.replica(cartId) != kNullEntity && client.replica(flagId) != kNullEntity; }));
+
+    rig.server->world().get<Transform>(cart)->position = {500, 0, 0};
+    REQUIRE(rig.until([&] { return client.replica(cartId) == kNullEntity; }, 300));
+    rig.step(10);
+    const Entity kept = client.replica(flagId);
+    REQUIRE(kept != kNullEntity);
+    // Its values are local to the cart: without it, it stays where it was.
+    CHECK(near(client.world().get<Transform>(kept)->position, {0, 2, 0}));
+    CHECK(client.world().parent(kept) == kNullEntity);
+
+    rig.server->world().get<Transform>(cart)->position = {3, 0, 0};
+    REQUIRE(rig.until(
+        [&] {
+            return client.replica(cartId) != kNullEntity &&
+                   client.world().parent(client.replica(flagId)) == client.replica(cartId);
+        },
+        300));
+    rig.step(10);
+    CHECK(near(client.world().get<Transform>(client.replica(flagId))->position, {0, 2, 0}));
+}
+
+TEST_CASE("replication: parts keep their number whatever else hangs from the tree") {
+    Rig rig;
+    const Entity gun = rig.spawn_gun();
+    World& world = rig.server->world();
+    const Entity barrel = world.children(gun)[0], sight = world.children(gun)[1];
+    world.get<Transform>(sight)->scale = {3, 3, 3};
+    Node& early = rig.connect();
+    REQUIRE(rig.until([&] { return early.net->joined(); }));
+    const Entity charm = rig.make("charm", barrel);  // before the sight, depth first
+    rig.step(5);
+    const std::uint32_t sightId = rig.id_of(sight), charmId = rig.id_of(charm);
+
+    Node& late = rig.connect();
+    REQUIRE(rig.until([&] { return late.net->joined(); }));
+    for (Node* node : {&early, &late}) {
+        REQUIRE(rig.until(
+            [&] { return node->replica(sightId) != kNullEntity && node->replica(charmId) != kNullEntity; }, 300));
+        rig.step(10);
+        CHECK(node->net->joined());
+        const Entity replica = node->replica(sightId);
+        CHECK(near(node->world().get<Transform>(replica)->position, {0, 1, 0}));  // where the prefab has the sight
+        CHECK(near(node->world().get<Transform>(replica)->scale, {3, 3, 3}));
+        const Entity held = node->world().parent(node->replica(charmId));
+        CHECK(near(node->world().get<Transform>(held)->position, {1, 0, 0}));  // the barrel
+    }
+}
+
+TEST_CASE("replication: a part taken out of its tree stands on its own") {
+    Rig rig;
+    const Entity gun = rig.spawn_gun();
+    World& world = rig.server->world();
+    const Entity sight = world.children(gun)[1];
+    Node& early = rig.connect();
+    REQUIRE(rig.until([&] { return early.net->joined() && rig.id_of(sight) != 0; }));
+    const std::uint32_t gunId = rig.id_of(gun), sightId = rig.id_of(sight);
+    REQUIRE(rig.until([&] { return early.replica(sightId) != kNullEntity; }));
+    const Entity before = early.replica(sightId);
+
+    bool rootDies = false;
+    SUBCASE("its root stays") {}
+    SUBCASE("its root dies in the same step") { rootDies = true; }
+    world.set_parent(sight, kNullEntity);
+    world.get<Transform>(sight)->scale = {2, 2, 2};
+    if (rootDies) world.destroy(gun);
+    rig.step(20);
+    CHECK(early.replica(sightId) == before);
+    REQUIRE(early.world().alive(before));
+    CHECK(early.world().parent(before) == kNullEntity);
+    CHECK(near(early.world().get<Transform>(before)->scale, {2, 2, 2}));
+    CHECK((early.replica(gunId) == kNullEntity) == rootDies);
+
+    Node& late = rig.connect();
+    REQUIRE(rig.until([&] { return late.net->joined(); }));
+    REQUIRE(rig.until([&] { return late.replica(sightId) != kNullEntity; }, 300));
+    rig.step(10);
+    CHECK(late.world().parent(late.replica(sightId)) == kNullEntity);
+    CHECK(near(late.world().get<Transform>(late.replica(sightId))->scale, {2, 2, 2}));
+}
+
+TEST_CASE("replication: a client whose prefab has fewer parts leaves and says why") {
+    Rig rig;
+    rig.spawn_gun();
+    Node& good = rig.connect();
+    REQUIRE(rig.until([&] { return good.net->joined(); }));
+    rig.project.write("prefabs/gun.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"gun","components":{
+      "Transform":{},"Networked":{"fields":["Transform"],"relevance":"always"}}}})");
+    Node& odd = rig.connect();
+    REQUIRE(rig.until([&] { return odd.net->role() == SessionRole::Off; }, 600));
+    CHECK(odd.net->info()["disconnected"].get<std::string>().find("prefabs differ") != std::string::npos);
+    CHECK(good.net->joined());
+}
+
+TEST_CASE("replication: a refused client keeps the reason where net.info shows it") {
+    Rig rig;
+    std::string expected;
+    const auto reason = [](Node& node) {
+        const Json info = node.net->info();
+        return info.contains("disconnected") ? info.at("disconnected").get<std::string>() : std::string();
+    };
+    SUBCASE("another version") {
+        expected = "game versions differ";
+        std::string other = kProject;
+        other.insert(other.size() - 1, R"(,"version":"9.9.9")");
+        rig.project.write("factoria.json", other);
+    }
+    SUBCASE("another scene") {
+        expected = "differs between";
+        std::string other = kArena;
+        other.replace(other.find("\"crate\""), 7, "\"crate2\"");
+        rig.project.write("scenes/arena.scene.json", other);
+    }
+    if (!expected.empty()) {
+        Node& client = rig.connect();
+        REQUIRE(rig.until([&] { return client.net->role() == SessionRole::Off; }, 600));
+        INFO(reason(client));
+        CHECK(reason(client).find(expected) != std::string::npos);
+        CHECK(client.count(NetEvent::Type::Disconnected) == 1);
+        return;
+    }
+    // Other components cannot be had inside one process: a server speaking the protocol by hand.
+    auto client = rig.start();
+    auto [server, b] = make_memory_pair();
+    REQUIRE(client->net->join(std::move(b)));
+    PeerId peer = 0;
+    Event event;
+    const auto frame = [&] {
+        rig.now += 16'667;
+        client->engine.step(1);
+        server->update(rig.now);
+    };
+    for (int i = 0; i < 100 && peer == 0; ++i) {
+        frame();
+        while (server->poll(event))
+            if (event.type == Event::Type::Message) peer = event.peer;
+    }
+    REQUIRE(peer != 0);
+    BitWriter reject;
+    reject.u8(3);
+    reject.str("the builds have different components (1 differ)");
+    reject.varuint(1);
+    reject.str("OnlyThere");
+    reject.str("x");
+    SendOptions options;
+    options.delivery = Delivery::ReliableOrdered;
+    REQUIRE(server->send(peer, reject.data(), options));
+    for (int i = 0; i < 100 && client->net->role() != SessionRole::Off; ++i) frame();
+    CHECK(reason(*client) == "the builds have different components (1 differ); OnlyThere: only the server has it");
+    client->net->leave();
+    CHECK_FALSE(reason(*client).empty());
 }

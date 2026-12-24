@@ -446,10 +446,10 @@ namespace {
 // Text the player reads: it may say anything, and no loader takes it for a file.
 bool is_player_text(std::string_view component, std::string_view field) {
     static constexpr std::pair<std::string_view, std::string_view> kText[] = {
-        {"Text", "text"},           {"Text", "revealPauseChars"}, {"Button", "text"},
-        {"TextField", "text"},      {"TextField", "placeholder"}, {"TextField", "composition"},
-        {"Toggle", "label"},        {"Slider", "label"},          {"Slider", "format"},
-        {"Interactable", "label"},  {"NumberCounter", "prefix"},  {"NumberCounter", "suffix"},
+        {"Text", "text"},          {"Text", "revealPauseChars"}, {"Button", "text"},
+        {"TextField", "text"},     {"TextField", "placeholder"}, {"TextField", "composition"},
+        {"Toggle", "label"},       {"Slider", "label"},          {"Slider", "format"},
+        {"Interactable", "label"}, {"NumberCounter", "prefix"},  {"NumberCounter", "suffix"},
     };
     if (field == "tooltip" || field == "keyArgs") return true;
     for (const auto& [c, f] : kText)

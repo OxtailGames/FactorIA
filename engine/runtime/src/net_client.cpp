@@ -21,10 +21,7 @@ void send_to_server(State& s, const BitWriter& message, Delivery delivery, std::
 }
 
 void stop(State& s, std::string why) {
-    if (s.leaving) return;
-    s.leaveReason = std::move(why);
-    s.leaving = true;
-    s.emit({NetEvent::Type::Disconnected, 0, kNullEntity, 0, s.leaveReason});
+    if (!s.leaving) s.lost(std::move(why));
 }
 
 // A file of the project, named by the other machine.
@@ -44,7 +41,7 @@ bool find_ref(State& s, const NetRef& ref, Entity& out) {
     } else if (!ref.id.empty()) {
         e = s.world().find_by_id(ref.id);
     }
-    if (e == kNullEntity || !s.world().alive(e)) return false;
+    if (e == kNullEntity || !s.world().alive(e) || s.world().pending_destroy(e)) return false;
     out = e;
     return true;
 }
@@ -65,9 +62,12 @@ void bind(State& s, Remote& r) {
         case SpawnKind::Part: {
             const auto root = s.client->remotes.find(r.root);
             if (root == s.client->remotes.end() || !world.alive(root->second.e)) return;
-            std::vector<Entity> tree;
-            collect_tree(world, root->second.e, tree);
-            if (r.part < tree.size()) r.e = tree[r.part];
+            const std::vector<Entity>& tree = root->second.tree;
+            if (r.part >= tree.size())
+                return stop(s, "the server named part " + std::to_string(r.part) + " of spawned entity " +
+                                   std::to_string(r.root) + ", which has only " + std::to_string(tree.size()) +
+                                   " entities here: the two builds' prefabs differ");
+            r.e = tree[r.part];
             r.bound = true;
             break;
         }
@@ -85,6 +85,8 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
             continue;
         }
         const NetField& field = r.fields[i];
+        // The values are local to a parent that is not here: it stays where it was until there is one.
+        if (r.orphaned && !field.script() && field.type->name == "Transform") continue;
         NetValue blended;
         const NetValue* value = &a.values[i];
         if (b && i < b->values.size() && b->has[i]) {
@@ -120,8 +122,9 @@ void apply(State& s, Remote& r, double at) {
         const bool none = r.parent.null();
         if (none || find_ref(s, r.parent, parent)) {
             // A part with no word about its parent keeps the one its prefab gave it.
-            if (world.parent(r.e) != parent && !(none && r.kind == SpawnKind::Part)) world.set_parent(r.e, parent);
-            r.parentDirty = false;
+            if (world.parent(r.e) != parent && !(none && r.kind == SpawnKind::Part))
+                world.set_parent(r.e, parent, r.orphaned && !none);
+            r.parentDirty = r.orphaned = false;
         }
     }
     if (!r.relevant || r.samples.empty()) return;
@@ -261,6 +264,8 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
             if (json.is_discarded() || !json.is_object()) return false;
             if (r.e != kNullEntity && s.world().alive(r.e)) s.world().destroy(r.e);
             r.e = make_entity(s, kind, prefab, json, at);
+            r.tree.clear();
+            if (r.e != kNullEntity) collect_tree(s.world(), r.e, r.tree);
             r.bound = true;
             made = true;
             break;
@@ -289,6 +294,43 @@ bool on_update(State& s, BitReader& in, std::uint32_t seq, double tick) {
     return true;
 }
 
+// Moves what is replicated on its own out from under `e`, which is going to be destroyed: the server speaks for each
+// such entity by itself. The parts of the tree of `netId` go with it.
+void keep_independent(State& s, Entity e, std::uint32_t netId) {
+    World& world = s.world();
+    const std::vector<Entity> children = world.children(e);  // a copy: set_parent edits the list
+    for (const Entity child : children) {
+        const Networked* n = world.get<Networked>(child);
+        const std::uint32_t own = n ? n->netId : 0;
+        const auto it = own != 0 ? s.client->remotes.find(own) : s.client->remotes.end();
+        const bool known = it != s.client->remotes.end();
+        const bool part = known && it->second.kind == SpawnKind::Part && it->second.root == netId;
+        if (own == 0 || own == netId || part) {
+            keep_independent(s, child, netId);
+            continue;
+        }
+        world.set_parent(child, kNullEntity, true);
+        if (known) {
+            it->second.parentDirty = true;
+            it->second.orphaned = !it->second.parent.null();
+        }
+    }
+}
+
+// The server took a part out of its tree: from here on it stands on its own.
+bool on_detach(State& s, BitReader& in) {
+    const std::uint32_t netId = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    if (!in.ok() || netId == 0) return false;
+    const auto it = s.client->remotes.find(netId);
+    if (it == s.client->remotes.end()) return true;
+    Remote& r = it->second;
+    bind(s, r);
+    r.kind = SpawnKind::Full;
+    r.root = 0;
+    r.parentDirty = true;
+    return true;
+}
+
 bool on_despawn(State& s, BitReader& in) {
     ClientState& c = *s.client;
     const std::uint32_t netId = static_cast<std::uint32_t>(in.count(0xffffffffu));
@@ -314,7 +356,10 @@ bool on_despawn(State& s, BitReader& in) {
     if (it != c.remotes.end()) c.remotes.erase(it);
     if (e != kNullEntity && world.alive(e) && !world.pending_destroy(e)) {
         s.emit({irrelevant ? NetEvent::Type::Irrelevant : NetEvent::Type::Despawned, 0, e, netId, {}});
-        if (world.alive(e)) world.destroy(e);
+        if (world.alive(e)) {
+            keep_independent(s, e, netId);
+            world.destroy(e);
+        }
     }
     return true;
 }
@@ -337,6 +382,7 @@ bool on_world(State& s, BitReader& in) {
             case Op::Spawn: ok = on_spawn(s, in, seq, tick); break;
             case Op::Update: ok = on_update(s, in, seq, tick); break;
             case Op::Despawn: ok = on_despawn(s, in); break;
+            case Op::Detach: ok = on_detach(s, in); break;
         }
         if (!ok) return false;
     }

@@ -29,9 +29,13 @@ bool read_call(BitReader& in, std::string& name, std::string& args, NetRef& abou
     return in.ok();
 }
 
-void collect_tree(const World& world, Entity e, std::vector<Entity>& out) {
+void collect_tree(const World& world, Entity e, std::vector<Entity>& out, const std::function<bool(Entity)>& apart) {
     out.push_back(e);
-    for (const Entity child : world.children(e)) collect_tree(world, child, out);
+    for (const Entity child : world.children(e)) {
+        const EntityInfo& info = world.info(child);
+        if (info.streamedCell || info.streamedProxy || (apart && apart(child))) continue;  // not in a spawn's JSON
+        collect_tree(world, child, out, apart);
+    }
 }
 
 void skip_bits(BitReader& in, std::uint64_t n) {
@@ -68,6 +72,14 @@ bool Replication::State::send(const Link& link, PeerId peer, const BitWriter& me
     const auto sent = link.transport->send(peer, message.data(), options);
     if (!sent) FA_WARN("net", "{}", sent.error().to_string());
     return static_cast<bool>(sent);
+}
+
+void Replication::State::lost(std::string why) {
+    FA_WARN("net", "disconnected: {}", why);
+    lastDisconnect = why;
+    leaveReason = std::move(why);
+    leaving = true;
+    emit({NetEvent::Type::Disconnected, 0, kNullEntity, 0, leaveReason});
 }
 
 void Replication::State::teardown() {
@@ -141,6 +153,7 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
         s.server->options = options;
         s.server->nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
         s.role = SessionRole::Server;
+        s.lastDisconnect.clear();
     }
     return {};
 }
@@ -152,6 +165,7 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport) {
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
     s.client = std::make_unique<ClientState>();
     s.role = SessionRole::Client;
+    s.lastDisconnect.clear();
     return {};
 }
 
@@ -280,7 +294,9 @@ Json Replication::info() const {
     State& s = *s_;
     if (s.role == SessionRole::Server) return server_info(s);
     if (s.role == SessionRole::Client) return client_info(s);
-    return Json::object({{"role", "off"}});
+    Json off = Json::object({{"role", "off"}});
+    if (!s.lastDisconnect.empty()) off["disconnected"] = s.lastDisconnect;
+    return off;
 }
 
 void Replication::receive() {
@@ -303,11 +319,9 @@ void Replication::receive() {
                 } else if (event.type == Event::Type::Message) {
                     client_message(s, event.data);
                 } else {
-                    s.leaveReason = !s.client->rejected.empty() ? s.client->rejected
-                                    : event.text.empty()        ? std::string(reason_name(event.reason))
-                                                                : event.text;
-                    s.leaving = true;
-                    s.emit({NetEvent::Type::Disconnected, 0, kNullEntity, 0, s.leaveReason});
+                    s.lost(!s.client->rejected.empty() ? s.client->rejected
+                           : event.text.empty()        ? std::string(reason_name(event.reason))
+                                                       : event.text);
                 }
             }
         }

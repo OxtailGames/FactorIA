@@ -183,16 +183,16 @@ TEST_CASE("net codec: a path from another machine stays inside the project") {
     for (const char* good : {"", "assets/hero.png", "scripts/a..b.js", "builtin:pixel", "target:book", "cube",
                              "assets/my file.png", "a/.../b"})
         CHECK_MESSAGE(net_path_problem(good).empty(), good);
-    for (const char* bad : {"/etc/passwd", "//host/share/a.png", "\\\\host\\share", "assets\\a.png", "C:/Windows/win.ini",
-                            "c:a.png", "file:///etc/passwd", "http://example.org/a.js", "../a.png", "assets/../../a",
-                            "assets/.. /a", ".."})
+    for (const char* bad :
+         {"/etc/passwd", "//host/share/a.png", "\\\\host\\share", "assets\\a.png", "C:/Windows/win.ini", "c:a.png",
+          "file:///etc/passwd", "http://example.org/a.js", "../a.png", "assets/../../a", "assets/.. /a", ".."})
         CHECK_MESSAGE(!net_path_problem(bad).empty(), bad);
     CHECK(!net_path_problem(std::string_view("a\0b", 3)).empty());
 }
 
 TEST_CASE("net codec: a path field or a Json field with a foreign path is read but not applied") {
-    for (const char* name : {"Sprite.texture", "Script.path", "AudioSource.clip", "MeshRenderer.mesh", "Script.props",
-                             "Animator.clips"}) {
+    for (const char* name :
+         {"Sprite.texture", "Script.path", "AudioSource.clip", "MeshRenderer.mesh", "Script.props", "Animator.clips"}) {
         const NetField field = field_of(name);
         const bool json = field.field->kind == FieldKind::Json;
         const std::string bad = "/elsewhere/x.js";

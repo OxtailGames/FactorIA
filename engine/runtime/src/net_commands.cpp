@@ -233,7 +233,9 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
 
     I.commands.add(
         {"net.info", "The multiplayer session: peers, replicated entities and the bytes each one and each field costs.",
-         "Returns {role: \"off\"} without a session. A server: {role, tick, peers: [{id, joined, team, entities, "
+         "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
+         "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
+         "entities, "
          "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, "
          "bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, rttMs, delayTicks, "

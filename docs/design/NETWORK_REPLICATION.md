@@ -54,7 +54,7 @@ channel 1 the state.
 | `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
-| `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn` |
+| `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach` |
 | `State` | server | unreliable | sequence, tick, records: net id, layout, bit length, mask, values |
 | `Ack` | client | unreliable | newest sequence and a mask of the 64 before it |
 | `View` | client | unreliable, sequenced | a point of interest |
@@ -64,6 +64,13 @@ channel 1 the state.
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
 a prefab path with the differences, or the whole tree as JSON.
+
+A part is numbered depth first in the tree **as the client was given it**: the server keeps, per client and spawned root,
+the entities that the spawn's JSON held (streamed content and entities replicated by themselves are left out), and the
+client the entities it made. A part that is not in that list (added since) is sent to that client as a tree of its own.
+A part that leaves its tree, or whose root is no longer tracked, becomes a tree of its own with the same net id; `Detach`
+says so before any `Despawn` of the message, and a client that destroys a tree first moves out of it everything with
+another net id.
 
 ## Baselines and loss
 

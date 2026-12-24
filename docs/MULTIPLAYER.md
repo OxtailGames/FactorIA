@@ -46,12 +46,17 @@ other server. Test with a bad network before anyone else does:
   asks for things with remote calls.
 - **Both ends must match.** The game version (`factoria.json`), the fixed step, the components and fields of the two
   builds and the replicated entities of the scene are compared when a client connects. A difference refuses the client
-  and says what differs.
+  and says what differs. A client that was refused or lost the connection logs why, and `net.info` keeps the reason in
+  `disconnected` until the next session.
 - **Joining.** The client loads the server's scene, is sent the whole world it is interested in (over several packets if
   it is large), and only then counts as joined. A scene change on the server takes the clients along.
 - **Spawns.** An entity with `Networked` that appears on the server (a script's `world.spawn` or `world.spawnPrefab`) is created on
   the clients from the same prefab with what differs from it; destroying it destroys it there. Scene entities are matched
   by their stable id.
+- **Trees.** A part of a spawned prefab that has its own `Networked` travels with its tree. Moved out of it, or left
+  behind by its root, it stands on its own from then on. An entity that is replicated by itself and hangs from another is
+  not destroyed with it on a client: without that parent it stays where it was until the server says where it is. A client
+  whose copy of a prefab has fewer parts than the server's leaves the session and says so.
 - **Smoothness.** A client moves what it does not own between the states it received, a little behind the server; the
   delay grows with jitter and with the space between packets. What it owns (and `"interpolate": false`) takes each state
   as it arrives.

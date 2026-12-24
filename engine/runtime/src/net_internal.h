@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <functional>
 #include <map>
 #include <set>
 #include <unordered_map>
@@ -33,7 +34,7 @@ enum class Msg : std::uint8_t {
     Joined = 20,
     ServerCall = 21,
 };
-enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4 };
+enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
@@ -112,6 +113,7 @@ struct PeerEntity {
     std::vector<std::uint32_t> sentVersion;  // per field; differing from the entity's = to be sent
     std::vector<std::uint32_t> sentSeq;      // the state packet that carried it last; 0 = it went reliably
     std::uint64_t lastSent = 0;
+    std::vector<Entity> tree;  // of a spawn: what its JSON held, in the order parts are numbered
 };
 
 struct SentRecord {
@@ -195,7 +197,9 @@ struct Remote {
     bool stateDirty = false;  // active, owner and netId have to be written
     NetRef parent;
     bool parentDirty = false;
-    std::uint64_t bits = 0;  // received (net.info)
+    bool orphaned = false;     // moved out from under a parent that left; keeps its place until the parent is told
+    std::vector<Entity> tree;  // of a spawn: the entities made, in the order parts are numbered
+    std::uint64_t bits = 0;    // received (net.info)
 };
 
 struct ClientState {
@@ -246,6 +250,7 @@ struct Replication::State {
     bool processing = false;
     bool leaving = false;
     std::string leaveReason;
+    std::string lastDisconnect;  // why the last session ended on its own (net.info while off)
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
 
@@ -256,6 +261,8 @@ struct Replication::State {
     void emit(const NetEvent& event);
     Result<void> add_link(std::unique_ptr<Transport> transport);
     bool send(const Link& link, PeerId peer, const BitWriter& message, Delivery delivery, std::uint8_t channel);
+    // The session ends without being asked to: logged, kept for net.info and told to the listeners.
+    void lost(std::string why);
     void teardown();
     // Runs a call somebody made: permission is the caller's to have checked.
     void run_call(const std::string& name, const Json& args, std::uint32_t from, Entity e);
@@ -285,7 +292,9 @@ void write_ref(BitWriter& out, const NetRef& ref);
 NetRef read_ref(BitReader& in);
 void write_call(BitWriter& out, Msg type, const std::string& name, const std::string& args, const NetRef& about);
 bool read_call(BitReader& in, std::string& name, std::string& args, NetRef& about);
-void collect_tree(const World& world, Entity e, std::vector<Entity>& out);
+// `e` and what is under it, depth first: what a spawn's JSON holds, so streamed cells, proxies and `apart` are left out.
+void collect_tree(const World& world, Entity e, std::vector<Entity>& out,
+                  const std::function<bool(Entity)>& apart = {});
 void skip_bits(BitReader& in, std::uint64_t n);
 
 }  // namespace fa::net

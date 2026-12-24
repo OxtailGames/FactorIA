@@ -559,7 +559,8 @@ bool Loader::expand_prefab(const Json& j, const std::string& ptr, Json& out) {
     }
     std::string path = pv.get<std::string>();
     if (const std::string why = network_ ? net::net_path_problem(path) : std::string(); !why.empty()) {
-        error(ptr + "/prefab", "Prefab path \"" + path.substr(0, 80) + "\" from another machine " + why + "; not opened",
+        error(ptr + "/prefab",
+              "Prefab path \"" + path.substr(0, 80) + "\" from another machine " + why + "; not opened",
               "A prefab is named by a path relative to the project folder, such as \"prefabs/enemy.prefab.json\".");
         return false;
     }
