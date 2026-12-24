@@ -332,7 +332,7 @@ Result<std::unique_ptr<Archive>> Archive::open(std::unique_ptr<Source> source, s
     }
     a.top_.name = "ABC";
     a.top_.group = r[2];
-    return std::move(archive);
+    return archive;
 }
 
 Result<std::vector<Object>> Archive::children(const Object& object) {

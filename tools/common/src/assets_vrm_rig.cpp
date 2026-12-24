@@ -294,6 +294,9 @@ struct SpringBuilder {
     std::set<std::pair<int, int>> wanted;    // (group, collider in it), in no particular order
     std::vector<std::pair<int, int>> order;  // the same, as first referenced
 
+    // A constructor, not an aggregate: GCC's cleanup of a half-built aggregate reads members it has not built yet.
+    SpringBuilder(VrmFile& f, std::vector<Json>& e) : file(f), extras(e), inChain(f.nodeNames.size(), 0) {}
+
     // The joint of a chain: {chain, chainIndex, axis, length}, the direction and length of the bone towards `next`.
     void bone(int node, const std::string& chain, Vec3 next, float& total) {
         const Vec3 d = next - file.position(node);
@@ -510,7 +513,7 @@ ColliderSource collider_of(VrmFile& file, const Json& groups, int group, int ind
 }  // namespace
 
 Springs read_springs(VrmFile& file, std::vector<Json>& extras) {
-    SpringBuilder b{file, extras, {}, Json::array(), std::vector<char>(file.nodeNames.size(), 0), {}, {}, {}};
+    SpringBuilder b(file, extras);
     const Json& extension =
         file.v1 ? at(at(file.gltf, "extensions"), "VRMC_springBone") : at(file.vrm, "secondaryAnimation");
     const Json& springs = at(extension, file.v1 ? "springs" : "boneGroups");
