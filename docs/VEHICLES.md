@@ -232,8 +232,9 @@ A trailer is a `Vehicle` with no engine (`torqueCurve: []`): a dynamic body with
   `swingLimit` (yaw), `swingLimit2` (pitch) and the twist limits (roll); a `sixDof` joint with its linear axes locked
   works too. `breakForce` and `breakTorque` let go of the trailer.
 - Every step a `Vehicle` with no engine takes the `brake` and `handbrake` of the nearest vehicle with an engine along the
-  joints, through any number of trailers; its `throttle` and `gear` stay 0. The brake is that of the step before. With
-  no engine at the end of its joints it keeps its own inputs. A joint that breaks leaves it with the last ones it took.
+  joints, through any number of trailers; its `throttle` and `gear` stay 0. A tractor driven by `inputActions` is
+  followed one physics step late. With no engine at the end of its joints it keeps its own inputs. A joint that breaks
+  leaves it with the last ones it took.
 - Its brakes are those of its wheels (`Wheel.brakeTorque`, `handbrakeTorque`): 0 makes a trailer that only the tractor
   stops, which folds the rig on a slippery road.
 - A trailer may have any number of axles, two wheels on each end (twin wheels are two `Wheel` entities side by side) and
