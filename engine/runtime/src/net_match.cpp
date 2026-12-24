@@ -117,7 +117,8 @@ std::uint64_t project_data_hash() {
     return hash;
 }
 
-NetMatch::NetMatch(Replication::State& s, const MatchOptions& options) : s_(s), I_(s.game), options_(options) {
+NetMatch::NetMatch(Replication::State& s, const MatchOptions& options, bool watching)
+    : s_(s), I_(s.game), options_(options), watching_(watching) {
     delay_ = options_.inputDelay;
     actions_ = I_.input.action_names();
     framed_ = std::make_unique<Input>(I_.input);
@@ -156,7 +157,7 @@ void NetMatch::send_to(std::uint32_t peer, const BitWriter& message, Delivery de
 void NetMatch::host_wait() {
     std::vector<std::uint32_t> ready;
     for (const auto& [id, peer] : s_.server->peers)
-        if (peer.joined && !peer.closing) ready.push_back(id);
+        if (peer.joined && !peer.closing && !peer.watching) ready.push_back(id);
     if (static_cast<int>(ready.size()) + 1 < options_.players) return;
     if (options_.seed == 0) {
         std::random_device random;
@@ -220,12 +221,15 @@ std::string NetMatch::begin() {
     std::swap(I_.input, *framed_);
     if (!ok) return "the match cannot start, the scene '" + scene + "' does not load: " + error;
     phase_ = Phase::Running;
+    scene_ = scene;
+    roster_ = I_.netRoster.hash;
     I_.scripts.set_net_live(true);  // the match delivers its own events in the steps it plays again
     const std::uint64_t now = s_.now();
     for (int p = 0; p < options_.players; ++p) {
         Track& t = tracks_[static_cast<std::size_t>(p)];
         t.base = 0;
-        t.frames.assign(static_cast<std::size_t>(delay_), MatchFrame{neutral, {}});  // everybody knows these
+        // Everybody knows the frames of the delay; who watches gets them with the rest.
+        t.frames.assign(watching_ ? 0 : static_cast<std::size_t>(delay_), MatchFrame{neutral, {}});
         t.advancedUs = now;
     }
     for (auto& [id, remote] : remotes_) remote.acked.fill(static_cast<std::uint64_t>(delay_));
@@ -265,7 +269,10 @@ bool NetMatch::steps(int count) {
         send();
         return true;
     }
-    frame(count);
+    if (watching_)
+        watch(count);
+    else
+        frame(count);
     return true;
 }
 
@@ -274,13 +281,7 @@ void NetMatch::frame(int count) {
         if (s_.now() >= endUs_) s_.lost("the match stopped, the machines do not agree: " + desync_);
         return;
     }
-    if (I_.hasPendingScene && holdStep_ == 0) {
-        FA_WARN("net",
-                "a change to the scene '{}' was asked for outside the match's steps: it is dropped, since the other "
-                "machines would not change. Ask for it in onFixedUpdate, onUpdate or an event, without async",
-                I_.pendingScene);
-        I_.hasPendingScene = false;
-    }
+    drop_outside_change();
     if (!roll_back()) return;
     compare_hashes();
     watch_players();
@@ -295,12 +296,7 @@ void NetMatch::frame(int count) {
                 stalled = true;
                 break;
             }
-            holdStep_ = 0;
-            std::swap(I_.input, *framed_);
-            applying_ = true;
-            I_.apply_scene_change();
-            applying_ = false;
-            std::swap(I_.input, *framed_);
+            change_scene();
         }
         if (!can_advance()) {
             stalled = true;
@@ -318,6 +314,25 @@ void NetMatch::frame(int count) {
     // The last samples still go out while the game waits.
     trim();
     send();
+}
+
+void NetMatch::drop_outside_change() {
+    if (!I_.hasPendingScene || holdStep_ != 0) return;
+    FA_WARN("net",
+            "a change to the scene '{}' was asked for outside the match's steps: it is dropped, since the other "
+            "machines would not change. Ask for it in onFixedUpdate, onUpdate or an event, without async",
+            I_.pendingScene);
+    I_.hasPendingScene = false;
+}
+
+// The change a step asked for, once nothing before it can be undone.
+void NetMatch::change_scene() {
+    holdStep_ = 0;
+    std::swap(I_.input, *framed_);
+    applying_ = true;
+    I_.apply_scene_change();
+    applying_ = false;
+    std::swap(I_.input, *framed_);
 }
 
 std::uint64_t NetMatch::confirmed() const {
@@ -417,7 +432,7 @@ MatchFrame NetMatch::used_frame(int player, std::uint64_t step) const {
 }
 
 bool NetMatch::capture_due() const {
-    if (!shots_.empty() && shots_.back().step == step_) return false;
+    if (watching_ || (!shots_.empty() && shots_.back().step == step_)) return false;
     if (step_ % kMatchHashEvery == 0) return true;  // what a difference is named from
     if (options_.mode != SessionMode::Rollback || noSnapshots_) return false;
     const std::uint64_t every = captureMs_ < kCheapCaptureMs ? 1 : 4;
@@ -447,7 +462,7 @@ void NetMatch::run_step(bool replay) {
     std::swap(I_.input, *framed_);  // from here to the swap back the engine's devices are the match's
     if (capture_due()) capture();
     if (step_ % kMatchHashEvery == 0) checkpoint(step_);
-    if (options_.mode == SessionMode::Rollback) I_.audio.mark_step(step_);
+    if (options_.mode == SessionMode::Rollback && !watching_) I_.audio.mark_step(step_);
     std::array<MatchFrame, kMaxPlayers>& used = used_[step_];
     for (int p = 0; p < kMaxPlayers; ++p) used[static_cast<std::size_t>(p)] = used_frame(p, step_);
     I_.input.write_state(merged_input(used));
@@ -552,8 +567,9 @@ bool NetMatch::roll_back() {
 // Only what can still be asked for is kept: a snapshot at or before the oldest step that may be wrong, the last few
 // checkpoints (to name a difference) and the frames that either side may still need.
 void NetMatch::trim() {
-    const std::uint64_t all = confirmed();
-    const std::uint64_t sure = std::min(all, step_);
+    // A step still to be played again is not settled.
+    const std::uint64_t sure = std::min({confirmed(), step_, firstWrong_});
+    if (!watching_) record(sure);  // before its frames are forgotten
     bool dropped = false;
     for (std::size_t i = 0; i + 1 < shots_.size() && shots_[i + 1].step <= sure;) {
         const bool checkpoint = shots_[i].step % kMatchHashEvery == 0 &&
@@ -638,6 +654,7 @@ void NetMatch::drop_player(int player, std::uint64_t from) {
 }
 
 void NetMatch::player_left(std::uint32_t peer) {
+    if (spectators_.erase(peer) > 0) return;
     const Remote* r = remote_of(peer);
     if (!r) return;
     const int player = r->player;
@@ -655,6 +672,7 @@ void NetMatch::player_left(std::uint32_t peer) {
 
 void NetMatch::send() {
     for (auto& [id, remote] : remotes_) send_inputs(id, remote);
+    send_feed();
 }
 
 void NetMatch::send_inputs(std::uint32_t peer, Remote& remote) {
@@ -777,8 +795,18 @@ void NetMatch::receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in)
 void NetMatch::message(std::uint32_t peer, BitReader& in) {
     const Sub sub = static_cast<Sub>(in.u8());
     if (!in.ok()) return;
+    if (watching_) {
+        if (sub == Sub::Watch && phase_ == Phase::Waiting) watch_message(in);
+        if (sub == Sub::Feed && phase_ != Phase::Waiting) feed_message(in);
+        return;
+    }
     if (sub == Sub::Start) {
         if (!host() && phase_ == Phase::Waiting) start_message(in);
+        return;
+    }
+    if (const auto it = spectators_.find(peer); host() && it != spectators_.end()) {
+        const std::uint64_t have = in.count(kMaxInputSeq);
+        if (sub == Sub::FeedAck && in.ok()) it->second.acked = std::clamp(have, it->second.acked, it->second.sent);
         return;
     }
     if (phase_ != Phase::Running) return;  // ahead of this machine's start: it is sent again
@@ -809,6 +837,7 @@ Result<void> NetMatch::command(std::string_view name, const Json& args) {
         return Error{"a command needs a name of 1 to " + std::to_string(kMaxCommandName) + " bytes", ""};
     if (phase_ != Phase::Running)
         return Error{"the match has not started", "Wait for net.on('start'), or for net.info().match.running."};
+    if (watching_) return Error{"a spectator does not play, and neither does a recording", ""};
     if (inStep_)
         return Error{"net.command says what this machine's player chose, and a step of the match runs on every machine",
                      "Call it from net.on('sample', ...), which runs on this machine only."};
@@ -844,7 +873,13 @@ Json NetMatch::info() const {
                              {"step", step_},
                              {"confirmed", std::min(all, step_)},
                              {"dropped", std::move(dropped)}});
-    if (options_.mode == SessionMode::Rollback) {
+    if (watching_) {
+        out["spectating"] = true;
+        out["received"] = static_cast<std::uint64_t>(logEnds_.size());
+    } else if (!spectators_.empty()) {
+        out["spectators"] = static_cast<std::uint64_t>(spectators_.size());
+    }
+    if (options_.mode == SessionMode::Rollback && !watching_) {
         out["maxRollback"] = options_.maxRollback;
         out["rollbacks"] = rollbacks_;
         out["replayedSteps"] = replayedSteps_;

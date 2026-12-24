@@ -54,6 +54,15 @@ struct MatchOptions {
     std::uint64_t seed = 0;    // of the match's random numbers; 0 = the host picks one
     bool stopOnDesync = true;  // false: the difference is reported and the game goes on
     double dropSeconds = 10;   // a player nothing is heard from for this long is dropped
+    double spectatorDelay = 0;  // host: seconds a spectator sees the match late, at least
+};
+inline constexpr std::size_t kMaxSpectators = 8;            // of a match, besides its players
+inline constexpr std::uint32_t kMaxSpectatorDelayMs = 600'000;
+
+// How a client comes into a session.
+struct JoinOptions {
+    bool spectate = false;  // a rollback or lockstep match: watch it, from its start, instead of playing
+    double delay = 0;       // spectate: seconds behind, at least (the host's spectatorDelay when that is more)
 };
 
 struct ServerOptions {
@@ -148,7 +157,11 @@ public:
     Result<void> host(std::unique_ptr<Transport> transport, const ServerOptions& options = {});
     // Takes a connecting transport. The client loads the server's scene, is told the world, and is joined().
     // With `again`, a client whose connection is lost connects by itself for as long as the server keeps its place.
-    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {});
+    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {}, JoinOptions options = {});
+    // The match this engine plays or watches so far, as an input replay ({"frames": {}, "match": {...}}).
+    Result<Json> match_replay() const;
+    // Plays the "match" of one, without a session: the same project and engine as recorded it.
+    Result<void> play(const Json& match);
     void leave(std::string_view reason = "left");
 
     // Ways in besides an address (docs/NETWORKING_REALTIME.md).

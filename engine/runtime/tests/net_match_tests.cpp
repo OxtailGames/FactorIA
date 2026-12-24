@@ -186,6 +186,18 @@ struct Rig {
         clients.push_back(std::move(node));
         return *clients.back();
     }
+    // A third machine that watches. The spectator joins a match that may have run for a while.
+    Node& spectate(double delay = 0, const Conditions& link = {}, std::uint64_t seed = 9) {
+        auto node = start();
+        auto [a, b] = make_memory_pair();
+        ServerOptions options;
+        options.match = match;
+        REQUIRE(server->net->host(std::move(a), options));
+        REQUIRE(node->net->join(std::move(b), {}, JoinOptions{true, delay}));
+        node->engine.net_hub().simulate(link, seed);
+        clients.push_back(std::move(node));
+        return *clients.back();
+    }
     void step(int frames = 1) {
         for (int i = 0; i < frames; ++i) {
             now += 16'667;
@@ -457,4 +469,96 @@ TEST_CASE("net sync test: what it cannot run is refused") {
     // ...and a refused one leaves the game that was there.
     node.engine.step(2);
     CHECK(node.x("p1") == doctest::Approx(100.0f));
+}
+
+TEST_CASE("net match: a spectator that comes late runs the same match, and the saved replay plays to it") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Rig rig(mode);
+        Node& client = rig.connect(link_of(60, 0.05), 11);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        play(rig, client, 250);
+        client.eval("net.command('build', { n: 7 })");
+        rig.step(30);
+        Node& watcher = rig.spectate(0, link_of(40, 0.1));
+        REQUIRE(rig.until([&] { return watcher.info().value("running", false); }));
+        INFO(watcher.engine.commands().call("net.info", Json::object()).result.dump());
+        play(rig, client, 250);
+        REQUIRE(rig.until([&] { return watcher.stat("step") + 20 >= rig.server->stat("step"); }, 600));
+        rig.step(60);
+        INFO(watcher.info().dump() << rig.server->info().dump());
+        CHECK(watcher.info().value("spectating", false));
+        CHECK(watcher.stat("player") == 2);
+        CHECK(rig.server->stat("spectators") == 1);
+        rig.check_same(*rig.server, watcher);
+        CHECK(watcher.log() == rig.server->log());
+        CHECK(watcher.eval("world.find('p1').behaviour.shots") == rig.server->eval("world.find('p1').behaviour.shots"));
+        const auto command = watcher.engine.commands().call("script.eval",
+                                                            Json::object({{"code", "net.command('build', { n: 1 })"}}));
+        CHECK_FALSE(command.ok);
+
+        // The replay: every step that was settled, played by a machine with no session.
+        const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+        INFO(saved.error.dump());
+        REQUIRE(saved.ok);
+        const Json match = saved.result["replay"]["match"];
+        const int steps = match["steps"].get<int>();
+        CHECK(steps > 500);
+        auto again = rig.start();
+        const auto played = again->net->play(match);
+        REQUIRE_MESSAGE(played.ok(), (played ? std::string() : played.error().message));
+        for (int i = 0; i < steps + 5; ++i) again->engine.step(1);
+        INFO(again->info().dump());
+        CHECK(again->stat("step") == steps);
+        CHECK(again->info().value("desync", "") == "");
+        CHECK(again->log() == rig.server->log());
+        // The same numbers as the match had at the steps both still remember.
+        const auto live = rig.server->hashes();
+        int common = 0;
+        for (const auto& [step, hash] : again->hashes()) {
+            const auto it = live.find(step);
+            if (it == live.end()) continue;
+            ++common;
+            CHECK(it->second == hash);
+        }
+        CHECK(common > 0);
+
+        // The same inputs on a match that was not this one: the difference is named at its step.
+        Json other = match;
+        other["seed"] = "7";
+        auto wrong = rig.start();
+        REQUIRE(wrong->net->play(other));
+        for (int i = 0; i < 100; ++i) wrong->engine.step(1);
+        CHECK(wrong->info().value("desync", "").find("before step") != std::string::npos);
+
+        other = match;
+        other["steps"] = steps + 1;
+        auto refused = rig.start();
+        CHECK_FALSE(refused->net->play(other));
+        other = match;
+        other["records"] = match["records"].get<std::string>().substr(0, 400);
+        CHECK_FALSE(refused->net->play(other));
+        other = match;
+        other["data"] = "0000000000000000";
+        CHECK_FALSE(refused->net->play(other));
+        CHECK(refused->net->play(match));
+    }
+}
+
+TEST_CASE("net match: a spectator is kept as far behind as was asked, and a replicated session has none") {
+    Rig rig(SessionMode::Lockstep);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    Node& watcher = rig.spectate(2.0);
+    play(rig, client, 400);
+    INFO(watcher.info().dump() << rig.server->info().dump());
+    CHECK(watcher.stat("step") > 150);
+    CHECK(rig.server->stat("step") - watcher.stat("step") >= 120);
+    CHECK(watcher.info().value("desync", "") == "");
+
+    Rig replicated(SessionMode::Replicate);
+    Node& viewer = replicated.spectate();
+    REQUIRE(replicated.until([&] { return viewer.net->role() == SessionRole::Off; }, 300));
+    const auto info = viewer.engine.commands().call("net.info", Json::object());
+    CHECK(info.result.value("disconnected", "").find("join it as a player") != std::string::npos);
 }

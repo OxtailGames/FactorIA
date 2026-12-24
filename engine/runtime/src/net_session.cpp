@@ -166,6 +166,9 @@ SessionRole Replication::role() const { return s_->role; }
 bool Replication::State::leaving_replay() const { return leaving && prediction && prediction->replaying(); }
 
 namespace {
+Error playing() {
+    return {"a recorded match is being played on this engine", "Call net.leave first, then host or join."};
+}
 Error asked_twice() {
     return {"a session is already about to start on this engine", "Call net.leave first, then net.join or net.host."};
 }
@@ -192,6 +195,7 @@ bool same_match(const MatchOptions& a, const MatchOptions& b) {
     return a.mode == b.mode && (a.mode == SessionMode::Replicate ||
                                 (a.players == b.players && a.inputDelay == b.inputDelay &&
                                  a.maxRollback == b.maxRollback && a.stopOnDesync == b.stopOnDesync &&
+                                 a.spectatorDelay == b.spectatorDelay &&
                                  (b.seed == 0 || a.seed == b.seed)));
 }
 
@@ -218,6 +222,7 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
                          "reconnectSeconds)",
                          "Listen with the same options, or call net.leave first and host again."};
     }
+    if (s.role == SessionRole::Off && s.match) return playing();
     if (s.role == SessionRole::Off && options.match.mode != SessionMode::Replicate)
         if (auto ok = match_possible(s.game, options.match); !ok) return ok.error();
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
@@ -233,13 +238,15 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
     return {};
 }
 
-Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFactory again) {
+Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFactory again, JoinOptions options) {
     State& s = *s_;
+    if (s.role == SessionRole::Off && s.match) return playing();
     if (s.leaving_replay()) {
         if (s.afterReplay) return asked_twice();
         auto held = std::make_shared<std::unique_ptr<Transport>>(std::move(transport));
-        s.afterReplay = [this, held, again] {
-            if (auto ok = join(std::move(*held), again); !ok) FA_WARN("net", "net.join: {}", ok.error().message);
+        s.afterReplay = [this, held, again, options] {
+            if (auto ok = join(std::move(*held), again, options); !ok)
+                FA_WARN("net", "net.join: {}", ok.error().message);
         };
         return {};
     }
@@ -250,6 +257,9 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
     for (Json& event : s.scriptEvents) event["stale"] = true;
     s.again = std::move(again);
     s.client = std::make_unique<ClientState>();
+    s.client->spectate = options.spectate;
+    s.client->delayMs = static_cast<std::uint32_t>(
+        std::clamp(options.delay * 1000.0, 0.0, static_cast<double>(kMaxSpectatorDelayMs)));
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
     return {};
@@ -257,7 +267,7 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
 
 void Replication::leave(std::string_view reason) {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return;
+    if (s.role == SessionRole::Off && !s.match) return;
     s.leaveReason = std::string(reason);
     s.afterReplay = nullptr;  // a join or a host asked for before this leave
     if (s.processing)
@@ -278,7 +288,7 @@ std::vector<std::uint32_t> Replication::peers() const {
     std::vector<std::uint32_t> out;
     if (s_->server)
         for (const auto& [id, peer] : s_->server->peers)
-            if (peer.hello && !peer.closing) out.push_back(id);
+            if (peer.hello && !peer.closing && !peer.watching) out.push_back(id);
     return out;
 }
 
@@ -337,7 +347,8 @@ void Replication::set_call_fallback(const CallSpec& spec, CallHandler handler) {
 Result<void> Replication::call(std::string_view name, const Json& args, CallTarget target, std::uint32_t peer,
                                Entity entity, bool reliable) {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return Error{"no session is running", "Call net.host or net.join first."};
+    if (s.role == SessionRole::Off && !match_running())
+        return Error{"no session is running", "Call net.host or net.join first."};
     if (name.empty() || name.size() > kMaxNetName)
         return Error{"a call needs a name of 1 to " + std::to_string(kMaxNetName) + " bytes", ""};
     const std::string text = args.dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -448,6 +459,7 @@ Json Replication::info() const {
         return out;
     }
     Json off = Json::object({{"role", "off"}});
+    if (s.match) off["match"] = s.match->info();
     if (!s.lastDisconnect.empty()) off["disconnected"] = s.lastDisconnect;
     return off;
 }
@@ -577,7 +589,7 @@ bool Replication::replaying() const {
 
 bool Replication::match_steps(double /*dt*/, int steps) {
     State& s = *s_;
-    if (!s.match || s.role == SessionRole::Off) return false;
+    if (!s.match || (s.role == SessionRole::Off && !s.match->from_file())) return false;
     const bool nested = std::exchange(s.processing, true);
     const bool ran = s.match->steps(steps);
     s.processing = nested;
@@ -591,6 +603,21 @@ bool Replication::match_running() const { return s_->match && s_->match->running
 bool Replication::holds_scene_change() const { return s_->match && s_->match->holds_scene_change(); }
 
 SessionMode Replication::mode() const { return s_->match ? s_->match->options().mode : SessionMode::Replicate; }
+
+Result<Json> Replication::match_replay() const {
+    if (!s_->match) return Error{"no rollback or lockstep match is running", "Save it while its session is on."};
+    return s_->match->replay();
+}
+
+Result<void> Replication::play(const Json& match) {
+    State& s = *s_;
+    if (s.role != SessionRole::Off || s.match)
+        return Error{"a session is already running on this engine", "Call net.leave first, then play the replay."};
+    auto playback = std::make_unique<NetMatch>(s, MatchOptions{}, true);
+    if (auto ok = playback->load(match); !ok) return ok.error();
+    s.match = std::move(playback);
+    return {};
+}
 
 Result<void> Replication::command(std::string_view name, const Json& args) {
     State& s = *s_;

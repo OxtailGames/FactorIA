@@ -46,8 +46,10 @@ void send_welcome(State& s, Peer& peer) {
     out.u8(static_cast<std::uint8_t>(Msg::Welcome));
     out.varuint(peer.id);
     out.varuint(peer.generation);
-    out.str(s.game.currentScene);
-    out.bits(s.game.netRoster.hash, 64);
+    // A spectator of a running match starts where the match started.
+    const bool replayed = peer.watching && s.match && s.match->owns_scene();
+    out.str(replayed ? s.match->start_scene() : s.game.currentScene);
+    out.bits(replayed ? s.match->start_roster() : s.game.netRoster.hash, 64);
     out.f64(s.game.fixedDt);
     out.flag(s.game.sceneFromJson);
     server_write_secret(peer, out);
@@ -101,9 +103,11 @@ void remove_peer(State& s, std::uint32_t id) {
     ServerState& server = *s.server;
     const auto it = server.peers.find(id);
     if (it == server.peers.end()) return;
-    const bool was = it->second.hello;
+    const bool was = it->second.hello && !it->second.watching;
+    const bool watched = it->second.watching;
     server.peers.erase(it);
     if (s.match && s.match->owns_scene()) return s.match->player_left(id);  // the match says it at a step of its own
+    if (watched) return;  // it owned nothing, and no script heard it come
     release_ownership(s, id);
     if (was) s.emit({NetEvent::Type::Left, id, kNullEntity, 0, {}});
 }
@@ -134,6 +138,8 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
     const std::uint32_t former = resuming ? static_cast<std::uint32_t>(in.count(0x7fffffff)) : 0;
     const ResumeToken secret = resuming ? read_token(in) : ResumeToken{};
     const std::uint32_t seen = resuming ? static_cast<std::uint32_t>(in.count(0xffffffffu)) : 0;
+    const bool watching = in.flag();
+    const std::uint32_t delayMs = watching ? static_cast<std::uint32_t>(in.count(kMaxSpectatorDelayMs)) : 0;
     if (!in.ok()) return violation(s, peer, "a hello cut short");
     std::sort(theirs.components.begin(), theirs.components.end(),
               [](const SchemaComponent& a, const SchemaComponent& b) { return a.name < b.name; });
@@ -158,7 +164,24 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
         return send_welcome(s, *back);
     }
     int connected = static_cast<int>(s.server->away.size());
-    for (const auto& [id, p] : s.server->peers) connected += p.hello ? 1 : 0;
+    std::size_t spectators = 0;
+    for (const auto& [id, p] : s.server->peers) {
+        connected += p.hello && !p.watching ? 1 : 0;
+        spectators += p.hello && p.watching ? 1u : 0u;
+    }
+    if (watching) {
+        if (!s.match)
+            return refuse(s, peer,
+                          "this session sends the world from the server, so there are no inputs to watch: join it "
+                          "as a player");
+        if (s.match->log_full()) return refuse(s, peer, "the match is too long to be watched from its start");
+        if (spectators >= kMaxSpectators) return refuse(s, peer, "there is no room for another spectator");
+        peer.watching = true;
+        peer.watchDelayMs = delayMs;
+        peer.hello = true;
+        server_new_secret(s, peer);
+        return send_welcome(s, peer);
+    }
     if (connected >= s.server->options.maxPeers) return refuse(s, peer, "the server is full");
     if (s.match && s.match->owns_scene()) return refuse(s, peer, "the match has already started");
     if (s.match && connected >= s.match->options().players - 1) return refuse(s, peer, "the match is full");
@@ -173,7 +196,8 @@ void on_ready(State& s, Peer& peer, BitReader& in) {
     if (!in.ok()) return violation(s, peer, "a ready cut short");
     if (generation != peer.generation || peer.ready) return;  // about a scene that is gone
     peer.resume.previous.reset();                             // it has the newest secret
-    if (hash != s.game.netRoster.hash)
+    const bool replayed = peer.watching && s.match && s.match->owns_scene();
+    if (hash != (replayed ? s.match->start_roster() : s.game.netRoster.hash))
         return refuse(s, peer, "the scene '" + s.game.currentScene + "' differs between the server and the client");
     peer.ready = true;
     peer.log.full = false;  // what waits for it goes out now: the next time it is away starts with room
@@ -1205,7 +1229,7 @@ void server_tick(State& s) {
     if (s.match) {  // no world is sent: a client that has the scene is in
         std::vector<std::pair<std::uint32_t, NetEvent::Type>> in;
         for (auto& [id, peer] : server.peers) {
-            if (!peer.ready || peer.joined) continue;
+            if (!peer.ready || peer.joined || peer.watching) continue;
             peer.joined = true;
             BitWriter out;
             out.u8(static_cast<std::uint8_t>(Msg::Joined));
@@ -1324,6 +1348,10 @@ Json server_info(State& s) {
         if (!p.hello) continue;
         std::size_t live = 0;
         for (const auto& [netId, pe] : p.entities) live += pe.relevant ? 1u : 0u;
+        if (p.watching) {
+            peers.push_back(Json::object({{"id", id}, {"spectator", true}}));
+            continue;
+        }
         peers.push_back(Json::object({{"id", id},
                                       {"joined", p.joined},
                                       {"team", p.team},

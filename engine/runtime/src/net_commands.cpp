@@ -11,6 +11,7 @@
 
 #include "engine_impl.h"
 #include "fa/core/crypto.h"
+#include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/platform/net/hub.h"
 #include "fa/platform/net/relay_protocol.h"
@@ -143,7 +144,7 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
                            "net.host: mode: \"" + mode + "\" is not a mode. " + did_you_mean(mode, modes),
                            "The modes are: " + join(modes, ", ") + ".");
     match.mode = static_cast<net::SessionMode>(found - modes.begin());
-    for (const char* key : {"players", "inputDelay", "maxRollback", "seed", "desync"})
+    for (const char* key : {"players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay"})
         if (match.mode == net::SessionMode::Replicate && a.is_object() && a.contains(key))
             throw CommandError("invalid_argument",
                                std::string("net.host: ") + key + " is for a match, and mode is \"replicate\".",
@@ -161,6 +162,8 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
         throw CommandError("invalid_argument", "net.host: desync: \"" + desync + "\" is not \"stop\" or \"continue\".",
                            "Leave it out to stop the match when the machines differ.");
     match.stopOnDesync = desync == "stop";
+    if (a.is_object() && a.contains("spectatorDelay"))
+        match.spectatorDelay = number_arg(a, "spectatorDelay", net::kMaxSpectatorDelayMs / 1000.0, command);
 }
 
 // net.sync_test's `inputs`: [{"step": 10, "player": 1, "actions": {"jump": true}, "command": "build", "args": {...}}].
@@ -289,7 +292,7 @@ Json net::host_session(Engine& engine, const Json& a) {
     check_args_known(a,
                      {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
                       "code", "lan", "reconnectSeconds", "mode", "players", "inputDelay", "maxRollback", "seed",
-                      "desync"},
+                      "desync", "spectatorDelay"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");
@@ -369,7 +372,10 @@ Json net::host_session(Engine& engine, const Json& a) {
     const auto identity = session.identity();
     if (!identity) failed("net.host", identity.error());
     net::UdpConfig config = udp_config(I);
-    config.maxConnections = options.maxPeers;
+    // Spectators of a match come on top of its players.
+    config.maxConnections = options.maxPeers + (options.match.mode != net::SessionMode::Replicate
+                                                    ? static_cast<int>(net::kMaxSpectators)
+                                                    : 0);
     std::unique_ptr<net::UdpTransport> udp;
     Json listening = Json::array();
     u16 listenPort = session.listen_port();
@@ -434,7 +440,18 @@ Json net::discover_session(Engine& engine, const Json& a) {
 
 Json net::join_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
-    check_args_known(a, {"server", "serverKey"}, "net.join");
+    check_args_known(a, {"server", "serverKey", "spectate", "delay"}, "net.join");
+    net::JoinOptions how;
+    if (const auto it = a.find("spectate"); it != a.end()) {
+        if (!it->is_boolean())
+            throw CommandError("invalid_argument", "net.join: spectate: true or false.", "Leave it out to play.");
+        how.spectate = it->get<bool>();
+    }
+    if (a.contains("delay")) {
+        if (!how.spectate)
+            throw CommandError("invalid_argument", "net.join: delay is for a spectator.", "Add \"spectate\": true.");
+        how.delay = number_arg(a, "delay", net::kMaxSpectatorDelayMs / 1000.0, "net.join");
+    }
     const JoinTarget target = join_target(a);
     std::optional<crypto::Ed25519PublicKey> key;
     if (const std::string hex = text_arg(a, "serverKey", "", "net.join"); !hex.empty()) {
@@ -463,7 +480,9 @@ Json net::join_session(Engine& engine, const Json& a) {
     };
     auto transport = connect();
     if (!transport) failed("net.join", transport.error());
-    const auto started = session.join(std::move(transport.value()), connect);
+    // A spectator that loses its connection does not come back by itself: it joins again and watches from the start.
+    const auto started = session.join(std::move(transport.value()), how.spectate ? net::TransportFactory{} : connect,
+                                      how);
     if (!started) failed("net.join", started.error());
     if (target.relay.empty()) return Json::object({{"role", "client"}, {"server", target.server}});
     return Json::object(
@@ -572,11 +591,42 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "maxRollback":{"type":"integer","minimum":1,"maximum":16,"description":"Rollback: steps that may be taken back before the game waits for the others. Default 8."},
                "seed":{"type":"integer","minimum":0,"maximum":2147483647,"description":"Rollback and lockstep: seed of the match's random numbers; 0 (default) takes any."},
                "desync":{"type":"string","enum":["stop","continue"],"description":"Rollback and lockstep: what happens when two machines' states differ; default stop."},
+               "spectatorDelay":{"type":"number","minimum":0,"maximum":600,"description":"Rollback and lockstep: seconds a spectator sees the match late, at least, so that nobody playing learns from one what the others do. Default 0."},
                "lan":{"type":"object","description":"Answer who searches the local network (net.discover). Listens on every address unless `address` says otherwise.","properties":{
                    "name":{"type":"string","description":"Shown to players, at most 64 bytes; default the project's name."},
                    "extra":{"type":"string","description":"Anything else players should see (a map, a mode), at most 256 bytes."}}}}})"),
          false, "net"},
         [&engine](const Json& a) { return net::host_session(engine, a); });
+
+    I.commands.add(
+        {"net.replay_save", "Saves the rollback or lockstep match being played or watched as an input replay.",
+         "The replay holds every player's input and commands since the match started, and is what `factoria run "
+         "--headless --input <file>` plays: the same project and engine give the same game, and the states they are "
+         "compared by every 30 steps are checked. Returns {steps, replay, path?}. Example: net.replay_save "
+         "{\"path\":\"replays/final.json\"}",
+         parse_schema(R"({"type":"object","properties":{
+               "path":{"type":"string","x-fa-path":"write","description":"Also write the replay to this project-relative file (e.g. replays/final.json; absolute paths need writeAnywhere)."}}})"),
+         false, "net"},
+        [&engine](const Json& a) {
+            check_args_known(a, {"path"}, "net.replay_save");
+            const net::Replication* session = net::Replication::find(engine);
+            if (!session)
+                throw CommandError("unavailable", "net.replay_save: no rollback or lockstep match is running.",
+                                   "net.host {\"mode\": \"rollback\"} or \"lockstep\" starts one.");
+            std::string path;
+            const bool writes = a.contains("path") && a["path"].is_string();
+            if (writes) path = resolve_caller_project_path(a["path"].get<std::string>(), "net.replay_save");
+            auto replay = session->match_replay();
+            if (!replay) failed("net.replay_save", replay.error());
+            Json out = Json::object({{"steps", replay.value()["match"]["steps"]}});
+            if (writes) {
+                if (auto ok = fs::write_text(path, replay.value().dump()); !ok)
+                    failed("net.replay_save", ok.error());
+                out["path"] = path;
+            }
+            out["replay"] = std::move(replay.value());
+            return out;
+        });
 
     I.commands.add(
         {"net.join", "Joins a multiplayer session: loads the server's scene and follows its world.",
@@ -588,7 +638,9 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "server":{"type":["string","object"],"description":"\"host:port\", \"1.2.3.4:port\" or \"[::1]:port\"; or a room of a relay, {\"relay\": \"wss://host\", \"room\": \"ABC234\"}.","properties":{
                    "relay":{"type":"string","description":"The relay the host opened its room on."},
                    "room":{"type":"string","description":"The room's code."}}},
-               "serverKey":{"type":"string","description":"The publicKey net.host returned (64 hex digits): accept only that server."}}})"),
+               "serverKey":{"type":"string","description":"The publicKey net.host returned (64 hex digits): accept only that server."},
+               "spectate":{"type":"boolean","description":"A rollback or lockstep match: watch instead of play. The inputs since the start are sent and the game is run here, fast until it has caught up."},
+               "delay":{"type":"number","minimum":0,"maximum":600,"description":"spectate: seconds behind the match, at least."}}})"),
          false, "net"},
         [&engine](const Json& a) { return net::join_session(engine, a); });
 

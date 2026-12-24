@@ -92,7 +92,8 @@ namespace {
 // The session, when one is running.
 net::Replication* running(const Engine& engine) {
     net::Replication* session = net::Replication::find(const_cast<Engine&>(engine));
-    return session && session->role() != net::SessionRole::Off ? session : nullptr;
+    // A recorded match that is played has no session, and its scripts ask the same things.
+    return session && (session->role() != net::SessionRole::Off || session->match_running()) ? session : nullptr;
 }
 
 // A peer or team number of a script's argument.

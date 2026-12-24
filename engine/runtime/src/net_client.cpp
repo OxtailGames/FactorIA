@@ -617,7 +617,7 @@ bool read_match(State& s, BitReader& in) {
     const std::uint8_t mode = in.u8();
     if (!in.ok() || mode > static_cast<std::uint8_t>(SessionMode::Lockstep)) return false;
     m.mode = static_cast<SessionMode>(mode);
-    if (m.mode == SessionMode::Replicate) return !s.match;
+    if (m.mode == SessionMode::Replicate) return !s.match && !s.client->spectate;
     m.players = in.u8();
     m.inputDelay = in.u8();
     m.maxRollback = in.u8();
@@ -633,7 +633,7 @@ bool read_match(State& s, BitReader& in) {
         return true;
     }
     s.prediction.reset();  // nothing is predicted from a server's state in a match
-    if (!s.match) s.match = std::make_unique<NetMatch>(s, m);
+    if (!s.match) s.match = std::make_unique<NetMatch>(s, m, s.client->spectate);
     if (s.match->data_hash() != data)
         stop(s, "the project's scripts or data differ between the host and this client, and a match runs them on both: "
                 "give both machines the same build");
@@ -747,6 +747,8 @@ void client_connected(State& s, PeerId peer) {
         out.bits(component.hash, 64);
     }
     client_write_secret(c, out);
+    out.flag(c.spectate);
+    if (c.spectate) out.varuint(c.delayMs);
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 

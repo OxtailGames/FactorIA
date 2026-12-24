@@ -2608,6 +2608,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"jobs.info", capability_sets::reads()},
             {"net.host", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.replay_save", capability_sets::edits_project()},
             {"net.call", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.set_owner", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.leave", capability_sets::changes_state()},

@@ -52,7 +52,7 @@ void ways_update(Replication::State& s) {
     if (!s.lanHost) return;
     int players = s.game.cfg.dedicatedServer ? 0 : 1;
     for (const auto& [id, peer] : s.server->peers)
-        if (peer.hello && !peer.closing) ++players;
+        if (peer.hello && !peer.closing && !peer.watching) ++players;
     if (players != s.advert.players) {
         s.advert.players = players;
         if (const auto set = s.lanHost->set(s.advert); !set) FA_WARN("net", "{}", set.error().to_string());

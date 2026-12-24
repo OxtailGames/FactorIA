@@ -233,6 +233,8 @@ struct Peer {
     bool ready = false;    // it has loaded the scene
     bool joined = false;   // and has the whole world
     bool closing = false;  // refused: dropped after a while
+    bool watching = false;  // a spectator of a match: no player, sent the inputs since the start
+    std::uint32_t watchDelayMs = 0;
     bool stuck = false;    // a reliable message could not be queued for it: dropped at once
     std::uint64_t since = 0;
     std::uint32_t generation = 0;  // of the Welcome it has to answer
@@ -368,6 +370,8 @@ struct ClientState {
     std::map<std::uint32_t, SpawnKey> spawnKeys;  // by net id: what the server is about to spawn that may be one
     std::uint64_t spawnSeq = 0;
     std::map<std::string, std::uint32_t> spawnOrdinals;  // of this step, by SpawnKey::what
+    bool spectate = false;  // comes to watch a match
+    std::uint32_t delayMs = 0;
     bool helloSent = false;
     bool welcomed = false;
     bool awaitingScene = false;

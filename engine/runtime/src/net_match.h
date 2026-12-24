@@ -28,6 +28,14 @@ inline constexpr std::size_t kMaxQueuedCommands = 64;
 inline constexpr std::size_t kMaxDesyncEntities = 4096;
 inline constexpr std::size_t kMaxDesyncDump = 32 * 1024;
 inline constexpr std::size_t kMatchCheckpoints = 3;  // kept, so a difference can be named
+// The inputs since the start are kept for spectators and replays: hours of them.
+inline constexpr std::size_t kMaxMatchLogBytes = 32u << 20;
+inline constexpr std::size_t kMaxMatchRecordBytes = 48u * 1024;  // of one step
+inline constexpr std::size_t kMatchFeedBytes = 8u * 1024;        // of a message to a spectator
+inline constexpr std::size_t kMatchFeedWindow = 64u * 1024;      // sent and not acknowledged yet
+inline constexpr std::size_t kMaxFeedRecords = 8192;             // of one message
+inline constexpr int kMaxCatchUpSteps = 30;                      // a spectator that is behind runs these in a frame
+inline constexpr std::uint64_t kWatchSlack = 6;                  // steps it keeps in hand against jitter
 
 struct MatchCommand {
     std::string name;
@@ -52,7 +60,8 @@ std::string describe_difference(const std::string& id, const Json& mine, const J
 
 class NetMatch {
 public:
-    NetMatch(Replication::State& s, const MatchOptions& options);
+    // `watching`: this machine is no player of it, a spectator or a recording that is played.
+    NetMatch(Replication::State& s, const MatchOptions& options, bool watching = false);
     ~NetMatch();
     NetMatch(const NetMatch&) = delete;
     NetMatch& operator=(const NetMatch&) = delete;
@@ -78,11 +87,20 @@ public:
     Result<void> command(std::string_view name, const Json& args);
     Json info() const;
 
+    // ---- spectators and replays (net_match_feed.cpp) ----
+    bool watching() const { return watching_; }
+    bool from_file() const { return fromFile_; }
+    Result<Json> replay() const;           // the match so far, as an input replay
+    Result<void> load(const Json& match);  // the "match" of one, to be played
+    const std::string& start_scene() const { return scene_; }
+    std::uint64_t start_roster() const { return roster_; }
+    bool log_full() const { return logFull_; }
+
 private:
     friend struct MatchTestAccess;
     friend class SyncDriver;  // net.sync_test (net_sync_test.cpp)
     enum class Phase { Waiting, Starting, Running };
-    enum class Sub : std::uint8_t { Start = 1, Inputs, Drop, Hash, DesyncAsk, DesyncDump, DesyncResult };
+    enum class Sub : std::uint8_t { Start = 1, Inputs, Drop, Hash, DesyncAsk, DesyncDump, DesyncResult, Watch, Feed, FeedAck };
 
     struct Track {
         std::deque<MatchFrame> frames;  // frames[i] is the one of step base + i
@@ -121,6 +139,23 @@ private:
         bool sent = false;
     };
 
+    // Host: a spectator and the steps of the log it was sent and has.
+    struct Spectator {
+        std::uint64_t sent = 0;
+        std::uint64_t acked = 0;
+        std::uint64_t delaySteps = 0;
+    };
+
+    // net_match_feed.cpp
+    void record(std::uint64_t sure);  // the steps below it go into the log
+    bool append(const std::string& record);
+    std::size_t log_start(std::uint64_t step) const { return step == 0 ? 0 : logEnds_[static_cast<std::size_t>(step - 1)]; }
+    bool decode_record();  // the next step of the log, into the tracks
+    void send_feed();
+    void watch_message(BitReader& in);
+    void feed_message(BitReader& in);
+    void watch(int steps);
+
     // net_match.cpp
     void host_wait();
     void start_message(BitReader& in);
@@ -140,6 +175,8 @@ private:
     void watch_players();
     void drop_player(int player, std::uint64_t from);
     void send();
+    void drop_outside_change();
+    void change_scene();
     void send_inputs(std::uint32_t peer, Remote& remote);
     void receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in);
     void send_to(std::uint32_t peer, const BitWriter& message, Delivery delivery);
@@ -199,6 +236,18 @@ private:
     std::uint64_t longestRollback_ = 0;
     double restoreMs_ = 0, replayMs_ = 0, stepMs_ = 0, captureMs_ = 0;
     bool warnedBudget_ = false;
+    // The log: one record per step from step 0, each as BitWriter::str writes it.
+    std::string log_;
+    std::vector<std::uint32_t> logEnds_;
+    bool logFull_ = false;
+    std::array<InputState, kMaxPlayers> logPrevious_;  // what the next record is a difference from
+    std::string scene_;                                // the match starts in it
+    std::uint64_t roster_ = 0;
+    std::map<std::uint32_t, Spectator> spectators_;  // host: by peer id
+    bool watching_ = false;
+    bool fromFile_ = false;
+    std::uint64_t decoded_ = 0;                        // watching: steps of the log that are in the tracks
+    std::map<std::uint64_t, std::uint64_t> fedHashes_;  // watching: the match's state before those steps
 };
 
 }  // namespace fa::net
