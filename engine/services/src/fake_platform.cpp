@@ -46,7 +46,20 @@ Json number_json(double v, bool whole) { return whole ? Json(static_cast<long lo
 
 FakeBackend::FakeBackend() { reset(); }
 
+FakeBackend::~FakeBackend() { leave_lobbies(); }
+
+void FakeBackend::set_lobbies(std::shared_ptr<lobby::Hub> hub) {
+    leave_lobbies();
+    lobbies_ = std::move(hub);
+}
+
+void FakeBackend::leave_lobbies() {
+    if (lobbies_ && lobbyConnection_ != 0) lobbies_->close(lobbyConnection_);
+    lobbyConnection_ = 0;
+}
+
 void FakeBackend::reset() {
+    leave_lobbies();
     none_ = false;
     signedIn_ = true;
     delay_ = 0;
@@ -327,6 +340,12 @@ void FakeBackend::request(std::uint64_t id, const std::string& method, const Jso
             sink.fail(id, {"unavailable", "the \"none\" backend answers nothing but player.signIn", {}});
         return;
     }
+    if (method == "lobby.send") {  // not a request of the game's: it is neither logged, delayed nor scripted
+        if (!lobbies_) lobbies_ = std::make_shared<lobby::Hub>();
+        if (lobbyConnection_ == 0) lobbyConnection_ = lobbies_->open();
+        lobbies_->send(lobbyConnection_, args.value("message", Json::object()));
+        return;
+    }
     const std::uint64_t seq = ++seq_;
     log_.push_back(
         Json::object({{"seq", seq}, {"frame", frames_}, {"method", method}, {"args", args}, {"answered", false}}));
@@ -342,6 +361,8 @@ void FakeBackend::request(std::uint64_t id, const std::string& method, const Jso
 
 void FakeBackend::frame() {
     ++frames_;
+    if (lobbies_ && lobbyConnection_ != 0)
+        for (Json& message : lobbies_->take(lobbyConnection_)) sink_.emit("lobby", std::move(message));
     if (held_.empty()) return;
     std::vector<Held> due;
     for (auto it = held_.begin(); it != held_.end();) {

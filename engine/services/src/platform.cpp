@@ -932,6 +932,7 @@ struct PlatformSink::State {
     std::deque<std::pair<std::uint64_t, std::optional<HttpLogEntry>>> httpLog;
     std::vector<PlatformAnswer> answers;
     std::vector<PlatformEvent> events;
+    std::vector<Json> lobbyMessages;
     Json player = unknown_player();
     std::map<std::string, std::string> transactions;  // transactionId -> catalog product id, until finished
 
@@ -1278,6 +1279,10 @@ struct PlatformSink::State {
     }
 
     void emit_locked(const std::string& event, Json data) {
+        if (event == "lobby") {  // the lobby client's, not the game's
+            if (lobbyMessages.size() < kPlatformMaxQueuedEvents) lobbyMessages.push_back(std::move(data));
+            return;
+        }
         if (!contains(platform_events(), event)) {
             if (warnedEvents.insert(event).second)
                 FA_WARN("platform", "backend '{}' sent the event {} which games do not get (events: {}): dropped",
@@ -2620,6 +2625,21 @@ std::vector<PlatformEvent> PlatformServices::take_events() {
     return std::exchange(state_->events, {});
 }
 
+Result<void> PlatformServices::lobby_send(const Json& message) {
+    if (!has_service("lobbies"))
+        return Error{"the " + backend_->name() + " platform has no lobbies",
+                     "Use your own server: \"network\": {\"lobbies\": \"relay\", \"relay\": \"host:port\"} in "
+                     "factoria.json (docs/MULTIPLAYER.md)."};
+    // No request of the game's: it has no id to answer, so what the backend completes it with is ignored.
+    backend_->request(0, "lobby.send", Json::object({{"message", message}}), sink());
+    return {};
+}
+
+std::vector<Json> PlatformServices::take_lobby_messages() {
+    std::lock_guard<std::mutex> lock(state_->mutex);
+    return std::exchange(state_->lobbyMessages, {});
+}
+
 Json PlatformServices::player() const {
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->player;
@@ -2705,6 +2725,7 @@ void PlatformServices::reset_session() {
         state_->clear_gate();
         state_->answers.clear();
         state_->events.clear();
+        state_->lobbyMessages.clear();
         state_->transactions.clear();
         state_->player = unknown_player();
         state_->underAge.reset();

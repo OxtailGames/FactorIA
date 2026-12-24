@@ -52,6 +52,10 @@ struct Service {
             out["forwardedBytes"] = counts.forwardedBytes;
             out["droppedOverLimit"] = counts.droppedOverLimit;
             out["refused"] = counts.refused;
+            if (out.value("lobbies", false)) {
+                out["lobbyCount"] = counts.lobbies;
+                out["lobbyPlayers"] = counts.lobbyPlayers;
+            }
         }
         return out;
     }
@@ -128,6 +132,8 @@ Json start(const Json& args) {
         whole(args, "maxConnectionsPerAddress", config.maxConnectionsPerAddress, 1, 10000);
     config.maxBytesPerSecondPerRoom = u64(whole(args, "maxKilobytesPerSecondPerRoom", 1024, 1, 1 << 20)) * 1024u;
     config.idleSeconds = whole(args, "idleSeconds", 30, 5, 3600);
+    config.lobbies = tooling_detail::arg_bool(args, "lobbies", false);
+    config.maxLobbies = whole(args, "maxLobbies", config.maxLobbies, 1, 100000);
     config.token = read_token(args);
     std::vector<std::string> warnings;
     const bool tokenRequired = !config.token.empty();
@@ -141,7 +147,8 @@ Json start(const Json& args) {
     net::WebSocketServerOptions web;
     web.origins = strings_of(args, "origins");
     web.maxConnectionsPerAddress = std::size_t(config.maxConnectionsPerAddress);
-    web.maxConnections = std::size_t(std::min(config.maxRooms * (config.maxPeersPerRoom + 1), 4096));
+    web.maxConnections =
+        std::size_t(std::min(config.maxRooms * (config.maxPeersPerRoom + 1) + (config.lobbies ? 1024 : 0), 4096));
     web.unclaimedSeconds = 15;  // a web page that is in no room does not hold one of those
     for (const std::string& text : strings_of(args, "trustedProxies")) {
         auto proxy = net::Address::parse(text.find(':') != std::string::npos ? "[" + text + "]" : text);
@@ -190,6 +197,7 @@ Json start(const Json& args) {
 
     Json status = Json::object({{"running", true}, {"host", host}, {"port", port}});
     if (withWeb) status["webPort"] = webPort;
+    status["lobbies"] = config.lobbies;
     status["tokenRequired"] = tokenRequired;
     status["warnings"] = warnings;
     {
@@ -235,8 +243,8 @@ void register_relay_commands(CommandRegistry& registry) {
         "share the rooms: UDP (desktop and mobile games, which "
         "also try a straight path to each other: hole punching) and WebSocket (web games, and networks without UDP). "
         "The WebSocket one is plain ws: put a TLS terminator in front of it for wss. Returns {running, host, port, "
-        "webPort, tokenRequired, warnings, rooms, peers, forwardedBytes, droppedOverLimit, refused}. {stop:true} stops "
-        "it. " FA_COMMAND_DETAILS
+        "webPort, lobbies, tokenRequired, warnings, rooms, peers, forwardedBytes, droppedOverLimit, refused} (and "
+        "lobbyCount, lobbyPlayers with lobbies). {stop:true} stops it. " FA_COMMAND_DETAILS
         "The relay lives in the process that runs it: `factoria relay` runs it in the foreground until Ctrl+C; a "
         "one-shot `factoria call` ends it when the call returns. A host other than 127.0.0.1 or ::1 needs the publish "
         "capability. With a token (tokenEnv or tokenFile) only a host that knows it can make a room; joining needs the "
@@ -262,6 +270,8 @@ void register_relay_commands(CommandRegistry& registry) {
         "maxConnectionsPerAddress":{"type":"integer","minimum":1,"maximum":10000,"description":"Hosts and clients of one IPv4 address or IPv6 /64.","default":8},
         "maxKilobytesPerSecondPerRoom":{"type":"integer","minimum":1,"maximum":1048576,"description":"What the relay passes on for one room; the rest is dropped.","default":1024},
         "idleSeconds":{"type":"integer","minimum":5,"maximum":3600,"description":"A peer not heard from for this long leaves its room.","default":30},
+        "lobbies":{"type":"boolean","description":"true: also serve lobbies on the same ports (net.lobby.*, net.quickMatch of games with \"network\": {\"lobbies\": \"relay\"}). In memory only; with a token, only who knows it makes a lobby.","default":false},
+        "maxLobbies":{"type":"integer","minimum":1,"maximum":100000,"description":"Lobbies at a time.","default":1000},
         "stop":{"type":"boolean","description":"Stop the relay (instead of starting it). Cannot be combined with the other arguments.","default":false}
       }})");
     registry.add(info, [properties = info.inputSchema["properties"]](const Json& args) {

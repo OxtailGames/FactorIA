@@ -11,9 +11,11 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
+#include "fa/services/lobby.h"
 #include "fa/services/platform.h"
 
 namespace fa {
@@ -21,6 +23,7 @@ namespace fa {
 class FakeBackend final : public PlatformBackend {
 public:
     FakeBackend();
+    ~FakeBackend() override;
 
     std::string name() const override { return none_ ? "none" : "fake"; }
     // The store services (platform_services_all(): ownership.get answers owned, kind "purchased", source "fake") and "http" (http.fetch: answered from what respond() scripted, never from the network).
@@ -28,6 +31,7 @@ public:
         if (none_) return {};
         std::vector<std::string> all = platform_services_all();
         all.push_back("http");
+        all.push_back("lobbies");
         return all;
     }
     void attach(const PlatformSink& sink) override { sink_ = sink; }
@@ -83,6 +87,9 @@ public:
     // Behave as the "none" backend (no service, every call rejects `unavailable`, signIn answers signed out) until reset().
     // Call PlatformServices::refresh_backend() afterwards so `has` follows.
     void set_none(bool none) { none_ = none; }
+    // Where this fake's lobbies are. Its own unless set: two engines of one process given the same Hub see each other's,
+    // as two players of one store do. reset() leaves the lobby this fake is in.
+    void set_lobbies(std::shared_ptr<lobby::Hub> hub);
     // Answers are held for this many engine frames (0 = answered inside request, so a promise resolves at once).
     void set_delay_frames(int frames);
     int delay_frames() const { return delay_; }
@@ -94,6 +101,11 @@ public:
     Json state() const;
 
 private:
+    void leave_lobbies();
+
+    std::shared_ptr<lobby::Hub> lobbies_;
+    std::uint64_t lobbyConnection_ = 0;  // 0: not connected
+
     struct Outcome {
         bool ok = true;
         Json result;

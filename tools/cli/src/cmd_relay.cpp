@@ -26,7 +26,7 @@ Command make_relay_command() {
     Command c;
     c.name = "relay";
     c.summary = "Run a relay: rooms by code for games whose host and players cannot reach each other.";
-    c.usage = "[--host ADDR] [--port N] [--web-port N | --no-web] [--token-file FILE] [--origins LIST] [--json]";
+    c.usage = "[--host ADDR] [--port N] [--web-port N | --no-web] [--token-file FILE] [--origins LIST] [--lobbies] [--json]";
     c.details =
         "Starts `net.serve_relay` and stays until Ctrl+C or SIGTERM. Games reach it over UDP (RelayOptions::server\n"
         "\"host:7778\") or, on the web, over WebSocket (\"wss://host\", with a TLS terminator in front of port 7779).\n"
@@ -49,6 +49,8 @@ Command make_relay_command() {
         {"max-per-address", "N", "Hosts and clients of one address (default 8)."},
         {"max-kbytes", "N", "Kilobytes per second passed on for one room (default 1024)."},
         {"idle-seconds", "N", "A peer silent for this long leaves (default 30)."},
+        {"lobbies", "", "Also serve lobbies (net.lobby, net.quickMatch) on the same ports."},
+        {"max-lobbies", "N", "Lobbies at a time (default 1000)."},
         {"json", "", "Print the started status as JSON."}};
     c.examples = {"factoria relay",
                   "FACTORIA_RELAY_TOKEN=... factoria relay --host \"*\" --origins https://game.example"};
@@ -61,6 +63,7 @@ Command make_relay_command() {
         args["port"] = ctx.args.integer("port", 7778);
         args["webPort"] = ctx.args.integer("web-port", 7779);
         if (ctx.args.has("no-web")) args["web"] = false;
+        if (ctx.args.has("lobbies")) args["lobbies"] = true;
         for (const auto& [flag, key] :
              {std::pair<const char*, const char*>{"token-env", "tokenEnv"}, {"token-file", "tokenFile"}})
             if (ctx.args.has(flag)) args[key] = ctx.args.str(flag);
@@ -80,7 +83,8 @@ Command make_relay_command() {
                                         {"max-peers", "maxPeersPerRoom"},
                                         {"max-per-address", "maxConnectionsPerAddress"},
                                         {"max-kbytes", "maxKilobytesPerSecondPerRoom"},
-                                        {"idle-seconds", "idleSeconds"}})
+                                        {"idle-seconds", "idleSeconds"},
+                                        {"max-lobbies", "maxLobbies"}})
             if (ctx.args.has(flag)) args[key] = ctx.args.integer(flag, 0);
         const CommandResult started = registry.call("net.serve_relay", args);
         if (!started.ok)
@@ -93,6 +97,7 @@ Command make_relay_command() {
                     << started.result.value("port", 0);
             if (started.result.contains("webPort"))
                 ctx.out << ", WebSocket port " << started.result.value("webPort", 0);
+            if (started.result.value("lobbies", false)) ctx.out << ", with lobbies";
             ctx.out << (started.result.value("tokenRequired", false) ? ", rooms need the token" : "") << "\n";
             if (started.result.contains("warnings"))
                 for (const Json& w : started.result["warnings"])
