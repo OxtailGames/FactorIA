@@ -430,6 +430,8 @@ const std::vector<DocManifestEntry>& manifest() {
          aud({kGameAi, kUser, kEngineDev})},
         {"navigation", "Paths over 3D ground and tile maps: navmeshes and agents.", aud({kGameAi})},
         {"networking", "http.fetch: requests from scripts, limits and permissions.", aud({kGameAi})},
+        {"networking-realtime", "The engine's own UDP transport, net.stats and net.simulate; no script API yet.",
+         aud({kGameAi, kEngineDev})},
         {"particles", "Particle emitters: fields, presets and performance.", aud({kGameAi})},
         {"performance", "Performance budgets, profiling and the perf commands.", aud({kGameAi, kEngineDev})},
         {"performance-areas",
