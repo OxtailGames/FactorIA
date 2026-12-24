@@ -11,6 +11,7 @@
 #include <cstring>
 #include <map>
 #include <memory>
+#include <string>
 
 #include "asset_test_helpers.h"
 #include "assets_internal.h"
@@ -60,15 +61,16 @@ struct Ogawa {
     std::vector<std::string> table;           // indexed metadata; index 0 is the empty string, so table[0] is index 1
     int constant = 0, plain = 0, ranged = 0;  // how many properties were written each way
     Bytes bytes = Bytes(16, 0);
-    std::map<Bytes, std::uint64_t> known;
+    std::map<std::string, std::uint64_t> known;  // by the payload's bytes
 
     std::uint64_t data(const Bytes& payload) {
         if (payload.empty()) return kData;
-        if (const auto it = known.find(payload); it != known.end()) return it->second;
+        std::string key(payload.begin(), payload.end());
+        if (const auto it = known.find(key); it != known.end()) return it->second;
         const std::uint64_t at = bytes.size();
         put(bytes, payload.size(), 8);
         bytes.insert(bytes.end(), payload.begin(), payload.end());
-        return known[payload] = at | kData;
+        return known[std::move(key)] = at | kData;
     }
     std::uint64_t group(const std::vector<std::uint64_t>& children) {
         if (children.empty()) return 0;

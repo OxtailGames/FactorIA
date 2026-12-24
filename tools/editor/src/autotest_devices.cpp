@@ -86,7 +86,10 @@ void Editor::at_section_DV(AtScript& at) {
     click("devices:start");
     step(2, [this] {
         atWaitCount_ = 0;
-        atWaitUntil_ = [this] { return !devices_.changing_live() && live_host().running(); };
+        // The panel's own status too: it is read a moment later, and the rows it adds move the buttons under them.
+        atWaitUntil_ = [this] {
+            return !devices_.changing_live() && live_host().running() && devices_.status().value("running", false);
+        };
     });
     step(3, [this] {
         at_check(live_host().running(), "Start live updates starts project.live (" + devices_.live_error() + ")");
