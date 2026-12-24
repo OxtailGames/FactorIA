@@ -20,7 +20,7 @@ namespace fa::net::rtc {
 // The largest datagram of our protocol the channel takes: with the headers of SCTP, DTLS, UDP and IPv6 it stays under
 // 1280 bytes, and a browser sends it in one piece.
 inline constexpr std::size_t kPathDatagram = 1150;
-inline constexpr std::uint64_t kPathOpenUs = 5'000'000;     // a channel not open by then is given up
+inline constexpr std::uint64_t kPathOpenUs = 5'000'000;  // a channel not open by then is given up
 // ... counting at most this much per update: a loop that stands still for a scene's load does not use the time up.
 inline constexpr std::uint64_t kPathOpenStepUs = 100'000;
 inline constexpr std::uint64_t kPathFreshUs = 3'000'000;    // heard this recently: datagrams go by the channel

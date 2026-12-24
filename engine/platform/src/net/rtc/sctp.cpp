@@ -415,8 +415,7 @@ void SctpAssociation::input(ByteView bytes, std::uint64_t nowUs, std::vector<Byt
                 break;
             case kReconfig:
                 // An outgoing or incoming reset request (13, 14) is answered "denied".
-                if (!denied && c.value.size() >= 8 &&
-                    (get16(c.value.data()) == 13 || get16(c.value.data()) == 14)) {
+                if (!denied && c.value.size() >= 8 && (get16(c.value.data()) == 13 || get16(c.value.data()) == 14)) {
                     denied = true;
                     Bytes b;
                     put16(b, 16);

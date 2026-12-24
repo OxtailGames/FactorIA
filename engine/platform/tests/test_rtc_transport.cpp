@@ -22,7 +22,8 @@ namespace {
 class Named final : public DatagramSocket {
 public:
     // With `delayUs`, what arrives is handed on that much later by the clock `now`: a slower way.
-    Named(std::unique_ptr<DatagramSocket> inner, const char* kind, const u64* now = nullptr, const u64* delayUs = nullptr)
+    Named(std::unique_ptr<DatagramSocket> inner, const char* kind, const u64* now = nullptr,
+          const u64* delayUs = nullptr)
         : inner_(std::move(inner)), kind_(kind), now_(now), delayUs_(delayUs) {}
     Address local_address() const override { return inner_->local_address(); }
     bool send(const Address& to, std::span<const u8> data) override { return inner_->send(to, data); }

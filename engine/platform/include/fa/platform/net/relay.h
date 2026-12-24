@@ -15,9 +15,9 @@
 namespace fa::net {
 
 struct RelayOptions {
-    std::string server;            // the relay: "host:port" (UDP), "ws://host:port" or "wss://host"
-    std::string token;             // host: the relay's secret, when it asks for one to make a room
-    std::string code;              // join: the room's code. host: the code wanted, "" for any
+    std::string server;  // the relay: "host:port" (UDP), "ws://host:port" or "wss://host"
+    std::string token;   // host: the relay's secret, when it asks for one to make a room
+    std::string code;    // join: the room's code. host: the code wanted, "" for any
     // UDP: try a straight path too, which shows each end the other's IP address. Off: no data channel either
     // (UdpConfig::webrtc), so the relay is all either end sees.
     bool holePunching = true;
