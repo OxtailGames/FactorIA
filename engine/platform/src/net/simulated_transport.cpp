@@ -164,14 +164,18 @@ private:
         }
     }
 
-    // Closing keeps the promise of what was sent as reliable.
+    // Closing keeps the promise of what was sent as reliable. When the inner queue has no room for one of them, none
+    // that came after it goes out either: an ordered channel would arrive with a hole.
     void flush_outgoing(PeerId peer) {
+        bool full = false;
         for (auto it = outgoing_.begin(); it != outgoing_.end();) {
             if (it->second.peer != peer) {
                 ++it;
                 continue;
             }
-            if (reliable(it->second.options.delivery)) (void)inner_->send(peer, it->second.data, it->second.options);
+            if (reliable(it->second.options.delivery) && !full) {
+                full = !inner_->send(peer, it->second.data, it->second.options).ok();
+            }
             outgoingBytes_ -= it->second.data.size();
             it = outgoing_.erase(it);
         }
