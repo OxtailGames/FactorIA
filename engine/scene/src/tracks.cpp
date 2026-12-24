@@ -131,8 +131,9 @@ void register_track_components(TypeRegistry& r, FeatureSet fs) {
                "The most torque, Nm, the steering moves from one side to the other. 0 = the weight times the radius of "
                "a wheel.")
         .range(0, 100000000)
-        .field("lateralGrip", &Tracks::lateralGrip,
-               "Factor on Wheel.tyreLateralGrip while going straight: how hard it is to push sideways.")
+        .field(
+            "lateralGrip", &Tracks::lateralGrip,
+            "Factor on the sideways grip of the wheels' tyres while going straight: how hard it is to push sideways.")
         .range(0, 10)
         .field("turnGrip", &Tracks::turnGrip,
                "Share of lateralGrip left at full steer: the tracks scrub sideways. Lower turns more freely.")

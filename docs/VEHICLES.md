@@ -531,9 +531,9 @@ side is driven faster than the other; with `brake`, from 1 m/s the inner side is
 `steering` modes. While it does, a force also stops it from wandering off; that force holds it to the spot in the world,
 so a moving deck drives away from under it.
 
-**Grip.** `lateralGrip` scales `Wheel.tyreLateralGrip`, and of it `turnGrip` is left at full steer: the tracks scrub
-sideways. With `hold` (the default) a tank standing with no pedal and no steer brakes itself and stays parked on a
-slope.
+**Grip.** `lateralGrip` scales the sideways grip of the tyres, and `turnGrip` is the share of it left at full steer:
+the tracks scrub sideways. With `hold` (the default) a tank standing with no pedal and no steer brakes itself and
+stays parked on a slope.
 
 **The track you see** is drawn while the game runs, over the wheels of each side: it follows the suspension and runs at
 the wheels' speed. It is not an entity and is not saved, and without a renderer it is not computed. By default it is
