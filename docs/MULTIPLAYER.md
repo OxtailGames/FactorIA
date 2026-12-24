@@ -234,12 +234,33 @@ In the code of a predicted entity:
 - **What the client does not predict is in the past** there (interpolated), and kinematic: a predicted body pushes
   against it and it does not give way until the server says so.
 - **A bullet** spawned by a predicted behaviour appears at once if its prefab has `predict` too; the server's becomes
-  the same entity. One the server does not make disappears. `onReplicated` is not called for predicted entities.
+  the same entity. One the server does not make disappears, and one your script destroyed stays gone.
+  `onReplicated` is not called for predicted entities.
+- **Read input before an `await`.** After it nothing says whose entity the code is of: on a server with players joined,
+  `input.*` there reads nothing and warns. Keep the value in a variable, or read it in `onFixedUpdate` or `onUpdate`.
 - A predicted part of a tree needs its own `predict`. A streamed world cannot be predicted (the log says so).
 
 Try it with `net.simulate {"delayMs": 100, "jitterMs": 30, "loss": 0.05}`. `net.info` on the client has `prediction`:
 corrections, corrections in the last second, steps played again, the time of the last one and the memory of the history.
 A game that plays well corrects rarely; corrections every second while nothing hits the player point at the rules above.
+
+With a server more than about half a second away, or a machine that takes long to play the steps again, a correction is
+not replayed (`snapped`): your character moves by the difference the server found, keeping what you did since. The
+server's result is the same either way.
+
+Prediction needs a copy of the scripts' memory and a few tens of MB of history. In `factoria.json`:
+
+```json
+"network": {"prediction": true, "predictionHistoryMB": 96}
+```
+
+- `prediction`: `false` turns it off everywhere. The web, Android and iOS copy the scripts' memory only with `true`; an
+  export writes it for you when a scene or prefab has `"predict": true`. Set it yourself if only a script sets `predict`.
+- `predictionHistoryMB`: the most the history may take, 1 to 1024. Default 128, or 48 on the web, Android and iOS.
+
+Where prediction cannot work (those two, a script debugger, a streamed world, a history too small for the round trip),
+the character follows the server like any other entity, the log says why once and `net.info` has it in
+`prediction.reason`.
 
 ## Who judges a hit
 
@@ -259,7 +280,7 @@ onFixedUpdate() {
 
 The script is the one of a game with no network, and the query changes nothing: no body moves and nothing wakes up. The
 client tells what time it was drawing; the server does not believe a time older than the connection it measured
-explains. Only queries of behaviours (and call handlers) of the shooter's entities look back; physics contacts, joints,
+explains (a client that delays all it sends looks like a slow connection, within the 0.4 s). Only queries of behaviours (and call handlers) of the shooter's entities look back; physics contacts, joints,
 the `physics.raycast` command and the shooter's own entities see the present. Somebody who had just stepped behind a
 wall can still be hit: that is the price of judging for the shooter, so keep it for what players aim at.
 
@@ -394,7 +415,7 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 ## Limits
 
 - Without `predict`, what a player controls answers after a round trip.
-- A correction goes back at most half a second; past that the client takes the server's state as it is.
+- A correction replays at most half a second; past that the difference with the server is applied to the present.
 - Gamepads reach the server as the actions they are bound to: a behaviour that reads raw sticks reads none there.
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
 - A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs.
