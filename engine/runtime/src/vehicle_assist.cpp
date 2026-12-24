@@ -115,8 +115,8 @@ void steer_in_the_air(const VehicleContext& context, Entity e, const Vehicle& v,
     if (pitch != 0.0f)
         torque = f.right * (mass * (length2 + 1.0f) / 8.0f * 5.0f * (pitch * kAirRate - dot(omega, f.right)));
     if (turn != 0.0f)
-        torque = torque + f.up * (mass * (length2 + width2 + 1.0f) / 8.0f * 5.0f *
-                                  (-turn * kAirRate - dot(omega, f.up)));
+        torque =
+            torque + f.up * (mass * (length2 + width2 + 1.0f) / 8.0f * 5.0f * (-turn * kAirRate - dot(omega, f.up)));
     context.physics.apply_torque(context.world, e, torque * unit(v.airControl));
 }
 

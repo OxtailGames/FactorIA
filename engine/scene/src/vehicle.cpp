@@ -571,10 +571,11 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .field("pitchAssist", &Vehicle::pitchAssist,
                "Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.")
         .range(0, 1)
-        .field("abs", &Vehicle::abs,
-               "Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip "
-               "of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the "
-               "handbrake holds that wheel.")
+        .field(
+            "abs", &Vehicle::abs,
+            "Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip "
+            "of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the "
+            "handbrake holds that wheel.")
         .range(0, 1)
         .field("tractionControl", &Vehicle::tractionControl,
                "Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground "

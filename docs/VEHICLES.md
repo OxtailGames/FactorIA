@@ -112,7 +112,7 @@ are scaled to its mass and wheels. A motorbike is two wheels in line: the engine
 
 `feel` goes over any preset: `balanced` (the preset as written), `arcade` (more grip and roll stiffness, quicker
 steering that keeps more lock at speed, faster gear changes) or `simulation` (less grip and roll stiffness, slower
-steering with more lock at speed, slower gear changes).
+steering with more lock at speed, slower gear changes). It also sets the "Driving aids" below.
 
 ## Changing the tuning: `vehicle.apply_preset`
 
@@ -121,7 +121,7 @@ vehicle.apply_preset {"entity": "player_car", "feel": "simulation", "keep": ["ge
 ```
 
 It sets the fields a preset owns on the `Vehicle` and its `Wheel`s (engine, gearbox, drive, steering, air, suspension,
-brakes, tyres), scaled to the vehicle's mass and wheel size. `preset` or `feel` left out is the one applied before. Mass,
+brakes, tyres) and the driving aids of the feel, scaled to the vehicle's mass and wheel size. `preset` or `feel` left out is the one applied before. Mass,
 sizes, positions, visuals, input actions and `Wheel.steered`, `driven` and `handbrake` stay. `keep` names fields to
 leave as they are; `overwritten` lists those it changed that no longer held what the last preset gave them (your own
 edits). `changed` lists every change, and `dryRun` only reports it. What was applied, with the mass and the wheel
@@ -135,7 +135,7 @@ project's actions for them (`throttle`, `brake`, `steerLeft`, `steerRight`, `han
 `gearDown`, and `player` 0 to 3); `{}` reads no input.
 
 The state (`rpm`, `currentGear`, `targetGear`, `shiftTimer`, `clutchEngagement`, `speed`, `steeringAngle` on the
-vehicle; `angularSpeed`, `spinAngle`, `compression`, `load`, `slipRatio`, `slipAngle`, `steeringAngle`, `grounded`,
+vehicle, with `steerInput` and the four flags of the "Driving aids"; `angularSpeed`, `spinAngle`, `compression`, `load`, `slipRatio`, `slipAngle`, `steeringAngle`, `grounded`,
 `surface` on a wheel) is read-only to scripts and commands. It is saved with the scene and is part of
 `game.state_hash`, so a snapshot loads back as it was.
 
@@ -207,9 +207,46 @@ it back (`wheel`, `enabled`). Both need a player with 3D physics.
   about 72 degrees is a wall to it, and beside a wall the sphere behaves as a ray against that collider.
 - The suspension pushes the body apart at 3 m/s at most, so after a very hard landing the body's collider takes the rest.
 - A moving platform carries a vehicle when it is a kinematic body moved by its `velocity`, not by its position.
-- There is no traction control and no anti-lock brake: full throttle spins the wheels of a powerful rear drive and turns
+- With the "Driving aids" off (`feel: simulation`), full throttle spins the wheels of a powerful rear drive and turns
   it round in a bend, and a strong brake locks them.
 - A locked rear axle, as a kart's, pushes wide in slow tight turns.
+
+## Driving aids
+
+Fields of `Vehicle`, each from 0 (off) to 1, except the two key rates. They act through the brake and the engine torque of
+each wheel and through the steering; none pushes or turns the body from outside, except `airControl`, and then only
+with no wheel on the ground.
+
+| `Vehicle` field | `arcade` | `balanced` | `simulation` | What it does |
+|---|---|---|---|---|
+| `abs` | 1 | 1 | 0 | A braked wheel is not slowed past a slip: the tyre's peak at 1, up to a locked wheel towards 0 |
+| `tractionControl` | 1 | 0.6 | 0 | The same limit for a wheel the engine drives, so it does not spin |
+| `stability` | 1 | 0.5 | 0 | It brakes one wheel and cuts the engine: an outer front one when the vehicle turns more than the steering asks or slides, an inner rear one when it turns less |
+| `steerAssist` | 1 | 0.5 | 0 | Above 5 m/s it gives no more lock than the tyres hold at that speed, and steers into a slide |
+| `airControl` | 0.6 | 0 | 0 | In the air the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle |
+| `steerRise` | 5 | 3.5 | 0 | Keys: how fast full lock is taken up, per second (0 = at once) |
+| `steerFall` | 8 | 6 | 0 | Keys: how fast it is let go, per second (0 = at once) |
+
+A vehicle node written by hand has them all at 0; `vehicle.create` and `vehicle.apply_preset` write those of the feel
+(`balanced` when no feel was ever chosen).
+
+- **ABS and traction control** work on every wheel on the ground above 1.5 m/s (traction control from rest too). A tyre
+  held by either keeps at least part of its side grip for steering. ABS leaves a wheel alone while the handbrake holds
+  it. A trailer takes the pedals of what pulls it, and its own `abs` covers its brakes.
+- **Stability control** acts going forwards above 5 m/s with two or more wheels on the ground, not on the handbrake. It
+  does nothing on a vehicle without an engine (a trailer) or with its wheels in line (a bike).
+- **Steering aid.** It does not apply to a vehicle with its wheels in line: a bike limits its own steering ("Motorbikes").
+- **Keys and sticks.** `steer` of exactly -1, 0 or 1 is a key: `Vehicle.steerInput` moves towards it at `steerRise` or
+  `steerFall`. Any other value is a stick and is taken as it is. It is the same for `inputActions`, scripts and
+  `vehicle.set`, and both reach the same lock. A stick pushed to its end reads 1 and is ramped as a key is. The wheels
+  then move at `steerRate` as before. Throttle and brake are not smoothed.
+- **For a HUD.** `absActive`, `tractionActive`, `stabilityActive` and `steerAssistActive` say what is acting in this
+  step; `vehicle.info` lists them under `aidsActing` when any of those four aids is on.
+- There is no launch control: traction control is what holds the wheels at a start.
+
+Measured on a `cityCar` braked from 30 m/s on asphalt (15 m/s on ice) with brakes strong enough to lock it: it stops in
+43.6 m with `abs` 1 and 56.4 m with locked wheels (ice: 88 m and 114 m), and still turns while braking. A `sportsCar` at
+full throttle from rest on wet asphalt covers 40.6 m in 4 s with `tractionControl` 1 and 32.2 m without.
 
 ## Trailers
 

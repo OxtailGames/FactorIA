@@ -68,7 +68,7 @@ struct WheelConstraint {
     // 0 = no limit. A limited tyre gives up to 60 % of its side grip to steering before the rest.
     float antiLockSlip = 0.0f;
     float tractionSlip = 0.0f;
-    float grip = 1.0f;        // times the tyre's friction: the surface under it (surface_grip)
+    float grip = 1.0f;  // times the tyre's friction: the surface under it (surface_grip)
 };
 
 // What a step did with one wheel. A wheel of a sleeping chassis keeps what it had when the chassis fell asleep.

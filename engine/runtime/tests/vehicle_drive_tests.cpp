@@ -1108,8 +1108,11 @@ TEST_CASE("vehicle aids: an aid with nothing to do changes nothing, and a bike's
     const auto run = [](const char* preset, float aids, bool hard) {
         Car spec;
         spec.preset = preset;
-        spec.vehicle = Json::object({{"abs", aids}, {"tractionControl", aids}, {"stability", aids},
-                                     {"steerAssist", aids}, {"airControl", aids}});
+        spec.vehicle = Json::object({{"abs", aids},
+                                     {"tractionControl", aids},
+                                     {"stability", aids},
+                                     {"steerAssist", aids},
+                                     {"airControl", aids}});
         Drive d({ground_node(), car_node(spec)});
         d.seconds(1.0f);
         std::vector<float> out;
@@ -1161,8 +1164,13 @@ TEST_CASE("vehicle aids: the same state hash with 0, 1 and 8 job threads") {
             spec.id = "c" + std::to_string(i);
             spec.preset = i % 2 ? "offRoad" : "sportsCar";
             spec.position = {static_cast<float>(i) * 4.0f, 0, 0};
-            spec.vehicle = Json::object({{"throttle", 1}, {"abs", 1}, {"tractionControl", 1}, {"stability", 1},
-                                         {"steerAssist", 1}, {"steerRise", 3}, {"steerFall", 6}});
+            spec.vehicle = Json::object({{"throttle", 1},
+                                         {"abs", 1},
+                                         {"tractionControl", 1},
+                                         {"stability", 1},
+                                         {"steerAssist", 1},
+                                         {"steerRise", 3},
+                                         {"steerFall", 6}});
             entities.push_back(car_node(spec));
         }
         Drive d(entities, threads);

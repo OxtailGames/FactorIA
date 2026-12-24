@@ -553,8 +553,8 @@ void Physics3D::wheels_solve(float h) {
                                        (in.tractionSlip > 0.0f && std::fabs(in.driveTorque) * h > much &&
                                         lambdaF * in.driveTorque > 0.0f);
                     if (aided) {
-                        const float side = std::min(std::fabs(t),
-                                                    std::max(kAidSideShare, std::sqrt(std::max(0.0f, 1.0f - u * u))));
+                        const float side =
+                            std::min(std::fabs(t), std::max(kAidSideShare, std::sqrt(std::max(0.0f, 1.0f - u * u))));
                         lambdaS = std::copysign(side * maxS, t);
                         lambdaF = std::copysign(std::min(std::fabs(u), std::sqrt(1.0f - side * side)) * maxF, u);
                     } else {

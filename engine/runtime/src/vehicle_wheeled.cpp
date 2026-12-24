@@ -460,13 +460,12 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
     const float steerLimit = steering_limit(v.maxSteerAngle, v.highSpeedSteerAngle, v.steerFadeSpeed, std::fabs(speed));
     v.steerInput = keys_ramp(v.steerInput, signed_unit(v.steer), v.steerRise, v.steerFall, dt);
     v.steeringAngle = steering_step(v.steeringAngle, v.steerInput * steerLimit, v.steerRate, dt);
-    const float road = aided_angle(read, rig, v, speed,dot(velocity, rig.x));
+    const float road = aided_angle(read, rig, v, speed, dot(velocity, rig.x));
     v.steerAssistActive = std::fabs(road - v.steeringAngle) > 0.05f;
     for (Mounted& m : rig.wheels) {
         const Wheel& w = *read.get<Wheel>(m.wheel);
-        m.angle = m.slot.steered
-                      ? ackermann_angle(road, rig.wheelbase, m.centre.x, rig.turnZ - m.centre.z, v.ackermann)
-                      : 0.0f;
+        m.angle = m.slot.steered ? ackermann_angle(road, rig.wheelbase, m.centre.x, rig.turnZ - m.centre.z, v.ackermann)
+                                 : 0.0f;
         m.angle += toe_angle(w.toe, m.slot.side);
     }
 
