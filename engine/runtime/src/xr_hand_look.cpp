@@ -134,21 +134,36 @@ NamedJoint joint_of(const SkelNode& node) {
     int finger = -1, segment = -1, number = -1;
     bool wrist = false, hand = false;
     for (const std::string& w : words) {
-        if (w == "left" || w == "l") out.side = 0;
-        else if (w == "right" || w == "r") out.side = 1;
-        else if (w == "wrist") wrist = true;
-        else if (w == "hand") hand = true;
-        else if (finger < 0 && w == "thumb") finger = 0;
-        else if (finger < 0 && w == "index") finger = 1;
-        else if (finger < 0 && (w == "middle" || w == "mid")) finger = 2;
-        else if (finger < 0 && w == "ring") finger = 3;
-        else if (finger < 0 && (w == "little" || w == "pinky" || w == "pinkie")) finger = 4;
-        else if (w == "metacarpal") segment = 0;
-        else if (w == "proximal") segment = 1;
-        else if (w == "intermediate" || (w == "middle" && finger >= 0)) segment = 2;
-        else if (w == "distal") segment = 3;
-        else if (w == "tip" || w == "end") segment = 4;
-        else if (std::isdigit(static_cast<unsigned char>(w[0])) && w.size() <= 3) number = std::stoi(w);
+        if (w == "left" || w == "l")
+            out.side = 0;
+        else if (w == "right" || w == "r")
+            out.side = 1;
+        else if (w == "wrist")
+            wrist = true;
+        else if (w == "hand")
+            hand = true;
+        else if (finger < 0 && w == "thumb")
+            finger = 0;
+        else if (finger < 0 && w == "index")
+            finger = 1;
+        else if (finger < 0 && (w == "middle" || w == "mid"))
+            finger = 2;
+        else if (finger < 0 && w == "ring")
+            finger = 3;
+        else if (finger < 0 && (w == "little" || w == "pinky" || w == "pinkie"))
+            finger = 4;
+        else if (w == "metacarpal")
+            segment = 0;
+        else if (w == "proximal")
+            segment = 1;
+        else if (w == "intermediate" || (w == "middle" && finger >= 0))
+            segment = 2;
+        else if (w == "distal")
+            segment = 3;
+        else if (w == "tip" || w == "end")
+            segment = 4;
+        else if (std::isdigit(static_cast<unsigned char>(w[0])) && w.size() <= 3)
+            number = std::stoi(w);
     }
     if (out.side < 0 && node.side == "l") out.side = 0;
     if (out.side < 0 && node.side == "r") out.side = 1;
@@ -163,12 +178,16 @@ NamedJoint joint_of(const SkelNode& node) {
     int offset = -1;  // along the finger's chain
     if (finger == 0) {
         // metacarpal, proximal, distal, tip; numbered 1 to 4.
-        if (segment >= 0) offset = segment == 0 ? 0 : segment == 1 ? 1 : segment == 4 ? 3 : 2;
-        else if (number >= 1 && number <= 4) offset = number - 1;
+        if (segment >= 0)
+            offset = segment == 0 ? 0 : segment == 1 ? 1 : segment == 4 ? 3 : 2;
+        else if (number >= 1 && number <= 4)
+            offset = number - 1;
     } else {
         // metacarpal, proximal, intermediate, distal, tip; numbered from the knuckle: 1 is the proximal.
-        if (segment >= 0) offset = segment;
-        else if (number >= 0 && number <= 4) offset = number;
+        if (segment >= 0)
+            offset = segment;
+        else if (number >= 0 && number <= 4)
+            offset = number;
     }
     if (offset >= 0) out.joint = xr::finger_first_joint(finger) + offset;
     return out;
@@ -223,7 +242,9 @@ bool pose_hand(const SkeletonAsset& skeleton, const std::array<int, xr::kHandJoi
     // The first joint past the metacarpal the model has, of a finger.
     const auto knuckle = [&](int finger) {
         const int first = xr::finger_first_joint(finger);
-        return map[static_cast<std::size_t>(first + 1)] >= 0 ? first + 1 : map[static_cast<std::size_t>(first)] >= 0 ? first : -1;
+        return map[static_cast<std::size_t>(first + 1)] >= 0 ? first + 1
+               : map[static_cast<std::size_t>(first)] >= 0   ? first
+                                                             : -1;
     };
     int inner = -1, outer = -1, forward = knuckle(kMiddleFinger);
     for (int f = 1; f < xr::kFingers; ++f) {
@@ -238,8 +259,7 @@ bool pose_hand(const SkeletonAsset& skeleton, const std::array<int, xr::kHandJoi
     const auto joint_at = [&at](int joint) { return at[static_cast<std::size_t>(joint)]; };
     const Vec3 restAcross = place(node_of(outer)) - place(node_of(inner));
     const Vec3 across = joint_at(outer) - joint_at(inner);
-    const Vec3 restNormal =
-        cross(place(node_of(inner)) - place(wrist), place(node_of(outer)) - place(wrist));
+    const Vec3 restNormal = cross(place(node_of(inner)) - place(wrist), place(node_of(outer)) - place(wrist));
     const Vec3 normal = cross(joint_at(inner) - joint_at(kWristJoint), joint_at(outer) - joint_at(kWristJoint));
 
     std::vector<Quat> delta(n);
@@ -281,7 +301,8 @@ bool pose_hand(const SkeletonAsset& skeleton, const std::array<int, xr::kHandJoi
         if (moved[u]) pose.rotation[u] = normalize(above.conjugate() * (delta[u] * restTurn[u]));
         if (i == wrist) pose.translation[u] = parent.inverse().transform_point({0, 0, 0});
         turn[u] = normalize(above * pose.rotation[u]);
-        globals[u] = parent * Mat4::translate(pose.translation[u]) * Mat4::from_quat(pose.rotation[u]) * Mat4::scale(pose.scale[u]);
+        globals[u] = parent * Mat4::translate(pose.translation[u]) * Mat4::from_quat(pose.rotation[u]) *
+                     Mat4::scale(pose.scale[u]);
     }
     return true;
 }
@@ -375,16 +396,17 @@ void xr_pose_hands(World& world, const xr::Tracking& tracking) {
         if (!under || !xr_hand_joints(tracking, *hand, joints)) continue;
         const SkeletonAsset& skeleton = *animator->rt.skeleton;
         const auto map = xr_hand_bones(skeleton, hand->bones, hand->hand == XrSide::Left ? 0 : 1);
-        Pose pose = animator->rt.pose.rotation.size() == skeleton.nodes.size() ? animator->rt.pose : rest_pose(skeleton);
+        Pose pose =
+            animator->rt.pose.rotation.size() == skeleton.nodes.size() ? animator->rt.pose : rest_pose(skeleton);
         if (pose_hand(skeleton, map, from_wrist(joints), pose)) {
             animator->rt.pose = std::move(pose);
             animator_apply_pose(*animator, animator->rt.pose, true);
         } else if (!hand->warned) {
             hand->warned = true;
             FA_WARN("xr",
-                     "XRHand '{}': the model '{}' has no wrist and two fingers the engine can tell by their names; say "
-                     "them in XRHand.bones, e.g. {{\"wrist\": \"Hand_R\", \"indexProximal\": \"Index1\"}}",
-                     world.id_of(e), skeleton.path);
+                    "XRHand '{}': the model '{}' has no wrist and two fingers the engine can tell by their names; say "
+                    "them in XRHand.bones, e.g. {{\"wrist\": \"Hand_R\", \"indexProximal\": \"Index1\"}}",
+                    world.id_of(e), skeleton.path);
         }
     }
 }

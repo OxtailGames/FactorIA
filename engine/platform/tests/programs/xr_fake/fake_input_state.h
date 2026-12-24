@@ -33,10 +33,10 @@ struct InputState {
     std::map<std::string, std::vector<std::pair<std::uint64_t, std::string>>> suggested;
     std::uint64_t attachedSet = 0;
     bool attached = false, synced = false;
-    std::array<std::string, 2> profile;                         // bound to each hand; "" none
+    std::array<std::string, 2> profile;                                 // bound to each hand; "" none
     std::array<std::map<std::string, std::array<float, 2>>, 2> values;  // by component ("/input/trigger/value")
-    std::array<FakePose, 3> poses;                              // left hand, right hand, gaze
-    std::array<std::vector<float>, 2> joints;                   // 26 x 3; empty: the hand is not seen
+    std::array<FakePose, 3> poses;                                      // left hand, right hand, gaze
+    std::array<std::vector<float>, 2> joints;                           // 26 x 3; empty: the hand is not seen
     std::string haptics;
 };
 

@@ -169,9 +169,8 @@ bool hand_from_json(const Json& json, xr::HandState& out, std::string& error) {
             error = "'xr.hands.joints' is not the joints of a hand as a recording writes them";
             return false;
         }
-        if (auto radii = json.find("radii"); radii != json.end() &&
-                                             (!radii->is_string() ||
-                                              !xr::decode_radii(radii->get<std::string>(), hand.joints))) {
+        if (auto radii = json.find("radii");
+            radii != json.end() && (!radii->is_string() || !xr::decode_radii(radii->get<std::string>(), hand.joints))) {
             error = "'xr.hands.radii' is not the radii of a hand as a recording writes them";
             return false;
         }

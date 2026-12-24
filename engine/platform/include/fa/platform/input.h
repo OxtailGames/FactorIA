@@ -257,10 +257,10 @@ Result<RumbleRequest> make_rumble_request(std::string_view who, double pad, doub
 
 // -------- the headset's controllers' vibration: game input, like the pads' rumble, and nothing without a headset.
 struct HapticRequest {
-    int hand = 0;            // 0 left, 1 right
-    float amplitude = 0;     // 0..1, already clamped
-    float seconds = 0;       // 0 = a stop request
-    float frequency = 0;     // Hz; 0: the runtime's choice
+    int hand = 0;         // 0 left, 1 right
+    float amplitude = 0;  // 0..1, already clamped
+    float seconds = 0;    // 0 = a stop request
+    float frequency = 0;  // Hz; 0: the runtime's choice
     bool operator==(const HapticRequest&) const = default;
 };
 inline constexpr float kMaxHapticFrequency = 1000.0f;
@@ -790,7 +790,16 @@ private:
     int observerDepth_ = 0;
     struct Binding {
         // Mod: a modifier by itself ("Shift": either Shift key); `modBit` says which one.
-        enum class Kind : std::uint8_t { Key, Mouse, Touch, PadButton, PadAxis, XrButton, XrAxis, Mod } kind = Kind::Key;
+        enum class Kind : std::uint8_t {
+            Key,
+            Mouse,
+            Touch,
+            PadButton,
+            PadAxis,
+            XrButton,
+            XrAxis,
+            Mod
+        } kind = Kind::Key;
         std::uint8_t mods = 0;    // modifier:: bits that must be held too (a chord); 0 for a plain binding
         std::uint8_t modBit = 0;  // Kind::Mod: the modifier
         Key key = Key::Unknown;

@@ -4041,9 +4041,8 @@ NATIVE(xrHand) {  // (0 left, 1 right)
          {"stick", flat(hand.controls.stick)},
          {"pad", flat(hand.controls.pad)},
          {"buttons", buttons},
-         {"pinch",
-          Json::object({{"index", amount(bare ? xr::pinch_strength(hand.joints, 1) : hand.controls.trigger)},
-                        {"middle", amount(bare ? xr::pinch_strength(hand.joints, 2) : 0.0f)}})},
+         {"pinch", Json::object({{"index", amount(bare ? xr::pinch_strength(hand.joints, 1) : hand.controls.trigger)},
+                                 {"middle", amount(bare ? xr::pinch_strength(hand.joints, 2) : 0.0f)}})},
          {"grab", amount(bare ? xr::grab_strength(hand.joints) : hand.controls.grip)}}));
 }
 
@@ -4059,8 +4058,9 @@ NATIVE(xrJoint) {  // (0 left, 1 right, joint)
     return I->from_json(Json::object(
         {{"position", xr_vec(space.place.transform_point(joint.position))},
          {"rotation", xr_vec(q.to_euler_deg())},
-         {"radius", std::round(static_cast<double>(joint.radius * length(space.place.transform_dir(Vec3{1, 0, 0}))) * 1e5) /
-                        1e5}}));
+         {"radius",
+          std::round(static_cast<double>(joint.radius * length(space.place.transform_dir(Vec3{1, 0, 0}))) * 1e5) /
+              1e5}}));
 }
 
 NATIVE(xrJointNames) {

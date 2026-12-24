@@ -29,9 +29,9 @@ constexpr float kWalkSpeed = 1.5f;       // metres per second, the simulated pla
 constexpr float kLookSpeed = 0.2f;       // degrees per pixel of the mouse
 constexpr float kFar = 1000.0f;          // metres a simulated pose may be from the origin
 constexpr std::size_t kMaxPathKeys = 1000;
-constexpr int kStopFrames = 600;  // a runtime that never answers a request to stop is closed after these frames
-constexpr float kHandSpeed = 0.002f;    // metres per pixel of the mouse, a simulated hand moved with the keyboard held
-constexpr float kHandWheel = 0.05f;     // metres per notch of the wheel
+constexpr int kStopFrames = 600;      // a runtime that never answers a request to stop is closed after these frames
+constexpr float kHandSpeed = 0.002f;  // metres per pixel of the mouse, a simulated hand moved with the keyboard held
+constexpr float kHandWheel = 0.05f;   // metres per notch of the wheel
 
 double rounded(float value) { return std::round(static_cast<double>(value) * 1000.0) / 1000.0; }
 
@@ -76,7 +76,7 @@ Vec3 look_at_rotation(const Vec3& from, const Vec3& to) {
 // One hand of the simulated headset.
 struct SimHand {
     xr::HandSource source = xr::HandSource::None;
-    Vec3 position, rotation;  // the grip, from the origin; degrees as Transform's
+    Vec3 position, rotation;                   // the grip, from the origin; degrees as Transform's
     std::optional<std::pair<Vec3, Vec3>> aim;  // position and rotation; unset: the grip's
     float trigger = 0, grip = 0;
     Vec2 stick, pad;
@@ -144,10 +144,8 @@ void read_hand(const Json& value, SimHand& hand, const std::string& where, int s
         hand.amount = 1;
     }
     hand.source = source;
-    if (auto it = value.find("position"); it != value.end())
-        hand.position = vector(*it, where + ".position", kFar);
-    if (auto it = value.find("rotation"); it != value.end())
-        hand.rotation = vector(*it, where + ".rotation", 36000);
+    if (auto it = value.find("position"); it != value.end()) hand.position = vector(*it, where + ".position", kFar);
+    if (auto it = value.find("rotation"); it != value.end()) hand.rotation = vector(*it, where + ".rotation", 36000);
     if (auto it = value.find("aim"); it != value.end()) {
         if (it->is_null()) {
             hand.aim.reset();
@@ -190,7 +188,8 @@ void read_hand(const Json& value, SimHand& hand, const std::string& where, int s
         const std::string name = it->is_string() ? it->get<std::string>() : it->dump().substr(0, 40);
         const auto found = std::find(names.begin(), names.end(), name);
         if (found == names.end())
-            refuse("there is no gesture '" + name + "'", did_you_mean(name, names) + " It takes open, pinch, fist and point.");
+            refuse("there is no gesture '" + name + "'",
+                   did_you_mean(name, names) + " It takes open, pinch, fist and point.");
         hand.gesture = static_cast<xr::Gesture>(found - names.begin());
     }
     if (auto it = value.find("amount"); it != value.end()) hand.amount = number(*it, where + ".amount", 0, 1);
@@ -221,7 +220,8 @@ SimHand between(const SimHand& from, const SimHand& to, float t) {
     };
     out.position = lerp(from.position, to.position, t);
     out.rotation = turn(from.rotation, to.rotation);
-    if (from.aim && to.aim) out.aim = std::pair{lerp(from.aim->first, to.aim->first, t), turn(from.aim->second, to.aim->second)};
+    if (from.aim && to.aim)
+        out.aim = std::pair{lerp(from.aim->first, to.aim->first, t), turn(from.aim->second, to.aim->second)};
     const auto mix = [t](float a, float b) { return a + (b - a) * t; };
     out.trigger = mix(from.trigger, to.trigger);
     out.grip = mix(from.grip, to.grip);
@@ -384,8 +384,7 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         if (!it->is_boolean()) refuse("'controls' must be true or false", "{\"controls\": false}");
         next.controls = it->get<bool>();
     }
-    if (auto it = a.find("hands"); it != a.end())
-        read_hands(*it, next.hands, "hands", next.position, next.rotation);
+    if (auto it = a.find("hands"); it != a.end()) read_hands(*it, next.hands, "hands", next.position, next.rotation);
     if (auto it = a.find("gaze"); it != a.end()) {
         if (it->is_null() || (it->is_boolean() && !it->get<bool>())) {
             next.gaze.reset();
@@ -424,8 +423,7 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
             k.step = static_cast<u64>(at);
             if (key.contains("position")) k.position = vector(key["position"], where + ".position", kFar);
             if (key.contains("rotation")) k.rotation = vector(key["rotation"], where + ".rotation", 36000);
-            if (key.contains("hands"))
-                read_hands(key["hands"], k.hands, where + ".hands", k.position, k.rotation);
+            if (key.contains("hands")) read_hands(key["hands"], k.hands, where + ".hands", k.position, k.rotation);
             if (k.step == 0)
                 next.path.back() = k;
             else
@@ -523,8 +521,8 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
                 if (hand.source == xr::HandSource::None)
                     read_hand(Json::object(), hand, "", static_cast<int>(h), s.position, s.rotation);
                 const Vec2 moved = input.mouse_delta();
-                const Vec3 step = orientation.rotate(Vec3{moved.x * kHandSpeed, -moved.y * kHandSpeed,
-                                                          -input.mouse_wheel() * kHandWheel});
+                const Vec3 step = orientation.rotate(
+                    Vec3{moved.x * kHandSpeed, -moved.y * kHandSpeed, -input.mouse_wheel() * kHandWheel});
                 hand.position = hand.position + step;
                 if (hand.aim) hand.aim->first = hand.aim->first + step;
                 if (hand.source == xr::HandSource::Controller) {

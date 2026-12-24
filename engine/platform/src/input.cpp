@@ -139,9 +139,8 @@ const std::vector<XrBindingName>& xr_binding_names() {
             const bool left = hand == 0;
             const std::string side = left ? "Left" : "Right", base = "XR" + side;
             const auto add = [&](const std::string& name, const std::string& label, Source source,
-                                 xr::Button button = xr::Button::TriggerTouch, int sign = 1) {
-                t.push_back({base + name, label, hand, source, button, sign});
-            };
+                                 xr::Button button = xr::Button::TriggerTouch,
+                                 int sign = 1) { t.push_back({base + name, label, hand, source, button, sign}); };
             const auto button = [&](const std::string& name, const std::string& label, xr::Button b) {
                 add(name, label, Source::Button, b);
             };
@@ -1460,7 +1459,8 @@ bool Input::parse_single_binding(std::string_view name, Binding& out) {
         const std::vector<XrBindingName>& table = xr_binding_names();
         for (size_t i = 0; i < table.size(); ++i) {
             if (!iequals(table[i].name, text)) continue;
-            out.kind = table[i].source == XrBindingName::Source::Button ? Binding::Kind::XrButton : Binding::Kind::XrAxis;
+            out.kind =
+                table[i].source == XrBindingName::Source::Button ? Binding::Kind::XrButton : Binding::Kind::XrAxis;
             out.xr = static_cast<std::uint8_t>(i);
             return true;
         }
@@ -2605,8 +2605,7 @@ std::vector<std::string> Input::player_import(int player, const Json& data) {
                 for (const Json& item : it.value()) {
                     Binding b;
                     const bool parsed = item.is_string() && parse_binding(item.get<std::string>(), b);
-                    const bool isPad =
-                        parsed && is_held(b);
+                    const bool isPad = parsed && is_held(b);
                     const bool isKey = parsed && is_key_family(b);
                     if (!(f == Family::Pad ? isPad : isKey)) {
                         problems.push_back(std::format("{}: {} is not a {} binding, the action was skipped", where,

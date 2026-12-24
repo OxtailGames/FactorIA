@@ -317,8 +317,7 @@ TEST_CASE("xr input: without the focus everything is released") {
     CHECK(frame(session).hands[0].controls.trigger == doctest::Approx(1.0f));
     session.haptic(xr::Hand::Right, 7.0f, 0.0f);  // clamped, and the shortest pulse
     session.stop_haptics();
-    CHECK(std::string(fake.runtime.haptics()) ==
-          "left 0.50 100000000 160\nright 1.00 -1 0\nstop left\nstop right\n");
+    CHECK(std::string(fake.runtime.haptics()) == "left 0.50 100000000 160\nright 1.00 -1 0\nstop left\nstop right\n");
 }
 
 TEST_CASE("xr input: tracked hands give joints, and win over the controller a runtime invents for them") {

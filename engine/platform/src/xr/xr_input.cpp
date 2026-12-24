@@ -40,8 +40,8 @@ Pose pose_from(const XrPosef& p, XrFlags64 flags) {
     Pose pose;
     const Vec3 position{p.position.x, p.position.y, p.position.z};
     const Quat orientation{p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w};
-    const float length = orientation.x * orientation.x + orientation.y * orientation.y +
-                         orientation.z * orientation.z + orientation.w * orientation.w;
+    const float length = orientation.x * orientation.x + orientation.y * orientation.y + orientation.z * orientation.z +
+                         orientation.w * orientation.w;
     if ((flags & XR_SPACE_LOCATION_POSITION_VALID_BIT) != 0 && std::isfinite(position.x) && std::isfinite(position.y) &&
         std::isfinite(position.z)) {
         pose.position = position;
@@ -66,8 +66,8 @@ void SessionInput::add_extensions(const SessionOptions& options, std::vector<std
 
 bool SessionInput::load(Runtime& rt) {
     bool all = true;
-#define FA_XR_LOAD(name, params)                                  \
-    fn_.name = reinterpret_cast<PFN_##name>(rt.lookup(#name));    \
+#define FA_XR_LOAD(name, params)                                                                                       \
+    fn_.name = reinterpret_cast<PFN_##name>(rt.lookup(#name));                                                         \
     all = all && fn_.name != nullptr;
     FA_XR_INPUT_FUNCTIONS(FA_XR_LOAD)
 #undef FA_XR_LOAD
@@ -304,8 +304,7 @@ void SessionInput::suggest(Runtime& rt) {
                 if ((s.hands & (1 << hand)) == 0) continue;
                 const std::string text = std::string(hand == 0 ? "/user/hand/left" : "/user/hand/right") + s.component;
                 XrPath path = XR_NULL_PATH;
-                if (path_of(text, path))
-                    bindings.push_back({actions_[static_cast<std::size_t>(s.action)], path});
+                if (path_of(text, path)) bindings.push_back({actions_[static_cast<std::size_t>(s.action)], path});
             }
         send(profile.path, bindings);
     }
@@ -320,8 +319,8 @@ void SessionInput::suggest(Runtime& rt) {
 
 void SessionInput::create_hand_trackers(Runtime& rt, Info& info) {
     bool all = true;
-#define FA_XR_LOAD(name, params)                                  \
-    fn_.name = reinterpret_cast<PFN_##name>(rt.lookup(#name));    \
+#define FA_XR_LOAD(name, params)                                                                                       \
+    fn_.name = reinterpret_cast<PFN_##name>(rt.lookup(#name));                                                         \
     all = all && fn_.name != nullptr;
     FA_XR_HAND_FUNCTIONS(FA_XR_LOAD)
 #undef FA_XR_LOAD
@@ -544,10 +543,12 @@ void SessionInput::haptic(Runtime& rt, Hand hand, float amplitude, float seconds
     vibration.type = XR_TYPE_HAPTIC_VIBRATION;
     const double length = std::clamp(static_cast<double>(finite_or_zero(seconds)), 0.0, 10.0);
     // To the microsecond: a float's 0.1 is not 100000001 ns.
-    vibration.duration = length > 0 ? static_cast<XrDuration>(std::llround(length * 1e6)) * 1000 : XR_MIN_HAPTIC_DURATION;
+    vibration.duration =
+        length > 0 ? static_cast<XrDuration>(std::llround(length * 1e6)) * 1000 : XR_MIN_HAPTIC_DURATION;
     vibration.frequency = std::max(finite_or_zero(frequency), 0.0f);
     vibration.amplitude = unit(amplitude);
-    const XrResult r = fn_.xrApplyHapticFeedback(session_, &info, reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
+    const XrResult r =
+        fn_.xrApplyHapticFeedback(session_, &info, reinterpret_cast<const XrHapticBaseHeader*>(&vibration));
     if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrApplyHapticFeedback", r).message);
 }
 

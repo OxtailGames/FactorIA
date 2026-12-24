@@ -170,13 +170,15 @@ void register_xr_origin_components(TypeRegistry& r) {
          "the newest pose of the frame. Without a headset nothing is written. -Z of an aim pose is the ray. "
          "docs/XR.md, \"Controllers and hands\".",
          "XR")
-        .enum_field("track", &XRTracked::track, {"leftHand", "rightHand", "gaze"},
-                    "What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or "
-                    "where the eyes look (factoria.json \"xr\": {\"eyeGaze\": true}).")
-        .enum_field("pose", &XRTracked::pose, {"grip", "aim", "palm", "poke"},
-                    "Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer "
-                    "ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the "
-                    "aim pose with a controller). Ignored for gaze.")
+        .enum_field(
+            "track", &XRTracked::track, {"leftHand", "rightHand", "gaze"},
+            "What to follow: the left or right hand (its controller, or the hand itself with hand tracking), or "
+            "where the eyes look (factoria.json \"xr\": {\"eyeGaze\": true}).")
+        .enum_field(
+            "pose", &XRTracked::pose, {"grip", "aim", "palm", "poke"},
+            "Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer "
+            "ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the "
+            "aim pose with a controller). Ignored for gaze.")
         .enum_field("whenLost", &XRTracked::whenLost, {"hold", "hide"},
                     "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
                     "or hide (the engine keeps Entity.active false until it is back, so a script's own `active` is "

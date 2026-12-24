@@ -35,7 +35,7 @@ public:
     // CommandError on a bad option, and then nothing changes.
     void simulate(const Json& options, u64 step, bool localSpace);
     bool simulated() const;
-    void stop();      // the next frames end the session; done() then
+    void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
     // factoria.json "xr": {"eyeGaze"}: the simulated headset has a gaze only then, as a real one.
@@ -46,12 +46,13 @@ public:
     // Begins the headset's frame (a real session waits here for it) and feeds `input`.
     void frame_begin(Input& input, u64 step, double dt);
     void frame_end(const std::vector<HapticRequest>& haptics);  // hands the headset's frame back
-    void idle(const std::vector<HapticRequest>& haptics);       // a frame of a paused engine: the session is kept alive and nothing is fed
+    void idle(const std::vector<HapticRequest>&
+                  haptics);  // a frame of a paused engine: the session is kept alive and nothing is fed
     bool done() const { return done_; }
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
 
     xr::SessionState state() const { return tracking_.state; }
-    const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
+    const xr::FrameData& frame() const { return data_; }        // of this frame, for drawing
     const xr::Tracking& tracking() const { return tracking_; }  // of this frame, what the next step reads
     // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
     std::array<int, 2> eye_size() const;
@@ -83,7 +84,7 @@ private:
     bool ownsWindow_ = false;  // the window's vsync is the session's to turn off
     bool handsAsControllers_ = true;
     bool eyeGaze_ = false;
-    bool vibrating_ = false;  // a controller may still be vibrating
+    bool vibrating_ = false;                                          // a controller may still be vibrating
     std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
     bool restoreVsync_ = false;
 };

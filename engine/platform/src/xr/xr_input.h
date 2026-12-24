@@ -78,7 +78,8 @@ private:
     std::array<openxr::XrSpace, kHandCount> gripSpaces_{}, aimSpaces_{};
     openxr::XrSpace gazeSpace_{};
     std::array<openxr::XrHandTrackerEXT, kHandCount> trackers_{};
-    std::array<bool, kHandCount> simpleProfile_{};  // the runtime binds the hand to the simple controller, or to nothing
+    std::array<bool, kHandCount>
+        simpleProfile_{};  // the runtime binds the hand to the simple controller, or to nothing
     bool attached_ = false, eyes_ = false;
 };
 

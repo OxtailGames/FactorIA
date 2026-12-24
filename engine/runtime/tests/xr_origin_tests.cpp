@@ -752,8 +752,7 @@ TEST_CASE("xr hands: a path moves them, and the poses say how fast") {
     XR_INIT(e, game);
     call(e, "xr.simulate", hands({{"right", {{"position", {0, 1, 0}}}}}));
     call(e, "xr.simulate",
-         {{"path",
-           {{{"step", 60}, {"hands", {{"right", {{"position", {1, 1, 0}}, {"rotation", {0, 90, 0}}}}}}}}}});
+         {{"path", {{{"step", 60}, {"hands", {{"right", {{"position", {1, 1, 0}}, {"rotation", {0, 90, 0}}}}}}}}}});
     frames(e, 30);
     const xr::HandState& right = hand_of(e, xr::Hand::Right);
     REQUIRE(right.grip.velocityValid);
@@ -790,8 +789,7 @@ TEST_CASE("xr hands: a controller's trigger and a bare hand's pinch reach the ac
 }
 
 TEST_CASE("xr hands: a game can keep bare hands out of the controls") {
-    XrGame game(kHanded,
-                R"("xr":{"handsAsControllers":false},"input":{"actions":{"fire":["XRRightTrigger"]}})");
+    XrGame game(kHanded, R"("xr":{"handsAsControllers":false},"input":{"actions":{"fire":["XRRightTrigger"]}})");
     XR_INIT(e, game);
     call(e, "xr.simulate", hands({{"right", {{"gesture", "pinch"}}}}));
     frames(e, 2);
@@ -843,8 +841,7 @@ TEST_CASE("xr hands: haptics are asked for by hand, and a stop or a bad request 
     XR_INIT(e, game);
     REQUIRE(e.scripts().eval(R"(import("factoria").then(({ input }) => { globalThis.input = input; }))").ok());
     frames(e, 1);
-    const auto asked = e.scripts().eval(
-        "input.rumble('right', 3, 0.1, 160); input.stopRumble('left'); 1");
+    const auto asked = e.scripts().eval("input.rumble('right', 3, 0.1, 160); input.stopRumble('left'); 1");
     REQUIRE_MESSAGE(asked.ok(), (asked.ok() ? std::string() : asked.error().to_string()));
     const std::vector<HapticRequest>& log = e.input().haptic_requests();
     REQUIRE(log.size() == 2);
@@ -883,8 +880,8 @@ TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, a
         REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
         const std::uint64_t first = e.frame_index();
         e.start_input_recording();
-        call(e, "xr.simulate", hands({{"right", {{"trigger", 1}, {"buttons", {"primary"}}}},
-                                      {"left", {{"gesture", "open"}}}}));
+        call(e, "xr.simulate",
+             hands({{"right", {{"trigger", 1}, {"buttons", {"primary"}}}}, {"left", {{"gesture", "open"}}}}));
         call(e, "xr.simulate", Json::parse(R"({"path": [
             {"step": 80, "hands": {"right": {"position": [1, 1, 0], "trigger": 0.25}}},
             {"step": 150, "hands": {"left": {"gesture": "pinch"}, "right": false}},
@@ -921,7 +918,8 @@ TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, a
 TEST_CASE("xr replay: the hands of a recorded frame read back as they were") {
     XrGame game(kHanded, kHandedProject);
     XR_INIT(e, game);
-    call(e, "xr.simulate", hands({{"right", {{"trigger", 0.5}, {"stick", {0.25, -1}}}}, {"left", {{"gesture", "point"}}}}));
+    call(e, "xr.simulate",
+         hands({{"right", {{"trigger", 0.5}, {"stick", {0.25, -1}}}}, {"left", {{"gesture", "point"}}}}));
     frames(e, 2);
     const xr::Tracking live = e.input().xr_tracking();
     const Json first = xr_tracking_to_json(live);
@@ -973,7 +971,8 @@ TEST_CASE("xr script: game.xr says where the head and the hands are in the world
     CHECK(read("xr.joint('left', 'indexTip').radius > 0").get<bool>());
     CHECK(read("xr.joint('right', 'indexTip')").is_null());
     CHECK(read("xr.jointNames.length").get<int>() == 26);
-    call(e, "xr.simulate", {{"path", Json::parse(R"([{"step": 60, "hands": {"right": {"position": [1.2, 1.3, -0.4]}}}])")}});
+    call(e, "xr.simulate",
+         {{"path", Json::parse(R"([{"step": 60, "hands": {"right": {"position": [1.2, 1.3, -0.4]}}}])")}});
     frames(e, 10);
     CHECK(read("xr.hand('right').grip.velocity.x").get<double>() == doctest::Approx(1.0).epsilon(0.02));
     read("xr.haptic('left', 0.5, 0.1); 1");
@@ -1001,8 +1000,8 @@ std::string hand_glb() {
     int node = 2;
     for (int f = 0; f < 5; ++f) {
         for (int k = 1; k <= 4; ++k, ++node) {
-            const std::string at = k == 1 ? std::to_string(f == 0 ? 3 : 8) + ",0," + std::to_string(f * 2 - 4)
-                                          : std::string("3,0,0");
+            const std::string at =
+                k == 1 ? std::to_string(f == 0 ? 3 : 8) + ",0," + std::to_string(f * 2 - 4) : std::string("3,0,0");
             nodes += std::string(R"(,{"name":"mixamorig:RightHand)") + fingers[f] + std::to_string(k) +
                      R"(","translation":[)" + at + "]" +
                      (k < 4 ? R"(,"children":[)" + std::to_string(node + 1) + "]" : std::string()) + "}";
@@ -1076,9 +1075,9 @@ TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever wa
     CHECK(map[2] == sk.find_node("mixamorig:RightHandThumb1"));
     CHECK(map[7] == sk.find_node("mixamorig:RightHandIndex1"));
     CHECK(map[25] == sk.find_node("mixamorig:RightHandPinky4"));
-    CHECK(map[6] == -1);                                                    // no metacarpals in this rig
-    CHECK(xr_hand_bones(sk, Json::object(), 0)[1] == -1);                   // a right hand's bones
-    CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);       // what the game says wins
+    CHECK(map[6] == -1);                                               // no metacarpals in this rig
+    CHECK(xr_hand_bones(sk, Json::object(), 0)[1] == -1);              // a right hand's bones
+    CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);  // what the game says wins
     const std::vector<Mat4> globals = pose_globals(sk, an->rt.pose);
     const auto at = [&](int node) { return globals[static_cast<std::size_t>(node)].translation(); };
     // The wrist bone is at the entity, which is at the tracked wrist.

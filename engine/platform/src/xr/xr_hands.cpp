@@ -74,8 +74,7 @@ float finger_curl(const HandJoints& hand, int finger) {
     const auto first = static_cast<std::size_t>(finger_first_joint(finger));
     const auto last = first + static_cast<std::size_t>(finger_joint_count(finger)) - 1;
     float bones = 0;
-    for (std::size_t i = first; i < last; ++i)
-        bones += distance(hand.joints[i].position, hand.joints[i + 1].position);
+    for (std::size_t i = first; i < last; ++i) bones += distance(hand.joints[i].position, hand.joints[i + 1].position);
     if (!(bones > 1e-4f)) return 0.0f;
     const float reach = distance(hand.joints[first].position, hand.joints[last].position) / bones;
     return unit((kStraight - reach) / (kStraight - kFolded));
