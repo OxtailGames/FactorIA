@@ -255,18 +255,23 @@ void Physics2D::ensure_world(World& world) {
     if (lastWorld_ != &world || B2_IS_NULL(world_)) {
         reset();
         lastWorld_ = &world;
-        b2WorldDef wd = b2DefaultWorldDef();
-        wd.gravity = {0.0f, -9.8f};
-        wd.hitEventThreshold = 0.05f;
-        // Box2D's tasks run as jobs on big steps (B2JobTasks); the one-way pre-solve callback below only reads, so it
-        // may run on any of them. The worker count is a constant, not the pool's size: see B2JobTasks.
-        wd.workerCount = B2JobTasks::kWorkers;
-        wd.enqueueTask = &B2JobTasks::enqueue;
-        wd.finishTask = &B2JobTasks::finish;
-        wd.userTaskContext = &tasks_;
-        world_ = b2CreateWorld(&wd);
-        b2World_SetPreSolveCallback(world_, &Physics2D::pre_solve, this);
+        world_ = make_box2d_world();
     }
+}
+
+b2WorldId Physics2D::make_box2d_world() {
+    b2WorldDef wd = b2DefaultWorldDef();
+    wd.gravity = {0.0f, -9.8f};
+    wd.hitEventThreshold = 0.05f;
+    // Box2D's tasks run as jobs on big steps (B2JobTasks); the one-way pre-solve callback below only reads, so it may
+    // run on any of them. The worker count is a constant, not the pool's size: see B2JobTasks.
+    wd.workerCount = B2JobTasks::kWorkers;
+    wd.enqueueTask = &B2JobTasks::enqueue;
+    wd.finishTask = &B2JobTasks::finish;
+    wd.userTaskContext = &tasks_;
+    const b2WorldId made = b2CreateWorld(&wd);
+    b2World_SetPreSolveCallback(made, &Physics2D::pre_solve, this);
+    return made;
 }
 
 void Physics2D::register_shape(b2ShapeId s, Entity e, bool trigger, bool oneWay, std::vector<std::uint64_t>* keys) {
@@ -1236,19 +1241,19 @@ void Physics2D::sync(World& world) {
     }
     sync_tilemaps(world);
     // sweep: destroyed entities / removed components
-    std::vector<std::uint64_t> gone;
+    keys_.clear();
     for (const auto& [key, b] : bodies_)
-        if (b.seen != stepCounter_ || !live(world, b.e)) gone.push_back(key);
-    if (ordered_) std::sort(gone.begin(), gone.end());
-    for (const std::uint64_t k : gone) {
+        if (b.seen != stepCounter_ || !live(world, b.e)) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) {
         destroy_body(bodies_.find(k)->second);
         bodies_.erase(k);
     }
-    gone.clear();
+    keys_.clear();
     for (const auto& [key, tb] : tiles_)
-        if (tb.seen != stepCounter_ || !live(world, tb.e)) gone.push_back(key);
-    if (ordered_) std::sort(gone.begin(), gone.end());
-    for (const std::uint64_t k : gone) {
+        if (tb.seen != stepCounter_ || !live(world, tb.e)) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) {
         destroy_tile_body(k);
         tileShapeNoted_.erase(k);  // the map is gone: its log memory goes with it
     }
@@ -1268,8 +1273,15 @@ void Physics2D::sync(World& world) {
 // script sets) PLUS the platform's, so friction sees no relative motion and `velocity.x = 0` means "stand still on it".
 void Physics2D::apply_carry(World& world) {
     const float inv = 1.0f / settings_.pixelsPerMeter;
-    for_each_in_order(bodies_, [&](Body& b) {
-        if (!b.enabled || !b.hasRigid || b.type != BodyType::Dynamic) return;
+    // Only a body that has a carrier, or still has a platform's velocity, can change; those go by key.
+    keys_.clear();
+    for (const auto& [key, b] : bodies_) {
+        if (!b.enabled || !b.hasRigid || b.type != BodyType::Dynamic) continue;
+        if (!b.carrier.is_null() || b.carryVel.x != 0.0f || b.carryVel.y != 0.0f) keys_.push_back(key);
+    }
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t key : keys_) {
+        Body& b = bodies_.find(key)->second;
         b2Vec2 cv{0, 0};
         auto ci = b.carrier.is_null() ? bodies_.end() : bodies_.find(b.carrier.bits());
         if (ci != bodies_.end() && ci->second.enabled && ci->second.type == BodyType::Kinematic) {
@@ -1277,13 +1289,13 @@ void Physics2D::apply_carry(World& world) {
         } else {
             b.carrier = Entity{};
         }
-        if (cv.x == 0.0f && cv.y == 0.0f && b.carryVel.x == 0.0f && b.carryVel.y == 0.0f) return;
+        if (cv.x == 0.0f && cv.y == 0.0f && b.carryVel.x == 0.0f && b.carryVel.y == 0.0f) continue;
         RigidBody2D* rb = world.get<RigidBody2D>(b.e);
-        if (!rb) return;
+        if (!rb) continue;
         b2Body_SetLinearVelocity(b.body, {rb->velocity.x * inv + cv.x, rb->velocity.y * inv + cv.y});
         if (cv.x != 0.0f || cv.y != 0.0f) b2Body_SetAwake(b.body, true);
         b.carryVel = cv;
-    });
+    }
 }
 
 void Physics2D::find_carriers() {
@@ -1512,11 +1524,11 @@ void Physics2D::sync_joints(World& world) {
             b2Joint_WakeBodies(id);
         }
     }
-    std::vector<std::uint64_t> gone;  // component removed, entity destroyed
+    keys_.clear();  // component removed, entity destroyed
     for (const auto& [key, rec] : joints_)
-        if (rec.seen != stepCounter_) gone.push_back(key);
-    if (ordered_) std::sort(gone.begin(), gone.end());
-    for (const std::uint64_t k : gone) destroy_joint(k);
+        if (rec.seen != stepCounter_) keys_.push_back(key);
+    std::sort(keys_.begin(), keys_.end());
+    for (const std::uint64_t k : keys_) destroy_joint(k);
 }
 
 void Physics2D::read_joints(World& world) {

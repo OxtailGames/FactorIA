@@ -5,7 +5,6 @@
 
 #include "fa/core/features.h"
 #include "physics_internal.h"
-#include "physics_snapshot.h"
 
 namespace fa {
 
@@ -39,13 +38,7 @@ bool entity_or_ancestor_is(const World& world, Entity e, Entity ignore) {
 }  // namespace detail
 
 namespace {
-// Whether this build can have a 3D back-end at all: in a build that fixed its profile without Physics3D it is a compile-time
-// false. Every use of the back-end below sits under `if constexpr (physics3d_possible())`, which is decided by the compiler
-// whatever the optimisation level (a plain `if` folds only when the optimiser runs: an -O0 Debug link would still name
-// Physics3D), so the linker drops detail::Physics3D with everything only it reaches (physics3d*.cpp, nav3d.cpp, shape3d.cpp,
-// the broadphase, the heightfield, the inertia code). In a run-time profile the answer is "yes": the back-end exists or not by
-// what Physics() saw when it was made.
-constexpr bool physics3d_possible() { return !kFeaturesFixed || player_features().has(Feature::Physics3D); }
+using detail::physics3d_possible;
 
 // Frees the 3D back-end. In a playable build `delete` is not even named (the pointer is always null there), so the destructor of
 // Physics3D is not reachable from ~Physics either.
@@ -69,6 +62,7 @@ struct Physics::Impl {
 };
 
 detail::Physics2D& PhysicsSnapshotAccess::backend2d(Physics& physics) { return physics.impl_->p2d; }
+detail::Physics3D* PhysicsSnapshotAccess::backend3d(Physics& physics) { return physics.impl_->p3d.get(); }
 
 Physics::Physics() : impl_(std::make_unique<Impl>()) {
     if constexpr (physics3d_possible())

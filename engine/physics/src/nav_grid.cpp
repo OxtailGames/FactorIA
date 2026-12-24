@@ -1,4 +1,5 @@
 // The navigation grid of NavMesh3D: spans, links, erosion, regions, A*, string pulling and moving obstacles.
+#include "content_stamp.h"
 #include "nav_grid.h"
 
 #include <algorithm>
@@ -53,6 +54,7 @@ Vec3 NavGrid::center(int s) const {
 
 // ------------------------------------------------------------------ build ----
 void NavGrid::build(const NavParams& params, std::vector<NavEntry>& entries) {
+    version_ = next_content_stamp();
     p_ = params;
     spans_.clear();
     links_.clear();
@@ -617,9 +619,11 @@ void NavGrid::clear_obstacle(std::uint64_t key) {
     }
     obstacles_.erase(it);
     reachDirty_ = true;
+    version_ = next_content_stamp();
 }
 
 void NavGrid::set_obstacle(std::uint64_t key, const std::vector<Footprint>& footprint) {
+    version_ = next_content_stamp();
     clear_obstacle(key);
     const float reach = p_.radius + 0.5f * p_.cell;
     const int R = int(std::ceil(reach / p_.cell));
@@ -654,6 +658,7 @@ void NavGrid::set_obstacle(std::uint64_t key, const std::vector<Footprint>& foot
 
 // ------------------------------------------------------------------ links ----
 void NavGrid::set_links(std::vector<LinkEdge> edges) {
+    version_ = next_content_stamp();
     std::stable_sort(edges.begin(), edges.end(), [](const LinkEdge& a, const LinkEdge& b) {
         if (a.from != b.from) return a.from < b.from;
         return a.id < b.id;
@@ -708,6 +713,7 @@ void NavGrid::free_dyn(int id) {
 }
 
 void NavGrid::set_walkable(std::uint64_t key, const std::vector<NavEntry>& solids) {
+    version_ = next_content_stamp();
     if (dynHead_.empty()) dynHead_.assign(std::size_t(p_.nx) * std::size_t(p_.nz), -1);
     // New top surfaces, per cell (the same merging and tests as the bake).
     std::vector<NavEntry> sorted = solids;
@@ -822,6 +828,7 @@ void NavGrid::clear_walkable(std::uint64_t key) {
     auto it = walk_.find(key);
     if (it == walk_.end()) return;
     reachDirty_ = true;
+    version_ = next_content_stamp();
     for (const DynSpec& d : it->second.specs) free_dyn(d.span);
     for (std::int32_t s : it->second.blocked) --spans_[std::size_t(s)].block;
     walk_.erase(it);
@@ -913,6 +920,7 @@ void NavGrid::erode_around(const std::vector<std::int32_t>& cells) {
 
 void NavGrid::refresh() {
     if (!dirty_.empty()) {
+        version_ = next_content_stamp();
         std::sort(dirty_.begin(), dirty_.end());
         dirty_.erase(std::unique(dirty_.begin(), dirty_.end()), dirty_.end());
         erode_around(dirty_);
@@ -923,7 +931,10 @@ void NavGrid::refresh() {
     // whose searches succeed, or that nobody searches, never pays for them, and one that fails a query a frame pays
     // one flood a frame (less than that query's A*). A failing query keeps the request alive, so an obstacle that
     // moves every frame gets its labels every frame.
-    if (reachDirty_ && reachWanted_.v.load(std::memory_order_relaxed)) make_reach();
+    if (reachDirty_ && reachWanted_.v.load(std::memory_order_relaxed)) {
+        version_ = next_content_stamp();
+        make_reach();
+    }
 }
 
 // Components of the usable spans over every step and link, both ways round (a superset of what A* can reach).
@@ -983,6 +994,7 @@ void NavGrid::make_reach() {
 namespace fa::detail {
 
 void NavGrid::shift(Vec3 offset) {
+    version_ = next_content_stamp();
     // Cells are addressed from `origin`, so moving it keeps every cell index; heights are the only other world values.
     p_.origin = p_.origin - offset;
     p_.yMin -= offset.y;

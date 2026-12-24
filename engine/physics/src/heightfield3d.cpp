@@ -1,5 +1,6 @@
 // The grid behind a 3D heightfield collider: validating and copying the component's arrays (a changed sample costs what it
 // touches), the per-block height bounds, and the ray walk. See heightfield3d.h.
+#include "content_stamp.h"
 #include "heightfield3d.h"
 
 #include <algorithm>
@@ -77,6 +78,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, Heig
     if (f.attempted && now == f.tried) return f.problem;
     f.attempted = true;
     f.tried = now;
+    f.stamp = next_content_stamp();
     auto fail = [&](std::string message) -> std::string {
         f.valid = false;
         f.problem = std::move(message);
@@ -273,6 +275,7 @@ std::string update_heightfield(HeightfieldShape& f, const std::string& who, cons
     if (f.attempted && now == f.tried) return f.problem;
     f.attempted = true;
     f.tried = now;
+    f.stamp = next_content_stamp();
     if (!th.valid() || !(t.size.x > 0.0f) || !(t.size.y > 0.0f) || !std::isfinite(t.size.x) ||
         !std::isfinite(t.size.y) || !std::isfinite(t.heightScale) || !std::isfinite(t.heightOffset)) {
         f.valid = false;

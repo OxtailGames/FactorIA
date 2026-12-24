@@ -510,7 +510,7 @@ public:
     struct Impl;
 
 private:
-    friend struct PhysicsSnapshotAccess;  // the snapshot prototype (src/physics_snapshot.h)
+    friend struct PhysicsSnapshotAccess;  // capture and restore (fa/physics/snapshot.h)
     std::unique_ptr<Impl> impl_;
 };
 

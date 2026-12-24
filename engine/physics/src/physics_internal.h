@@ -17,7 +17,9 @@
 
 #include "box2d/box2d.h"
 #include "broadphase3d.h"
+#include "fa/core/features.h"
 #include "fa/physics/physics.h"
+#include "fa/physics/snapshot.h"
 #include "fa/physics/wheels.h"
 #include "fa/scene/tilemap.h"
 #include "heightfield3d.h"
@@ -27,6 +29,14 @@
 #include "tile_shapes2d.h"
 
 namespace fa::detail {
+
+// Whether this build can have a 3D back-end at all: in a build that fixed its profile without Physics3D it is a compile-time
+// false. Every use of the back-end from the files such a build keeps (physics.cpp, physics_snapshot.cpp) sits under
+// `if constexpr (physics3d_possible())`, which is decided by the compiler whatever the optimisation level (a plain `if`
+// folds only when the optimiser runs: an -O0 Debug link would still name Physics3D), so the linker drops detail::Physics3D
+// with everything only it reaches (physics3d*.cpp, nav3d.cpp, shape3d.cpp, the broadphase, the heightfield, the inertia
+// code). In a run-time profile the answer is "yes": the back-end exists or not by what Physics() saw when it was made.
+constexpr bool physics3d_possible() { return !kFeaturesFixed || player_features().has(Feature::Physics3D); }
 
 // Collision bits: category = 1 << clamp(layer, 0, 31); mask -1 = everything.
 inline std::uint64_t category_bits(std::int32_t layer) { return 1ull << (layer < 0 ? 0 : (layer > 31 ? 31 : layer)); }
@@ -101,10 +111,15 @@ public:
     // The world's origin moved (World::rebase ran): every Box2D body moves by -offset (world units; Box2D works in metres) with its
     // sleeping state, velocity and contacts kept (physics2d.cpp).
     void origin_shifted(World& world, Vec3 offset);
-    // The snapshot prototype (physics_snapshot.h; physics2d_snapshot.cpp).
+    // The snapshot (fa/physics/snapshot.h; physics2d_snapshot.cpp). An Image is only made and freed by these two.
     struct Image;
+    static Image* make_image();
+    static void delete_image(Image* image);
+    static const World* image_world(const Image& image);  // null: taken before the first step
+    static std::size_t image_bytes(const Image& image);
     void capture(Image& out);
-    bool restore(const Image& image);
+    Result<void> restore(const Image& image);  // an error changes nothing
+    void hash_state(class StateHasher& out);
 
 private:
     struct LocalShape {
@@ -150,6 +165,7 @@ private:
                (std::uint64_t(id.world0) << 48);
     }
     void ensure_world(World& world);
+    b2WorldId make_box2d_world();
     void destroy_body(Body& b);
     void destroy_tile_body(std::uint64_t key);
     void register_shape(b2ShapeId s, Entity e, bool trigger, bool oneWay, std::vector<std::uint64_t>* keys = nullptr);
@@ -279,21 +295,15 @@ private:
     Soft2D soft_;  // SoftBody2D bodies, solved after b2World_Step (soft2d.h)
     Vec2 lastGravity_{1e30f, 1e30f};
     std::vector<Entity> order_;  // entity iteration order of the last sync (for stable debug output)
-    // Set by the first snapshot. The order of Box2D calls decides ids and wake order, and a restored hash map need not
-    // iterate as the original did: from then on the walks that make such calls go by key.
-    bool ordered_ = false;
-    // fn(value) for every entry: in key order once ordered_.
+    // Box2D's ids and its wake order follow the order of our calls, and a restored hash map need not iterate as the
+    // original did: every walk that makes such calls goes by key. keys_ keeps its storage, so no step allocates.
+    std::vector<std::uint64_t> keys_;
     template <class Map, class Fn>
     void for_each_in_order(Map& map, Fn fn) {
-        if (!ordered_) {
-            for (auto& [key, value] : map) fn(value);
-            return;
-        }
-        std::vector<std::uint64_t> keys;
-        keys.reserve(map.size());
-        for (const auto& entry : map) keys.push_back(entry.first);
-        std::sort(keys.begin(), keys.end());
-        for (const std::uint64_t k : keys) fn(map.find(k)->second);
+        keys_.clear();
+        for (const auto& entry : map) keys_.push_back(entry.first);
+        std::sort(keys_.begin(), keys_.end());
+        for (const std::uint64_t k : keys_) fn(map.find(k)->second);
     }
 };
 
@@ -439,6 +449,16 @@ public:
     // -offset, so bodies, contacts, joints, the broad phase and the navigation grids agree with the Transforms again and nothing
     // wakes, rebuilds or re-bakes (physics3d_origin.cpp).
     void origin_shifted(World& world, Vec3 offset);
+    // The snapshot (fa/physics/snapshot.h; physics3d_snapshot.cpp): everything a step leaves for the next one. Image holds
+    // every member that carries state; test_snapshot_members.cpp fails when a member is added without saying where it goes.
+    struct Image;
+    static Image* make_image();
+    static void delete_image(Image* image);
+    static const World* image_world(const Image& image);
+    static std::size_t image_bytes(const Image& image);
+    void capture(Image& out) const;
+    void restore(const Image& image);
+    void hash_state(class StateHasher& out) const;
 
 private:
     static constexpr int kMaxPts = 4;  // contact points of a manifold (reduced to at most 4: see reduce_manifold)
