@@ -3104,7 +3104,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3113,7 +3113,7 @@
       return new Promise((resolve) => { netDiscoverWait = resolve; });
     },
     join(target, options) {
-      const o = netOptions(options, ["serverKey"], "net.join");
+      const o = netOptions(options, ["serverKey", "spectate", "delay"], "net.join");
       if (netJoinWait) throw new Error("net.join: a join is already waiting for its answer");
       netRequest("net.join", "join", plain({ server: target, ...o }), null);
       return new Promise((resolve, reject) => { netJoinWait = { resolve, reject }; });

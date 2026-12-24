@@ -479,6 +479,17 @@ TEST_CASE("net sync test: what it cannot run is refused") {
     CHECK(node.x("p1") == doctest::Approx(100.0f));
 }
 
+TEST_CASE("net match: a script has the options of the commands") {
+    Rig rig(SessionMode::Rollback);
+    const auto why = [node = rig.start()](const std::string& call) {
+        return node->eval("(() => { try { " + call + "; return ''; } catch (e) { return String(e.message); } })()")
+            .get<std::string>();
+    };
+    // The command's own refusal, so the script passed the option on.
+    CHECK(why("net.host({ spectatorDelay: 1 })").find("spectatorDelay is for a match") != std::string::npos);
+    CHECK(why("net.join('127.0.0.1:1', { delay: 1 })").find("delay is for a spectator") != std::string::npos);
+}
+
 TEST_CASE("net match: a spectator that comes late runs the same match, and the saved replay plays to it") {
     for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
         CAPTURE(static_cast<int>(mode));
@@ -489,7 +500,10 @@ TEST_CASE("net match: a spectator that comes late runs the same match, and the s
         client.eval("net.command('build', { n: 7 })");
         rig.step(30);
         Node& watcher = rig.spectate(0, link_of(40, 0.1));
+        int joined = 0;  // what the promise of a script's net.join waits for
+        watcher.net->add_listener([&](const NetEvent& e) { joined += e.type == NetEvent::Type::Joined ? 1 : 0; });
         REQUIRE(rig.until([&] { return watcher.info().value("running", false); }));
+        CHECK(joined == 1);
         INFO(watcher.engine.commands().call("net.info", Json::object()).result.dump());
         play(rig, client, 250);
         REQUIRE(rig.until([&] { return watcher.stat("step") + 20 >= rig.server->stat("step"); }, 600));

@@ -6941,15 +6941,15 @@ declare module "factoria" {
     /**
      * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode "rollback" or "lockstep" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, "Games that run the same on every machine").
      */
-    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
+    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
     /**
      * Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json.
      */
     discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>;
     /**
-     * Joins a server ("192.168.1.20:7777", or { relay: "wss://...", room: "ABC234" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on("netJoined") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called.
+     * Joins a server ("192.168.1.20:7777", or { relay: "wss://...", room: "ABC234" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on("netJoined") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind.
      */
-    join(address: string | { relay: string; room: string }, options?: { serverKey?: string }): Promise<{ readonly peer: number }>;
+    join(address: string | { relay: string; room: string }, options?: { serverKey?: string; spectate?: boolean; delay?: number }): Promise<{ readonly peer: number }>;
     /**
      * Leaves the session (a server drops its clients).
      */

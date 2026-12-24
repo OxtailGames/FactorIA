@@ -124,6 +124,10 @@ void NetMatch::send_feed() {
         if (fresh) {
             const double seconds = std::max(options_.spectatorDelay, peer.watchDelayMs / 1000.0);
             w.delaySteps = static_cast<std::uint64_t>(std::llround(seconds / I_.fixedDt));
+            // It is in, as a player would be told (net.join resolves); no script of the host hears it come.
+            BitWriter joined;
+            joined.u8(static_cast<std::uint8_t>(Msg::Joined));
+            send_to(id, joined, Delivery::ReliableOrdered);
             BitWriter out;
             out.u8(static_cast<std::uint8_t>(Msg::MatchData));
             out.u8(static_cast<std::uint8_t>(Sub::Watch));
