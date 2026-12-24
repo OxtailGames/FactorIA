@@ -49,6 +49,10 @@ public:
 };
 
 std::unique_ptr<VehicleFamily> make_wheeled_vehicle_family();
+std::unique_ptr<VehicleFamily> make_boat_vehicle_family();
+
+// Fills the driver's fields of `vehicle` from its inputActions (a vehicle without them keeps what a script wrote).
+void vehicle_read_inputs(const Input& input, Vehicle& vehicle);
 
 class VehicleSystem {
 public:

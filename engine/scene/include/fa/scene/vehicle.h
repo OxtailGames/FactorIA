@@ -19,8 +19,9 @@
 
 namespace fa {
 
-// Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel.
-enum class VehicleKind : std::int32_t { Wheeled };
+// Families of vehicle. Wheeled: each Wheel child is a suspended, driven wheel. Boat: Propeller and Sail children push it
+// (fa/scene/thrust.h).
+enum class VehicleKind : std::int32_t { Wheeled, Boat };
 enum class WheelCast : std::int32_t { Ray, Sphere };
 
 // See the doc strings in vehicle.cpp (they are the documentation AIs read).

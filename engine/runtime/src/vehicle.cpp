@@ -8,6 +8,7 @@
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
 #include "fa/scene/components.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 
 namespace fa {
@@ -17,6 +18,7 @@ namespace {
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
     make_wheeled_vehicle_family,
+    make_boat_vehicle_family,
 };
 
 }  // namespace
@@ -108,6 +110,14 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
             w->angularSpeed = 0.0f;
             w->slipRatio = 0.0f;
             w->slipAngle = 0.0f;
+        }
+        if (Propeller* p = world.get<Propeller>(cur)) {
+            p->power = 0.0f;
+            p->thrust = 0.0f;
+        }
+        if (Sail* sail = world.get<Sail>(cur)) {
+            sail->boomAngle = 0.0f;
+            sail->force = 0.0f;
         }
         for (const Entity child : world.children(cur))
             if (!std::as_const(world).get<Vehicle>(child)) open.push_back(child);

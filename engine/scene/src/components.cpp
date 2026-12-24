@@ -19,6 +19,7 @@
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
+#include "fa/scene/thrust.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/water.h"
 #include "fa/scene/spline_mesh.h"
@@ -6637,6 +6638,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
     register_water_components(r, fs);            // fa/scene/water.h (M109): Water needs Mesh3D, Buoyancy Physics3D
     register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
+    register_thrust_components(r, fs);           // fa/scene/thrust.h (M122): Propeller and Sail need Physics3D
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
