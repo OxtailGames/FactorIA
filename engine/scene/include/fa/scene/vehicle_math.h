@@ -184,7 +184,7 @@ float assist_slip_limit(float peakSlip, float strength);
 
 // The road angle (degrees, positive right) the steering aid gives a steering `angle` at `speed` m/s forwards with
 // `sideSpeed` m/s to the right: no further than the tyres (friction `grip`, most side force at `peakAngle` degrees) use
-// at that speed, plus steering into a slide of more than the peak angle; never beyond `maxAngle`. Unchanged below 5 m/s.
+// at that speed, plus steering into a slide of more than the peak angle; never beyond `maxAngle`. Unchanged below 5 m/s, whole from 8.
 float steer_assist(float angle, float speed, float sideSpeed, float wheelbase, float grip, float peakAngle,
                    float maxAngle, float strength);
 

@@ -297,7 +297,9 @@ const TyreCurve& WheeledFamily::tyre_of(Entity e, const Wheel& w) {
 // The angle the steering aid gives the wheels (Vehicle::steerAssist), from the tyres of the steered wheels on the
 // ground. A vehicle with its wheels in line narrows its own steering (the bike family).
 float WheeledFamily::aided_angle(const World& world, const Rig& rig, const Vehicle& v, float speed, float side) {
-    if (!(v.steerAssist > 0.0f)) return v.steeringAngle;
+    // The handbrake turns the vehicle on purpose: the more it is pulled, the less the aid corrects.
+    const float strength = v.steerAssist * (1.0f - unit01(v.handbrake));
+    if (!(strength > 0.0f)) return v.steeringAngle;
     bool inLine = true;
     float grip = 0.0f, peak = 0.0f;
     int count = 0;
@@ -316,7 +318,7 @@ float WheeledFamily::aided_angle(const World& world, const Rig& rig, const Vehic
     if (inLine || count == 0) return v.steeringAngle;
     const float each = 1.0f / static_cast<float>(count);
     return steer_assist(v.steeringAngle, speed, side, rig.wheelbase, grip * each, peak * each, v.maxSteerAngle,
-                        v.steerAssist);
+                        strength);
 }
 
 void WheeledFamily::before_step(const VehicleContext& context, std::vector<WheelConstraint>& wheels) {
@@ -327,13 +329,28 @@ void WheeledFamily::before_step(const VehicleContext& context, std::vector<Wheel
     std::vector<Entity> vehicles;
     world.each<Vehicle>([&](Entity e, Vehicle&) { vehicles.push_back(e); });
     std::sort(vehicles.begin(), vehicles.end(), [&](Entity a, Entity b) { return read.id_of(a) < read.id_of(b); });
+    const auto resting = [&](Entity e) {  // what is not simulated has no aid at work
+        const Vehicle& v = *read.get<Vehicle>(e);
+        if (!v.absActive && !v.tractionActive && !v.stabilityActive && !v.steerAssistActive) return;
+        Vehicle& out = *world.get<Vehicle>(e);
+        out.absActive = out.tractionActive = out.stabilityActive = out.steerAssistActive = false;
+    };
     for (const Entity e : vehicles) {
-        if (!read.active_in_hierarchy(e)) continue;
+        if (!read.active_in_hierarchy(e)) {
+            resting(e);
+            continue;
+        }
         const RigidBody3D* body = read.get<RigidBody3D>(e);
-        if (!body || body->type != BodyType::Dynamic) continue;
+        if (!body || body->type != BodyType::Dynamic) {
+            resting(e);
+            continue;
+        }
         Run run;
         run.chassis = e;
-        if (!build_rig(read, e, *read.get<Vehicle>(e), context.dt, run.rig)) continue;
+        if (!build_rig(read, e, *read.get<Vehicle>(e), context.dt, run.rig)) {
+            resting(e);
+            continue;
+        }
         drive(context, run, wheels);
         runs_.push_back(std::move(run));
     }
@@ -541,7 +558,7 @@ void WheeledFamily::drive(const VehicleContext& context, Run& run, std::vector<W
         c.tyre = tyre;
         const float peak = tyre_curve_peak(tyre.longitudinal);
         const bool held = m.slot.handbrake && handbrake > 0.0f;  // the handbrake is there to lock
-        c.antiLockSlip = held ? 0.0f : assist_slip_limit(peak, v.abs);
+        c.antiLockSlip = held || pedals.brake <= 0.0f ? 0.0f : assist_slip_limit(peak, v.abs);
         c.tractionSlip = assist_slip_limit(peak, v.tractionControl);
         c.nominalLoad = m.cornerMass * kVehicleGravity;
         c.grip = std::max(finite_or_zero(w.surfaceGrip), 0.0f) * std::max(finite_or_zero(w.tyreGrip), 0.0f) *

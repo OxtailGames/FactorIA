@@ -6,6 +6,7 @@
 #include <cmath>
 #include <memory>
 #include <span>
+#include <vector>
 
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
@@ -28,7 +29,7 @@ float unit(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f
 // The vehicle's axes in the world and what its constraints say about its shape.
 struct Frame {
     Vec3 forward, up, right;
-    float front = 0.0f, rear = 0.0f, left = 0.0f, far = 0.0f;  // the extent of its wheels in its own axes
+    float front = 0.0f, rear = 0.0f, leftmost = 0.0f, rightmost = 0.0f;  // the extent of its wheels in its own axes
 };
 
 Frame frame_of(const World& world, Entity e, std::span<const WheelConstraint> wheels) {
@@ -38,14 +39,26 @@ Frame frame_of(const World& world, Entity e, std::span<const WheelConstraint> wh
     f.up = normalize(m.transform_dir({0, 1, 0}));
     f.right = normalize(m.transform_dir({1, 0, 0}));
     f.front = f.rear = wheels.front().anchor.z;
-    f.left = f.far = wheels.front().anchor.x;
+    f.leftmost = f.rightmost = wheels.front().anchor.x;
     for (const WheelConstraint& c : wheels) {
         f.front = std::min(f.front, c.anchor.z);
         f.rear = std::max(f.rear, c.anchor.z);
-        f.left = std::min(f.left, c.anchor.x);
-        f.far = std::max(f.far, c.anchor.x);
+        f.leftmost = std::min(f.leftmost, c.anchor.x);
+        f.rightmost = std::max(f.rightmost, c.anchor.x);
     }
     return f;
+}
+
+// The distance its steering angle works over: from the line it turns about to the steered wheels, which is half the
+// distance between the axles when they all steer. 0 when none steers.
+float steering_base(const World& world, const Vehicle& v, std::span<const WheelConstraint> wheels) {
+    std::vector<WheelPlacement> places;
+    places.reserve(wheels.size());
+    for (const WheelConstraint& c : wheels) {
+        const Wheel* w = world.get<Wheel>(c.wheel);
+        if (w) places.push_back({c.anchor.x, c.anchor.z, w->axle, w->steered, w->driven, w->handbrake});
+    }
+    return steering_geometry(places, wheel_layout(places, v.drive)).wheelbase;
 }
 
 // Brakes one wheel and takes engine torque away when the vehicle turns more or less than its steering asks. True when
@@ -54,8 +67,11 @@ bool stabilise(const World& world, const Vehicle& v, const RigidBody3D& body, co
                std::span<WheelConstraint> wheels) {
     // Not on what has no engine (a trailer follows what pulls it), a bike, or a driver sliding on the handbrake.
     if (!(v.stability > 0.0f) || v.torqueCurve.empty() || v.handbrake > 0.0f) return false;
-    const float wheelbase = f.rear - f.front, speed = dot(body.velocity, f.forward);
-    if (!(speed >= kStabilitySpeed) || f.up.y < 0.5f || wheelbase < 0.3f || f.far - f.left < 0.2f) return false;
+    const float speed = dot(body.velocity, f.forward);
+    if (!(speed >= kStabilitySpeed) || f.up.y < 0.5f || f.rear - f.front < 0.3f || f.rightmost - f.leftmost < 0.2f)
+        return false;
+    const float wheelbase = steering_base(world, v, wheels);
+    if (wheelbase < 0.1f) return false;
     int grounded = 0;
     float mu = 0.0f;
     for (const WheelConstraint& c : wheels) {
@@ -101,7 +117,7 @@ bool stabilise(const World& world, const Vehicle& v, const RigidBody3D& body, co
     return true;
 }
 
-// With nothing under it the throttle pitches the nose down, the brake lifts it and the steering turns it.
+// With no wheel on the ground the throttle pitches the nose down, the brake lifts it and the steering turns it.
 void steer_in_the_air(const VehicleContext& context, Entity e, const Vehicle& v, const RigidBody3D& body,
                       const Frame& f) {
     if (!(v.airControl > 0.0f) || !(v.airTime > 0.1f)) return;
@@ -109,14 +125,16 @@ void steer_in_the_air(const VehicleContext& context, Entity e, const Vehicle& v,
     const float turn = std::isfinite(v.steerInput) ? std::clamp(v.steerInput, -1.0f, 1.0f) : 0.0f;
     if (pitch == 0.0f && turn == 0.0f) return;
     const float mass = std::isfinite(body.mass) ? std::max(body.mass, 0.001f) : 1.0f;
-    const float length2 = (f.rear - f.front) * (f.rear - f.front), width2 = (f.far - f.left) * (f.far - f.left);
+    const float length2 = (f.rear - f.front) * (f.rear - f.front),
+                width2 = (f.rightmost - f.leftmost) * (f.rightmost - f.leftmost);
+    // The inertia is that of a body a little longer than its wheels, so the same rate suits a toy and a lorry.
     const Vec3 omega = body.angularVelocity * radians(1.0f);
     Vec3 torque{};
     if (pitch != 0.0f)
-        torque = f.right * (mass * (length2 + 1.0f) / 8.0f * 5.0f * (pitch * kAirRate - dot(omega, f.right)));
+        torque = f.right * (mass * 1.3f * length2 / 8.0f * 5.0f * (pitch * kAirRate - dot(omega, f.right)));
     if (turn != 0.0f)
         torque =
-            torque + f.up * (mass * (length2 + width2 + 1.0f) / 8.0f * 5.0f * (-turn * kAirRate - dot(omega, f.up)));
+            torque + f.up * (mass * 1.3f * (length2 + width2) / 8.0f * 5.0f * (-turn * kAirRate - dot(omega, f.up)));
     context.physics.apply_torque(context.world, e, torque * unit(v.airControl));
 }
 

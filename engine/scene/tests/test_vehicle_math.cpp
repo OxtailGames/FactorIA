@@ -514,6 +514,7 @@ TEST_CASE("vehicle math: driving aids, the keys' ramp, the slip limit and the st
     CHECK(keys_ramp(0.0f, 0.6f, 4.0f, 8.0f, 0.1f) == 0.6f);
     CHECK(keys_ramp(0.0f, 1.0f, 0.0f, 8.0f, 0.1f) == 1.0f);  // no rate, no ramp
     CHECK(keys_ramp(1.0f, 0.0f, 4.0f, 0.0f, 0.1f) == 0.0f);
+    CHECK(keys_ramp(-1.0f, 1.0f, 4.0f, 0.0f, 0.1f) == near_to(0.4));  // lets go at once, then rises
 
     CHECK(assist_slip_limit(0.1f, 0.0f) == 0.0f);
     CHECK(assist_slip_limit(0.1f, kNaN) == 0.0f);
@@ -528,6 +529,9 @@ TEST_CASE("vehicle math: driving aids, the keys' ramp, the slip limit and the st
     CHECK(steer_assist(33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(9.623));
     CHECK(steer_assist(-33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(-9.623));
     CHECK(steer_assist(33.0f, 30.0f, 0.0f, 2.6f, 1.0f, 8.0f, 35.0f, 0.5f) == near_to(21.31));
+    // It comes in without a jump.
+    CHECK(steer_assist(33.0f, 5.0f, 3.0f, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == 33.0f);
+    CHECK(std::fabs(steer_assist(35.0f, 5.05f, 0.0f, 1.0f, 0.3f, 8.0f, 35.0f, 1.0f) - 35.0f) < 1.0f);
     // Sliding at 20 degrees to the right: the 12 past the peak are steered into it.
     const float side = 30.0f * std::tan(20.0f * 3.14159265f / 180.0f);
     CHECK(steer_assist(0.0f, 30.0f, side, 2.6f, 1.0f, 8.0f, 35.0f, 1.0f) == near_to(12.0));

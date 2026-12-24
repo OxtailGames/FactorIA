@@ -67,7 +67,7 @@ Json car_node(const Car& car) {
     const double height = car.comHeight > 0.0f ? car.comHeight : preset->comHeight;
 
     Json vehicle = tuning.vehicle;
-    // These cases measure the car without the feel's driving aids (vehicle_assist_tests.cpp measures those).
+    // These cases measure the car without the feel's driving aids ("vehicle aids: ..." below measure those).
     vehicle.update(Json::parse(
         R"({"abs":0,"tractionControl":0,"stability":0,"steerAssist":0,"airControl":0,"steerRise":0,"steerFall":0})"));
     vehicle.update(car.vehicle);
@@ -1154,6 +1154,121 @@ TEST_CASE("vehicle aids: an aid with nothing to do changes nothing, and a bike's
     const Vec3 a = bike(1.0f), b = bike(0.0f);
     CHECK(a.x == b.x);
     CHECK(a.z == b.z);
+}
+
+// The fields a feel writes, for car_node, which leaves them out.
+Json feel_aids(const char* feel) {
+    const VehicleTuning tuning = vehicle_tuning(*find_vehicle_preset("cityCar"), *find_vehicle_feel(feel), 1.0, 1.0);
+    Json aids = Json::object();
+    for (const char* key :
+         {"abs", "tractionControl", "stability", "steerAssist", "airControl", "steerRise", "steerFall"})
+        if (tuning.vehicle.contains(key)) aids[key] = tuning.vehicle[key];
+    return aids;
+}
+
+TEST_CASE("vehicle aids: every preset drives, bends and stops with the aids of the balanced feel") {
+    for (const VehiclePreset& preset : vehicle_presets()) {
+        CAPTURE(preset.name);
+        if (preset.track <= 0.0f) continue;  // a bike limits its own steering
+        Car spec;
+        spec.preset = preset.name;
+        spec.vehicle = feel_aids("balanced");
+        REQUIRE(spec.vehicle["stability"] == 0.5);
+        Drive d({ground_node(), car_node(spec)});
+        d.seconds(1.0f);
+        d.car().throttle = 1.0f;
+        for (int i = 0; i < 60 * 60 && d.speed() < 15.0f; ++i) d.step();
+        CHECK(d.speed() >= 15.0f);
+        // A steady bend the tyres hold easily: the aids stay out of it.
+        d.car().throttle = 0.2f;
+        d.car().steer = 0.15f;
+        d.seconds(1.5f);
+        const float was = heading(d);
+        int acting = 0;
+        float least = 1.0f;
+        for (int i = 0; i < 60; ++i) {
+            d.step();
+            acting += d.car().stabilityActive ? 1 : 0;
+            least = std::min(least, d.up().y);
+        }
+        CHECK(acting == 0);
+        CHECK(std::fabs(heading(d) - was) > 1.0f);
+        CHECK(least > 0.97f);
+        // A swerve at full lock and a hard stop: upright, not spun, and at rest.
+        float worst = 0.0f;
+        d.car().steer = 1.0f;
+        for (int i = 0; i < 40; ++i) d.step(), worst = std::max(worst, sideslip(d));
+        d.car().steer = 0.0f;
+        d.car().throttle = 0.0f;
+        d.car().brake = 1.0f;
+        for (int i = 0; i < 60 * 10 && d.ground_speed() > 0.3f; ++i) {
+            d.step();
+            if (d.ground_speed() > 4.0f) worst = std::max(worst, sideslip(d));
+        }
+        CHECK(d.ground_speed() <= 0.3f);
+        CHECK(worst < 45.0f);
+        CHECK(d.up().y > 0.99f);
+    }
+}
+
+TEST_CASE("vehicle aids: stability control reads the steering of four steered wheels and of three axles") {
+    const auto acting = [](const char* preset, bool allSteer) {
+        Car spec;
+        spec.preset = preset;
+        spec.vehicle = Json::object({{"stability", 1}});
+        Json node = car_node(spec);
+        if (allSteer)
+            for (Json& child : node["children"]) child["components"]["Wheel"]["steered"] = "yes";
+        Drive d({ground_node(), node});
+        d.seconds(1.0f);
+        const int wheels = static_cast<int>(node["children"].size());
+        d.body().velocity = {0, 0, -12.0f};
+        for (int i = 0; i < wheels; ++i) d.wheel(i).angularSpeed = 12.0f / d.wheel(i).radius;
+        d.car().throttle = 0.2f;
+        d.car().steer = 0.2f;
+        d.seconds(1.5f);
+        const float was = heading(d);
+        int count = 0;
+        for (int i = 0; i < 60; ++i) d.step(), count += d.car().stabilityActive ? 1 : 0;
+        CHECK(std::fabs(heading(d) - was) > 3.0f);
+        return count;
+    };
+    CHECK(acting("cityCar", false) == 0);
+    CHECK(acting("cityCar", true) == 0);
+    CHECK(acting("lorry", false) == 0);
+}
+
+TEST_CASE("vehicle aids: the handbrake still turns a car round with the aids on") {
+    for (const char* feel : {"balanced", "arcade"}) {
+        CAPTURE(std::string(feel));
+        Car spec;
+        spec.vehicle = feel_aids(feel);
+        Drive d({ground_node(), car_node(spec)});
+        d.seconds(1.0f);
+        launch(d, 16.0f);
+        d.car().steer = 0.999f;
+        d.car().handbrake = 1.0f;
+        float slide = 0.0f;
+        for (int i = 0; i < 90; ++i) d.step(), slide = std::max(slide, sideslip(d));
+        CHECK(slide > 40.0f);
+        CHECK_FALSE(d.car().steerAssistActive);
+    }
+}
+
+TEST_CASE("vehicle aids: nothing acts on a vehicle that stopped being simulated") {
+    Car spec;
+    spec.vehicle = Json::object({{"abs", 1}});
+    spec.wheel = Json::object({{"brakeTorque", 6000}});
+    Drive d({ground_node(), car_node(spec)});
+    d.seconds(1.0f);
+    launch(d, 25.0f);
+    CHECK_FALSE(d.car().absActive);  // no pedal, no ABS
+    d.car().brake = 1.0f;
+    for (int i = 0; i < 60 && !d.car().absActive; ++i) d.step();
+    REQUIRE(d.car().absActive);
+    d.world().set_active(d.find("car"), false);
+    d.step(2);
+    CHECK_FALSE(d.car().absActive);
 }
 
 TEST_CASE("vehicle aids: the same state hash with 0, 1 and 8 job threads") {

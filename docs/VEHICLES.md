@@ -222,8 +222,8 @@ with no wheel on the ground.
 | `abs` | 1 | 1 | 0 | A braked wheel is not slowed past a slip: the tyre's peak at 1, up to a locked wheel towards 0 |
 | `tractionControl` | 1 | 0.6 | 0 | The same limit for a wheel the engine drives, so it does not spin |
 | `stability` | 1 | 0.5 | 0 | It brakes one wheel and cuts the engine: an outer front one when the vehicle turns more than the steering asks or slides, an inner rear one when it turns less |
-| `steerAssist` | 1 | 0.5 | 0 | Above 5 m/s it gives no more lock than the tyres hold at that speed, and steers into a slide |
-| `airControl` | 0.6 | 0 | 0 | In the air the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle |
+| `steerAssist` | 1 | 0.5 | 0 | Above 5 m/s (whole from 8) it gives no more lock than the tyres hold at that speed, and steers into a slide |
+| `airControl` | 0.6 | 0 | 0 | In the air the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same way |
 | `steerRise` | 5 | 3.5 | 0 | Keys: how fast full lock is taken up, per second (0 = at once) |
 | `steerFall` | 8 | 6 | 0 | Keys: how fast it is let go, per second (0 = at once) |
 
@@ -235,7 +235,7 @@ A vehicle node written by hand has them all at 0; `vehicle.create` and `vehicle.
   it. A trailer takes the pedals of what pulls it, and its own `abs` covers its brakes.
 - **Stability control** acts going forwards above 5 m/s with two or more wheels on the ground, not on the handbrake. It
   does nothing on a vehicle without an engine (a trailer) or with its wheels in line (a bike).
-- **Steering aid.** It does not apply to a vehicle with its wheels in line: a bike limits its own steering ("Motorbikes").
+- **Steering aid.** The handbrake takes it away as far as it is pulled, so a handbrake turn has the whole lock. It does not apply to a vehicle with its wheels in line: a bike limits its own steering ("Motorbikes").
 - **Keys and sticks.** `steer` of exactly -1, 0 or 1 is a key: `Vehicle.steerInput` moves towards it at `steerRise` or
   `steerFall`. Any other value is a stick and is taken as it is. It is the same for `inputActions`, scripts and
   `vehicle.set`, and both reach the same lock. A stick pushed to its end reads 1 and is ramped as a key is. The wheels

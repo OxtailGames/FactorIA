@@ -592,7 +592,8 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 1)
         .field("airControl", &Vehicle::airControl,
                "Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose "
-               "down, the brake lifts it and the steering turns the vehicle.")
+               "down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same "
+               "way.")
         .range(0, 1)
         .field("steerRise", &Vehicle::steerRise,
                "Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). "
