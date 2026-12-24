@@ -363,7 +363,8 @@ void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints) {
     world.get<MeshRenderer>(entity)->mesh = id;
 }
 
-std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, const Json& overrides, int side) {
+std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, const Json& overrides, int side,
+                                               std::vector<std::string>* problems) {
     std::array<int, xr::kHandJoints> out;
     out.fill(-1);
     std::array<bool, xr::kHandJoints> sided{};
@@ -378,10 +379,25 @@ std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, co
     }
     if (!overrides.is_object()) return out;
     for (const auto& [name, value] : overrides.items()) {
-        if (!value.is_string()) continue;
-        for (int j = 0; j < xr::kHandJoints; ++j)
-            if (xr::hand_joint_name(j) == name)
-                out[static_cast<std::size_t>(j)] = find_bone_node(skeleton, value.get<std::string>());
+        int joint = 0;
+        while (joint < xr::kHandJoints && xr::hand_joint_name(joint) != name) ++joint;
+        if (joint == xr::kHandJoints) {
+            if (!problems) continue;
+            std::vector<std::string> joints;
+            for (int j = 0; j < xr::kHandJoints; ++j) joints.emplace_back(xr::hand_joint_name(j));
+            problems->push_back("bones: '" + name + "' is no joint of a hand. " + did_you_mean(name, joints));
+            continue;
+        }
+        const std::string bone = value.is_string() ? value.get<std::string>() : std::string();
+        if (const int node = find_bone_node(skeleton, bone); node >= 0) {
+            out[static_cast<std::size_t>(joint)] = node;
+        } else if (problems) {
+            std::vector<std::string> nodes;
+            for (const SkelNode& n : skeleton.nodes) nodes.push_back(n.name);
+            problems->push_back("bones: '" + name + "' names " + (value.is_string() ? "'" + bone + "'" : value.dump()) +
+                                ", which the model '" + skeleton.path + "' has no bone called. " +
+                                did_you_mean(bone, nodes));
+        }
     }
     return out;
 }
@@ -399,7 +415,13 @@ void xr_pose_hands(World& world, const xr::Tracking& tracking) {
         xr::HandJoints joints;
         if (!under || !xr_hand_joints(tracking, *hand, joints)) continue;
         const SkeletonAsset& skeleton = *animator->rt.skeleton;
-        const auto map = xr_hand_bones(skeleton, hand->bones, hand->hand == XrSide::Left ? 0 : 1);
+        // What is wrong with `bones` is said once for each value of it.
+        const bool unchecked = hand->bones != hand->checkedBones;
+        std::vector<std::string> problems;
+        const auto map = xr_hand_bones(skeleton, hand->bones, hand->hand == XrSide::Left ? 0 : 1,
+                                       unchecked ? &problems : nullptr);
+        if (unchecked) hand->checkedBones = hand->bones;
+        for (const std::string& problem : problems) FA_WARN("xr", "XRHand '{}': {}", world.id_of(e), problem);
         Pose pose =
             animator->rt.pose.rotation.size() == skeleton.nodes.size() ? animator->rt.pose : rest_pose(skeleton);
         if (pose_hand(skeleton, map, from_wrist(joints), pose)) {

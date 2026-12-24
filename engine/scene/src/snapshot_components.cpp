@@ -107,6 +107,7 @@ ComponentStates register_states() {
     Registration<XRHand>(s, "XRHand")
         .keep<&XRHand::laid>("laid")
         .keep<&XRHand::meshVersion>("meshVersion")
+        .keep<&XRHand::checkedBones>("checkedBones")
         .member<&XRHand::warned>("warned")
         .member<&XRHand::placed>("placed")
         .member<&XRHand::hiddenByXr>("hiddenByXr")

@@ -56,6 +56,7 @@ struct XRHand {
     std::vector<float> laid;
     std::uint64_t meshVersion = 0;
     bool warned = false;
+    Json checkedBones;    // the `bones` whose mistakes have been said
     bool placed = false;  // as XRTracked's
     bool hiddenByXr = false;
     // Whether the capsule hand's MeshRenderer is one the engine added, and else the mesh the entity's own one had.

@@ -3,6 +3,8 @@
 #pragma once
 
 #include <array>
+#include <string>
+#include <vector>
 
 #include "fa/core/reflect.h"
 #include "fa/core/types.h"
@@ -26,7 +28,9 @@ void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints);
 void xr_pose_hands(World& world, const xr::Tracking& tracking);
 
 // The node of `skeleton` that follows each joint, -1 where none does: what `overrides` (XRHand.bones) names, else what
-// the node names say for that side (0 left, 1 right).
-std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, const Json& overrides, int side);
+// the node names say for that side (0 left, 1 right). An override that names no joint or no bone changes nothing and is
+// said in `problems`.
+std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, const Json& overrides, int side,
+                                               std::vector<std::string>* problems = nullptr);
 
 }  // namespace fa

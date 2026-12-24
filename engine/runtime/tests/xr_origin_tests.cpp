@@ -1195,6 +1195,16 @@ TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever wa
     CHECK(map[6] == -1);                                               // no metacarpals in this rig
     CHECK(xr_hand_bones(sk, Json::object(), 0)[1] == -1);              // a right hand's bones
     CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);  // what the game says wins
+    // A joint or a bone that does not exist changes nothing that was found, and is said with what was meant.
+    std::vector<std::string> problems;
+    const auto kept = xr_hand_bones(
+        sk, Json{{"indexProximal", "mixamorig:RightHandIndx1"}, {"wrsit", "Armature"}}, 1, &problems);
+    CHECK(kept == map);
+    REQUIRE(problems.size() == 2);
+    CHECK(problems[0].find("'indexProximal' names 'mixamorig:RightHandIndx1'") != std::string::npos);
+    CHECK(problems[0].find("Did you mean 'mixamorig:RightHandIndex1'") != std::string::npos);
+    CHECK(problems[1].find("'wrsit' is no joint") != std::string::npos);
+    CHECK(problems[1].find("Did you mean 'wrist'") != std::string::npos);
     const std::vector<Mat4> globals = pose_globals(sk, an->rt.pose);
     const auto at = [&](int node) { return globals[static_cast<std::size_t>(node)].translation(); };
     // The wrist bone is at the entity, which is at the tracked wrist.
