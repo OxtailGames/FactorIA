@@ -71,7 +71,7 @@ inline NetworkPolicy project_network(const stdfs::path& dir) {
 
 // What an Apple system tells the player when a game with network.lan first looks on the local network.
 inline std::string local_network_reason(const NetworkPolicy& network) {
-    return network.purpose.empty() ? "Finds players of this game on your local network." : network.purpose;
+    return network.lanPurpose.empty() ? "Finds players of this game on your local network." : network.lanPurpose;
 }
 
 struct Project {

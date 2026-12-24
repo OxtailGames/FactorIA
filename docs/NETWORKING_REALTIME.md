@@ -205,11 +205,22 @@ In `factoria.json`, a game that does this says so:
 ```
 
 That makes an Android export ask for `INTERNET` and `CHANGE_WIFI_MULTICAST_STATE`, and an iOS or macOS export say why the
-game looks on the local network (`NSLocalNetworkUsageDescription`: `network.purpose` when there is one). On iOS it also
+game looks on the local network (`NSLocalNetworkUsageDescription`: `network.lanPurpose`, or "Finds players of this game
+on your local network."; `network.purpose` belongs to the privacy policy and is not used). For the Mac App Store
+`sign.macos` adds the sandbox entitlements `com.apple.security.network.client` and `.server`; without them a sandboxed
+app finds nobody and says nothing about it. On iOS it also
 asks for the entitlement `com.apple.developer.networking.multicast`, which Apple grants on request for one App ID: a
 device build signed without the grant fails. `"lanIosMulticast": false` leaves it out, and then an iOS device neither
 finds nor is found (a player can still type an address or a relay code). Guest networks and some routers stop multicast
 and broadcast between devices: offer a way in by address or code too. A web build cannot do any of this.
+
+**Android 17.** An app with `export.android.targetSdk` 37 or higher may not touch the local network until the player
+allows it (the permission `ACCESS_LOCAL_NETWORK`, shown with the other "nearby devices" permissions). With `network.lan`
+the export declares it, and on an Android 17 device `Host::open` and `Browser::open` show the system's dialog when it is
+not granted. They do not wait for the answer. If the player says no, the list stays empty, nobody finds the host, and a
+connection to an address of the local network fails too; a connection over the internet, such as through a relay,
+still works. A game that connects to a machine of the local network by its address also needs `network.lan` there. With
+a lower `targetSdk` (the default is 36) Android asks nothing and nothing changes.
 
 ## Seeing and breaking the network
 
@@ -236,8 +247,8 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 
 | Platform | UDP | WebSocket | Relay | LAN discovery | What the game needs |
 |---|---|---|---|---|---|
-| Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen). |
-| Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts` or `network.lan`, otherwise list it in `export.android.permissions`. |
+| Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen): `sign.macos` adds them for `network.hosts` and `network.lan`. |
+| Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts` or `network.lan`, otherwise list it in `export.android.permissions`. The local network with `targetSdk` 37: see "On the local network". |
 | iOS | yes | client and server | UDP or WebSocket | yes, with Apple's grant | Talking to a device on the same network asks the player (`NSLocalNetworkUsageDescription`, written for `network.lan`). |
 | Web | no | client | WebSocket only, always relayed | no | A server or relay reachable by `wss://` when the page is `https`. |
 

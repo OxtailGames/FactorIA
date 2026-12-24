@@ -172,7 +172,7 @@ TEST_CASE("export macos: network.lan says why the game looks on the local networ
     const std::string file = (stdfs::path(proj) / "factoria.json").generic_string();
     auto project = load_json_file(file);
     REQUIRE(project.ok());
-    (*project)["network"] = Json::object({{"lan", true}, {"purpose", "Races friends & family."}});
+    (*project)["network"] = Json::object({{"lan", true}, {"lanPurpose", "Races friends & family."}});
     testing::write_all(file, dump_json(*project));
     auto r = export_project(options_for(proj, tmp, "macos", script_player(tmp)));
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));

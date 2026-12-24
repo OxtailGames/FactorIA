@@ -1677,7 +1677,11 @@
         },
         "lan": {
           "type": "boolean",
-          "description": "The game finds players on the local network (docs/NETWORKING_REALTIME.md, \"On the local network\"): an Android export gets INTERNET and CHANGE_WIFI_MULTICAST_STATE, an iOS export NSLocalNetworkUsageDescription (`purpose` when given) and the multicast entitlement, a macOS export NSLocalNetworkUsageDescription. `hosts` may then be left out."
+          "description": "The game finds players on the local network (docs/NETWORKING_REALTIME.md, \"On the local network\"): an Android export gets INTERNET and CHANGE_WIFI_MULTICAST_STATE (and ACCESS_LOCAL_NETWORK with targetSdk 37), an iOS export NSLocalNetworkUsageDescription (`lanPurpose`) and the multicast entitlement, a macOS export NSLocalNetworkUsageDescription, and sign.macos for the Mac App Store the sandbox's network client and server entitlements. `hosts` may then be left out."
+        },
+        "lanPurpose": {
+          "type": "string",
+          "description": "With `lan`: what an iPhone, iPad or Mac tells the player when the game first looks on the local network (NSLocalNetworkUsageDescription). Default: \"Finds players of this game on your local network.\" (`purpose` is for the privacy policy and is not used here)."
         },
         "lanIosMulticast": {
           "type": "boolean",
@@ -2437,7 +2441,7 @@
             },
             "entitlements": {
               "type": "object",
-              "description": "Sandbox capabilities the game needs beyond the default, added to the entitlements of the Mac App Store signature (sign.macos with distribution \"appStore\"): {\"com.apple.security.network.client\": true} lets the game open network connections. The default is only com.apple.security.app-sandbox (the player's save folder, log, screenshots, gamepads, audio and opening links need nothing else); the entitlements of the native plugins are added on top. Values are true/false, a string, a whole number or an array of strings. Keys that FactorIA sets itself (the sandbox, the application and team identifiers) are not allowed. Default: none. See docs/EXPORTING.md, \"Mac App Store\".",
+              "description": "Sandbox capabilities the game needs beyond the default, added to the entitlements of the Mac App Store signature (sign.macos with distribution \"appStore\"): {\"com.apple.security.network.client\": true} lets the game open network connections. The default is only com.apple.security.app-sandbox (the player's save folder, log, screenshots, gamepads, audio and opening links need nothing else); the entitlements of the native plugins are added on top. Values are true/false, a string, a whole number or an array of strings. sign.macos adds com.apple.security.network.client itself when factoria.json declares network.hosts or network.lan, and com.apple.security.network.server with network.lan; a value here wins over those. Keys that FactorIA sets itself (the sandbox, the application and team identifiers) are not allowed. Default: none. See docs/EXPORTING.md, \"Mac App Store\".",
               "additionalProperties": {
                 "anyOf": [
                   {

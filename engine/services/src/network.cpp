@@ -132,12 +132,12 @@ NetworkParse parse_network(const Json& section) {
                 "List the hosts http.fetch may call (docs/NETWORKING.md).");
         return std::move(p.out);
     }
-    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanIosMulticast"};
+    const std::vector<std::string> known = {"hosts", "purpose", "lan", "lanPurpose", "lanIosMulticast"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
                 "unknown key " + in_quotes(it.key()) +
-                    "; the keys here are \"hosts\", \"purpose\", \"lan\" and \"lanIosMulticast\"",
+                    "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\" and \"lanIosMulticast\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
@@ -146,6 +146,13 @@ NetworkParse parse_network(const Json& section) {
                     "One sentence for the privacy notice: \"Daily challenge and online leaderboard.\"");
         else
             p.out.policy.purpose = it->get<std::string>();
+    }
+    if (auto it = section.find("lanPurpose"); it != section.end()) {
+        if (!it->is_string())
+            p.issue("/network/lanPurpose", "must be a string, got " + describe_json_value(*it),
+                    "One sentence the player reads: \"Finds your friends' games on this Wi-Fi.\"");
+        else
+            p.out.policy.lanPurpose = it->get<std::string>();
     }
     for (const char* key : {"lan", "lanIosMulticast"}) {
         const auto it = section.find(key);

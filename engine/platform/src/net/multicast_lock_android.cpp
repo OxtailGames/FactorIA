@@ -1,5 +1,7 @@
-// The Wi-Fi multicast lock, through the activity's JavaVM.
+// The Wi-Fi multicast lock and the local network permission, through the activity's JavaVM.
 #if defined(__ANDROID__)
+
+#include <android/api-level.h>
 
 #include "../android_jni.h"
 #include "fa/core/log.h"
@@ -53,6 +55,35 @@ std::shared_ptr<void> multicast_lock() {
         at->DeleteLocalRef(lockClass);
         at->DeleteGlobalRef(lockObject);
     });
+}
+
+void ask_local_network_permission() {
+    if (android_get_device_api_level() < 37) return;
+    JNIEnv* env = android_thread_env();
+    const ANativeActivity* activity = android_activity();
+    if (!env || !activity || env->PushLocalFrame(16) != 0) {
+        if (env) env->ExceptionClear();
+        return;
+    }
+    const auto failed = [env] { return android_clear_exception(env); };
+    jclass activityClass = env->GetObjectClass(activity->clazz);
+    jstring name = env->NewStringUTF("android.permission.ACCESS_LOCAL_NETWORK");
+    jmethodID check = failed() || !name
+                          ? nullptr
+                          : env->GetMethodID(activityClass, "checkSelfPermission", "(Ljava/lang/String;)I");
+    const bool granted = !failed() && check && env->CallIntMethod(activity->clazz, check, name) == 0;
+    if (!failed() && check && !granted) {
+        jclass stringClass = env->FindClass("java/lang/String");
+        jobjectArray names = failed() || !stringClass ? nullptr : env->NewObjectArray(1, stringClass, name);
+        jmethodID request =
+            failed() || !names ? nullptr
+                               : env->GetMethodID(activityClass, "requestPermissions", "([Ljava/lang/String;I)V");
+        if (!failed() && request) {
+            env->CallVoidMethod(activity->clazz, request, names, jint(0x4c41));  // nobody reads the answer's code
+            failed();
+        }
+    }
+    env->PopLocalFrame(nullptr);
 }
 
 }  // namespace fa::net::lan

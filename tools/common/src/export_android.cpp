@@ -461,6 +461,8 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     };
     if (a.live || network.lan || network.declared()) ask(internet);
     if (network.lan) ask("android.permission.CHANGE_WIFI_MULTICAST_STATE");  // fa/platform/net/lan.h holds the lock
+    // Android 17 blocks the local network of an app that targets it, until the player allows it (lan.h asks).
+    if (network.lan && s.targetSdk >= 37) ask("android.permission.ACCESS_LOCAL_NETWORK");
     std::string signingProperties;
     if (!a.keystore.empty())
         signingProperties = "# Release signing (export.android.signing in factoria.json). The passwords are NOT stored "

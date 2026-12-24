@@ -502,6 +502,7 @@ Result<std::unique_ptr<Host>> Host::open(std::string_view gameId, const Advert& 
         return make_error("lan: a web build cannot be found on the local network");
     auto host = new_host(gameId, advert);
     if (!host.ok()) return host.error();
+    if (!system.open) ask_local_network_permission();
     if (auto r = (*host)->listen(completed(std::move(system)), port); !r.ok()) return r.error();
     return std::unique_ptr<Host>(std::move(*host));
 }
@@ -519,6 +520,7 @@ Result<std::unique_ptr<Browser>> Browser::open(std::string_view gameId, u16 port
     if (!system.open && !UdpSocket::supported()) return make_error("lan: a web build cannot look on the local network");
     if (auto r = check_game(gameId); !r.ok()) return r.error();
     auto browser = std::make_unique<BrowserImpl>(std::string(gameId));
+    if (!system.open) ask_local_network_permission();
     if (auto r = browser->look(completed(std::move(system)), port); !r.ok()) return r.error();
     return std::unique_ptr<Browser>(std::move(browser));
 }

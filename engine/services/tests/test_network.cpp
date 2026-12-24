@@ -129,6 +129,8 @@ TEST_CASE("network: every problem of the section says where it is and how to fix
         CHECK_FALSE(problems(R"({"lan": true, "lanIosMulticast": false})").policy.lanIosMulticast);
         CHECK_FALSE(problems(R"({"lan": false})").ok());
         CHECK(problems(R"({"lan": "yes"})").issues[0].pointer == "/network/lan");
+        CHECK(problems(R"({"lan": true, "lanPurpose": "Finds friends."})").policy.lanPurpose == "Finds friends.");
+        CHECK(problems(R"({"lan": true, "lanPurpose": 3})").issues[0].pointer == "/network/lanPurpose");
     }
     CHECK(parse_network(Json()).issues.empty());  // no section: no network, nothing to say
     CHECK_FALSE(load_network(Json::parse(R"({"hosts": [3]})")).ok());

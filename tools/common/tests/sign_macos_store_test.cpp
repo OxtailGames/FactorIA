@@ -257,6 +257,37 @@ TEST_CASE("sign.macos appStore dry run: the commands, in order, with the entitle
     CHECK_FALSE(stdfs::exists(g.app / "Contents" / "embedded.provisionprofile"));
 }
 
+TEST_CASE("sign.macos appStore: the sandbox asks for the network the game declares") {
+    const char* client = "com.apple.security.network.client";
+    const char* server = "com.apple.security.network.server";
+    const auto signed_with = [&](const std::string& network, const std::string& macos = {}) {
+        Game g(macos);
+        if (!network.empty()) {
+            auto j = Json::parse(testing::read_all(stdfs::path(g.proj) / "factoria.json"));
+            j["network"] = Json::parse(network);
+            testing::write_all(stdfs::path(g.proj) / "factoria.json", j.dump(2));
+        }
+        SignMacosOptions o = g.options();
+        o.dryRun = true;
+        auto r = sign_macos(o);
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        return r->entitlements;
+    };
+    const Json none = signed_with("");
+    CHECK_FALSE(none.contains(client));
+    CHECK_FALSE(none.contains(server));
+    const Json hosts = signed_with(R"({"hosts": ["api.example.com"], "purpose": "Scores."})");
+    CHECK(hosts.value(client, false));
+    CHECK_FALSE(hosts.contains(server));
+    const Json lan = signed_with(R"({"lan": true})");
+    CHECK(lan.value(client, false));
+    CHECK(lan.value(server, false));
+    // The game's own word wins.
+    const Json off = signed_with(R"({"lan": true})", R"({"entitlements": {"com.apple.security.network.server": false}})");
+    CHECK(off.value(client, false));
+    CHECK_FALSE(off.value(server, true));
+}
+
 TEST_CASE("sign.macos appStore: identities come from the argument, the environment, export.json") {
     Game g;
     SignMacosOptions o = g.options();

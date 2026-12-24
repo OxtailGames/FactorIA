@@ -386,6 +386,21 @@ TEST_CASE("android export: network.lan asks for INTERNET and the multicast permi
     for (const char* permission : {"INTERNET", "CHANGE_WIFI_MULTICAST_STATE"})
         CHECK(manifest.find("<uses-permission android:name=\"android.permission." + std::string(permission) +
                             "\" />") != std::string::npos);
+    CHECK(manifest.find("ACCESS_LOCAL_NETWORK") == std::string::npos);  // the default targetSdk is below Android 17
+}
+
+TEST_CASE("android export: targetSdk 37 with network.lan declares the local network permission") {
+    const std::string permission = "<uses-permission android:name=\"android.permission.ACCESS_LOCAL_NETWORK\" />";
+    for (const bool lan : {true, false}) {
+        CAPTURE(lan);
+        testing::TempDir tmp;
+        const std::string game = make_game(tmp, std::string(R"("export": {"android": {"targetSdk": 37}}, )") +
+                                                    R"("network": {"lan": )" + (lan ? "true" : "false") + "}");
+        auto r = export_project(options(game, tmp, "gradle"));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        const std::string manifest = testing::read_all(stdfs::path(r->outputDir) / "app/src/main/AndroidManifest.xml");
+        CHECK((manifest.find(permission) != std::string::npos) == lan);
+    }
 }
 
 TEST_CASE("android export: INTERNET is requested when the game declares network hosts, and once") {

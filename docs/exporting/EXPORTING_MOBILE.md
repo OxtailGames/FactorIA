@@ -369,8 +369,9 @@ Details in [MOBILE.md](../MOBILE.md).
 ## Finding players on the local network
 
 With `"network": {"lan": true}` in factoria.json ([NETWORKING_REALTIME.md](../NETWORKING_REALTIME.md#on-the-local-network)),
-the Android manifest asks for `INTERNET` and `CHANGE_WIFI_MULTICAST_STATE`, and the iOS `Info.plist` has
-`NSLocalNetworkUsageDescription` (`network.purpose` when set). The iOS app's entitlements get
+the Android manifest asks for `INTERNET` and `CHANGE_WIFI_MULTICAST_STATE` (and, with `export.android.targetSdk` 37 or
+higher, `ACCESS_LOCAL_NETWORK`, which the player is asked for on Android 17), and the iOS `Info.plist` has
+`NSLocalNetworkUsageDescription` (`network.lanPurpose` when set). The iOS app's entitlements get
 `com.apple.developer.networking.multicast`: ask Apple for it for the App ID before a device build, which otherwise fails
 to sign, or set `"lanIosMulticast": false` (an iOS device then neither finds nor is found). A game without `lan` gets
 none of this.

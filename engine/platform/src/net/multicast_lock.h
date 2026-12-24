@@ -1,4 +1,5 @@
-// Android drops what arrives for a multicast group unless the app holds a Wi-Fi multicast lock.
+// What discovery needs from Android: it drops what arrives for a multicast group unless the app holds a Wi-Fi multicast
+// lock, and from Android 17 it blocks the local network of an app that targets it until the player allows it.
 #pragma once
 
 #include <memory>
@@ -11,6 +12,14 @@ namespace fa::net::lan {
 std::shared_ptr<void> multicast_lock();
 #else
 inline std::shared_ptr<void> multicast_lock() { return nullptr; }
+#endif
+
+// Shows Android's dialog for ACCESS_LOCAL_NETWORK when the device has it (Android 17) and it is not granted yet. It does
+// not wait for the answer. An app that does not declare the permission (targetSdk below 37) sees no dialog and needs none.
+#if defined(__ANDROID__)
+void ask_local_network_permission();
+#else
+inline void ask_local_network_permission() {}
 #endif
 
 }  // namespace fa::net::lan
