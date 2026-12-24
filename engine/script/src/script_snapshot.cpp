@@ -65,8 +65,7 @@ namespace {
 Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
     const std::string head = std::string("cannot ") + what + " the scripts: ";
     if (!I.initialized) return Error{head + "they are not initialized", "call ScriptSystem::init first"};
-    if (!I.arena)
-        return Error{head + "the heap is not in an arena", "set FA_SCRIPT_ARENA=1 before the scripts start"};
+    if (!I.arena) return Error{head + "the heap is not in an arena", "set FA_SCRIPT_ARENA=1 before the scripts start"};
     if (I.debugger) return Error{head + "a debugger is attached", "it holds values of the heap: run without it"};
     if (!I.guards.empty() || I.frameDepth != 0) return Error{head + "a script is running", "do it between frames"};
     return {};

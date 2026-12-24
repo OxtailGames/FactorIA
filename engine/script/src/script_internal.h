@@ -129,7 +129,7 @@ struct ScriptSystem::Impl {
     bool useArena = false;
     std::unique_ptr<ScriptArena> arena;
     std::unique_ptr<NavRegistry> navRegistry;  // only with the arena
-    std::uint64_t runtimeSerial = 0;          // tells the images of one runtime from another's
+    std::uint64_t runtimeSerial = 0;           // tells the images of one runtime from another's
     int observerId = -1;
     bool initialized = false;
 

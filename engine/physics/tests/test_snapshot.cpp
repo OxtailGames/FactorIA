@@ -318,8 +318,8 @@ std::uint64_t state_hash(b2WorldId w, Scene& s) {
         h.u(be.moveEvents[i].fellAsleep);
     }
     const b2Counters k = b2World_GetCounters(w);
-    for (const int c : {k.bodyCount, k.shapeCount, k.contactCount, k.jointCount, k.islandCount, k.treeHeight,
-                        k.staticTreeHeight})
+    for (const int c :
+         {k.bodyCount, k.shapeCount, k.contactCount, k.jointCount, k.islandCount, k.treeHeight, k.staticTreeHeight})
         h.u(std::uint64_t(c));
     for (const int c : k.colorCounts) h.u(std::uint64_t(c));
     s.seenBegin += ce.beginCount;
@@ -574,9 +574,11 @@ struct EngineScene {
         RigidBody2D* pv = world.get<RigidBody2D>(platform);
         pv->velocity = {(step / 60) % 2 ? -90.0f : 90.0f, 0};
         if (step % 47 == 0) world.get<RigidBody2D>(rider)->velocity = {0, 300};
-        if (step % 90 == 0) world.get<RigidBody2D>(boxes[static_cast<std::size_t>(step / 90 % 40)])->velocity = {200, 500};
+        if (step % 90 == 0)
+            world.get<RigidBody2D>(boxes[static_cast<std::size_t>(step / 90 % 40)])->velocity = {200, 500};
         if (step == 130)  // several bodies destroyed in one sync
-            for (std::size_t i = 3; i < 40; i += 4) world.remove<Collider2D>(boxes[i]), world.remove<RigidBody2D>(boxes[i]);
+            for (std::size_t i = 3; i < 40; i += 4)
+                world.remove<Collider2D>(boxes[i]), world.remove<RigidBody2D>(boxes[i]);
         if (step == 150) world.remove<Joint2D>(pendulum), world.remove<Joint2D>(spring);
         if (step == 180) world.settings().gravity2D = {120, -700};  // wakes every dynamic body
         if (step == 220)
@@ -653,8 +655,8 @@ struct Components {
     void save(EngineScene& s) {
         entities.clear();
         std::vector<Entity> list = s.boxes;
-        list.insert(list.end(), {s.platform, s.rider, s.pendulum, s.spring, s.slider, s.welded, s.soft,
-                                 s.world.find("jumper")});
+        list.insert(list.end(),
+                    {s.platform, s.rider, s.pendulum, s.spring, s.slider, s.welded, s.soft, s.world.find("jumper")});
         for (const Entity e : list)
             entities.push_back({e, *s.world.get<Transform>(e), copy<RigidBody2D>(s.world, e),
                                 copy<Collider2D>(s.world, e), copy<Joint2D>(s.world, e), copy<SoftBody2D>(s.world, e)});

@@ -239,7 +239,8 @@ void* ScriptArena::reallocate(void* ptr, std::size_t size) {
         c.top = b->end();
         return ptr;
     }
-    if (Block* next = reinterpret_cast<Block*>(b->end()); next->is_free() && have + sizeof(Block) + next->size() >= want) {
+    if (Block* next = reinterpret_cast<Block*>(b->end());
+        next->is_free() && have + sizeof(Block) + next->size() >= want) {
         remove(next);
         b->sizeFlags = have + sizeof(Block) + next->size();
         link_next(b);
@@ -290,7 +291,8 @@ const char* ScriptArena::check() const {
     std::size_t listed = 0;
     for (int fl = 0; fl < kFlCount; ++fl)
         for (int sl = 0; sl < kSlCount; ++sl)
-            for (Block* b = c.heads[fl][sl]; b; b = static_cast<Block*>(reinterpret_cast<FreeLinks*>(b->payload())->next)) {
+            for (Block* b = c.heads[fl][sl]; b;
+                 b = static_cast<Block*>(reinterpret_cast<FreeLinks*>(b->payload())->next)) {
                 int f = 0, s = 0;
                 mapping(b->size(), f, s);
                 if (!b->is_free() || f != fl || s != sl) return "a listed block is in the wrong list";
