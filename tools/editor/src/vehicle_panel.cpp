@@ -1,6 +1,6 @@
 // The Vehicle window and the vehicle overlay of the viewport: graphs of what the shown vehicle does in play, its wheels from
 // above with the grip each one uses, the curves of its engine and tyres, the values that are tuned while driving and the
-// report of vehicle.tune_report (docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle"; the model is vehicle_panel_model.cpp).
+// report of vehicle.tune_report (docs/editor/EDITOR_PANELS_WORLD.md, "Vehicle window"; the model is vehicle_panel_model.cpp).
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

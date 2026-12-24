@@ -44,7 +44,8 @@ constexpr float kGearingProblem = 0.7f;
 
 double rounded(double v, int decimals) {
     if (!std::isfinite(v)) return 0.0;
-    const double scale = std::pow(10.0, decimals);
+    double scale = 1.0;  // no std::pow: a reported value is the same on every platform
+    for (int i = 0; i < decimals; ++i) scale *= 10.0;
     const double r = std::round(v * scale) / scale;
     return r == 0.0 ? 0.0 : r;
 }

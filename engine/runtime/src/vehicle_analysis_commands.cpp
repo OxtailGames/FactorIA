@@ -44,7 +44,8 @@ std::string read_string(const Json& a, const char* key) {
 }
 
 double rounded(double v, int decimals) {
-    const double scale = std::pow(10.0, decimals);
+    double scale = 1.0;  // no std::pow: a reported value is the same on every platform
+    for (int i = 0; i < decimals; ++i) scale *= 10.0;
     const double r = std::round(v * scale) / scale;
     return r == 0.0 || !std::isfinite(r) ? 0.0 : r;
 }
@@ -198,10 +199,6 @@ Json wheels_of(const VehicleRecording& r) {
 }
 
 Json telemetry(Engine::Impl& I, const Json& a) {
-    const Entity e = need_vehicle(I.world, a);
-    VehicleTelemetry& recorder = I.vehicles.telemetry();
-    std::shared_ptr<VehicleRecording> recording = recorder.find(e);
-
     // Read and check everything before anything changes.
     int record = -1;  // -1: not said
     if (has(a, "record")) {
@@ -229,6 +226,8 @@ Json telemetry(Engine::Impl& I, const Json& a) {
     if (!format.empty() && format != "json" && format != "csv")
         throw CommandError("invalid_argument", "/format: expected \"json\" or \"csv\"", "");
     const std::string path = has(a, "path") ? read_string(a, "path") : std::string();
+    // A path outside the project is refused before anything else is looked at (resolve_caller_project_path throws).
+    const std::string full = path.empty() ? std::string() : resolve_caller_project_path(path, "vehicle.telemetry");
     if (!path.empty()) {
         std::string lower = path;
         for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -240,6 +239,12 @@ Json telemetry(Engine::Impl& I, const Json& a) {
             throw CommandError("invalid_argument", "/format: does not match the extension of /path",
                                "Leave `format` out or make them agree.");
         format = csv ? "csv" : "json";
+    }
+
+    const Entity e = need_vehicle(I.world, a);
+    VehicleTelemetry& recorder = I.vehicles.telemetry();
+    std::shared_ptr<VehicleRecording> recording = recorder.find(e);
+    if (!path.empty()) {
         if (!recording || record == 1)
             throw CommandError(
                 "invalid_argument", "/path: nothing is recorded yet to write",
@@ -304,7 +309,6 @@ Json telemetry(Engine::Impl& I, const Json& a) {
                                       {"rows", rows_of(*recording, first, every, columns)}});
             text = file.dump(-1, ' ', false, Json::error_handler_t::replace) + "\n";
         }
-        const std::string full = resolve_caller_project_path(path, "vehicle.telemetry");
         if (const Result<void> written = fs::write_text(full, text); !written.ok())
             throw CommandError("io_error", written.error().message, written.error().hint);
         out["path"] = path;
