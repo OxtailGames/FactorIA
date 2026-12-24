@@ -172,7 +172,7 @@ std::string_view member_after(std::string_view code, std::size_t at) {
 
 // Reads of the wall clock in the code of one module (comments and strings already blanked).
 void scan_wall_clock(const std::string& file, std::string_view code, std::vector<ScriptSnapshotIssue>& out) {
-    const std::string fix = "count time with time.time or the dt of onFixedUpdate; for the calendar use time.today()";
+    const std::string fix = "count time with time.elapsed or the dt of onFixedUpdate; for the calendar date use game.today()";
     for (std::size_t at = 0; at < code.size(); ++at) {
         if (!identifier_char(code[at]) || (at > 0 && identifier_char(code[at - 1]))) continue;
         std::size_t end = at;

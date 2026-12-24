@@ -379,6 +379,45 @@ void spawn(TestHost& h, const std::string& body) {
 std::string logged(TestHost& h) { return run(h, "JSON.stringify(log)"); }
 }  // namespace
 
+TEST_CASE("snapshot: a background load's progress comes again, and the load is not started twice") {
+    struct LoadingHost : TestHost {
+        using TestHost::TestHost;
+        int started = 0;
+        Result<int> background_load_start(int, const std::vector<std::string>&, const Json*) override {
+            return ++started;
+        }
+    } h("snap_loads");
+    h.scripts.set_snapshots(true);
+    h.file("scripts/loader.js",
+           "import { Behaviour, assets } from \"factoria\";\n"
+           "export default class Loader extends Behaviour {\n"
+           "  onFixedUpdate() {\n"
+           "    if (++globalThis.tick !== 3) return;\n"
+           "    assets.preload([\"a.bin\"]).promise.then((r) => log.push(`loaded ${r.bytes} at ${globalThis.tick}`));\n"
+           "  }\n}\n");
+    REQUIRE(h.start());
+    run(h, "globalThis.tick = 0; globalThis.log = []");
+    scripted(h, "loader", "scripts/loader.js");
+    h.scripts.on_scene_loaded();
+    const Json done = Json::parse(R"([{"id":1,"done":1,"total":1,"bytes":10,"finished":true}])");
+
+    ScriptImage before, pending;
+    capture(h, before);  // the load is not asked for yet
+    h.step_frames(4);
+    capture(h, pending);  // asked for, not finished
+    h.scripts.deliver_background_loads(done);
+    h.step_frames(4);
+    const std::string first = logged(h);
+    CHECK(first == R"(["loaded 10 at 4"])");
+    for (const ScriptImage* image : {&pending, &before}) {
+        restore(h, *image);
+        CHECK(logged(h) == "[]");
+        h.step_frames(8);  // nothing is delivered by the host this time
+        CHECK(logged(h) == first);
+        CHECK(h.started == 1);
+    }
+}
+
 TEST_CASE("snapshot: a request made again by a replay is not sent twice; one it does not make is dropped") {
     TestHost h("snap_requests", Json::parse(R"({"platform":{"stats":[{"id":"kills"}]}})"));
     h.scripts.set_snapshots(true);

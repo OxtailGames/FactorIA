@@ -21,7 +21,7 @@ constexpr std::size_t kSmall = 256;  // payloads below this are listed by exact 
 constexpr int kFlShift = 8;          // log2(kSmall)
 constexpr int kFlCount = 40;         // payloads up to 2^47
 constexpr std::size_t kCommitStep = 1u << 20;
-constexpr std::size_t kFloor = 16u << 20;  // the least address space a range is worth
+[[maybe_unused]] constexpr std::size_t kFloor = 16u << 20;  // the least address space a range is worth (not the web)
 constexpr std::size_t kMaxChunks = 512;
 constexpr std::size_t kFree = 1;
 
