@@ -90,6 +90,7 @@ Json RenderStats::to_json() const {
     if (!stereoPasses.empty()) {  // two eyes only: a flat frame answers as before
         out["stereoPasses"] = stereoPasses;
         out["stereoWhy"] = stereoWhy;
+        out["stereoSamples"] = stereoSamples;
     }
     return out;
 }

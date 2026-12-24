@@ -218,6 +218,7 @@ struct ProjectSettings {
         bool handsAsControllers = true;  // a tracked hand's pinch is the trigger and its fist the grip
         bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
         std::string stereo = "auto";     // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
+        int msaa = 1;                    // 1, 2 or 4: samples per pixel of the eyes' images
     };
     XrSettings xr;
     // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.

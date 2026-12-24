@@ -374,6 +374,7 @@ struct RenderStats {
     std::vector<std::string> materialFallbacks;
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
+    int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
     // How many times, since the renderer was made, the 3D scene it builds (one per frame, and one per capture_world of an
     // entity's subtree) had more distinct meshes, textures, materials or pipelines than a sort key holds, so its opaque meshes
     // were sorted by the slower comparator instead. The picture is the same; 0 is normal. Unlike the other counters this one is
@@ -474,6 +475,8 @@ struct StereoView {
     Mat4 panel;
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
     StereoPasses passes = StereoPasses::Auto;
+    // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
+    int samples = 1;
 };
 }  // namespace render
 

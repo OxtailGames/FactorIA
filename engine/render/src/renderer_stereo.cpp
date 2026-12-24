@@ -2,6 +2,8 @@
 // copied into its own image, and one eye cropped into the window's image with the screen-space items over it.
 #include "renderer_impl.h"
 
+#include "postprocess_resolve.h"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -20,6 +22,25 @@ constexpr PostEffect kScreenEffects[] = {
 
 }  // namespace
 
+// With MSAA the eyes keep what needs no copy of the depth (the forward path a tile GPU draws well): the effects that
+// read it are off, said once. (The underwater view's bit only tunes what the engine draws by itself.)
+void Renderer::Impl::drop_depth_effects(PostStack& stack) {
+    std::string off;
+    for (int i = 0; i < kPostEffectCount; ++i) {
+        const PostEffect effect = PostEffect(i);
+        if (effect == PostEffect::Underwater || !post_effect_needs_depth(effect) || !stack.has(effect)) continue;
+        stack.mask &= ~(1u << i);
+        if (!off.empty()) off += ", ";
+        off += post_effect_name(effect);
+    }
+    if (off.empty() || warnedStereoEffects) return;
+    warnedStereoEffects = true;
+    FA_INFO("render",
+            "Two eyes with {}x MSAA: {} read the depth of the scene and are not drawn. Hint: \"xr\": {{\"msaa\": 1}} "
+            "draws them.",
+            gameTarget.samples, off);
+}
+
 void Renderer::set_stereo(const render::StereoView* view) {
     if (!initialized()) return;
     Impl& im = *impl_;
@@ -34,7 +55,9 @@ void Renderer::set_stereo(const render::StereoView* view) {
     render::StereoView v = *view;
     v.width = std::clamp(v.width, kEyeMin, kEyeMax);
     v.height = std::clamp(v.height, kEyeMin, kEyeMax);
-    const bool resize = !im.stereoView || im.stereoView->width != v.width || im.stereoView->height != v.height;
+    v.samples = v.samples >= 4 ? 4 : v.samples >= 2 ? 2 : 1;
+    const bool resize = !im.stereoView || im.stereoView->width != v.width || im.stereoView->height != v.height ||
+                        im.stereoView->samples != v.samples;
     im.stereoView = v;
     if (resize) im.create_targets(im.targetW, im.targetH);
 }
@@ -137,9 +160,11 @@ bool Renderer::Impl::stereo_prepare(World& world) {
         c.up = normalize(headToWorld.transform_dir(e.turn.rotate(Vec3{0, 1, 0})));
         c.forward = normalize(headToWorld.transform_dir(e.turn.rotate(Vec3{0, 0, -1})));
         c.apply_jitter(head.jitterPx, float(physW), float(physH));
-        if (!v.screenEffects && c.postStack) {
+        if (c.postStack) {
             auto stack = std::make_shared<PostStack>(*c.postStack);
-            for (const PostEffect effect : kScreenEffects) stack->mask &= ~(1u << int(effect));
+            if (!v.screenEffects)
+                for (const PostEffect effect : kScreenEffects) stack->mask &= ~(1u << int(effect));
+            if (gameTarget.samples > 1) drop_depth_effects(*stack);
             c.postStack = std::move(stack);
         }
     }

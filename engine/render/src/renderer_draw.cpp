@@ -766,6 +766,7 @@ Renderer::Impl::JobEnv Renderer::Impl::job_env() const {
     e.colorAtt = gameTarget.colorAtt;
     e.resolveAtt = gameTarget.resolveAtt;
     e.depthAtt = gameTarget.depthAtt;
+    e.samples = gameTarget.samples;
     return e;
 }
 
@@ -777,6 +778,8 @@ void Renderer::Impl::set_job_env(const JobEnv& e) {
     gameTarget.colorAtt = e.colorAtt;
     gameTarget.resolveAtt = e.resolveAtt;
     gameTarget.depthAtt = e.depthAtt;
+    gameTarget.samples = gameTarget.format.samples = e.samples;
+    gpu.set_scene_samples(e.samples);
 }
 
 // Declares a CameraView's (or a render target's) camera in the frame graph, drawing into the view's image: the pass(es) of
@@ -792,6 +795,7 @@ void Renderer::Impl::plan_view_job(World& world, Frame& fr, ViewTarget& target, 
     env.colorAtt = target.main.colorAtt;
     env.resolveAtt = target.main.resolveAtt;
     env.depthAtt = target.main.depthAtt;
+    env.samples = target.main.samples;
     set_job_env(env);
     JobImage image;
     image.drawn = graph.import_target(plan.name, target.main.colorAtt.id,
@@ -1043,7 +1047,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     ctx.clearByQuad = fr.wantWorld && fr.cam.clear && ctx.partial && !plan.first;
     ctx.clearByLoad = fr.wantWorld && fr.cam.clear && (plan.first || !ctx.partial);
     ctx.z01 = gpu.depth_zero_to_one();
-    ctx.msaa = gpu.sample_count() > 1;
+    ctx.msaa = gameTarget.samples > 1;
     ctx.doMainPass = fr.wantWorld || !ctx.hudAfterBloom;
     // Every camera that draws the world has its own plan (its stack, its rectangle of the picture); a rectangle with no pixel draws
     // nothing and has none. Bloom and the colour filter are the frame's, from the camera that draws first (ctx.post).
@@ -1635,6 +1639,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         stereoFrame->onePass = why.empty();
         stats.stereoPasses = stereoFrame->onePass ? "onePass" : "twoPass";
         stats.stereoWhy = stereoFrame->onePass ? "both eyes share one pass over the meshes, sky and 2D items" : why;
+        stats.stereoSamples = gameTarget.samples;
     }
     upload_instances(ctx);
     if (plan.eye == 0 && stereoFrame && stereoFrame->onePass) upload_stereo_instances(ctx);
@@ -8661,7 +8666,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
     // the pass) when the screen-space items are drawn into it after, else the resolved image.
     auto game_dst = [&]() {
         return ctx.hudAfterBloom && ctx.msaa
-                   ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                   ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                    : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
     };
     auto custom_slot = [&](PostSlot slot) {
@@ -8689,7 +8694,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             continue;
         const BloomTarget volDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         volFx.add_apply(graph, transient_targets(), gpu, c->postPlan.vol, c->postPlan.volImage, c->postPlan.rect, physW,
                         physH, game, volDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name);
@@ -8702,7 +8707,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             continue;  // the ray traced reflections' own plan, and none were traced
         const BloomTarget ssrDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         ssr.add_passes(graph, transient_targets(), gpu, c->postPlan.ssr, c->postPlan.rect, physW, physH, game,
                        gameTarget.texView, ssrDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name,
@@ -8715,7 +8720,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (!c->postPlan.fogFx.shafts || !c->postPlan.prepass.valid()) continue;
         const BloomTarget fogDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         fogFx.add_passes(graph, transient_targets(), gpu, c->postPlan.fogFx, c->postPlan.rect, physW, physH, game,
                          gameTarget.texView, fogDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name);
@@ -8726,7 +8731,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (!postfx3d_on() || !c->postPlan.underwater.any() || !c->postPlan.prepass.valid()) continue;
         const BloomTarget uwDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         underwaterFx.add_passes(graph, transient_targets(), gpu, c->postPlan.underwater, c->postPlan.rect, physW, physH,
                                 game, gameTarget.texView, uwDst, c->postPlan.prepass, &stats.drawCalls, c->plan.name);
@@ -8739,7 +8744,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (!postfx3d_on() || !c->postPlan.taa.on) continue;
         const BloomTarget taaDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         taa.add_passes(graph, gpu, c->postPlan.taa, c->postPlan.rect, physW, physH, game, gameTarget.texView, taaDst,
                        c->postPlan.prepass, c->postPlan.velocity, c->postPlan.reactive, assets->white()->view,
@@ -8754,7 +8759,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
             continue;
         const BloomTarget fxDst =
             ctx.hudAfterBloom && ctx.msaa
-                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()}
+                ? BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples}
                 : BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};
         sceneFx.add_passes(graph, transient_targets(), gpu, c->postPlan.sceneFx, c->postPlan.rect, physW, physH, game,
                            gameTarget.texView, fxDst, c->postPlan.prepass, c->postPlan.velocity, assets->white()->view,
@@ -8766,7 +8771,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         if (ctx.hudAfterBloom && ctx.msaa) {
             // Glow into the multisampled image (resolved again at the end of the composite pass) so the HUD pass below
             // can load it. Reads the already resolved image of the main pass.
-            dst = BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gpu.sample_count()};
+            dst = BloomTarget{gameTarget.colorAtt, gameTarget.resolveAtt, gameTarget.samples};
         } else {
             // The finished frame: the resolved image when MSAA is on (the main pass already resolved into it).
             dst = BloomTarget{ctx.msaa ? gameTarget.resolveColorAtt : gameTarget.colorAtt, gpu::View{}, 1};

@@ -324,6 +324,14 @@ A picture is drawn in two passes, and says why in `renderStats.stereoWhy` and `x
 prepass is drawn, a material or a 2D shader reads the picture behind it, a sprite outline needs a coverage pass, a
 debug view is on, or the wide image is above the largest texture or cannot be made.
 
+### MSAA
+
+`"xr": {"msaa"}` is the sample count of the game target (and of `stereoWide`) while two eyes are drawn
+(`Impl::game_samples`); pipelines are keyed by the format of the pass, so no other image changes. The multisampled
+samples resolve inside the main pass and are not stored; the resolved image is then copied into the eye's image
+(`eye-copy`), so the headset's swapchain is not the resolve attachment itself. `drop_depth_effects` takes the effects
+that read the depth off the eyes' post stacks, so an MSAA picture needs no depth prepass and stays in one pass.
+
 Not built or not checked:
 
 - No runtime other than the simulated one has been given an image. In particular the engine has not run the headset

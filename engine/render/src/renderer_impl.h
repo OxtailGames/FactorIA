@@ -1130,6 +1130,10 @@ struct Renderer::Impl {
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
     Target stereoWide;                       // one pass: the scene of both eyes side by side, as the game target but twice as wide
     bool warnedStereoPerEye = false;         // one note: a material that one pass draws once per eye
+    bool warnedStereoSamples = false, warnedStereoEffects = false;  // one note each about "xr": {"msaa"}
+    // The samples of the game target: the renderer's own, or the eyes' MSAA where the GPU can multisample the scene.
+    int game_samples();
+    void drop_depth_effects(PostStack& stack);
     // Why the eyes of the first eye's job `ctx` cannot share a pass ("" = they can; then stereoWide is made).
     std::string one_pass_block(const DrawContext& ctx);
     // The instance data of the job with every instance twice in a row, the eye the parity of the instance.
@@ -1400,6 +1404,7 @@ struct Renderer::Impl {
     struct JobEnv {
         int targetW = 0, targetH = 0, physW = 0, physH = 0;
         gpu::View colorAtt{}, resolveAtt{}, depthAtt{};
+        int samples = 1;  // of those attachments
     };
     JobEnv job_env() const;
     void set_job_env(const JobEnv& env);

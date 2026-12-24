@@ -734,12 +734,13 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze", "stereo"};
+        const std::vector<std::string> keys = {"start",   "pauseUnfocused", "handsAsControllers",
+                                               "eyeGaze", "stereo",         "msaa"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze and stereo.");
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo and msaa.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -760,6 +761,13 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 return make_error(at("/xr/stereo") + ": expected \"auto\", \"onePass\" or \"twoPass\", got " + st->dump(),
                                   did_you_mean(mode, modes) + " \"auto\" draws both eyes in one pass where it can.");
             s.xr.stereo = mode;
+        }
+        if (auto ms = it->find("msaa"); ms != it->end() && !ms->is_null()) {
+            const double samples = ms->is_number() ? ms->get<double>() : 0.0;
+            if (samples != 1.0 && samples != 2.0 && samples != 4.0)
+                return make_error(at("/xr/msaa") + ": expected 1, 2 or 4, got " + ms->dump(),
+                                  "4 is what a headset's GPU does well; 1 turns multisampling off.");
+            s.xr.msaa = int(samples);
         }
     }
 
@@ -1246,6 +1254,11 @@ constexpr const char* kSchemaText =
           "type": "string",
           "enum": ["auto", "onePass", "twoPass"],
           "description": "How a headset's two eyes are drawn. Default auto. auto and onePass draw both in one pass wherever the graphics backend and the camera's effects allow it (Metal, Direct3D 11 and 12, Vulkan) and in two otherwise; twoPass always draws one eye after the other. render stats and xr.info say which one a frame used and why."
+        },
+        "msaa": {
+          "type": "integer",
+          "enum": [1, 2, 4],
+          "description": "Samples per pixel of a headset's eye images (multisample antialiasing). Default 1 (off). With 2 or 4 the post effects that read the depth of the scene (ambient occlusion, reflections, the fog and outline of PostProcess, sun shafts, depth of field, motion blur, temporal antialiasing) are not drawn in the eyes. A GPU that cannot multisample the scene's format draws with 1."
         }
       },
       "additionalProperties": false

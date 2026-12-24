@@ -2306,7 +2306,11 @@ public:
     // scene_format(), the depth-stencil format and the game target's sample count. A change of scene_format() (the
     // RGBA16F fallback) or of the sample count only makes this return another key: the pipelines of the old one stay in
     // the cache until they go idle.
-    TargetFormat scene_target_format() const { return {scene_format(), kSceneDepthFormat, sampleCount_}; }
+    TargetFormat scene_target_format() const {
+        return {scene_format(), kSceneDepthFormat, sceneSamples_ > 0 ? sceneSamples_ : sampleCount_};
+    }
+    // The samples of the image the scene is drawn into now: the game target's, which two eyes with MSAA change.
+    void set_scene_samples(int samples) { sceneSamples_ = samples; }
     // The shadow map pass: an R32F colour attachment and a DEPTH one, never multisampled.
     static TargetFormat shadow_target_format() { return {gpu::PixelFormat::R32F, gpu::PixelFormat::Depth, 1}; }
 
@@ -2730,6 +2734,7 @@ private:
     void sweep_pipelines();
 
     int sampleCount_ = 1;
+    int sceneSamples_ = 0;  // set_scene_samples; 0 = sampleCount_
     bool zeroToOne_ = false, isGl_ = true, shadowsSupported_ = false;
     int postReadyCalls_ = 0;
     int bloomState_ = 0;                   // 0 = shaders not created yet, 1 = ready, -1 = creation failed

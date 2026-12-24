@@ -91,9 +91,17 @@ The editor's view of a scene stays the camera's until you press Play.
 
 OpenGL, OpenGL ES and WebGL2 always draw two passes, and so does a picture with ambient occlusion, screen-space
 reflections, temporal antialiasing or motion vectors, water or glass that reads what is behind it, or a render debug
-view. `xr.info` and the frame statistics (`game.render_stats`) say which is in use (`stereoPasses`) and why
+view (with MSAA, below, those effects are off instead). `xr.info` and the frame statistics (`game.render_stats`) say which is in use (`stereoPasses`) and why
 (`stereoWhy`). `render.supports {"feature": "singlePassStereo"}` says whether this backend can. A custom material needs
 no change.
+
+### Antialiasing in the headset
+
+`"xr": {"msaa": 4}` draws the eyes with multisample antialiasing (1, 2 or 4; 1, the default, is off), which is how a
+headset's GPU smooths edges cheaply. The window's picture without a headset does not change. With 2 or 4 samples the
+`PostProcess` effects that read the depth of the scene are not drawn in the eyes, and the log says which once: ambient
+occlusion, screen-space reflections, fog, outline, sun shafts, depth of field, motion blur and temporal antialiasing.
+`SceneSettings.fogDensity` and bloom work as ever. A GPU that cannot multisample the scene draws with 1.
 
 ## Controllers and hands
 

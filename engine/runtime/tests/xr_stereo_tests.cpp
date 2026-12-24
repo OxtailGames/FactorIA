@@ -47,10 +47,10 @@ struct StereoGame {
     stdfs::path dir = fs::make_temp_dir("fa_xr_stereo_test").value();
 
     explicit StereoGame(const std::string& entities, const std::string& settings = "{}",
-                        const std::string& stereo = "auto") {
+                        const std::string& stereo = "auto", int msaa = 1) {
         put("factoria.json", R"({"format":"factoria.project/1","name":"Eyes","id":"com.example.eyes",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"stereo":")" + stereo +
-                                 R"("}})");
+                                 R"(","msaa":)" + std::to_string(msaa) + "}}");
         put("main.scene.json",
             R"({"format":"factoria.scene/1","settings":)" + settings + R"(,"entities":[)" + entities + "]}");
     }
@@ -502,8 +502,8 @@ struct Eyes {
 
 // The two eyes of a scene after some frames, with "xr": {"stereo"} as given.
 bool eyes_of(const std::string& stereo, const std::string& world, const std::string& head, const std::string& settings,
-             Eyes& out) {
-    StereoGame game(player("", "", world, head), settings, stereo);
+             Eyes& out, int msaa = 1) {
+    StereoGame game(player("", "", world, head), settings, stereo, msaa);
     busy_files(game);
     Engine e;
     std::string err;
@@ -610,4 +610,41 @@ TEST_CASE("xr one pass: a way of drawing the eyes that does not exist is said, w
     CHECK_FALSE(e.init(game.config(), nullptr, &err));
     CHECK(err.find("/xr/stereo") != std::string::npos);
     CHECK(err.find("onePass") != std::string::npos);
+}
+
+// "xr": {"msaa"}: the edges of the eyes are smoothed, in one pass and in two, and what would read the depth is off.
+TEST_CASE("xr msaa: the eyes' edges are smoothed, the same in one pass and two, without the depth effects") {
+    const std::string leaning =
+        R"({"id":"card","components":{"Transform":{"position":[0,1.6,-1],"rotation":[0,0,20],"scale":[0.5,0.5,0.01]},
+            "MeshRenderer":{"mesh":"cube","color":"#ff2010","unlit":true}}})";
+    const std::string black = R"({"skyColor":"#000000","horizonColor":"#000000"})";
+    const std::string ssao = R"(,"PostProcess":{"ssaoEnabled":true})";
+    // Pixels part card and part the black behind it: the smoothed ones of its edges.
+    const auto blended = [](const Image& image) {
+        int count = 0;
+        for (std::size_t i = 0; i < image.rgba.size(); i += 4)
+            if (image.rgba[i] > 40 && image.rgba[i] < 215) ++count;
+        return count;
+    };
+    Eyes plain, two, one;
+    if (!eyes_of("auto", leaning, "", black, plain)) return;
+    if (!eyes_of("twoPass", leaning, ssao, black, two, 4)) return;
+    if (!eyes_of("auto", leaning, ssao, black, one, 4)) return;
+    CHECK(plain.stats.stereoSamples == 1);
+    CHECK(two.stats.stereoSamples == 4);
+    CHECK(one.stats.stereoSamples == 4);
+    INFO("blended " << blended(plain.left) << " against " << blended(two.left));
+    CHECK(blended(two.left) > blended(plain.left) + 40);
+    CHECK(differing(one.left, two.left) < 20);
+    CHECK(differing(one.right, two.right) < 20);
+    // Ambient occlusion reads the depth: with MSAA it is not drawn, so it no longer keeps the eyes to two passes.
+    if (one_pass_here()) CHECK(one.stats.stereoPasses == "onePass");
+}
+
+TEST_CASE("xr msaa: a number of samples that does not exist is said") {
+    StereoGame game(card("card", "[0,1.6,-1]", 0.2f), "{}", "auto", 3);
+    Engine e;
+    std::string err;
+    CHECK_FALSE(e.init(game.config(), nullptr, &err));
+    CHECK(err.find("/xr/msaa") != std::string::npos);
 }
