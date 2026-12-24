@@ -146,11 +146,11 @@ std::string Address::to_string() const {
     return (family == Family::IPv6 ? "[" + h + "]" : h) + ":" + std::to_string(port);
 }
 
-Address Address::loopback(Family family, u16 port) {
+Address Address::loopback(Family of, u16 atPort) {
     Address a;
-    a.family = family;
-    a.port = port;
-    if (family == Family::IPv4) {
+    a.family = of;
+    a.port = atPort;
+    if (of == Family::IPv4) {
         a.ip[0] = 127;
         a.ip[3] = 1;
     } else {
@@ -159,10 +159,10 @@ Address Address::loopback(Family family, u16 port) {
     return a;
 }
 
-Address Address::any(Family family, u16 port) {
+Address Address::any(Family of, u16 atPort) {
     Address a;
-    a.family = family;
-    a.port = port;
+    a.family = of;
+    a.port = atPort;
     return a;
 }
 

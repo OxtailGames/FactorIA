@@ -22,13 +22,21 @@ struct ConnectionConfig {
     u32 rekeyAfterPackets = 1u << 24;
 };
 
-// The events of a transport, with the bytes they hold.
+// The events of a transport, with the bytes they hold: an empty message still takes the room of an Event.
 struct EventQueue {
     std::deque<Event> events;
     std::size_t bytes = 0;
+    static std::size_t cost(const Event& e) { return sizeof(Event) + e.data.size(); }
     void push(Event&& e) {
-        bytes += e.data.size();
+        bytes += cost(e);
         events.push_back(std::move(e));
+    }
+    bool pop(Event& out) {
+        if (events.empty()) return false;
+        out = std::move(events.front());
+        events.pop_front();
+        bytes -= cost(out);
+        return true;
     }
 };
 
@@ -48,6 +56,9 @@ public:
     Connection(const Connection&) = delete;
     Connection& operator=(const Connection&) = delete;
 
+    // Whether this datagram is numbered just after the last authentic one, as the peer's next ones are. Cheap, and no
+    // proof of anything: what is looked at while the budget for datagrams that are not authentic is used up.
+    bool next_in_line(std::span<const u8> datagram) const;
     // A DATA datagram. False when it is not authentic, was seen before or is too old: nothing happened.
     bool receive(std::span<const u8> datagram, u64 nowUs, EventQueue& events, Sender& out);
     // The frames of one authentic datagram. False when they break the protocol (the connection is then dead).
@@ -70,6 +81,8 @@ public:
     PeerStats stats(u64 nowUs) const;
     double pressure() const;
     u32 send_epoch() const { return sendEpoch_; }
+    // What messages that are not delivered yet take: the bytes that arrived, plus a fixed charge per piece.
+    std::size_t held_bytes() const { return heldReliableBytes_ + heldUnreliableBytes_; }
 
 private:
     struct OutMessage {
@@ -97,12 +110,13 @@ private:
         u16 probeMtu = 0;  // not 0: an MTU probe
         std::vector<Pending> reliable;
     };
+    // A message that is not complete, or waits for its turn. Its pieces are kept as they arrive and joined at the end,
+    // so memory and work follow the bytes received, never the number of fragments a peer claims.
     struct Assembly {
-        std::vector<u8> data;
-        std::vector<bool> have;
+        std::map<u16, std::vector<u8>> pieces;  // by fragment index; one piece for a whole message
         u16 count = 1;
-        u16 received = 0;
-        std::size_t lastSize = 0;
+        std::size_t held = 0;  // what it adds to its held-bytes total
+        bool complete() const { return pieces.size() == count; }
     };
     struct InStream {
         u64 next = 0;                     // reliable: every message below was delivered
@@ -117,11 +131,13 @@ private:
     static bool is_reliable(Delivery d) { return d == Delivery::ReliableOrdered || d == Delivery::ReliableUnordered; }
     static std::size_t stream_of(u8 delivery, u8 channel) { return std::size_t(delivery) * kChannels + channel; }
 
-    void die(DisconnectReason reason, std::string text);
+    void die(DisconnectReason why, std::string text);
     void fail(const char* what);
     bool on_ack(const wire::Frame& f, u64 nowUs);
     bool on_message(const wire::Frame& f, EventQueue& events);
-    bool add_fragment(Assembly& a, const wire::Frame& f, std::size_t& heldBytes);
+    static void add_piece(Assembly& a, u16 index, std::span<const u8> data, std::size_t& heldBytes);
+    static std::vector<u8> join(Assembly& a, std::size_t& heldBytes);
+    void make_room_for_unreliable(const std::pair<std::size_t, u64>& keep);
     void deliver(const wire::Frame& f, std::vector<u8>&& data, EventQueue& events);
     void rtt_sample(u64 sampleUs);
     void lost(Sent& packet, u64 nowUs);
@@ -158,18 +174,22 @@ private:
     u64 lastElicitingUs_ = 0;
     u32 probeTimeouts_ = 0;
     bool sendProbe_ = false;
+    u32 largeLosses_ = 0;  // round trips in a row that lost a datagram larger than the base
+    u32 smallestLargeLost_ = 0;
+    u64 largeLossUs_ = 0;
 
     std::array<OutStream, 4 * kChannels> outStreams_;
     std::array<InStream, 4 * kChannels> inStreams_;
     std::array<u64, kChannels> latestSequencedOut_{}, latestSequencedIn_{};
-    // Two queues per priority: within one, what may be lost goes before what will be sent again anyway, so that a large
-    // reliable transfer does not make the unreliable messages of the same priority wait until they are stale.
+    // Two queues per priority, the reliable one first (update() says which goes first in a datagram).
     std::array<std::deque<Pending>, 2 * kPriorities> queues_;
     std::deque<Pending>& queue_of(const OutMessage& m) {
         return queues_[std::size_t(m.priority) * 2 + (is_reliable(m.delivery) ? 0 : 1)];
     }
     u64 reliableOffset_ = 0;
+    bool reliableFirst_ = false;
     std::size_t queuedBytes_ = 0;
+    std::size_t queuedCharge_ = 0;  // the same, each message counting at least a minimum: what the bound limits
     std::size_t heldReliableBytes_ = 0;
     std::map<std::pair<std::size_t, u64>, Assembly> unreliableParts_;
     std::size_t heldUnreliableBytes_ = 0;

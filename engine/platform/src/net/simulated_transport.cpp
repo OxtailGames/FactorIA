@@ -2,6 +2,7 @@
 // messages are delayed, and only what may be lost is lost.
 #include <algorithm>
 #include <map>
+#include <set>
 
 #include "fa/platform/net/transport.h"
 
@@ -38,6 +39,11 @@ public:
         out = std::move(incoming_.begin()->second);
         heldBytes_ -= out.data.size();
         incoming_.erase(incoming_.begin());
+        if (out.type == Event::Type::Disconnected) {
+            connectedAt_.erase(out.peer);
+            latestIn_.erase(out.peer);
+            lastIn_.erase(lastIn_.lower_bound(key(out.peer, 0)), lastIn_.lower_bound(key(out.peer + 1, 0)));
+        }
         return true;
     }
 
@@ -99,25 +105,32 @@ private:
         return last;
     }
 
+    // When an event arrives. The order that is promised holds also while the simulation is being switched off, with
+    // events still held: nothing of a peer comes before its Connected, a reliable ordered message never before the one
+    // ahead of it, and Disconnected comes after everything.
     void take(Event&& e) {
         const std::size_t bytes = e.data.size();
+        const PeerId peer = e.peer;
         times_.clear();
-        if (!active_) {
-            times_.push_back(nowUs_);
-        } else if (e.type != Event::Type::Message) {
-            u64 at = down_.plan_reliable(nowUs_, 0);
-            // A disconnection comes after every reliable message of its peer.
-            if (e.type == Event::Type::Disconnected) at = std::max(at, lastReliableIn_[e.peer]);
-            lastReliableIn_[e.peer] = std::max(lastReliableIn_[e.peer], at);
-            times_.push_back(at);
-        } else if (reliable(e.delivery)) {
-            u64 at = down_.plan_reliable(nowUs_, bytes);
-            if (e.delivery == Delivery::ReliableOrdered) at = in_order(lastIn_[key(e.peer, e.channel)], at);
-            lastReliableIn_[e.peer] = std::max(lastReliableIn_[e.peer], at);
+        if (e.type != Event::Type::Message) {
+            u64 at = active_ ? down_.plan_reliable(nowUs_, 0) : nowUs_;
+            if (e.type == Event::Type::Disconnected) at = std::max(at, latestIn_[peer]);
+            if (e.type == Event::Type::Connected) connectedAt_[peer] = at;
             times_.push_back(at);
         } else {
-            down_.plan(nowUs_, bytes, times_);
+            if (!active_)
+                times_.push_back(nowUs_);
+            else if (reliable(e.delivery))
+                times_.push_back(down_.plan_reliable(nowUs_, bytes));
+            else
+                down_.plan(nowUs_, bytes, times_);
+            const auto connectedAt = connectedAt_.find(peer);
+            for (u64& at : times_) {
+                if (connectedAt != connectedAt_.end()) at = std::max(at, connectedAt->second);
+                if (e.delivery == Delivery::ReliableOrdered) at = in_order(lastIn_[key(peer, e.channel)], at);
+            }
         }
+        for (const u64 at : times_) latestIn_[peer] = std::max(latestIn_[peer], at);
         for (std::size_t i = 0; i < times_.size(); ++i) {
             heldBytes_ += bytes;
             if (i + 1 < times_.size())
@@ -127,12 +140,27 @@ private:
         }
     }
 
+    // A reliable message the transport below has no room for waits here and is tried again, and those behind it of the
+    // same peer wait with it.
     void release_outgoing() {
-        while (!outgoing_.empty() && outgoing_.begin()->first <= nowUs_) {
-            const Out& o = outgoing_.begin()->second;
-            (void)inner_->send(o.peer, o.data, o.options);  // a peer that left takes nothing
-            outgoingBytes_ -= o.data.size();
-            outgoing_.erase(outgoing_.begin());
+        std::set<PeerId> waiting;
+        for (auto it = outgoing_.begin(); it != outgoing_.end() && it->first <= nowUs_;) {
+            const Out& o = it->second;
+            const bool kept = reliable(o.options.delivery);
+            if (kept && waiting.count(o.peer) != 0) {
+                ++it;
+                continue;
+            }
+            if (!inner_->send(o.peer, o.data, o.options).ok() && kept) {
+                const std::vector<PeerId> connected = inner_->peers();
+                if (std::binary_search(connected.begin(), connected.end(), o.peer)) {
+                    waiting.insert(o.peer);
+                    ++it;
+                    continue;
+                }
+            }
+            outgoingBytes_ -= o.data.size();  // sent, or lost as an unreliable one may be, or the peer left
+            it = outgoing_.erase(it);
         }
     }
 
@@ -154,8 +182,8 @@ private:
     LinkSimulator up_, down_;
     std::multimap<u64, Out> outgoing_;  // by time of delivery; equal times keep their order
     std::multimap<u64, Event> incoming_;
-    std::map<u64, u64> lastOut_, lastIn_;
-    std::map<PeerId, u64> lastReliableIn_;
+    std::map<u64, u64> lastOut_, lastIn_;  // by peer and channel
+    std::map<PeerId, u64> connectedAt_, latestIn_;
     std::vector<u64> times_;
     std::size_t outgoingBytes_ = 0;
     std::size_t heldBytes_ = 0;

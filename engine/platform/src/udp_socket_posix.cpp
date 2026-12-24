@@ -25,6 +25,12 @@ namespace {
 #if defined(__linux__)
 constexpr int kBatch = 32;
 #endif
+// A send on a socket the system has shut must be an error, never SIGPIPE, which would end the game.
+#if defined(MSG_NOSIGNAL)
+constexpr int kSendFlags = MSG_NOSIGNAL;
+#else
+constexpr int kSendFlags = 0;
+#endif
 
 socklen_t to_sockaddr(const Address& a, sockaddr_storage& out) {
     std::memset(&out, 0, sizeof out);
@@ -102,7 +108,7 @@ public:
         }
         int done = 0;
         while (done < outCount_) {
-            const int n = ::sendmmsg(fd_, messages + done, static_cast<unsigned int>(outCount_ - done), 0);
+            const int n = ::sendmmsg(fd_, messages + done, static_cast<unsigned int>(outCount_ - done), kSendFlags);
             if (n > 0) {
                 done += n;
             } else if (errno == EINTR) {
@@ -128,7 +134,8 @@ public:
         sockaddr_storage address;
         const socklen_t size = to_sockaddr(to, address);
         for (;;) {
-            const ssize_t n = ::sendto(fd_, data.data(), data.size(), 0, reinterpret_cast<sockaddr*>(&address), size);
+            const ssize_t n =
+                ::sendto(fd_, data.data(), data.size(), kSendFlags, reinterpret_cast<sockaddr*>(&address), size);
             if (n >= 0) return true;
             if (errno != EINTR) return false;
         }
@@ -250,6 +257,9 @@ Result<std::unique_ptr<UdpSocket>> UdpSocket::open(const Address& bind, const Ud
     set_int(fd, SOL_SOCKET, SO_SNDBUF, options.sendBufferBytes);
     set_int(fd, SOL_SOCKET, SO_RCVBUF, options.receiveBufferBytes);
     if (options.broadcast) set_int(fd, SOL_SOCKET, SO_BROADCAST, 1);
+#if defined(SO_NOSIGPIPE)
+    set_int(fd, SOL_SOCKET, SO_NOSIGPIPE, 1);
+#endif
     if (options.dontFragment) {
 #if defined(__linux__)
         if (v4)

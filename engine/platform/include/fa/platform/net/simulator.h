@@ -33,8 +33,8 @@ struct Conditions {
 class LinkSimulator {
 public:
     LinkSimulator() = default;
-    LinkSimulator(const Conditions& conditions, u64 seed) { reset(conditions, seed); }
-    void reset(const Conditions& conditions, u64 seed);
+    LinkSimulator(const Conditions& link, u64 seed) { reset(link, seed); }
+    void reset(const Conditions& link, u64 seed);
     const Conditions& conditions() const { return conditions_; }
 
     // Appends to `deliverAt` (microseconds) when an item of `bytes` sent now arrives: nothing when it is lost, two times

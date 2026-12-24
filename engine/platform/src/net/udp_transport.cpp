@@ -96,7 +96,7 @@ struct TokenBucket {
     u64 atUs = 0;
     bool used = false;
 
-    bool take(u64 nowUs, double perSecond, double burst) {
+    bool has(u64 nowUs, double perSecond, double burst) {
         if (!used) {
             tokens = burst;
             atUs = nowUs;
@@ -104,11 +104,19 @@ struct TokenBucket {
         }
         tokens = std::min(burst, tokens + perSecond * double(nowUs - atUs) / 1e6);
         atUs = nowUs;
-        if (tokens < 1) return false;
+        return tokens >= 1;
+    }
+    bool take(u64 nowUs, double perSecond, double burst) {
+        if (!has(nowUs, perSecond, burst)) return false;
         tokens -= 1;
         return true;
     }
 };
+
+// What a client's socket binds to: no other machine reaches it when the server is on this one.
+Address bind_for(const Address& server) {
+    return server.is_loopback() ? Address::loopback(server.family, 0) : Address::any(server.family, 0);
+}
 
 struct SocketSender final : Connection::Sender {
     SimulatedSocket& socket;
@@ -138,13 +146,7 @@ class UdpBase : public UdpTransport {
 public:
     std::string_view kind() const override { return "udp"; }
 
-    bool poll(Event& out) override {
-        if (events_.events.empty()) return false;
-        out = std::move(events_.events.front());
-        events_.bytes -= out.data.size();
-        events_.events.pop_front();
-        return true;
-    }
+    bool poll(Event& out) override { return events_.pop(out); }
 
     bool can_simulate() const override { return true; }
     bool simulate(const Conditions& conditions, u64 seed) override {
@@ -275,7 +277,8 @@ private:
         std::size_t socket = 0;
         wire::Nonce16 clientNonce{};
         std::unique_ptr<Connection> connection;
-        TokenBucket packets;
+        TokenBucket packets;    // authentic datagrams
+        TokenBucket junk;       // the others, which anyone can send from the peer's address
         bool reported = false;  // its Disconnected event is out; it lives on until the close is sent
     };
     struct Pending {
@@ -311,7 +314,8 @@ private:
         reply(socket, to, m);
     }
 
-    wire::Nonce16 cookie(const Address& from, const wire::Nonce16& nonce, u32 slot) const {
+    wire::Nonce16 cookie(const Address& from, const wire::Nonce16& nonce, const crypto::X25519Key& ephemeral,
+                         u32 slot) const {
         std::vector<u8> bytes;
         wire::Writer w{bytes};
         w.u8_(u8(from.family));
@@ -319,6 +323,7 @@ private:
         w.u16_(from.port);
         w.u32_(from.scope);
         w.bytes(nonce);
+        w.bytes(ephemeral);
         w.u32_(slot);
         const crypto::Digest mac = crypto::hmac_sha256(secret_, bytes);
         wire::Nonce16 out{};
@@ -329,7 +334,7 @@ private:
     void handle(std::size_t socket, const Address& from) {
         if (datagram_.empty()) return;
         if ((datagram_[0] & ~wire::kKeyPhase) == wire::kData) {
-            data(from);
+            on_data(from);
             return;
         }
         wire::Handshake m;
@@ -346,7 +351,7 @@ private:
             challenge.protocol = wire::kProtocolVersion;
             challenge.clientNonce = m.clientNonce;
             challenge.slot = slot;
-            challenge.cookie = cookie(from, m.clientNonce, slot);
+            challenge.cookie = cookie(from, m.clientNonce, m.ephemeral, slot);
             reply(socket, from, challenge);
             return;
         }
@@ -355,7 +360,7 @@ private:
 
     void connect(std::size_t socket, const Address& from, const wire::Handshake& m, u32 slot) {
         if (m.slot != slot && m.slot + 1 != slot) return;
-        const wire::Nonce16 expected = cookie(from, m.clientNonce, m.slot);
+        const wire::Nonce16 expected = cookie(from, m.clientNonce, m.ephemeral, m.slot);
         if (!crypto::constant_time_equal(expected, m.cookie)) return;
         // From here the sender is known to receive at this address.
         const auto waiting = pending_.find(from);
@@ -386,7 +391,7 @@ private:
         }
         // A fixed table: what an address can cost does not grow with the number of addresses.
         u64 host = u64(from.family);
-        for (const u8 b : from.ip) host = (host ^ b) * 1099511628211ull;
+        for (std::size_t i = 0; i < from.host_bytes(); ++i) host = (host ^ from.ip[i]) * 1099511628211ull;
         const double perSecond = std::max(config_.maxHandshakesPerSecond, 1);
         if (!hostRate_[std::size_t(host % kRateBuckets)].take(now_, 10, 20) ||
             !totalRate_.take(now_, perSecond, 2 * perSecond))
@@ -428,18 +433,25 @@ private:
         pending_[from] = std::move(p);
     }
 
-    void data(const Address& from) {
+    void on_data(const Address& from) {
         const auto known = byAddress_.find(from);
         if (known != byAddress_.end()) {
             const auto it = peers_.find(known->second);
             if (it != peers_.end()) {
                 Peer& p = it->second;
                 const double rate = std::max(config_.maxPacketsPerSecond, 1);
-                if (!p.packets.take(now_, rate, rate)) return;
-                SocketSender out(*sockets_[p.socket], p.address);
-                if (p.connection->receive(datagram_, now_, events_, out)) {
-                    if (p.connection->dead()) erase(it);
-                    return;
+                // Only authentic datagrams spend the peer's budget, so that what a forger sends from its address does
+                // not silence it. The rest have their own; while that one is empty only a datagram numbered as the
+                // peer's next ones is still looked at.
+                if (!p.packets.has(now_, rate, rate)) return;
+                if (p.junk.has(now_, rate, rate) || p.connection->next_in_line(datagram_)) {
+                    SocketSender out(*sockets_[p.socket], p.address);
+                    if (p.connection->receive(datagram_, now_, events_, out)) {
+                        (void)p.packets.take(now_, rate, rate);
+                        if (p.connection->dead()) erase(it);
+                        return;
+                    }
+                    (void)p.junk.take(now_, rate, rate);
                 }
             }
         }
@@ -511,7 +523,10 @@ public:
     Result<void> start() {
         auto a = crypto::random_bytes(nonce_);
         if (!a.ok()) return a;
-        return crypto::random_bytes(ephemeral_);
+        auto b = crypto::random_bytes(ephemeral_);
+        if (!b.ok()) return b;
+        publicEphemeral_ = crypto::x25519_public_key(ephemeral_);
+        return {};
     }
     void use(std::unique_ptr<DatagramSocket> socket, const Address& server) {
         add_socket(std::move(socket));
@@ -629,7 +644,7 @@ private:
             std::stable_sort(addresses.begin(), addresses.end(), [](const Address& a, const Address& b) {
                 return a.family == Address::Family::IPv4 && b.family != Address::Family::IPv4;
             });
-            auto socket = UdpSocket::open(Address::any(addresses.front().family, 0));
+            auto socket = UdpSocket::open(bind_for(addresses.front()));
             if (socket.ok()) {
                 use(std::move(*socket), addresses.front());
                 return true;
@@ -646,6 +661,7 @@ private:
         m.protocol = wire::kProtocolVersion;
         m.clientNonce = nonce_;
         m.gameVersion = config_.gameVersion;
+        m.ephemeral = publicEphemeral_;
         return m;
     }
 
@@ -692,13 +708,15 @@ private:
             wire::Handshake c = message(wire::kConnect);
             c.slot = m.slot;
             c.cookie = m.cookie;
-            c.ephemeral = crypto::x25519_public_key(ephemeral_);
             wire::encode_handshake(c, request_);
             state_ = State::Connect;
+            askedToConnect_ = true;
             connectUs_ = now_;
             intervalUs_ = 200'000;
             send_handshake();
-        } else if (m.type == wire::kAccept && state_ == State::Connect) {
+        } else if (m.type == wire::kAccept && askedToConnect_) {
+            // Also one that answers an earlier CONNECT, after the client went back to HELLO: with a round trip of more
+            // than the wait, no other would ever be in time. Every CONNECT has the same nonce and ephemeral key.
             accepted(m);
         }
     }
@@ -709,7 +727,7 @@ private:
             return;
         }
         if (m.code != u8(DisconnectReason::VersionMismatch)) return;
-        const std::string theirs(m.gameVersion), ours = config_.gameVersion;
+        const std::string theirs = wire::printable_text(m.gameVersion), ours = config_.gameVersion;
         std::string text;
         if (m.protocol != wire::kProtocolVersion) {
             const std::string numbers =
@@ -736,7 +754,7 @@ private:
         Exchange x;
         x.clientNonce = nonce_;
         x.gameVersion = config_.gameVersion;
-        x.clientEphemeral = crypto::x25519_public_key(ephemeral_);
+        x.clientEphemeral = publicEphemeral_;
         x.serverEphemeral = m.ephemeral;
         x.identity = m.identity;
         const crypto::Digest hash = transcript(x);
@@ -762,7 +780,8 @@ private:
     bool started_ = false;
     u64 startUs_ = 0, connectUs_ = 0, nextSendUs_ = 0, intervalUs_ = 200'000;
     wire::Nonce16 nonce_{};
-    crypto::X25519Key ephemeral_{};
+    crypto::X25519Key ephemeral_{}, publicEphemeral_{};
+    bool askedToConnect_ = false;
     std::vector<u8> request_;
     std::unique_ptr<Connection> connection_;
     std::vector<u8> datagram_;
@@ -771,14 +790,14 @@ private:
 }  // namespace
 
 Result<NetIdentity> NetIdentity::generate() {
-    crypto::Ed25519Seed seed{};
-    auto ok = crypto::random_bytes(seed);
+    crypto::Ed25519Seed made{};
+    auto ok = crypto::random_bytes(made);
     if (!ok.ok()) return ok.error();
-    return from_seed(seed);
+    return from_seed(made);
 }
 
-NetIdentity NetIdentity::from_seed(const crypto::Ed25519Seed& seed) {
-    return NetIdentity{seed, crypto::detail::ed25519_public_from_seed(seed)};
+NetIdentity NetIdentity::from_seed(const crypto::Ed25519Seed& secretSeed) {
+    return NetIdentity{secretSeed, crypto::detail::ed25519_public_from_seed(secretSeed)};
 }
 
 int compare_versions(std::string_view a, std::string_view b) {
@@ -854,7 +873,7 @@ Result<std::unique_ptr<UdpTransport>> connect_udp(std::string_view server,
         return make_error("net: '" + std::string(server) + "' has no port", "Write it as \"host:7777\".");
     const Result<Address> numeric = Address::parse(server);
     if (numeric.ok()) {
-        auto socket = UdpSocket::open(Address::any(numeric->family, 0));
+        auto socket = UdpSocket::open(bind_for(*numeric));
         if (!socket.ok()) return socket.error();
         return UdpTransport::connect(std::move(*socket), *numeric, serverKey, config);
     }

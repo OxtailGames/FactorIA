@@ -33,11 +33,11 @@ std::vector<std::string> NetHub::names() const {
     return out;
 }
 
-bool NetHub::simulate(const Conditions& conditions, u64 seed, std::string_view name) {
+bool NetHub::simulate(const Conditions& link, u64 drawSeed, std::string_view name) {
     const auto apply = [&](Entry& e) {
-        e.conditions = conditions;
-        e.seed = seed;
-        e.transport->simulate(conditions, seed);
+        e.conditions = link;
+        e.seed = drawSeed;
+        e.transport->simulate(link, drawSeed);
     };
     if (!name.empty()) {
         const auto it = entries_.find(name);
@@ -45,8 +45,8 @@ bool NetHub::simulate(const Conditions& conditions, u64 seed, std::string_view n
         apply(it->second);
         return true;
     }
-    conditions_ = conditions;
-    seed_ = seed;
+    conditions_ = link;
+    seed_ = drawSeed;
     for (auto& entry : entries_) apply(entry.second);
     return true;
 }

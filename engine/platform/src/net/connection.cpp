@@ -24,6 +24,12 @@ constexpr u64 kAcceptMessages = 4096;
 constexpr std::size_t kAcceptBytes = 6u << 20;
 constexpr std::size_t kUnreliableParts = 16;
 constexpr std::size_t kUnreliableBytes = 2u << 20;
+// What a held piece and a queued message take besides their bytes: the bounds hold for empty and tiny ones too.
+constexpr std::size_t kPieceCharge = 96;
+constexpr std::size_t kMessageCharge = 128;
+// Round trips in a row that lose a large datagram, with none that size arriving, before the path is taken to have shrunk.
+constexpr u32 kLargeLossLimit = 3;
+constexpr u64 kNextInLine = 64;  // datagrams
 constexpr u16 kProbeSizes[] = {1452, 1400};
 
 crypto::Nonce nonce_of(u64 counter) {
@@ -79,10 +85,10 @@ Connection::~Connection() {
     crypto::secure_zero(previousReceiveKey_.data(), previousReceiveKey_.size());
 }
 
-void Connection::die(DisconnectReason reason, std::string text) {
+void Connection::die(DisconnectReason why, std::string text) {
     if (dead_) return;
     dead_ = true;
-    reason_ = reason;
+    reason_ = why;
     reasonText_ = std::move(text);
 }
 
@@ -101,6 +107,15 @@ void Connection::abort(DisconnectReason code, std::string_view text, u64 nowUs, 
 }
 
 // ---- receiving -----------------------------------------------------------------------------------------------------
+
+bool Connection::next_in_line(std::span<const u8> datagram) const {
+    if (datagram.size() < wire::kDataOverhead) return false;
+    wire::Reader header{datagram};
+    (void)header.u8_();
+    const u64 counter = header.u64_();
+    if (!receivedAny_) return counter < kNextInLine;
+    return counter > highest_ && counter - highest_ <= kNextInLine;
+}
 
 bool Connection::receive(std::span<const u8> datagram, u64 nowUs, EventQueue& events, Sender& out) {
     if (dead_ || datagram.size() < wire::kDataOverhead) return false;
@@ -176,7 +191,8 @@ bool Connection::handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQu
         if (f.type == wire::kAck) {
             if (!on_ack(f, nowUs)) return false;
         } else if (f.type == wire::kClose) {
-            const std::string text(reinterpret_cast<const char*>(f.data.data()), f.data.size());
+            const std::string text =
+                wire::printable_text(std::string_view(reinterpret_cast<const char*>(f.data.data()), f.data.size()));
             if (closing_) {
                 die(DisconnectReason::Local, closeText_);  // the answer to ours, or both closed at once
                 return true;
@@ -198,24 +214,36 @@ bool Connection::handle_frames(std::span<const u8> plaintext, u64 nowUs, EventQu
     return true;
 }
 
-bool Connection::add_fragment(Assembly& a, const wire::Frame& f, std::size_t& heldBytes) {
-    if (a.received == 0) {
-        a.count = f.count;
-        a.data.resize(std::size_t(f.count) * wire::kFragmentBytes);
-        a.have.assign(f.count, false);
-        heldBytes += a.data.size();
+void Connection::add_piece(Assembly& a, u16 index, std::span<const u8> data, std::size_t& heldBytes) {
+    a.pieces.emplace(index, std::vector<u8>(data.begin(), data.end()));
+    a.held += data.size() + kPieceCharge;
+    heldBytes += data.size() + kPieceCharge;
+}
+
+std::vector<u8> Connection::join(Assembly& a, std::size_t& heldBytes) {
+    heldBytes -= a.held;
+    a.held = 0;
+    if (a.pieces.size() == 1) return std::move(a.pieces.begin()->second);
+    std::size_t size = 0;
+    for (const auto& [index, piece] : a.pieces) size += piece.size();
+    std::vector<u8> data;
+    data.reserve(size);
+    for (const auto& [index, piece] : a.pieces) data.insert(data.end(), piece.begin(), piece.end());
+    return data;
+}
+
+// A partial unreliable message gives way to newer ones: a datagram of its was lost, or it would be complete.
+void Connection::make_room_for_unreliable(const std::pair<std::size_t, u64>& keep) {
+    for (auto it = unreliableParts_.begin();
+         it != unreliableParts_.end() &&
+         (unreliableParts_.size() > kUnreliableParts || heldUnreliableBytes_ > kUnreliableBytes);) {
+        if (it->first == keep) {
+            ++it;
+            continue;
+        }
+        heldUnreliableBytes_ -= it->second.held;
+        it = unreliableParts_.erase(it);
     }
-    if (a.count != f.count) {
-        fail("fragments of one message that disagree");
-        return false;
-    }
-    if (a.have[f.index]) return false;
-    a.have[f.index] = true;
-    ++a.received;
-    std::copy(f.data.begin(), f.data.end(),
-              a.data.begin() + static_cast<std::ptrdiff_t>(f.index * wire::kFragmentBytes));
-    if (f.index + 1 == f.count) a.lastSize = f.data.size();
-    return a.received == a.count;
 }
 
 void Connection::deliver(const wire::Frame& f, std::vector<u8>&& data, EventQueue& events) {
@@ -247,26 +275,22 @@ bool Connection::on_message(const wire::Frame& f, EventQueue& events) {
             return true;
         }
         const std::pair<std::size_t, u64> key{index, seq};
-        if (unreliableParts_.count(key) == 0) {
-            // A new one: others make room (a datagram of theirs was lost, or they would be complete).
-            const std::size_t bytes = std::size_t(f.count) * wire::kFragmentBytes;
-            while (!unreliableParts_.empty() &&
-                   (unreliableParts_.size() >= kUnreliableParts || heldUnreliableBytes_ + bytes > kUnreliableBytes)) {
-                heldUnreliableBytes_ -= unreliableParts_.begin()->second.data.size();
-                unreliableParts_.erase(unreliableParts_.begin());
-            }
-        }
         Assembly& a = unreliableParts_[key];
-        const bool complete = add_fragment(a, f, heldUnreliableBytes_);
-        if (dead_) return false;
-        if (complete) {
-            std::vector<u8> data = std::move(a.data);
-            heldUnreliableBytes_ -= data.size();
-            data.resize(std::size_t(a.count - 1) * wire::kFragmentBytes + a.lastSize);
-            unreliableParts_.erase(key);
-            if (sequenced) latestSequencedIn_[f.channel] = seq + 1;
-            deliver(f, std::move(data), events);
+        if (!a.pieces.empty() && a.count != f.count) {
+            fail("fragments of one message that disagree");
+            return false;
         }
+        a.count = f.count;
+        if (a.pieces.count(f.index) != 0) return true;
+        add_piece(a, f.index, f.data, heldUnreliableBytes_);
+        if (!a.complete()) {
+            make_room_for_unreliable(key);
+            return true;
+        }
+        std::vector<u8> data = join(a, heldUnreliableBytes_);
+        unreliableParts_.erase(key);
+        if (sequenced) latestSequencedIn_[f.channel] = seq + 1;
+        deliver(f, std::move(data), events);
         return true;
     }
 
@@ -285,40 +309,35 @@ bool Connection::on_message(const wire::Frame& f, EventQueue& events) {
         else
             s.delivered.insert(seq);
     } else {
-        const std::size_t bytes = whole ? f.data.size() : std::size_t(f.count) * wire::kFragmentBytes;
-        if (found == s.pending.end() && heldReliableBytes_ + bytes > kAcceptBytes) {
-            fail("more reliable data waiting than the window allows");
+        const u16 count = whole ? u16(1) : f.count;
+        const u16 at = whole ? u16(0) : f.index;
+        if (whole && found != s.pending.end()) return true;  // held already
+        if (found != s.pending.end() && found->second.count != count) {
+            fail("fragments of one message that disagree");
             return false;
         }
-        Assembly& a = s.pending[seq];
-        if (whole) {
-            if (!a.data.empty() || a.received != 0) return true;  // held already
-            a.data.assign(f.data.begin(), f.data.end());
-            a.lastSize = f.data.size();
-            a.count = a.received = 1;
-            heldReliableBytes_ += a.data.size();
-        } else {
-            add_fragment(a, f, heldReliableBytes_);
-            if (dead_) return false;
+        if (found == s.pending.end() || found->second.pieces.count(at) == 0) {
+            if (heldReliableBytes_ + f.data.size() + kPieceCharge > kAcceptBytes) {
+                fail("more reliable data waiting than the window allows");
+                return false;
+            }
+            Assembly& a = s.pending[seq];
+            a.count = count;
+            add_piece(a, at, f.data, heldReliableBytes_);
         }
-        if (!ordered && a.received == a.count) {
-            std::vector<u8> data = std::move(a.data);
-            heldReliableBytes_ -= data.size();
-            if (a.count > 1) data.resize(std::size_t(a.count - 1) * wire::kFragmentBytes + a.lastSize);
-            s.pending.erase(seq);
+        const auto it = s.pending.find(seq);
+        if (!ordered && it != s.pending.end() && it->second.complete()) {
+            std::vector<u8> data = join(it->second, heldReliableBytes_);
+            s.pending.erase(it);
             s.delivered.insert(seq);
             deliver(f, std::move(data), events);
         }
     }
     if (ordered) {
         // What was waiting for this one.
-        for (auto it = s.pending.begin(); it != s.pending.end() && it->first == s.next; it = s.pending.erase(it)) {
-            Assembly& a = it->second;
-            if (a.received != a.count) break;
-            std::vector<u8> data = std::move(a.data);
-            heldReliableBytes_ -= data.size();
-            if (a.count > 1) data.resize(std::size_t(a.count - 1) * wire::kFragmentBytes + a.lastSize);
-            deliver(f, std::move(data), events);
+        for (auto it = s.pending.begin(); it != s.pending.end() && it->first == s.next && it->second.complete();
+             it = s.pending.erase(it)) {
+            deliver(f, join(it->second, heldReliableBytes_), events);
             ++s.next;
         }
     } else {
@@ -381,6 +400,7 @@ bool Connection::on_ack(const wire::Frame& f, u64 nowUs) {
         }
         if (it->epoch == sendEpoch_) epochAcked_ = true;
         probeTimeouts_ = 0;
+        if (it->bytes >= smallestLargeLost_) largeLosses_ = 0;  // the path still passes that size
         it = sent_.erase(it);
     }
     largestAcked_ = anyAcked_ ? std::max(largestAcked_, f.largest) : f.largest;
@@ -408,6 +428,18 @@ void Connection::lost(Sent& packet, u64 nowUs) {
     }
     ++counters_.packetsLost;
     inFlight_ -= std::min<u64>(inFlight_, packet.bytes);
+    // A path that stopped passing large datagrams may still pass the small ones, so acknowledgements of those say
+    // nothing: large losses are counted apart, once per round trip (a full queue drops a burst at once).
+    if (packet.bytes > wire::kBaseMtu && mtu_ > wire::kBaseMtu) {
+        smallestLargeLost_ = largeLosses_ == 0 ? packet.bytes : std::min(smallestLargeLost_, packet.bytes);
+        if (largeLosses_ == 0 || packet.sentUs >= largeLossUs_) {
+            largeLossUs_ = nowUs;
+            if (++largeLosses_ >= kLargeLossLimit) {
+                mtu_ = u16(wire::kBaseMtu);
+                largeLosses_ = 0;
+            }
+        }
+    }
     // Back to the front of its queue, oldest first.
     for (auto it = packet.reliable.rbegin(); it != packet.reliable.rend(); ++it)
         if (!it->message->acked[it->index]) queue_of(*it->message).push_front(*it);
@@ -448,7 +480,8 @@ Result<void> Connection::send(std::span<const u8> data, const SendOptions& optio
                           "The limit is 1 MiB (1048576 bytes); send it in parts.");
     if (options.channel >= kChannels || options.priority >= kPriorities || u8(options.delivery) > 3)
         return make_error("net: channel is 0..7, priority 0..3 and delivery one of the four");
-    if (queuedBytes_ + data.size() > config_.maxQueuedBytes)
+    const std::size_t charge = std::max(data.size(), kMessageCharge);
+    if (queuedCharge_ + charge > config_.maxQueuedBytes)
         return make_error("net: the send queue is full (" + std::to_string(queuedBytes_) + " bytes waiting)",
                           "Send less, or wait while pressure() is high.");
     auto m = std::make_shared<OutMessage>();
@@ -470,6 +503,7 @@ Result<void> Connection::send(std::span<const u8> data, const SendOptions& optio
         latestSequencedOut_[m->channel] = m->seq;
     }
     queuedBytes_ += data.size();
+    queuedCharge_ += charge;
     for (u16 i = 0; i < m->fragments; ++i) queue_of(*m).push_back(Pending{m, i});
     return {};
 }
@@ -478,6 +512,7 @@ void Connection::finish(OutMessage& m) {
     if (m.done) return;
     m.done = true;
     queuedBytes_ -= std::min(queuedBytes_, m.data.size());
+    queuedCharge_ -= std::min(queuedCharge_, std::max(m.data.size(), kMessageCharge));
 }
 
 bool Connection::window_blocks(const OutMessage& m) const {
@@ -597,8 +632,13 @@ void Connection::update(u64 nowUs, Sender& out) {
         const bool open = sendProbe_ || ((inFlight_ == 0 || double(inFlight_ + mtu_) <= cwnd_) && tokens_ > 0);
         bool eliciting = false;
         std::vector<Pending> carried;
-        for (int q = 2 * kPriorities - 1; q >= 0 && open; --q) {
-            std::deque<Pending>& queue = queues_[std::size_t(q)];
+        // From the highest priority down. Within one, the reliable and the unreliable queue take turns to go first:
+        // neither a large transfer makes the messages that may be lost wait until they are stale, nor a stream of those
+        // that fills the link stops the transfer for ever.
+        for (int k = 0; k < 2 * kPriorities && open; ++k) {
+            const int priority = kPriorities - 1 - k / 2;
+            const bool reliableQueue = (k % 2 == 0) == reliableFirst_;
+            std::deque<Pending>& queue = queues_[std::size_t(priority) * 2 + (reliableQueue ? 0 : 1)];
             while (!queue.empty()) {
                 const Pending& head = queue.front();
                 OutMessage& m = *head.message;
@@ -634,6 +674,7 @@ void Connection::update(u64 nowUs, Sender& out) {
                 queue.pop_front();
             }
         }
+        if (eliciting) reliableFirst_ = !reliableFirst_;
         if (!eliciting && (pingDue || sendProbe_)) {
             w.u8_(wire::kPing);
             eliciting = true;
@@ -687,7 +728,7 @@ PeerStats Connection::stats(u64 nowUs) const {
 }
 
 double Connection::pressure() const {
-    return config_.maxQueuedBytes == 0 ? 1.0 : std::min(1.0, double(queuedBytes_) / double(config_.maxQueuedBytes));
+    return config_.maxQueuedBytes == 0 ? 1.0 : std::min(1.0, double(queuedCharge_) / double(config_.maxQueuedBytes));
 }
 
 }  // namespace fa::net

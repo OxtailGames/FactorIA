@@ -1,5 +1,6 @@
 #include "wire.h"
 
+#include "fa/core/strings.h"
 #include "fa/platform/net/transport.h"
 
 namespace fa::net::wire {
@@ -16,9 +17,11 @@ bool decode_handshake(std::span<const u8> datagram, Handshake& m) {
         case kConnect:
             if (datagram.size() < kPaddedHandshake) return false;
             m.gameVersion = in.text(kMaxVersionBytes);
-            if (m.type == kConnect && m.protocol == kProtocolVersion) {
-                m.slot = in.u32_();
-                in.into(m.cookie);
+            if (m.protocol == kProtocolVersion) {
+                if (m.type == kConnect) {
+                    m.slot = in.u32_();
+                    in.into(m.cookie);
+                }
                 in.into(m.ephemeral);
             }
             break;
@@ -54,8 +57,8 @@ void encode_handshake(const Handshake& m, std::vector<u8>& out) {
             if (m.type == kConnect) {
                 w.u32_(m.slot);
                 w.bytes(m.cookie);
-                w.bytes(m.ephemeral);
             }
+            w.bytes(m.ephemeral);
             if (out.size() < kPaddedHandshake) out.resize(kPaddedHandshake, 0);
             break;
         case kChallenge:
@@ -117,6 +120,26 @@ Parsed parse_frame(Reader& in, Frame& f) {
         return Parsed::Bad;
     }
     return in.ok ? Parsed::Frame : Parsed::Bad;
+}
+
+std::string printable_text(std::string_view text) {
+    std::string out;
+    out.reserve(text.size());
+    for (std::size_t i = 0; i < text.size();) {
+        const u8 lead = u8(text[i]);
+        const std::size_t length = lead < 0x80 ? 1 : lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+        const std::string_view one = text.substr(i, length);
+        if (one.size() != length || !is_valid_utf8(one)) {
+            out += "\xEF\xBF\xBD";  // U+FFFD
+            ++i;
+            continue;
+        }
+        const bool control =
+            (length == 1 && (lead < 0x20 || lead == 0x7F)) || (length == 2 && lead == 0xC2 && u8(one[1]) < 0xA0);
+        if (!control) out += one;
+        i += length;
+    }
+    return out;
 }
 
 }  // namespace fa::net::wire

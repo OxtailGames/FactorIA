@@ -22,7 +22,7 @@ struct NetIdentity {
     crypto::Ed25519PublicKey publicKey{};
 
     static Result<NetIdentity> generate();
-    static NetIdentity from_seed(const crypto::Ed25519Seed& seed);
+    static NetIdentity from_seed(const crypto::Ed25519Seed& secretSeed);
 };
 
 struct UdpConfig {
@@ -33,7 +33,7 @@ struct UdpConfig {
     u32 rekeyAfterPackets = 1u << 24;       // new keys after this many datagrams
     // The limits of a server.
     int maxConnections = 64;
-    int maxConnectionsPerAddress = 4;  // per IP address
+    int maxConnectionsPerAddress = 4;  // per IPv4 address, or per /64 of IPv6 (a link-local address counts alone)
     int maxPacketsPerSecond = 4000;    // from one peer; more are dropped
     int maxHandshakesPerSecond = 100;  // connections started per second, all addresses together
 };
@@ -58,7 +58,9 @@ public:
 Result<std::unique_ptr<UdpTransport>> listen_udp(const std::vector<Address>& addresses, const NetIdentity& identity,
                                                  const UdpConfig& config);
 // A client on a real UDP socket. `server` is "host:port", "1.2.3.4:port" or "[::1]:port"; a name is resolved on a thread
-// of its own, so this returns at once and a name that does not resolve is a Disconnected event (Failed).
+// of its own, so this returns at once and a name that does not resolve is a Disconnected event (Failed). The socket of
+// a client of a loopback address binds to loopback. iOS can take the socket of an app in the background away, which
+// is not noticed: create the transport again when the app comes back.
 Result<std::unique_ptr<UdpTransport>>
 connect_udp(std::string_view server, const std::optional<crypto::Ed25519PublicKey>& serverKey, const UdpConfig& config);
 

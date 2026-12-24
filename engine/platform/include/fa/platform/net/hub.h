@@ -25,7 +25,7 @@ public:
 
     // Replaces the simulated conditions of the named transport, or, with an empty name, of every transport, those added
     // later included. False when there is no transport of that name.
-    bool simulate(const Conditions& conditions, u64 seed, std::string_view name = {});
+    bool simulate(const Conditions& link, u64 drawSeed, std::string_view name = {});
     // What the named transport was last given (empty name: what a new one gets).
     Conditions conditions(std::string_view name = {}) const;
     u64 seed(std::string_view name = {}) const;

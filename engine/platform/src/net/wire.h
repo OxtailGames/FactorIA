@@ -5,6 +5,7 @@
 #include <array>
 #include <cstring>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -51,8 +52,8 @@ using Nonce16 = std::array<u8, 16>;
 struct Writer {
     std::vector<u8>& out;
     void u8_(u8 v) { out.push_back(v); }
-    void le(u64 v, int bytes) {
-        for (int i = 0; i < bytes; ++i) out.push_back(u8(v >> (8 * i)));
+    void le(u64 v, int width) {
+        for (int i = 0; i < width; ++i) out.push_back(u8(v >> (8 * i)));
     }
     void u16_(u16 v) { le(v, 2); }
     void u32_(u32 v) { le(v, 4); }
@@ -80,8 +81,8 @@ struct Reader {
         at += n;
         return s;
     }
-    u64 le(int bytes) {
-        const std::span<const u8> s = take(std::size_t(bytes));
+    u64 le(int width) {
+        const std::span<const u8> s = take(std::size_t(width));
         u64 v = 0;
         for (std::size_t i = 0; i < s.size(); ++i) v |= u64(s[i]) << (8 * i);
         return v;
@@ -111,7 +112,7 @@ struct Handshake {
     std::string_view gameVersion;          // HELLO, CONNECT, REJECT (points into the datagram)
     u32 slot = 0;                          // CHALLENGE, CONNECT
     Nonce16 cookie{};                      // CHALLENGE, CONNECT
-    crypto::X25519Key ephemeral{};         // CONNECT (the client's), ACCEPT (the server's)
+    crypto::X25519Key ephemeral{};         // HELLO and CONNECT (the client's), ACCEPT (the server's)
     crypto::Ed25519PublicKey identity{};   // ACCEPT
     crypto::Ed25519Signature signature{};  // ACCEPT
     u8 code = 0;                           // REJECT
@@ -139,5 +140,8 @@ enum class Parsed : u8 { Frame, End, Bad };
 
 // The next frame of a datagram's plaintext. Fragment numbers, channels and lengths are checked.
 Parsed parse_frame(Reader& in, Frame& out);
+
+// A text of the peer, safe to show and to put in JSON: invalid UTF-8 becomes U+FFFD and control characters go.
+std::string printable_text(std::string_view text);
 
 }  // namespace fa::net::wire

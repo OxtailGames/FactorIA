@@ -14,8 +14,8 @@ u64 us(double ms) { return u64(std::min(std::max(ms, 0.0), 60'000.0) * 1000.0); 
 
 }  // namespace
 
-void LinkSimulator::reset(const Conditions& conditions, u64 seed) {
-    conditions_ = conditions;
+void LinkSimulator::reset(const Conditions& link, u64 seed) {
+    conditions_ = link;
     rng_.reseed(seed);
     linkFreeAtUs_ = 0;
 }

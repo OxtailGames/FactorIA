@@ -84,7 +84,8 @@ public:
         if (options.channel >= kChannels || options.priority >= kPriorities)
             return make_error("net: channel is 0..7 and priority 0..3");
         Box& box = link_->box[1 - side_];
-        if (box.bytes + data.size() > kMaxQueuedBytes)
+        const std::size_t cost = sizeof(Event) + data.size();  // empty messages fill the queue too
+        if (box.bytes + cost > kMaxQueuedBytes)
             return make_error("net: the send queue is full", "The peer takes nothing: see pressure().");
         Event e;
         e.type = Event::Type::Message;
@@ -92,7 +93,7 @@ public:
         e.delivery = options.delivery;
         e.channel = options.channel;
         e.data.assign(data.begin(), data.end());
-        box.bytes += data.size();
+        box.bytes += cost;
         box.incoming.push_back(std::move(e));
         stats_.bytesSent += data.size();
         ++stats_.packetsSent;

@@ -86,7 +86,8 @@ net.simulate {}
 to be sent, the congestion window, the datagram size found and how full the send queue is. `net.simulate` sets the delay,
 jitter, loss, duplicates, reorder and bandwidth of what this engine sends and receives (the delay is one way, so the
 round trip grows by twice `delayMs`); `{}` puts the real network back. The same seed, traffic and clock lose the same
-datagrams. Try a game at 100 ms and 5 % loss before anyone else does.
+datagrams. Try a game at 100 ms and 5 % loss before anyone else does. Both are development commands: the playable web
+player leaves them out.
 
 In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a transport that cannot simulate by itself) and
 `SimulatedSocket` (datagrams, under the protocol). `MemoryNetwork` gives sockets that never leave the process, for tests.
@@ -97,7 +98,7 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 |---|---|---|
 | Windows, macOS, Linux | yes | A server: the system's firewall may ask the player, and the port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen). |
 | Android | yes | The `INTERNET` permission: the export adds it to a game that declares `network.hosts`, otherwise list it in `export.android.permissions`. |
-| iOS | yes | Talking to a device on the same network asks the player, and needs `NSLocalNetworkUsageDescription` in Info.plist: the export does not write it for this transport (a plugin's `infoPlist` can). |
+| iOS | yes | Talking to a device on the same network asks the player, and needs `NSLocalNetworkUsageDescription` in Info.plist: the export does not write it for this transport (a plugin's `infoPlist` can). iOS can take the socket of an app in the background away, and the transport does not notice: when the app comes back, create the transport again. |
 | Web | no | A browser has no UDP: opening a socket returns an error that says so. Use [WebSocket](NETWORKING.md#8-websocket). |
 
 `network.hosts` of `factoria.json` governs `http.fetch` and `websocket`; this transport does not read it.

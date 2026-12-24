@@ -845,7 +845,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
     if (feature_on(fs, Feature::Mesh3D))
         register_spline_connect_command(engine, I);  // spline.connect (a SplineJunction needs Mesh3D)
     register_weather_commands(engine, I);            // weather.covered
-    register_net_commands(engine, I);                // net.stats, net.simulate
+    if (feature_on(fs, Feature::DevCommands)) register_net_commands(engine, I);  // net.stats, net.simulate
     if (feature_on(fs, Feature::Mesh3D))
         register_voxel_volume_commands(
             engine, I);  // voxel.get_at, .set_at, .dig, .fill_sphere, .raycast (a VoxelVolume draws a 3D mesh)

@@ -10,6 +10,8 @@ constexpr std::array kTable = {
     // The development commands: session reports, layout and picture inspection, the input recorder, test runners.
     CommandFeature{"game.screenshot", Feature::DevCommands},
     CommandFeature{"input.record", Feature::DevCommands},
+    CommandFeature{"net.simulate", Feature::DevCommands},
+    CommandFeature{"net.stats", Feature::DevCommands},
     CommandFeature{"play.report", Feature::DevCommands},
     CommandFeature{"play.sessions", Feature::DevCommands},
     CommandFeature{"project.test", Feature::DevCommands},

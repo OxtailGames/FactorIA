@@ -10,6 +10,7 @@
 #include <string>
 #include <thread>
 
+#include "../src/net/connection.h"
 #include "fa/core/crypto.h"
 #include "fa/platform/net/udp_transport.h"
 
@@ -295,7 +296,9 @@ TEST_CASE("net: replayed, altered and cut datagrams change nothing") {
     const auto before = w.server.transport->stats(w.server.peer());
     const std::vector<std::vector<u8>> captured = sent;
     w.net.set_intercept({});
+    REQUIRE_FALSE(captured.empty());
     for (const auto& d : captured) {
+        if (d.empty()) continue;  // none is
         w.net.inject(clientAt, w.serverAt, d);
         std::vector<u8> flipped = d;
         flipped.back() ^= 0x80;
@@ -620,6 +623,265 @@ TEST_CASE("net: the pair in memory and the simulator over it keep each delivery'
 
 namespace {
 
+// A fragment as it comes on the wire, on channel 0.
+void fragment(std::vector<u8>& out, Delivery delivery, u32 seq, u16 index, u16 count, std::span<const u8> data) {
+    wire::Writer w{out};
+    w.u8_(u8(wire::kFragment + u8(delivery)));
+    w.u8_(0);
+    w.u32_(seq);
+    w.u16_(index);
+    w.u16_(count);
+    w.u16_(u16(data.size()));
+    w.bytes(data);
+}
+
+}  // namespace
+
+TEST_CASE("net: what a fragmented message takes follows what arrived, not what it announces") {
+    const crypto::Key key{};
+    for (const Delivery delivery : {Delivery::Unreliable, Delivery::ReliableOrdered}) {
+        CAPTURE(int(delivery));
+        Connection c(1, key, key, ConnectionConfig{}, 1000);
+        EventQueue events;
+        // One datagram: the last byte of 155 messages, each of which says it has 954 fragments (1 MiB).
+        std::vector<u8> datagram;
+        const u8 one = 7;
+        for (u32 seq = 1; seq <= 155; ++seq) fragment(datagram, delivery, seq, 953, 954, {&one, 1});
+        REQUIRE(c.handle_frames(datagram, 1000, events));
+        CHECK(c.held_bytes() < 64u << 10);
+        CHECK(events.events.empty());
+    }
+    // The pieces are joined in their order, whatever order they came in.
+    for (const Delivery delivery : {Delivery::Unreliable, Delivery::ReliableOrdered}) {
+        CAPTURE(int(delivery));
+        Connection c(1, key, key, ConnectionConfig{}, 1000);
+        EventQueue events;
+        const std::vector<u8> whole = numbered(5, 2500);
+        const std::span<const u8> all(whole);
+        for (const u16 index : {u16(2), u16(0), u16(1)}) {
+            std::vector<u8> datagram;
+            const std::size_t from = std::size_t(index) * 1100;
+            fragment(datagram, delivery, 0, index, 3, all.subspan(from, std::min<std::size_t>(1100, 2500 - from)));
+            REQUIRE(c.handle_frames(datagram, 1000, events));
+        }
+        Event e;
+        REQUIRE(events.pop(e));
+        CHECK(e.data == whole);
+        CHECK(c.held_bytes() == 0);
+        CHECK(events.bytes == 0);
+    }
+}
+
+TEST_CASE("net: empty messages fill a queue too") {
+    EventQueue events;
+    events.push(Event{});
+    CHECK(events.bytes >= sizeof(Event));
+    Event e;
+    REQUIRE(events.pop(e));
+    CHECK(events.bytes == 0);
+
+    auto [a, b] = make_memory_pair();
+    std::size_t taken = 0;
+    while (taken < 2'000'000 && a->send(1, {}).ok()) ++taken;
+    CHECK(taken * sizeof(Event) <= 8u << 20);
+    CHECK(taken > 1000);
+
+    World w;
+    UdpConfig config;
+    config.maxQueuedBytes = 1u << 20;  // the smallest there is: a message of the largest size fits
+    REQUIRE(w.connect(config));
+    w.net.set_intercept([](const Address&, const Address&, std::vector<u8>&) { return false; });
+    std::size_t queued = 0;
+    while (queued < 100'000 && w.client.transport->send(1, {}).ok()) ++queued;
+    CHECK(queued <= (1u << 20) / 128);  // each is charged 128 bytes at least
+    CHECK(queued > 1000);
+}
+
+TEST_CASE("net: more unreliable messages than the path takes do not hold the reliable ones back for ever") {
+    World w;
+    REQUIRE(w.connect());
+    Conditions bad;
+    bad.delayMs = 20;
+    bad.loss = 0.3;  // keeps the congestion window small
+    REQUIRE(w.client.transport->simulate(bad, 5));
+    SendOptions unreliable;
+    unreliable.delivery = Delivery::Unreliable;
+    const std::vector<u8> snapshot(1000, 1), important(3000, 2);
+    bool arrived = false;
+    for (int step = 0; step < 1000 && !arrived; ++step) {
+        for (int i = 0; i < 20; ++i) (void)w.client.transport->send(1, snapshot, unreliable);
+        if (step == 10) REQUIRE(w.client.transport->send(1, important).ok());
+        w.step();
+        for (const Event& e : w.server.messages) arrived = arrived || e.data == important;
+        w.server.messages.clear();
+    }
+    CHECK(arrived);
+}
+
+TEST_CASE("net: a path that stops carrying large datagrams goes back to the base size") {
+    World w;
+    REQUIRE(w.connect());
+    w.run(1);
+    REQUIRE(w.client.transport->stats(w.client.peer())->mtu == 1452);
+    w.net.set_intercept([](const Address&, const Address&, std::vector<u8>& data) { return data.size() <= 1280; });
+    // Two full datagrams of them. Small datagrams go on passing and being acknowledged meanwhile: that says nothing
+    // about the large ones.
+    SendOptions unreliable;
+    unreliable.delivery = Delivery::Unreliable;
+    for (u32 i = 0; i < 24; ++i) REQUIRE(w.client.transport->send(1, numbered(i, 100)).ok());
+    std::size_t arrived = 0;
+    CHECK(w.until(20, [&] {
+        (void)w.client.transport->send(1, bytes("tick"), unreliable);
+        for (const Event& e : w.server.messages) arrived += e.data.size() == 100 ? 1 : 0;
+        w.server.messages.clear();
+        return arrived == 24;
+    }));
+    CHECK(w.client.transport->stats(w.client.peer())->mtu == 1200);
+}
+
+TEST_CASE("net: an IPv6 host is its /64") {
+    CHECK(at("[2001:db8:1:2::1]:1").same_host(at("[2001:db8:1:2:ffff::9]:2")));
+    CHECK_FALSE(at("[2001:db8:1:2::1]:1").same_host(at("[2001:db8:1:3::1]:1")));
+    CHECK_FALSE(at("[fe80::1%3]:1").same_host(at("[fe80::2%3]:1")));
+    CHECK_FALSE(at("10.0.0.1:1").same_host(at("10.0.0.2:1")));
+
+    World w;
+    w.serverAt = at("[2001:db8:9::1]:7777");
+    UdpConfig config;
+    config.maxConnectionsPerAddress = 2;
+    w.listen(config);
+    std::vector<End> clients(4);
+    const char* from[] = {"[2001:db8::1]:1", "[2001:db8::2]:1", "[2001:db8::3]:1", "[2001:db8:0:1::1]:1"};
+    for (std::size_t i = 0; i < clients.size(); ++i) {
+        clients[i].transport = w.make_client({}, from[i]);
+        for (int n = 0; n < 40; ++n) {
+            w.step();
+            for (End& c : clients) {
+                if (c.transport) c.transport->update(w.now);
+                c.collect();
+            }
+        }
+    }
+    CHECK(clients[0].connected.size() == 1);
+    CHECK(clients[1].connected.size() == 1);
+    CHECK(clients[3].connected.size() == 1);
+    REQUIRE(clients[2].disconnected.size() == 1);
+    CHECK(clients[2].disconnected[0].reason == DisconnectReason::ServerFull);
+}
+
+TEST_CASE("net: a round trip longer than the handshake's wait still connects") {
+    World w;
+    w.listen();
+    w.client.transport = w.make_client();
+    Conditions far;
+    far.delayMs = 1200;
+    REQUIRE(w.client.transport->simulate(far, 1));
+    CHECK(w.until(9.5, [&] { return !w.client.connected.empty() && !w.server.connected.empty(); }));
+    CHECK(w.client.disconnected.empty());
+}
+
+TEST_CASE("net: garbage sent from a peer's address does not silence it") {
+    World w;
+    UdpConfig config;
+    config.maxPacketsPerSecond = 100;
+    REQUIRE(w.connect(config));
+    w.run(1);
+    const Address clientAt = at("10.0.0.2:5000");
+    std::vector<u8> junk(100, 0xEE);
+    junk[0] = 6;  // a DATA datagram, numbered far from the peer's next one
+    SendOptions unreliable;
+    unreliable.delivery = Delivery::Unreliable;
+    for (int step = 0; step < 300; ++step) {
+        for (int i = 0; i < 20; ++i) w.net.inject(clientAt, w.serverAt, junk);
+        if (step % 10 == 0 && step < 200) REQUIRE(w.client.transport->send(1, bytes("here"), unreliable).ok());
+        w.step();
+    }
+    CHECK(w.server.messages.size() == 20);
+    CHECK(w.server.disconnected.empty());
+}
+
+TEST_CASE("net: the cookie covers the client's key") {
+    World w;
+    w.listen();
+    w.net.set_intercept([](const Address&, const Address&, std::vector<u8>& data) {
+        wire::Handshake m;
+        if (!data.empty() && data[0] == wire::kConnect && wire::decode_handshake(data, m)) {
+            m.ephemeral[0] ^= 1;
+            wire::encode_handshake(m, data);
+        }
+        return true;
+    });
+    w.client.transport = w.make_client();
+    w.run(1);
+    CHECK(w.server.transport->pending_count() == 0);
+    CHECK(w.client.connected.empty());
+    w.net.set_intercept({});
+    CHECK(w.until(5, [&] { return !w.client.connected.empty(); }));
+}
+
+TEST_CASE("net: the peer's text is shown without control characters nor broken UTF-8") {
+    World w;
+    REQUIRE(w.connect());
+    w.client.transport->close("hi\x1b\n\xff!");
+    REQUIRE(w.until(3, [&] { return !w.server.disconnected.empty(); }));
+    CHECK(w.server.disconnected[0].text == "hi\xef\xbf\xbd!");
+
+    World v;
+    UdpConfig theirs, ours;
+    theirs.gameVersion = "1\x1b[2J";
+    ours.gameVersion = "1";
+    v.listen(theirs);
+    v.client.transport = v.make_client(ours);
+    REQUIRE(v.until(3, [&] { return !v.client.disconnected.empty(); }));
+    CHECK(v.client.disconnected[0].reason == DisconnectReason::VersionMismatch);
+    CHECK(v.client.disconnected[0].text.find('\x1b') == std::string::npos);
+}
+
+TEST_CASE("net: switching the simulation off lets nothing overtake what is held") {
+    auto [a, b] = make_memory_pair();
+    std::unique_ptr<Transport> sim = make_simulated_transport(std::move(b));
+    Conditions slow;
+    slow.delayMs = 500;
+    REQUIRE(sim->simulate(slow, 1));
+    u64 now = 1'000'000;
+    sim->update(now);  // Connected is now held
+    REQUIRE(sim->simulate({}, 1));
+    CHECK(a->send(1, bytes("first")).ok());
+    a->disconnect(1, "bye");
+    sim->update(now += kStepUs);
+    Event e;
+    CHECK_FALSE(sim->poll(e));
+    sim->update(now += 600'000);
+    std::vector<Event::Type> types;
+    while (sim->poll(e)) types.push_back(e.type);
+    CHECK(types == std::vector<Event::Type>{Event::Type::Connected, Event::Type::Message, Event::Type::Disconnected});
+}
+
+TEST_CASE("net: a reliable message the transport below has no room for is tried again") {
+    auto [a, b] = make_memory_pair();
+    std::unique_ptr<Transport> sim = make_simulated_transport(std::move(a));
+    Conditions slow;
+    slow.delayMs = 10;
+    REQUIRE(sim->simulate(slow, 1));
+    u64 now = 1'000'000;
+    sim->update(now);
+    // More than the pair in memory holds (8 MiB), and the other end reads none of it for a while.
+    for (u32 i = 0; i < 12; ++i) REQUIRE(sim->send(1, numbered(i, 1u << 20)).ok());
+    for (int i = 0; i < 5; ++i) sim->update(now += kStepUs);
+    std::vector<u32> got;
+    for (int i = 0; i < 50; ++i) {
+        b->update(now);
+        Event e;
+        while (b->poll(e))
+            if (e.type == Event::Type::Message) got.push_back(number_of(e.data));
+        sim->update(now += kStepUs);
+    }
+    REQUIRE(got.size() == 12);
+    for (u32 i = 0; i < 12; ++i) CHECK(got[i] == i);
+}
+
+namespace {
+
 // Real sockets on the loopback, real time. Generous limits: a busy 4-core CI machine runs this too.
 void loopback_round_trip(Address::Family family) {
     auto probe = UdpSocket::open(Address::loopback(family, 0));
@@ -630,6 +892,7 @@ void loopback_round_trip(Address::Family family) {
     probe->reset();
     const auto identity = NetIdentity::generate();
     REQUIRE(identity.ok());
+
     auto server = listen_udp({Address::loopback(family, 0)}, *identity, {});
     REQUIRE(server.ok());
     const Address address = (*server)->local_addresses().front();
@@ -637,6 +900,7 @@ void loopback_round_trip(Address::Family family) {
     const std::string host = family == Address::Family::IPv4 ? "127.0.0.1" : "[::1]";
     auto client = connect_udp(host + ":" + std::to_string(address.port), identity->publicKey, {});
     REQUIRE(client.ok());
+    CHECK((*client)->local_addresses().front().is_loopback());  // not a socket other machines reach
     std::size_t atServer = 0, atClient = 0;
     bool sent = false;
     const std::vector<u8> large = numbered(1, 200'000);
@@ -702,8 +966,12 @@ TEST_CASE("net: a socket goes on after a datagram to a closed port") {
 
 TEST_CASE("net: a host name is resolved off the game thread") {
     auto probe = UdpSocket::open(Address::loopback(Address::Family::IPv4, 0));
-    if (!probe.ok()) return;
+    if (!probe.ok()) {
+        MESSAGE("skipped: this machine has no loopback: ", probe.error().message);
+        return;
+    }
     const auto identity = NetIdentity::generate();
+    REQUIRE(identity.ok());
     auto server = listen_udp({Address::loopback(Address::Family::IPv4, 0)}, *identity, {});
     REQUIRE(server.ok());
     auto client =
@@ -722,5 +990,6 @@ TEST_CASE("net: a host name is resolved off the game thread") {
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     CHECK(connected);
+    CHECK((*client)->local_addresses().front().is_loopback());
     CHECK_FALSE(connect_udp("localhost", std::nullopt, {}).ok());
 }
