@@ -244,7 +244,8 @@ bool Presenter::create(const PresenterDesc& desc, std::string* error) {
     const D3D_DRIVER_TYPE type = desc.warp ? D3D_DRIVER_TYPE_WARP : D3D_DRIVER_TYPE_HARDWARE;
     const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
     D3D_FEATURE_LEVEL got{};
-    IDXGIAdapter1* chosen = desc.adapterSet && !desc.warp ? adapter_of_luid(desc.adapterLow, desc.adapterHigh) : nullptr;
+    IDXGIAdapter1* chosen =
+        desc.adapterSet && !desc.warp ? adapter_of_luid(desc.adapterLow, desc.adapterHigh) : nullptr;
     // With an adapter named, D3D11 asks for the "unknown" driver type.
     const D3D_DRIVER_TYPE driver = chosen ? D3D_DRIVER_TYPE_UNKNOWN : type;
     auto make = [&](UINT f) {

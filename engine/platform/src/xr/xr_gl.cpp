@@ -23,8 +23,8 @@ Result<const void*> gl_binding(GlBinding& storage) {
     const HMODULE gl = GetModuleHandleW(L"opengl32.dll");
     using GetDc = HDC(WINAPI*)();
     using GetContext = HGLRC(WINAPI*)();
-    const auto getDc = gl ? reinterpret_cast<GetDc>(reinterpret_cast<void*>(GetProcAddress(gl, "wglGetCurrentDC")))
-                          : nullptr;
+    const auto getDc =
+        gl ? reinterpret_cast<GetDc>(reinterpret_cast<void*>(GetProcAddress(gl, "wglGetCurrentDC"))) : nullptr;
     const auto getContext =
         gl ? reinterpret_cast<GetContext>(reinterpret_cast<void*>(GetProcAddress(gl, "wglGetCurrentContext")))
            : nullptr;

@@ -99,8 +99,8 @@ struct Info {
     std::string gpu;          // the GPU that draws them
     std::string imageFormat;  // of the swapchain images
     u32 imageWidth = 0, imageHeight = 0;
-    u32 imageCount = 0;  // images of each eye's swapchain
-    std::optional<Error> problem;            // why the rest is missing
+    u32 imageCount = 0;            // images of each eye's swapchain
+    std::optional<Error> problem;  // why the rest is missing
 };
 
 class GraphicsBinding;  // how a session gets images from a graphics API (fa/platform/xr_binding.h)
