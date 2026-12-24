@@ -142,14 +142,17 @@ go below the `XROrigin`:
 
 - `XRTracked` `track` is `leftHand`, `rightHand` or `gaze`; `pose` is `grip` (where the hand holds: a tool, a controller
   model), `aim` (the pointing ray, along -Z), `palm` or `poke` (the tip of the index finger). `whenLost` keeps the
-  entity where it was (`hold`, default) or makes it inactive until the pose is back (`hide`).
+  entity where it was (`hold`, default) or makes it inactive until the pose is back (`hide`, the default of `XRHand`).
+  The engine switches on only what it switched off: an entity the game makes inactive stays inactive, tracked or not.
+  A session that ends loses every pose, once. No file keeps any of this: `scene.save` and prefabs write an entity that
+  a lost pose switched off as active.
 - The engine writes `position` and `rotation`, never scale, at every step before scripts run, so physics and scripts
   read them; don't move these entities yourself. Drawing uses the newest pose of the frame, without writing the World.
 - `XRHand` with no `Animator` draws a hand of capsules that the engine builds, in the entity's `MeshRenderer` (give it
   one to choose the material). With an `Animator` whose model is a skinned hand, the bones follow the 26 tracked joints:
   the engine reads the usual names of the fingers and joints, and `bones` maps the ones it does not know. It brings no
   hand model. With `controllers` (default) a hand is also shown around a held controller, closing with the trigger and
-  grip.
+  grip. The capsules are never saved: a file gets the entity's own `MeshRenderer`, or none.
 
 ### Scripts
 
@@ -180,6 +183,9 @@ still say what the hand does.
 Where the eyes look is personal data and many stores and Android ask the player for permission, so the engine asks for
 it only when `factoria.json` says `"xr": {"eyeGaze": true}`. It is a pose (`XRTracked` `gaze`, `game.xr.gaze`) that may
 be unknown; `xr.info` says when it is refused and why. The gaze is never written to a recording.
+An entity with `XRTracked` `gaze` does keep the direction in its `Transform`, so `scene.save`, `world.get`, a prefab and,
+if it is `Networked`, the session carry it out of the game: don't save or replicate such an entity without the player's
+consent.
 
 ## Multiplayer
 

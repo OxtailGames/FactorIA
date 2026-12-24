@@ -18,6 +18,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/input_recorder.h"
 #include "fa/runtime/internal/engine_impl.h"
+#include "fa/scene/serialize.h"
 #include "fa/scene/animation.h"
 #include "fa/scene/components.h"
 #include "fa/scene/mesh_store.h"
@@ -1086,6 +1087,90 @@ TEST_CASE("xr hands: a XRHand with no model is a hand of capsules at the wrist, 
     call(e, "xr.simulate", hands({{"right", false}}));
     frames(e, 2);
     CHECK_FALSE(shown(e, "mine"));
+}
+
+TEST_CASE("xr hands: whenLost gives back only what it switched off, across a rewind, and once when a session ends") {
+    XrGame game(kShownHands, R"("runtime":{"rewind":{"seconds":30,"every":20}})");
+    XR_INIT(e, game);
+    const Json there = hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}});
+    const Json gone = hands({{"right", false}});
+    e.step(2);
+    CHECK(shown(e, "mine"));  // never a headset: nothing is lost
+    CHECK(shown(e, "other"));
+    call(e, "xr.simulate", there);
+    e.step(2);
+    CHECK(shown(e, "mine"));
+    // The game's word wins: what it hid stays hidden, tracked or lost and found.
+    e.world().set_active(find(e, "mine"), false);
+    e.step(2);
+    CHECK_FALSE(shown(e, "mine"));
+    call(e, "xr.simulate", gone);
+    e.step(2);
+    call(e, "xr.simulate", there);
+    e.step(2);
+    CHECK_FALSE(shown(e, "mine"));
+    e.world().set_active(find(e, "mine"), true);
+    e.step(2);
+    CHECK(shown(e, "mine"));
+    // Lost at the step that is restored: hidden there, and back once it is found.
+    call(e, "xr.simulate", gone);
+    e.step(2);
+    CHECK_FALSE(shown(e, "mine"));
+    const auto lost = e.fixed_step_index();
+    e.step(30);
+    call(e, "xr.simulate", there);
+    e.step(2);
+    CHECK(shown(e, "mine"));
+    call(e, "play.restore", {{"step", lost}});
+    CHECK_FALSE(shown(e, "mine"));
+    call(e, "xr.simulate", there);
+    e.step(2);
+    CHECK(shown(e, "mine"));
+    // A session that ends takes the hand with it, once: the game may show it again.
+    call(e, "xr.stop");
+    e.step(2);
+    CHECK_FALSE(shown(e, "mine"));
+    e.world().set_active(find(e, "mine"), true);
+    e.step(2);
+    CHECK(shown(e, "mine"));
+}
+
+TEST_CASE("xr hands: what the engine makes to show a hand is in no file and counts as no edit") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"mine","components":{"Transform":{},"XRHand":{}}},
+        {"id":"own","components":{"Transform":{},"XRHand":{"hand":"left"},"MeshRenderer":{"mesh":"cube"}}}]})");
+    XR_INIT(e, game);
+    const auto revision = [&e](const char* id) { return e.world().entity_revision(find(e, id)); };
+    const auto mine = revision("mine");
+    const auto own = revision("own");
+    call(e, "xr.simulate",
+         hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}, {"left", {{"position", {-0.2, 1.2, -0.3}}}}}));
+    frames(e, 2);
+    const std::string madeMine = MeshStore::keyed_id(find(e, "mine").index);
+    const std::string madeOwn = MeshStore::keyed_id(find(e, "own").index);
+    REQUIRE(std::as_const(e.world()).get<MeshRenderer>(find(e, "mine")));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "own"))->mesh == madeOwn);
+    call(e, "xr.simulate", hands({{"left", false}}));
+    frames(e, 2);
+    CHECK_FALSE(shown(e, "own"));
+    CHECK(revision("mine") == mine);
+    CHECK(revision("own") == own);
+    const Json prefab = make_prefab(e.world(), find(e, "mine"));
+    CHECK_FALSE(prefab.at("entity").at("components").contains("MeshRenderer"));
+    call(e, "scene.save", {{"path", "saved.scene.json"}});
+    std::ifstream in(game.dir / "saved.scene.json", std::ios::binary);
+    const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    CHECK(text.find(madeMine) == std::string::npos);
+    CHECK(text.find(madeOwn) == std::string::npos);
+    CHECK(text.find("\"active\"") == std::string::npos);
+    call(e, "xr.stop");
+    call(e, "scene.load", {{"path", "saved.scene.json"}});
+    frames(e, 2);
+    CHECK_FALSE(std::as_const(e.world()).get<MeshRenderer>(find(e, "mine")));
+    REQUIRE(std::as_const(e.world()).get<MeshRenderer>(find(e, "own")));
+    CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "own"))->mesh == "cube");
+    CHECK(shown(e, "own"));
 }
 
 TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever way the rig points") {

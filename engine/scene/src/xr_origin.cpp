@@ -211,8 +211,8 @@ void register_xr_origin_components(TypeRegistry& r) {
             "aim pose with a controller). Ignored for gaze.")
         .enum_field("whenLost", &XRTracked::whenLost, {"hold", "hide"},
                     "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
-                    "or hide (the engine keeps Entity.active false until it is back, so a script's own `active` is "
-                    "overwritten).");
+                    "or hide (inactive until it is back; the engine only switches on what it switched off itself, so an "
+                    "entity the game made inactive stays so).");
     r.add<XRHand>(
          "XRHand",
          "Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an "
@@ -224,8 +224,8 @@ void register_xr_origin_components(TypeRegistry& r) {
          "XR")
         .enum_field("hand", &XRHand::hand, {"left", "right"}, "Which hand this is.")
         .enum_field("whenLost", &XRHand::whenLost, {"hold", "hide"},
-                    "While the hand is not known: hide (the engine keeps Entity.active false until it is back) or hold "
-                    "(it stays where it was).")
+                    "While the hand is not known: hide (inactive until it is back; an entity the game made inactive "
+                    "stays so) or hold (it stays where it was).")
         .field("controllers", &XRHand::controllers,
                "Also show a hand while a controller is held: around the grip, closing with the trigger and the grip. "
                "Off: only a hand the headset itself sees (a game that draws its own controller models).")
