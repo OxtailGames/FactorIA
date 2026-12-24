@@ -48,15 +48,15 @@ inline constexpr std::size_t kMaxCommandBytes = 1024;  // of the arguments as JS
 // Of a session in Rollback or Lockstep (docs/design/NETWORK_MATCH.md).
 struct MatchOptions {
     SessionMode mode = SessionMode::Replicate;
-    int players = 2;           // 2..kMaxPlayers: the host and players - 1 clients, one player each
-    int inputDelay = 2;        // steps between an input and the step it reaches, 0..8; Lockstep: the least
-    int maxRollback = 8;       // Rollback: how many steps may be taken back before the game waits, 1..16
-    std::uint64_t seed = 0;    // of the match's random numbers; 0 = the host picks one
-    bool stopOnDesync = true;  // false: the difference is reported and the game goes on
-    double dropSeconds = 10;   // a player nothing is heard from for this long is dropped
+    int players = 2;            // 2..kMaxPlayers: the host and players - 1 clients, one player each
+    int inputDelay = 2;         // steps between an input and the step it reaches, 0..8; Lockstep: the least
+    int maxRollback = 8;        // Rollback: how many steps may be taken back before the game waits, 1..16
+    std::uint64_t seed = 0;     // of the match's random numbers; 0 = the host picks one
+    bool stopOnDesync = true;   // false: the difference is reported and the game goes on
+    double dropSeconds = 10;    // a player nothing is heard from for this long is dropped
     double spectatorDelay = 0;  // host: seconds a spectator sees the match late, at least
 };
-inline constexpr std::size_t kMaxSpectators = 8;            // of a match, besides its players
+inline constexpr std::size_t kMaxSpectators = 8;  // of a match, besides its players
 inline constexpr std::uint32_t kMaxSpectatorDelayMs = 600'000;
 
 // How a client comes into a session.
@@ -139,8 +139,8 @@ struct SyncTestOptions {
     int steps = 600;
     std::uint64_t seed = 1;
     int players = 2;
-    bool rollback = true;       // also take every step back and run it again
-    bool random = true;         // with no inputs: every player presses at random, from the seed; false: nobody presses
+    bool rollback = true;  // also take every step back and run it again
+    bool random = true;    // with no inputs: every player presses at random, from the seed; false: nobody presses
     std::vector<Input> inputs;
 };
 

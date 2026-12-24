@@ -143,7 +143,7 @@ TEST_CASE("steps run again: a sound is not started twice, an undone one is faded
     fx.audio.set_replaying(true);
     fx.audio.mark_step(5);
     CHECK(fx.audio.play("sounds/sine.wav", once) == kept);  // asked for again: the one that sounds
-    fx.audio.mark_step(6);  // this time step 6 plays nothing...
+    fx.audio.mark_step(6);                                  // this time step 6 plays nothing...
     fx.audio.mark_step(7);
     fx.audio.set_replaying(false);
     CHECK(stat(fx.audio, "activeVoices") <= 3);

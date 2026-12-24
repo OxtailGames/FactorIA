@@ -150,8 +150,8 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
                                std::string("net.host: ") + key + " is for a match, and mode is \"replicate\".",
                                "Add \"mode\": \"rollback\" or \"lockstep\".");
     if (match.mode != net::SessionMode::Rollback && a.is_object() && a.contains("maxRollback"))
-        throw CommandError("invalid_argument", "net.host: maxRollback is for \"rollback\": lockstep takes nothing back.",
-                           "Leave it out.");
+        throw CommandError("invalid_argument",
+                           "net.host: maxRollback is for \"rollback\": lockstep takes nothing back.", "Leave it out.");
     match.players = whole_arg(a, "players", match.players, 2, kMaxPlayers, command);
     match.inputDelay = whole_arg(a, "inputDelay", match.inputDelay, 0, net::kMaxInputDelay, command);
     match.maxRollback = whole_arg(a, "maxRollback", match.maxRollback, 1, net::kMaxMatchRollback, command);
@@ -169,9 +169,10 @@ void match_args(const Json& a, net::MatchOptions& match, bool hosted) {
 // net.sync_test's `inputs`: [{"step": 10, "player": 1, "actions": {"jump": true}, "command": "build", "args": {...}}].
 std::vector<net::SyncTestOptions::Input> sync_inputs(const Json& a) {
     const auto wrong = [](std::size_t i, const std::string& what) {
-        return CommandError("invalid_argument", "net.sync_test: /inputs/" + std::to_string(i) + ": " + what,
-                            "Each entry is {\"step\": 10, \"player\": 0, \"actions\": {\"jump\": true}}; an action stays "
-                            "as it was said until an entry says otherwise.");
+        return CommandError(
+            "invalid_argument", "net.sync_test: /inputs/" + std::to_string(i) + ": " + what,
+            "Each entry is {\"step\": 10, \"player\": 0, \"actions\": {\"jump\": true}}; an action stays "
+            "as it was said until an entry says otherwise.");
     };
     std::vector<net::SyncTestOptions::Input> out;
     const auto list = a.find("inputs");
@@ -373,9 +374,9 @@ Json net::host_session(Engine& engine, const Json& a) {
     if (!identity) failed("net.host", identity.error());
     net::UdpConfig config = udp_config(I);
     // Spectators of a match come on top of its players.
-    config.maxConnections = options.maxPeers + (options.match.mode != net::SessionMode::Replicate
-                                                    ? static_cast<int>(net::kMaxSpectators)
-                                                    : 0);
+    config.maxConnections =
+        options.maxPeers +
+        (options.match.mode != net::SessionMode::Replicate ? static_cast<int>(net::kMaxSpectators) : 0);
     std::unique_ptr<net::UdpTransport> udp;
     Json listening = Json::array();
     u16 listenPort = session.listen_port();
@@ -481,8 +482,8 @@ Json net::join_session(Engine& engine, const Json& a) {
     auto transport = connect();
     if (!transport) failed("net.join", transport.error());
     // A spectator that loses its connection does not come back by itself: it joins again and watches from the start.
-    const auto started = session.join(std::move(transport.value()), how.spectate ? net::TransportFactory{} : connect,
-                                      how);
+    const auto started =
+        session.join(std::move(transport.value()), how.spectate ? net::TransportFactory{} : connect, how);
     if (!started) failed("net.join", started.error());
     if (target.relay.empty()) return Json::object({{"role", "client"}, {"server", target.server}});
     return Json::object(
@@ -494,7 +495,8 @@ namespace {
 void register_session_commands(Engine& engine, Engine::Impl& I) {
     I.commands.add(
         {"net.command", "Gives a command of the game's to every machine of a rollback or lockstep match.",
-         "Every machine hears it in the same step, in the same order: game.on('netCommand', ({player, name, args}) => ...). "
+         "Every machine hears it in the same step, in the same order: game.on('netCommand', ({player, name, args}) => "
+         "...). "
          "Without a session it is heard at once, as player 0. Returns {sent: true}. Example: net.command "
          "{\"name\":\"move\",\"args\":{\"units\":[\"u1\"],\"to\":[4,2]}}" FA_COMMAND_DETAILS
          "A command is what a player chose, not the state: a name of 1 to 64 bytes and at most 1024 bytes of JSON. "
@@ -549,7 +551,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                 const auto it = a.is_object() ? a.find(key) : a.end();
                 if (it == a.end()) return fallback;
                 if (!it->is_boolean())
-                    throw CommandError("invalid_argument", std::string("net.sync_test: ") + key + " is true or false.", "");
+                    throw CommandError("invalid_argument", std::string("net.sync_test: ") + key + " is true or false.",
+                                       "");
                 return it->get<bool>();
             };
             options.rollback = flag("rollback", true);
@@ -620,8 +623,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
             if (!replay) failed("net.replay_save", replay.error());
             Json out = Json::object({{"steps", replay.value()["match"]["steps"]}});
             if (writes) {
-                if (auto ok = fs::write_text(path, replay.value().dump()); !ok)
-                    failed("net.replay_save", ok.error());
+                if (auto ok = fs::write_text(path, replay.value().dump()); !ok) failed("net.replay_save", ok.error());
                 out["path"] = path;
             }
             out["replay"] = std::move(replay.value());

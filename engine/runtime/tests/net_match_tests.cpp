@@ -284,7 +284,8 @@ TEST_CASE("net match: two machines play the same game, over a good and a bad lin
             CHECK(rig.server->x("p0") != doctest::Approx(-100.0f));
             CHECK(rig.server->x("p1") != doctest::Approx(100.0f));
             CHECK(rig.server->eval("world.find('p1').behaviour.shots").get<int>() > 5);
-            CHECK(client.eval("world.find('p1').behaviour.shots") == rig.server->eval("world.find('p1').behaviour.shots"));
+            CHECK(client.eval("world.find('p1').behaviour.shots") ==
+                  rig.server->eval("world.find('p1').behaviour.shots"));
             INFO(rig.server->info().dump() << client.info().dump());
             if (mode == SessionMode::Rollback && delay > 0) CHECK(rig.server->stat("rollbacks") > 0);
         }
@@ -329,7 +330,8 @@ TEST_CASE("net match: a state that differs is named by entity, component and fie
     CHECK(text.find("Transform") != std::string::npos);
     CHECK(text.find("position") != std::string::npos);
     // The session ends on both, with the reason.
-    REQUIRE(rig.until([&] { return rig.server->net->role() == SessionRole::Off && client.net->role() == SessionRole::Off; }));
+    REQUIRE(rig.until(
+        [&] { return rig.server->net->role() == SessionRole::Off && client.net->role() == SessionRole::Off; }));
 }
 
 TEST_CASE("net match: a machine with other scripts is refused with the reason") {
@@ -401,9 +403,8 @@ TEST_CASE("net sync test: a state kept outside the game is found and named") {
     Rig rig(SessionMode::Rollback);
     // storage is kept from one run to the next. A step taken back reads what it read the first time, so only the second
     // run finds it.
-    rig.project.write("scripts/fighter.js",
-                      planted("const n = storage.get(\"n\", 0) + 1; storage.set(\"n\", n);"
-                              " this.entity.transform.position.y = n;"));
+    rig.project.write("scripts/fighter.js", planted("const n = storage.get(\"n\", 0) + 1; storage.set(\"n\", n);"
+                                                    " this.entity.transform.position.y = n;"));
     Node& node = *rig.server;
     const Json out = sync_test(node, {{"steps", 40}});
     INFO(out.dump());
@@ -421,11 +422,12 @@ TEST_CASE("net sync test: a state kept outside the game is found and named") {
 TEST_CASE("net sync test: a run that ends in another scene does not move the start of the next one") {
     Rig rig(SessionMode::Rollback);
     rig.project.write("scenes/after.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
-    rig.project.write("scripts/fighter.js",
-                      "import { Behaviour, scene } from \"factoria\";\n"
-                      "export default class Leaver extends Behaviour {\n"
-                      "  onFixedUpdate() { if ((this.n = (this.n || 0) + 1) === 10) scene.load(\"scenes/after.scene.json\"); }\n"
-                      "}\n");
+    rig.project.write(
+        "scripts/fighter.js",
+        "import { Behaviour, scene } from \"factoria\";\n"
+        "export default class Leaver extends Behaviour {\n"
+        "  onFixedUpdate() { if ((this.n = (this.n || 0) + 1) === 10) scene.load(\"scenes/after.scene.json\"); }\n"
+        "}\n");
     Node& node = *rig.server;
     const Json out = sync_test(node, {{"steps", 40}});
     INFO(out.dump());
@@ -515,8 +517,8 @@ TEST_CASE("net match: a spectator that comes late runs the same match, and the s
         rig.check_same(*rig.server, watcher);
         CHECK(watcher.log() == rig.server->log());
         CHECK(watcher.eval("world.find('p1').behaviour.shots") == rig.server->eval("world.find('p1').behaviour.shots"));
-        const auto command = watcher.engine.commands().call("script.eval",
-                                                            Json::object({{"code", "net.command('build', { n: 1 })"}}));
+        const auto command =
+            watcher.engine.commands().call("script.eval", Json::object({{"code", "net.command('build', { n: 1 })"}}));
         CHECK_FALSE(command.ok);
 
         // The replay: every step that was settled, played by a machine with no session.

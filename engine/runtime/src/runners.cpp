@@ -776,7 +776,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
         // All of it, whatever --frames says: a frame loads the scene and each of the others runs a step.
         const auto steps = match.find("steps");
         if (steps != match.end() && steps->is_number_unsigned())
-            frameLimit = std::max(frameLimit, static_cast<int>(std::min<std::uint64_t>(steps->get<std::uint64_t>(), 100'000'000)) + 2);
+            frameLimit = std::max(
+                frameLimit, static_cast<int>(std::min<std::uint64_t>(steps->get<std::uint64_t>(), 100'000'000)) + 2);
     }
     if (!options.timeline.empty()) {
         auto doc = load_timeline(options.timeline);
@@ -1104,7 +1105,8 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     if (!match.is_null()) {
         const Json info = net::Replication::of(engine).info();
         if (const auto played = info.find("match"); played != info.end()) {
-            report["match"] = Json::object({{"step", played->value("step", 0)}, {"steps", played->value("received", 0)}});
+            report["match"] =
+                Json::object({{"step", played->value("step", 0)}, {"steps", played->value("received", 0)}});
             if (const auto it = played->find("desync"); it != played->end()) {
                 report["match"]["desync"] = *it;
                 replayProblems.push_back("the replay did not give the match that was recorded: " +

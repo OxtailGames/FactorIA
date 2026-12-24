@@ -352,7 +352,8 @@ int NetMatch::time_sync(int count) {
     if (cooldown_ > 0) --cooldown_;
     // Behind what everybody already sent (a long frame, a load): one step more until it has caught up.
     const std::uint64_t all = confirmed();
-    if (all != kNever && all > step_ + static_cast<std::uint64_t>(delay_) + 2 && count > 0) return std::min(count + 1, 5);
+    if (all != kNever && all > step_ + static_cast<std::uint64_t>(delay_) + 2 && count > 0)
+        return std::min(count + 1, 5);
     if (host() || options_.mode != SessionMode::Rollback || cooldown_ > 0) return count;
     const Remote* h = remote_of(0);
     if (!h || h->heardUs == 0 || h->rttMs < 0) return count;
@@ -382,9 +383,9 @@ void NetMatch::adapt_delay() {
     double trip = 0;
     for (const auto& [id, r] : remotes_)
         if (r.rttMs >= 0) trip = std::max(trip, (r.rttMs + r.otherRttMs) / 2.0);
-    const int wanted = static_cast<int>(
-        std::clamp(std::ceil(trip / 1000.0 / I_.fixedDt) + 1.0, static_cast<double>(options_.inputDelay),
-                   static_cast<double>(kMaxLockstepDelay)));
+    const int wanted =
+        static_cast<int>(std::clamp(std::ceil(trip / 1000.0 / I_.fixedDt) + 1.0,
+                                    static_cast<double>(options_.inputDelay), static_cast<double>(kMaxLockstepDelay)));
     if (wanted == delay_) return;
     delay_ += wanted > delay_ ? 1 : -1;
     delayChangedUs_ = now;
@@ -399,8 +400,13 @@ void NetMatch::sample() {
         const Input::FixedScope view(I_.input);
         // What this machine alone knows (where its pointer is over its own screen) becomes the game's here.
         const Rng rng = I_.world.rng();
-        s_.scriptEvents.push_back(Json::object(
-            {{"k", "event"}, {"type", "sample"}, {"peer", me_}, {"entity", nullptr}, {"id", ""}, {"text", ""}, {"data", ""}}));
+        s_.scriptEvents.push_back(Json::object({{"k", "event"},
+                                                {"type", "sample"},
+                                                {"peer", me_},
+                                                {"entity", nullptr},
+                                                {"id", ""},
+                                                {"text", ""},
+                                                {"data", ""}}));
         flush_scripts(s_);
         I_.world.rng() = rng;
         read_this_machine(I_.input, actions_, frame.input);
@@ -536,7 +542,8 @@ bool NetMatch::roll_back() {
     restoreMs_ = since_ms(start);
     if (!ok) {
         I_.audio.set_replaying(false);
-        desynced(from, "the game cannot be taken back to step " + std::to_string(shot.step) + ": " + ok.error().message);
+        desynced(from,
+                 "the game cannot be taken back to step " + std::to_string(shot.step) + ": " + ok.error().message);
         return false;
     }
     step_ = shot.step;
@@ -572,8 +579,8 @@ void NetMatch::trim() {
     if (!watching_) record(sure);  // before its frames are forgotten
     bool dropped = false;
     for (std::size_t i = 0; i + 1 < shots_.size() && shots_[i + 1].step <= sure;) {
-        const bool checkpoint = shots_[i].step % kMatchHashEvery == 0 &&
-                                shots_[i].step + kMatchHashEvery * kMatchCheckpoints >= step_;
+        const bool checkpoint =
+            shots_[i].step % kMatchHashEvery == 0 && shots_[i].step + kMatchHashEvery * kMatchCheckpoints >= step_;
         if (checkpoint) {
             ++i;
             continue;
@@ -770,8 +777,7 @@ void NetMatch::receive_inputs(std::uint32_t peer, Remote& remote, BitReader& in)
         if (!host()) return s_.lost(std::string("the host sent ") + what);
         FA_WARN("net", "player {} is dropped from the match: it sent {}", remote.player, what);
         const auto it = s_.server->peers.find(peer);
-        if (it != s_.server->peers.end())
-            s_.links[it->second.link].transport->disconnect(it->second.remote, what);
+        if (it != s_.server->peers.end()) s_.links[it->second.link].transport->disconnect(it->second.remote, what);
         player_left(peer);
     };
     const std::uint64_t theirStep = in.count(kMaxInputSeq);

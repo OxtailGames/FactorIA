@@ -195,8 +195,7 @@ bool same_match(const MatchOptions& a, const MatchOptions& b) {
     return a.mode == b.mode && (a.mode == SessionMode::Replicate ||
                                 (a.players == b.players && a.inputDelay == b.inputDelay &&
                                  a.maxRollback == b.maxRollback && a.stopOnDesync == b.stopOnDesync &&
-                                 a.spectatorDelay == b.spectatorDelay &&
-                                 (b.seed == 0 || a.seed == b.seed)));
+                                 a.spectatorDelay == b.spectatorDelay && (b.seed == 0 || a.seed == b.seed)));
 }
 
 }  // namespace
@@ -258,8 +257,8 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
     s.again = std::move(again);
     s.client = std::make_unique<ClientState>();
     s.client->spectate = options.spectate;
-    s.client->delayMs = static_cast<std::uint32_t>(
-        std::clamp(options.delay * 1000.0, 0.0, static_cast<double>(kMaxSpectatorDelayMs)));
+    s.client->delayMs =
+        static_cast<std::uint32_t>(std::clamp(options.delay * 1000.0, 0.0, static_cast<double>(kMaxSpectatorDelayMs)));
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
     return {};

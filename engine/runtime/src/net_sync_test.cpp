@@ -48,8 +48,7 @@ public:
             for (const auto& [name, down] : in.actions)
                 if (const auto it = std::find(actions_.begin(), actions_.end(), name); it != actions_.end())
                     held[static_cast<std::size_t>(it - actions_.begin())] = down;
-            if (!in.command.empty())
-                out[static_cast<std::size_t>(in.player)].commands.push_back({in.command, in.args});
+            if (!in.command.empty()) out[static_cast<std::size_t>(in.player)].commands.push_back({in.command, in.args});
         }
         for (std::size_t p = 0; p < kMaxPlayers; ++p) {
             out[p].input.actions.resize(std::min(actions_.size(), InputState::kMaxActions));
@@ -382,8 +381,8 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
                         "game keeps from one run to the next)";
                 for (const Json& error : scriptErrors)
                     if (error["step"] == step) {
-                        what += ". A script threw in this step of the first run: " +
-                                error["message"].get<std::string>();
+                        what +=
+                            ". A script threw in this step of the first run: " + error["message"].get<std::string>();
                         break;
                     }
             }
@@ -402,7 +401,9 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
                              {"steps", options.steps},
                              {"seed", options.seed},
                              {"players", options.players},
-                             {"inputs", !options.inputs.empty() ? "given" : options.random ? "random" : "none"},
+                             {"inputs", !options.inputs.empty() ? "given"
+                                        : options.random        ? "random"
+                                                                : "none"},
                              {"rollback", std::move(rollback)},
                              {"twoRuns", std::move(runs)},
                              {"finalHash", state_hash_hex(finalHash)},
@@ -410,8 +411,9 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     if (!ok) {
         Json reasons = Json::array();
         for (const ScriptSnapshotIssue& issue : ScriptSnapshotAccess::issues(I.scripts))
-            reasons.push_back((issue.file.empty() ? std::string() : issue.file + ":" + std::to_string(issue.line) + ": ") +
-                              issue.what + "; " + issue.fix);
+            reasons.push_back(
+                (issue.file.empty() ? std::string() : issue.file + ":" + std::to_string(issue.line) + ": ") +
+                issue.what + "; " + issue.fix);
         reasons.push_back(
             "a step must compute only from the scene, the entities' fields, what the scripts keep in memory, the input "
             "and Math.random: not from the machine's clock, storage, the screen, the language, an answer that arrives "

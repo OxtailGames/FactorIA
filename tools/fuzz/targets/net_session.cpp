@@ -148,8 +148,8 @@ void play_replay(Game& game, const std::uint8_t* data, std::size_t size) {
     BitWriter records;
     int steps = 0;
     for (std::size_t at = 1; steps < 32 && at + 2 <= size; ++steps) {
-        const std::size_t length = std::min(
-            {static_cast<std::size_t>(data[at] | (data[at + 1] << 8)), size - at - 2, kMaxMatchRecordBytes});
+        const std::size_t length =
+            std::min({static_cast<std::size_t>(data[at] | (data[at + 1] << 8)), size - at - 2, kMaxMatchRecordBytes});
         records.str(std::string(reinterpret_cast<const char*>(data + at + 2), length));
         at += 2 + length;
     }
@@ -196,9 +196,8 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     std::unique_ptr<Transport> mine = toServer ? std::move(connecting) : std::move(listening);
     ServerOptions options;
     if (match) options.match.mode = SessionMode::Rollback;
-    const auto started = toServer
-                             ? session.host(std::move(listening), options)
-                             : session.join(std::move(connecting), {}, JoinOptions{spectator, 0});
+    const auto started = toServer ? session.host(std::move(listening), options)
+                                  : session.join(std::move(connecting), {}, JoinOptions{spectator, 0});
     if (!started) fa::fuzz::fail("the session did not start");
     game.step();
     mine->update(game.now);

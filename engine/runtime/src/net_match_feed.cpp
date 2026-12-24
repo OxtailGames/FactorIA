@@ -56,7 +56,8 @@ void NetMatch::record(std::uint64_t sure) {
         BitWriter out;
         std::uint8_t left = 0;
         for (int p = 0; p < options_.players; ++p)
-            if (tracks_[static_cast<std::size_t>(p)].dropStep == step) left = static_cast<std::uint8_t>(left | (1u << p));
+            if (tracks_[static_cast<std::size_t>(p)].dropStep == step)
+                left = static_cast<std::uint8_t>(left | (1u << p));
         out.u8(left);
         const Checkpoint* c = step % kMatchHashEvery == 0 ? checkpoint_at(step) : nullptr;
         out.flag(c != nullptr);
@@ -229,8 +230,8 @@ void NetMatch::watch(int count) {
         if (theirs == fedHashes_.end()) continue;
         const Checkpoint* mine = checkpoint_at(ran);
         if (mine && mine->hash != theirs->second)
-            desynced(ran, "the state before step " + std::to_string(ran) + " is " + hex(mine->hash) +
-                              " here and was " + hex(theirs->second) + " in the match");
+            desynced(ran, "the state before step " + std::to_string(ran) + " is " + hex(mine->hash) + " here and was " +
+                              hex(theirs->second) + " in the match");
         fedHashes_.erase(theirs);
     }
     if (behindLive) {
