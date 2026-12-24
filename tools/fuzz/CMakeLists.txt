@@ -49,6 +49,8 @@ fa_add_fuzz_target(relay_protocol DEPS fa_platform)
 fa_add_fuzz_target(lan DEPS fa_platform)
 # script_storage.h is private to the script module (engine/script/src), like the headers of the importers below.
 target_include_directories(fa_fuzz_script_storage PRIVATE ${FA_ROOT}/engine/script/src)
+# What the machines of a match have to share is private to the runtime (engine/runtime/src/net_match.h).
+target_include_directories(fa_fuzz_net_session PRIVATE ${FA_ROOT}/engine/runtime/src)
 # The wire format and the connection of the transport are private to the platform module (engine/platform/src/net).
 target_include_directories(fa_fuzz_udp_transport PRIVATE ${FA_ROOT}/engine/platform/src)
 # pack_v3_forge.h (the forger of format 3 packs) lives with the core tests that share it.

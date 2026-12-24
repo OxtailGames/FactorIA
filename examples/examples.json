@@ -62,6 +62,12 @@
       "readFirst": ["docs/EFFECTS.md", "docs/PARTICLES.md"]
     },
     {
+      "name": "push-duel",
+      "title": "Push Duel",
+      "shows": "A two-player duel that runs the same on both machines: rollback over the network, or two at one keyboard, with one script of rules.",
+      "readFirst": ["docs/MULTIPLAYER.md", "docs/SCRIPTING.md"]
+    },
+    {
       "name": "sky-hopper",
       "title": "Sky Hopper",
       "shows": "A 2D platformer: variable jump height, coyote time, jump buffering, vector art made with commands and a generated level.",

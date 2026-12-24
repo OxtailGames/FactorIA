@@ -202,9 +202,9 @@ void NetMatch::watch(int count) {
     const std::uint64_t behind = logged - std::min(logged, step_);
     // A live match is caught up with, in silence; a recording is played as it was.
     int wanted = count;
-    const bool far = !fromFile_ && behind > static_cast<std::uint64_t>(std::max(0, count)) + kWatchSlack;
-    if (far) wanted = static_cast<int>(std::min<std::uint64_t>(behind - kWatchSlack, kMaxCatchUpSteps));
-    if (far) {
+    const bool behindLive = !fromFile_ && behind > static_cast<std::uint64_t>(std::max(0, count)) + kWatchSlack;
+    if (behindLive) wanted = static_cast<int>(std::min<std::uint64_t>(behind - kWatchSlack, kMaxCatchUpSteps));
+    if (behindLive) {
         I_.audio.set_replaying(true);
         I_.self->speech().set_replaying(true);
     }
@@ -229,7 +229,7 @@ void NetMatch::watch(int count) {
                               " here and was " + hex(theirs->second) + " in the match");
         fedHashes_.erase(theirs);
     }
-    if (far) {
+    if (behindLive) {
         I_.self->speech().set_replaying(false);
         I_.audio.set_replaying(false);
         I_.input.stop_all_rumble();

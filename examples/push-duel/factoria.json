@@ -1,0 +1,21 @@
+{
+  "format": "factoria.project/1",
+  "name": "Push Duel",
+  "id": "com.factoria.examples.pushduel",
+  "version": "0.1.0",
+  "engine": "0.1.0",
+  "mainScene": "scenes/main.scene.json",
+  "display": { "width": 1280, "height": 720, "scaleMode": "fit", "fullscreen": false, "vsync": true, "orientation": "landscape", "pixelArt": false },
+  "physics": { "fixedHz": 60, "pixelsPerMeter": 100 },
+  "input": {
+    "actions": {
+      "move_left": ["A", "Left", "GamepadLeftStickLeft", "GamepadDpadLeft"],
+      "move_right": ["D", "Right", "GamepadLeftStickRight", "GamepadDpadRight"],
+      "shove": ["Space", "Enter", "GamepadA"],
+      "host": ["H"],
+      "join": ["J"]
+    }
+  },
+  "platforms": ["windows", "macos", "linux", "ios", "android"],
+  "feedbackFile": "ENGINE_FEEDBACK.json"
+}

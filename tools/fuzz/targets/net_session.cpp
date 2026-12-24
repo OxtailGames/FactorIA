@@ -1,7 +1,10 @@
-// The two ends of a replication session (fa/runtime/replication.h), given whatever another machine could send them. The
-// target does the handshake itself, so the bytes reach the parsers behind it. Input: one byte picks the side, then
-// messages, each a 16-bit length (little-endian) and that many bytes. Properties: nothing crashes, and a call that only the
-// server may make never runs because a client asked for it.
+// The two ends of a session (fa/runtime/replication.h), given whatever another machine could send them, and the replay
+// of a match, given whatever a file could hold. The target does the handshake itself, so the bytes reach the parsers
+// behind it. Input: one byte picks what is fed (bit 0: the server's side; bit 1: a rollback match and not a replicated
+// session; bit 2: the inputs of a replay file; bit 3: the client watches the match instead of playing it), then messages,
+// each a 16-bit length (little-endian) and that many bytes. Properties: nothing crashes, and a call that only the server
+// may make never runs because a client asked for it.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -9,14 +12,19 @@
 #include <string>
 #include <vector>
 
+#include "fa/core/build_info.h"
 #include "fa/core/fs.h"
+#include "fa/core/strings.h"
+#include "fa/platform/input.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/replication.h"
 #include "fa/scene/components.h"
 #include "fa/scene/net_codec.h"
+#include "fa/scene/state_hash.h"
 #include "fuzz_support.h"
+#include "net_match.h"  // private to the runtime: the hash of the project that every machine of a match has to share
 
 namespace {
 
@@ -72,7 +80,7 @@ void handshake_as_client(Game& game, Transport& from, PeerId server) {
     BitWriter hello;
     hello.u8(1);
     hello.bits(0x46414E52, 32);
-    hello.varuint(1);
+    hello.varuint(kNetProtocol);
     hello.str(impl.project.version);
     hello.varuint(schema.components.size());
     for (const SchemaComponent& c : schema.components) {
@@ -80,6 +88,7 @@ void handshake_as_client(Game& game, Transport& from, PeerId server) {
         hello.bits(c.hash, 64);
     }
     hello.flag(false);  // not coming back for a lost place
+    hello.flag(false);  // playing, not watching
     send(game, from, server, hello.data());
     BitWriter ready;
     ready.u8(2);
@@ -99,7 +108,67 @@ void handshake_as_server(Game& game, Transport& from, PeerId client) {
     welcome.f64(impl.fixedDt);
     welcome.flag(false);
     welcome.varuint(0);  // no place is kept for a lost connection
+    welcome.u8(0);       // replicated
     send(game, from, client, welcome.data());
+}
+
+// The host of a match: the welcome says how it is played, then it is started, or shown to a spectator.
+void handshake_as_match_host(Game& game, Transport& from, PeerId client, bool spectator) {
+    const Engine::Impl& impl = game.engine.runtime_impl();
+    BitWriter welcome;
+    welcome.u8(16);
+    welcome.varuint(1);
+    welcome.varuint(0);
+    welcome.str("");
+    welcome.bits(impl.netRoster.hash, 64);
+    welcome.f64(impl.fixedDt);
+    welcome.flag(false);
+    welcome.varuint(0);
+    welcome.u8(1);  // rollback
+    welcome.u8(2);  // players
+    welcome.u8(2);  // input delay
+    welcome.u8(8);  // steps it may go back
+    welcome.flag(true);
+    welcome.str(engine_version());
+    welcome.bits(project_data_hash(), 64);
+    send(game, from, client, welcome.data());
+    BitWriter start;
+    start.u8(24);
+    start.u8(spectator ? 8 : 1);
+    start.bits(7, 64);  // the seed
+    start.u8(2);
+    start.u8(2);
+    start.u8(8);
+    if (!spectator) start.u8(1);  // this client is player 1
+    send(game, from, client, start.data());
+}
+
+// Each chunk is the record of one step, under headers that are right, so that the records are what gets read.
+void play_replay(Game& game, const std::uint8_t* data, std::size_t size) {
+    BitWriter records;
+    int steps = 0;
+    for (std::size_t at = 1; steps < 32 && at + 2 <= size; ++steps) {
+        const std::size_t length = std::min(
+            {static_cast<std::size_t>(data[at] | (data[at + 1] << 8)), size - at - 2, kMaxMatchRecordBytes});
+        records.str(std::string(reinterpret_cast<const char*>(data + at + 2), length));
+        at += 2 + length;
+    }
+    const Json match = Json::object({{"format", 1},
+                                     {"engine", engine_version()},
+                                     {"data", state_hash_hex(project_data_hash())},
+                                     {"scene", "scenes/a.scene.json"},
+                                     {"seed", "7"},
+                                     {"mode", "rollback"},
+                                     {"players", 2},
+                                     {"inputDelay", 2},
+                                     {"fixedDt", game.engine.runtime_impl().fixedDt},
+                                     {"actions", game.engine.input().action_names()},
+                                     {"steps", steps},
+                                     {"records", base64_encode(records.data().data(), records.data().size())}});
+    Replication& session = Replication::of(game.engine);
+    if (const auto playing = session.play(match); !playing)
+        fa::fuzz::fail(playing.error().message.c_str());  // the headers are right: only the records are anyone's
+    for (int i = 0; i < steps + 4; ++i) game.step();
 }
 
 }  // namespace
@@ -113,10 +182,23 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     static Game game;
     if (size == 0) return 0;
     const bool toServer = (data[0] & 1) != 0;
+    const bool match = (data[0] & 2) != 0;
+    const bool spectator = match && !toServer && (data[0] & 8) != 0;
     Replication& session = Replication::of(game.engine);
+    if ((data[0] & 4) != 0) {
+        play_replay(game, data, size);
+        session.leave();
+        game.engine.request_scene_change("scenes/a.scene.json");
+        game.step();
+        return 0;
+    }
     auto [listening, connecting] = make_memory_pair();
     std::unique_ptr<Transport> mine = toServer ? std::move(connecting) : std::move(listening);
-    const auto started = toServer ? session.host(std::move(listening)) : session.join(std::move(connecting));
+    ServerOptions options;
+    if (match) options.match.mode = SessionMode::Rollback;
+    const auto started = toServer
+                             ? session.host(std::move(listening), options)
+                             : session.join(std::move(connecting), {}, JoinOptions{spectator, 0});
     if (!started) fa::fuzz::fail("the session did not start");
     game.step();
     mine->update(game.now);
@@ -132,8 +214,14 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             game.step();
             const Json peers = session.info()["peers"];
             if (peers.empty() || !peers[0]["joined"].get<bool>()) fa::fuzz::fail("the handshake did not join the peer");
-        } else
+        } else if (match)
+            handshake_as_match_host(game, *mine, other, spectator);
+        else
             handshake_as_server(game, *mine, other);
+        if (match) {
+            for (int i = 0; i < 3; ++i) game.step();
+            if (!session.match_running()) fa::fuzz::fail("the handshake did not start the match");
+        }
         std::size_t at = 1;
         for (int message = 0; message < 32 && at + 2 <= size; ++message) {
             const std::size_t length =

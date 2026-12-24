@@ -17,7 +17,9 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
 #include "fa/scene/components.h"
+#include "fa/scene/state_hash.h"
 #include "fa/scene/world.h"
+#include "fa_test_paths.h"
 #include "script_arena_env.h"
 #include "../src/net_match.h"
 
@@ -800,4 +802,74 @@ TEST_CASE("net match: a player away longer than the match waits is out, and told
     const auto info = client.engine.commands().call("net.info", Json::object());
     CHECK(info.result.value("disconnected", "").find("does not keep a place") != std::string::npos);
     CHECK(rig.server->stat("step") > alone);
+}
+
+namespace {
+
+// examples/push-duel as the rig's project: the game of two at one keyboard, not one script of it changed.
+void push_duel(const Project& project) {
+    const stdfs::path example = stdfs::path(FA_REPO_ROOT) / "examples" / "push-duel";
+    std::error_code ec;
+    stdfs::remove_all(project.dir, ec);
+    stdfs::create_directories(project.dir);
+    for (const char* part : {"factoria.json", "scenes", "scripts"})
+        stdfs::copy(example / part, project.dir / part, stdfs::copy_options::recursive);
+}
+
+// What each player presses, by the step its machine is at: the same match whatever the link does.
+void duel_input(Node& node, int player) {
+    const int step = node.stat("step");
+    const int turn = step % 200;
+    node.hold("move_right", player == 0 ? turn < 70 || (turn > 100 && turn < 130) : turn > 180);
+    node.hold("move_left", player == 1 ? turn < 50 : turn > 150 && turn < 160);
+    node.hold("shove", player == 0 ? step % 45 < 4 : step % 70 < 4);
+}
+
+void duel_frames(Rig& rig, Node& client, int frames) {
+    for (int i = 0; i < frames; ++i) {
+        duel_input(*rig.server, 0);
+        duel_input(client, 1);
+        rig.step();
+    }
+}
+
+}  // namespace
+
+TEST_CASE("net match: the push duel example plays over a slow and lossy link with no change in its scripts") {
+    struct Link {
+        int delayMs;
+        double loss;
+    };
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        for (const Link link : {Link{0, 0}, Link{60, 0.05}, Link{200, 0.2}}) {
+            CAPTURE(static_cast<int>(mode));
+            CAPTURE(link.delayMs);
+            Rig rig(mode, 2, push_duel);
+            Node& client = rig.connect(link_of(link.delayMs, link.loss), 5);
+            REQUIRE(rig.until([&] { return rig.running(); }));
+            for (int part = 0; part < 6; ++part) {
+                duel_frames(rig, client, 150);
+                rig.check_same(*rig.server, client);
+            }
+            CHECK(rig.server->stat("step") > 300);
+            CHECK(rig.server->eval("world.find('score').get('Text').text") != "0 : 0");
+        }
+    }
+}
+
+// The same short match has to reach the same state on every system the tests run on (CI: Linux, macOS and Windows, on
+// x86-64 and arm64): a difference here is a desync between two of them. It changes when the example or the simulation
+// does, on every system at once.
+TEST_CASE("net match: a short match has the committed state hash on every platform") {
+    Rig rig(SessionMode::Rollback, 2, push_duel);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    std::uint64_t at600 = 0;
+    for (int i = 0; i < 900 && at600 == 0; ++i) {
+        duel_frames(rig, client, 1);
+        const auto hashes = rig.server->hashes();
+        const auto found = hashes.find(600);
+        if (found != hashes.end()) at600 = found->second;
+    }
+    CHECK(state_hash_hex(at600) == "482d0ca35cfe1231");
 }
