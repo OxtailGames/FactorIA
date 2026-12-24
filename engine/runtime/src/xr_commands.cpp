@@ -123,7 +123,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`installed` false: no runtime. `origin` and `camera` are the scene's XROrigin and the entity that follows "
          "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
          "tracked}, hands: {left, right: {source: \"none\"|\"controller\"|\"hand\", profile, position, tracked}}, "
-         "eyeGaze}, and a real session {handTracking, eyeGazeProblem, inputProblem}. Example: xr.info "
+         "eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a "
+         "real session {handTracking, eyeGazeProblem, inputProblem}. Example: xr.info "
          "{}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "

@@ -768,7 +768,7 @@ Json XrPlay::describe() const {
         if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;
     }
     if (simulated_) {
-        out["eyeGaze"] = simulated_->gaze.has_value();
+        out["eyeGaze"] = eyeGaze_;  // as with a real headset: asked for, and this one grants it
         out["views"] = Json::object({{"count", 2}, {"width", simulated_->width}, {"height", simulated_->height}});
         out["refreshRate"] = rounded(simulated_->refreshRate);
         out["eyeDistance"] = rounded(simulated_->eyeDistance);

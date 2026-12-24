@@ -900,6 +900,7 @@ TEST_CASE("xr hands: xr.simulate says what a hand cannot be, and changes nothing
           std::string::npos);
     CHECK(refused(e, "xr.simulate", hands({{"right", {{"trigger", 2}}}})).find("trigger") != std::string::npos);
     CHECK(e.runtime_impl().xrPlay == nullptr);
+    CHECK_FALSE(call(e, "xr.simulate").at("eyeGaze").get<bool>());  // the game does not ask for the eyes
 }
 
 TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, and the gaze is not in the file") {
@@ -946,6 +947,42 @@ TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, a
     }
     CHECK(problems.empty());
     CHECK(call(e, "game.state_hash", {{"perEntity", true}}).dump() == played.dump());
+}
+
+TEST_CASE("xr replay: a gaze the run had is not in the file, and the replay reads it as unknown") {
+    XrGame game(kHanded, kHandedProject);
+    const EngineConfig c = game.config();
+    int count = 0;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        const std::uint64_t first = e.frame_index();
+        e.start_input_recording();
+        call(e, "xr.simulate", {{"gaze", {{"rotation", {10, 30, 0}}}}});
+        for (int i = 0; i < 20; ++i) e.frame(0.02);
+        CHECK(e.input().xr_tracking().gaze.orientationValid);
+        count = static_cast<int>(e.frame_index() - first);
+        const Json recorded = e.stop_input_recording();
+        e.shutdown();
+        game.put("input.json", recorded.dump());
+        CHECK(recorded.dump().find("gaze") == std::string::npos);
+    }
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    auto recorded = load_json_file((game.dir / "input.json").generic_string());
+    REQUIRE(recorded.ok());
+    const Json& entries = recorded.value().at("frames");
+    std::vector<std::string> problems;
+    for (int i = 0; i < count; ++i) {
+        const std::string key = std::to_string(i);
+        if (entries.contains(key)) e.apply_input_entry(entries.at(key), problems, i);
+        e.frame(recorded.value().at("timing").at(static_cast<std::size_t>(i)).at(0).get<double>());
+    }
+    CHECK(problems.empty());
+    CHECK(e.input().xr_tracking().state == xr::SessionState::Focused);  // the headset is there, only the eyes are not
+    CHECK_FALSE(e.input().xr_tracking().gaze.orientationValid);
 }
 
 TEST_CASE("xr replay: the hands of a recorded frame read back as they were") {
