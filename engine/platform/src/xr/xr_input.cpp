@@ -343,7 +343,8 @@ void SessionInput::create_hand_trackers(Runtime& rt, Info& info) {
         sourced = rt.has(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
         if (sourced) create.next = &source;
         XrResult r = fn_.xrCreateHandTrackerEXT(session_, &create, &tracker);
-        if (!succeeded(r) && sourced) {  // a runtime may refuse the request: the tracker it gives without it still works
+        if (!succeeded(r) &&
+            sourced) {  // a runtime may refuse the request: the tracker it gives without it still works
             sourced = false;
             create.next = nullptr;
             r = fn_.xrCreateHandTrackerEXT(session_, &create, &tracker);

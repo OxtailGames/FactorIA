@@ -422,8 +422,7 @@ TEST_CASE("xr input: a runtime's quaternions that are not of length 1 are made s
     const xr::FrameData data = frame(session);
     const auto length = [](const Quat& q) { return std::sqrt(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w); };
     CHECK(length(data.head.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
-    for (const xr::Eye& eye : data.eyes)
-        CHECK(length(eye.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
+    for (const xr::Eye& eye : data.eyes) CHECK(length(eye.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
     CHECK(length(data.hands[0].grip.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
     CHECK(length(data.hands[0].aim.pose.orientation) == doctest::Approx(1.0f).epsilon(1e-4));
     REQUIRE(data.gaze.orientationValid);

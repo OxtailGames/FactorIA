@@ -1257,8 +1257,8 @@ TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever wa
     CHECK(xr_hand_bones(sk, Json{{"wrist", "Armature"}}, 1)[1] == 0);  // what the game says wins
     // A joint or a bone that does not exist changes nothing that was found, and is said with what was meant.
     std::vector<std::string> problems;
-    const auto kept = xr_hand_bones(
-        sk, Json{{"indexProximal", "mixamorig:RightHandIndx1"}, {"wrsit", "Armature"}}, 1, &problems);
+    const auto kept =
+        xr_hand_bones(sk, Json{{"indexProximal", "mixamorig:RightHandIndx1"}, {"wrsit", "Armature"}}, 1, &problems);
     CHECK(kept == map);
     REQUIRE(problems.size() == 2);
     CHECK(problems[0].find("'indexProximal' names 'mixamorig:RightHandIndx1'") != std::string::npos);

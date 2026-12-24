@@ -101,12 +101,12 @@ std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
             for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p))
                 under = under || world.get<XROrigin>(p) != nullptr;
             if (!under)
-                out.push_back({world.id_of(e),
-                               std::string(tracked ? "XRTracked" : "XRHand") +
-                                   " is not below an XROrigin, so nothing moves it",
-                               origin == kNullEntity
-                                   ? "Add an entity with an XROrigin and make this one its child."
-                                   : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});
+                out.push_back(
+                    {world.id_of(e),
+                     std::string(tracked ? "XRTracked" : "XRHand") + " is not below an XROrigin, so nothing moves it",
+                     origin == kNullEntity
+                         ? "Add an entity with an XROrigin and make this one its child."
+                         : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});
         }
     }
     if (!world.any<XROrigin>()) return out;
@@ -212,10 +212,11 @@ void register_xr_origin_components(TypeRegistry& r) {
             "Which point of the hand: grip (where the hand holds: a tool, a controller model), aim (the pointer "
             "ray), palm (the middle of the palm; grip with a controller), poke (the tip of the index finger; the "
             "aim pose with a controller). Ignored for gaze.")
-        .enum_field("whenLost", &XRTracked::whenLost, {"hold", "hide"},
-                    "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
-                    "or hide (inactive until it is back; the engine only switches on what it switched off itself, so an "
-                    "entity the game made inactive stays so).");
+        .enum_field(
+            "whenLost", &XRTracked::whenLost, {"hold", "hide"},
+            "While the pose is not known (controller asleep, hand out of sight): hold (it stays where it was) "
+            "or hide (inactive until it is back; the engine only switches on what it switched off itself, so an "
+            "entity the game made inactive stays so).");
     r.add<XRHand>(
          "XRHand",
          "Shows a hand of the headset's player: give it to a child of the XROrigin, one for each hand. With an "

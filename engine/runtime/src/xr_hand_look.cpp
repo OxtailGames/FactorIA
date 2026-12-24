@@ -425,8 +425,8 @@ void xr_pose_hands(World& world, const xr::Tracking& tracking) {
         // What is wrong with `bones` is said once for each value of it.
         const bool unchecked = hand->bones != hand->checkedBones;
         std::vector<std::string> problems;
-        const auto map = xr_hand_bones(skeleton, hand->bones, hand->hand == XrSide::Left ? 0 : 1,
-                                       unchecked ? &problems : nullptr);
+        const auto map =
+            xr_hand_bones(skeleton, hand->bones, hand->hand == XrSide::Left ? 0 : 1, unchecked ? &problems : nullptr);
         if (unchecked) hand->checkedBones = hand->bones;
         for (const std::string& problem : problems) FA_WARN("xr", "XRHand '{}': {}", world.id_of(e), problem);
         Pose pose =

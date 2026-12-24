@@ -280,7 +280,8 @@ struct XrHandTrackingDataSourceInfoEXT {  // chained to XrHandTrackerCreateInfoE
     XrHandTrackingDataSourceEXT* requestedDataSources;
 };
 
-struct XrHandTrackingDataSourceStateEXT {  // chained to XrHandJointLocationsEXT, only of a tracker created with the above
+struct
+    XrHandTrackingDataSourceStateEXT {  // chained to XrHandJointLocationsEXT, only of a tracker created with the above
     XrStructureType type;
     void* next;
     XrBool32 isActive;
