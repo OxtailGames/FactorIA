@@ -107,7 +107,7 @@ of one address, and the log says so when that happens to a loopback or private o
 
 A web player starts on WebSocket, and a moment later its connection moves to a **WebRTC data channel**: real datagrams
 between the browser and the host, without order or retransmission, so a lost packet no longer holds what follows. It
-needs nothing from the game. It is the same connection, with the same keys and channels: nothing is lost in the move, and
+needs nothing from the game. (The small web player of playable ads leaves it out.) It is the same connection, with the same keys and channels: nothing is lost in the move, and
 if the channel does not open within 5 s, or stops carrying, the datagrams go by WebSocket again. It works when a browser
 is at either end: a web client with a native host or dedicated server, and a native client with a web host.
 

@@ -12,7 +12,11 @@ namespace {
 constexpr u64 kSocketUs = 5'000'000;
 constexpr std::size_t kCandidates = 8;
 
-#if defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__) && defined(FA_FEATURES_FIXED)
+// The small player of playable ads says it has no channel: its size is budgeted and an ad opens no connection, so the
+// compiler drops all that is below the test of this value, the browser's side included.
+constexpr u8 kOwnFeatures = 0;
+#elif defined(__EMSCRIPTEN__)
 constexpr u8 kOwnFeatures = wire::kFeatureDataChannel | wire::kFeatureBrowser;
 #else
 constexpr u8 kOwnFeatures = wire::kFeatureDataChannel;
