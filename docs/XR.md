@@ -176,7 +176,8 @@ format the runtime asks for.
 
 On a machine with two GPUs the game has to draw with the one the headset is plugged into. `"xr": {"start": "auto"}` (or
 `"required"`) chooses it before the graphics device is made. `xr.start` on a game that is already running cannot move
-it: the error names both GPUs.
+it: the error names both GPUs. If a Direct3D 12 or Vulkan device cannot be made for the headset, an `"auto"` game runs
+without it and a warning says why.
 
 The editor, a run with no window and macOS send no images. A session there needs a runtime with the `XR_MND_headless`
 extension. `xr.info` answers on any runtime.

@@ -499,6 +499,20 @@ TEST_CASE("xr images: Vulkan with a device already made takes XR_KHR_vulkan_enab
     CHECK(std::string(runtime.violations()) == "");
 }
 
+TEST_CASE("xr images: a Vulkan device that cannot be made for the headset is made without it") {
+    Game game("auto");
+    const fa_xr_fake::Control& runtime = simulated("XR_KHR_vulkan_enable2");
+    runtime.fail("xrCreateVulkanInstanceKHR", -2, 0, 100);  // XR_ERROR_RUNTIME_FAILURE
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::Vulkan, "vulkan"));
+    CHECK(runtime.calls("xrCreateVulkanInstanceKHR") == 1);  // the second start asks the runtime nothing
+    if (!vulkan_engine(e)) return;
+    frames(e, 4);
+    CHECK(runtime.calls("xrCreateInstance") == 1);  // the game did not try the headset at its first frame
+    CHECK(runtime.calls("xrCreateSession") == 0);
+    CHECK(call(e, "xr.info").value("state", "") == "off");
+}
+
 #endif
 
 TEST_CASE("xr images: a frame without a fixed step is drawn with the head pose it is sent with") {

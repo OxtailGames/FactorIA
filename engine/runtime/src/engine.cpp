@@ -1647,7 +1647,9 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                 why += " (and the window's OpenGL surface could not come back on it: " + back + ")";
             I.windowClaimed = false;
         };
-        auto start = [&](GpuBackend backend) -> std::string {
+        bool headsetDeviceFailed = false;  // the last start: a device of its own, made for a headset, was not made
+        auto start_once = [&](GpuBackend backend) -> std::string {
+            headsetDeviceFailed = false;
             RendererDesc d = rd;
             d.backend = backend;
             I.xr_prepare(backend, d);  // before any device is made, the window's D3D11 included
@@ -1699,9 +1701,26 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.renderer->shutdown();
             I.renderer.reset();
             I.xr_release_images();
+            headsetDeviceFailed = d.gpuAdapter && !gpu_backend_on_context(backend);
             if (why.empty()) why = "Renderer::init failed";
             release_window(why);  // the renderer destroyed its swapchain: the window is free again
             return why;
+        };
+        // What the headset's runtime asks of a D3D12 or Vulkan device may be more than it can give: the same backend
+        // starts once more without the headset, unless the game needs one.
+        auto start = [&](GpuBackend backend) -> std::string {
+            const std::string why = start_once(backend);
+            if (why.empty() || !headsetDeviceFailed || I.project.xr.start == "required") return why;
+            I.xrStartPending = false;
+            if (!start_once(backend).empty()) {
+                I.xrStartPending = true;  // it is not the headset: the fallback backend may still draw into it
+                return why;
+            }
+            const std::string left = std::string("the headset is left out, and the game runs without it: the ") +
+                                     gpu_backend_name(backend) + " device could not be made for it (" + why + ")";
+            FA_WARN("xr", "{}", left);
+            I.startupProblems.push_back("xr: " + left);
+            return "";
         };
         if (!I.windowed) {
             I.gpu = std::make_unique<HeadlessGpu>();

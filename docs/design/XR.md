@@ -145,6 +145,10 @@ The runtime's requirements are asked before the session, and the device has to b
   for each backend the engine tries. The answer goes into `RendererDesc::gpuAdapter` (`gpu::AdapterRequest`) and, for
   the Direct3D 11 window of the platform, `app_set_gpu_luid`. With no runtime or no headset the device is made as
   always.
+- A Direct3D 12 or Vulkan device that cannot be made as the headset asks (the runtime's create call fails, its physical
+  device is not there, no adapter has its LUID) is started once more without the headset, and one warning says that the
+  headset was left out and why; the game does not try it again by itself. With `xr.start` `required`, or when the
+  second start fails too, the engine falls back to its default backend as for any other failure.
 - XR started later: Direct3D compares the adapter LUIDs and Vulkan the `VkPhysicalDevice`. Another GPU is an error that
   names both and says how to solve it. OpenGL has no way to choose or to compare: the runtime accepts or refuses the
   context at `xrCreateSession`.
