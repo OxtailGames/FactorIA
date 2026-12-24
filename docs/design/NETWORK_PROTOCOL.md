@@ -1,7 +1,7 @@
-# The real-time protocol over UDP
+# The real-time protocol
 
-The wire format and the rules of the transport of `engine/platform/src/net` (version 1). How to use it:
-[NETWORKING_REALTIME.md](../NETWORKING_REALTIME.md).
+The wire formats and the rules of the transport of `engine/platform/src/net` (version 1): the protocol over UDP, the same
+over WebSocket, the relay and LAN discovery. How to use it: [NETWORKING_REALTIME.md](../NETWORKING_REALTIME.md).
 
 ## Why it is in fa_platform
 
@@ -17,6 +17,11 @@ It needs sockets (platform code) and the crypto of `fa_core`, and replication, w
 | `src/net/connection.cpp` | one connection after the handshake |
 | `src/net/udp_transport.cpp` | handshake, server and client, limits |
 | `src/udp_socket_posix.cpp`, `_win32`, `_web` | the sockets |
+| `include/fa/platform/net/stream.h`, `src/net/stream_socket_*.cpp`, `memory_stream.cpp` | TCP streams, real and in memory |
+| `src/net/websocket_transport.cpp` | WebSocket server and client as datagram sockets |
+| `include/fa/platform/net/relay_protocol.h`, `src/net/relay_link.cpp` | the relay's messages and a peer's link to it |
+| `tools/common/src/relay_server.cpp` | the relay server |
+| `src/net/lan.cpp` | LAN discovery |
 
 There is no socket thread: `update()` receives, resends and sends on the caller's thread, with the caller's clock, so
 tests need no sleeps. The one thread started is the detached one that looks up a host name.
@@ -107,8 +112,40 @@ addresses). Only authentic datagrams count against a peer's 4000. The others, wh
 have a budget of the same size; while that one is empty, only datagrams numbered just after the last authentic one (64
 ahead at most) are still opened.
 
+## Over WebSocket
+
+The subprotocol is `factoria.net.v1`; each datagram above is one binary message. The layers above see a
+`DatagramSocket`, so nothing else changes. A socket tells them what it is (`transport_kind`), that its connection ended
+(`broken`) and which of its addresses closed (`take_closed`): the protocol then ends that peer without waiting for its
+timeout. A server's addresses are the client's IP with a number of the connection as its port. A datagram is refused
+(as lost) while the unwritten bytes of its connection pass the soft limit, and at the hard limit the connection is closed.
+
+## Relay
+
+Every message starts with `'F' 'R', u8 version 1, u8 type`. `Data` is `u64 session, u16 peer, payload`: 14 bytes around
+a datagram of the protocol above, which the relay copies without reading. The rest, in `relay_protocol.h`:
+
+| Step | Messages |
+|---|---|
+| A stranger | `HELLO` (padded to 512 bytes) → `CHALLENGE`: a cookie, the HMAC of the address, nonce and a time slot under a key of this run. Nothing is kept yet |
+| Host | `CREATE` with the cookie and, when the relay has a token, HMAC-SHA256(token, cookie, nonce) → `WELCOME` or `DENIED`. The token is never sent |
+| Client | `JOIN` with the cookie and the room's code → `WELCOME` or `DENIED` |
+| Living | `PING` every second (`PONG` to a client); `PEERS` tells the host who is in the room; `LEAVE` |
+| Hole punching | each side is told the address the relay sees the other at and a token; both send `PUNCH` (token, nonce) there and answer `PUNCHACK` with the same nonce. A side sends its data straight only after its own nonce came back |
+
+The relay keeps a session per peer by its number, which only that peer was told, and checks that it comes from the same
+address. A peer that lost the relay greets again with the same `member` id and gets its place back.
+
+## LAN discovery
+
+`'F' 'L', u8 version 1, u8 type (1 query, 2 answer), u64 nonce, text game id`. A query is padded to 512 bytes. An answer
+adds `u64 instance, u16 port, u16 players, u16 maxPlayers, text name, text version, u16 length, extra`, and is never
+longer than the query. A host answers its game's id to private, link-local and loopback addresses; a browser takes
+answers with the nonce of one of its last 8 questions. Port 47777, groups 239.255.70.65 and ff02::4641.
+
 ## Testing
 
 `engine/platform/tests/test_net.cpp` runs the protocol over `MemoryNetwork` with `SimulatedSocket` and a clock of its
-own, and once over real sockets on 127.0.0.1 and ::1. `tools/fuzz/targets/udp_transport.cpp` feeds the handshake
-reader, a server and the frame handling.
+own, and once over real sockets on 127.0.0.1 and ::1; `test_net_websocket.cpp`, `test_net_lan.cpp` and
+`tools/common/tests/relay_test.cpp` (with a NAT in memory) do the same for the rest, never beyond the loopback.
+`tools/fuzz/targets/` has `udp_transport`, `websocket`, `relay_protocol`, `relay` and `lan`.
