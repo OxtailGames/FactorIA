@@ -1,5 +1,6 @@
 #include "fa/scene/serialize.h"
 #include "fa/scene/geo_cache_player.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/terrain.h"
 
 #include <algorithm>
@@ -731,6 +732,15 @@ Entity Loader::load_entity(const Json& jIn, Entity parent, const std::string& pt
         // M74: the 2D lighting and effects components (their numbers are range-checked by reflection; these are the
         // contradictions between fields).
         const std::string who = "'" + world_.id_of(e) + "'";
+        if (const Networked* net = world_.get<Networked>(e)) {
+            for (const NetProblem& issue : networked_problems(world_, e, *net)) {
+                std::string nptr = cptr + "/Networked" + issue.pointer;
+                if (issue.error)
+                    error(nptr, issue.message, issue.hint);
+                else
+                    warn(nptr, issue.message, issue.hint);
+            }
+        }
         if (const Sprite* sp = world_.get<Sprite>(e)) {
             if (sp->lit && sp->normalFrom == SpriteNormalFrom::Height && sp->heightMap.empty())
                 warn(cptr + "/Sprite/heightMap",
