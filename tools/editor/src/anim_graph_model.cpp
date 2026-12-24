@@ -30,21 +30,22 @@ const Json& empty_array() {
     return none;
 }
 
-// Member `key` of `j`, or null: never `const Json::operator[]` on a key that may be missing.
-const Json& member(const Json& j, const std::string& key) {
+// Member `key` of `j`, or null: never `const Json::operator[]` on a key that may be missing. The key is a view so a literal
+// binds no temporary to the reference these return (GCC's -Wdangling-reference).
+const Json& member(const Json& j, std::string_view key) {
     if (!j.is_object()) return null_json();
     const auto it = j.find(key);
     return it == j.end() ? null_json() : *it;
 }
-std::string text_of(const Json& j, const std::string& key) {
+std::string text_of(const Json& j, std::string_view key) {
     const Json& v = member(j, key);
     return v.is_string() ? v.get<std::string>() : std::string();
 }
-const Json& object_of(const Json& j, const std::string& key) {
+const Json& object_of(const Json& j, std::string_view key) {
     const Json& v = member(j, key);
     return v.is_object() ? v : empty_object();
 }
-const Json& array_of(const Json& j, const std::string& key) {
+const Json& array_of(const Json& j, std::string_view key) {
     const Json& v = member(j, key);
     return v.is_array() ? v : empty_array();
 }
