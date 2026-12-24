@@ -8,11 +8,14 @@
 #include <vector>
 
 #include "fa/core/types.h"
-#include "xr/openxr_decl.h"
-#include "xr/xr_discovery.h"
-#include "xr/xr_system.h"
+#include "fa/platform/openxr.h"
 
 namespace fa::xr {
+
+struct Manifest;  // a runtime's manifest (private to fa_platform: the engine finds it)
+namespace sys {
+class Library;  // private to fa_platform
+}
 
 // Every function of the runtime the engine calls, looked up with its xrGetInstanceProcAddr.
 struct Api {
@@ -64,7 +67,7 @@ public:
 
 private:
     Runtime() = default;
-    sys::Library library_;
+    std::unique_ptr<sys::Library> library_;
     openxr::PFN_xrGetInstanceProcAddr getInstanceProcAddr_ = nullptr;
 };
 

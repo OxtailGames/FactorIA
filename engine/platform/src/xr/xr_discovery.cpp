@@ -5,7 +5,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
-#include "xr/openxr_decl.h"
+#include "fa/platform/openxr.h"
 #include "xr/xr_system.h"
 
 namespace fa::xr {

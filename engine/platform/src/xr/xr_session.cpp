@@ -10,11 +10,11 @@
 #include "fa/core/fs.h"
 #include "fa/core/log.h"
 #include "fa/platform/xr.h"
-#include "xr/openxr_decl.h"
+#include "fa/platform/openxr.h"
 #include "xr/xr_backend.h"
-#include "xr/xr_binding.h"
+#include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
-#include "xr/xr_runtime.h"
+#include "fa/platform/xr_runtime.h"
 
 namespace fa::xr {
 

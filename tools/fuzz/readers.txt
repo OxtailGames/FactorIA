@@ -137,3 +137,5 @@ reader:parse_audio_doc                  audio_docs
 reader:GeoCache::open_bytes             geocache
 reader:decode_handshake                 udp_transport
 reader:parse_frame                      udp_transport
+# ---- headsets (M124) ----
+reader:parse_manifest                   xr_manifest

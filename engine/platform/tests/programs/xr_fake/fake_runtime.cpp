@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "fake_runtime.h"
-#include "xr/openxr_decl.h"
+#include "fa/platform/openxr.h"
 
 #if defined(_WIN32)
 #define FA_XR_FAKE_EXPORT extern "C" __declspec(dllexport)

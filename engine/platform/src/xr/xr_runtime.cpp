@@ -1,10 +1,12 @@
-#include "xr/xr_runtime.h"
+#include "fa/platform/xr_runtime.h"
 
 #include <algorithm>
 #include <cstring>
 
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
+#include "xr/xr_discovery.h"
+#include "xr/xr_system.h"
 
 namespace fa::xr {
 
@@ -126,13 +128,13 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
     Result<sys::Library> library = sys::Library::open(manifest.library, manifest.bareName);
     if (!library) return library.error();
     std::unique_ptr<Runtime> rt(new Runtime());
-    rt->library_ = std::move(library).value();
+    rt->library_ = std::make_unique<sys::Library>(std::move(library).value());
     rt->name = manifest.name;
 
     const std::string shown = fs::path_to_utf8(manifest.library);
     const char* reinstall = "reinstall the headset's software, or choose another active OpenXR runtime";
     const auto negotiate = reinterpret_cast<PFN_xrNegotiateLoaderRuntimeInterface>(
-        rt->library_.symbol(manifest.negotiateFunction.c_str()));
+        rt->library_->symbol(manifest.negotiateFunction.c_str()));
     if (!negotiate)
         return Error{shown + " is not an OpenXR runtime: it exports no " + manifest.negotiateFunction, reinstall};
 

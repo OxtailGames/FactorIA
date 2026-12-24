@@ -116,7 +116,7 @@ struct Info {
     std::optional<Error> problem;            // why the rest is missing
 };
 
-class GraphicsBinding;  // how a session gets images from a graphics API (src/xr/xr_binding.h)
+class GraphicsBinding;  // how a session gets images from a graphics API (fa/platform/xr_binding.h)
 
 struct SessionOptions {
     std::string applicationName = "FactorIA";  // what the runtime's menus call the game

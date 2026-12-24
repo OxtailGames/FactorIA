@@ -66,7 +66,7 @@ fa_add_tests(platform)
 # of the runtime's (fa_target_uses_xr_fake). Nothing ships it.
 if(FA_BUILD_TESTS AND FA_PLATFORM MATCHES "^(linux|windows|macos)$")
     add_library(fa_xr_fake MODULE tests/programs/xr_fake/fake_runtime.cpp)
-    target_include_directories(fa_xr_fake PRIVATE src)
+    target_include_directories(fa_xr_fake PRIVATE include)
     target_link_libraries(fa_xr_fake PRIVATE fa_warnings)
     set_target_properties(fa_xr_fake PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
     # library_path is relative to the manifest, as most installed runtimes write it.

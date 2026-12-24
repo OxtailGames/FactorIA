@@ -13,8 +13,8 @@
 
 #if defined(FA_XR_FAKE_MANIFEST)
 #include "programs/xr_fake/fake_client.h"
-#include "xr/xr_binding.h"
-#include "xr/xr_swapchain.h"
+#include "fa/platform/xr_binding.h"
+#include "fa/platform/xr_swapchain.h"
 
 using namespace fa;
 using xr::SessionState;

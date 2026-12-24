@@ -8,8 +8,8 @@
 #include <vector>
 
 #include "fa/core/types.h"
-#include "xr/openxr_decl.h"
-#include "xr/xr_runtime.h"
+#include "fa/platform/openxr.h"
+#include "fa/platform/xr_runtime.h"
 
 namespace fa::xr {
 

@@ -664,7 +664,13 @@ std::vector<FeatureDef> build_table() {
          "moves, never while it holds), and the temporal upscaler keeps its history across the steps. Off by default; "
          "every "
          "GPU backend (M76-P6c).",
-         nullptr}};
+         nullptr},
+        // Headsets (M124): planned until the engine draws into one.
+        {"xr", "",
+         "Showing the game in a headset through the OpenXR runtime installed on the machine (docs/XR.md). The engine "
+         "finds the runtime and runs a session (xr.info says what is there) and draws nothing to a headset yet. Tested "
+         "only with the simulated runtime of the engine's tests.",
+         "M124"}};
     for (const Planned& p : kLighting) {
         const std::string_view row = p.name;
         // metalfx: Metal only. xess: D3D11 is the one backend of this table it runs on (its D3D12 and Vulkan runs are not a column of it
@@ -762,6 +768,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"dlssFrameGen", Feature::Upscalers},
     {"fsrFrameGen", Feature::Upscalers},
     {"xessFrameGen", Feature::Upscalers},
+    {"xr", Feature::XR},
 };
 
 // The feature of the profile that carries a row, when the profile does not have it (the row then says "not in this player").
