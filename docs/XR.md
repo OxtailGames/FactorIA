@@ -1,9 +1,9 @@
 # Headsets (XR)
 
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
-camera with the player's head and draws the picture of each eye. Those pictures do not reach a headset's display yet, so
-a game cannot be played in one. Everything below has been run only against the simulated runtime of the engine's tests:
-never against a real runtime or a headset.
+camera with the player's head, draws the picture of each eye and, in a game window on Windows or Linux, hands it to the
+headset. There are no controllers yet. Everything below has been run only against the simulated runtime of the engine's
+tests: never against a real runtime or a headset.
 
 ## First steps
 
@@ -131,7 +131,8 @@ when a program opens them.
 | `runtime`, `apiVersion`, `extensions` | its name and version, the OpenXR version of the instance, what it offers |
 | `headset`, `system` | whether it sees a head mounted display, and which |
 | `views`, `blendModes` | the size of the image it wants for each eye |
-| `spaces`, `bounds` | the reference spaces and the play area in metres (only from runtimes with headless sessions) |
+| `spaces`, `bounds` | the reference spaces and the play area in metres (from a running session, or a runtime with headless sessions) |
+| `images` | while a session draws into the headset: `api`, `gpu`, `format`, `width`, `height` of each eye's image and their `count` |
 | `problem` | `message` and `hint`: why a runtime that is installed cannot be used |
 
 ## Which runtime is used
@@ -160,11 +161,21 @@ because they name code to load.
 | `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not built | not built |
 | `xr.simulate` | built | built | built | not run | not run |
 | A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
-| Images in the headset | not built | not built | not built | not built | not built |
+| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not built | not built |
 | Controllers, hands, gaze | not built | not built | not built | not built | not built |
 
-A session made today sends no images to the headset, which only a runtime with the `XR_MND_headless` extension can do. On any other
-runtime `xr.info` still answers, without `spaces` and `bounds`.
+## Images in the headset
+
+A game window that draws with Direct3D 11, Direct3D 12, Vulkan or desktop OpenGL shows the eyes in the headset; the
+window keeps the left eye and does not wait for the monitor. Nothing is configured: the engine takes the image size and
+format the runtime asks for.
+
+On a machine with two GPUs the game has to draw with the one the headset is plugged into. `"xr": {"start": "auto"}` (or
+`"required"`) chooses it before the graphics device is made. `xr.start` on a game that is already running cannot move
+it: the error names both GPUs.
+
+The editor, a run with no window and macOS send no images. A session there needs a runtime with the `XR_MND_headless`
+extension. `xr.info` answers on any runtime.
 
 The player of playable ads has no XR (the feature `XR` of the feature profiles).
 

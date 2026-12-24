@@ -21,6 +21,7 @@
 #include "fa/render/renderer.h"
 #include "fa/render/xr_graphics.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/gpu_backend_choice.h"
 #include "gpu/device.h"
 #include "programs/xr_fake/fake_client.h"
 #include "renderer_test_access.h"
@@ -424,6 +425,9 @@ namespace {
 bool vulkan_engine(Engine& e) {
     gpu::Device* device = e.renderer() ? RendererTestAccess::device(*e.renderer()) : nullptr;
     if (device && device->backend() == gpu::Backend::Vulkan) return true;
+    const char* required = std::getenv("FA_VULKAN_REQUIRE");  // the Linux CI job, which has lavapipe
+    if (gpu_backend_available(GpuBackend::Vulkan))
+        REQUIRE_MESSAGE(!(required && std::string(required) == "1"), "FA_VULKAN_REQUIRE=1 but Vulkan did not start");
     MESSAGE("no Vulkan renderer here: the headset's Vulkan images are skipped");
     return false;
 }

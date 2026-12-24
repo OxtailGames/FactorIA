@@ -12,6 +12,8 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 | `include/fa/platform/openxr.h` | the types, constants and functions of OpenXR the engine calls, declared by hand from the specification |
 | `include/fa/platform/xr_binding.h` | `GraphicsBinding`: what a graphics API adds to a session |
 | `include/fa/platform/xr_runtime.h`, `xr_swapchain.h` | an opened runtime (library, negotiation, instance) and one swapchain, for bindings |
+| `include/fa/platform/openxr_graphics.h`, `xr_gl.h` | the graphics structures of the four APIs, declared by hand; the current OpenGL context (WGL, GLX) |
+| `engine/render/.../xr_graphics.*` | `render::XrGraphics`, the binding that puts the eyes into the headset |
 | `src/xr/xr_discovery.*` | finding and reading the runtime's manifest |
 | `src/xr/xr_system*` | what differs per operating system: elevation, environment, registry, dynamic libraries |
 | `src/xr/xr_session.cpp` | the states, the frame loop, `probe` |
@@ -82,7 +84,8 @@ One frame:
 2. `ScriptSystem::dispatch_xr` hands the changes of state and the recentrings to `game.on`.
 3. Each fixed step, before anything reads it, `xr_apply_head` writes the pose into the head camera's local
    `Transform`, under the `XROrigin` of `fa/scene/xr_origin.h`.
-4. `frame_end` ends the headset's frame (with no layers until a graphics binding draws).
+4. `frame_end`, after the pictures are drawn, ends the headset's frame: with the eyes as a projection layer when the
+   session has a graphics binding that draws ("Images"), else with no layers.
 
 A paused app keeps the session's frames going (`XrPlay::idle`). The editor's Stop destroys the `XrPlay`, and so does
 `resetInput` of `factoria test` for a simulated headset (`ScriptHost::reset_simulated_headset`).
@@ -109,20 +112,101 @@ wanted (floor, middle of the room, height of the head); `Info::originSpace` and 
 A session without images uses `headless_binding()` (`XR_MND_headless`). A graphics API implements `GraphicsBinding`
 and gives it in `SessionOptions::graphics`:
 
-1. `extension()` names the instance extension, which the engine then asks for.
+1. `extension()` names the instance extension, which the engine then asks for; with `fallback_extension()` either of
+   the two will do.
 2. `requirements` calls the API's requirements function (`Runtime::lookup`), which a runtime demands before a session.
 3. `session_binding` returns the structure for `xrCreateSession`.
 4. `session_created` makes the swapchains (`Swapchain::create`), one size per eye.
 5. `layers` returns the layers of each frame the runtime wants an image for.
 6. `session_ending` destroys the swapchains, before the session is.
 
+`queue_lock()` is held around `xrBeginFrame` and `xrEndFrame`, and `describe` fills the image members of `Info`.
+`xr::prepare(options)` opens the runtime and asks the requirements before there is a graphics device; `SessionOptions::
+prepared` gives that runtime to the session, so it is not opened twice.
+
+## Images
+
+A session draws into the headset when the game has a window, is not the editor and its renderer is Direct3D 11,
+Direct3D 12, Vulkan or desktop OpenGL. Any other session is headless and behaves as above: the editor, a run with no
+window, Metal, OpenGL ES and WebGL. Tests ask for images without a window with `EngineConfig::xrImagesApi`.
+
+### The GPU
+
+The runtime's requirements are asked before the session, and the device has to be on the GPU the runtime names.
+
+- XR wanted at the start (`xr.start` `auto` or `required`): `Engine::Impl::xr_prepare` asks before the device is made,
+  for each backend the engine tries. The answer goes into `RendererDesc::gpuAdapter` (`gpu::AdapterRequest`) and, for
+  the Direct3D 11 window of the platform, `app_set_gpu_luid`. With no runtime or no headset the device is made as
+  always.
+- XR started later: Direct3D compares the adapter LUIDs and Vulkan the `VkPhysicalDevice`. Another GPU is an error that
+  names both and says how to solve it. OpenGL has no way to choose or to compare: the runtime accepts or refuses the
+  context at `xrCreateSession`.
+
+Which Vulkan path is used:
+
+| The device | The runtime has | What happens |
+|---|---|---|
+| not made yet | `XR_KHR_vulkan_enable2` | the runtime creates instance and device (`xrCreateVulkanInstanceKHR`, `xrCreateVulkanDeviceKHR`) |
+| not made yet | only `XR_KHR_vulkan_enable` | the engine creates them on `xrGetVulkanGraphicsDeviceKHR` with the extensions the runtime lists |
+| made through the runtime | `XR_KHR_vulkan_enable2` | as at first (XR stopped and started again) |
+| made by the engine alone | `XR_KHR_vulkan_enable` | shared, if it is the headset's GPU and has every extension listed (or has it in its core) |
+| made by the engine alone | only `XR_KHR_vulkan_enable2` | an error that says to start XR with the game |
+
+The runtime may use the graphics queue inside `xrBeginFrame`, `xrEndFrame`, acquire and release. The engine holds
+`gpu::Device::lock_queue()` around those four, the mutex the Vulkan device's own submissions and presents take.
+
+### Swapchains and formats
+
+One swapchain per eye, one sample, one layer, one mip (`make_swapchains` is the one place that chooses that layout). The
+size is the eye picture's: the runtime's recommendation, then whatever the render scale makes it, never over the
+runtime's maximum. Another size makes new swapchains, after the GPU finished with the old ones.
+
+The format is the first of the runtime's list, its order of preference, that is one of these. None is an error that
+lists both sides.
+
+| Backend | Formats written | How the eye gets into the image |
+|---|---|---|
+| Direct3D 11 | `R8G8B8A8_UNORM_SRGB` | copied by a draw |
+| Direct3D 12 | `R8G8B8A8_UNORM_SRGB`, `B8G8R8A8_UNORM_SRGB` | copied by a draw; left in `RENDER_TARGET` |
+| Vulkan | `R8G8B8A8_SRGB`, `B8G8R8A8_SRGB` | copied by a draw; left in `COLOR_ATTACHMENT_OPTIMAL` |
+| OpenGL | `GL_SRGB8_ALPHA8` | copied by a draw |
+
+`gpu::Device::import_image` turns the runtime's image into a `gpu::Image` the engine draws into and never destroys. The
+renderer does not draw the scene into it directly: the eye targets stay its own and are copied (`copy_eye`). They hold
+display values (already sRGB encoded) and the view of the swapchain image is sRGB, so the copy decodes first: the image
+ends with the same bytes, not encoded twice.
+
+### A frame
+
+With a new picture: acquire and wait both eyes, copy, submit, release, and send one projection layer with the pose and
+the angles of the two views of this frame. With no new picture the layer of the images released last is sent again. When
+the runtime does not want an image (`shouldRender`) nothing is copied and the frame still ends.
+
+A frame whose images cannot be had releases what it acquired, is logged once and makes new swapchains the next time.
+Three in a row stop the images until XR is started again; the session and its poses go on. A lost session or instance
+destroys the swapchains with the session and the game goes on flat; `xr.start` makes another.
+
+### The window
+
+The window shows the mirror. While the headset paces the frames it must not wait for the monitor or slow a hidden
+window: vsync is off (`app_set_vsync`, and `Renderer::set_window_vsync` for the swapchains of Direct3D 12 and Vulkan;
+the flip model of Direct3D 11 presents with `DXGI_PRESENT_DO_NOT_WAIT`), and a minimised window does not sleep.
+Closing the window quits the game, which ends the session.
+
 ## The simulated runtime
 
 `tests/programs/xr_fake/fake_runtime.cpp` builds into a shared library and a manifest that only the tests use. It
 checks the order and the arguments of every call and records each violation by name; a test drives it through
 `fa_xr_fake::Control` (events, failures of any call, a moving head, bounds) and ends by checking that there is no
-violation and no handle left. A new function the engine calls has to be added to it. It has its own graphics extension,
-so the whole of a binding is run without a GPU.
+violation and no handle left. A new function the engine calls has to be added to it. It has a graphics extension of its
+own, so the whole of a binding is run without a GPU, and the extensions of the four APIs: the test gives it a function
+that makes real images (`Control::images`) and reads what was shown.
+
+| Test | What it runs | Where |
+|---|---|---|
+| `engine/render/tests/gpu_import_tests.cpp` | `import_image` on the recording device; a round trip on the sokol backend of the build, Direct3D 12 (WARP) and Vulkan | each where the device exists, else skipped with a reason |
+| `engine/runtime/tests/xr_images_tests.cpp` | the eyes byte for byte in the images, formats, failures, sizes, losses, the GPU, through the Direct3D 11 structures on the backend of the build | wherever a GPU context opens |
+| the same, Vulkan cases | both Vulkan paths, with the runtime creating instance and device | where a Vulkan device exists |
 
 Tests always name their manifest (`SessionOptions::runtimeManifest`, `set_default_runtime_manifest`): the runtime of the
 machine that runs them is never opened, and `XR_RUNTIME_JSON` is ignored by the elevated processes of some CI runners.
@@ -170,8 +254,13 @@ that does the same must too.
 
 Not built or not checked:
 
-- The images reach no headset: `game.screenshot` (`eye`) and `Engine::capture_eyes` read them. Waiting for the display,
-  the swapchains and their formats come with the session's graphics binding.
+- No runtime other than the simulated one has been given an image. In particular the engine has not run the headset
+  path of Direct3D 12 (the engine tests use no hardware adapter; only the import runs, on WARP) nor the OpenGL session
+  binding (it needs the context of a WGL or GLX window).
+- The minimum feature level (Direct3D) and version (OpenGL) a runtime asks for are not compared with the device's.
+- When a backend cannot make its device on the headset's GPU the engine tries the next backend, not the same one without
+  the headset.
+- Android has no images yet: the runtime's OpenGL ES and Vulkan paths there are not wired.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
 - No single pass for both eyes (multiview or instanced stereo): the draw calls of an eye's passes are made twice.
 - The design size (queries, input, the layout of screen items) stays the window's.
