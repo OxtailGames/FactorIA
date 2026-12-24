@@ -178,7 +178,8 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
         // An aircraft's propellers and jets give less in the thin air of height.
         float thin = 1.0f;
         if (const Aircraft* a = wet ? nullptr : read.get<Aircraft>(hull->entity))
-            thin = air_density(a->airDensity, a->scaleHeight, pos.y + static_cast<float>(read.origin().y)) / kAirDensity;
+            thin =
+                air_density(a->airDensity, a->scaleHeight, pos.y + static_cast<float>(read.origin().y)) / kAirDensity;
         const float rho = wet ? waterRho : kAirDensity * thin;
         Vec3 medium{};  // the velocity of what it works in
         if (!wet) {

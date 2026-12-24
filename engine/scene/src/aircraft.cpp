@@ -62,7 +62,8 @@ SurfaceCoefficients surface_coefficients(const AeroSurface& s, float angleDeg, f
     const float across = det::sin(x * kDegToRad);
     const float flap = det::sin(control * kDegToRad);
     const float induced = attached * attached / (kPi * clamp(s.efficiency, 0.1f, 1.0f) * aspect);
-    out.drag = clamp(s.drag, 0.0f, 2.0f) + lerp(induced, kPlateDrag * across * across, plate) + 0.6f * effect * flap * flap;
+    out.drag =
+        clamp(s.drag, 0.0f, 2.0f) + lerp(induced, kPlateDrag * across * across, plate) + 0.6f * effect * flap * flap;
     out.stalled = size > stall;
     return out;
 }
@@ -139,7 +140,8 @@ std::vector<WorldProblem> aircraft_problems(const Aircraft& a) {
     };
     if (a.inputActions.is_null()) return out;
     if (!a.inputActions.is_object()) {
-        report(true, "/inputActions", "Aircraft.inputActions must be an object, got " + describe_json_value(a.inputActions),
+        report(true, "/inputActions",
+               "Aircraft.inputActions must be an object, got " + describe_json_value(a.inputActions),
                "Write {\"pitchUp\": \"<action>\", ...}, or {}.");
         return out;
     }
@@ -261,25 +263,29 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
     r.add<Rotor>(
          "Rotor",
          "A rotor of a helicopter or a drone: it pushes the RigidBody3D above it along the entity's +Y, at the point "
-         "where the entity is. Three or more main rotors are flown by giving each its share of thrust (a drone); one or "
+         "where the entity is. Three or more main rotors are flown by giving each its share of thrust (a drone); one "
+         "or "
          "two by tilting it (cyclic). A tail rotor (role tail, turned on its side) holds the nose. "
          "docs/VEHICLES.md, \"Aircraft\".",
          "3D")
         .enum_field("role", &Rotor::role, {"main", "tail"}, "What it does: `main` lifts, `tail` holds the nose.")
         .field("radius", &Rotor::radius, "Radius of the disc, m: how near the ground it feels ground effect.")
         .range(0.01f, 100)
-        .field("maxThrust", &Rotor::maxThrust, "Newtons at full collective and full speed, near the ground at sea level.")
+        .field("maxThrust", &Rotor::maxThrust,
+               "Newtons at full collective and full speed, near the ground at sea level.")
         .range(0, 100000000)
         .enum_field("spin", &Rotor::spin, {"ccw", "cw"},
                     "The way it turns seen from above its axis: its drag turns the body the other way.")
         .field("torqueRatio", &Rotor::torqueRatio, "Nm of torque on the body per newton of thrust.")
         .range(0, 10)
-        .field("cyclicAngle", &Rotor::cyclicAngle, "Degrees the thrust tilts at full pitch or roll (one or two rotors).")
+        .field("cyclicAngle", &Rotor::cyclicAngle,
+               "Degrees the thrust tilts at full pitch or roll (one or two rotors).")
         .range(0, 45)
         .field("hubMoment", &Rotor::hubMoment,
                "Nm the hub turns the body with at full pitch or roll and full speed (one or two rotors).")
         .range(0, 100000000)
-        .field("damping", &Rotor::damping, "Nm per rad/s the disc resists the body pitching and rolling, at full speed.")
+        .field("damping", &Rotor::damping,
+               "Nm per rad/s the disc resists the body pitching and rolling, at full speed.")
         .range(0, 100000000)
         .field("spoolTime", &Rotor::spoolTime, "Seconds from standing to full speed. 0 = at once.")
         .range(0, 120)
@@ -290,7 +296,8 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
         .field("groundEffect", &Rotor::groundEffect,
                "Share of the extra lift near the ground (at most 30%, within a radius of it). 0 = none.")
         .range(0, 1)
-        .field("visual", &Rotor::visual, "The entity that shows the blades, spun about its own Y. None = nothing moves.")
+        .field("visual", &Rotor::visual,
+               "The entity that shows the blades, spun about its own Y. None = nothing moves.")
         .field("speed", &Rotor::speed, "State: rotor speed, 0 stopped to 1.")
         .read_only()
         .field("thrust", &Rotor::thrust, "State: newtons it pushed with in the last step.")
@@ -302,7 +309,8 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
 
     r.add<Aircraft>(
          "Aircraft",
-         "Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. Goes on the "
+         "Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. Goes on "
+         "the "
          "entity with the Vehicle and the RigidBody3D, above its AeroSurfaces, Rotors and Propellers. Vehicle.steer is "
          "the rudder (and the nose wheel), Vehicle.throttle the throttle of the Propellers (control throttle) and, "
          "without aid, the collective of the rotors. docs/VEHICLES.md, \"Aircraft\".",
@@ -331,7 +339,8 @@ void register_aircraft_components(TypeRegistry& r, FeatureSet fs) {
                "Flying aid, 0 raw to 1. An aeroplane: sticks ask a climb angle and a bank, and hands off flies level. "
                "Rotors: sticks ask a tilt, hands off hovers, `climb` asks a climb rate.")
         .range(0, 1)
-        .field("coordination", &Aircraft::coordination, "Aeroplane: rudder it adds to keep the nose into the air, 0..1.")
+        .field("coordination", &Aircraft::coordination,
+               "Aeroplane: rudder it adds to keep the nose into the air, 0..1.")
         .range(0, 1)
         .field("stallGuard", &Aircraft::stallGuard, "Aeroplane: how firmly it keeps the wing below its stall, 0..1.")
         .range(0, 1)

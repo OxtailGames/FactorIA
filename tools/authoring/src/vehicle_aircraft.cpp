@@ -12,7 +12,8 @@ namespace fa::vehicle_aircraft {
 namespace {
 
 constexpr float kGravity = 9.81f;
-constexpr float kTailEffect = 0.65f;  // the share of its lift a tailplane in the wash of the wing adds, as aircraft_balance
+constexpr float kTailEffect =
+    0.65f;  // the share of its lift a tailplane in the wash of the wing adds, as aircraft_balance
 
 float round3(float x) { return std::round(x * 1000.0f) / 1000.0f; }
 
@@ -114,8 +115,8 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
 
     const auto surface = [&](float a, float c, float aspect, const char* control, float effect, float deflection,
                              float stall) {
-        return Json{{"area", round3(a)},          {"chord", round3(c)},     {"aspectRatio", round3(aspect)},
-                    {"control", control},         {"effect", effect},       {"deflection", deflection},
+        return Json{{"area", round3(a)},          {"chord", round3(c)}, {"aspectRatio", round3(aspect)},
+                    {"control", control},         {"effect", effect},   {"deflection", deflection},
                     {"stallAngle", round3(stall)}};
     };
     const float wingY = wing.any ? wing.centre().y : lo.y + preset.wingHeight * dims.y;
@@ -123,19 +124,29 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
     for (const int side : {1, -1}) {
         const float x = static_cast<float>(side);
         const char* end = side > 0 ? "R" : "L";
-        out.units.push_back({std::string("flap") + end, "AeroSurface", {middle.x + x * 0.18f * span, wingY, wingZ},
+        out.units.push_back({std::string("flap") + end,
+                             "AeroSurface",
+                             {middle.x + x * 0.18f * span, wingY, wingZ},
                              {round3(wingIncidence), 0, 3.0f * x},
                              surface(area / 4, chord, preset.aspect, "flaps", 0.3f, 30, preset.stall)});
-        out.units.push_back({std::string("aileron") + end, "AeroSurface", {middle.x + x * 0.36f * span, wingY, wingZ},
+        out.units.push_back({std::string("aileron") + end,
+                             "AeroSurface",
+                             {middle.x + x * 0.36f * span, wingY, wingZ},
                              {round3(wingIncidence), 0, 3.0f * x},
                              surface(area / 4, chord, preset.aspect, "roll", 0.25f, 20, preset.stall)});
     }
     const float tailY = tail.any ? tail.centre().y : lo.y + 0.55f * dims.y;
-    out.units.push_back({"tail", "AeroSurface", {middle.x, tailY, zTail}, {round3(tailIncidence), 0, 0},
+    out.units.push_back({"tail",
+                         "AeroSurface",
+                         {middle.x, tailY, zTail},
+                         {round3(tailIncidence), 0, 0},
                          surface(tailArea, 0.65f * chord, 4, "pitch", 0.5f, 25, preset.stall + 3)});
-    const Vec3 finAt = fin.any ? Vec3{middle.x, fin.centre().y, fin.lift_at()}
-                               : Vec3{middle.x, lo.y + 0.75f * dims.y, zTail};
-    out.units.push_back({"fin", "AeroSurface", finAt, {0, 0, 90},
+    const Vec3 finAt =
+        fin.any ? Vec3{middle.x, fin.centre().y, fin.lift_at()} : Vec3{middle.x, lo.y + 0.75f * dims.y, zTail};
+    out.units.push_back({"fin",
+                         "AeroSurface",
+                         finAt,
+                         {0, 0, 90},
                          surface(finArea, 0.7f * chord, 1.8f, "yaw", 0.35f, 25, preset.stall + 5)});
 
     // Where the lift acts, as aircraft_balance counts it.
@@ -144,9 +155,8 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
     out.centerOfLift = Vec3{middle.x, (wings * wingY + tails * tailY) / (wings + tails), neutral};
     out.staticMargin = neutral - zCom;
     if (out.staticMargin <= 0.0f)
-        out.warnings.push_back(
-            "the centre of lift is ahead of the centre of mass, so it pitches up and flips: move "
-            "RigidBody3D.centerOfMass forward or the tail back");
+        out.warnings.push_back("the centre of lift is ahead of the centre of mass, so it pitches up and flips: move "
+                               "RigidBody3D.centerOfMass forward or the tail back");
 
     // Gear: a nose wheel and two main wheels behind the centre of mass.
     std::vector<Found> gear = places(parts, Kind::Wheel, middle, 0.08f * dims.z);
@@ -162,10 +172,8 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
         const float track = 0.22f * span, y = lo.y + radius;
         const float zMain = zCom + 0.05f * dims.z, zNose = std::max(zCom - 0.24f * dims.z, lo.z + radius);
         out.units.push_back({"noseWheel", "Wheel", {middle.x, y, zNose}, {}, wheel_fields(radius, m)});
-        out.units.push_back(
-            {"mainWheelR", "Wheel", {middle.x + 0.5f * track, y, zMain}, {}, wheel_fields(radius, m)});
-        out.units.push_back(
-            {"mainWheelL", "Wheel", {middle.x - 0.5f * track, y, zMain}, {}, wheel_fields(radius, m)});
+        out.units.push_back({"mainWheelR", "Wheel", {middle.x + 0.5f * track, y, zMain}, {}, wheel_fields(radius, m)});
+        out.units.push_back({"mainWheelL", "Wheel", {middle.x - 0.5f * track, y, zMain}, {}, wheel_fields(radius, m)});
     }
 
     // Engines.
@@ -177,8 +185,10 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
         const float all = preset.thrust * m / preset.mass;
         int i = 0;
         for (const Vec3 p : at)
-            out.units.push_back({at.size() == 1 ? "engine" : "engine" + std::to_string(++i), "Propeller",
-                                 {p.x, p.y, p.z}, {},
+            out.units.push_back({at.size() == 1 ? "engine" : "engine" + std::to_string(++i),
+                                 "Propeller",
+                                 {p.x, p.y, p.z},
+                                 {},
                                  Json{{"medium", "air"},
                                       {"control", "throttle"},
                                       {"maxThrust", round3(all / static_cast<float>(at.size()))},
@@ -218,9 +228,8 @@ void plane(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
 }
 
 Json rotor_fields(float radius, float thrust, const char* spin, float torqueRatio, float spool, float inflow) {
-    return Json{{"radius", round3(radius)},   {"maxThrust", round3(thrust)},
-                {"spin", spin},               {"torqueRatio", round3(torqueRatio)},
-                {"spoolTime", round3(spool)}, {"inflowSpeed", round3(inflow)}};
+    return Json{{"radius", round3(radius)},           {"maxThrust", round3(thrust)}, {"spin", spin},
+                {"torqueRatio", round3(torqueRatio)}, {"spoolTime", round3(spool)},  {"inflowSpeed", round3(inflow)}};
 }
 
 void helicopter(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<Part>& parts,
@@ -247,8 +256,8 @@ void helicopter(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::ve
     const Vec3 com{middle.x, lo.y + 0.35f * dims.y, zCom};
     out.centerOfMass = com;
     const Vec3 hub{middle.x, main.any ? main.centre().y : lo.y + 0.95f * dims.y, zCom};
-    const Vec3 rear = tail.any ? tail.centre() : Vec3{middle.x + 0.03f * dims.z, lo.y + 0.55f * dims.y,
-                                                      hi.z - 0.04f * dims.z};
+    const Vec3 rear =
+        tail.any ? tail.centre() : Vec3{middle.x + 0.03f * dims.z, lo.y + 0.55f * dims.y, hi.z - 0.04f * dims.z};
     const float arm = std::max(rear.z - zCom, 0.3f * radius);
     Json lifting = rotor_fields(radius, 1.6f * m * kGravity, "ccw", 0.08f * k, 3, 40);
     lifting["hubMoment"] = round3(5000.0f * heavy * k);
@@ -263,8 +272,10 @@ void helicopter(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::ve
     if (parts.empty()) {
         const Vec3 paint{0.93f, 0.62f, 0.08f}, dark{0.12f, 0.13f, 0.15f};
         const float boom = rear.z - cHi.z;
-        out.stands = {{"cabin", {middle.x, lo.y + 0.38f * dims.y, out.colliderCentre.z},
-                       {out.colliderSize.x, 0.44f * dims.y, out.colliderSize.z}, paint},
+        out.stands = {{"cabin",
+                       {middle.x, lo.y + 0.38f * dims.y, out.colliderCentre.z},
+                       {out.colliderSize.x, 0.44f * dims.y, out.colliderSize.z},
+                       paint},
                       {"tailBoom", {middle.x, rear.y, cHi.z + 0.5f * boom}, {0.12f * k, 0.18f * k, boom}, paint},
                       {"mast", {hub.x, 0.5f * (hub.y + cHi.y), hub.z}, {0.12f * k, hub.y - cHi.y, 0.12f * k}, dark}};
         for (const int side : {1, -1})
@@ -304,7 +315,10 @@ void drone(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
     for (std::size_t i = 0; i < at.size(); ++i) {
         const bool right = at[i].x > middle.x, back = at[i].z > middle.z;
         const std::string name = std::string("rotor") + (back ? "B" : "F") + (right ? "R" : "L");
-        out.units.push_back({at.size() == 4 ? name : "rotor" + std::to_string(i + 1), "Rotor", at[i], {},
+        out.units.push_back({at.size() == 4 ? name : "rotor" + std::to_string(i + 1),
+                             "Rotor",
+                             at[i],
+                             {},
                              rotor_fields(radius[i], each, right == back ? "cw" : "ccw", 0.02f * k, 0.1f, 25),
                              2 * radius[i]});
     }
@@ -315,7 +329,8 @@ void drone(Plan& out, const Preset& preset, Vec3 lo, Vec3 hi, const std::vector<
         const Vec3 dark{0.14f, 0.15f, 0.17f}, lamp{0.85f, 0.2f, 0.15f};
         out.stands = {{"frame", middle, {0.45f * dims.x, 0.6f * dims.y, 0.45f * dims.z}, dark}};
         for (std::size_t i = 0; i < at.size(); ++i)
-            out.stands.push_back({"motor" + std::to_string(i + 1), {at[i].x, at[i].y - 0.2f * dims.y, at[i].z},
+            out.stands.push_back({"motor" + std::to_string(i + 1),
+                                  {at[i].x, at[i].y - 0.2f * dims.y, at[i].z},
                                   {0.08f * dims.x, 0.4f * dims.y, 0.08f * dims.z},
                                   at[i].z < middle.z ? lamp : dark});
     }
@@ -360,9 +375,8 @@ Kind classify(const std::string& name) {
     for (std::string& word : words)
         if (word.size() > 3 && word.back() == 's') word.pop_back();
     const auto has = [&](std::initializer_list<const char*> any) {
-        return std::any_of(any.begin(), any.end(), [&](const char* a) {
-            return std::find(words.begin(), words.end(), a) != words.end();
-        });
+        return std::any_of(any.begin(), any.end(),
+                           [&](const char* a) { return std::find(words.begin(), words.end(), a) != words.end(); });
     };
     if (has({"tail"}) && has({"rotor", "blade", "propeller", "prop"})) return Kind::TailRotor;
     if (has({"tailrotor"})) return Kind::TailRotor;

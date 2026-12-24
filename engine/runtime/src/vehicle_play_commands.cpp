@@ -102,7 +102,8 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
          "Vehicle.inputActions names is overwritten by the player's device every step (the reply lists those in "
          "`overridden`). `upright` puts it on its wheels, still, keeping its heading; `position` and `yaw` teleport it "
          "there, still. `wheel` with `enabled` takes a wheel off or puts it back. `pitch`, `roll`, `flaps`, `climb`, "
-         "`engine`, `arcade`, `aimYaw` and `aimPitch` write the Aircraft component of an aircraft. Example: vehicle.set "
+         "`engine`, `arcade`, `aimYaw` and `aimPitch` write the Aircraft component of an aircraft. Example: "
+         "vehicle.set "
          "{\"entity\": \"car\", \"throttle\": 1, \"steer\": -0.3}",
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a Vehicle."},
@@ -137,11 +138,13 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
             struct Stick {
                 const char* key;
                 double lo, hi;
-                float Aircraft::*field;
+                float Aircraft::* field;
                 float value;
             };
-            Stick sticks[6] = {{"pitch", -1, 1, &Aircraft::pitch, 0},        {"roll", -1, 1, &Aircraft::roll, 0},
-                               {"flaps", 0, 1, &Aircraft::flaps, 0},         {"climb", -1, 1, &Aircraft::climb, 0},
+            Stick sticks[6] = {{"pitch", -1, 1, &Aircraft::pitch, 0},
+                               {"roll", -1, 1, &Aircraft::roll, 0},
+                               {"flaps", 0, 1, &Aircraft::flaps, 0},
+                               {"climb", -1, 1, &Aircraft::climb, 0},
                                {"aimYaw", -36000, 36000, &Aircraft::aimYaw, 0},
                                {"aimPitch", -90, 90, &Aircraft::aimPitch, 0}};
             const char* flown = nullptr;  // the first key given that only an aircraft has

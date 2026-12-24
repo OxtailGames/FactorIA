@@ -2,7 +2,7 @@
 
 A wheeled vehicle is a `RigidBody3D` with a `Vehicle` component and one child entity with a `Wheel` component per
 wheel. This page says what the two components hold, how the numbers are used and what the ground does to them. A boat
-is a `Vehicle` too: "Boats", further down.
+is a `Vehicle` too: "Boats", further down; so is an aeroplane or a helicopter: "Aircraft".
 
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
@@ -200,7 +200,8 @@ They are game events (`world.on('vehicle.landed', fn)`); `car.on('landed', fn)` 
 `vehicle.info {"entity": "car"}` gives the speed, rpm, gear, inputs, sleep and each wheel (roles, ground, surface, load,
 slip), and in `why` what keeps a still vehicle from moving. Without `entity` it lists every vehicle. `vehicle.set` writes
 the inputs, puts a vehicle back on its wheels (`upright`), teleports it (`position`, `yaw`) or takes a wheel off and puts
-it back (`wheel`, `enabled`). Both need a player with 3D physics.
+it back (`wheel`, `enabled`); on an aircraft it also writes its sticks ("Aircraft" below). Both need a player with 3D
+physics.
 
 ### What the wheels do not do
 
@@ -481,11 +482,12 @@ gives none (at -1 the brake does nothing), `steer` left to right. `handbrake` an
 
 **`Propeller`** is a propeller, a water jet or a fan, at its entity's position, pushing along its -Z (`pitch` up, `yaw`
 right). `medium` says what it works in (`water` pushes nothing out of the water and fades as it comes out; `air` nothing
-under it; `any`), `control` who sets it (the `vehicle` above, or its `own` `throttle`), `maxThrust`, `reverse` (share
-astern), `spoolTime` and `zeroThrustSpeed` (the speed at which the thrust has fallen to nothing; 0 = never). `steerAngle`
-turns the thrust with the steering (an outboard); `rudderArea` and `rudderAngle` put a blade behind it, which steers
-with the boat's own speed (so also coasting, and the other way backing) and, ahead, with the wash. `maxThrust` 0 is a
-rudder alone. A unit ahead of the centre of mass turns the other way, so that steering keeps its sense.
+under it; `any`), `control` who sets it (the `vehicle` above, its `own` `throttle`, or `throttle`: the `Vehicle`'s
+throttle alone, for an aeroplane), `maxThrust`, `reverse` (share astern), `spoolTime` and `zeroThrustSpeed` (the speed
+at which the thrust has fallen to nothing; 0 = never). `steerAngle` turns the thrust with the steering (an outboard);
+`rudderArea` and `rudderAngle` put a blade behind it, which steers with the boat's own speed (so also coasting, and the
+other way backing) and, ahead, with the wash. `maxThrust` 0 is a rudder alone. A unit ahead of the centre of mass turns
+the other way, so that steering keeps its sense.
 
 **`Sail`** takes the wind of `SceneSettings.wind` as the boat feels it (less its own speed). The boom swings to leeward
 as far as the sheet lets it, from 5 degrees (`sheet` 0, hauled in) to `maxBoomAngle` (1), or `autoTrim` sets it. It needs a keel to sail across or
@@ -500,6 +502,74 @@ component: a `Joint3D` of type `distance` to a fixed body holds a boat in a curr
 on screen (read `Sail.boomAngle` to turn a mesh). Buoyancy does not know the water's own motion under a wave: a small
 fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at full speed in 1 m waves is).
 
+## Aircraft
+
+An aeroplane, a helicopter or a drone is a `Vehicle` on a dynamic `RigidBody3D` with an `Aircraft` component (what the
+pilot asks, the flying aids, the air) and children that hold it up: `AeroSurface` (a wing, a tailplane, a fin),
+`Rotor`, a `Propeller` with `medium: "air"` for an engine, and `Wheel`s for the gear.
+
+```json
+vehicle.create {"preset": "lightPlane", "position": [0, 0, 0]}
+vehicle.create {"preset": "helicopter", "model": "assets/heli.glb", "feel": "simulation"}
+```
+
+| `preset` | Mass (kg) | Size w x h x l (m) | What it is | Cruise (m/s) | Top speed at 60 Hz (m/s) |
+|---|---|---|---|---|---|
+| `lightPlane` | 1100 | 11 x 2.7 x 8 | one 3500 N propeller | 50 | 58 |
+| `jet` | 9000 | 10 x 4.2 x 14 | 60000 N engine | 150 | 240 |
+| `glider` | 350 | 15 x 1.6 x 7 | no engine, glides 1:24 | 28 | about 70, diving |
+| `helicopter` | 1200 | 2 x 3 x 10 | main and tail rotor | - | 53 |
+| `drone` | 1.5 | 0.45 x 0.14 x 0.45 | four rotors | - | 20 |
+
+Measured with the aid on: level flight at full throttle (planes) or full forward stick (rotors), and the glider nose
+down.
+
+**What `vehicle.create` does.** It takes `preset`, `feel`, `model`, `entity`, `name`, `position`, `forward`, `scale`,
+`mass` (from 0.05 kg) and `dryRun`; `wheels`, `dir`, `replace` and `sounds` are for cars, and no file is written. The
+parts of a model, or the children of an `entity`, are told by their names: wing (aileron, flap), tailplane (stabilizer,
+elevator), fin (rudder), rotor, tail rotor, propeller, wheel. The wings, tail and gear go where those parts are, and
+where there is none they are placed in the box of the whole craft. The front of a model is away from its tail; a model
+that names no tail is taken to face +Z. An `entity` made of parts flies along its own -Z. With neither it builds the
+craft out of cubes. The result lists the `units` it made and, for a plane, `centerOfLift` and `staticMargin`: metres the
+lift acts behind the centre of mass. A negative margin pitches up and tumbles; the result warns.
+
+A rotor turns on screen when `Rotor.visual` names an entity: the stand-in blades of the cube craft, or, in an `entity`
+of parts, the child named `rotor...` whose origin is at the hub. It is spun about its own Y (`Transform.rotation.y`), so
+a tail rotor needs a parent turned to its axle. The blades inside one model file do not turn.
+
+**Flying.** `Vehicle.throttle` is the engine's power (`brake`, `handbrake` and `steer` work the wheels on the ground;
+`steer` is also the rudder, or the yaw of a rotorcraft). On `Aircraft`: `pitch` (positive is nose up, so a rotorcraft
+flies forward with a negative one), `roll`, `flaps` (0 to 1), `climb` (up and down, rotorcraft) and `engine`. Write them
+from a script, with `vehicle.set`, or name input actions in `Aircraft.inputActions` (`pitchUp`, `pitchDown`, `rollLeft`,
+`rollRight`, `climbUp`, `climbDown`, `flapsUp`, `flapsDown`, `player`; each press of a flaps action moves them by half).
+
+**Aids** (`Aircraft.aid`, 0 to 1). With the aid an aeroplane holds the climb that `pitch` asks for (up to
+`maxClimbAngle`) and the bank that `roll` asks for (up to `maxBank`), so hands off it flies level; `coordination` works
+the rudder in turns and `stallGuard` holds the elevator short of the stall. A rotorcraft levels itself, stops and hovers
+hands off, `climb` sets how fast it rises (`climbRate`) and released it holds the height; `pitch` and `roll` lean it up
+to `maxTilt` and `steer` turns it at `yawRate`. When the rotor cannot carry both the speed and the weight, the aid gives
+up speed. At `aid` 0 the sticks go straight to the surfaces or the rotors and a rotorcraft's collective is
+`Vehicle.throttle`: raw, as hard as the real one. `arcade: true` flies an aeroplane to where the player looks
+(`aimYaw`, `aimPitch`). `feel` of `vehicle.create` sets them: `balanced` (all on), `arcade` (on, with steeper limits),
+`simulation` (all 0).
+
+**The air.** A surface lifts by its angle of attack up to `stallAngle` and as a flat plate past it, both ways round, and
+drags by its own `drag` plus what its lift costs (`aspectRatio`, `efficiency`). `control` names the stick that moves its
+flap, which way it moves follows from where the surface is. The wind and gusts of `SceneSettings` push on every surface
+and rotor, and the air thins with height (`airDensity`, `scaleHeight`). The fuselage drags by `Aircraft.dragArea`. A
+rotor lifts more near the ground (`groundEffect`), less climbing fast (`inflowSpeed`). With the engine off it
+autorotates: the air coming up through the disc keeps it turning and holds back the fall, far slower than a stone, and
+pulling the collective (`Vehicle.throttle`) near the ground spends that spin to land. With the aid on, the flare is the
+aid's.
+
+**Watching it.** `vehicle.info` answers `kind: "aircraft"` with `airspeed`, `altitude`, `angleOfAttack`, `stalled`,
+each surface, rotor and propeller and, in `why`, what keeps it on the ground. `vehicle.tune_report` drives wheels on a
+road and refuses to judge an aircraft.
+
+**What is not simulated.** The wash of a propeller or a rotor on the surfaces, one wing shading another, the ground
+effect of a wing, compressibility near the speed of sound, retracting gear, damage and fuel. An engine does not twist the
+craft against its propeller. Two bodies joined by a joint (a sling load) work as any joint does.
+
 ## What `project.validate` checks
 
 - A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.
@@ -512,6 +582,9 @@ fast boat in waves as high as its freeboard can be thrown over (the `jetSki` at 
 - A surface name that does not exist.
 - A `Propeller` or `Sail` with no dynamic `RigidBody3D` on it or above it; a boat with no `Buoyancy` or with nothing that
   pushes it.
+- An `AeroSurface` or `Rotor` with no dynamic `RigidBody3D` on it or above it; an `Aircraft` without a `Vehicle` and a
+  `RigidBody3D` on its entity, with nothing that lifts it, with its centre of lift ahead of its centre of mass, or with
+  wrong `inputActions`.
 
 ## Telemetry
 

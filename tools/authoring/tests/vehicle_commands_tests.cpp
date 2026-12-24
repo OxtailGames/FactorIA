@@ -1213,13 +1213,9 @@ TEST_CASE("vehicle.create builds every aircraft preset in every feel: it stands,
                     // The glider has no engine, so it starts in the air at its cruising speed.
                     if (glider) {
                         f.ok("scene.set_component",
-                             {{"id", id},
-                              {"component", "Transform"},
-                              {"fields", {{"position", {0, 600, 0}}}}});
+                             {{"id", id}, {"component", "Transform"}, {"fields", {{"position", {0, 600, 0}}}}});
                         f.ok("scene.set_component",
-                             {{"id", id},
-                              {"component", "RigidBody3D"},
-                              {"fields", {{"velocity", {0, 0, -28}}}}});
+                             {{"id", id}, {"component", "RigidBody3D"}, {"fields", {{"velocity", {0, 0, -28}}}}});
                         f.e.step(60 * 30);
                         CHECK(f.at(root).y < 600.0f);
                         CHECK(f.at(root).y > 450.0f);
@@ -1311,11 +1307,10 @@ TEST_CASE("vehicle.create on an entity of parts turns the children that are roto
     f.ok("scene.spawn", {{"id", "heli"}, {"name", "heli"}, {"components", {{"Transform", Json::object()}}}});
     part("cabin", "heli", {0, 0.8f, 0}, {1.8f, 1.6f, 4});
     part("rotor", "heli", {0, 2.4f, 0}, {9, 0.05f, 0.3f});
-    f.ok("scene.spawn",
-         {{"id", "tailMount"},
-          {"name", "tailMount"},
-          {"parent", "heli"},
-          {"components", {{"Transform", {{"position", {0.2, 1.4, 4.6}}, {"rotation", {0, 0, -90}}}}}}});
+    f.ok("scene.spawn", {{"id", "tailMount"},
+                         {"name", "tailMount"},
+                         {"parent", "heli"},
+                         {"components", {{"Transform", {{"position", {0.2, 1.4, 4.6}}, {"rotation", {0, 0, -90}}}}}}});
     part("tail_rotor", "tailMount", {0, 0, 0}, {1.6f, 0.05f, 0.15f});
     const Json r = f.ok("vehicle.create", {{"entity", "heli"}, {"preset", "helicopter"}});
     CHECK(r["mode"] == "entity");
@@ -1337,8 +1332,7 @@ TEST_CASE("vehicle.create on an entity of parts turns the children that are roto
     CHECK(f.entities() == 6);
 
     // A blade whose own Y is not the axle would tumble, so it stays and the result says why.
-    f.ok("scene.set_component",
-         {{"id", "rotor"}, {"component", "Transform"}, {"fields", {{"rotation", {0, 0, 10}}}}});
+    f.ok("scene.set_component", {{"id", "rotor"}, {"component", "Transform"}, {"fields", {{"rotation", {0, 0, 10}}}}});
     const Json tilted = f.ok("vehicle.create", {{"entity", "heli"}, {"preset", "helicopter"}});
     CHECK(tilted["warnings"].dump().find("does not turn") != std::string::npos);
 }
@@ -1369,8 +1363,7 @@ TEST_CASE("vehicle.create and apply_preset refuse what does not fit an aircraft,
     const std::string id = r["entity"];
     CHECK(f.err("vehicle.create", {{"entity", id}, {"preset", "jet"}}).find("already") != std::string::npos);
     CHECK(f.err("vehicle.create", {{"entity", id}}).find("aircraft") != std::string::npos);
-    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("aircraft") !=
-          std::string::npos);
+    CHECK(f.err("vehicle.apply_preset", {{"entity", id}, {"preset", "cityCar"}}).find("aircraft") != std::string::npos);
     f.undo(r);
     const Json car = f.ok("vehicle.create", {{"preset", "cityCar"}, {"sounds", false}});
     CHECK(f.err("vehicle.apply_preset", {{"entity", car["entity"]}, {"preset", "jet"}}).find("aircraft") !=

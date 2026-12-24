@@ -1412,8 +1412,8 @@ Request read_request(Engine::Impl& I, const Json& a) {
     if (!r.preset)
         refuse("/preset: there is no preset '" + preset + "'",
                did_you_mean(preset, every_preset_name()) + " The presets: " + join(vehicle_preset_names(), ", ") +
-                   "; boats: " + join(boat_preset_names(), ", ") + "; aircraft: " + join(vehicle_aircraft::names(), ", ") +
-                   ".");
+                   "; boats: " + join(boat_preset_names(), ", ") +
+                   "; aircraft: " + join(vehicle_aircraft::names(), ", ") + ".");
     r.feel = find_vehicle_feel(feel);
     if (!r.feel)
         refuse("/feel: there is no feel '" + feel + "'",
@@ -1935,8 +1935,8 @@ struct CraftParts {
         for (const Part& node : nodes) {
             craft::Kind mine = craft::classify(node.name);
             int up = node.parent;
-            for (std::size_t steps = 0; mine == craft::Kind::Body && up >= 0 && std::size_t(up) < nodes.size() &&
-                                        steps < nodes.size();
+            for (std::size_t steps = 0;
+                 mine == craft::Kind::Body && up >= 0 && std::size_t(up) < nodes.size() && steps < nodes.size();
                  ++steps) {
                 mine = craft::classify(nodes[std::size_t(up)].name);
                 up = nodes[std::size_t(up)].parent;
@@ -2009,7 +2009,8 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
     if (given("mass")) {
         wanted = a["mass"].is_number() ? a["mass"].get<double>() : 0.0;
         if (!(*wanted >= 0.05 && *wanted <= 1e6))
-            refuse("/mass: expected a mass in kilograms from 0.05 to 1000000", "Leave it out to have it from the size.");
+            refuse("/mass: expected a mass in kilograms from 0.05 to 1000000",
+                   "Leave it out to have it from the size.");
     }
     Json rest = a;
     rest.erase("preset");
@@ -2060,8 +2061,7 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
         }
         yaw = -yaw_of(front);
         if (shown) entityTurn = -yaw;
-        measured.add_nodes(nodes, craft::Kind::Body, "",
-                           Mat4::trs({}, {0, float(yaw), 0}, Vec3{1, 1, 1} * scale));
+        measured.add_nodes(nodes, craft::Kind::Body, "", Mat4::trs({}, {0, float(yaw), 0}, Vec3{1, 1, 1} * scale));
         box = measured.box;
         if (v.isNew && !box.empty) {
             shift = {-box.centre().x, -box.lo.y, -box.centre().z};
@@ -2104,9 +2104,12 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
     Json rows = Json::array();
     for (const craft::Unit& u : plan.units)
         rows.push_back({{"name", u.name}, {"component", u.component}, {"position", numbers(u.position * per)}});
-    Json result = {{"preset", preset.name}, {"mode", mode},
-                   {"feel", r.feel->name},  {"dryRun", r.dryRun},
-                   {"mass", plan.mass},     {"size", numbers(dims)},
+    Json result = {{"preset", preset.name},
+                   {"mode", mode},
+                   {"feel", r.feel->name},
+                   {"dryRun", r.dryRun},
+                   {"mass", plan.mass},
+                   {"size", numbers(dims)},
                    {"centerOfMass", numbers(plan.centerOfMass * per)},
                    {"units", std::move(rows)}};
     if (plan.centerOfLift) {
@@ -2170,14 +2173,11 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
                {"offset", numbers(plan.colliderCentre * per)},
                {"size", numbers(plan.colliderSize * per)}});
         Json vehicle = plan.vehicle;
-        vehicle.update(Json{{"torqueCurve", Json::array()},
-                            {"dragArea", 0},
-                            {"downforceArea", 0},
-                            {"setup",
-                             {{"preset", preset.name},
-                              {"mode", mode},
-                              {"feel", r.feel->name},
-                              {"mass", plan.mass}}}});
+        vehicle.update(
+            Json{{"torqueCurve", Json::array()},
+                 {"dragArea", 0},
+                 {"downforceArea", 0},
+                 {"setup", {{"preset", preset.name}, {"mode", mode}, {"feel", r.feel->name}, {"mass", plan.mass}}}});
         j.set(id, "Vehicle", vehicle);
         j.set(id, "Aircraft", plan.aircraft);
         for (std::size_t i = 0; i < plan.units.size(); ++i) {
@@ -2186,20 +2186,19 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
                 {{"name", u.name},
                  {"parent", id},
                  {"tags", Json::array({kPartTag})},
-                 {"components",
-                  {{"Transform", transform(u.position * per, u.rotation)}, {u.component, u.fields}}}}));
+                 {"components", {{"Transform", transform(u.position * per, u.rotation)}, {u.component, u.fields}}}}));
             result["units"][i]["id"] = made.back();
             if (u.component != "Rotor") continue;
             std::string turns;
             if (mode == "shapes" && u.blades > 0.0f) {
                 const Vec3 blade = Vec3{u.blades, 0.015f * u.blades, 0.05f * u.blades} * per;
-                turns = j.spawn({{"name", u.name + "Blades"},
-                                 {"parent", made.back()},
-                                 {"tags", Json::array({kPartTag})},
-                                 {"components",
-                                  {{"Transform", transform({0, 0, 0}, {0, 0, 0}, blade)},
-                                   {"MeshRenderer",
-                                    {{"mesh", "cube"}, {"color", Json::array({0.1, 0.1, 0.11, 1.0})}}}}}});
+                turns =
+                    j.spawn({{"name", u.name + "Blades"},
+                             {"parent", made.back()},
+                             {"tags", Json::array({kPartTag})},
+                             {"components",
+                              {{"Transform", transform({0, 0, 0}, {0, 0, 0}, blade)},
+                               {"MeshRenderer", {{"mesh", "cube"}, {"color", Json::array({0.1, 0.1, 0.11, 1.0})}}}}}});
             } else if (mode == "entity") {
                 turns = visual_of(u);
             }
@@ -2235,8 +2234,9 @@ Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset
         throw;
     }
     if (still)
-        warnings.push_back("its rotors do not turn on screen: make each a child entity named `rotor...` with its origin "
-                           "at the hub, and set it as Rotor.visual");
+        warnings.push_back(
+            "its rotors do not turn on screen: make each a child entity named `rotor...` with its origin "
+            "at the hub, and set it as Rotor.visual");
     result["entity"] = id;
     for (std::string& text : scene_warnings(I, id, made)) warnings.push_back(std::move(text));
     result["warnings"] = warnings;
@@ -2257,8 +2257,8 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
             refuse("'" + r.id + "' is a boat",
                    "Pass a boat preset (" + join(boat_preset_names(), ", ") + "), or remove its Vehicle first.");
     if (!r.entity.is_null() && std::as_const(I.world).get<Aircraft>(r.entity))
-        refuse("'" + r.id + "' is an aircraft",
-               "Pass an aircraft preset (" + join(craft::names(), ", ") + "), or remove its Aircraft and Vehicle first.");
+        refuse("'" + r.id + "' is an aircraft", "Pass an aircraft preset (" + join(craft::names(), ", ") +
+                                                    "), or remove its Aircraft and Vehicle first.");
     const View v = view_of(I, r);
     // What the first run was given stays, unless this one says otherwise.
     const bool otherModel = !r.model.empty() && r.model != setup_text(v.setup, "source");
@@ -2574,7 +2574,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
 
 void register_vehicle_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
-        {"vehicle.create", "Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes.",
+        {"vehicle.create",
+         "Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes.",
          "With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and "
          "by "
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "

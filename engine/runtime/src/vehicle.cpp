@@ -19,8 +19,7 @@ namespace {
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
     make_trailer_vehicle_family, make_wheeled_vehicle_family, make_assist_vehicle_family,
-    make_bike_vehicle_family,    make_boat_vehicle_family,
-    make_air_vehicle_family,
+    make_bike_vehicle_family,    make_boat_vehicle_family,    make_air_vehicle_family,
 };
 
 }  // namespace

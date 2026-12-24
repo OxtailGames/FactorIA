@@ -38,7 +38,8 @@ Json at(double x, double y, double z) { return Json::object({{"position", vec(x,
 
 Json child(const std::string& id, Vec3 p, const Json& components, Vec3 rotation = {}) {
     Json c = components;
-    c["Transform"] = Json::object({{"position", vec(p.x, p.y, p.z)}, {"rotation", vec(rotation.x, rotation.y, rotation.z)}});
+    c["Transform"] =
+        Json::object({{"position", vec(p.x, p.y, p.z)}, {"rotation", vec(rotation.x, rotation.y, rotation.z)}});
     return Json::object({{"id", id}, {"components", c}});
 }
 
@@ -76,16 +77,17 @@ struct Craft {
 };
 
 Json surface(float area, float chord, float aspect, const char* control, float effect = 0.4f) {
-    return Json::object({{"AeroSurface", Json::object({{"area", area},
-                                                        {"chord", chord},
-                                                        {"aspectRatio", aspect},
-                                                        {"control", control},
-                                                        {"effect", effect}})}});
+    return Json::object(
+        {{"AeroSurface",
+          Json::object(
+              {{"area", area}, {"chord", chord}, {"aspectRatio", aspect}, {"control", control}, {"effect", effect}})}});
 }
 
 Json wheel(float radius) {
-    return Json::object({{"Wheel", Json::object({{"radius", radius}, {"suspensionFrequency", 2.0},
-                                                 {"suspensionTravel", 0.2}, {"brakeTorque", 600}})}});
+    return Json::object(
+        {{"Wheel",
+          Json::object(
+              {{"radius", radius}, {"suspensionFrequency", 2.0}, {"suspensionTravel", 0.2}, {"brakeTorque", 600}})}});
 }
 
 // 1100 kg, 16 m2 of wing over 11 m, cruising at 50 m/s; `engine` N of thrust, 0 = a glider.
@@ -124,8 +126,13 @@ Craft helicopter(Vec3 position = {0, 50, 0}) {
     c.aircraft = Json::object({{"dragArea", 1.2}, {"scaleHeight", 0}});
     c.children = {
         child("main", {0, 1.6f, 0},
-              rotor({{"radius", 4.5}, {"maxThrust", 1.6 * 1200 * 9.81}, {"torqueRatio", 0.08}, {"cyclicAngle", 8},
-                     {"hubMoment", 5000}, {"damping", 2500}, {"spoolTime", 2}})),
+              rotor({{"radius", 4.5},
+                     {"maxThrust", 1.6 * 1200 * 9.81},
+                     {"torqueRatio", 0.08},
+                     {"cyclicAngle", 8},
+                     {"hubMoment", 5000},
+                     {"damping", 2500},
+                     {"spoolTime", 2}})),
         child("tailRotor", {0, 0.5f, 5.0f},
               rotor({{"role", "tail"}, {"radius", 0.9}, {"maxThrust", 2500}, {"spoolTime", 2}}), {0, 0, -90}),
     };
@@ -142,7 +149,11 @@ Craft drone(Vec3 position = {0, 10, 0}) {
     c.aircraft = Json::object({{"dragArea", 0.03}, {"climbRate", 3}, {"yawRate", 120}});
     const float each = 2.2f * 1.5f * kG / 4.0f;
     const auto motor = [&](const char* spin) {
-        return rotor({{"radius", 0.12}, {"maxThrust", each}, {"torqueRatio", 0.02}, {"spin", spin}, {"spoolTime", 0.1},
+        return rotor({{"radius", 0.12},
+                      {"maxThrust", each},
+                      {"torqueRatio", 0.02},
+                      {"spin", spin},
+                      {"spoolTime", 0.1},
                       {"inflowSpeed", 25}});
     };
     c.children = {child("fl", {-0.22f, 0.06f, -0.22f}, motor("cw")), child("fr", {0.22f, 0.06f, -0.22f}, motor("ccw")),
@@ -493,11 +504,10 @@ TEST_CASE("air: a car steps the same to the last bit with an aircraft flying bes
     const Json car = [] {
         Json node = Json::object(
             {{"id", "car"},
-             {"components",
-              Json::object({{"Transform", at(200, 0.75, 0)},
-                            {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 1200}})},
-                            {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1.8, 0.6, 4)}})},
-                            {"Vehicle", Json::object({{"throttle", 0.7}, {"steer", 0.2}})}})}});
+             {"components", Json::object({{"Transform", at(200, 0.75, 0)},
+                                          {"RigidBody3D", Json::object({{"type", "dynamic"}, {"mass", 1200}})},
+                                          {"Collider3D", Json::object({{"shape", "box"}, {"size", vec(1.8, 0.6, 4)}})},
+                                          {"Vehicle", Json::object({{"throttle", 0.7}, {"steer", 0.2}})}})}});
         Json wheels = Json::array();
         for (const auto& [id, x, z] : {std::tuple{"fl", -0.8, -1.3}, std::tuple{"fr", 0.8, -1.3},
                                        std::tuple{"rl", -0.8, 1.3}, std::tuple{"rr", 0.8, 1.3}})
@@ -588,4 +598,70 @@ TEST_CASE("air: vehicle.info and vehicle.set speak of an aircraft") {
     CHECK(s.get<Aircraft>("heli").pitch == 1.0f);
     const auto report = s.call("vehicle.tune_report", {{"entity", "heli"}});
     CHECK(report.value("findings", Json::array()).dump().find("Aircraft") != std::string::npos);
+}
+
+TEST_CASE("air: input actions fly it, and vehicle.set says which inputs a device overwrites") {
+    const std::string project = R"({
+      "format": "factoria.project/1", "name": "Air Test", "id": "com.example.air", "mainScene": "scenes/main.scene.json",
+      "physics": { "fixedHz": 60 },
+      "input": { "actions": { "up": ["W"], "flaps": ["F"] } }
+    })";
+    Craft c = light_plane();
+    c.velocity = {0, 0, -50};
+    c.aircraft["inputActions"] = Json::object({{"pitchUp", "up"}, {"flapsDown", "flaps"}});
+    Sky s({c.node()}, Json::object(), {}, project);
+    s.seconds(1.0f);
+    const float height = s.pos("plane").y;
+    s.call("game.input", {{"action", "flaps"}, {"down", true}});
+    s.step(2);
+    CHECK(s.get<Aircraft>("plane").flaps == 0.5f);  // one press, half way
+    s.call("game.input", {{"action", "up"}, {"down", true}});
+    s.seconds(3.0f);
+    CHECK(s.get<Aircraft>("plane").pitch == 1.0f);
+    CHECK(s.pos("plane").y > height + 10.0f);
+    const Json set = s.call("vehicle.set", {{"entity", "plane"}, {"pitch", -1}, {"roll", 0}});
+    CHECK(set["overridden"] == Json::array({"pitch"}));
+}
+
+TEST_CASE("air: arcade mode turns the nose to where the player points") {
+    Craft c = light_plane();
+    c.velocity = {0, 0, -50};
+    c.aircraft["arcade"] = true;
+    c.aircraft["aimYaw"] = 90;
+    c.aircraft["aimPitch"] = 0;
+    Sky s({c.node()});
+    s.seconds(20.0f);
+    const Vec3 nose = s.axis({0, 0, -1}, "plane");
+    CHECK(nose.x > 0.95f);  // yaw 90 = towards +X
+    CHECK(std::fabs(nose.y) < 0.15f);
+}
+
+TEST_CASE("air: the scene's wind is what the wings feel") {
+    Craft c = light_plane(0);
+    c.position = {0, 1.33f, 0};
+    Sky s({floor_node(), c.node()}, Json::object({{"wind", vec(0, 0, 12)}}));
+    s.call("vehicle.set", {{"entity", "plane"}, {"brake", 1}});
+    s.seconds(2.0f);
+    CHECK(s.get<Aircraft>("plane").airspeed == doctest::Approx(12.0f).epsilon(0.1));
+}
+
+TEST_CASE("air: with the engine off the rotor autorotates, and the aid flares to land") {
+    Craft h = helicopter({0, 300, 0});
+    h.aircraft["engine"] = false;
+    Sky s({floor_node(), h.node()});
+    for (const char* id : {"main", "tailRotor"}) s.get<Rotor>(id).speed = 1.0f;
+    s.seconds(8.0f);
+    CHECK(s.get<Rotor>("main").speed > 0.8f);
+    CHECK(s.velocity("heli").y < -10.0f);
+    CHECK(s.velocity("heli").y > -22.0f);  // without the disc it would be falling at 70
+    float worst = 0.0f;
+    for (int i = 0; i < 60 * 30; ++i) {
+        const float before = s.velocity("heli").y;
+        s.step();
+        if (s.pos("heli").y < 3.0f) worst = std::max(worst, -before);
+        if (s.pos("heli").y < 1.5f && std::fabs(s.velocity("heli").y) < 0.05f) break;
+    }
+    MESSAGE("autorotation: at most ", worst, " m/s in the last 2 m");
+    CHECK(s.pos("heli").y < 1.5f);
+    CHECK(worst < 10.0f);
 }

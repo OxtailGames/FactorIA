@@ -142,8 +142,8 @@ bool carries_aircraft(const World& world, Entity e);
 // Where the lift of the level surfaces under a vehicle acts when the angle of attack changes (the neutral point), against
 // its centre of mass. A flying machine is steady in pitch when the margin is positive.
 struct LiftBalance {
-    Vec3 neutralPoint;  // world
-    Vec3 centerOfMass;  // world
+    Vec3 neutralPoint;       // world
+    Vec3 centerOfMass;       // world
     float margin = 0.0f;     // metres the neutral point is behind the centre of mass
     float meanChord = 0.0f;  // of the level surfaces, by area
 };

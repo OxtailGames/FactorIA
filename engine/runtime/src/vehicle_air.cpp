@@ -23,10 +23,11 @@
 namespace fa {
 namespace {
 
-constexpr float kStillAir = 0.2f;   // m/s of flow under which a surface pushes nothing: a force wakes a body
-constexpr float kFlying = 5.0f;     // m/s from which the aids of an aeroplane trim and guard
-constexpr float kMixShare = 0.25f;  // the share of collective a drone moves between its rotors for one control
+constexpr float kStillAir = 0.2f;     // m/s of flow under which a surface pushes nothing: a force wakes a body
+constexpr float kFlying = 5.0f;       // m/s from which the aids of an aeroplane trim and guard
+constexpr float kMixShare = 0.25f;    // the share of collective a drone moves between its rotors for one control
 constexpr float kUpAndDown = 0.999f;  // of the sine of an angle, so that asin stays away from its ends
+constexpr float kDiscDrag = 1.2f;     // of a rotor turned by the air alone, on the area of its disc
 
 float finite_or_zero(float v) { return std::isfinite(v) ? v : 0.0f; }
 Vec3 finite_or_zero(Vec3 v) { return {finite_or_zero(v.x), finite_or_zero(v.y), finite_or_zero(v.z)}; }
@@ -77,8 +78,8 @@ std::optional<Body> body_of(const World& world, Entity e) {
         size = collider->shape == ColliderShape3D::Box ? collider->size : Vec3{across, across, across};
     }
     size = {size.x * length(x), size.y * length(y), size.z * length(z)};
-    const float low = 0.5f * (std::fabs(b.right.y) * size.x + std::fabs(b.up.y) * size.y +
-                              std::fabs(b.forward.y) * size.z);
+    const float low =
+        0.5f * (std::fabs(b.right.y) * size.x + std::fabs(b.up.y) * size.y + std::fabs(b.forward.y) * size.z);
     b.height = std::max(0.0f, b.com.y - m.transform_point(offset).y + low);
     const float twelfth = rb->mass / 12.0f;
     const Vec3 s = rb->inertiaScale;
@@ -204,9 +205,9 @@ Sticks fly_plane(const World& world, const Body& b, const std::vector<Entity>& p
         float margin = 90.0f;
         for (const Entity part : parts)
             if (const AeroSurface* s = world.get<AeroSurface>(part))
-                if (std::fabs(dot(normalize(world.world_matrix(part).transform_point({0, 1, 0}) -
-                                            world.world_position(part)),
-                                  b.up)) > 0.7f)
+                if (std::fabs(
+                        dot(normalize(world.world_matrix(part).transform_point({0, 1, 0}) - world.world_position(part)),
+                            b.up)) > 0.7f)
                     margin = std::min(margin, s->stallAngle + s->zeroLiftAngle - 1.5f - s->angleOfAttack);
         const float most = clamp(0.4f * margin, -1.0f, 1.0f);
         out.pitch = lerp(out.pitch, std::min(out.pitch, most), guard);
@@ -274,8 +275,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
     if (!onGround) {
         RaycastOptions options;
         options.ignore = b.entity;
-        onGround =
-            context.physics.raycast3d(world, b.com, {0, -1, 0}, b.height + 0.15f, options).has_value();
+        onGround = context.physics.raycast3d(world, b.com, {0, -1, 0}, b.height + 0.15f, options).has_value();
     }
     const float climb = unit_range(a.climb), rate = clamp(a.climbRate, 0.1f, 50.0f);
     float held = 0.0f;
@@ -295,6 +295,13 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         }
         const float force = b.mass * std::max(0.0f, b.gravity + 2.5f * (want - b.velocity.y)) / std::max(b.up.y, 0.5f);
         if (total > 0.0f) held = saturate(force / total);
+        if (!a.engine) {  // autorotation: flat blades keep the rotor turning, pulled only to flare over the ground
+            a.holding = false;
+            RaycastOptions options;
+            options.ignore = b.entity;
+            const float reach = b.height + 1.0f + b.velocity.y * b.velocity.y / 12.0f;
+            if (!context.physics.raycast3d(world, b.com, {0, -1, 0}, reach, options)) held = 0.0f;
+        }
     } else {
         a.holding = false;
     }
@@ -311,8 +318,7 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
     const Lifter* tail = tails.empty() ? nullptr : &tails.front();
     const float arm = tail ? -dot(tail->at - b.com, b.forward) : 0.0f;  // metres the tail rotor is behind
     float reaction = 0.0f;  // the yaw torque, to the right, that the main rotors put on the body
-    for (const Lifter& l : mains)
-        reaction += l.sign * read.get<Rotor>(l.entity)->torqueRatio * collective * l.full;
+    for (const Lifter& l : mains) reaction += l.sign * read.get<Rotor>(l.entity)->torqueRatio * collective * l.full;
 
     if (aid > 0.0f && !onGround) {
         float byPitch = 0.0f, byRoll = 0.0f, byYaw = 0.0f;
@@ -350,12 +356,10 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         const float brakeR = clamp(2.5f * sideways, -tilt, tilt) * handsR;
         // Short of the thrust that carries the weight, the aid eases the stick off: it gives up speed, not height.
         const float weight = b.mass * b.gravity;
-        const float reach =
-            weight > 0.0f ? saturate((total * std::max(b.up.y, 0.0f) / weight - 1.05f) / 0.2f) : 1.0f;
+        const float reach = weight > 0.0f ? saturate((total * std::max(b.up.y, 0.0f) / weight - 1.05f) / 0.2f) : 1.0f;
         const float lean = tilt * lerp(1.0f, reach, aid);
         float level = 0.0f;  // the bank that carries the push of the tail rotor
-        if (tail && arm > 0.1f && b.gravity > 0.0f)
-            level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
+        if (tail && arm > 0.1f && b.gravity > 0.0f) level = -det::atan2(reaction / arm, b.mass * b.gravity) * kRadToDeg;
         const float pitchError = (p * lean + brakeP + trimP - theta) * kDegToRad;
         const float rollError = (r * lean - brakeR - trimR + level - phi) * kDegToRad;
         const float turnRate = -dot(b.spin, b.up);
@@ -393,6 +397,16 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
             along = normalize(l.axis + l.right * (lean * r) + l.back * (lean * p));
         }
         if (thrust > 0.0f) context.physics.apply_force_at_point(world, b.entity, along * thrust, l.at);
+        if (!a.engine) {  // stopped, the turning disc holds back the air that comes up through it
+            const float axial = dot(b.velocity_at(l.at) - wind, l.axis);
+            if (axial < 0.0f) {
+                const float radius = clamp(rotor.radius, 0.01f, 100.0f);
+                const float drag =
+                    0.5f * density * kDiscDrag * kPi * radius * radius * axial * axial * l.speed * l.speed;
+                const Vec3 force = clipped(b, l.axis * drag, l.at, -axial, dt, mains.size());
+                if (force != Vec3{}) context.physics.apply_force_at_point(world, b.entity, force, l.at);
+            }
+        }
         Vec3 torque = l.axis * (-l.sign * clamp(rotor.torqueRatio, 0.0f, 10.0f) * thrust);
         const float turning = l.speed * l.speed;
         if (!mixed) {
@@ -402,8 +416,8 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         const float damping = clamp(rotor.damping, 0.0f, 1e8f) * turning;
         if (damping > 0.0f) {  // never more than stops the turning in one step
             const float pitching = std::min(damping, b.inertia.x / dt), rolling = std::min(damping, b.inertia.z / dt);
-            torque = torque - b.right * (pitching * dot(b.spin, b.right)) -
-                     b.forward * (rolling * dot(b.spin, b.forward));
+            torque =
+                torque - b.right * (pitching * dot(b.spin, b.right)) - b.forward * (rolling * dot(b.spin, b.forward));
         }
         if (length(torque) > 0.0f) context.physics.apply_torque(world, b.entity, finite_or_zero(torque));
         l.thrust = thrust;
@@ -415,7 +429,8 @@ void fly_rotors(const VehicleContext& context, const Body& b, const std::vector<
         float push = 0.0f;
         if (l.full > 0.0f && std::fabs(facing) > 0.1f) {
             float main = 0.0f;
-            for (const Lifter& m : mains) main += m.sign * read.get<Rotor>(m.entity)->torqueRatio * m.collective * m.full;
+            for (const Lifter& m : mains)
+                main += m.sign * read.get<Rotor>(m.entity)->torqueRatio * m.collective * m.full;
             // Raw, the pedals turn around what cancels the torque of the main rotor (as the mixing of a real one does).
             const float raw = main / arm - steer * 0.5f * l.full;
             const float helped = aid > 0.0f && !onGround ? (main - y) / arm : raw;
@@ -506,8 +521,7 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
         a.angleOfAttack = speed > 1.0f ? det::atan2(-dot(air, b.up), dot(air, b.forward)) * kRadToDeg : 0.0f;
 
         Sticks sticks{unit_range(a.pitch), unit_range(a.roll), steer, saturate(finite_or_zero(a.flaps))};
-        if (pilot && mains.empty() && !surfaces.empty())
-            sticks = fly_plane(read, b, parts, a, steer, air, dt);
+        if (pilot && mains.empty() && !surfaces.empty()) sticks = fly_plane(read, b, parts, a, steer, air, dt);
 
         bool stalled = false;
         for (const Entity part : surfaces) {
@@ -538,8 +552,8 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
                 const Vec3 along = (ahead * vf + normal * vn) * (1.0f / through);
                 const Vec3 across = (normal * vf - ahead * vn) * (1.0f / through);
                 const float pressure = 0.5f * density * through * through * clamp(s.area, 0.0f, 10000.0f);
-                const Vec3 force = clipped(b, (across * c.lift - along * c.drag) * pressure, at, through, dt,
-                                           surfaces.size());
+                const Vec3 force =
+                    clipped(b, (across * c.lift - along * c.drag) * pressure, at, through, dt, surfaces.size());
                 if (force != Vec3{}) context.physics.apply_force_at_point(world, b.entity, force, at);
                 lift = dot(force, across);
                 drag = -dot(force, along);
@@ -563,7 +577,8 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
                 for (const Lifter& l : *set) {
                     const Rotor& r = *read.get<Rotor>(l.entity);
                     const float angle = std::fmod(finite_or_zero(r.spinAngle) + l.speed * 1700.0f * dt, 360.0f);
-                    if (r.speed == l.speed && r.collective == l.collective && r.thrust == l.thrust && r.spinAngle == angle)
+                    if (r.speed == l.speed && r.collective == l.collective && r.thrust == l.thrust &&
+                        r.spinAngle == angle)
                         continue;
                     Rotor& out = *world.get<Rotor>(l.entity);
                     out.speed = l.speed;
@@ -584,8 +599,8 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
         a.stalled = stalled;
         const Aircraft& was = *pilot;
         if (was.airspeed != a.airspeed || was.altitude != a.altitude || was.angleOfAttack != a.angleOfAttack ||
-            was.sideslip != a.sideslip || was.holdHeight != a.holdHeight || was.trim != a.trim || was.trimRoll != a.trimRoll ||
-            was.stalled != a.stalled || was.holding != a.holding)
+            was.sideslip != a.sideslip || was.holdHeight != a.holdHeight || was.trim != a.trim ||
+            was.trimRoll != a.trimRoll || was.stalled != a.stalled || was.holding != a.holding)
             *world.get<Aircraft>(e) = std::move(a);
     }
 }
@@ -627,11 +642,16 @@ bool AirFamily::describe(const World& world, const Physics& physics, Entity e, J
         out["angleOfAttack"] = round3(a->angleOfAttack);
         out["sideslip"] = round3(a->sideslip);
         out["stalled"] = a->stalled;
-        out["inputs"] = {{"throttle", round3(v->throttle)}, {"brake", round3(v->brake)},
-                         {"steer", round3(v->steer)},       {"pitch", round3(a->pitch)},
-                         {"roll", round3(a->roll)},         {"flaps", round3(a->flaps)},
-                         {"climb", round3(a->climb)},       {"engine", a->engine},
-                         {"arcade", a->arcade},             {"aimYaw", round3(a->aimYaw)},
+        out["inputs"] = {{"throttle", round3(v->throttle)},
+                         {"brake", round3(v->brake)},
+                         {"steer", round3(v->steer)},
+                         {"pitch", round3(a->pitch)},
+                         {"roll", round3(a->roll)},
+                         {"flaps", round3(a->flaps)},
+                         {"climb", round3(a->climb)},
+                         {"engine", a->engine},
+                         {"arcade", a->arcade},
+                         {"aimYaw", round3(a->aimYaw)},
                          {"aimPitch", round3(a->aimPitch)}};
     }
     Json surfaces = Json::array(), rotors = Json::array(), propellers = Json::array();
