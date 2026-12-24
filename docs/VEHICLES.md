@@ -298,6 +298,44 @@ the heaviest one. Other ground takes its `Collider3D.surface`; ground with no na
 The weather changes a surface in two steps: towards its `wet` form by the wetness, then towards `snow` by the snow
 cover. Neither adds grip to a surface that has less, except rain on loose ground (`loose` 0.5 or more): wet sand is firmer.
 
+## Feel
+
+Skid marks, dust, sound and rumble come from what the wheels do. They are presentation: nothing of the simulation or of
+`game.state_hash` reads them. `VehicleEffects` on the vehicle's entity sets them; a vehicle without one still leaves
+marks, raises dust and rumbles with the defaults, and makes no sound. `vehicle.create` adds one with sounds of its own.
+
+| Field | Default | What it does |
+|---|---|---|
+| `skidMarks` | true | Draw marks. |
+| `markSeconds` | 90 | A mark fades over its last third and is gone; 0 = it stays until the cap takes it. |
+| `dust`, `dustAmount` | true, 1 | Dust, snow and spray; 0 to 4 times as much. |
+| `rumble`, `rumbleStrength` | true, 1 | The driver's gamepad. |
+| `volume` | 1 | All of this vehicle's sounds. |
+| `engineLoops` | `[]` | 1 to 4 of `{"clip", "rpm"}`: seamless loops and the engine speed each sounds like. |
+| `squealSound`, `gravelSound`, `windSound` | `""` | Loops for sliding tyres, loose ground and speed. |
+| `gearSound`, `impactSound` | `""` | One-shots for a gear change and a hard landing. |
+
+**Skid marks** are one strip per wheel where a tyre slides (spinning or locked past 15 %, or 7 degrees sideways) and, on
+loose ground, wherever it rolls. `markColor` of the surface colours them and the tyre's `width` sizes them. A strip ends
+when the wheel leaves the ground or the surface changes. They are meshes the engine draws and not entities: nothing to
+save, nothing in the scene tree, gone at a scene load. `skidMarkPoints` in the scene's `settings` caps them all (4000,
+about 600 m; the oldest go first; 0 = none). They are drawn on static ground only: **a moving platform, a kinematic or
+a dynamic body gets no mark**.
+
+**Dust** takes the surface's `dust` and `dustColor`, grows with speed and slip, and thins from 60 m of the camera to
+nothing at 150 m. Water under a wheel, or rain on firm ground, throws spray.
+
+**Sound.** The 8 nearest vehicles to the camera sound, within 150 m. The engine crossfades the two loops around its rpm
+and shifts their pitch (0.5 to 2.5 times). A paused game is silent. `vehicle.create` writes its WAV files to
+`assets/audio/vehicles/` and never over a file that is there: replace any of them, or point the fields elsewhere. Loops
+made with `sfx.bake` or recorded must wrap without a click.
+
+**Rumble** goes to the pad of the `player` in `inputActions` (sliding, kerbs, landings); a vehicle whose
+`inputActions` is `{}` rumbles nobody. `rumble: false` turns it off, and the platform's own vibration setting applies
+(`input.rumble`).
+
+For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAMERA.md)).
+
 ## What `project.validate` checks
 
 - A `Wheel` with no `Vehicle` above it (in a scene; a prefab may be one part of a vehicle) or on the same entity, a `Vehicle` without a dynamic `RigidBody3D` or without wheels.

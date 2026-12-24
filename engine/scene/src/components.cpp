@@ -16,6 +16,7 @@
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/scene/follow_camera.h"
 #include "fa/scene/footprints.h"
 #include "fa/scene/spline.h"
 #include "fa/scene/spline_junction.h"
@@ -6637,6 +6638,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         register_spline_junction_components(r);  // fa/scene/spline_junction.h (M110): a mesh needs Mesh3D
     register_water_components(r, fs);            // fa/scene/water.h (M109): Water needs Mesh3D, Buoyancy Physics3D
     register_vehicle_components(r, fs);          // fa/scene/vehicle.h (M122): Vehicle and Wheel need Physics3D
+    register_follow_camera_components(r);        // fa/scene/follow_camera.h (M122)
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(
@@ -7213,7 +7215,11 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
         .range(0, 8)
         .field("retro3dColorDither", &SceneSettings::retro3dColorDither,
                "Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth "
-               "quantises. false (default) = none. Only matters where the colour depth is above 0.");
+               "quantises. false (default) = none. Only matters where the colour depth is above 0.")
+        .field("skidMarkPoints", &SceneSettings::skidMarkPoints,
+               "Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. "
+               "4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, \"Feel\").")
+        .range(0, 20000);
 
     // M103.4: fog-of-war memory of one viewer.
     r.add<TileMemory>(

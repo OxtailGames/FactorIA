@@ -49,6 +49,7 @@
 #include "fa/scene/puppet2d.h"
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/time_of_day.h"
+#include "fa/runtime/follow_camera_system.h"
 #include "fa/runtime/footprints.h"
 #include "fa/runtime/weather_audio.h"
 #include "fa/runtime/weather_cover.h"
@@ -597,9 +598,10 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
     world.reset_clock();
-    tileRules.clear();         // the new world's entities may reuse the ids (and revisions) of the old one's
-    buoyancy.clear();          // the water sets and model bounds of the old scene
-    vehicles.clear();          // what it cached of the old scene's vehicles (their state is in the components)
+    tileRules.clear();  // the new world's entities may reuse the ids (and revisions) of the old one's
+    buoyancy.clear();   // the water sets and model bounds of the old scene
+    vehicles.clear();   // what it cached of the old scene's vehicles (their state is in the components)
+    if (feature_on(player_features(), Feature::Physics3D)) vehiclePresentation.clear(&audio);  // their sounds
     crowds.clear();            // the grids and flow fields of the old scene's crowds (the agents are in the components)
     splines.clear();           // the same for the spline curves, and a loaded follower starts from its startDistance
     splineMeshes.clear();      // the live meshes of the old world's SplineMesh components
@@ -1053,6 +1055,7 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);
+                const std::size_t vehicleEvents = world.events().game.size();  // gear changes and landings from here
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
                 if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
@@ -1061,8 +1064,11 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                          fixedDt * scale);
                 }
                 physics.step(world, float(fixedDt * scale));
-                if (feature_on(player_features(), Feature::Physics3D))
+                if (feature_on(player_features(), Feature::Physics3D)) {
                     vehicles.after_step(world, physics, input, buoyancy.cache(world), fixedDt * scale);
+                    vehiclePresentation.step(world, physics, input, &audio, vehicles.surfaces(), vehicleEvents,
+                                             float(fixedDt * scale));
+                }
             }
             ProfSystemScope prof(ProfSystem::Animation);
             // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.
@@ -1190,6 +1196,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // Dialogues (DialogueRunner components, dialogue.start) move only when the game calls them; this starts the autostart ones and
         // shows again the line a loaded scene was saved on, before the events are dispatched.
         update_dialogue(world, dialogueHost);
+        // The FollowCamera entities, once their targets have moved (docs/VEHICLES_CAMERA.md).
+        if (feature_on(player_features(), Feature::Mesh3D))
+            update_follow_cameras(world, physics, input, float(fixedDt * scale));
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
         if (player_features().has(Feature::Terrain)) auto_rebase_origin();
@@ -1228,6 +1237,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         cut_pad_rumble_on_pause();  // a script that paused this frame: its rumble of the frame is cut too
     {
         ProfSystemScope prof(ProfSystem::Audio);
+        if (feature_on(player_features(), Feature::Physics3D))
+            vehiclePresentation.frame(&audio, scripts.user_time_scale() <= 0.0);
         audio.update(world, float(dt));
         if (!windowed || !cfg.audioDevice) audio.advance_null_device(dt);
     }

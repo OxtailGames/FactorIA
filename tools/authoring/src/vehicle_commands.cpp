@@ -29,6 +29,7 @@
 #include "fa/scene/vehicle_math.h"
 #include "fa/scene/world.h"
 #include "vehicle_fit.h"
+#include "vehicle_sounds.h"
 
 namespace fa {
 
@@ -1013,6 +1014,8 @@ struct Outputs {
     std::string dir;                  // where they go, when the folder is this vehicle's to write again
     std::vector<std::string> wheels;  // per plan wheel
     std::vector<NewFile> files;
+    Json effects;                 // the VehicleEffects to add, null = none
+    std::vector<NewFile> sounds;  // those of its files that are not there yet
 };
 
 void bake(MeshData& d, const Plan& p, Vec3 origin) {
@@ -1270,6 +1273,7 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
     Json vehicle = tuning.vehicle;
     vehicle["setup"] = setup;
     j.set(id, "Vehicle", vehicle);
+    if (!out.effects.is_null()) j.set(id, "VehicleEffects", out.effects);
 
     int front = 1 << 30;
     for (const PlanWheel& pw : p.wheels) front = std::min(front, pw.slot.axle);
@@ -1515,6 +1519,24 @@ Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
            "Give a `dir` of its own.");
 }
 
+// A vehicle without VehicleEffects gets one, with synthesized sounds. A file already there is the user's: never written.
+void plan_sounds(Engine::Impl& I, const Request& r, const Plan& p, Outputs& out) {
+    if (!r.entity.is_null() && std::as_const(I.world).get<VehicleEffects>(r.entity)) return;
+    const VehicleTuning tuning = vehicle_tuning(*r.preset, *r.feel, p.massRatio, p.radiusRatio);
+    Json effects = Json::object();
+    for (const authoring::VehicleSound& sound :
+         authoring::vehicle_sounds(r.preset->name, tuning.vehicle.value("maxRpm", 6500.0f))) {
+        const std::string path = project_path(sound.path, "/sounds", fs::ManagedFolders::Refuse);
+        if (std::string(sound.field) == "engineLoops")
+            effects["engineLoops"].push_back({{"clip", path}, {"rpm", sound.rpm}});
+        else
+            effects[sound.field] = path;
+        if (!r.dryRun && !fs::exists(path))
+            out.sounds.push_back({path, authoring::render_vehicle_sound(sound), false, {}});
+    }
+    out.effects = std::move(effects);
+}
+
 Json vehicle_create(Engine::Impl& I, const Json& a) {
     Request r = read_request(I, a);
     const View v = view_of(I, r);
@@ -1527,6 +1549,7 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
 
     Outputs out;
     if (p.source.mode == Mode::Split) out = write_plan(I, r, v, p);
+    if (a.value("sounds", true)) plan_sounds(I, r, p, out);
 
     int front = 1 << 30;
     for (const PlanWheel& w : p.wheels) front = std::min(front, w.slot.axle);
@@ -1574,6 +1597,7 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         {"ignored", std::move(ignored)},
         {"files", std::move(files)}};
     if (!r.id.empty()) result["entity"] = r.id;
+    if (!out.effects.is_null()) result["sounds"] = out.effects;
     if (!p.forward.empty()) result["forward"] = p.forward;
     if (!out.files.empty()) {
         const std::string& first = out.files.front().path;
@@ -1585,7 +1609,7 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
     }
 
     Journal j(I);
-    std::size_t written = 0;
+    std::size_t written = 0, soundsWritten = 0;
     Built built;
     try {
         for (const NewFile& f : out.files) {
@@ -1597,7 +1621,17 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
                 throw CommandError("failed", w.error().message, w.error().hint);
             ++written;
         }
+        for (const NewFile& f : out.sounds) {
+            if (auto w = fs::write_bytes(f.path, f.bytes.data(), f.bytes.size()); !w)
+                throw CommandError("failed", w.error().message, w.error().hint);
+            ++soundsWritten;
+        }
         built = build(I, j, r, v, p, out);
+        for (const NewFile& f : out.sounds) {
+            const Json provenance = {{"origin", "generated"}, {"date", assets::today()}, {"tool", "vehicle.create"}};
+            if (auto u = assets::update_entry(f.path, [&](Json& e) { e["provenance"] = provenance; }); !u.ok())
+                throw CommandError("failed", "assets.json was not updated: " + u.error().message, u.error().hint);
+        }
         for (const NewFile& f : out.files) {
             if (f.existed && f.before == f.bytes) continue;  // not written: whose it is stays as it was
             const Json provenance = {{"origin", "generated"},
@@ -1610,6 +1644,7 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
     } catch (const CommandError&) {  // all or nothing
         j.roll_back();
         undo_files(out.files, written);
+        undo_files(out.sounds, soundsWritten);
         throw;
     }
     result["entity"] = built.id;
@@ -1812,10 +1847,10 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          "by "
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "
          "box Collider3D that leaves the wheels free, Vehicle, one Wheel child per wheel and the visuals. With an "
-         "`entity` whose children are the parts, nothing is written to disk: the wheel parts move under pivots. With "
+         "`entity` whose children are the parts, no model is written: the wheel parts move under pivots. With "
          "neither, it builds a car (or lorry, motorbike...) out of simple shapes. The entity ends up facing -z. "
          "`replace` keeps the `scale`, `forward` and folder of before unless given; files of another vehicle are never "
-         "written over. The "
+         "written over. It also gets VehicleEffects (skid marks, dust, rumble) and its sounds (`sounds`). The "
          "result says what was found, `guessed` (and which argument changes it), `ignored` and the `undo` calls (the "
          "files stay). Presets: cityCar, sportsCar, offRoad, van, lorry, motorbike, kart. Feels: arcade, balanced, "
          "simulation. Example: vehicle.create {\"model\": \"assets/car.glb\", \"preset\": \"sportsCar\", \"feel\": "
@@ -1833,6 +1868,7 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
                "position":{"type":"array","description":"[x, y, z] of the ground under the middle of the new vehicle (not with `entity`)."},
                "dir":{"type":"string","description":"Project folder for the split files; refused if it holds another vehicle's. Default: the vehicle's own, else assets/vehicles/<name> (<name>_2, _3... when another vehicle has that one)."},
                "replace":{"type":"boolean","description":"Make again a vehicle this command made (or give one without wheels its wheels), and write over the files it wrote. Default false."},
+               "sounds":{"type":"boolean","description":"Default true: a vehicle without VehicleEffects gets one with synthesized engine loops, tyre squeal, gravel, wind, gear and impact sounds in assets/audio/vehicles/ (WAV; one already there is kept, never written over)."},
                "dryRun":{"type":"boolean","description":"Only say what it would find and make; writes nothing."}}})"),
          false, "scene"},
         [&I](const Json& a) { return vehicle_create(I, a); });

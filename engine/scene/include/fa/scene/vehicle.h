@@ -140,6 +140,24 @@ GearboxSettings vehicle_gearbox(const Vehicle& vehicle, const std::vector<float>
 // The tyre of `wheel`: its preset (road for an unknown name) with what tyreCurve replaces.
 TyreCurve wheel_tyre_curve(const Wheel& wheel);
 
+// What a vehicle looks, sounds and feels like (M122): presentation only, nothing here changes how it drives. A vehicle
+// without one gets the defaults (marks, dust and rumble, no sound). See the doc strings in vehicle.cpp.
+struct VehicleEffects {
+    bool skidMarks = true;
+    float markSeconds = 90.0f;  // 0 = they stay until the cap takes them
+    bool dust = true;
+    float dustAmount = 1.0f;
+    bool rumble = true;
+    float rumbleStrength = 1.0f;
+    float volume = 1.0f;
+    Json engineLoops = Json::array();  // [{"clip": "assets/...", "rpm": 2000}], 1 to 4
+    std::string squealSound;
+    std::string gravelSound;
+    std::string windSound;
+    std::string gearSound;
+    std::string impactSound;
+};
+
 struct VehicleSceneProblem {
     bool error = true;
     std::string entity;  // id of the entity to fix

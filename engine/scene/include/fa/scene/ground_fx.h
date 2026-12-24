@@ -1,0 +1,66 @@
+// What vehicles leave behind, kept beside a World: skid marks and sprays of dust, water and snow. Presentation only:
+// no entity, never saved, not part of the state hash (World::clear forgets it, World::rebase moves it). The vehicle feel
+// system (fa/runtime/vehicle_feel.h) writes it and the renderer draws it.
+#pragma once
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/core/math.h"
+#include "fa/core/types.h"
+#include "fa/scene/components.h"
+#include "fa/scene/particle_store.h"
+
+namespace fa {
+
+struct GroundMarkPoint {
+    Vec3 left, right;  // the edges, relative to the mark's origin
+    Vec3 normal;       // of the ground there
+    Color color;       // the surface's mark colour, alpha already scaled by how hard the wheel slid
+    double born = 0.0;
+};
+
+// One unbroken strip of one wheel: a hidden mesh of the world's MeshStore.
+struct GroundMark {
+    Entity owner, wheel;  // the vehicle and the wheel that drew it
+    std::string mesh;     // "" until it has two points
+    std::string surface;
+    Vec3 origin;
+    float fadeSeconds = 0.0f;  // 0 = never fades
+    bool open = true;          // the wheel may still add to it
+    bool dirty = false;        // points changed since the mesh was built
+    std::vector<GroundMarkPoint> points;
+};
+
+// The particles one wheel throws up from one surface. The emitter is not on any entity.
+struct GroundSpray {
+    Entity owner, wheel;
+    std::string surface;
+    Vec3 at;            // where it emits
+    Vec3 aim{0, 1, 0};  // and which way it throws
+    ParticleEmitter emitter;
+    ParticleEmitterState state;
+};
+
+struct GroundFx {
+    std::vector<std::unique_ptr<GroundMark>> marks;  // oldest first
+    std::vector<std::unique_ptr<GroundSpray>> sprays;
+    double fadedAt = 0.0;  // the engine clock of the last rebuild of the fading marks
+
+    void clear() {
+        marks.clear();
+        sprays.clear();
+        fadedAt = 0.0;
+    }
+    void shift(Vec3 offset) {
+        for (auto& m : marks) m->origin = m->origin + offset;
+        for (auto& s : sprays) {
+            s->at = s->at + offset;
+            s->state.sim.shift(offset);
+        }
+    }
+};
+
+}  // namespace fa

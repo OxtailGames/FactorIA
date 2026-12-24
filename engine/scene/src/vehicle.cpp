@@ -677,6 +677,37 @@ void register_vehicle_components(TypeRegistry& r, FeatureSet fs) {
         .read_only()
         .field("waterDepth", &Wheel::waterDepth, "State: metres of water over the bottom of the tyre; 0 when dry.")
         .read_only();
+    r.add<VehicleEffects>(
+         "VehicleEffects",
+         "Skid marks, dust, sound and rumble of a Vehicle, on the same entity. Presentation only: it never changes how "
+         "the vehicle drives. Without it a vehicle has marks, dust and rumble, and no sound (vehicle.create adds one "
+         "with sounds of its own). docs/VEHICLES.md, \"Feel\".",
+         "3D")
+        .field("skidMarks", &VehicleEffects::skidMarks,
+               "The wheels leave marks: when they slide, and always on loose ground (dirt, sand, snow). Only on what "
+               "does not move.")
+        .field("markSeconds", &VehicleEffects::markSeconds,
+               "Seconds a mark lasts; it fades over the last third. 0 = until the scene's skidMarkPoints takes it.")
+        .range(0, 3600)
+        .field("dust", &VehicleEffects::dust,
+               "The wheels throw dust, snow or water, by the surface's dust and dustColor and the water on it.")
+        .field("dustAmount", &VehicleEffects::dustAmount, "Times the particles of the dust; 1 = normal.")
+        .range(0, 4)
+        .field("rumble", &VehicleEffects::rumble,
+               "Shake the gamepad on wheel slip, kerbs and hard landings, when the vehicle reads a player's "
+               "inputActions.")
+        .field("rumbleStrength", &VehicleEffects::rumbleStrength, "Times the strength of the rumble, 0..1.")
+        .range(0, 1)
+        .field("volume", &VehicleEffects::volume, "Times the volume of every sound below, 0..1.")
+        .range(0, 1)
+        .field("engineLoops", &VehicleEffects::engineLoops,
+               "The engine: 1 to 4 loops, each {\"clip\": \"assets/x.wav\", \"rpm\": 3000} where rpm is the engine "
+               "speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows.")
+        .field("squealSound", &VehicleEffects::squealSound, "Loop heard while a tyre slides on hard ground.")
+        .field("gravelSound", &VehicleEffects::gravelSound, "Loop heard while the wheels roll on loose ground.")
+        .field("windSound", &VehicleEffects::windSound, "Loop that grows with speed, from 15 m/s.")
+        .field("gearSound", &VehicleEffects::gearSound, "Played at each gear change.")
+        .field("impactSound", &VehicleEffects::impactSound, "Played at a hard landing.");
 }
 
 }  // namespace fa

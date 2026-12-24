@@ -7,6 +7,7 @@
 #include "physical_sky.h"
 #include "mesh_buffer_draw.h"
 #include "renderer_impl.h"
+#include "fa/scene/ground_fx.h"
 #include "fa/scene/jitter.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
@@ -2094,6 +2095,30 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
     } else if (crowdRenderer.live_proxies() != 0 || crowdRenderer.models() != 0) {
         crowdRenderer.clear();
     }
+    // The vehicles' skid marks (ground_fx.h): blended strips that are no entity's component and cast no shadow.
+    if (mesh3d_on())
+        for (const auto& mark : world.ground_fx().marks) {
+            const Entity owner = mark->owner;
+            if (mark->mesh.empty() || !world.alive(owner) || !entity_active_in_scope(world, fr.scopeRoot, owner) ||
+                (masked && !fr.mask.draws(world, owner)))
+                continue;
+            MeshAsset* a = assets->mesh(mark->mesh);
+            if (!a) continue;
+            static const MeshRenderer kMarkRenderer = [] {
+                MeshRenderer mr;
+                mr.castShadows = false;
+                return mr;
+            }();
+            MeshItem item;
+            item.mesh = a;
+            item.model = Mat4::translate(mark->origin);
+            item.mr = &kMarkRenderer;
+            item.bmin = a->bmin;
+            item.bmax = a->bmax;
+            item.dist = length(mark->origin + (a->bmin + a->bmax) * 0.5f - fr.cam.position);
+            meshes.push_back(std::move(item));
+            meshBlended.push_back(1);
+        }
     split_by_material(meshes, meshBlended);
     for (std::size_t i = 0; i < meshes.size(); ++i)
         (meshBlended[i] ? blended : opaque).push_back(std::move(meshes[i]));  // the last use

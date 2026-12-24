@@ -4,6 +4,7 @@
 #include <cmath>
 #include <format>
 
+#include "fa/scene/ground_fx.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/soft_body2d.h"
 #include "fa/scene/world.h"
@@ -155,6 +156,7 @@ void World::rebase(Vec3 offset) {
     });
     // 3. What the world keeps between frames: particles, queued feel actions.
     particles_->shift(*this, offset);
+    groundFx_->shift(offset);
     feel_.shift(offset);
     // 4. The origin: a sum of multiples of the step, exact in double.
     origin_ += to_dvec3(offset);

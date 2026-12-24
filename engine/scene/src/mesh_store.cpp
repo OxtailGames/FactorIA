@@ -321,6 +321,15 @@ Result<std::string> MeshStore::create(const MeshInput& in) {
     return id;
 }
 
+Result<std::string> MeshStore::create_hidden(const MeshInput& in) {
+    const std::uint64_t games = next_;
+    next_ = nextHidden_;
+    auto id = create(in);
+    nextHidden_ = next_;
+    next_ = games;
+    return id;
+}
+
 Result<const MeshStore::Entry*> MeshStore::get(const std::string& id) const {
     if (const Entry* e = find(id)) return e;
     std::vector<std::string> live = ids();
@@ -385,7 +394,8 @@ const MeshStore::Entry* MeshStore::find(const std::string& id) const {
 
 std::vector<std::string> MeshStore::ids() const {
     std::vector<std::string> out;
-    for (const auto& [k, v] : entries_) out.push_back(k);
+    for (const auto& [k, v] : entries_)
+        if (k.size() < 17) out.push_back(k);  // a hidden id (create_hidden) has 13 digits or more
     return out;
 }
 

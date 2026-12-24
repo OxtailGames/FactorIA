@@ -2,6 +2,7 @@
 // by name and by shape, the split files, the entity tree and its undo, and the numbers of every preset and feel.
 #include <doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
@@ -954,4 +955,45 @@ TEST_CASE("vehicle.create names the child that shows a model instead of leaving 
     CHECK(f.entities() == 2);
     CHECK_FALSE(f.p.has("assets/vehicles"));
     CHECK(f.ok("vehicle.create", {{"entity", "art"}})["wheels"].size() == 4);
+}
+
+TEST_CASE("vehicle.create gives a new vehicle sounds whose loops have no click at the seam") {
+    Fixture f;
+    const Json dry = f.ok("vehicle.create", {{"preset", "sportsCar"}, {"dryRun", true}});
+    CHECK(dry["sounds"]["engineLoops"].size() == 2);
+    CHECK_FALSE(f.p.has("assets/audio/vehicles/wind.wav"));
+
+    const Json r = f.ok("vehicle.create", {{"preset", "sportsCar"}, {"name", "car"}});
+    const std::string id = r["entity"].get<std::string>();
+    const Json effects = f.ok("scene.get_entity", {{"id", id}})["components"]["VehicleEffects"];
+    REQUIRE(effects["engineLoops"].size() == 2);
+    CHECK(effects["engineLoops"][0]["rpm"].get<float>() < effects["engineLoops"][1]["rpm"].get<float>());
+    std::vector<std::string> loops = {effects["engineLoops"][0]["clip"], effects["engineLoops"][1]["clip"],
+                                      effects["squealSound"], effects["gravelSound"], effects["windSound"]};
+    CHECK(f.p.has(effects["gearSound"].get<std::string>()));
+    CHECK(f.p.has(effects["impactSound"].get<std::string>()));
+    for (const std::string& path : loops) {
+        INFO(path);
+        std::ifstream in(f.p.dir / path, std::ios::binary);
+        const std::vector<char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        REQUIRE(bytes.size() > 8000);
+        std::vector<std::int16_t> samples((bytes.size() - 44) / 2);  // mono 16-bit PCM after a plain header
+        std::memcpy(samples.data(), bytes.data() + 44, samples.size() * 2);
+        // The step from the last sample to the first is no larger than the steps inside the loop.
+        std::vector<int> steps;
+        for (std::size_t i = 1; i < samples.size(); ++i)
+            steps.push_back(std::abs(int(samples[i]) - int(samples[i - 1])));
+        std::sort(steps.begin(), steps.end());
+        CHECK(std::abs(int(samples.front()) - int(samples.back())) <= steps[steps.size() * 999 / 1000]);
+    }
+
+    // A file that is there stays, whoever wrote it; a vehicle that has VehicleEffects keeps them.
+    f.p.write("assets/audio/vehicles/wind.wav", "mine");
+    f.ok("scene.set_component", {{"id", id}, {"component", "VehicleEffects"}, {"fields", {{"volume", 0.5}}}});
+    const Json again = f.ok("vehicle.create", {{"entity", id}, {"replace", true}});
+    CHECK_FALSE(again.contains("sounds"));
+    f.ok("vehicle.create", {{"preset", "sportsCar"}, {"name", "other"}});
+    CHECK(stdfs::file_size(f.p.dir / "assets/audio/vehicles/wind.wav") == 4);
+    CHECK_FALSE(f.ok("vehicle.create", {{"preset", "van"}, {"sounds", false}}).contains("sounds"));
+    CHECK_FALSE(f.p.has("assets/audio/vehicles/van_engine_low.wav"));
 }
