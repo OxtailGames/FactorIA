@@ -235,6 +235,7 @@ private:
     std::uint64_t rollbacks_ = 0, replayedSteps_ = 0, stalls_ = 0, skipped_ = 0, extra_ = 0;
     std::uint64_t longestRollback_ = 0;
     double restoreMs_ = 0, replayMs_ = 0, stepMs_ = 0, captureMs_ = 0;
+    std::size_t sparseAbove_ = 1500;  // entities above which a snapshot is taken every fourth step (the tests lower it)
     bool warnedBudget_ = false;
     // The log: one record per step from step 0, each as BitWriter::str writes it.
     std::string log_;

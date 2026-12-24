@@ -32,6 +32,8 @@ struct MatchTestAccess {
         for (const auto& c : m.checkpoints_) out.emplace(c.step, c.hash);
         return out;
     }
+    // A snapshot every fourth step, as a large game takes them.
+    static void sparse_snapshots(NetMatch& m) { m.sparseAbove_ = 0; }
 };
 }  // namespace fa::net
 
@@ -652,4 +654,21 @@ TEST_CASE("net match: a player that stops answering is named to the others, then
     CHECK(second.info().value("dropped", Json::array()) == Json::array({who}));
     CHECK(rig.server->stat("step") > stalled + 100);
     rig.check_same(*rig.server, second);
+}
+
+TEST_CASE("net match: a game too large for a snapshot at every step goes back the same way") {
+    for (const std::uint64_t seed : {11u, 23u, 31u}) {
+        CAPTURE(seed);
+        Rig rig(SessionMode::Rollback);
+        Node& client = rig.connect(link_of(90, 0.1), seed);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        for (Node* n : {rig.server.get(), &client})
+            MatchTestAccess::sparse_snapshots(*ReplicationTestAccess::state(*n->net).match);
+        play(rig, client, 600);
+        rig.step(180);
+        rig.check_same(*rig.server, client);
+        CHECK(client.stat("rollbacks") > 0);
+        CHECK(rig.server->x("p0") == doctest::Approx(client.x("p0")));
+        CHECK(rig.server->x("p1") == doctest::Approx(client.x("p1")));
+    }
 }

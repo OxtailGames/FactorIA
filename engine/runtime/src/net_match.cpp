@@ -24,7 +24,6 @@ constexpr int kMaxLockstepDelay = 30;
 constexpr std::uint64_t kLagUs = 1'000'000;
 constexpr std::uint64_t kLagAgainUs = 5'000'000;
 constexpr int kSyncCooldown = 8;  // frames between two steps skipped or added
-constexpr double kCheapCaptureMs = 1.5;
 
 using Clock = std::chrono::steady_clock;
 double since_ms(Clock::time_point start) {
@@ -435,7 +434,8 @@ bool NetMatch::capture_due() const {
     if (watching_ || (!shots_.empty() && shots_.back().step == step_)) return false;
     if (step_ % kMatchHashEvery == 0) return true;  // what a difference is named from
     if (options_.mode != SessionMode::Rollback || noSnapshots_) return false;
-    const std::uint64_t every = captureMs_ < kCheapCaptureMs ? 1 : 4;
+    // By the size of the game and not by the clock: what a match does must not depend on the machine's speed.
+    const std::uint64_t every = I_.world.entity_count() > sparseAbove_ ? 4 : 1;
     return shots_.empty() || step_ >= shots_.back().step + every;
 }
 
@@ -585,9 +585,15 @@ void NetMatch::trim() {
     if (dropped && !shots_.empty())
         ScriptSnapshotAccess::forget_before(I_.scripts, snapshot_scripts(*shots_.front().snapshot));
     used_.erase(used_.begin(), used_.lower_bound(sure));
+    // Going back starts at a snapshot, which may be some steps older than the step that was wrong: the frames of the
+    // steps in between are read again.
+    std::uint64_t replayable = sure;
+    if (options_.mode == SessionMode::Rollback)
+        for (const Shot& shot : shots_)
+            if (shot.step <= sure) replayable = shot.step;
     for (int p = 0; p < options_.players; ++p) {
         Track& t = tracks_[static_cast<std::size_t>(p)];
-        std::uint64_t keep = sure;
+        std::uint64_t keep = replayable;
         for (const auto& [id, r] : remotes_)
             if (r.player != p) keep = std::min(keep, r.acked[static_cast<std::size_t>(p)]);
         while (t.base < keep && t.frames.size() > 1) {  // the newest stays: the guess is made from it
