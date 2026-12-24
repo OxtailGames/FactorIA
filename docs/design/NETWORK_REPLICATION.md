@@ -45,7 +45,8 @@ uses and tells a client each one once; values then travel as a mask and the valu
 
 ## Messages
 
-Each starts with a type byte. Channel 0 carries what must arrive in order, channel 1 the state.
+Each starts with a type byte. Channel 0 carries what must arrive in order (a `State` too large for a datagram included),
+channel 1 the state.
 
 | Message | From | Delivery | Content |
 |---|---|---|---|
@@ -72,7 +73,7 @@ fields unsent, unless a newer packet carried them since. A client does not ackno
 a layout it does not have yet. Structure travels reliably and needs none of this.
 
 A state packet stays under 1100 bytes, one datagram: a lost one loses nothing else. A record larger than that goes by
-itself, reliably. Each send has a byte budget (the client's share per second, a quarter of it when the transport's queue
+itself, reliably and in order on channel 0, behind the `Spawn` and `Layout` it speaks of. Each send has a byte budget (the client's share per second, a quarter of it when the transport's queue
 is half full, nothing when it is nearly full); candidates are ordered by priority x steps waiting x closeness, then net
 id, so the order is total and none starves.
 

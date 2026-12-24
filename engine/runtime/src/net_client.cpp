@@ -379,7 +379,8 @@ bool on_state(State& s, BitReader& in) {
     const std::uint32_t seq = static_cast<std::uint32_t>(in.count(0xffffffffu));
     const double tick = static_cast<double>(in.count(1ull << 52));
     if (!in.ok()) return false;
-    note_time(c, tick);
+    // A value sent by itself (reliably) can arrive long after it was sent: only the newest packet tells the server's time.
+    if (tick >= static_cast<double>(c.lastPacketTick)) note_time(c, tick);
     bool all = true;
     while (in.ok() && in.flag()) {
         const std::uint32_t netId = static_cast<std::uint32_t>(in.count(0xffffffffu));

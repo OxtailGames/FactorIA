@@ -487,6 +487,40 @@ TEST_CASE("replication: a client opens and keeps no path that leaves its project
     CHECK(client.net->joined());
 }
 
+TEST_CASE("replication: a value larger than a datagram arrives whatever is lost around its spawn") {
+    Rig rig;
+    Conditions bad;
+    bad.delayMs = 30;
+    bad.loss = 0.4;
+    Node& client = rig.connect(bad);
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    World& world = rig.server->world();
+    std::vector<Entity> notes;
+    for (int i = 0; i < 24; ++i) {
+        const Entity e = world.create("note" + std::to_string(i));
+        world.add<Transform>(e);
+        world.add<Text>(e).text = "short";
+        Networked& n = world.add<Networked>(e);
+        n.fields = Json::array({"Text.text"});
+        n.relevance = NetRelevance::Always;
+        notes.push_back(e);
+        // Spawned, and changed before the client can have the spawn.
+        rig.step(3);
+        world.get<Text>(e)->text = std::string(2000, static_cast<char>('a' + i));
+        rig.step(3);
+    }
+    const auto arrived = [&] {
+        for (const Entity e : notes) {
+            const Entity replica = client.replica(rig.id_of(e));
+            if (replica == kNullEntity || client.world().get<Text>(replica)->text != world.get<Text>(e)->text)
+                return false;
+        }
+        return true;
+    };
+    CHECK(rig.until(arrived, 1500));
+    CHECK(client.net->joined());
+}
+
 TEST_CASE("replication: the server's scene change takes the clients along, and a session refuses a rewind") {
     Rig rig;
     CHECK(rewind_refusal(rig.server->engine).empty());

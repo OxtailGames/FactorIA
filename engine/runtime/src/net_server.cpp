@@ -726,13 +726,14 @@ void send_state(State& s, Peer& peer, const View& view, int sendEvery) {
         spent += record.byte_size();
         c.pe->lastSent = s.tick;
         if (record.byte_size() + 16 > kStatePacketBytes) {
-            // Too big for one datagram: it goes by itself, and reliably, so that it is not lost in pieces.
+            // Too big for one datagram: it goes by itself, reliably, so that it is not lost in pieces, and in order behind
+            // the Spawn and Layout it speaks of: ahead of them the client would skip it, and nothing would send it again.
             const std::uint32_t seq = peer.nextSeq++;
             BitWriter big;
             open(big, seq);
             big.raw(record.data(), record.bit_size());
             big.flag(false);
-            send_to(s, peer, big, Delivery::ReliableUnordered, kStateChannel);
+            send_to(s, peer, big, Delivery::ReliableOrdered, kWorldChannel);
             peer.stateBytes += big.byte_size();
             mark_sent(*c.ent, *c.pe, mask, 0);
             continue;
