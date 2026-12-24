@@ -749,17 +749,29 @@
     play(clip, fadeSeconds = this.component.fade) { N.animCall(this.$h, "play", String(clip), fadeSeconds); }
     stop() { N.animCall(this.$h, "stop"); }
     sample(clip, time) { N.animCall(this.$h, "sample", String(clip), time); }
-    setLayerWeight(layer, weight) { N.animCall(this.$h, "layerWeight", String(layer), weight); }
-    playLayer(layer, clip, fadeSeconds = this.component.fade) { N.animCall(this.$h, "layerPlay", String(layer), String(clip), fadeSeconds); }
+    setLayerWeight(layer, weight, options) { N.animCall(this.$h, "layerWeight", String(layer), weight, options); }
+    playLayer(layer, clip, options = this.component.fade) {
+      const o = typeof options === "object" && options !== null ? { fade: this.component.fade, ...options } : options;
+      N.animCall(this.$h, "layerPlay", String(layer), String(clip), o);
+    }
+    aim(point, options) {
+      const r = N.animCall(this.$h, "aim", point, options);
+      return { yaw: r[0], pitch: r[1] };
+    }
     set(name, value) { N.animCall(this.$h, "set", String(name), value); }
     get(name) {
       const c = this.component, v = c.values;
       if (name in v) return v[name];
       const p = c.params;
       if (name in p) return p[name];
+      if (name === "state") return c.state;
       throw new Error(`the Animator has no parameter '${name}'${closest(name, Object.keys(p)) ? `; did you mean '${closest(name, Object.keys(p))}'?` : "; declare it in the Animator's params"}`);
     }
     trigger(name) { N.animCall(this.$h, "trigger", String(name)); }
+    boneTransform(name) {
+      const t = N.animCall(this.$h, "boneTransform", String(name));
+      return { position: new Vec3(t[0], t[1], t[2]), rotation: new Vec3(t[3], t[4], t[5]), scale: new Vec3(t[6], t[7], t[8]) };
+    }
     get clips() { return N.animCall(this.$h, "clips").map((c) => c.name); }
     duration(clip) {
       const c = N.animCall(this.$h, "clips").find((x) => x.name === clip);

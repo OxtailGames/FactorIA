@@ -199,11 +199,11 @@ TEST_CASE("animator: setting `clip` switches with the fade field") {
     s.a->clip = "Slide";
     s.step();
     CHECK(s.a->rt.activeClip == "Slide");
-    CHECK(s.a->rt.fromIndex >= 0);
-    CHECK(s.a->rt.fadeElapsed == doctest::Approx(0.25f));
+    REQUIRE(s.a->rt.sources.size() == 2);  // the clip fading out under the new one
+    CHECK(s.a->rt.sources.back().fadeElapsed == doctest::Approx(0.25f));
     s.step();
     s.step();
-    CHECK(s.a->rt.fromIndex == -1);
+    CHECK(s.a->rt.sources.size() == 1);
 }
 
 TEST_CASE("animator: clip events fire exactly once per loop, in the step that passes them") {
@@ -280,7 +280,8 @@ TEST_CASE("state machine: parameters drive transitions, with onEnter events, tri
     CHECK(s.a->state == "run");
     CHECK(s.a->clip == "Bend");
     CHECK(count(ev, "in_run") == 1);
-    CHECK(s.a->rt.fadeDuration == doctest::Approx(0.5f));
+    REQUIRE_FALSE(s.a->rt.sources.empty());
+    CHECK(s.a->rt.sources.back().fadeDuration == doctest::Approx(0.5f));
     REQUIRE(animator_set(s.world, s.e, "grounded", false).ok());
     REQUIRE(animator_trigger(s.world, s.e, "hurt").ok());
     s.step();

@@ -254,7 +254,8 @@ void Renderer::Impl::refresh_logic_cameras(World& world) {
     if (ip.poseCount == 0) return;
     bool blended = false;
     for (const CameraInfo& c : lastCams) {
-        for (Entity e = c.entity; !blended && !e.is_null(); e = world.parent(e)) blended = ip.pose_of(e) != nullptr;
+        for (Entity e = c.entity; !blended && !e.is_null(); e = world.transform_parent(e))
+            blended = ip.pose_of(e) != nullptr;
         if (blended) break;
     }
     if (blended) logicCams = collect_cameras(world, false);
@@ -712,6 +713,11 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
     // Without Mesh3D no mesh is ever drawn, so the hook is not set and the clip programs are not reachable from the player.
     if (feature_on(player_features(), Feature::Mesh3D))
         im.assets->set_clip_part_hook([impl] { impl->clipMaterial.get(impl->gpu.device()); });
+    // The programs are those of any skinned mesh; only the pipelines of the wider vertex are missing (warm_up makes the others).
+    im.assets->set_wide_skin_hook([impl] {
+        impl->gpu.mesh_pipeline(false, false, 2);
+        if (impl->gpu.shadows_supported()) impl->gpu.shadow_pipeline(2);
+    });
     im.fonts = std::make_unique<Fonts>(im.gpu, *im.assets);
     im.fonts->set_fallback_fonts(fallbackFonts_);
     im.fonts->set_rich_style(richStyle_);

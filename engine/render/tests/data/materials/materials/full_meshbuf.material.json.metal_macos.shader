@@ -1,7 +1,7 @@
 {
   "format": "factoria.shader/1",
   "engine": "0.74.0",
-  "template": "50d091fd4a76ee35e08c15e561729fc32f0cacbc4428500d111393de0e66b165",
+  "template": "a867b3615e65129c6def80c336308a2a0d77a52d7fb574ab80ee8c20c4ac9d36",
   "slang": "metal_macos",
   "params": [],
   "textures": [],
@@ -146,7 +146,7 @@
       }
     },
     "mesh_skin": {
-      "vs": "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n\n#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\nstruct fa_skin\n{\n    float4 fa_skin_info;\n};\n\nstruct points_item\n{\n    float4 pos;\n    float4 tint;\n};\n\nstruct fa_vs_points_buf\n{\n    points_item data[1];\n};\n\nstruct fa_mesh_vs_params\n{\n    float4x4 fa_view_proj;\n    float4x4 fa_light_vp;\n    float4 fa_uv_scale;\n    float4 fa_time;\n    float4 fa_lm_so;\n    float4 fa_retro;\n    float4 fa_weather;\n    float4 fa_weather2;\n    float4 fa_wind_a;\n    float4 fa_wind_b;\n};\n\nstruct fa_inst_base\n{\n    float4x4 fa_base_model;\n};\n\nstruct main0_out\n{\n    float4 gl_Position [[position]];\n};\n\nstruct main0_in\n{\n    float3 fa_position [[attribute(0)]];\n    float4 fa_joints [[attribute(9)]];\n    float4 fa_weights [[attribute(10)]];\n};\n\nstatic inline __attribute__((always_inline))\nvoid fa_inst_begin(thread float3& fa_inst_tint)\n{\n    fa_inst_tint = float3(1.0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4 fa_pal_texel(thread const int& t, texture2d<float> fa_pal_tex, sampler fa_pal_smp)\n{\n    return fa_pal_tex.read(uint2(int2(t & 1023, t >> 10)), 0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4x4 fa_skin_matrix(thread const float4& joints, thread const float4& weights, thread int& base, texture2d<float> fa_pal_tex, sampler fa_pal_smp, constant fa_skin& _73)\n{\n    if (base < 0)\n    {\n        return float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(_73.fa_skin_info.x);\n    float4 r0 = float4(0.0);\n    float4 r1 = float4(0.0);\n    float4 r2 = float4(0.0);\n    for (int i = 0; i < 4; i++)\n    {\n        int _115 = base + ((int((joints[i] * 255.0) + 0.5) + ((weights[i] < 0.0) ? 256 : 0)) * 3);\n        float _120 = abs(weights[i]);\n        int param = _115;\n        r0 += (fa_pal_texel(param, fa_pal_tex, fa_pal_smp) * _120);\n        int param_1 = _115 + 1;\n        r1 += (fa_pal_texel(param_1, fa_pal_tex, fa_pal_smp) * _120);\n        int param_2 = _115 + 2;\n        r2 += (fa_pal_texel(param_2, fa_pal_tex, fa_pal_smp) * _120);\n    }\n    return float4x4(float4(r0.x, r1.x, r2.x, 0.0), float4(r0.y, r1.y, r2.y, 0.0), float4(r0.z, r1.z, r2.z, 0.0), float4(r0.w, r1.w, r2.w, 1.0));\n}\n\nstatic inline __attribute__((always_inline))\nfloat3 fa_world_position(thread const float3& p, thread float4x4& fa_model)\n{\n    return (fa_model * float4(p, 1.0)).xyz;\n}\n\nstatic inline __attribute__((always_inline))\nvoid fa_user_main(thread float4x4& fa_model, const device fa_vs_points_buf& fa_vs_points, thread uint& gl_InstanceIndex, constant fa_mesh_vs_params& _229, thread float3& fa_position, thread float4& gl_Position)\n{\n    float3 param = fa_position;\n    gl_Position = select(_229.fa_view_proj * float4(fa_world_position(param, fa_model) + fa_vs_points.data[int(gl_InstanceIndex)].pos.xyz, 1.0), float4(2.0, 2.0, 2.0, 1.0), bool4(fa_vs_points.data[int(gl_InstanceIndex)].pos.w < 0.5));\n}\n\nvertex main0_out main0(main0_in in [[stage_in]], constant fa_mesh_vs_params& _229 [[buffer(0)]], constant fa_skin& _73 [[buffer(3)]], constant fa_inst_base& _264 [[buffer(6)]], const device fa_vs_points_buf& fa_vs_points [[buffer(8)]], texture2d<float> fa_pal_tex [[texture(0)]], sampler fa_pal_smp [[sampler(11)]], uint gl_InstanceIndex [[instance_id]])\n{\n    main0_out out = {};\n    float3 fa_inst_tint = float3(1.0);\n    fa_inst_begin(fa_inst_tint);\n    float4 param = in.fa_joints;\n    float4 param_1 = in.fa_weights;\n    int param_2 = int(_73.fa_skin_info.w);\n    float4x4 _278 = fa_skin_matrix(param, param_1, param_2, fa_pal_tex, fa_pal_smp, _73);\n    float4x4 fa_model = _264.fa_base_model * _278;\n    fa_user_main(fa_model, fa_vs_points, gl_InstanceIndex, _229, in.fa_position, out.gl_Position);\n    return out;\n}\n\n",
+      "vs": "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n\n#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\nstruct fa_skin\n{\n    float4 fa_skin_info;\n    float4 fa_skin_layout;\n};\n\nstruct points_item\n{\n    float4 pos;\n    float4 tint;\n};\n\nstruct fa_vs_points_buf\n{\n    points_item data[1];\n};\n\nstruct fa_mesh_vs_params\n{\n    float4x4 fa_view_proj;\n    float4x4 fa_light_vp;\n    float4 fa_uv_scale;\n    float4 fa_time;\n    float4 fa_lm_so;\n    float4 fa_retro;\n    float4 fa_weather;\n    float4 fa_weather2;\n    float4 fa_wind_a;\n    float4 fa_wind_b;\n};\n\nstruct fa_inst_base\n{\n    float4x4 fa_base_model;\n};\n\nstruct main0_out\n{\n    float4 gl_Position [[position]];\n};\n\nstruct main0_in\n{\n    float3 fa_position [[attribute(0)]];\n    uint4 fa_joints [[attribute(9)]];\n    uint4 fa_weights [[attribute(10)]];\n};\n\nstatic inline __attribute__((always_inline))\nvoid fa_inst_begin(thread float3& fa_inst_tint)\n{\n    fa_inst_tint = float3(1.0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4 fa_pal_texel(thread const int& t, texture2d<float> fa_pal_tex, sampler fa_pal_smp)\n{\n    return fa_pal_tex.read(uint2(int2(t & 1023, t >> 10)), 0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat fa_skin_wide(thread const uint4& joints, thread const uint4& weights, thread const int& i, thread int& joint)\n{\n    uint _75 = uint(i & 1) * 16u;\n    joint = int((joints[i >> 1] >> _75) & 65535u);\n    return float((weights[i >> 1] >> _75) & 65535u) * 1.525902189314365386962890625e-05;\n}\n\nstatic inline __attribute__((always_inline))\nfloat4x4 fa_skin_matrix(thread const uint4& joints, thread const uint4& weights, thread int& base, texture2d<float> fa_pal_tex, sampler fa_pal_smp, constant fa_skin& _111)\n{\n    if (base < 0)\n    {\n        return float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(_111.fa_skin_info.x);\n    float4 r0 = float4(0.0);\n    float4 r1 = float4(0.0);\n    float4 r2 = float4(0.0);\n    int _127 = int(_111.fa_skin_layout.x);\n    if (_127 == 0)\n    {\n        for (int i = 0; i < 4; i++)\n        {\n            float _146 = as_type<float>(weights[i]);\n            int _160 = base + ((int(joints[i]) + ((_146 < 0.0) ? 256 : 0)) * 3);\n            float _163 = abs(_146);\n            int param = _160;\n            r0 += (fa_pal_texel(param, fa_pal_tex, fa_pal_smp) * _163);\n            int param_1 = _160 + 1;\n            r1 += (fa_pal_texel(param_1, fa_pal_tex, fa_pal_smp) * _163);\n            int param_2 = _160 + 2;\n            r2 += (fa_pal_texel(param_2, fa_pal_tex, fa_pal_smp) * _163);\n        }\n    }\n    else\n    {\n        float total = 0.0;\n        int param_6;\n        for (int i_1 = 0; i_1 < 8; i_1++)\n        {\n            if (i_1 >= _127)\n            {\n                break;\n            }\n            uint4 param_3 = joints;\n            uint4 param_4 = weights;\n            int param_5 = i_1;\n            float _216 = fa_skin_wide(param_3, param_4, param_5, param_6);\n            if (_216 == 0.0)\n            {\n                break;\n            }\n            int _227 = base + (param_6 * 3);\n            total += _216;\n            int param_7 = _227;\n            r0 += (fa_pal_texel(param_7, fa_pal_tex, fa_pal_smp) * _216);\n            int param_8 = _227 + 1;\n            r1 += (fa_pal_texel(param_8, fa_pal_tex, fa_pal_smp) * _216);\n            int param_9 = _227 + 2;\n            r2 += (fa_pal_texel(param_9, fa_pal_tex, fa_pal_smp) * _216);\n        }\n        if ((_127 < 8) && (total > 0.0))\n        {\n            float4 _265 = float4(total);\n            r0 /= _265;\n            r1 /= _265;\n            r2 /= _265;\n        }\n    }\n    return float4x4(float4(r0.x, r1.x, r2.x, 0.0), float4(r0.y, r1.y, r2.y, 0.0), float4(r0.z, r1.z, r2.z, 0.0), float4(r0.w, r1.w, r2.w, 1.0));\n}\n\nstatic inline __attribute__((always_inline))\nfloat3 fa_world_position(thread const float3& p, thread float4x4& fa_model)\n{\n    return (fa_model * float4(p, 1.0)).xyz;\n}\n\nstatic inline __attribute__((always_inline))\nvoid fa_user_main(thread float4x4& fa_model, const device fa_vs_points_buf& fa_vs_points, thread uint& gl_InstanceIndex, constant fa_mesh_vs_params& _356, thread float3& fa_position, thread float4& gl_Position)\n{\n    float3 param = fa_position;\n    gl_Position = select(_356.fa_view_proj * float4(fa_world_position(param, fa_model) + fa_vs_points.data[int(gl_InstanceIndex)].pos.xyz, 1.0), float4(2.0, 2.0, 2.0, 1.0), bool4(fa_vs_points.data[int(gl_InstanceIndex)].pos.w < 0.5));\n}\n\nvertex main0_out main0(main0_in in [[stage_in]], constant fa_mesh_vs_params& _356 [[buffer(0)]], constant fa_skin& _111 [[buffer(3)]], constant fa_inst_base& _392 [[buffer(6)]], const device fa_vs_points_buf& fa_vs_points [[buffer(8)]], texture2d<float> fa_pal_tex [[texture(0)]], sampler fa_pal_smp [[sampler(11)]], uint gl_InstanceIndex [[instance_id]])\n{\n    main0_out out = {};\n    float3 fa_inst_tint = float3(1.0);\n    fa_inst_begin(fa_inst_tint);\n    uint4 param = in.fa_joints;\n    uint4 param_1 = in.fa_weights;\n    int param_2 = int(_111.fa_skin_info.w);\n    float4x4 _406 = fa_skin_matrix(param, param_1, param_2, fa_pal_tex, fa_pal_smp, _111);\n    float4x4 fa_model = _392.fa_base_model * _406;\n    fa_user_main(fa_model, fa_vs_points, gl_InstanceIndex, _356, in.fa_position, out.gl_Position);\n    return out;\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main0"
@@ -202,22 +202,22 @@
           },
           {
             "slot": 9,
-            "type": "vec4",
-            "base_type": "Float"
+            "type": "uvec4",
+            "base_type": "UInt"
           },
           {
             "slot": 10,
-            "type": "vec4",
-            "base_type": "Float"
+            "type": "uvec4",
+            "base_type": "UInt"
           }
         ],
         "uniform_blocks": [
           {
             "slot": 3,
             "stage": "vertex",
-            "size": 16,
+            "size": 32,
             "struct_name": "fa_skin",
-            "inst_name": "_73",
+            "inst_name": "_111",
             "msl_buffer_n": 3
           },
           {
@@ -225,7 +225,7 @@
             "stage": "vertex",
             "size": 256,
             "struct_name": "fa_mesh_vs_params",
-            "inst_name": "_229",
+            "inst_name": "_356",
             "msl_buffer_n": 0
           },
           {
@@ -233,7 +233,7 @@
             "stage": "vertex",
             "size": 64,
             "struct_name": "fa_inst_base",
-            "inst_name": "_264",
+            "inst_name": "_392",
             "msl_buffer_n": 6
           }
         ],
@@ -405,7 +405,7 @@
       }
     },
     "shadow_skin": {
-      "vs": "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n\n#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\nstruct fa_skin\n{\n    float4 fa_skin_info;\n};\n\nstruct points_item\n{\n    float4 pos;\n    float4 tint;\n};\n\nstruct fa_vs_points_buf\n{\n    points_item data[1];\n};\n\nstruct fa_mesh_vs_params\n{\n    float4x4 fa_view_proj;\n    float4x4 fa_light_vp;\n    float4 fa_uv_scale;\n    float4 fa_time;\n    float4 fa_lm_so;\n    float4 fa_retro;\n    float4 fa_weather;\n    float4 fa_weather2;\n    float4 fa_wind_a;\n    float4 fa_wind_b;\n};\n\nstruct fa_inst_base\n{\n    float4x4 fa_base_model;\n};\n\nstruct main0_out\n{\n    float4 gl_Position [[position]];\n};\n\nstruct main0_in\n{\n    float3 fa_position [[attribute(0)]];\n    float4 fa_joints [[attribute(5)]];\n    float4 fa_weights [[attribute(6)]];\n};\n\nstatic inline __attribute__((always_inline))\nvoid fa_inst_begin(thread float3& fa_inst_tint)\n{\n    fa_inst_tint = float3(1.0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4 fa_pal_texel(thread const int& t, texture2d<float> fa_pal_tex, sampler fa_pal_smp)\n{\n    return fa_pal_tex.read(uint2(int2(t & 1023, t >> 10)), 0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4x4 fa_skin_matrix(thread const float4& joints, thread const float4& weights, thread int& base, texture2d<float> fa_pal_tex, sampler fa_pal_smp, constant fa_skin& _73)\n{\n    if (base < 0)\n    {\n        return float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(_73.fa_skin_info.x);\n    float4 r0 = float4(0.0);\n    float4 r1 = float4(0.0);\n    float4 r2 = float4(0.0);\n    for (int i = 0; i < 4; i++)\n    {\n        int _115 = base + ((int((joints[i] * 255.0) + 0.5) + ((weights[i] < 0.0) ? 256 : 0)) * 3);\n        float _120 = abs(weights[i]);\n        int param = _115;\n        r0 += (fa_pal_texel(param, fa_pal_tex, fa_pal_smp) * _120);\n        int param_1 = _115 + 1;\n        r1 += (fa_pal_texel(param_1, fa_pal_tex, fa_pal_smp) * _120);\n        int param_2 = _115 + 2;\n        r2 += (fa_pal_texel(param_2, fa_pal_tex, fa_pal_smp) * _120);\n    }\n    return float4x4(float4(r0.x, r1.x, r2.x, 0.0), float4(r0.y, r1.y, r2.y, 0.0), float4(r0.z, r1.z, r2.z, 0.0), float4(r0.w, r1.w, r2.w, 1.0));\n}\n\nstatic inline __attribute__((always_inline))\nfloat3 fa_world_position(thread const float3& p, thread float4x4& fa_model)\n{\n    return (fa_model * float4(p, 1.0)).xyz;\n}\n\nstatic inline __attribute__((always_inline))\nvoid fa_user_main(thread float4x4& fa_model, const device fa_vs_points_buf& fa_vs_points, thread uint& gl_InstanceIndex, constant fa_mesh_vs_params& _229, thread float3& fa_position, thread float4& gl_Position)\n{\n    float3 param = fa_position;\n    gl_Position = select(_229.fa_light_vp * float4(fa_world_position(param, fa_model) + fa_vs_points.data[int(gl_InstanceIndex)].pos.xyz, 1.0), float4(2.0, 2.0, 2.0, 1.0), bool4(fa_vs_points.data[int(gl_InstanceIndex)].pos.w < 0.5));\n}\n\nvertex main0_out main0(main0_in in [[stage_in]], constant fa_mesh_vs_params& _229 [[buffer(0)]], constant fa_skin& _73 [[buffer(3)]], constant fa_inst_base& _264 [[buffer(6)]], const device fa_vs_points_buf& fa_vs_points [[buffer(8)]], texture2d<float> fa_pal_tex [[texture(0)]], sampler fa_pal_smp [[sampler(11)]], uint gl_InstanceIndex [[instance_id]])\n{\n    main0_out out = {};\n    float3 fa_inst_tint = float3(1.0);\n    fa_inst_begin(fa_inst_tint);\n    float4 param = in.fa_joints;\n    float4 param_1 = in.fa_weights;\n    int param_2 = int(_73.fa_skin_info.w);\n    float4x4 _278 = fa_skin_matrix(param, param_1, param_2, fa_pal_tex, fa_pal_smp, _73);\n    float4x4 fa_model = _264.fa_base_model * _278;\n    fa_user_main(fa_model, fa_vs_points, gl_InstanceIndex, _229, in.fa_position, out.gl_Position);\n    return out;\n}\n\n",
+      "vs": "#pragma clang diagnostic ignored \"-Wmissing-prototypes\"\n\n#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing namespace metal;\n\nstruct fa_skin\n{\n    float4 fa_skin_info;\n    float4 fa_skin_layout;\n};\n\nstruct points_item\n{\n    float4 pos;\n    float4 tint;\n};\n\nstruct fa_vs_points_buf\n{\n    points_item data[1];\n};\n\nstruct fa_mesh_vs_params\n{\n    float4x4 fa_view_proj;\n    float4x4 fa_light_vp;\n    float4 fa_uv_scale;\n    float4 fa_time;\n    float4 fa_lm_so;\n    float4 fa_retro;\n    float4 fa_weather;\n    float4 fa_weather2;\n    float4 fa_wind_a;\n    float4 fa_wind_b;\n};\n\nstruct fa_inst_base\n{\n    float4x4 fa_base_model;\n};\n\nstruct main0_out\n{\n    float4 gl_Position [[position]];\n};\n\nstruct main0_in\n{\n    float3 fa_position [[attribute(0)]];\n    uint4 fa_joints [[attribute(5)]];\n    uint4 fa_weights [[attribute(6)]];\n};\n\nstatic inline __attribute__((always_inline))\nvoid fa_inst_begin(thread float3& fa_inst_tint)\n{\n    fa_inst_tint = float3(1.0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat4 fa_pal_texel(thread const int& t, texture2d<float> fa_pal_tex, sampler fa_pal_smp)\n{\n    return fa_pal_tex.read(uint2(int2(t & 1023, t >> 10)), 0);\n}\n\nstatic inline __attribute__((always_inline))\nfloat fa_skin_wide(thread const uint4& joints, thread const uint4& weights, thread const int& i, thread int& joint)\n{\n    uint _75 = uint(i & 1) * 16u;\n    joint = int((joints[i >> 1] >> _75) & 65535u);\n    return float((weights[i >> 1] >> _75) & 65535u) * 1.525902189314365386962890625e-05;\n}\n\nstatic inline __attribute__((always_inline))\nfloat4x4 fa_skin_matrix(thread const uint4& joints, thread const uint4& weights, thread int& base, texture2d<float> fa_pal_tex, sampler fa_pal_smp, constant fa_skin& _111)\n{\n    if (base < 0)\n    {\n        return float4x4(float4(1.0, 0.0, 0.0, 0.0), float4(0.0, 1.0, 0.0, 0.0), float4(0.0, 0.0, 1.0, 0.0), float4(0.0, 0.0, 0.0, 1.0));\n    }\n    base += int(_111.fa_skin_info.x);\n    float4 r0 = float4(0.0);\n    float4 r1 = float4(0.0);\n    float4 r2 = float4(0.0);\n    int _127 = int(_111.fa_skin_layout.x);\n    if (_127 == 0)\n    {\n        for (int i = 0; i < 4; i++)\n        {\n            float _146 = as_type<float>(weights[i]);\n            int _160 = base + ((int(joints[i]) + ((_146 < 0.0) ? 256 : 0)) * 3);\n            float _163 = abs(_146);\n            int param = _160;\n            r0 += (fa_pal_texel(param, fa_pal_tex, fa_pal_smp) * _163);\n            int param_1 = _160 + 1;\n            r1 += (fa_pal_texel(param_1, fa_pal_tex, fa_pal_smp) * _163);\n            int param_2 = _160 + 2;\n            r2 += (fa_pal_texel(param_2, fa_pal_tex, fa_pal_smp) * _163);\n        }\n    }\n    else\n    {\n        float total = 0.0;\n        int param_6;\n        for (int i_1 = 0; i_1 < 8; i_1++)\n        {\n            if (i_1 >= _127)\n            {\n                break;\n            }\n            uint4 param_3 = joints;\n            uint4 param_4 = weights;\n            int param_5 = i_1;\n            float _216 = fa_skin_wide(param_3, param_4, param_5, param_6);\n            if (_216 == 0.0)\n            {\n                break;\n            }\n            int _227 = base + (param_6 * 3);\n            total += _216;\n            int param_7 = _227;\n            r0 += (fa_pal_texel(param_7, fa_pal_tex, fa_pal_smp) * _216);\n            int param_8 = _227 + 1;\n            r1 += (fa_pal_texel(param_8, fa_pal_tex, fa_pal_smp) * _216);\n            int param_9 = _227 + 2;\n            r2 += (fa_pal_texel(param_9, fa_pal_tex, fa_pal_smp) * _216);\n        }\n        if ((_127 < 8) && (total > 0.0))\n        {\n            float4 _265 = float4(total);\n            r0 /= _265;\n            r1 /= _265;\n            r2 /= _265;\n        }\n    }\n    return float4x4(float4(r0.x, r1.x, r2.x, 0.0), float4(r0.y, r1.y, r2.y, 0.0), float4(r0.z, r1.z, r2.z, 0.0), float4(r0.w, r1.w, r2.w, 1.0));\n}\n\nstatic inline __attribute__((always_inline))\nfloat3 fa_world_position(thread const float3& p, thread float4x4& fa_model)\n{\n    return (fa_model * float4(p, 1.0)).xyz;\n}\n\nstatic inline __attribute__((always_inline))\nvoid fa_user_main(thread float4x4& fa_model, const device fa_vs_points_buf& fa_vs_points, thread uint& gl_InstanceIndex, constant fa_mesh_vs_params& _356, thread float3& fa_position, thread float4& gl_Position)\n{\n    float3 param = fa_position;\n    gl_Position = select(_356.fa_light_vp * float4(fa_world_position(param, fa_model) + fa_vs_points.data[int(gl_InstanceIndex)].pos.xyz, 1.0), float4(2.0, 2.0, 2.0, 1.0), bool4(fa_vs_points.data[int(gl_InstanceIndex)].pos.w < 0.5));\n}\n\nvertex main0_out main0(main0_in in [[stage_in]], constant fa_mesh_vs_params& _356 [[buffer(0)]], constant fa_skin& _111 [[buffer(3)]], constant fa_inst_base& _392 [[buffer(6)]], const device fa_vs_points_buf& fa_vs_points [[buffer(8)]], texture2d<float> fa_pal_tex [[texture(0)]], sampler fa_pal_smp [[sampler(11)]], uint gl_InstanceIndex [[instance_id]])\n{\n    main0_out out = {};\n    float3 fa_inst_tint = float3(1.0);\n    fa_inst_begin(fa_inst_tint);\n    uint4 param = in.fa_joints;\n    uint4 param_1 = in.fa_weights;\n    int param_2 = int(_111.fa_skin_info.w);\n    float4x4 _406 = fa_skin_matrix(param, param_1, param_2, fa_pal_tex, fa_pal_smp, _111);\n    float4x4 fa_model = _392.fa_base_model * _406;\n    fa_user_main(fa_model, fa_vs_points, gl_InstanceIndex, _356, in.fa_position, out.gl_Position);\n    return out;\n}\n\n",
       "reflection": {
         "vertex_func": {
           "entry_point": "main0"
@@ -441,13 +441,13 @@
           },
           {
             "slot": 5,
-            "type": "vec4",
-            "base_type": "Float"
+            "type": "uvec4",
+            "base_type": "UInt"
           },
           {
             "slot": 6,
-            "type": "vec4",
-            "base_type": "Float"
+            "type": "uvec4",
+            "base_type": "UInt"
           },
           {
             "slot": 7,
@@ -474,9 +474,9 @@
           {
             "slot": 3,
             "stage": "vertex",
-            "size": 16,
+            "size": 32,
             "struct_name": "fa_skin",
-            "inst_name": "_73",
+            "inst_name": "_111",
             "msl_buffer_n": 3
           },
           {
@@ -484,7 +484,7 @@
             "stage": "vertex",
             "size": 256,
             "struct_name": "fa_mesh_vs_params",
-            "inst_name": "_229",
+            "inst_name": "_356",
             "msl_buffer_n": 0
           },
           {
@@ -492,7 +492,7 @@
             "stage": "vertex",
             "size": 64,
             "struct_name": "fa_inst_base",
-            "inst_name": "_264",
+            "inst_name": "_392",
             "msl_buffer_n": 6
           }
         ],

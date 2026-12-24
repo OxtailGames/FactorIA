@@ -22,7 +22,8 @@ namespace {
 // One source mesh: the vertices of a primitive, of a glTF primitive or of one submesh of a procedural mesh.
 struct BakeSource {
     std::vector<Vec3> positions, normals;
-    std::vector<SkinVertex> skin;  // empty: not skinned
+    std::vector<SkinVertex> skin;          // empty: not skinned, or skinned by skinWide
+    std::vector<SkinVertexWide> skinWide;  // a part with a vertex of more than four joints
     int skinIndex = 0;
     std::shared_ptr<const MorphData> morph;
 };
@@ -151,6 +152,7 @@ Result<void> load_gltf(BakeModel::Data& data, const std::string& mesh, const Imp
             e.r > 0 || e.g > 0 || e.b > 0 || p.material.doubleSided || p.material.blended || p.material.alphaClip;
         BakeSource source;
         if (p.skin.size() == p.verts.size()) source.skin = std::move(p.skin);
+        if (p.skinWide.size() == p.verts.size()) source.skinWide = std::move(p.skinWide);
         source.skinIndex = p.skinIndex;
         source.morph = p.morph;
         data.wind = data.wind || !p.color1.empty();
@@ -209,7 +211,7 @@ void BakeModel::pose(const Animator* animator, const MorphWeights* weights, std:
             morph_pick_part(weights, data_->morphNames, *md, std::min(md->targets, kMorphMaxTargets), kMorphMaxActive,
                             &map, scratch, active);
         }
-        const bool skinned = animator && !animator->palette.empty() && !s.skin.empty();
+        const bool skinned = animator && !animator->palette.empty() && (!s.skin.empty() || !s.skinWide.empty());
         std::uint32_t joints = 0;
         if (skinned) {
             const std::vector<Mat4>& palette = palette_of(*animator, s.skinIndex);
@@ -228,19 +230,14 @@ void BakeModel::pose(const Animator* animator, const MorphWeights* weights, std:
                     n += Vec3{md->normals[at], md->normals[at + 1], md->normals[at + 2]} * w;
             }
             if (skinned) {
-                const SkinVertex& skin = s.skin[v];
-                // The blended 3x4 matrix, for the normal (rt_skin_position does the same sum for the position).
-                float r[3][4] = {};
-                for (int i = 0; i < 4; ++i) {
-                    const std::uint32_t j = std::uint32_t(skin_joint(skin, i));
-                    const float w = skin_weight(skin, i);
-                    for (int row = 0; row < 3; ++row)
-                        for (int c = 0; c < 4; ++c)
-                            r[row][c] += (j < joints ? rows[(j * 3 + std::uint32_t(row)) * 4 + std::uint32_t(c)]
-                                                     : float(row == c)) *
-                                         w;
-                }
-                p = rt_skin_position(p, skin, rows.data(), joints);
+                // The blended 3x4 matrix of every influence the file gives the vertex, four or eight.
+                float r[3][4];
+                if (!s.skinWide.empty())
+                    rt_skin_matrix(s.skinWide[v], rows.data(), joints, kSkinMaxInfluences, r);
+                else
+                    rt_skin_matrix(s.skin[v], rows.data(), joints, 4, r);
+                const auto dot4 = [&](int k) { return r[k][0] * p.x + r[k][1] * p.y + r[k][2] * p.z + r[k][3]; };
+                p = Vec3{dot4(0), dot4(1), dot4(2)};
                 // The normal as the vertex stage turns it: by the cofactor matrix, with the sign of the determinant.
                 const Vec3 a{r[0][0], r[0][1], r[0][2]}, b{r[1][0], r[1][1], r[1][2]}, c{r[2][0], r[2][1], r[2][2]};
                 const Vec3 bc = cross(b, c), ca = cross(c, a), ab = cross(a, b);

@@ -30,6 +30,11 @@ struct Anim3DRigModel {
 Result<std::shared_ptr<Anim3DRigModel>> load_anim3d_rig_model(const std::string& projectDir,
                                                               const std::string& rigPath);
 
+// The pose the additive `clip` is shown over: its `additive.reference` on `model`, read from project `projectDir`. The
+// rest pose for a clip that is not additive, and when the reference cannot be used (`problem` then says why).
+Pose anim3d_reference_pose(const std::string& projectDir, const Anim3DRigModel& model, const Anim3DClip& clip,
+                           std::string* problem = nullptr);
+
 // The bind mesh of `model` skinned by `pose`, the way the renderer draws the Animator (its bounds are the posed ones).
 MeshData skin_rig_mesh(const Anim3DRigModel& model, const Pose& pose);
 
@@ -63,5 +68,11 @@ Quat mirror_rotation(Quat q);
 // that have a track (on either side of the pair) get a key; nothing else changes. Deterministic.
 std::vector<Anim3DPoseKey> mirror_pose_keys(const Anim3DClip& clip, const Rig3D& rig, float time,
                                             const std::string& from = "swap");
+
+// The whole clip mirrored left to right: every track, contact and event `bone` goes to the bone on the other side (when
+// the rig has both), rotations and translations are reflected, sync markers swap sides (footL <-> footR, and any pair of
+// names ending in L/R, Left/Right, _l/_r or _left/_right that the rig or the clip itself pairs) and the travel
+// direction turns the other way. `generated` is dropped. `notes` (may be null) says what was left as it is.
+Anim3DClip mirror_anim3d_clip(const Anim3DClip& clip, const Rig3D& rig, std::vector<std::string>* notes = nullptr);
 
 }  // namespace fa

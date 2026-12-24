@@ -788,6 +788,10 @@ void Physics3D::sync(World& world) {
         b.seen = stamp;
         b.localScale = pose.scale;
         b.type = cc ? BodyType::Kinematic : (rb ? rb->type : BodyType::Static);
+        // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one and keeps no speed.
+        const bool held = world.bone_frame(e) != nullptr;
+        if (held && b.type == BodyType::Dynamic) b.type = BodyType::Kinematic;
+        if (held) b.vel = b.angVel = {};
         b.hasRigid = rb != nullptr;
         b.mass = rb ? std::max(rb->mass, 1e-4f) : 1.0f;
         b.invMass = b.type == BodyType::Dynamic ? 1.0f / b.mass : 0.0f;
@@ -943,7 +947,7 @@ void Physics3D::sync(World& world) {
             // by contacts; a jointed body must turn too (the joint holds it by a point away from its centre).
             const bool trig = cc ? false : col->isTrigger;
             const bool lockRot = rb && rb->lockRotation;
-            const bool wantRot = rb && !cc && rb->type == BodyType::Dynamic && !trig &&
+            const bool wantRot = rb && !cc && b.type == BodyType::Dynamic && !trig &&
                                  (b.jointed || (!lockRot && (kind != Body::Kind::Sphere || !rb->rollWithMotion)));
             if (wantRot) {
                 // A rotating box keeps its quaternion between steps; only a Transform.rotation that differs from what
@@ -1043,12 +1047,12 @@ void Physics3D::sync(World& world) {
             wake(b);
             wake_touching(b.seq);
         }
-        if (rb && rb->angularVelocity != b.lastAngVel) {
+        if (rb && !held && rb->angularVelocity != b.lastAngVel) {
             b.angVel = rb->angularVelocity;
             b.lastAngVel = rb->angularVelocity;
             wake(b);
         }
-        if (rb && rb->velocity != b.lastVel) {
+        if (rb && !held && rb->velocity != b.lastVel) {
             b.vel = rb->velocity;
             b.lastVel = rb->velocity;
             wake(b);
@@ -2695,7 +2699,7 @@ void Physics3D::step(World& world, float dt) {
     // ---- write back (the bodies that were awake in this step; a body at rest has nothing to write)
     for (const std::size_t i : R.awake) {
         Body& b = bodies_[i];
-        if (!b.enabled || b.type == BodyType::Static || !world.alive(b.e)) continue;
+        if (!b.enabled || b.type == BodyType::Static || !world.alive(b.e) || world.bone_frame(b.e)) continue;
         // The Transform is fetched mutably (which drops the hierarchy cache) only for a body whose rotation really
         // changes: one that only translates is written by set_world_position below, and one that lies still not at all.
         const bool turns = b.rotDyn ? b.rotDirty : b.angVel != Vec3{};

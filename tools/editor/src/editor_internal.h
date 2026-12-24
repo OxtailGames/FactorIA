@@ -69,6 +69,7 @@
 #include "ai_runs.h"
 #include "ai_usage.h"
 #include "anim3d_ui.h"
+#include "anim_graph_ui.h"
 #include "anim_ui.h"
 #include "foliage_ui.h"
 #include "tilemap_ui.h"
@@ -788,6 +789,12 @@ public:
     double anim3d_snap(double t) const;
     Vec2 anim3d_time_point(double t) const;  // the ruler at time t (the autotest scrubs by it)
     Anim3DUi anim3d_;
+    // The "Graph" tab of the Animation panel (anim_graph_panel.cpp).
+    friend class AnimGraphPanel;
+    AnimGraphPanel& anim_graph_panel();
+    bool open_anim_graph(const std::string& graph, const std::string& entity, const std::string& live = "");
+    void anim_graph_apply_undo(const Json& entry, bool forward);
+    std::unique_ptr<AnimGraphPanel> animGraph_;
     // Image panel (image_panel.cpp, image_canvas.cpp; View > Image, or a double click on a *.image.json in the Project panel): the layered
     // image document as a canvas with brushes, selections and a transform, a layer list with an inspector, adjustments and effects, a
     // palette bar and a frame strip. The rules are in image_model.h: every edit it keeps is an image.* command, so the Console and the
@@ -1465,6 +1472,8 @@ public:
     // Moves `dragged` under `parentId` ("" = the top level); when `dragged` is selected the whole selection moves, in tree order,
     // as one undo step.
     void hierarchy_reparent(const std::string& dragged, const std::string& parentId);
+    void draw_attach_popup();  // "Attach to bone...": a character and one of its bones, roles or sockets
+    void attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone);
     void draw_inspector_component(Entity e, const TypeInfo& type);
     // Several entities selected (inspector_panel.cpp): the components all of them have, a field shows "—" where their values
     // differ and an edit writes to all of them, as one undo step. `ents[0]` is the primary.
@@ -1907,13 +1916,14 @@ public:
         GizmoMode mode = GizmoMode::Move;
         std::string id, key;
         Vec2 mouseStart{};
-        Transform start;  // the entity's Transform when the drag began
+        Transform start;  // the entity's Transform when the drag began (held on a bone: its offset, rotation and scale)
         Vec3 last{};      // the last value written (of the field the mode edits)
         Vec3 pivot{};
         Vec3 local[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         Mat4 parentWorld;
         bool hasParent = false, wrote = false,
              recorded = false;  // recorded: the edits went to a clip key (record mode)
+        bool held = false;      // on a bone: the drag writes BoneAttachment, `parentWorld` is the frame of the bone
         Vec3 planeStart{};      // free move: where the mouse was on the drag plane
         // The entities a multi-selection drag moves (selection_roots(), the primary included when it has no selected ancestor);
         // empty for one entity, which `id`, `start` and `parentWorld` describe.
@@ -1921,7 +1931,7 @@ public:
             std::string id;
             Transform start;
             Mat4 parentWorld;
-            bool hasParent = false;
+            bool hasParent = false, held = false;
             Vec3 startWorld{};
         };
         std::vector<Member> members;
@@ -2236,8 +2246,10 @@ public:
     // Hierarchy / Inspector
     bool showHierarchy_ = true, showInspector_ = true;
     std::string hierFilter_;
-    std::string hierRenameId_, hierRenameText_;  // the entity being renamed (popup)
-    bool hierRenameOpen_ = false;                // request to open the rename popup this frame
+    std::string hierRenameId_, hierRenameText_;                     // the entity being renamed (popup)
+    bool hierRenameOpen_ = false;                                   // request to open the rename popup this frame
+    std::string hierAttachId_, hierAttachHost_, hierAttachFilter_;  // "Attach to bone...": the thing, the character
+    bool hierAttachOpen_ = false;                                   // request to open that popup this frame
     std::string hierLastSelected_;  // selection the tree last scrolled to (a viewport click moves the tree)
     std::string hierRevealId_;      // entity whose ancestors open and which scrolls into view next frame
     std::vector<std::string> hierRows_,
@@ -2299,6 +2311,10 @@ public:
     void draw_render_cost(const std::string& id);
     // The "Physical value..." combo under a MeshRenderer or a Light: writes the preset to every entity of `ids` (`current` is
     // each one's component JSON) as one undo step.
+    // BoneAttachment.bone: the names of the target's model to choose from (a text box while there is no model).
+    bool draw_bone_picker(Entity e, const std::string& key, const FieldInfo& f, const Json& cur, bool disabled,
+                          Json& out);
+    std::string inspBoneFilter_;
     void draw_physical_picker(const std::string& component, const std::vector<std::string>& ids,
                               const std::vector<Json>& current);
     std::map<std::string, std::pair<double, std::vector<std::string>>>
@@ -2665,6 +2681,7 @@ public:
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
+    void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_I(AtScript& at);
     void at_section_J(AtScript& at);
     void at_section_K(AtScript& at);
@@ -2707,6 +2724,7 @@ public:
     void at_section_P3(AtScript& at);
     void at_section_O3(AtScript& at);  // autotest_model_particles.cpp
     void at_section_MD(AtScript& at);  // autotest_motion_debug.cpp
+    void at_section_BA(AtScript& at);  // autotest_bone_attach.cpp
     void at_section_G3(AtScript& at);  // autotest_graph.cpp
     void at_section_Q3(AtScript& at);  // autotest_scene_settings.cpp
     void at_section_Q4(AtScript& at);  // autotest_graphics_settings.cpp

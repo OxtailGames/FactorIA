@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
 #include "fa/scene/postprocess.h"
@@ -3668,7 +3669,8 @@ static void register_animator(TypeRegistry& r) {
             "plays a skinned glTF (a rig.bake .glb): they pose its bones, and sit next to the model's own animations. "
             "`clip`, `states` and play() name these either way.")
         .field("speed", &Animator::speed,
-               "Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen.")
+               "Playback speed multiplier: 1 = authored speed, 2 = twice as fast, 0 = frozen. A state machine writes "
+               "the size of the state's `speed` here; a negative one plays the clip backwards.")
         .range(0, 100)
         .field(
             "loop", &Animator::loop,
@@ -3695,42 +3697,59 @@ static void register_animator(TypeRegistry& r) {
                "State machine parameters and their start values, an object such as {\"speed\": 0, \"grounded\": true}. "
                "Numbers and booleans. Scripts change them with animator.set(name, value); transitions read them.")
         .field("states", &Animator::states,
-               "State machine states, an object name -> {clip, loop (default true), speed (default 1), onEnter}. "
-               "`onEnter` is the name of a game event sent when the state starts (world.on). Example: "
+               "State machine states, an object name -> {clip, loop (default true), speed (default 1; a number, a "
+               "parameter name or {param, scale, min, max}), onEnter, onExit}. "
+               "`onEnter` and `onExit` are the names of game events sent when the state starts and ends (world.on). A "
+               "glTF Animator's state may have `blend` instead of `clip`, a mix of clips by one or two parameters "
+               "(docs/animation/ANIMATION_GRAPH.md, \"Blend states\"). A state with `states`, `entry` and "
+               "`transitions` instead of `clip` is a machine of its own (\"Substates\"). Example: "
                "{\"idle\": {\"clip\": \"Idle\"}, \"run\": {\"clip\": \"Run\", \"onEnter\": \"started_running\"}}.")
         .field(
             "transitions", &Animator::transitions,
             "State machine transitions, an array checked in order every step; the first that matches fires. Each: "
-            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2), onFinish}. `when` is "
-            "conditions joined by \"&&\": `speed > 0.1`, `grounded`, `!grounded`, `hp <= 0` (operators > >= < <= == "
-            "!=). "
-            "A parameter set with animator.trigger(name) is true for one step. onFinish: true fires when the current "
-            "non-looping clip ended (alone or together with `when`).")
+            "{from (a state, or \"*\"/omitted = any), to, when, fade (seconds, default 0.2, or {time, curve, "
+            "from: \"frozen\"}), onFinish, sync (the new state starts at the phase of the old one), exitTime (cycles "
+            "the state has to play first), offset (cycles the new one starts at), curve, interrupt (none, source, "
+            "destination or any)}. `when` is an "
+            "expression over `params` and trigger names: comparisons (> >= < <= == !=), !, &&, || and parentheses, "
+            "such as `speed > 0.1`, `!grounded && vy < -4`, `jump || (hp <= 0 && !dead)`. A trigger set with "
+            "animator.trigger(name) is true for one step where its name stands alone. onFinish: true fires when the "
+            "current non-looping clip ended (alone or together with `when`).")
+        .asset_field(
+            "graph", &Animator::graph, "animgraph",
+            "A *.animgraph.json file (format factoria.animgraph/1) with the state machine: params, states and "
+            "transitions, so several Animators share one. `params`, `states` and `transitions` set here add to it, "
+            "or replace what has the same name (a transition: the same from and to). Empty = only the fields here. "
+            "docs/animation/ANIMATION_GRAPH.md.")
         .field(
             "layers", &Animator::layers,
-            "2D clips only: layers played at the same time as the main clip, an array of {name, clip | states (with "
-            "transitions and state, like the Animator's own), weight (0..1, default 1), mode (\"override\" blends "
-            "toward the "
-            "layer's pose, \"additive\" adds the layer's change from its first pose; default override), mask (paths "
-            "such as "
-            "[\"body/arm_l\"]: the layer drives only the parts under them; empty = all), speed (default 1), loop}. "
-            "Layers apply in order over the main clip. A layer at weight 0 is not playing; it starts from its first "
-            "pose "
-            "when its weight rises. Example: [{\"name\": \"arms\", \"clip\": \"shoot\", \"mask\": [\"body/arm_l\"]}].")
+            "Layers played at the same time as the main clip (2D clips and glTF models), an array of {name, clip | "
+            "states (with transitions and state, like the Animator's own), weight (0..1, default 1), mode "
+            "(\"override\" blends toward the layer's pose, \"additive\" adds the layer's change from its first pose; "
+            "default override), mask, speed (default 1), loop}. Layers apply in order over the main clip. A layer at "
+            "weight 0 is not playing; it starts from its first pose when its weight rises. In 2D, mask lists paths "
+            "(the layer drives only the parts under them; none = all). With a glTF model, mask is {bones, without, "
+            "weights, children, feather, morphs} or a named one of the graph file, weight may name a parameter, and a "
+            "layer may also have blend, space (\"local\" or \"model\"), sync (\"base\" or a layer) and root "
+            "(docs/animation/ANIMATION_3D_LAYERS.md). Example: [{\"name\": \"upper\", \"clip\": \"Aim\", \"mask\": "
+            "{\"bones\": [\"spine*\"]}}].")
         .field("events", &Animator::events,
-               "Clip events, an array of {clip, time, name?, feel?}: when the clip's time passes `time` (seconds) the "
-               "game event "
+               "Clip events, an array of {clip, time, name?, feel?, blend?}: when the clip's time passes `time` "
+               "(seconds) the game event "
                "`name` is sent once per loop, with data {id, clip, time}; listen with world.on(name, fn). `feel` (one "
                "action object "
                "or an array, the form of `feel.do(action)`: shake, hitStop, flash, knockback or push, squash, spawn, "
                "sound; "
                "docs/GAME_FEEL.md, \"Effects as data\") runs game feel actions on this entity at the same moment. An "
                "event needs "
-               "`name` or `feel`. Example: [{\"clip\": \"Walk\", \"time\": 0.3, \"name\": \"footstep\"}, "
+               "`name` or `feel`. In a blend state only the heaviest clip fires, unless the event has \"blend\": "
+               "\"all\" (any clip that weighs more than 0.01). Example: [{\"clip\": \"Walk\", \"time\": 0.3, \"name\": "
+               "\"footstep\"}, "
                "{\"clip\": \"Attack\", \"time\": 0.2, \"feel\": {\"action\": \"hitStop\", \"duration\": 0.06}}].")
         .field("state", &Animator::state,
                "State machine: the state the animator is in (the start state when set in the scene; empty = the first "
-               "state of `states`). Updated as transitions fire.")
+               "state of `states`), as a path inside machines (\"locomotion/run\"). Updated as transitions fire; "
+               "assigning another one goes there without a fade.")
         .enum_field(
             "rootMotion", &Animator::rootMotion, {"off", "planar", "full"},
             "What the movement of the clip's root bone does to the entity (glTF models and 3D bone clips). off "
@@ -3766,6 +3785,20 @@ static void register_animator(TypeRegistry& r) {
                "the last fixed step, "
                "degrees "
                "(positive turns the forward axis towards +X).")
+        .runtime_only()
+        .field(
+            "blendWeights", &Animator::blendWeights,
+            "Runtime state, read only, overwritten every step: while a blend state plays, the weight (0 to 1, sum 1) "
+            "of each of its clips, such as {\"Walk\": 0.25, \"Run\": 0.75}. Empty otherwise.")
+        .runtime_only()
+        .field(
+            "blendState", &Animator::blendState,
+            "Runtime state the engine keeps of a blend state, of a cross-fade from or into one (the shared phase, the "
+            "clip times and the fade), of what a state machine remembers (cycles for `exitTime`, history, a fade "
+            "with a rule of its own) and of the layers of a glTF Animator (`layerMachines`: the state, times, weight "
+            "and fade of each). Empty when there is none of that. To resume after a save, keep it with state, "
+            "clip, time, speed, loop, values and playing, and write them all back before the first step; do not edit "
+            "it.")
         .runtime_only();
 }
 
@@ -4091,6 +4124,60 @@ static void register_ik3d(TypeRegistry& r) {
                "lift (ground offset, model units), reached and error. A solver with problem:true did not parse.")
         .runtime_only()
         .read_only();
+}
+
+// Feature::Mesh3D
+static void register_bone_constraints(TypeRegistry& r) {
+    r.add<BoneConstraints>(
+         "BoneConstraints",
+         "Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, "
+         "eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). Every fixed "
+         "step they are applied to the pose of the clip and IK3D, before SpringBones. A constraint that reads a "
+         "constrained bone is solved after it. The VRM import writes this component.",
+         "3D")
+        .field("enabled", &BoneConstraints::enabled, "False draws the pose as the clip and IK3D left it.")
+        .field(
+            "constraints", &BoneConstraints::constraints,
+            "An array of {type, bone, source, ...}. type \"roll\": `bone` gets the turn `source` made since rest, only "
+            "the part of it around `axis`. \"aim\": `bone` turns by the shortest arc so that its `axis` points at "
+            "`source`. \"rotation\": `bone` gets the turn `source` made since rest. `bone` and `source` are node names "
+            "of the model (`rig.info` lists them); a bone takes one constraint. `axis` (roll, aim): \"x\", \"+y\", "
+            "\"-z\"... or "
+            "[x, y, z], in the frame the bone has at rest. `weight` 0..1 (1): how far from the bone's own rotation "
+            "towards the constrained one. `sourceFrame` (roll, rotation): a quaternion [x, y, z, w] applied to the "
+            "source's turn, for a source whose axes are laid out differently from the bone's.")
+        .field("status", &BoneConstraints::status,
+               "Runtime state: one object per entry, {type, bone, source, used}; used:false comes with `problem`.")
+        .runtime_only()
+        .read_only();
+}
+
+// Feature::Mesh3D
+static void register_bone_attachment(TypeRegistry& r) {
+    r.add<BoneAttachment>(
+         "BoneAttachment",
+         "Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt "
+         "(docs/animation/ANIMATION_3D_ATTACH.md). While it applies, the entity's world matrix is the target's, times "
+         "the bone as it is drawn (after clips, IK3D, Face and SpringBones), times `offset` / `rotation` / `scale`. "
+         "The "
+         "Transform is not used and never written; rendering, physics, raycasts, sound, lights, particles, cameras, "
+         "picking and children see the attached place. Colliders follow with one fixed step of delay, and a dynamic "
+         "Rigidbody acts as kinematic while attached. Example: {\"bone\": \"hand_r\", \"offset\": [0, 0.05, 0]}.",
+         "3D")
+        .field("target", &BoneAttachment::target,
+               "Entity with the skinned model (an Animator, or a MeshRenderer with a .gltf/.glb). Empty = the nearest "
+               "ancestor with an Animator.")
+        .field("bone", &BoneAttachment::bone,
+               "Where to attach: a socket (rig.add_socket, or any node of the glTF), a bone (node) name, or a rig role "
+               "with its side (\"hand_r\", \"head\", \"spine_2\"). A name the model does not have is logged once "
+               "and the entity stays at its parent.")
+        .field("offset", &BoneAttachment::offset, "Position from the bone, along the bone's own axes, in its units.")
+        .field("rotation", &BoneAttachment::rotation, "Degrees from the bone's orientation, as Transform.rotation.")
+        .field("scale", &BoneAttachment::scale, "Size of the entity, as Transform.scale.")
+        .field("inheritScale", &BoneAttachment::inheritScale,
+               "true: a scaled target or bone resizes the entity with it. false: the entity keeps the size `scale` "
+               "says; its place still follows the scaled bone.")
+        .field("enabled", &BoneAttachment::enabled, "false: not attached; the entity is where its Transform says.");
 }
 
 // Feature::Mesh3D
@@ -5852,6 +5939,8 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_face_components(r);
     if (feature_on(fs, Feature::Mesh3D)) {
         register_ik3d(r);
+        register_bone_constraints(r);
+        register_bone_attachment(r);
         register_crowd(r);
         register_motion_matcher(r);
         register_morph_weights(r);

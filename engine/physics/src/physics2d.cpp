@@ -309,15 +309,17 @@ void Physics2D::destroy_tile_body(std::uint64_t key) {
 }
 
 void Physics2D::build_body(World& world, Body& b, RigidBody2D* rb, Collider2D* col, const WorldPose& pose) {
-    (void)world;
     const float inv = 1.0f / settings_.pixelsPerMeter;
     b.type = rb ? rb->type : BodyType::Static;
+    // On a bone (BoneAttachment) the animation places it: a dynamic body follows as a kinematic one and keeps no speed.
+    const bool held = world.bone_frame(b.e) != nullptr;
+    if (held && b.type == BodyType::Dynamic) b.type = BodyType::Kinematic;
     b.hasRigid = rb != nullptr;
     b2BodyDef bd = b2DefaultBodyDef();
     bd.type = to_b2(b.type);
     bd.position = {pose.position.x * inv, pose.position.y * inv};
     bd.rotation = b2MakeRot(radians(pose.rotZ));
-    if (rb && b.type != BodyType::Static) {
+    if (rb && b.type != BodyType::Static && !held) {
         bd.linearVelocity = {rb->velocity.x * inv, rb->velocity.y * inv};
         bd.angularVelocity = radians(rb->angularVelocity);
         bd.linearDamping = rb->linearDamping;
@@ -408,6 +410,8 @@ void Physics2D::sync_entity(World& world, Entity e, RigidBody2D* rb, Collider2D*
     const std::uint64_t key = e.bits();
     WorldPose pose = world_pose(world, e);
     std::uint64_t hash = hash_collider(rb, col, pose);
+    const bool held = world.bone_frame(e) != nullptr;
+    if (held && rb && rb->type == BodyType::Dynamic) hash = ~hash;  // another body on and off the bone
     auto it = bodies_.find(key);
     if (it != bodies_.end() && (it->second.hash != hash || it->second.id != world.id_of(e))) {
         destroy_body(it->second);
@@ -450,7 +454,7 @@ void Physics2D::sync_entity(World& world, Entity e, RigidBody2D* rb, Collider2D*
         b.lastPos = pose.position;
         b.lastRotZ = pose.rotZ;
     }
-    if (rb) push_state(world, e, b, rb);
+    if (rb && !held) push_state(world, e, b, rb);
     if (b.type != BodyType::Static) order_.push_back(e);
 }
 
@@ -1048,7 +1052,7 @@ void Physics2D::update_tile_seams() {
 }
 
 void Physics2D::writeback(World& world, Entity e, Body& b, RigidBody2D* rb) {
-    if (b.type == BodyType::Static || !b.enabled) return;
+    if (b.type == BodyType::Static || !b.enabled || world.bone_frame(e)) return;
     const float ppm = settings_.pixelsPerMeter;
     if (b2Body_IsAwake(b.body)) {
         b2Vec2 p = b2Body_GetPosition(b.body);

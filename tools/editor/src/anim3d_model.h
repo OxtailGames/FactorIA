@@ -114,7 +114,11 @@ public:
     const std::string& projectDir() const { return projectDir_; }
 
     // ---- the pose -------------------------------------------------------------------------------------------------
-    Pose pose_at(double t) const;           // the clip sampled at t (the rig's rest pose when there is no rig)
+    Pose pose_at(double t) const;  // the clip sampled at t (the rig's rest pose when there is no rig)
+    // An additive clip is shown over its reference: what that is ("" for an ordinary clip), and the pose its keys hold
+    // for a `shown` one (the pose itself for an ordinary clip).
+    const std::string& shown_over() const { return over_; }
+    Pose keyed(const Pose& shown) const;
     MeshData skin(const Pose& pose) const;  // the bind mesh skinned by a pose
     std::vector<Anim3DBoneRow> rows() const;
     int node_of(const std::string& bone) const;  // -1 when the rig has no such joint
@@ -182,9 +186,18 @@ public:
     Anim3DEdit remove_event(int index);
     Anim3DEdit set_clip(const Json& changes);  // any of duration, loop, groundSpeed, doc
     Anim3DEdit generate(const std::string& kind, const Json& params, const std::string& out, bool overwrite = false);
-    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false);
+    Anim3DEdit retarget(const std::string& toRig, const std::string& out, bool overwrite = false,
+                        bool matchRest = true);
     // Any other command, with the clip's `path` (and the rig) put in; for the panel's one-off calls.
     Anim3DEdit run(const std::string& command, Json args);
+
+    // ---- sync markers: the named moments a synced blend lines the clips up by
+    // The markers the clip plays with: its own, else the ones its foot contacts stand for (markers_derived() then).
+    const std::vector<AnimMarker>& markers() const;
+    bool markers_derived() const;
+    // The clip's own markers become `list` (anim3d.sync_markers); [] removes them, and the contacts stand for them again.
+    Anim3DEdit set_markers(const std::vector<AnimMarker>& list);
+    Anim3DEdit detect_markers();  // finds the foot plants with the rig and writes them as markers
 
 private:
     std::string projectDir_;
@@ -194,12 +207,18 @@ private:
     std::shared_ptr<const Anim3DClip> clip_;
     std::shared_ptr<Anim3DRigModel> rig_;
     Anim3DBinding binding_;
+    Pose under_;  // the reference pose of an additive clip on rig_
+    std::string over_;
     std::uint64_t revision_ = 0;
     std::filesystem::file_time_type mtime_{};
     std::uintmax_t size_ = 0;
     bool load_rig(const std::string& rigRel);
     void bind();
     void stat_file();
+    void refresh_markers() const;
+    mutable std::vector<AnimMarker> markers_;  // of the revision markersRevision_
+    mutable std::uint64_t markersRevision_ = ~0ULL;
+    mutable bool markersDerived_ = false;
     SpringBones spring_;  // the settings and the particles of the simulation
     std::vector<std::string> shapeNames_;
     std::string shapeNode_;                   // set_shape_node
@@ -209,6 +228,14 @@ private:
     double springT_ = 0, springAcc_ = 0;  // the playhead of the last call; the part of a 1/60 s step not yet run
     std::uint64_t springRevision_ = 0, springSerial_ = 0;
     std::string springRig_;
+
+    // The bone rows and the chains, built once per (re)load: the panel asks for them several times a frame, and a rig
+    // can have hundreds of bones.
+    void build_bone_cache() const;
+    mutable std::uint64_t bonesKey_ = ~0ULL;  // the revision and which of clip and rig are there
+    mutable std::vector<Anim3DBoneRow> boneRows_;
+    mutable std::vector<std::string> chains_;  // in the order of their first bone
+    mutable std::map<std::string, int> chainBones_;
 };
 
 // ------------------------------------------------------------------------------------------------------------------ maths --

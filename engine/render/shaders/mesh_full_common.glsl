@@ -34,8 +34,8 @@ layout(location=2) in vec4 fa_inst_m1;
 layout(location=3) in vec4 fa_inst_m2;
 layout(location=4) in vec4 fa_inst_m3;
 #ifdef FA_SKIN
-layout(location=5) in vec4 fa_joints;
-layout(location=6) in vec4 fa_weights;
+layout(location=5) in uvec4 fa_joints;
+layout(location=6) in uvec4 fa_weights;
 layout(location=7) in vec3 fa_normal;
 layout(location=8) in vec2 fa_texcoord0;
 layout(location=9) in vec4 fa_tangent;
@@ -59,8 +59,8 @@ layout(location=6) in vec4 fa_inst_m1;
 layout(location=7) in vec4 fa_inst_m2;
 layout(location=8) in vec4 fa_inst_m3;
 #ifdef FA_SKIN
-layout(location=9) in vec4 fa_joints;
-layout(location=10) in vec4 fa_weights;
+layout(location=9) in uvec4 fa_joints;
+layout(location=10) in uvec4 fa_weights;
 #define FA_X_BASE 11
 #else
 #define FA_X_BASE 9

@@ -152,6 +152,8 @@ public:
     // `set_track_changes(true)` (the cost is one pass over the frame's instances, so the scene is free of it otherwise); 0 without instances.
     // QualityLimits::maxActiveMorphTargets: the targets one part blends in the BLAS, like the main pass (the renderer sets it every frame).
     void set_max_morph_targets(int n) { maxMorphTargets_ = std::clamp(n, 1, kMorphMaxActive); }
+    // QualityLimits::maxSkinInfluences: the influences a SkinVertexWide part blends, like the main pass (4 or 8).
+    void set_max_skin_influences(int n) { maxSkinInfluences_ = skin_influence_limit(n); }
     // Tests: a smaller budget for the morph delta buffers (kMaxMorphBytes by default).
     void set_morph_budget_for_test(std::uint64_t bytes) { morphBudget_ = bytes; }
     // Tests: the frames an idle delta buffer lives (kMorphIdleFrames by default), and a storage buffer range limit instead of the device's.
@@ -268,6 +270,7 @@ private:
         float dist = 0.0f;
         bool skinned = false;     // the animated path: an Animator palette and/or morph targets
         bool joints = false;      // skinned: the palette deforms it (false: a morph-only part)
+        bool wide = false;        // skinned: its influences are SkinVertexWide
         std::int32_t morph = -1;  // skinned: the targets it blends, an index of morphLists_ (-1 = none)
         float morphGrow = 0.0f;   // sum(|weight|) * the longest delta: how far a vertex may be from the base shape
         float morphMaxDelta = 0.0f;
@@ -303,6 +306,7 @@ private:
         std::uint32_t paletteRow = 0;     // the first vec4 row of its palette in paletteRows_
         std::uint32_t paletteJoints = 0;  // the joints of that palette
         bool joints = false;              // the Animator's palette deforms it (false: a morph-only part)
+        bool wide = false;                // its influences are SkinVertexWide
         std::int32_t morph = -1;          // the targets it blends (an index of morphLists_; -1 = none)
         float morphMaxDelta = 0.0f;
     };
@@ -351,6 +355,7 @@ private:
     std::map<std::pair<std::uint64_t, const MorphData*>, MorphNameMap> morphNames_;
     std::vector<float> morphScratch_;
     int maxMorphTargets_ = kMorphMaxActive;
+    int maxSkinInfluences_ = 8;
     std::uint64_t morphBytes_ = 0;
     std::uint64_t morphBudget_ = kMaxMorphBytes;
     std::uint64_t morphIdleFrames_ = kMorphIdleFrames;

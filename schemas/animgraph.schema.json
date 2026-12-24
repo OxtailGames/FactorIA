@@ -1,0 +1,457 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://factoria.dev/schemas/animgraph.schema.json",
+  "title": "FactorIA animation graph (*.animgraph.json, format factoria.animgraph/1)",
+  "description": "The state machine of an Animator in a file of its own, so that several entities share it: parameters, states and transitions. Animator.graph names the file; the Animator's inline params, states and transitions add to it or replace by name. Unknown keys are refused. Errors name the file and the JSON pointer; docs/animation/ANIMATION_GRAPH.md explains the format and the `when` grammar.",
+  "type": "object",
+  "required": [
+    "format"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional schema reference for editors."
+    },
+    "editor": {
+      "type": "object",
+      "description": "What the editing tools keep with the graph, such as the positions of the diagram's nodes (animator.set_layout). The runtime does not read it and exports leave it out."
+    },
+    "format": {
+      "const": "factoria.animgraph/1",
+      "description": "File format identifier. Always \"factoria.animgraph/1\"."
+    },
+    "params": {
+      "type": "object",
+      "description": "Parameter name -> its start value. Conditions read them; scripts set them.",
+      "additionalProperties": {
+        "type": [
+          "number",
+          "boolean"
+        ]
+      }
+    },
+    "states": {
+      "type": "object",
+      "description": "State name -> the state. The first one declared is the start state.",
+      "additionalProperties": {
+        "$ref": "#/$defs/state"
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "description": "Looked at in this order every step; the first one that holds is taken, at most one per step.",
+      "items": {
+        "$ref": "#/$defs/transition"
+      }
+    },
+    "markers": {
+      "type": "object",
+      "description": "Clip name -> its sync markers, for clips that carry none (a model's own). They replace those of a clip file.",
+      "additionalProperties": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/marker"
+        }
+      }
+    },
+    "masks": {
+      "type": "object",
+      "description": "Name -> a mask a layer names in its `mask` (docs/animation/ANIMATION_3D_LAYERS.md).",
+      "additionalProperties": {
+        "$ref": "#/$defs/mask"
+      }
+    },
+    "layers": {
+      "type": "array",
+      "description": "Layers of a glTF Animator, applied over the base machine in this order. An inline layer of the same name replaces one.",
+      "items": {
+        "$ref": "#/$defs/layer"
+      }
+    }
+  },
+  "$defs": {
+    "names": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "type": "string" } }
+      ]
+    },
+    "mask": {
+      "anyOf": [
+        { "type": "array", "items": { "type": "string" } },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "bones": { "$ref": "#/$defs/names", "description": "Bone names, names with * or role:<role>[.L|.R]. None: every bone." },
+            "without": { "$ref": "#/$defs/names", "description": "Bones taken out again." },
+            "weights": {
+              "type": "object",
+              "description": "Bone entry -> its own weight.",
+              "additionalProperties": { "type": "number", "minimum": 0, "maximum": 1 }
+            },
+            "children": { "type": "boolean", "description": "An entry of bones or without takes what hangs from it (default true)." },
+            "feather": { "type": "number", "minimum": 0, "description": "Bones from the start of a chain over which the weight ramps." },
+            "morphs": { "$ref": "#/$defs/names", "description": "Morph targets the masked layer drives (names, *)." }
+          }
+        }
+      ]
+    },
+    "layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "How scripts, sync and saves call it. Default layer<index>." },
+        "weight": {
+          "anyOf": [ { "type": "number" }, { "type": "boolean" }, { "type": "string" } ],
+          "description": "0..1, or the name of the parameter that is the weight. Default 1."
+        },
+        "mode": { "enum": [ "override", "additive" ], "description": "Default override." },
+        "space": { "enum": [ "local", "model" ], "description": "Where rotations are blended. Default local." },
+        "mask": {
+          "anyOf": [ { "type": "string" }, { "$ref": "#/$defs/mask" } ],
+          "description": "The bones the layer drives, or the name of one of `masks`. Default every bone."
+        },
+        "clip": { "type": "string" },
+        "blend": { "$ref": "#/$defs/blend" },
+        "states": { "type": "object", "additionalProperties": { "$ref": "#/$defs/state" } },
+        "transitions": { "type": "array", "items": { "$ref": "#/$defs/transition" } },
+        "state": { "type": "string", "description": "Start state of `states`." },
+        "speed": { "type": "number", "minimum": 0 },
+        "loop": { "type": "boolean" },
+        "sync": { "type": "string", "description": "\"base\" or a layer's name: its time follows that one's cycle." },
+        "root": { "type": "boolean", "description": "Its root motion replaces the base's." }
+      }
+    },
+    "state": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "clip": {
+          "type": "string",
+          "description": "The clip it plays, by name: a clip of the model or a key of Animator.clips."
+        },
+        "loop": {
+          "type": "boolean",
+          "description": "Whether the clip repeats."
+        },
+        "speed": {
+          "description": "Playback speed (default 1): a number, a parameter name, or a parameter with a scale and limits. Negative plays backwards, only for a clip that loops.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "object",
+              "required": [
+                "param"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "param": {
+                  "type": "string",
+                  "minLength": 1,
+                  "description": "The parameter the speed follows."
+                },
+                "scale": {
+                  "type": "number",
+                  "description": "What the parameter is multiplied by (default 1)."
+                },
+                "min": {
+                  "type": "number",
+                  "description": "The lowest speed (default -100)."
+                },
+                "max": {
+                  "type": "number",
+                  "description": "The highest speed (default 100)."
+                }
+              }
+            }
+          ]
+        },
+        "onEnter": {
+          "type": "string",
+          "description": "Game event emitted when the state is entered."
+        },
+        "onExit": {
+          "type": "string",
+          "description": "Game event emitted when the state is left."
+        },
+        "states": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Instead of `clip` or `blend`: the states inside this one, which makes it a machine. Up to 8 levels.",
+          "additionalProperties": {
+            "$ref": "#/$defs/state"
+          }
+        },
+        "transitions": {
+          "type": "array",
+          "description": "A machine's own transitions, between its states. The ones outside it are tried first.",
+          "items": {
+            "$ref": "#/$defs/transition"
+          }
+        },
+        "entry": {
+          "description": "Where a machine starts: a state, or a list of choices tried in order, the last without `when`.",
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": [
+                  "to"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "when": {
+                    "type": "string",
+                    "description": "The condition of this choice."
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "The state of the machine it starts in."
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "history": {
+          "type": "boolean",
+          "description": "true: the machine is entered again where it was left (default false)."
+        },
+        "blend": {
+          "$ref": "#/$defs/blend",
+          "description": "Instead of `clip`: a mix of clips by one or two parameters. Only for 3D (glTF) Animators."
+        }
+      },
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "clip",
+              "blend"
+            ]
+          },
+          {
+            "required": [
+              "states",
+              "clip"
+            ]
+          },
+          {
+            "required": [
+              "states",
+              "blend"
+            ]
+          }
+        ]
+      },
+      "dependentRequired": {
+        "states": [
+          "entry"
+        ]
+      }
+    },
+    "blend": {
+      "type": "object",
+      "required": [
+        "type",
+        "x",
+        "points"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "enum": [
+            "1d",
+            "2d"
+          ],
+          "description": "1d blends along one parameter, 2d over two."
+        },
+        "x": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The parameter of the first axis."
+        },
+        "y": {
+          "type": "string",
+          "minLength": 1,
+          "description": "2d only (required there): the parameter of the second axis."
+        },
+        "space": {
+          "enum": [
+            "cartesian",
+            "directional",
+            "grid"
+          ],
+          "description": "2d only: gradient bands in the plane (default), in polar coordinates for directions and speeds (strafing), or bilinear over points that fill a rectangular grid (aim offsets)."
+        },
+        "sync": {
+          "type": "boolean",
+          "description": "true: the clips share one phase, lined up by their markers, so feet do not slide (default false)."
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "The clips and where each one is. 1d: by ascending `at`.",
+          "items": {
+            "$ref": "#/$defs/point"
+          }
+        }
+      }
+    },
+    "point": {
+      "type": "object",
+      "required": [
+        "clip",
+        "at"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "clip": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The clip, by name."
+        },
+        "at": {
+          "description": "1d: a number. 2d: [x, y].",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "array",
+              "minItems": 2,
+              "maxItems": 2,
+              "items": {
+                "type": "number"
+              }
+            }
+          ]
+        },
+        "speed": {
+          "type": "number",
+          "minimum": 0.01,
+          "maximum": 100,
+          "description": "Playback speed of this clip (default 1)."
+        }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "required": [
+        "name",
+        "time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The moment it marks, the same name in every clip that is lined up by it: \"footL\", \"footR\"."
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds from the start of the clip."
+        }
+      }
+    },
+
+    "transition": {
+      "type": "object",
+      "required": [
+        "to"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "The state it leaves; \"*\" (the default) is any state of its level and below."
+        },
+        "to": {
+          "type": "string",
+          "description": "The state it goes to: one of the same level, a path from the root with a leading \"/\", or \"exit\" to leave the machine."
+        },
+        "onExit": {
+          "type": "string",
+          "description": "Instead of `from`: taken when the machine of this name is left through \"to\": \"exit\"."
+        },
+        "exitTime": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Only once the state has played this many cycles: 0.75, or 1.5 for the middle of the second."
+        },
+        "offset": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The cycles the new state starts at."
+        },
+        "interrupt": {
+          "enum": [
+            "none",
+            "source",
+            "destination",
+            "any"
+          ],
+          "description": "Which transitions may cut this one's cross-fade: those of no state, of the one it leaves, of the one it enters (default), or of both."
+        },
+        "curve": {
+          "enum": ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "quartIn", "quartOut", "quartInOut", "quintIn", "quintOut", "quintInOut", "sineIn", "sineOut", "sineInOut", "expoIn", "expoOut", "expoInOut", "circIn", "circOut", "circInOut", "backIn", "backOut", "backInOut", "elasticIn", "elasticOut", "elasticInOut", "bounceIn", "bounceOut", "bounceInOut"],
+          "description": "The shape of the cross-fade (default linear)."
+        },
+        "when": {
+          "type": "string",
+          "description": "Condition over parameters and triggers, e.g. \"speed > 0.1 && (grounded || !falling)\"."
+        },
+        "onFinish": {
+          "type": "boolean",
+          "description": "Only once the clip that plays has ended."
+        },
+        "fade": {
+          "description": "Cross-fade in seconds (default 0.2), or its time with a curve and what it fades from.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "time": {
+                  "type": "number",
+                  "description": "Cross-fade in seconds (default 0.2)."
+                },
+                "curve": {
+                  "enum": ["linear", "quadIn", "quadOut", "quadInOut", "cubicIn", "cubicOut", "cubicInOut", "quartIn", "quartOut", "quartInOut", "quintIn", "quintOut", "quintInOut", "sineIn", "sineOut", "sineInOut", "expoIn", "expoOut", "expoInOut", "circIn", "circOut", "circInOut", "backIn", "backOut", "backInOut", "elasticIn", "elasticOut", "elasticInOut", "bounceIn", "bounceOut", "bounceInOut"],
+                  "description": "The shape of the cross-fade (default linear)."
+                },
+                "from": {
+                  "const": "frozen",
+                  "description": "Fade from the pose as it was, stopped."
+                }
+              }
+            }
+          ]
+        },
+        "sync": {
+          "type": "boolean",
+          "description": "The new state starts at the phase of the one it replaces, by their markers (default false)."
+        }
+      }
+    }
+  }
+}

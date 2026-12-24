@@ -1783,7 +1783,8 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
         // Every scene and prefab of the project, wherever it lives (scenes/, prefabs/, levels/...): the same files
         // scene.format formats (hidden folders, node_modules and a top-level build/ are skipped).
         std::vector<std::string> sceneFiles, prefabFiles, handFormatted;
-        std::set<std::string> namedClips;  // the clip files Animators name (checked with the project's *.anim.json)
+        std::set<std::string> namedClips;   // the clip files Animators name (checked with the project's *.anim.json)
+        std::set<std::string> namedGraphs;  // the same for their *.animgraph.json files
         for (const std::string& rel : project_scene_files())
             (ends_with(to_lower(rel), ".scene.json") ? sceneFiles : prefabFiles).push_back(rel);
         const std::vector<PrefabShape> prefabShapes = index_prefab_shapes(c, prefabFiles);
@@ -1815,8 +1816,10 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             if (!parsed.ok()) continue;  // load_scene_file already reported it
             const Json& j = parsed.value();
             validate_detail::check_animator_clips(rel, world, j, namedClips, c.report, c.importLimits);
+            validate_detail::check_animator_graphs(rel, world, j, namedGraphs, c.report, c.importLimits);
             validate_detail::check_ik3d(rel, world, j, c.report, c.importLimits);
             validate_detail::check_spring_bones(rel, world, j, c.report, c.importLimits);
+            validate_detail::check_bone_constraints(rel, world, j, c.report, c.importLimits);
             validate_detail::check_puppet2d(rel, world, j, c.report);
             if (j.is_object() && j.contains("settings"))
                 check_component_assets(c, rel, "/settings", "SceneSettings", j["settings"]);
@@ -1864,8 +1867,11 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
                 if (c.artRules) collect_art_use(prefabWorld, rel, c.artUse);
                 validate_detail::check_animator_clips(rel, prefabWorld, parsed.value(), namedClips, c.report,
                                                       c.importLimits);
+                validate_detail::check_animator_graphs(rel, prefabWorld, parsed.value(), namedGraphs, c.report,
+                                                       c.importLimits);
                 validate_detail::check_ik3d(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_spring_bones(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
+                validate_detail::check_bone_constraints(rel, prefabWorld, parsed.value(), c.report, c.importLimits);
                 validate_detail::check_puppet2d(rel, prefabWorld, parsed.value(), c.report);
                 // The prefab's own parts that repeat another prefab (the root is the prefab itself, not a copy).
                 const Json& pj = parsed.value();
@@ -1893,6 +1899,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
         note_hand_formatted(c.report, handFormatted);
         check_camera_tags(c);
         validate_detail::check_clip_files(namedClips, c.report);
+        validate_detail::check_anim_graph_files(namedGraphs, c.report);
         validate_detail::check_motion_db_files(c.report);
         assets_detail::check_sprite_textures(c.dir, c.spriteTextures, c.report.warnings);
         if (c.artRules) check_art_style(c.dir, c.spriteTextures, c.artUse, c.report.warnings);

@@ -13,6 +13,7 @@
 // systems that solve on top of the animated pose (update_ik2d, bones2d.h), then skinning / drawing, which only read.
 #pragma once
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,7 +35,9 @@ void sample_clip(const SkeletonAsset& skeleton, const AnimClip& clip, float time
 Pose blend_poses(const Pose& a, const Pose& b, float weight);
 // Writes the palettes of an Animator (palette, skinPalettes) from `pose`, a pose of the skeleton the Animator plays. The Animator's own
 // update does it with the clip's pose (kept in rt.pose); update_ik3d does it again with the IK-adjusted copy.
-void animator_apply_pose(Animator& animator, const Pose& pose);
+// `derived`: the pose starts from the one written before and is computed again from it (BoneConstraints, SpringBones), so
+// rt.baseSerial keeps naming that one.
+void animator_apply_pose(Animator& animator, const Pose& pose, bool derived = false);
 // Writes the morph weights of the Animator's current pose (rt.pose.weights) into the MorphWeights of entity `e` by name, adding the
 // component the first time there is one to write. The rule: a target some playing clip drives is written every step the pose is built;
 // a target the Animator wrote at its last step that no clip drives now (a cross-fade ended, another clip started without a fade, the
@@ -66,6 +69,10 @@ struct AnimationRateLimits {
 // the clock, and nothing it writes is saved or hashed. Run it once per step before update_animators.
 void update_animation_rates(World& world, const AnimationRateLimits& limits);
 
+// Builds now the pose a far or off-screen animator (rateByDistance) still owes: for a reader whose result must not depend
+// on where the camera is (BoneAttachment, entity.animator.boneTransform). Does nothing when the pose is current.
+void animator_catch_up(World& world, Entity e);
+
 // ---------------------------------------------------------------------------------------------------- the system --
 // Advances every active Animator by `dt` seconds (already multiplied by the time scale): state machine, clip time,
 // cross-fade, clip events (pushed to world.events().game), pose and palette.
@@ -85,14 +92,53 @@ Result<void> animator_trigger(World& world, Entity e, std::string_view name);
 // "duration", "loop"}] (a file that does not load has "error" instead of "duration").
 Result<Json> animator_clips(World& world, Entity e);
 
+// What the Animator is doing now (the command animator.state): the open states, what plays with its weight, the layers,
+// the parameters and the last transitions. Reads only.
+Result<Json> animator_describe(World& world, Entity e);
+
+// What animator_scrub poses.
+struct AnimatorScrub {
+    std::string state;               // a state path; "" = the one that plays, else the start state
+    std::optional<float> time;       // seconds into it; none = the time it has
+    Json values = Json::object();    // parameters that differ from the Animator's
+    std::vector<std::string> bones;  // glTF: bones whose position (model space) the result lists
+};
+// What the Animator shows at a time, evaluated on a copy of it: no event fires, the entity does not move and the world
+// stays as it was.
+Result<Json> animator_scrub(World& world, Entity e, const AnimatorScrub& request);
+
 // 2D clips only (an Animator with `clips` and no glTF model):
 // Poses the entity as clip `clip` is at `time` seconds (clamped to the clip) and leaves the Animator paused there. A
 // later play() or an assignment to `clip` plays on.
 Result<void> animator_sample(World& world, Entity e, std::string_view clip, float time);
-// Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first pose.
-Result<void> animator_set_layer_weight(World& world, Entity e, std::string_view layer, float weight);
-// Plays `clip` on the layer (which has a plain `clip`, no `states`), cross-fading over `fadeSeconds`; "" empties the layer.
+
+// Aim offsets (anim3d.aim_offset): the yaw and pitch from a bone of the character to a world point, put into two
+// parameters of the Animator.
+struct AnimAim {
+    float yawMin = -90.0f, yawMax = 90.0f;      // degrees the yaw stays in, positive to the character's left (+X)
+    float pitchMin = -60.0f, pitchMax = 60.0f;  // degrees the pitch stays in, positive up
+    float speed = 360.0f;                       // degrees per second the parameters move at most; 0: at once
+    std::string yawParam = "aimYaw", pitchParam = "aimPitch";
+    std::string from = "head";  // the bone or role the angles are measured from, at its rest place
+};
+// Moves the two parameters one step of `dt` seconds towards `point` and returns them (yaw, pitch). A point behind the
+// character keeps the side it was aiming at. Changes nothing when it fails.
+Result<Vec2> animator_aim(World& world, Entity e, Vec3 point, const AnimAim& aim, float dt);
+
+// Layers (2D and glTF):
+// Sets the weight (0..1) of the layer called `layer`. Weight 0 stops the layer, a rising weight starts it from its first
+// pose. A layer of a glTF Animator takes the weight at once, or over `fadeSeconds` (2D layers refuse one).
+Result<void> animator_set_layer_weight(World& world, Entity e, std::string_view layer, float weight,
+                                       float fadeSeconds = 0.0f);
+// How playLayer of a glTF Animator plays its clip.
+struct AnimLayerPlay {
+    bool once = false;      // play it once (from its start, even if it is already playing) and then fade back
+    float fadeOut = -1.0f;  // seconds of that fade; < 0: the same as the fade in
+};
+// Plays `clip` on the layer (which has no `states`; one with them takes the path of a state), cross-fading over
+// `fadeSeconds`; "" empties the layer. On a glTF Animator, a layer that plays nothing fades in from the pose below, and
+// after `once` the layer goes back to the clip or blend it declares, or fades out when it declares none.
 Result<void> animator_play_layer(World& world, Entity e, std::string_view layer, std::string_view clip,
-                                 float fadeSeconds);
+                                 float fadeSeconds, const AnimLayerPlay& options = {});
 
 }  // namespace fa

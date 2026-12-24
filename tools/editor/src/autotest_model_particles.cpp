@@ -764,6 +764,23 @@ void Editor::at_section_O3(AtScript& at) {
             anim3d_.newEventFeel.clear();
         });
 
+        // ---- sync markers: the walk's contacts stand for them until Detect writes them; a drag in the lane moves one
+        wait_until([this] { return at_visible("a3:marker:detect") && at_shown("a3:marker:0:mark"); });
+        step(2, [this, os] {
+            at_check(anim3d_.model->markers_derived() && anim3d_.model->markers().size() >= 2,
+                     "the marker lane shows the marks the walk's foot contacts stand for");
+            os->undo = undo_depth();
+        });
+        click("a3:marker:detect");
+        wait_until([this, os, settled] { return settled() && undo_depth() == os->undo + 1; });
+        step(3, [this] {
+            at_check(!anim3d_.model->markers_derived() && !anim3d_.model->clip()->markers.empty(),
+                     "Detect wrote them into the clip");
+        });
+        step(2, [this] { undo(); });
+        wait_until([this, os, settled] { return settled() && undo_depth() == os->undo; });
+        step(3, [this] { at_check(anim3d_.model->markers_derived(), "Undo took them back out"); });
+
         // ---- the filmstrip and the weights
         click("a3:filmstrip");
         wait_until([this] { return anim3d_.film.tex.view != 0 || !anim3d_.film.error.empty(); });
@@ -952,6 +969,32 @@ void Editor::at_section_O3(AtScript& at) {
         step(3, [this] {
             at_check(stdfs::exists(projectDir_ + "/anim/hero_idle.anim.json"), "Redo wrote it again and opened it");
         });
+
+        // ---- hundreds of bones: the list draws the lines in view, under chain headings, and filters by name
+        step(3, [this, dir] {
+            const std::string rigJson = dir + "/hero.rig.json";
+            const Json chainArgs =
+                Json::object({{"path", rigJson}, {"part", "head"}, {"from", "head"}, {"segments", 16}, {"count", 30}});
+            const CommandResult r = engine_->commands().call("rig.add_chain", chainArgs);
+            after_command("rig.add_chain", chainArgs, r);
+            at_check(r.ok, "rig.add_chain worked: " + (r.ok ? std::string() : command_error_text(r.error)));
+            at_check(anim3d_.model->set_rig(rigJson), "the panel posed the rig with the long chains");
+        });
+        step(3, [this] {
+            const std::vector<Anim3DBoneRow> rows = anim3d_.model->rows();
+            const std::vector<std::string> chains = anim3d_.model->chain_names();
+            at_check(rows.size() > 480 && !chains.empty(), "...which has hundreds of bones in chains");
+            at_check(at_visible("a3:bone:root") && !rows.empty() && !at_visible("a3:bone:" + rows.back().name),
+                     "...and the list draws the lines in view only");
+            anim3d_.boneFilter = rows.empty() ? std::string() : rows.back().name;
+        });
+        step(3, [this] {
+            const std::vector<Anim3DBoneRow> rows = anim3d_.model->rows();
+            at_check(!rows.empty() && at_shown("a3:bone:" + rows.back().name) && !at_visible("a3:bone:root"),
+                     "the filter leaves the bones whose name holds its text");
+        });
+        snap("editor_anim3d_bones_500.png");
+        step(2, [this] { anim3d_.boneFilter.clear(); });
 
         step(2, [this, dir] {
             FA_INFO("autotest", "3D animation panel: {} pictures drawn, {} edits sent", anim3d_.renderCount,

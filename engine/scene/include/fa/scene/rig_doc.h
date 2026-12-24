@@ -26,11 +26,11 @@ namespace fa {
 
 inline constexpr const char* kRigDocFormat = "factoria.rig/1";
 inline constexpr const char* kRigDocSuffix = ".rig.json";
-// The most bones of a GENERATED rig (a rig document: rig.fit, rig.skin, rig.bake). It is the limit of rigs, not of skins: an imported skin
-// may have up to kSkinMaxJoints joints (fa/scene/skeleton.h). No template needs more, and rig.skin's work grows with bones x vertices.
-inline constexpr std::size_t kRigMaxBones = 128;
+// The most bones of a GENERATED rig (a rig document: rig.fit, rig.skin, rig.bake): as many as one skin of the renderer holds
+// (kSkinMaxJoints, fa/scene/skeleton.h).
+inline constexpr std::size_t kRigMaxBones = 512;
 // The size of the bone sets the skin computation works with (RigBoneSet, rig_skin.cpp). It is larger than kRigMaxBones or equal to it.
-inline constexpr std::size_t kRigBoneCapacity = 128;
+inline constexpr std::size_t kRigBoneCapacity = 512;
 using RigBoneSet = std::bitset<kRigBoneCapacity>;  // a set of bones by index (which bones a part's vertices may follow)
 // What a chain may have: segments per chain and chains per `count` (a skirt, the width of a cape).
 inline constexpr int kRigChainMaxSegments = 16;
@@ -102,6 +102,22 @@ int rig_chain_bone_count(const RigChain& chain);
 // The bone of strand `strand` (0-based), segment `segment` (1-based) of the chain: `<name>_<strand>_<segment>`, plus `_l` or `_r` (`side`) when it mirrors.
 std::string rig_chain_bone_name(const RigChain& chain, int strand, int segment, char side = 0);
 
+// A named place on the rig for things to hang from (BoneAttachment, docs/animation/ANIMATION_3D_ATTACH.md): `offset`,
+// `rotation` (degrees) and `scale` from the head of `bone`. rig.bake writes it as a node with no joint under that bone, with
+// the extras {"socket": true}. `rig.add_socket` records one.
+struct RigSocket {
+    std::string name;
+    std::string bone;
+    Vec3 offset{0, 0, 0};
+    Vec3 rotation{0, 0, 0};
+    Vec3 scale{1, 1, 1};
+    std::string pointer;  // "/sockets/0": where the document says it
+};
+// The most sockets of one rig document.
+inline constexpr std::size_t kRigMaxSockets = 64;
+// 1 to 48 characters: lowercase letters, digits and underscores, starting with a letter.
+bool is_valid_socket_name(const std::string& name);
+
 struct RigDoc {
     std::string doc;    // what the rig is for
     std::string model;  // the model document it fits, project-relative (*.model.json)
@@ -118,6 +134,7 @@ struct RigDoc {
     std::vector<RigGenericBone> bones;  // generic only
     std::vector<RigChain>
         chains;  // chains of swinging bones added with rig.add_chain (empty = the template's bones only)
+    std::vector<RigSocket> sockets;  // named places for things to hang from
     int optionInt(std::string_view key, int fallback) const;
     std::string optionString(std::string_view key, std::string_view fallback) const;
     bool optionBool(std::string_view key, bool fallback) const;

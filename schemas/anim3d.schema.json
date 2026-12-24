@@ -55,6 +55,13 @@
       "default": 0,
       "description": "Model units per second the ground moves under a planted foot (stride length times cadence for a generated gait). 0 = in place."
     },
+    "groundHeading": {
+      "type": "number",
+      "minimum": -360,
+      "maximum": 360,
+      "default": 0,
+      "description": "Degrees: the direction the character travels at groundSpeed, in the model's frame. 0 forward (+Z), 90 to its left (+X), 180 backward, -90 to its right. A planted foot moves the opposite way."
+    },
     "tracks": {
       "type": "array",
       "description": "The animated bone channels. Two tracks may not drive the same bone channel.",
@@ -76,9 +83,44 @@
         "$ref": "#/$defs/contact"
       }
     },
+    "markers": {
+      "type": "array",
+      "description": "Sync markers: a blend state with `sync` lines its clips up by the names they share (docs/animation/ANIMATION_GRAPH.md, \"Blend states\"). Without markers the contacts of the feet count as footL and footR.",
+      "items": {
+        "$ref": "#/$defs/marker"
+      }
+    },
     "generated": {
       "type": "object",
       "description": "What anim3d.generate made the clip from: {kind, params}. Informational; edit the tracks freely."
+    },
+    "additive": {
+      "type": "object",
+      "description": "Marks an additive clip: its keys are differences from a reference pose, not a pose. Rotation = reference * key, translation = reference + key, scale = reference + rest * (key - 1), a morph weight = reference + key. An additive Animator layer adds them as they are; played as an ordinary clip it shows the differences over the rest pose.",
+      "additionalProperties": false,
+      "required": ["reference"],
+      "properties": {
+        "reference": {
+          "description": "The pose the differences were taken from: \"rest\" (the rest pose), \"first\" (the first frame of `source`) or {clip, time}.",
+          "oneOf": [
+            { "enum": ["first", "rest"] },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["clip"],
+              "properties": {
+                "clip": { "type": "string", "minLength": 1, "description": "The clip file the reference pose is taken from." },
+                "time": { "type": "number", "minimum": 0, "description": "The second of that clip the pose is taken at (default 0)." }
+              }
+            }
+          ]
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The clip file the differences were taken of; with \"first\", also where the reference pose is."
+        }
+      }
     }
   },
   "$defs": {
@@ -276,6 +318,10 @@
               }
             ]
           }
+        },
+        "blend": {
+          "const": "all",
+          "description": "In a blend state only the heaviest clip fires its events; \"all\" fires this one from any clip that weighs more than 0.01."
         }
       },
       "anyOf": [
@@ -314,6 +360,26 @@
           "type": "number",
           "minimum": 0,
           "description": "Seconds where it ends. Less than `from` = the stance wraps through the end of a looping clip."
+        }
+      }
+    },
+    "marker": {
+      "type": "object",
+      "required": [
+        "name",
+        "time"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The moment it marks, the same name in every clip that is lined up by it: \"footL\", \"footR\"."
+        },
+        "time": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Seconds from the start of the clip."
         }
       }
     },

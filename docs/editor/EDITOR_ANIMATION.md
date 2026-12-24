@@ -140,6 +140,8 @@ at the macOS CI window size too (`FA_EDITOR_AUTOTEST_SIZE=1024x642`). It is in t
 
 ## Animation panel
 
+Its **Graph** tab, the diagram of an animation graph, has its own page: [Animation graph](EDITOR_ANIMATION_GRAPH.md).
+
 View > Animation (a tab next to Console; the View menu reopens it) edits the 2D clips of an entity's `Animator`
 (`*.anim.json`, [ANIMATION.md](../ANIMATION.md), "2D clips"). Select the entity that has the Animator, or any part below it: the
 panel edits the nearest `Animator` up the tree and keeps it while you select other parts of the same character. An entity with
@@ -218,6 +220,7 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   small form (part, start bone, bones, name) that calls `rig.add_chain` on the rig's `*.rig.json` and reads the rig again.
   **Filmstrip** with the toggle on calls `anim3d.preview` with `springs`.
 - **Picking a bone.** Click its row in the bone list (the number is how many keys the clip has on it) or its joint in the viewport.
+  **Filter bones...** over the list leaves the bones whose name holds the text (either case), so one is found in a rig of hundreds.
 - **Rotate tool.** The picked bone gets three rings (X red, Y green, Z blue) about the axes of its parent's frame, the frame its
   rotation numbers are measured in; a root bone, and any bone the clip gives a position track, gets arrows (a translation) too. Drag a ring and the model follows live. Letting go
   writes ONE key at the playhead (`anim3d.set_keys`) and selects it: one undo step however long the drag. Esc during the drag drops it.
@@ -230,6 +233,11 @@ menu to pose it with a different baked `*.rig.glb`). Nothing here needs a scene 
   nothing), as a starting point for a later edit. **Mirror pose** (`anim3d.mirror_pose`) keys the pose at the playhead mirrored
   left/right: *swap* exchanges both sides, *left to right* and *right to left* copy one side onto the other; **to** keys the result
   at another time, which is how the second half of a walk is made from the first.
+- **Sync markers.** The lane under the events holds the clip's sync markers (`footL`, `footR`: when each foot lands,
+  [ANIMATION_3D_BLEND.md](../animation/ANIMATION_3D_BLEND.md)). Click one to pick it, drag to move it, double click the lane to
+  add one, Delete removes the picked one. Markers that only stand for the foot contacts are drawn faint; the first edit writes
+  the whole list to the clip. The **Sync markers** section of the inspector renames, retimes, adds and removes them, and
+  **Detect** finds them in the motion (it needs the rig). Each edit is one `anim3d.sync_markers` call and one undo step.
 - **Dopesheet.** The ruler, a lane for the clip's events and one row per bone and channel (`rot`, `pos`, `scl`, and `shape` for a morph target) under the
   bone list's order. Click a key to pick it (Shift-click adds or removes), drag to move the picked keys (one `anim3d.move_keys`, one
   undo step; a move past the end lengthens the clip), Delete or **Delete keys** removes them. The interpolation menu (**linear**,

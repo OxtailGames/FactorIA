@@ -1,12 +1,15 @@
 #include "fa/scene/world.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <format>
 #include <mutex>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include "component_pool.h"
 #include "fa/core/log.h"
@@ -61,6 +64,39 @@ void decompose(const Mat4& m, Vec3& position, Vec3& euler, Vec3& scale) {
     euler = euler_from_rotation(rot);
 }
 
+Mat4 compose_bone_frame(const Mat4& target, const World::BoneFrame& f, const FeelPose* pose) {
+    Vec3 offset = f.offset, rotation = f.rotation, scale = f.scale;
+    if (pose) {  // the visual pose of game feel moves the attached entity about its place
+        offset = offset + pose->position;
+        rotation = rotation + pose->rotation;
+        scale = scale * pose->scale;
+    }
+    const Mat4 bone = target * f.bone;
+    if (f.inheritScale) return bone * Mat4::trs(offset, rotation, scale);
+    // The place keeps the bone's scale (the hand of a giant is far from its wrist); the axes lose it.
+    Mat4 m = bone * Mat4::trs(offset, rotation, {1.0f, 1.0f, 1.0f});
+    Vec3 x{m.at(0, 0), m.at(0, 1), m.at(0, 2)}, y{m.at(1, 0), m.at(1, 1), m.at(1, 2)},
+        z{m.at(2, 0), m.at(2, 1), m.at(2, 2)};
+    // A bone scaled to nothing (to hide a hand) has no axes to keep: the turn is then the target's, without the bone's.
+    if (length(x) < kEpsilon || length(y) < kEpsilon || length(z) < kEpsilon) {
+        const Mat4 t = target * Mat4::trs(offset, rotation, {1.0f, 1.0f, 1.0f});
+        x = {t.at(0, 0), t.at(0, 1), t.at(0, 2)};
+        y = {t.at(1, 0), t.at(1, 1), t.at(1, 2)};
+        z = {t.at(2, 0), t.at(2, 1), t.at(2, 2)};
+    }
+    const bool mirrored = dot(cross(x, y), z) < 0.0f;
+    x = normalize(x);
+    y = normalize(y - x * dot(x, y));
+    const Vec3 third = mirrored ? cross(y, x) : cross(x, y);
+    const Vec3 axes[3] = {x * scale.x, y * scale.y, third * scale.z};
+    for (int i = 0; i < 3; ++i) {
+        m.at(i, 0) = axes[i].x;
+        m.at(i, 1) = axes[i].y;
+        m.at(i, 2) = axes[i].z;
+    }
+    return m;
+}
+
 }  // namespace
 
 struct World::Impl {
@@ -69,6 +105,7 @@ struct World::Impl {
         bool alive = false;
         bool pending = false;
         bool pendingTree = false;  // pending, or an ancestor is: what pending_destroy() answers (set by destroy())
+        bool onBone = false;       // boneFrames has an entry for it: most entities answer without a lookup
         Entity parent;
         std::vector<Entity> children;
         std::uint64_t revision = 0;  // World::entity_revision: a value of `revClock`, see world.h
@@ -104,6 +141,44 @@ struct World::Impl {
     // World::ui_layout_offset: entity bits -> where the UI layout put the entity. Written on the main thread only.
     std::unordered_map<std::uint64_t, Vec2> layoutOffsets;
     std::unordered_map<std::uint64_t, UiMotionPose> motionPoses;  // World::ui_motion_pose
+    // World::set_bone_frame: entity bits -> its frame, and target index -> the entities that hang from it.
+    std::unordered_map<std::uint64_t, BoneFrame> boneFrames;
+    std::unordered_map<std::uint32_t, std::vector<Entity>> boneDependents;
+
+    const BoneFrame* bone_frame_of(Entity e) const {
+        if (!slots[e.index].onBone) return nullptr;
+        const auto it = boneFrames.find(e.bits());
+        return it == boneFrames.end() ? nullptr : &it->second;
+    }
+    Entity transform_parent(Entity e) const {
+        if (const BoneFrame* f = bone_frame_of(e)) return f->target;
+        return slots[e.index].parent;
+    }
+    void drop_bone_frame(Entity e) {
+        const auto it = boneFrames.find(e.bits());
+        if (it == boneFrames.end()) return;
+        if (const auto d = boneDependents.find(it->second.target.index); d != boneDependents.end()) {
+            std::erase(d->second, e);
+            if (d->second.empty()) boneDependents.erase(d);
+        }
+        boneFrames.erase(it);
+        slots[e.index].onBone = false;
+        dirty_world(e);
+    }
+    // After the parent or the target of `e` changed: when its matrix now depends on itself, the frames on that loop are
+    // dropped (the hierarchy alone has no loop, so there is at least one).
+    void break_bone_cycle(Entity e) {
+        if (boneFrames.empty()) return;
+        std::vector<Entity> path{e};
+        for (Entity cur = transform_parent(e); !cur.is_null() && path.size() <= slots.size();
+             cur = transform_parent(cur)) {
+            if (cur == e) {
+                for (Entity x : path) drop_bone_frame(x);
+                return;
+            }
+            path.push_back(cur);
+        }
+    }
 
     std::vector<Slot> slots;
     std::vector<std::uint32_t> freeIndices;
@@ -157,6 +232,10 @@ struct World::Impl {
         auto visit_children = [&](std::uint32_t i) {
             for (Entity c : slots[i].children)
                 if (hstate[c.index].v.load(std::memory_order_relaxed) & bit) stack.push_back(c.index);
+            if (bit != kWorldValid || boneDependents.empty()) return;  // what hangs from a bone of `i` follows it too
+            if (const auto d = boneDependents.find(i); d != boneDependents.end())
+                for (Entity c : d->second)
+                    if (hstate[c.index].v.load(std::memory_order_relaxed) & bit) stack.push_back(c.index);
         };
         visit_children(idx);
         while (!stack.empty()) {
@@ -201,14 +280,18 @@ struct World::Impl {
         std::lock_guard<SpinLock> lock(hlock);
         hchain.clear();
         Entity cur = e;
-        for (; !cur.is_null(); cur = slots[cur.index].parent) {
+        for (; !cur.is_null(); cur = transform_parent(cur)) {
             if (hstate[cur.index].v.load(std::memory_order_acquire) & kWorldValid) break;
             hchain.push_back(cur);
         }
         const Mat4* base = cur.is_null() ? nullptr : &hworld[cur.index];
         for (auto it = hchain.rbegin(); it != hchain.rend(); ++it) {
-            Mat4 local = local_matrix(*it);
-            hworld[it->index] = base ? *base * local : local;
+            if (const BoneFrame* f = bone_frame_of(*it)) {
+                hworld[it->index] = compose_bone_frame(base ? *base : Mat4::identity(), *f, nullptr);
+            } else {
+                const Mat4 local = local_matrix(*it);
+                hworld[it->index] = base ? *base * local : local;
+            }
             hstate[it->index].v.fetch_or(kWorldValid, std::memory_order_release);
             base = &hworld[it->index];
         }
@@ -232,6 +315,23 @@ struct World::Impl {
                                          std::memory_order_release);
         }
         return value;
+    }
+
+    // What hangs from a bone of something disabled is disabled too, like the children of a disabled parent. Outside the
+    // cache: the chain of `e` and the chains of the targets of the attachments on it, each target looked at once (targets
+    // and parents together may loop, which the places alone cannot).
+    bool targets_active(Entity e) const {
+        std::array<Entity, 32> todo{e};
+        std::size_t count = 1;
+        for (std::size_t next = 0; next < count; ++next)
+            for (Entity x = todo[next]; !x.is_null(); x = slots[x.index].parent) {
+                const BoneFrame* f = bone_frame_of(x);
+                if (!f || !alive(f->target)) continue;
+                if (!active_cached(f->target)) return false;
+                const auto end = todo.begin() + std::ptrdiff_t(count);
+                if (count < todo.size() && std::find(todo.begin(), end, f->target) == end) todo[count++] = f->target;
+            }
+        return true;
     }
 };
 
@@ -361,6 +461,14 @@ void World::destroy_immediate(Entity e) {
             if (p) p->remove(x);
         d.layoutOffsets.erase(x.bits());
         d.motionPoses.erase(x.bits());
+        d.drop_bone_frame(x);
+        if (const auto dep = d.boneDependents.find(x.index); dep != d.boneDependents.end()) {
+            const std::vector<Entity> hanging = dep->second;  // they stay at their parents
+            for (Entity h : hanging) {
+                d.drop_bone_frame(h);
+                d.break_bone_cycle(h);
+            }
+        }
         s.alive = false;
         s.pending = false;
         s.pendingTree = false;
@@ -423,7 +531,9 @@ void World::set_origin(const DVec3& origin) {
         for (const auto& [id, cb] : originObservers_) cb(change);
 }
 
-bool World::active_in_hierarchy(Entity e) const { return alive(e) && impl_->active_cached(e); }
+bool World::active_in_hierarchy(Entity e) const {
+    return alive(e) && impl_->active_cached(e) && (impl_->boneFrames.empty() || impl_->targets_active(e));
+}
 
 void World::set_active(Entity e, bool active) {
     if (!alive(e)) return;
@@ -647,6 +757,17 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     }
     Mat4 oldWorld;
     if (keepWorldTransform) oldWorld = world_matrix(child);
+    // Being let go (its BoneAttachment disabled or removed, the place on the bone not yet dropped): "keep the world" keeps
+    // the place it has on the bone, so the frame goes now and the Transform takes it over, whatever the parent.
+    bool letGo = false;
+    if (keepWorldTransform && d.bone_frame_of(child)) {
+        const BoneAttachment* a = std::as_const(*this).get<BoneAttachment>(child);
+        letGo = !a || !a->enabled;
+        if (letGo) {
+            d.drop_bone_frame(child);
+            interp_teleport(child);  // its Transform was not where it stood: nothing to blend from
+        }
+    }
 
     Entity oldParent = d.slots[child.index].parent;
     std::ptrdiff_t oldPos = -1;  // where the child stood among its old parent's children
@@ -656,6 +777,7 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
         sib.erase(std::remove(sib.begin(), sib.end(), child), sib.end());
     }
     d.slots[child.index].parent = parent;
+    d.break_bone_cycle(child);  // a target that moved under what hangs from it
     std::ptrdiff_t newPos = -1;
     if (!parent.is_null()) {
         auto& sib = d.slots[parent.index].children;
@@ -673,13 +795,14 @@ void World::set_parent(Entity child, Entity parent, bool keepWorldTransform, int
     // Only a move to ANOTHER parent changes where the child is. Re-inserting under the same parent (reordering the
     // children of a Panel, scene.set_parent with an index) leaves the layout offset and the Transform alone: the world
     // does not change.
-    if (oldParent == parent) return;
+    if (oldParent == parent && !letGo) return;
+    if (letGo) bump_revision(child);
     // The layout's placement belongs to the old parent: drop it now, so world_position is not stale until the next
     // layout pass (a new Panel parent gives the child a new offset on that pass). With keepWorldTransform the world
     // matrix computed above held the placement too, so the whole of it goes into the local position below.
     set_ui_layout_offset(child, {0.0f, 0.0f});
 
-    if (keepWorldTransform) {
+    if (keepWorldTransform && !d.bone_frame_of(child)) {  // on a bone the Transform does not place it: it is left alone
         Mat4 parentWorld = parent.is_null() ? Mat4::identity() : world_matrix(parent);
         Mat4 local = parentWorld.inverse() * oldWorld;
         auto* t = static_cast<Transform*>(d.transformPool->get(child));
@@ -744,7 +867,7 @@ Mat4 World::drawn_matrix(Entity e, bool blended) const {
     std::vector<Entity> longChain;
     std::size_t n = 0;
     bool anyPose = false;
-    for (Entity cur = e; !cur.is_null(); cur = impl_->slots[cur.index].parent) {
+    for (Entity cur = e; !cur.is_null(); cur = impl_->transform_parent(cur)) {
         anyPose = anyPose || feel_.pose_of(cur) != nullptr || (ip && ip->pose_of(cur) != nullptr);
         if (n < kInline) {
             inlineChain[n] = cur;
@@ -756,11 +879,15 @@ Mat4 World::drawn_matrix(Entity e, bool blended) const {
     }
     if (!anyPose) return world_matrix(e);
     const Entity* chain = n <= kInline ? inlineChain : longChain.data();
-    Mat4 m;
+    Mat4 m = Mat4::identity();
     bool first = true;
     for (std::size_t k = n; k-- > 0;) {
-        const Mat4 local = drawn_local(chain[k], ip);
-        m = first ? local : m * local;
+        if (const BoneFrame* f = impl_->bone_frame_of(chain[k])) {
+            m = compose_bone_frame(m, *f, feel_.pose_of(chain[k]));
+        } else {
+            const Mat4 local = drawn_local(chain[k], ip);
+            m = first ? local : m * local;
+        }
         first = false;
     }
     return m;
@@ -773,6 +900,54 @@ Mat4 World::drawn_local(Entity e, const InterpState* ip) const {
         return Mat4::trs(impl_->effective_position(e, t->position + p->position), t->rotation + p->rotation,
                          {t->scale.x * p->scale.x, t->scale.y * p->scale.y, t->scale.z * p->scale.z});
     return Mat4::trs(impl_->effective_position(e, t->position), t->rotation, t->scale);
+}
+
+Entity World::transform_parent(Entity e) const { return alive(e) ? impl_->transform_parent(e) : kNullEntity; }
+
+bool World::set_bone_frame(Entity e, const BoneFrame& frame) {
+    if (!alive(e)) return false;
+    Impl& d = *impl_;
+    bool cycle = !alive(frame.target) || frame.target == e;
+    std::size_t depth = 0;
+    for (Entity cur = frame.target; !cycle && !cur.is_null() && depth <= d.slots.size(); ++depth) {
+        cur = d.transform_parent(cur);
+        cycle = cur == e;
+    }
+    if (cycle) {
+        d.drop_bone_frame(e);
+        return false;
+    }
+    const auto it = d.boneFrames.find(e.bits());
+    if (it != d.boneFrames.end() && it->second.target == frame.target) {
+        BoneFrame& o = it->second;
+        if (std::memcmp(o.bone.m, frame.bone.m, sizeof o.bone.m) == 0 && o.offset == frame.offset &&
+            o.rotation == frame.rotation && o.scale == frame.scale && o.inheritScale == frame.inheritScale)
+            return true;  // the same place: the cached matrices stay
+        o = frame;
+    } else {
+        d.drop_bone_frame(e);
+        d.boneFrames.emplace(e.bits(), frame);
+        d.slots[e.index].onBone = true;
+        d.boneDependents[frame.target.index].push_back(e);
+    }
+    d.dirty_world(e);
+    return true;
+}
+
+void World::clear_bone_frame(Entity e) {
+    if (!alive(e)) return;
+    impl_->drop_bone_frame(e);
+    impl_->break_bone_cycle(e);
+}
+
+const World::BoneFrame* World::bone_frame(Entity e) const { return alive(e) ? impl_->bone_frame_of(e) : nullptr; }
+
+std::vector<Entity> World::bone_frame_entities() const {
+    std::vector<Entity> out;
+    out.reserve(impl_->boneFrames.size());
+    for (const auto& [bits, f] : impl_->boneFrames) out.push_back(Entity::from_bits(bits));
+    std::sort(out.begin(), out.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
+    return out;
 }
 
 Mat4 World::drawn_local_matrix(Entity e, bool blended) const {
@@ -921,6 +1096,10 @@ void World::remove_observer(int id) {
     o.erase(std::remove_if(o.begin(), o.end(), [&](auto& p) { return p.first == id; }), o.end());
     auto& r = impl_->removalObservers;
     r.erase(std::remove_if(r.begin(), r.end(), [&](const auto& p) { return p.id == id; }), r.end());
+}
+
+void decompose_trs(const Mat4& m, Vec3& position, Vec3& eulerDeg, Vec3& scale) {
+    decompose(m, position, eulerDeg, scale);
 }
 
 }  // namespace fa

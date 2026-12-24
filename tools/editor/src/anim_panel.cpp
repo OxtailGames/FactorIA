@@ -77,12 +77,18 @@ void Editor::draw_animation_panel() {
         ImGui::SetNextWindowDockID(console->DockId, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowSize(ImVec2(980, 340), ImGuiCond_FirstUseEver);
     anim3d_prepare_window();
+    anim_graph_panel().prepare_window();
     if (!ImGui::Begin("Animation", &showAnimation_)) {
         ImGui::End();
         return;
     }
     AnimUi& u = anim_;
     const bool mode3d = draw_animation_mode_row();
+    if (anim_graph_panel().shown) {  // the animation graph (anim_graph_panel.cpp)
+        anim_graph_panel().draw();
+        ImGui::End();
+        return;
+    }
     draw_motion_debug_section(mode3d);  // motion_debug.cpp: the selected entity's MotionMatcher, when it has one
     if (mode3d) {                       // the 3D bone clips (anim3d_panel.cpp)
         draw_animation_panel_3d();

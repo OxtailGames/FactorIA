@@ -107,7 +107,8 @@ rest pose. A cross-fade to a clip that leaves a channel out lerps to that rest v
 
 ### Layers
 
-`layers` play more clips on top of the main one, each with a weight and, optionally, a mask that limits it to some parts:
+`layers` play more clips on top of the main one, each with a weight and, optionally, a mask that limits it to some parts
+(skinned glTF models have [layers with bone masks](ANIMATION_3D_LAYERS.md)):
 
 ```json
 "Animator": {
@@ -340,7 +341,7 @@ run while `time.scale` is 0. Headless runs animate exactly as windowed ones.
 The result is `Animator::skinPalettes` (`components.h`): per skin of the model, one skinning matrix per joint, in the glTF's
 model space (`jointGlobal * inverseBindMatrix`); `Animator::palette` is the first one. Entities without a skin or rigid
 part keep empty palettes. `skeleton.h` reads the rig (`load_skeleton`: nodes, skins, clips, and the
-`JOINTS_0`/`WEIGHTS_0` of every skinned primitive) and `animation.h` samples clips (`sample_clip`, `blend_poses`,
+`JOINTS_n`/`WEIGHTS_n` of every skinned primitive) and `animation.h` samples clips (`sample_clip`, `blend_poses`,
 `skin_palette`), both testable without a GPU. LINEAR, STEP and CUBICSPLINE samplers are supported; morph-target weights
 are not read yet (the targets themselves are imported with the model: `MorphWeights`).
 
@@ -365,7 +366,7 @@ the first fixed step there is no palette yet and the model shows in its bind pos
   joint, so no vertex uniform limit of WebGL2/GLES3 applies). A vertex holds its joint indices in 9 bits (the low 8 in the
   joint byte, the ninth in the sign of the weight), so it is as large as it was: 20 bytes. Over the limit the model is drawn
   in bind pose and a warning says so; so is a GPU that cannot sample RGBA32F in the vertex stage. Rigs that FactorIA
-  generates (`rig.fit`, `rig.skin`) keep their own limit of 128 bones.
+  generates (`rig.fit`, `rig.skin`) have the same limit of 512 bones.
 - Shadows follow the animation (the shadow pass uses the same palette).
 - Each animated model is its own draw (a palette per entity): skinned entities never join an instanced batch, even with
   the same model. Many static copies of a model (no Animator) still instance.

@@ -9,6 +9,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/strings.h"
+#include "fa/scene/skeleton.h"
 #include "rig_skin_internal.h"
 
 namespace fa {
@@ -41,27 +42,31 @@ SkinModel make_skin_model(const MeshData& mesh) {
 
 std::vector<std::uint8_t> bone_hops(const RigFit& fit) {
     const std::size_t n = fit.bones.size();
-    std::vector<std::uint8_t> out(n * n, 0);
-    std::vector<int> depth(n, 0);
+    // one walk of the tree from every bone: n * n in all, whatever its shape; bones of two trees stay 255 apart
+    std::vector<std::vector<std::size_t>> near(n);
     for (std::size_t i = 0; i < n; ++i)
-        depth[i] = fit.bones[i].parentIndex >= 0 ? depth[std::size_t(fit.bones[i].parentIndex)] + 1 : 0;
-    for (std::size_t a = 0; a < n; ++a)
-        for (std::size_t b = 0; b < n; ++b) {
-            int x = int(a), y = int(b), hops = 0;
-            while (x != y) {
-                if (depth[std::size_t(x)] >= depth[std::size_t(y)]) {
-                    x = fit.bones[std::size_t(x)].parentIndex;
-                } else {
-                    y = fit.bones[std::size_t(y)].parentIndex;
-                }
-                ++hops;
-                if (x < 0 || y < 0) {
-                    hops = 255;
-                    break;
-                }
-            }
-            out[a * n + b] = std::uint8_t(std::min(hops, 255));
+        if (const int p = fit.bones[i].parentIndex; p >= 0) {
+            near[i].push_back(std::size_t(p));
+            near[std::size_t(p)].push_back(i);
         }
+    std::vector<std::uint8_t> out(n * n, 255);
+    std::vector<std::size_t> queue;
+    std::vector<char> seen(n);
+    for (std::size_t a = 0; a < n; ++a) {
+        std::fill(seen.begin(), seen.end(), char(0));
+        queue.assign(1, a);
+        seen[a] = 1;
+        out[a * n + a] = 0;
+        for (std::size_t q = 0; q < queue.size(); ++q) {
+            const std::size_t x = queue[q];
+            for (const std::size_t y : near[x])
+                if (!seen[y]) {
+                    seen[y] = 1;
+                    out[a * n + y] = std::uint8_t(std::min(int(out[a * n + x]) + 1, 255));
+                    queue.push_back(y);
+                }
+        }
+    }
     return out;
 }
 
@@ -194,12 +199,15 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         plan.mask = m;
         plans.push_back(plan);
     }
-    auto plan_of_sub = [&](std::uint32_t sub) -> PartPlan& {
-        const std::string& name = model.partNames[sub];
-        for (PartPlan& p : plans)
-            if (p.name == name) return p;
-        return plans[0];
-    };
+    // found once: the loops below ask for the plan of every vertex
+    std::vector<std::size_t> planOfSub(model.partNames.size(), 0);
+    for (std::size_t s = 0; s < model.partNames.size(); ++s)
+        for (std::size_t i = 0; i < plans.size(); ++i)
+            if (plans[i].name == model.partNames[s]) {
+                planOfSub[s] = i;
+                break;
+            }
+    auto plan_of_sub = [&](std::uint32_t sub) -> PartPlan& { return plans[planOfSub[sub]]; };
 
     RigSkinResult result;
     RigSkinReport& rep = result.report;
@@ -237,32 +245,29 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
     };
 
     // which vertices belong to which plan
+    std::vector<std::vector<std::size_t>> vertsOfPlan(plans.size());
     for (std::size_t v = 0; v < nv; ++v)
-        if (model.vertSub[v] != kNone) plan_of_sub(model.vertSub[v]).vertices++;
+        if (model.vertSub[v] != kNone) vertsOfPlan[planOfSub[model.vertSub[v]]].push_back(v);
+    for (std::size_t i = 0; i < plans.size(); ++i) plans[i].vertices = vertsOfPlan[i].size();
 
     // ---- rigid parts
-    for (PartPlan& plan : plans) {
+    for (std::size_t p = 0; p < plans.size(); ++p) {
+        PartPlan& plan = plans[p];
         if (plan.method != "rigid") continue;
         int bone = plan.forced;
         if (bone < 0) {
             Vec3 c{0, 0, 0};
-            std::size_t n = 0;
-            for (std::size_t v = 0; v < nv; ++v)
-                if (model.vertSub[v] != kNone && &plan_of_sub(model.vertSub[v]) == &plan) {
-                    c = c + position(v);
-                    ++n;
-                }
-            if (n) c = c * (1.0f / float(n));
+            for (const std::size_t v : vertsOfPlan[p]) c = c + position(v);
+            if (!vertsOfPlan[p].empty()) c = c * (1.0f / float(vertsOfPlan[p].size()));
             bone = nearest_bone(c, plan.mask);
         }
-        for (std::size_t v = 0; v < nv; ++v)
-            if (model.vertSub[v] != kNone && &plan_of_sub(model.vertSub[v]) == &plan)
-                W[v] = {{std::uint16_t(bone), 1.0f}};
+        for (const std::size_t v : vertsOfPlan[p]) W[v] = {{std::uint16_t(bone), 1.0f}};
         plan.note = "follows " + fit.bones[std::size_t(bone)].name;
     }
 
     // ---- parts with chains: each vertex follows the chain nearest to it, blended along the chain and into its `from` bone
-    for (PartPlan& plan : plans) {
+    for (std::size_t pi = 0; pi < plans.size(); ++pi) {
+        PartPlan& plan = plans[pi];
         if (plan.method != "chain") continue;
         // the strands of the part: their bones in segment order
         std::map<std::pair<std::string, int>, std::vector<int>> strands;
@@ -276,8 +281,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             });
             rows.push_back(bones);
         }
-        for (std::size_t v = 0; v < nv; ++v) {
-            if (model.vertSub[v] == kNone || &plan_of_sub(model.vertSub[v]) != &plan) continue;
+        for (const std::size_t v : vertsOfPlan[pi]) {
             const Vec3 p = position(v);
             const std::vector<int>* best = nullptr;
             float bestD = 1e30f;
@@ -422,6 +426,7 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
                 for (std::size_t bone = 0; bone < nb; ++bone)
                     if (!m.test(bone)) acc[bone] = 0;
                 next[j] = from_dense(acc, 1e-4f);
+                if (nb > kLargeRig) keep_strongest(next[j], kLargeRigCandidates);
                 hop_filter(next[j]);
                 if (next[j].empty()) next[j] = nodeW[j];
             }
@@ -440,16 +445,14 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
             normalize_infl(w, 0.0f);
             W[v] = std::move(w);
         }
-        for (PartPlan& plan : plans)
-            if (plan.method == method) {
+        for (std::size_t p = 0; p < plans.size(); ++p)
+            if (plans[p].method == method) {
                 bool voxelHere = false;
-                for (std::size_t v = 0; v < nv; ++v)
-                    if (model.vertSub[v] != kNone && &plan_of_sub(model.vertSub[v]) == &plan &&
-                        weld.nodeOf[v] != kNone && viaVoxel[weld.nodeOf[v]])
-                        voxelHere = true;
+                for (const std::size_t v : vertsOfPlan[p])
+                    if (weld.nodeOf[v] != kNone && viaVoxel[weld.nodeOf[v]]) voxelHere = true;
                 if (voxelHere) {
-                    plan.note = "bone heat did not converge here, so the voxel binding was used";
-                    plan.used = "voxel";
+                    plans[p].note = "bone heat did not converge here, so the voxel binding was used";
+                    plans[p].used = "voxel";
                 }
             }
     }
@@ -469,17 +472,19 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
                                            "that the part's bones are inside or near it "
                                            "(rig.info shows the fit) or set skin.parts.<part>.method to \"rigid\".",
                                            rep.unweighted));
-    for (Infl& w : W) limit_infl(w, std::clamp(settings.maxInfluences, 1, 4));
+    const int most = std::clamp(settings.maxInfluences, 1, kSkinMaxInfluences);
+    for (Infl& w : W) limit_infl(w, most);
 
     // ---- the document's edits
     auto edited = apply_skin_edits(settings, fit, mesh, model, W, rep);
     if (!edited.ok()) return edited.error();
-    for (Infl& w : W) limit_infl(w, std::clamp(settings.maxInfluences, 1, 4));
+    for (Infl& w : W) limit_infl(w, most);
 
     // ---- pack and measure
     RigWeights& out = result.weights;
-    out.joints.assign(nv * 4, 0);
-    out.weights.assign(nv * 4, 0.0f);
+    out.stride = most > 4 ? 8u : 4u;
+    out.joints.assign(nv * out.stride, 0);
+    out.weights.assign(nv * out.stride, 0.0f);
     std::vector<std::size_t> strongest(nb, 0);
     std::size_t totalInfl = 0;
     for (std::size_t v = 0; v < nv; ++v) {
@@ -487,17 +492,18 @@ Result<RigSkinResult> compute_rig_skin(const RigSkinSettings& settings, const Ri
         std::sort(w.begin(), w.end(), [](const auto& a, const auto& b) {
             return a.second > b.second || (a.second == b.second && a.first < b.first);
         });
+        const std::size_t kept = std::min<std::size_t>(w.size(), out.stride);
         float sum = 0;
-        for (std::size_t k = 0; k < w.size() && k < 4; ++k) sum += w[k].second;
-        for (std::size_t k = 0; k < w.size() && k < 4; ++k) {
-            out.joints[v * 4 + k] = w[k].first;
-            out.weights[v * 4 + k] = w[k].second / sum;
+        for (std::size_t k = 0; k < kept; ++k) sum += w[k].second;
+        for (std::size_t k = 0; k < kept; ++k) {
+            out.joints[v * out.stride + k] = w[k].first;
+            out.weights[v * out.stride + k] = w[k].second / sum;
         }
-        rep.maxInfluences = std::max(rep.maxInfluences, int(std::min<std::size_t>(w.size(), 4)));
-        totalInfl += std::min<std::size_t>(w.size(), 4);
+        rep.maxInfluences = std::max(rep.maxInfluences, int(kept));
+        totalInfl += kept;
         if (!w.empty()) ++strongest[w[0].first];
         bool far = false;
-        for (std::size_t k = 1; k < w.size() && k < 4; ++k)
+        for (std::size_t k = 1; k < kept; ++k)
             if (hops[std::size_t(w[0].first) * nb + w[k].first] > maxHops) far = true;
         if (far) ++rep.farBlends;
     }
@@ -617,10 +623,10 @@ std::vector<float> rig_skin_pose(const RigFit& fit, const RigWeights& weights, c
         float sum = 0;
         bool still = true;  // every bone that moves the vertex is at rest: it stays exactly where it is
         if (v < weights.vertex_count())
-            for (int k = 0; k < 4; ++k) {
-                const float w = weights.weights[v * 4 + std::size_t(k)];
+            for (std::size_t k = 0; k < weights.stride; ++k) {
+                const float w = weights.weights[v * weights.stride + k];
                 if (w <= 0) continue;
-                const std::size_t b = weights.joints[v * 4 + std::size_t(k)];
+                const std::size_t b = weights.joints[v * weights.stride + k];
                 if (b >= nb) continue;
                 acc = acc + world[b].apply(p) * w;
                 sum += w;

@@ -7,6 +7,7 @@
 #include <sstream>
 
 #include "fa/core/strings.h"
+#include "fa/scene/anim3d_additive.h"
 #include "fa/scene/anim_clip.h"
 #include "fa/scene/rig3d.h"
 
@@ -156,7 +157,28 @@ bool Anim3DModel::set_rig(const std::string& rigRel) {
     return load_rig(rigRel);
 }
 
-void Anim3DModel::bind() { binding_ = rig_ && clip_ ? bind_anim3d(*clip_, *rig_->skeleton) : Anim3DBinding{}; }
+void Anim3DModel::bind() {
+    binding_ = rig_ && clip_ ? bind_anim3d(*clip_, *rig_->skeleton) : Anim3DBinding{};
+    under_ = Pose{};
+    over_.clear();
+    if (!rig_ || !clip_ || !clip_->is_additive()) return;
+    std::string problem;
+    under_ = anim3d_reference_pose(projectDir_, *rig_, *clip_, &problem);
+    const Json reference = clip_->additive.value("reference", Json("rest"));
+    if (!problem.empty())
+        over_ = "the rest pose: " + problem;
+    else if (reference.is_object())
+        over_ = std::format("{} at {:g} s", reference.value("clip", std::string()), reference.value("time", 0.0));
+    else if (reference == "first")
+        over_ = "the first frame of " + clip_->additive.value("source", std::string());
+    else
+        over_ = "the rest pose";
+}
+
+Pose Anim3DModel::keyed(const Pose& shown) const {
+    if (!rig_ || !clip_ || !clip_->is_additive()) return shown;
+    return pose_difference(rig_->rig.rest, under_, shown);
+}
 
 void Anim3DModel::close() {
     open_ = false;
@@ -221,11 +243,16 @@ Pose Anim3DModel::pose_at(double t) const {
     if (rig_) {
         pose = rig_->rig.rest;
         if (clip_) sample_anim3d(*clip_, binding_, *rig_->skeleton, float(t), pose);
+        if (clip_ && clip_->is_additive()) {
+            Pose over = under_;
+            add_pose_difference(rig_->rig.rest, pose, over);
+            pose = std::move(over);
+        }
     }
     // The morph weights: the clip's (the same numbers sample_anim3d writes; also with no rig or a node the rig lacks), and the slider
     // values of the targets it does not drive. The panel's picture (skin_rig_mesh) does not draw morphs; the scene viewport shows them
     // through the picked entity's MorphWeights, which the Shapes slider writes (Editor::anim3d_preview_shape).
-    if (clip_)
+    if (clip_ && !(rig_ && clip_->is_additive()))  // an additive clip's weights are added above
         for (const Anim3DTrack& tr : clip_->tracks)
             if (tr.channel == Anim3DChannel::Weights && !tr.keys.empty())
                 pose_set_weight(pose, tr.target,
@@ -270,20 +297,44 @@ int Anim3DModel::key_count(const std::string& bone) const {
     return n;
 }
 
-std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
-    std::vector<Anim3DBoneRow> out;
-    if (!rig_) return out;
+void Anim3DModel::build_bone_cache() const {
+    // A failed reload drops the clip or the rig without a new revision, so both are part of the key.
+    const std::uint64_t key = revision_ * 4 + (clip_ ? 1 : 0) + (rig_ ? 2 : 0);
+    if (key == bonesKey_) return;
+    bonesKey_ = key;
+    boneRows_.clear();
+    chains_.clear();
+    chainBones_.clear();
+    if (!rig_) return;
     const Rig3D& rig = rig_->rig;
+    std::map<std::string, int> keys;
+    if (clip_)
+        for (const Anim3DTrack& t : clip_->tracks)
+            if (t.channel != Anim3DChannel::Weights) keys[t.bone] += int(t.keys.size());
+    std::vector<int> depth(std::size_t(rig.node_count()), -1);  // of the bones already listed
     for (int node : rig.bones) {
         Anim3DBoneRow r;
         r.node = node;
         r.name = rig.node(node).name;
-        for (int p = rig.node(node).parent; p >= 0; p = rig.node(p).parent)
-            if (rig.is_bone(p)) ++r.depth;
-        r.keys = key_count(r.name);
-        out.push_back(r);
+        for (int p = rig.node(node).parent; p >= 0; p = rig.node(p).parent) {
+            if (!rig.is_bone(p)) continue;
+            if (depth[std::size_t(p)] >= 0) {
+                r.depth += depth[std::size_t(p)] + 1;
+                break;
+            }
+            ++r.depth;
+        }
+        depth[std::size_t(node)] = r.depth;
+        if (const auto it = keys.find(r.name); it != keys.end()) r.keys = it->second;
+        if (const std::string chain = chain_of(node); !chain.empty() && ++chainBones_[chain] == 1)
+            chains_.push_back(chain);
+        boneRows_.push_back(std::move(r));
     }
-    return out;
+}
+
+std::vector<Anim3DBoneRow> Anim3DModel::rows() const {
+    build_bone_cache();
+    return boneRows_;
 }
 
 // -------------------------------------------------------------------------------------------------------------- shapes --
@@ -348,19 +399,14 @@ std::string Anim3DModel::chain_of(int node) const {
 }
 
 std::vector<std::string> Anim3DModel::chain_names() const {
-    std::vector<std::string> names;
-    for (const Anim3DBoneRow& r : rows()) {
-        const std::string c = chain_of(r.node);
-        if (!c.empty() && std::find(names.begin(), names.end(), c) == names.end()) names.push_back(c);
-    }
-    return names;
+    build_bone_cache();
+    return chains_;
 }
 
 int Anim3DModel::chain_bone_count(const std::string& chain) const {
-    int n = 0;
-    for (const Anim3DBoneRow& r : rows())
-        if (chain_of(r.node) == chain) ++n;
-    return n;
+    build_bone_cache();
+    const auto it = chainBones_.find(chain);
+    return it == chainBones_.end() ? 0 : it->second;
 }
 
 void Anim3DModel::set_spring_settings(const SpringBones& settings) {
@@ -566,6 +612,43 @@ Anim3DEdit Anim3DModel::remove_event(int index) { return run("anim3d.remove_even
 
 Anim3DEdit Anim3DModel::set_clip(const Json& changes) { return run("anim3d.set_clip", changes); }
 
+void Anim3DModel::refresh_markers() const {
+    if (markersRevision_ == revision_) return;
+    markersRevision_ = revision_;
+    markers_.clear();
+    markersDerived_ = false;
+    if (!clip_) return;
+    markers_ = clip_->markers;
+    if (!markers_.empty()) return;
+    markers_ = anim3d_contact_markers(*clip_, rig_ ? rig_->skeleton.get() : nullptr);
+    markersDerived_ = !markers_.empty();
+}
+
+const std::vector<AnimMarker>& Anim3DModel::markers() const {
+    refresh_markers();
+    return markers_;
+}
+
+bool Anim3DModel::markers_derived() const {
+    refresh_markers();
+    return markersDerived_;
+}
+
+Anim3DEdit Anim3DModel::set_markers(const std::vector<AnimMarker>& list) {
+    Json markers = Json::array();
+    for (const AnimMarker& k : list)
+        markers.push_back(Json::object({{"name", k.name}, {"time", std::round(double(k.time) * 1e6) / 1e6}}));
+    Json a = Json::object({{"markers", std::move(markers)}});
+    if (!rigRel_.empty() && rig_) a["rig"] = rigRel_;
+    return run("anim3d.sync_markers", std::move(a));
+}
+
+Anim3DEdit Anim3DModel::detect_markers() {
+    Json a = Json::object({{"detect", true}});
+    if (!rigRel_.empty() && rig_) a["rig"] = rigRel_;
+    return run("anim3d.sync_markers", std::move(a));
+}
+
 Anim3DEdit Anim3DModel::generate(const std::string& kind, const Json& params, const std::string& out, bool overwrite) {
     Anim3DEdit e;
     if (rigRel_.empty()) {
@@ -587,7 +670,7 @@ Anim3DEdit Anim3DModel::generate(const std::string& kind, const Json& params, co
     return e;
 }
 
-Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& out, bool overwrite) {
+Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& out, bool overwrite, bool matchRest) {
     Anim3DEdit e;
     if (!open_) {
         e.ok = false;
@@ -597,6 +680,7 @@ Anim3DEdit Anim3DModel::retarget(const std::string& toRig, const std::string& ou
     Json a = Json::object({{"path", clipRel_}, {"to", toRig}, {"out", out}});
     if (!rigRel_.empty()) a["from"] = rigRel_;
     if (overwrite) a["overwrite"] = true;
+    if (!matchRest) a["matchRest"] = false;
     const CommandResult r = call_("anim3d.retarget", a);
     if (!r.ok) {
         e.ok = false;

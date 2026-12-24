@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "assets_internal.h"
+#include "fa/core/command.h"
 #include "fa/core/json.h"
 #include "fa/scene/anim3d.h"
 #include "fa/scene/rig3d.h"
@@ -63,12 +64,30 @@ Json undo_restore(const std::string& rel, const Json& before, const Json& proven
 // Checks the edited document with the loader's rules, writes it canonical and builds the result (summary, path, extra, undo).
 Json commit_clip(const std::string& projectDir, const std::string& rel, const Json& before, const Json& edited,
                  Json extra = Json::object(), const Json* exactProvenance = nullptr);
+// Writes a *.animgraph.json (no record in assets.json) and drops the cached graphs.
+void write_graph_file(const std::string& projectDir, const std::string& rel, const Json& graph);
+// The markers as [{name, time}], times rounded.
+Json marker_list(const std::vector<AnimMarker>& markers);
 Json clip_summary(const Anim3DClip& c);
 // The index in doc["tracks"] of the track for (bone, channel), or -1. A weights track is one per morph `target` of the node `bone`.
 int find_track_json(const Json& doc, const std::string& bone, Anim3DChannel channel, const std::string& target = {});
 // Sets (or adds) the key at time `t` of the (bone, channel[, target]) track in `doc`; interp "" keeps what an existing key has.
 void put_key(Json& doc, const std::string& bone, Anim3DChannel channel, double t, const Json& value,
              const std::string& interp, const std::string& target = {});
+
+// ---- graph files and several files at once ---------------------------------------------------------------------------------------------------
+inline constexpr const char* kGraphSuffix = ".animgraph.json";
+// `a[key]` as the project-relative path of an animation graph (ending in .animgraph.json); a CommandError otherwise.
+std::string graph_path_arg(const char* command, const Json& a, const char* key);
+// The graph file as it is (null: there is none). One that exists and cannot be read is never replaced: its undo would
+// delete it.
+Json graph_before(const char* command, const std::string& projectDir, const std::string& rel);
+// The first error of the graph as "pointer: message hint", "" when it has none.
+std::string first_graph_error(const Json& graph);
+// Puts back the files a call had written when a later one fails, newest first, and throws that failure again with what
+// could not be put back. `done`: [{path, before, provenance}]; an entry without `provenance` is the file that was being
+// written (its record did not change).
+[[noreturn]] void take_back(const std::string& projectDir, const Json& done, const CommandError& why);
 
 // ---- rigs ----------------------------------------------------------------------------------------------------------------------------------
 // A baked rig loaded for a command: the skeleton is shared (cached by path), the Rig3D points into it.
@@ -110,9 +129,10 @@ struct Anim3DFilmstrip {
 // labelled with its time and the contact bones on the ground; `title` heads the sheet (the clip's path, say). `frames` is 2 or more,
 // `cell` the pixels per side of a pose, `pitch` degrees above the horizon.
 // With `springs` the chains of the model are simulated with the engine's own step from time 0 (after the settling) through the last
-// pose, and each pose is drawn swung; the same inputs give the same bytes.
+// pose, and each pose is drawn swung; the same inputs give the same bytes. With `under`, `clip` is additive and every
+// pose is what it adds onto that one.
 Anim3DFilmstrip draw_anim3d_filmstrip(const Anim3DRigModel& model, const Anim3DClip& clip, const std::string& title,
                                       int frames, const std::vector<double>& yaws, int cell, double pitch,
-                                      const Anim3DSpringPreview* springs = nullptr);
+                                      const Anim3DSpringPreview* springs = nullptr, const Pose* under = nullptr);
 
 }  // namespace fa::assets_detail

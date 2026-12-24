@@ -465,6 +465,121 @@ std::shared_ptr<const SkeletonAsset> rig_for_anim3d_check(Engine::Impl& I, Entit
 }
 
 // The orthographic world rectangle of the camera that draws the game, or nullopt (no camera, or a perspective one).
+Json marker_json(const std::vector<AnimMarker>& markers) {
+    Json list = Json::array();
+    for (const AnimMarker& m : markers) list.push_back(Json::object({{"name", m.name}, {"time", round3(m.time)}}));
+    return list;
+}
+
+// The sync markers a 3D clip plays with and where they come from: its own (`clip`), else the ones its foot contacts
+// stand for (`contacts`), else none.
+Json clip3d_markers(const Anim3DClip& clip, const SkeletonAsset* skeleton, std::string& from) {
+    if (!clip.markers.empty()) {
+        from = "clip";
+        return marker_json(clip.markers);
+    }
+    const std::vector<AnimMarker> derived = anim3d_contact_markers(clip, skeleton);
+    from = derived.empty() ? "none" : "contacts";
+    return marker_json(derived);
+}
+
+// What anim.list says of a clip file: a 2D clip's tracks and events, or a 3D clip's tracks, contacts and sync markers.
+Json describe_clip(Engine::Impl& I, const std::string& file, bool full) {
+    if (!is_anim3d_file(file)) return clip_detail(file, full);
+    Json j = Json::object({{"file", file}, {"format", kAnim3DFormat}});
+    std::vector<ClipIssue> issues;
+    auto c = load_anim3d(file, &issues);
+    if (!c.ok()) {
+        j["error"] = c.error().message;
+        if (!c.error().hint.empty()) j["hint"] = c.error().hint;
+        if (!issues.empty()) j["issues"] = issues_to_json(issues);
+        return j;
+    }
+    const Anim3DClip& clip = **c;
+    j["duration"] = clip.duration;
+    j["loop"] = clip.loop;
+    if (!clip.doc.empty()) j["doc"] = clip.doc;
+    Json tracks = Json::array();
+    for (const Anim3DTrack& tr : clip.tracks)
+        tracks.push_back(
+            Json::object({{"bone", tr.bone}, {"channel", anim3d_channel_name(tr.channel)}, {"keys", tr.keys.size()}}));
+    j["tracks"] = tracks;
+    Json events = Json::array();
+    for (const ClipEvent& e : clip.events) events.push_back(Json::object({{"t", e.t}, {"name", e.name}}));
+    j["events"] = events;
+    Json contacts = Json::array();
+    for (const Anim3DContact& k : clip.contacts)
+        contacts.push_back(Json::object({{"bone", k.bone}, {"from", round3(k.from)}, {"to", round3(k.to)}}));
+    j["contacts"] = contacts;
+    std::string rigPath, from;
+    std::vector<std::string> ignored;  // without a rig the bone names say which foot is which
+    const auto skeleton = rig_for_anim3d_check(I, kNullEntity, file, "anim.list", "", clip, nullptr, rigPath, ignored);
+    j["markers"] = clip3d_markers(clip, skeleton.get(), from);
+    j["markersFrom"] = from;
+    if (full) {
+        auto text = fs::read_text(file);
+        if (text.ok())
+            if (auto doc = parse_json(*text, file); doc.ok()) j["source"] = *doc;
+    }
+    return j;
+}
+
+// Sync markers a synced blend cannot use or that no longer fit the clip's foot plants.
+void check_anim3d_markers(const std::string& label, const std::string& file, const Anim3DClip& clip,
+                          const SkeletonAsset* skeleton, std::vector<Finding>& out) {
+    const std::vector<AnimMarker> markers =
+        clip.markers.empty() ? anim3d_contact_markers(clip, skeleton) : clip.markers;
+    if (markers.empty()) return;
+    const std::string fix = "Look at the plants with anim3d.sync_markers {\"path\":\"" + file +
+                            "\",\"detect\":true,\"dryRun\":true} and write them without `dryRun`.";
+    auto report = [&](const std::string& part, const std::string& message) {
+        out.push_back({"sync_markers", "warning", label, "", part, message, fix});
+    };
+    const float eps = 1.0f / 30.0f;
+    for (std::size_t i = 1; i < markers.size(); ++i)
+        if (markers[i].name != markers[i - 1].name &&
+            std::fabs(markers[i].time - markers[i - 1].time) <= 1e-4f * clip.duration) {
+            report(markers[i].name, std::format("'{}' and '{}' are both at {} s, so a synced blend cannot measure its "
+                                                "phase there and plays this clip by normalized time.",
+                                                markers[i - 1].name, markers[i].name, round3(markers[i].time)));
+            break;
+        }
+    // Feet only: one hand alone is a normal thing to mark.
+    const auto has = [&](const char* name) {
+        return std::any_of(markers.begin(), markers.end(), [&](const AnimMarker& m) { return m.name == name; });
+    };
+    if (clip.loop && has("footL") != has("footR")) {
+        const char *there = has("footL") ? "footL" : "footR", *missing = has("footL") ? "footR" : "footL";
+        report(missing, std::format("The clip loops and has {} markers but no {}: a walk or run needs both to stay in "
+                                    "step with the other clips of a blend.",
+                                    there, missing));
+    }
+    if (clip.markers.empty()) return;  // derived from the contacts: they fit by construction
+    // A written mark of a limb that has plants falls inside one of them.
+    for (const AnimMarker& m : clip.markers) {
+        bool planted = false, inside = false;
+        for (const Anim3DContact& k : clip.contacts) {
+            Anim3DClip one;
+            one.duration = clip.duration;
+            one.loop = false;
+            one.contacts = {Anim3DContact{k.bone, clip.duration * 0.25f, clip.duration * 0.5f}};
+            const std::vector<AnimMarker> named = anim3d_contact_markers(one, skeleton, {"foot", "hand"});
+            if (named.empty() || named.front().name != m.name) continue;
+            planted = true;
+            auto holds = [&](float t) {
+                return k.from <= k.to ? t >= k.from - eps && t <= k.to + eps : t >= k.from - eps || t <= k.to + eps;
+            };
+            inside = inside || holds(m.time) ||
+                     (clip.loop && (holds(m.time - clip.duration) || holds(m.time + clip.duration)));
+        }
+        if (planted && !inside) {
+            report(m.name, std::format("The marker '{}' at {} s is not while that limb is planted (see `contacts`).",
+                                       m.name, round3(m.time)));
+            break;
+        }
+    }
+}
+
 std::optional<Rect> camera_view_rect(Engine::Impl& I) {
     Entity best = kNullEntity;
     int bestDepth = 0;
@@ -627,14 +742,16 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
         {"anim.list",
          "List the 2D clips of an entity's Animator (or of a clip file): tracks, events, layers and the current state. "
          "CLI, editor, MCP only (not in the exported player).",
-         "With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers` and "
-         "every clip of "
+         "With `entity`: its Animator's state (`clip`, `time`, `playing`, `state`, `speed`, `loop`), its `layers`, its "
+         "`graph` file when it names one, and every clip of "
          "Animator.clips as {name, file, duration, loop, tracks: [{index, path, component, field, keys, first, last, "
          "stepped}], "
          "events: [{t, name}], problems}; `problems` lists tracks that name no part of this entity, and a clip file "
          "that does not "
-         "load has `error` and `issues` instead. With `path`: the same description of one clip file (no entity). With "
-         "neither: "
+         "load has `error` and `issues` instead. A 3D bone clip is {name, file, format, duration, loop, tracks: "
+         "[{bone, channel, keys}], events, contacts, markers: [{name, time}], markersFrom}: the sync markers it plays "
+         "with, its own (`clip`), the ones its foot contacts stand for (`contacts`) or `none`. With `path`: the same "
+         "description of one clip file (no entity). With neither: "
          "every Animator that plays clip files in the scene. `full: true` adds `source`, the whole file, for editors. "
          "The track "
          "`index` is what the anim.* editing commands accept as `track`. Example: anim.list {\"entity\":\"hero\"}",
@@ -651,7 +768,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                 if (!fs::exists(*norm))
                     throw CommandError("not_found", "Clip file '" + *norm + "' does not exist.",
                                        "anim.create_clip {path, duration} makes one.");
-                return clip_detail(*norm, full);
+                return describe_clip(I, *norm, full);
             }
             auto describe = [&](Entity e) {
                 Animator& an = *I.world.get<Animator>(e);
@@ -667,9 +784,9 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                 if (an.clips.is_object())
                     for (auto it = an.clips.begin(); it != an.clips.end(); ++it) {
                         if (!it.value().is_string()) continue;
-                        Json c = clip_detail(it.value().get<std::string>(), full);
+                        Json c = describe_clip(I, it.value().get<std::string>(), full);
                         c["name"] = it.key();
-                        if (!c.contains("error")) {
+                        if (!c.contains("error") && !c.contains("format")) {  // not a 3D clip
                             auto asset = load_anim_clip(it.value().get<std::string>());
                             c["problems"] =
                                 asset.ok() ? issues_to_json(check_clip_paths(I.world, e, **asset)) : Json::array();
@@ -678,6 +795,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     }
                 j["clips"] = clips;
                 j["layers"] = an.layers;
+                if (!an.graph.empty()) j["graph"] = an.graph;
                 return j;
             };
             if (a.contains("entity")) {
@@ -927,28 +1045,39 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
          "`leaves_view` (a part that is in the camera view in some poses and completely outside it in others), "
          "`ik_out_of_reach` (an IK2D whose target cannot be reached in some poses), `foot_skate` (3D clips: a planted "
          "foot "
-         "slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call) and "
-         "`invalid_clip` (the file does not load). A 3D bone clip is checked for no_change, loop_jump, bones the rig "
-         "lacks "
-         "(unknown_part) and foot_skate; the rig is `rig`, else the clip's own, else the entity's Animator `model` or "
+         "slides; a warning from 5% of the leg's length, an error from 25%; the hint is an anim3d.clean call), "
+         "`sync_markers` (3D clips: two markers at one moment, a looping clip with one foot marked and not the other, "
+         "a mark "
+         "outside its limb's plants) and "
+         "`invalid_clip` (the file does not load). `syncMarkers` lists what each 3D clip plays with: {from: clip, "
+         "contacts or none, markers}. A 3D bone clip is checked for no_change, loop_jump, bones the rig lacks "
+         "(unknown_part), foot_skate and sync_markers; the rig is `rig`, else the clip's own, else the entity's "
+         "Animator `model` or "
          "mesh "
          "(without "
-         "one a note says so); it is never posed. A 2D clip with `path` alone gets only the first two; with `entity` "
+         "one a note says so); it is never posed." FA_COMMAND_DETAILS
+         " A 2D clip with `path` alone gets only the first two; with `entity` "
          "it is "
          "also posed `samples` times (the entity is put back) and all of the Animator's clips are checked unless "
          "`clip` "
-         "names one. Example: anim.check {\"entity\":\"hero\"} or anim.check {\"path\":\"anim/hero_walk.anim.json\"}",
+         "names one. With `graph` (a .animgraph.json), or `entity` alone and a state machine or graph file, the graph "
+         "is checked too: graph_error and graph_warning (what `validate` says), unreachable_state, param_never_set (a "
+         "text search of the project's files), foreign_clip (a clip of another skeleton), blend_hole, blend_speed (a "
+         "point far from its clip's ground speed), mask_empty and sync_no_markers; `fix` {command, args} is a call "
+         "that mends it. Example: anim.check {\"entity\":\"hero\"} or anim.check "
+         "{\"path\":\"anim/hero_walk.anim.json\"}",
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity with the Animator whose clips to check (id or name)."},
+               "graph":{"type":"string","x-fa-path":"read","description":"A .animgraph.json to check."},
                "path":{"type":"string","description":"One clip file to check (with `entity`: checked against that entity)."},
                "clip":{"type":"string","description":"With `entity`: check only this clip of Animator.clips."},
                "rig":{"type":"string","description":"For a 3D clip: the baked rig (.rig.glb) it is for; default the clip's own `rig`, then the entity's Animator model or mesh."},
                "samples":{"type":"integer","minimum":2,"maximum":240,"default":24,"description":"Poses to check along the clip."}}})"),
          false, "anim"},
         [&I](const Json& a) {
-            if (!a.contains("entity") && !a.contains("path"))
+            if (!a.contains("entity") && !a.contains("path") && !a.contains("graph"))
                 throw CommandError("invalid_argument",
-                                   "Pass `entity` (its Animator's clips) and/or `path` (a clip file).",
+                                   "Pass `entity` (its Animator's clips), `path` (a clip file) or `graph`.",
                                    "Example: anim.check {\"entity\":\"hero\"}.");
             const std::string rigArg = a.contains("rig") && a["rig"].is_string() ? a["rig"].get<std::string>() : "";
             const int samples = a.value("samples", 24);
@@ -958,6 +1087,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
             std::vector<Finding> findings;
             std::vector<std::string> notes;
             Json checked = Json::array();
+            Json markers = Json::object();  // of the 3D clips: what each plays with
             Entity root = kNullEntity;
             Animator* an = nullptr;
             if (a.contains("entity")) {
@@ -979,7 +1109,7 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     for (auto c = an->clips.begin(); c != an->clips.end(); ++c)
                         if (c.value().is_string() && c.value().get<std::string>() == *norm) it.animatorClip = c.key();
                 items.push_back(it);
-            } else {
+            } else if (an) {
                 if (a.contains("clip")) {
                     const std::string n = clip_name_of(root, *an, a["clip"], I.world);
                     items.push_back({n, an->clips[n].get<std::string>(), n});
@@ -1009,6 +1139,10 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
                     const Rig3D rig3 = skeleton ? make_rig3d(*skeleton) : Rig3D{};
                     check_anim3d_clip(item.label, item.file, **clip3, skeleton ? &rig3 : nullptr, rigPath, findings,
                                       notes);
+                    check_anim3d_markers(item.label, item.file, **clip3, skeleton.get(), findings);
+                    std::string from;
+                    Json list = clip3d_markers(**clip3, skeleton.get(), from);
+                    markers[item.label] = Json::object({{"from", from}, {"markers", std::move(list)}});
                     continue;
                 }
                 auto clip = load_anim_clip(item.file, &issues);
@@ -1026,11 +1160,25 @@ void register_anim_view_commands(Engine& engine, Engine::Impl& I) {
             }
             Json list = Json::array();
             for (const Finding& f : findings) list.push_back(f.to_json());
-            return Json::object({{"checked", checked},
-                                 {"findings", list},
-                                 {"ok", findings.empty()},
-                                 {"samples", root != kNullEntity ? samples : 0},
-                                 {"notes", notes}});
+            // The state machine: asked for by `graph`, or all there is to say of an entity (not of one of its clips).
+            Json graphArgs = Json::object();
+            if (a.contains("graph"))
+                graphArgs["graph"] = a["graph"];
+            else if (an && !a.contains("path") && !a.contains("clip") &&
+                     (!an->graph.empty() || (an->states.is_object() && !an->states.empty()) ||
+                      (an->layers.is_array() && !an->layers.empty())))
+                graphArgs["entity"] = a["entity"];
+            if (!graphArgs.empty()) {
+                checked.push_back(graphArgs.contains("graph") ? graphArgs["graph"] : Json("state machine"));
+                for (const Json& f : check_animation_graph(I, graphArgs)) list.push_back(f);
+            }
+            Json result = Json::object({{"checked", checked},
+                                        {"findings", list},
+                                        {"ok", list.empty()},
+                                        {"samples", root != kNullEntity ? samples : 0},
+                                        {"notes", notes}});
+            if (!markers.empty()) result["syncMarkers"] = std::move(markers);
+            return result;
         });
 
     register_anim_exposure_commands(engine, I);

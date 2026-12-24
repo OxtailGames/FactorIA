@@ -29,14 +29,16 @@
 #include "fa/runtime/validator_client.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/runtime/plugins.h"
+#include "fa/scene/bone_constraints.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/feel.h"
-#include "fa/scene/terrain_spline.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
+#include "fa/scene/bone_attachment.h"
 #include "fa/scene/bones2d.h"
 #include "fa/scene/ik3d.h"
 #include "fa/scene/motion_match.h"
@@ -771,6 +773,8 @@ void Engine::Impl::settle_visuals(bool stepped) {
         update_level_geometry(world, levelGeometry, cfg.editorMode && paused);
     }
     world.particles().update(world, 0.0f);
+    // Things on bones (BoneAttachment) follow an edit of the component, the model's sockets or the pose at once.
+    update_bone_attachments(world);
     // A revealing Text a load or a script just made is hidden from its first draw (a Text no step has touched is drawn whole), and
     // adopts the revealElapsed it was saved with. Not in the editor's edit view (paused, never stepped): nothing runs there, the text
     // is shown whole; a stepped frame settles it first, so no picture of a step shows the whole line.
@@ -1000,6 +1004,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // frame with no step waits for the next (fa/platform/input.h, "TWO VIEWS").
         Input::FixedScope fixedInput(input);
         interp_begin_step(world);  // the pose now is the "before" pose of this step (render interpolation)
+        // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
+        // the world, so a step sees the same whether a frame was drawn before it or not.
+        prepare_bone_attachments(world);
         // A SplineMesh edited since the last step: its mesh and colliders now.
         if (player_features().has(Feature::Mesh3D)) {
             update_spline_meshes(world, splineMeshes, false);
@@ -1025,6 +1032,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
         // time.scale (game.paused = 0) slows or freezes the simulation, not only the scripts.
         const double scale = scripts.time_scale();
         if (scale > 0.0) {
+            // BoneAttachment again, for what the scripts just attached or let go: before the bodies move (the bone as the last
+            // step posed it), with the Animators it hangs from told to pose this step whatever their rateByDistance says.
+            prepare_bone_attachments(world);
             // Entities that follow a Spline (SplineFollower): their next place is set before the bodies move.
             update_spline_followers(world, splines, fixedDt * scale);
             {
@@ -1099,9 +1109,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                             });
             // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
+            // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
+            // them swings (docs/animation/ANIMATION_3D_CONSTRAINTS.md).
+            if (player_features().has(Feature::Mesh3D)) update_bone_constraints(world);
             // SpringBones swing the chains of the model on top of what the clip and IK3D posed (docs/animation/ANIMATION_3D.md,
             // "Spring bones"): the last writer of the 3D palettes.
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
+            // The poses are final: what hangs from a bone moves there (docs/animation/ANIMATION_3D_ATTACH.md).
+            update_bone_attachments(world);
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.

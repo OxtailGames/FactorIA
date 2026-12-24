@@ -19,6 +19,11 @@ namespace fa::rig_skin_detail {
 // The weights of one vertex: (bone, weight) with weight > 0, sorted by bone.
 using Infl = std::vector<std::pair<std::uint16_t, float>>;
 
+// While a rig of more than kLargeRig bones is solved, a node keeps only its kLargeRigCandidates strongest bones: a vertex ends with at most 8, and
+// hundreds of candidates on every node of a dense mesh take a gigabyte. Rigs of up to kLargeRig bones keep every candidate.
+inline constexpr std::size_t kLargeRig = 128;
+inline constexpr std::size_t kLargeRigCandidates = 32;
+
 // The set of the first `n` bones (n above kRigBoneCapacity is cut to it).
 inline RigBoneSet all_bones(std::size_t n) {
     RigBoneSet set;
@@ -76,6 +81,8 @@ float weight_of(const Infl& w, std::uint16_t bone);
 float total_of(const Infl& w);
 // Drops weights under `cut` and renormalises to a sum of 1; a list whose weights are all under `cut` keeps its strongest one; an empty one stays empty.
 void normalize_infl(Infl& w, float cut = 1e-5f);
+// Keeps the `k` strongest entries (ties: the lower bone) as they are, still sorted by bone.
+void keep_strongest(Infl& w, std::size_t k);
 // Keeps the `k` strongest (ties: the lower bone), then renormalises.
 void limit_infl(Infl& w, int k);
 // Adds `scale * w` into the dense per-bone vector `acc`.

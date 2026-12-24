@@ -93,7 +93,7 @@ public:
              const std::array<int, kPoints>& nodes, float rate)
         : skeleton_(skeleton), clip_(clip), binding_(bind_anim3d(clip, skeleton)), rest_(rig.rest),
           frame_(rig.restFrame), pose_(rig.rest), rootNode_(rootNode), nodes_(nodes), rate_(rate),
-          duration_(clip.duration), loop_(clip.loop) {
+          duration_(clip.duration), loop_(clip.loop), travel_(anim3d_ground_direction(clip)) {
         grid_.resize(std::size_t(std::ceil(double(duration_) * double(rate_))) + 2);
         start_ = compute(0.0f);
         const Sample end = sample(duration_);
@@ -134,8 +134,9 @@ public:
             p = compose(acc, p);
         }
         if (synthetic()) {
-            p.x = 0.0f;
-            p.z = groundSpeed_ * (loop_ ? tau : r);
+            const float gone = groundSpeed_ * (loop_ ? tau : r);
+            p.x = travel_.x * gone;
+            p.z = travel_.z * gone;
         }
         out.path = p;
         return out;
@@ -191,6 +192,7 @@ private:
     float rate_;
     float duration_;
     bool loop_;
+    Vec3 travel_;  // the direction of the clip's groundSpeed
     std::vector<std::optional<Sample>> grid_;
     Sample start_;
     Path cycle_;
@@ -300,6 +302,11 @@ Result<MotionDb> build_motion_db(const SkeletonAsset& skeleton, const std::vecto
             return problem(std::format("build_motion_db: clips[{}] ('{}') was not loaded", i, src.path),
                            "Check that the clip file exists and reads (anim3d.info on it), then build the database "
                            "again with anim3d.motion_db.");
+        if (src.clip->is_additive())
+            return problem(std::format("build_motion_db: the clip '{}' (clips[{}]) is additive: its keys are "
+                                       "differences, not poses to match",
+                                       src.path, i),
+                           "Give the clip it was made from, and keep the additive one for a layer.");
         std::string lower = src.path;
         for (char& ch : lower)
             if (ch >= 'A' && ch <= 'Z') ch = char(ch - 'A' + 'a');

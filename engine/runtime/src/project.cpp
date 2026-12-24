@@ -34,6 +34,7 @@ std::string asset_type_of(std::string_view path) {
     if (ends_with(p, ".weather.json")) return "weather";
     if (ends_with(p, ".visemes.json")) return "visemes";
     if (ends_with(p, ".moods.json")) return "moods";
+    if (ends_with(p, ".animgraph.json")) return "animgraph";
     if (ends_with(p, ".worldmap.json")) return "worldmap";
     if (ends_with(p, ".biomes.json")) return "biomes";
     if (ends_with(p, ".table.json")) return "table";
@@ -289,6 +290,16 @@ const std::vector<BudgetKey>& project_budget_keys() {
          "render targets of the display size (an estimate; assets.optimize_report with `scene`)."},
         {"modelTriangles", 100, 100000000, 50000, "triangles",
          "The triangles of one model at its highest detail (default: the budget of model.check for the platform)."},
+        {"skinJoints", 1, 512, 64, "joints",
+         "The joints of one skin (assets.validate_model, project.validate; default: 256 desktop, 64 phones, 128 web)."},
+        {"vertexInfluences", 1, 8, 4, "joints",
+         "The joints one vertex of a skinned mesh follows (default: 8 desktop, 4 phones and web)."},
+        {"skinnedVertices", 1, 100000000, 30000, "vertices",
+         "The skinned vertices of one model (default: 100000 desktop, 30000 phones, 50000 web)."},
+        {"morphTargets", 1, 256, 52, "targets",
+         "The morph targets of one mesh (default: 128 desktop, 52 phones and web)."},
+        {"skinPalettes", 1, 256, 4, "skins",
+         "The skins of one model, each a palette of matrices of its own (default: 16 desktop, 4 phones, 8 web)."},
     };
     return keys;
 }
@@ -1818,7 +1829,7 @@ constexpr const char* kSchemaText =
     },
     "budgets": {
       "type": "object",
-      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
+      "description": "What the game may cost on each platform (docs/performance/PERFORMANCE_BUDGETS.md): assets.optimize_report compares the project's textures, meshes and scenes with them; assets.validate_model, project.validate and the mobile exports compare the skinned models with the skin ones. Each key is a number for every platform, or an object with one number per platform: {\"default\": 256, \"android\": 128, \"web\": 96} (platforms: windows, macos, linux, ios, android, web; \"default\" covers the others). Nothing here changes what the game computes.",
       "additionalProperties": false,
       "properties": {
         "maxTextureSize": {
@@ -1873,6 +1884,62 @@ constexpr const char* kSchemaText =
               "type": "object",
               "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
               "additionalProperties": { "type": "number", "minimum": 100, "maximum": 100000000 }
+            }
+          ]
+        },
+        "skinJoints": {
+          "description": "Joints of one skin of a model; over it assets.validate_model, project.validate and the mobile exports report skin_joints_heavy. Default 256 on desktop, 64 on phones, 128 on the web. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 512 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 512 }
+            }
+          ]
+        },
+)JSON"
+    R"JSON(        "vertexInfluences": {
+          "description": "Joints one vertex of a skinned mesh follows (skin_influences_heavy over it). Default 8 on desktop, 4 on phones and the web. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 8 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 8 }
+            }
+          ]
+        },
+        "skinnedVertices": {
+          "description": "Skinned vertices of one model (skinned_vertices_heavy over it). Default 100000 on desktop, 30000 on phones, 50000 on the web. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 100000000 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 100000000 }
+            }
+          ]
+        },
+        "morphTargets": {
+          "description": "Morph targets of one mesh (morph_targets_heavy over it). Default 128 on desktop, 52 on phones and the web. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 256 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 256 }
+            }
+          ]
+        },
+        "skinPalettes": {
+          "description": "Skins of one model, each a palette of matrices of its own (skin_palettes_heavy over it). Default 16 on desktop, 4 on phones, 8 on the web. A number, or one number per platform.",
+          "oneOf": [
+            { "type": "number", "minimum": 1, "maximum": 256 },
+            {
+              "type": "object",
+              "propertyNames": { "enum": ["default", "windows", "macos", "linux", "ios", "android", "web"] },
+              "additionalProperties": { "type": "number", "minimum": 1, "maximum": 256 }
             }
           ]
         }

@@ -19,8 +19,14 @@ file: test_video.cpp
 file: test_image_exr.cpp
 
 # ---- engine scene (engine/scene/tests)
+# test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
+file: test_anim_layers.cpp
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
+# test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
+file: test_bone_attachment.cpp
+# test_skin_influences.cpp: reads the skins of glTF files (Feature::Mesh3D)
+file: test_skin_influences.cpp
 # components_world_m75_tests.cpp: 8 of 11 cases (the scenes of the last one have a Foliage, which the profile does not load)
 case: m75 world: every new field and component is reflected with a doc string
 case: m75 world: an old scene loads unchanged and saves without any of the new keys
@@ -34,6 +40,53 @@ case: m111.2c foliage: windMask and the push fields have their defaults and are 
 case: ik3d: foot placement lowers the pelvis for a lower foot and lifts a foot onto a step
 case: ik3d: foot placement tilts the foot to a slope and a two-bone solver follows a named entity
 case: anim3d: the Animator plays a 3D clip file on a skinned rig, with events, looping and a changed file
+# test_anim_blend.cpp: 18 of 22 cases (the others check the weights, the contacts and a 2D clip Animator)
+case: anim blend: the clip, the time and the weights of a blend state
+case: anim blend: animator.play of the heaviest clip replaces the blend
+case: anim blend: with sync the feet of walk and run land together at every weight
+case: anim blend: the shared phase after 10,000 steps, weighted cycle and root distance
+case: anim blend: events come from the heaviest clip, once, and `all` ones from every clip that weighs
+case: anim blend: a transition with sync starts the new state at the same marker
+case: anim blend: a save in the middle of a fade and a blend goes on bit for bit
+case: anim blend: a graph file's blend reloads while playing and keeps its phase
+case: anim blend: a graph with a blend given to an Animator that already runs is entered
+case: anim blend: the graph file's `markers` put a model's own clips in step
+case: anim blend: a parameter that jumps, is missing or is no number
+case: anim blend: a blend that does not loop finishes
+case: anim blend: the same state hash and palettes with 0, 1 and 3 job threads
+case: anim blend: a warm step of a blend allocates nothing
+case: anim blend: a state that fades out keeps its own loop
+case: anim blend: a save while states of different loop fade keeps each one's loop and the speed
+case: anim blend: the heaviest clip is the one that weighs most over all its points
+case: anim blend: a clip of no length fires its start once, in a blend as alone
+# test_anim_graph.cpp: 2 of 15 cases
+case: anim graph: a warm step of the skeleton allocates nothing
+case: anim graph: a graph assigned to a started Animator is entered, on a skeleton
+# test_anim_identity.cpp: 2 of 3 cases (the other one plays 2D clips only)
+case: anim identity: the skeleton runtime gives the recorded bits (fades, interruptions, root motion, events)
+case: anim identity: a graph file with a blend gives the recorded bits
+# test_anim_machine.cpp: 21 of 24 cases animate a glTF rig (the others play 2D clips or only check the graph)
+case: anim machine: substates, entry, exit and paths on a skeleton
+case: anim machine: history re-enters where the machine was left
+case: anim machine: onEnter and onExit fire once each through an interruption
+case: anim machine: exitTime counts cycles of the state, the same at 60 and 144 steps a second
+case: anim machine: exitTime and `when` both have to hold
+case: anim machine: a fade follows its curve
+case: anim machine: a frozen fade starts from the pose as it was
+case: anim machine: offset starts the new state part of the way in
+case: anim machine: interrupt says whose transitions may cut a fade
+case: anim machine: an interruption can be interrupted
+case: anim machine: a speed that follows a parameter, and one that runs backwards
+case: anim machine: a fade ends when the clip that comes in has already ended
+case: anim machine: a script names states by their path
+case: anim machine: a save in the middle goes on as the game did
+case: anim machine: a load in the middle of a frozen fade holds the clip it came from
+case: anim machine: a load knows which way the state played when its first step leaves it
+case: anim machine: the same state hashes with 0, 1 and 3 job threads
+case: anim machine: a warm step of a machine allocates nothing
+case: anim machine: a graph file that loses the open substate
+case: anim machine: play of the state that plays leaves it alone
+case: anim machine: states without length are passed one a step, and said once
 # test_animation.cpp: 13 of 18 cases
 case: skeleton: a missing file and a missing clip teach
 case: animator: plays a clip in the fixed step and writes the palette
@@ -325,8 +378,10 @@ case: soundfont: mistakes say which file, which track and how to fix them
 case: audio streaming: a streamed mp3 plays to its end like the same mp3 decoded whole
 
 # ---- engine script (engine/script/tests)
-# test_animation_script.cpp: 2 of 8 cases
+# test_animation_script.cpp: 3 of 10 cases
 case: entity.animator: play, parameters, events and a state machine from scripts
+case: entity.animator: layers of a glTF Animator from scripts: weights, one-shot clips and their errors
+case: entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held
 # test_listener_lifetime.cpp: 16 of 23 cases (their scene has a Video and a MusicPlayer, which the profile does not load)
 case: entity events: on its own entity, a behaviour's listeners end with it and a hot reload leaves one of each
 case: entity events: a compile error and its fix neither lose a listener for good nor double it
@@ -546,3 +601,6 @@ file: buoyancy_tests.cpp
 file: voxel_runtime_tests.cpp
 # geo_cache_play_test.cpp: draws GeometryCache, a 3D component (Feature::Mesh3D)
 file: geo_cache_play_test.cpp
+# test_anim3d_additive.cpp, test_animation_script.cpp: the cases that animate a glTF model (the playable profile has no 3D models)
+case: anim additive: an aim offset turns the head and the hands to the parameters
+case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed

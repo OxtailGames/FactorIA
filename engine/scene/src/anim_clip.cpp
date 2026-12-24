@@ -577,7 +577,7 @@ std::vector<ClipIssue> check_animator_event(const Json& ev, const std::string& e
                           "\"Attack\", \"time\": 0.3, \"feel\": {\"action\": \"hitStop\"}}."});
         return issues;
     }
-    const std::vector<std::string> allowed = {"clip", "time", "name", "feel"};
+    const std::vector<std::string> allowed = {"clip", "time", "name", "feel", "blend"};
     for (auto it = ev.begin(); it != ev.end(); ++it)
         if (std::find(allowed.begin(), allowed.end(), it.key()) == allowed.end())
             issues.push_back({ep + "/" + it.key(), "unknown key '" + it.key() + "', so it is ignored",
@@ -594,6 +594,10 @@ std::vector<ClipIssue> check_animator_event(const Json& ev, const std::string& e
     if (const auto it = ev.find("name"); it != ev.end() && (!it->is_string() || it->get<std::string>().empty()))
         issues.push_back({ep + "/name", "name must be a non-empty string, got " + describe_json_value(*it),
                           "The name is the game event world.on(name, fn) listens to."});
+    if (const auto it = ev.find("blend"); it != ev.end() && (!it->is_string() || it->get<std::string>() != "all"))
+        issues.push_back(
+            {ep + "/blend", "blend can only be \"all\", got " + describe_json_value(*it),
+             "\"all\" fires it in a blend state even when its clip is not the heaviest; else leave it out."});
     std::vector<Json> feel;
     read_event_feel(ev, ep, feel, issues);
     if (!ev.contains("name") && !ev.contains("feel"))
@@ -632,7 +636,7 @@ bool inline_event_usable(World& w, Entity e, bool sprite, std::size_t index, con
         if (sprite)
             ok = ok && typed("data", is_obj) && ev.contains("frame") && is_num(ev["frame"]);
         else
-            ok = ok && typed("time", is_num);
+            ok = ok && typed("time", is_num) && typed("blend", is_str);
     }
     if (ok) return true;
     FeelState& fs = w.feel();
@@ -656,7 +660,7 @@ bool inline_event_usable(World& w, Entity e, bool sprite, std::size_t index, con
 }
 
 bool read_clip_event(const Json& ej, const std::string& ep, float duration, bool durationKnown, ClipEvent& ev,
-                     std::vector<ClipIssue>& issues) {
+                     std::vector<ClipIssue>& issues, bool allowBlend) {
     if (!ej.is_object()) {
         issues.push_back({ep, "an event is an object, got " + describe_json_value(ej),
                           "Write {\"t\": 0.25, \"name\": \"footstep\", \"data\": {}} or {\"t\": 0.25, \"feel\": "
@@ -664,7 +668,18 @@ bool read_clip_event(const Json& ej, const std::string& ep, float duration, bool
         return false;
     }
     bool ok = true;
-    const std::vector<std::string> allowed = {"t", "name", "data", "feel"};
+    std::vector<std::string> allowed = {"t", "name", "data", "feel"};
+    if (allowBlend) allowed.push_back("blend");
+    ev.allBlend = false;
+    if (auto it = ej.find("blend"); allowBlend && it != ej.end()) {
+        if (it->is_string() && it->get<std::string>() == "all") {
+            ev.allBlend = true;
+        } else {
+            issues.push_back({ep + "/blend", "blend can only be \"all\", got " + describe_json_value(*it),
+                              "\"all\" fires the event in a blend state even when its clip is not the heaviest."});
+            ok = false;
+        }
+    }
     for (auto it = ej.begin(); it != ej.end(); ++it) {
         if (std::find(allowed.begin(), allowed.end(), it.key()) != allowed.end()) continue;
         issues.push_back({ep + "/" + it.key(), "unknown key '" + it.key() + "'", did_you_mean(it.key(), allowed)});

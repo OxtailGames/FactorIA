@@ -232,3 +232,119 @@ TEST_CASE("entity.animator: keyframed 2D clips, sample, layers and their errors 
     ev(h, "e.animator.playLayer('p', 'swing', 0)");
     CHECK(h.scripts.errors().empty());
 }
+
+TEST_CASE("entity.animator: layers of a glTF Animator from scripts: weights, one-shot clips and their errors") {
+    TestHost h("anim_3d_layers_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Slide', layers: [{ name: 'arms', mask: { bones: ['Tip'] } }] } } });
+        globalThis.ended = 0;
+        world.on('anim.finished', (d) => { if (d.layer === 'arms') ended++; });)");
+    h.step_frames(1);
+    ev(h, "hero.animator.playLayer('arms', 'Bend', { fade: 0, fadeOut: 0, once: true })");
+    h.step_frames(90);  // past the end of Bend (1 s): the layer is empty again
+    CHECK(num(h, "ended") == 1.0);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(0.0).epsilon(0.001));
+    ev(h, "hero.animator.playLayer('arms', 'Bend', 0)");
+    h.step_frames(30);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") > 20.0);
+    ev(h, "hero.animator.setLayerWeight('arms', 0)");
+    h.step_frames(1);
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(0.0).epsilon(0.001));
+    ev(h, "hero.animator.setLayerWeight('arms', 1, { fade: 1 })");
+    h.step_frames(1);  // smoothed only because it was asked
+    const double early = num(h, "hero.animator.boneTransform('Tip').rotation.z");
+    CHECK(early < 10.0);
+    CHECK(ev_err(h, "hero.animator.setLayerWeight('legs', 1)").find("arms") != std::string::npos);
+    CHECK(ev_err(h, "hero.animator.playLayer('arms', 'Bnd')").find("Bend") != std::string::npos);
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity.animator.boneTransform and BoneAttachment from scripts, and letting go of what is held") {
+    TestHost h("anim_bone_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Bend', loop: false } } });
+        globalThis.sword = world.spawn({ id: 'sword', components: { BoneAttachment: { bone: 'Tip', offset: [0, 1, 0] } } },
+            { parent: hero });)");
+    h.step_frames(90);  // past the end of Bend: the Tip stays turned 90 degrees
+    CHECK(num(h, "hero.animator.boneTransform('Tip').position.y") == doctest::Approx(1.0));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').rotation.z") == doctest::Approx(90.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.boneTransform('Tip').scale.x") == doctest::Approx(1.0));
+    CHECK(num(h, "sword.worldPosition.x") == doctest::Approx(-1.0).epsilon(0.001));
+    CHECK(num(h, "sword.worldPosition.y") == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(ev_err(h, "hero.animator.boneTransform('Tpi')").find("Tip") != std::string::npos);
+
+    // The two lines of the docs, on a child of the character and on a thing that names it with `target` (no parent).
+    ev(h, R"(globalThis.ring = world.spawn({ id: 'ring', components: { BoneAttachment: { target: 'hero', bone: 'Tip',
+            offset: [0, 2, 0], rotation: [0, 0, 45], scale: [3, 1, 1] } } });
+        for (const held of [sword, ring]) {  // a child along each axis: where they are tells the turn and size of the thing
+            world.spawn({ id: held.id + '_x', components: { Transform: { position: [1, 0, 0] } } }, { parent: held });
+            world.spawn({ id: held.id + '_y', components: { Transform: { position: [0, 1, 0] } } }, { parent: held });
+        })");
+    h.step_frames(2);
+    for (const char* name : {"sword", "ring"}) {
+        INFO(name);
+        const std::string e = name;
+        const auto world_place = [&] {
+            return ev(h,
+                      "['" + e + "', '" + e + "_x', '" + e +
+                          "_y'].flatMap((id) => { const p = world.find(id).worldPosition; return [p.x, p.y, p.z]; })");
+        };
+        const Json held = world_place();
+        const double turn = e == "sword" ? 90.0 : 135.0, size = e == "sword" ? 1.0 : 3.0;
+        ev(h, e + ".get('BoneAttachment').enabled = false; " + e + ".setParent(null, true);");
+        h.step_frames(2);
+        const Json loose = world_place();
+        REQUIRE(loose.size() == held.size());
+        for (std::size_t i = 0; i < held.size(); ++i)
+            CHECK(loose[i].get<double>() == doctest::Approx(held[i].get<double>()).epsilon(0.001));
+        CHECK(num(h, e + ".get('Transform').rotation.z") == doctest::Approx(turn).epsilon(0.001));
+        CHECK(num(h, e + ".get('Transform').scale.x") == doctest::Approx(size).epsilon(0.001));
+    }
+    CHECK(h.scripts.errors().empty());
+}
+
+TEST_CASE("entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed") {
+    TestHost h("anim_aim_js");
+    h.file("assets/models/rig.gltf", read_all("engine/render/tests/data/skinned_two_bone.gltf"));
+    REQUIRE(h.start());
+    ev(h, R"(globalThis.hero = world.spawn({ id: 'hero', components: { MeshRenderer: { mesh: 'assets/models/rig.gltf' },
+            Animator: { clip: 'Slide', params: { aimYaw: 0, aimPitch: 0 } } } });
+        globalThis.at = (x, y, z, o) => hero.animator.aim({ x, y, z }, { from: 'Tip', speed: 0, ...o });
+        globalThis.tip = hero.animator.boneTransform('Tip').position;)");
+    h.step_frames(1);
+    const double up = num(h, "tip.y");
+    ev(h, "globalThis.y = " + std::to_string(up));
+    CHECK(num(h, "at(5, y, 5).yaw") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.get('aimYaw')") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "hero.animator.get('aimPitch')") == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(num(h, "at(0, y + 5, 5).pitch") == doctest::Approx(45.0).epsilon(0.001));
+    CHECK(num(h, "at(-5, y, 0).yaw") == doctest::Approx(-90.0).epsilon(0.001));
+    CHECK(num(h, "at(0, y + 50, 1).pitch") == 60.0);  // the default limit
+    CHECK(num(h, "at(5, y, 5, { yaw: [-10, 20] }).yaw") == 20.0);
+    // Right behind, it stays on the side it is turned to instead of swinging across.
+    CHECK(num(h, "at(-0.01, y, -5).yaw") == 90.0);
+    ev(h, "hero.animator.set('aimYaw', -20)");
+    CHECK(num(h, "at(0.01, y, -5).yaw") == -90.0);
+    // Behind but clearly to one side (140 degrees), it turns to the side the point is on.
+    ev(h, "hero.animator.set('aimYaw', -5)");
+    CHECK(num(h, "at(6.43, y, -7.66).yaw") == 90.0);
+    ev(h, "hero.animator.set('aimYaw', 5)");
+    CHECK(num(h, "at(-6.43, y, -7.66).yaw") == -90.0);
+    // One fixed step of `speed` degrees per second a call.
+    ev(h, "hero.animator.set('aimYaw', 0)");
+    CHECK(num(h, "at(5, y, 5, { speed: 60 }).yaw") == doctest::Approx(1.0).epsilon(0.001));
+    CHECK(num(h, "at(5, y, 5, { speed: 60 }).yaw") == doctest::Approx(2.0).epsilon(0.001));
+    // The angles are in the character's own frame.
+    ev(h, "hero.get('Transform').rotation.y = 90");
+    CHECK(num(h, "at(5, y, 0).yaw") == doctest::Approx(0.0).epsilon(0.001));
+    CHECK(ev_err(h, "at(1, 1, 1, { yawn: 5 })").find("yaw") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { from: 'Tipp' })").find("Tip") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { params: ['aimYaw', 'aimPich'] })").find("aimPich") != std::string::npos);
+    CHECK(ev_err(h, "at(1, 1, 1, { speed: -1 })").find("speed") != std::string::npos);
+    CHECK(ev_err(h, "hero.animator.aim(3)").find("point") != std::string::npos);
+    CHECK(h.scripts.errors().empty());
+}

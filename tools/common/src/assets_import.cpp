@@ -427,6 +427,27 @@ Result<void> check_gltf_limits(const Json& doc, const ImportLimits& limits, cons
     return {};
 }
 
+// The file checked for faults (assets.validate_model): the errors and warnings join the warnings, all findings go to
+// `details`. The buffers come from the files the import is about to write, so a model with a missing .bin never gets here.
+void validate_import(const ImportRequest& request, ImportOutput& out) {
+    GltfValidateOptions vopts;
+    vopts.limits = request.limits;
+    vopts.budgets = request.skinBudgets;
+    const std::string dir = fs::parent(out.files[0].path);
+    vopts.readSidecar = [&](const std::string& uri, std::string&) -> const std::vector<std::uint8_t>* {
+        const std::string want = dir + "/" + fs::normalize(uri);
+        for (std::size_t i = 1; i < out.files.size(); ++i)
+            if (out.files[i].path == want) return &out.files[i].bytes;  // no copy: out.files stays as it is
+        return nullptr;
+    };
+    const GltfValidateReport report = validate_gltf(out.files[0].bytes, request.dest, vopts);
+    for (const GltfFinding& f : report.findings)
+        if (f.severity != "info")
+            out.warnings.push_back("assets.validate_model " + f.code + " (" + f.severity + "): " + f.message +
+                                   " Fix: " + f.hint);
+    if (!report.findings.empty()) out.details["validate"] = gltf_validate_json(report);
+}
+
 // A .gltf (or .glb) with the .bin buffers and images it refers to, which sit next to it (or in subfolders) and are copied along.
 Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<std::uint8_t> bytes,
                                       const std::string& jsonText) {
@@ -482,24 +503,6 @@ Result<ImportOutput> import_gltf_text(const ImportRequest& request, std::vector<
         }
     }
     out.details = Json::object({{"buffers", buffers}, {"images", images}});
-    // The file checked for faults (assets.validate_model): the errors and warnings join the warnings, all findings go to `details`.
-    // The buffers come from the files this import is about to write, so a model with a missing .bin never gets here.
-    {
-        GltfValidateOptions vopts;
-        vopts.limits = request.limits;
-        vopts.readSidecar = [&](const std::string& uri, std::string&) -> const std::vector<std::uint8_t>* {
-            const std::string want = toDir + "/" + fs::normalize(uri);
-            for (std::size_t i = 1; i < out.files.size(); ++i)
-                if (out.files[i].path == want) return &out.files[i].bytes;  // no copy: out.files stays as it is
-            return nullptr;
-        };
-        const GltfValidateReport report = validate_gltf(out.files[0].bytes, request.dest, vopts);
-        for (const GltfFinding& f : report.findings)
-            if (f.severity != "info")
-                out.warnings.push_back("assets.validate_model " + f.code + " (" + f.severity + "): " + f.message +
-                                       " Fix: " + f.hint);
-        if (!report.findings.empty()) out.details["validate"] = gltf_validate_json(report);
-    }
     return out;
 }
 
@@ -870,6 +873,77 @@ void read_scene_options(const Json& a, ImportRequest& request) {
     request.frames = range;
 }
 
+// The `skin` of the call, else the import setting "skin" of the destination (assets.json: its entry, or defaults.model),
+// done to the model an import is about to write (skin_optimize.cpp): its bytes, its buffer and details.skin.
+void optimize_imported_skin(const std::string& projectDir, const Json& a, const ImportRequest& request,
+                            ImportOutput& out) {
+    const bool asked = a.contains("skin") && !a["skin"].is_null();
+    const std::string main = out.files[0].path;
+    const std::string lower = to_lower(main);
+    const bool gltf = ends_with(lower, ".gltf");
+    if (!gltf && !ends_with(lower, ".glb")) {
+        if (asked)
+            fail("invalid_argument",
+                 "/skin: only a model written as .glb or .gltf has one; this import writes '" + main + "'.",
+                 "Leave `skin` out.");
+        return;
+    }
+    SkinOptimize options;
+    if (asked) {
+        options = skin_optimize_setting("assets.import", a["skin"], "/skin");
+    } else {
+        ProjectRootGuard root(projectDir);
+        const Json settings = assets::import_settings(main);
+        if (settings.contains("skin"))
+            options =
+                skin_optimize_setting("assets.import (the import setting of assets.json)", settings["skin"], "/skin");
+    }
+    if (!options.any()) return;
+    const std::string dir = fs::parent(main);
+    const std::string binName = fs::path_to_utf8(fs::path_from_utf8(main).stem()) + ".skin.bin";
+    std::set<std::string> buffers;
+    const SkinSidecars sidecar = [&](const std::string& uri) -> std::optional<std::vector<std::uint8_t>> {
+        const std::string want = dir + "/" + fs::normalize(uri);
+        for (std::size_t i = 1; i < out.files.size(); ++i)
+            if (out.files[i].path == want) {
+                buffers.insert(want);
+                return out.files[i].bytes;
+            }
+        return std::nullopt;
+    };
+    const std::map<std::string, std::string> inUse =
+        options.pruneJoints ? skin_names_in_use(projectDir) : std::map<std::string, std::string>();
+    auto done = optimize_skin_file(out.files[0].bytes, main, binName, options, inUse, request.limits, sidecar);
+    if (!done.ok()) {
+        // A call that asked for it fails; a standing setting must not keep a model out of the project.
+        if (asked) fail("failed", done.error().message, done.error().hint);
+        out.warnings.push_back("The import setting \"skin\" was not applied: " + done.error().message);
+        return;
+    }
+    out.details["skin"] = done->report;
+    if (!done->changed) return;
+    out.files[0].bytes = std::move(done->file);
+    if (gltf) {
+        std::erase_if(out.files, [&](const OutFile& f) { return buffers.contains(f.path); });
+        out.files.push_back({dir + "/" + binName, std::move(done->bin)});
+    }
+}
+
+// optimize_imported_skin, and the faults of the model that is about to be written. A mistake in the standing setting (or
+// a project file that cannot be read) is a warning: only a call that asks for `skin` fails for it.
+void finish_imported_model(const std::string& projectDir, const Json& a, const ImportRequest& request,
+                           ImportOutput& out) {
+    if (out.files.empty() || out.files[0].staged) return;
+    try {
+        optimize_imported_skin(projectDir, a, request, out);
+    } catch (const CommandError& e) {
+        if (a.contains("skin") && !a["skin"].is_null()) throw;
+        out.warnings.push_back("The import setting \"skin\" was not applied: " + std::string(e.what()) + " " + e.hint);
+    }
+    const std::string lower = to_lower(out.files[0].path);
+    if (ends_with(lower, ".glb") || ends_with(lower, ".gltf")) validate_import(request, out);
+}
+
 Json import_asset(const std::string& projectDir, const Json& a) {
     const std::string sourceArg = arg_string(a, "source", true);
     const ImportLimits limits = project_import_limits(projectDir);
@@ -905,6 +979,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     ImportRequest request;
     request.source = source;
     request.limits = limits;
+    request.skinBudgets = project_skin_budgets(projectDir);
     const std::string pathArg = arg_string(a, "path", false);
     request.dest = plan_destination(pathArg, source, route->second);
     // Refused before the importer (ffmpeg, a converter) runs: managed folders, links out.
@@ -942,6 +1017,7 @@ Json import_asset(const std::string& projectDir, const Json& a) {
     Result<ImportOutput> done = route->second.run(request);
     if (!done.ok()) fail("failed", done.error().message, done.error().hint);
     ImportOutput& out = *done;
+    finish_imported_model(projectDir, a, request, out);
 
     // The asset itself must not overwrite a file silently. Its textures often share a name with another model's (every
     // Kenney kit has Textures/colormap.png): an identical file is shared, a different one is kept and warned about, so the
@@ -1077,6 +1153,10 @@ Json import_asset(const std::string& projectDir, const Json& a) {
                 e["provenance"] = provenances[i];
                 if (!role.is_null()) e["provenance"]["role"] = role;
                 if (i == 0 && !out.sheet.is_null()) e["sheet"] = out.sheet;
+                if (i == 0 && a.contains("skin") && a["skin"].is_object()) {
+                    if (!e.contains("import") || !e["import"].is_object()) e["import"] = Json::object();
+                    e["import"]["skin"] = a["skin"];
+                }
             });
             if (!r.ok())
                 fail("failed", "The files were written, but assets.json was not updated: " + r.error().message,
@@ -1337,6 +1417,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
         "frames":{"type":"array","items":{"type":"integer"},"minItems":2,"maxItems":2,"description":".abc only: [first, last] frame numbers to import, counted at `fps` (frame n is at n / fps seconds). Default: the whole animation."},
         "fps":{"type":"number","minimum":0.001,"maximum":1000,"description":".abc only: frames per second to sample at. Default: the file's own rate, or its sample times when they are not evenly spaced."},
         "precision":{"type":"number","minimum":0.0000001,"maximum":1000,"default":0.0001,"description":".abc only, geometry caches: the step positions are quantised to, in metres; the error of a position is below it."},
+        "skin":{"type":"object","additionalProperties":false,"properties":{"maxInfluences":{"type":"integer","minimum":1,"maximum":8,"description":"Joints a vertex keeps at most, the heaviest (4 for phones)."},"pruneJoints":{"type":"boolean","default":false,"description":"Drop the joints with no weight that nothing names."}},"description":"Models only: what assets.optimize_skin does, to the .glb or .gltf this import writes; recorded as the import setting \"skin\" of the asset, which a later import of it uses. Without it that setting (or defaults.model.skin of assets.json) applies."},
         "overwrite":{"type":"boolean","default":false,"description":"Replace files that already exist."}
       }})");
     mark_paths(info.inputSchema, "read", {"source", "model"});
@@ -1356,6 +1437,7 @@ void register_asset_commands(CommandRegistry& registry, const std::string& proje
     register_audio_doc_commands(registry, projectDir);
     register_model_commands(registry, projectDir);
     register_optimize_report_command(registry, projectDir);  // assets.optimize_report (assets_optimize_report.cpp)
+    register_optimize_skin_command(registry, projectDir);    // assets.optimize_skin (skin_optimize.cpp)
     register_compare_models_command(registry, projectDir);   // assets.compare_models (assets_compare_models.cpp)
     register_rig_commands(registry, projectDir);
     register_skin3d_commands(registry, projectDir);

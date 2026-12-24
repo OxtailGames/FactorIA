@@ -411,6 +411,50 @@ TEST_CASE("anim.list, anim.pose and anim.check") {
     CHECK(broken.result["findings"][0]["kind"] == "invalid_clip");
 }
 
+TEST_CASE("anim.list and anim.check tell a 3D clip's sync markers") {
+    TempProject p("markers3d");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(cfg(p), nullptr, &err), err);
+    auto& c = e.commands();
+    stdfs::create_directories(p.dir / "anim");
+    const std::string head = R"({"format":"factoria.anim3d/1","duration":1,"loop":true,"tracks":[
+        {"bone":"hips","channel":"translation","keys":[{"t":0,"value":[0,1,0]},{"t":0.5,"value":[0,1.05,0]},
+        {"t":1,"value":[0,1,0]}]}],
+        "contacts":[{"bone":"foot_l","from":0.1,"to":0.4},{"bone":"foot_r","from":0.6,"to":0.9}])";
+    std::ofstream(p.dir / "anim/derived.anim.json", std::ios::binary) << head << "}";
+    std::ofstream(p.dir / "anim/written.anim.json", std::ios::binary)
+        << head << R"(,"markers":[{"name":"footL","time":0.7}]})";
+
+    auto derived = c.call("anim.list", Json{{"path", "anim/derived.anim.json"}});
+    REQUIRE_MESSAGE(derived.ok, derived.error.dump());
+    CHECK(derived.result["format"] == "factoria.anim3d/1");
+    CHECK(derived.result["markersFrom"] == "contacts");
+    REQUIRE(derived.result["markers"].size() == 2);
+    CHECK(derived.result["markers"][0]["name"] == "footL");
+    CHECK(derived.result["markers"][0]["time"] == 0.1);
+    CHECK(derived.result["markers"][1]["name"] == "footR");
+    auto written = c.call("anim.list", Json{{"path", "anim/written.anim.json"}});
+    REQUIRE_MESSAGE(written.ok, written.error.dump());
+    CHECK(written.result["markersFrom"] == "clip");
+    CHECK(written.result["markers"].size() == 1);
+
+    auto fine = c.call("anim.check", Json{{"path", "anim/derived.anim.json"}});
+    REQUIRE_MESSAGE(fine.ok, fine.error.dump());
+    for (const Json& f : fine.result["findings"]) CHECK(f["kind"] != "sync_markers");
+    CHECK(fine.result["syncMarkers"].size() == 1);
+    // One foot only, and a mark while that foot is in the air.
+    auto bad = c.call("anim.check", Json{{"path", "anim/written.anim.json"}});
+    REQUIRE_MESSAGE(bad.ok, bad.error.dump());
+    int found = 0;
+    for (const Json& f : bad.result["findings"])
+        if (f["kind"] == "sync_markers") {
+            ++found;
+            CHECK(f["hint"].get<std::string>().find("anim3d.sync_markers") != std::string::npos);
+        }
+    CHECK(found == 2);
+}
+
 TEST_CASE("anim.check: a part that leaves the view, and an IK target out of reach") {
     TempProject p("view");
     Engine e;

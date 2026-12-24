@@ -284,6 +284,45 @@ TEST_CASE("events: add, move, rename and remove are commands with an undo each")
     CHECK_FALSE(p.model->remove_event(99).ok);
 }
 
+TEST_CASE("sync markers: the contacts stand for them until they are edited; detect, move, add, remove and undo") {
+    Anim3DProject p;
+    p.open();
+    Anim3DModel& m = *p.model;
+    // A generated walk has contacts and no markers of its own.
+    REQUIRE(m.markers().size() >= 2);
+    CHECK(m.markers_derived());
+    const std::vector<AnimMarker> derived = m.markers();
+
+    Anim3DEdit found = m.detect_markers();
+    REQUIRE_MESSAGE(found.ok, found.error);
+    CHECK_FALSE(m.markers_derived());
+    REQUIRE(m.markers().size() == derived.size());
+    for (std::size_t i = 0; i < derived.size(); ++i) {
+        CHECK(m.markers()[i].name == derived[i].name);
+        CHECK(std::fabs(m.markers()[i].time - derived[i].time) <= 1.0f / 30.0f + 1e-4f);
+    }
+    p.undo(found);
+    CHECK(m.markers_derived());
+
+    std::vector<AnimMarker> list = derived;
+    list.push_back({0.25f, "handL"});
+    Anim3DEdit added = m.set_markers(list);
+    REQUIRE_MESSAGE(added.ok, added.error);
+    CHECK_FALSE(m.markers_derived());
+    CHECK(m.markers().size() == derived.size() + 1);
+    Anim3DEdit cleared = m.set_markers({});
+    REQUIRE_MESSAGE(cleared.ok, cleared.error);
+    CHECK(m.markers_derived());  // the contacts stand for them again
+    p.undo(cleared);
+    CHECK(m.markers().size() == derived.size() + 1);
+
+    const std::string before = p.text();
+    Anim3DEdit bad = m.set_markers({{99.0f, "footL"}});
+    CHECK_FALSE(bad.ok);
+    CHECK(bad.error.find("/markers/0/time") != std::string::npos);
+    CHECK(p.text() == before);
+}
+
 TEST_CASE("clip settings and the file changing on disk") {
     Anim3DProject p;
     p.open();
@@ -373,6 +412,42 @@ TEST_CASE("limbs: a hand or a foot has a root, a mid and an end; a spine bone do
     CHECK(s.is_object());
     const Json look = look_at_solver(rig, p.model->node_of("head"), Vec3{0, 1.7f, 2.0f});
     CHECK(look.is_object());
+}
+
+TEST_CASE("a rig of hundreds of bones lists them with their depths, chains and keys, and follows the clip's edits") {
+    Anim3DProject p;
+    p.ok(
+        "rig.add_chain",
+        {{"path", "assets/models/hero.rig.json"}, {"part", "head"}, {"from", "head"}, {"segments", 16}, {"count", 28}});
+    p.open();
+    REQUIRE(p.model->has_rig());
+    const std::vector<Anim3DBoneRow> rows = p.model->rows();
+    REQUIRE(rows.size() > 460);
+    const Rig3D& rig = p.model->rig()->rig;
+    REQUIRE(rows.size() == rig.bones.size());
+    for (const Anim3DBoneRow& r : rows) {
+        const int parent = rig.node(r.node).parent;
+        int want = 0;
+        for (int n = parent; n >= 0; n = rig.node(n).parent)
+            if (rig.is_bone(n)) ++want;
+        CHECK(r.depth == want);
+        CHECK(r.keys == p.model->key_count(r.name));
+    }
+    int inChains = 0;
+    for (const std::string& chain : p.model->chain_names()) inChains += p.model->chain_bone_count(chain);
+    CHECK(inChains == 16 * 28);
+
+    const auto keys_of = [&](const char* bone) {
+        for (const Anim3DBoneRow& r : p.model->rows())
+            if (r.name == bone) return r.keys;
+        return -1;
+    };
+    const int before = keys_of("thigh_l");
+    REQUIRE(p.model->set_key("thigh_l", 0, 0.123, {30, 0, 0, 0}).ok);
+    CHECK(keys_of("thigh_l") == before + 1);
+    p.model->close();
+    CHECK(p.model->rows().empty());
+    CHECK(p.model->chain_names().empty());
 }
 
 TEST_CASE("springs: the chains of the rig swing after the clip, settle when still and start over on a scrub") {

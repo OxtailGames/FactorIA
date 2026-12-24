@@ -31,6 +31,9 @@ struct CleanOptions {
     bool detectContacts = false;  // find the foot contacts from the motion and put them in the clip
     bool mergeContacts =
         true;  // with detectContacts: keep the contacts the clip already has too (false = replace them)
+    // With detectContacts: take each contact up to the frame the foot touches down and leaves (the speed measured
+    // over the frames around a frame mixes the swing into the first and last ones). For sync markers.
+    bool sharpContacts = false;
     float errorBudget =
         0.5f;  // degrees a rotation track may differ from the cleaned frames after key reduction (0 = exact)
     float translationBudget = 0.002f;  // model units a translation or scale track may differ after key reduction

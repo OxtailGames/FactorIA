@@ -9,6 +9,8 @@
 #include <set>
 
 #include "editor_internal.h"
+#include "fa/core/strings.h"
+#include "fa/scene/bone_attachment.h"
 #include "undo_inverse.h"
 
 namespace fa::editor {
@@ -363,6 +365,13 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
             if (!r.ok) notify("Could not change Active: " + err, 2);
         }
         at_track("tree:ctx:active");
+        if (ImGui::MenuItem("Attach to bone...")) {
+            hierAttachId_ = id;
+            hierAttachHost_.clear();
+            hierAttachFilter_.clear();
+            hierAttachOpen_ = true;
+        }
+        at_track("tree:ctx:attach");
         if (!w.parent(e).is_null() && ImGui::MenuItem("Move to the top level")) {
             std::string err;
             CommandResult r = edit_command("hier:parent:" + std::to_string(uiFrame_), "scene.set_parent",
@@ -482,7 +491,121 @@ void Editor::draw_hierarchy_panel() {
         }
         ImGui::EndPopup();
     }
+    draw_attach_popup();
     ImGui::End();
+}
+
+void Editor::draw_attach_popup() {
+    if (hierAttachOpen_) {
+        ImGui::OpenPopup("Attach to bone");
+        hierAttachOpen_ = false;
+    }
+    if (!ImGui::BeginPopup("Attach to bone")) return;
+    World& w = engine_->world();
+    const Entity e = w.find_by_id(hierAttachId_);
+    if (e.is_null()) {
+        ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        return;
+    }
+    // Who it can hang from: every entity with a glTF model that does not hang from the thing itself.
+    std::vector<Entity> hosts;
+    const auto offer = [&](Entity h) {
+        for (Entity p = h; !p.is_null(); p = w.parent(p))
+            if (p == e) return;
+        if (!skinned_model_path(w, h).empty()) hosts.push_back(h);
+    };
+    w.each<Animator>([&](Entity h, Animator&) { offer(h); });
+    w.each<MeshRenderer>([&](Entity h, MeshRenderer&) {
+        if (!w.has<Animator>(h)) offer(h);
+    });
+    if (hosts.empty()) {
+        ImGui::TextUnformatted("No entity has a glTF model with bones to hang it from.");
+        at_track("tree:attach:none");
+        ImGui::EndPopup();
+        return;
+    }
+    Entity host = w.find_by_id(hierAttachHost_);
+    if (std::find(hosts.begin(), hosts.end(), host) == hosts.end()) {
+        host = hosts.front();  // the character it hangs under already, else the first one
+        for (Entity p = w.parent(e); !p.is_null(); p = w.parent(p))
+            if (std::find(hosts.begin(), hosts.end(), p) != hosts.end()) {
+                host = p;
+                break;
+            }
+        hierAttachHost_ = w.id_of(host);
+    }
+    const auto label = [&](Entity h) {
+        const EntityInfo* info = w.get<EntityInfo>(h);
+        return (info && !info->name.empty() ? info->name : w.id_of(h)) + "##" + w.id_of(h);
+    };
+    ImGui::SetNextItemWidth(240);
+    if (ImGui::BeginCombo("Character", label(host).c_str())) {
+        for (Entity h : hosts) {
+            if (ImGui::Selectable(label(h).c_str(), h == host)) hierAttachHost_ = w.id_of(h);
+            at_track("tree:attach:host:" + w.id_of(h));
+        }
+        ImGui::EndCombo();
+    }
+    at_track("tree:attach:host");
+    ImGui::SetNextItemWidth(240);
+    ImGui::InputTextWithHint("##filter", "Filter", &hierAttachFilter_);
+    at_track("tree:attach:filter");
+    std::string picked;
+    if (ImGui::BeginChild("##places", ImVec2(300, 220), ImGuiChildFlags_Borders)) {
+        const Result<AttachNames> names = model_attach_names(w, host);
+        if (!names) {
+            ImGui::TextWrapped("%s", names.error().message.c_str());
+        } else {
+            const std::string filter = to_lower(hierAttachFilter_);
+            const auto group = [&](const char* title, const std::vector<std::string>& list) {
+                bool titled = false;
+                for (const std::string& n : list) {
+                    if (to_lower(n).find(filter) == std::string::npos) continue;
+                    if (!titled) ImGui::SeparatorText(title);
+                    titled = true;
+                    ImGui::PushID(title);
+                    if (ImGui::Selectable(n.c_str())) picked = n;
+                    ImGui::PopID();
+                    at_track("tree:attach:bone:" + n);
+                }
+            };
+            group("Sockets", names->sockets);
+            group("Bones", names->bones);
+            group("Rig roles", names->roles);
+        }
+    }
+    ImGui::EndChild();
+    if (!picked.empty()) {
+        attach_to_bone(hierAttachId_, hierAttachHost_, picked);
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndPopup();
+}
+
+void Editor::attach_to_bone(const std::string& id, const std::string& hostId, const std::string& bone) {
+    World& w = engine_->world();
+    const Entity e = w.find_by_id(id), host = w.find_by_id(hostId);
+    if (e.is_null() || host.is_null()) return;
+    const std::string key = "hier:attach:" + std::to_string(uiFrame_);  // one key: one undo step
+    bool under = false;
+    Entity nearest = kNullEntity;  // the nearest ancestor with an Animator once it hangs under the character
+    for (Entity p = w.parent(e); !p.is_null(); p = w.parent(p)) under = under || p == host;
+    for (Entity p = under ? w.parent(e) : host; !p.is_null() && nearest.is_null(); p = w.parent(p))
+        if (w.has<Animator>(p)) nearest = p;
+    Json fields = Json::object({{"bone", bone}, {"target", nearest == host ? "" : hostId}, {"enabled", true}});
+    std::string err;
+    CommandResult r;
+    r.ok = true;
+    if (!under) r = edit_command(key, "scene.set_parent", Json::object({{"id", id}, {"parent", hostId}}), &err);
+    // A new attachment keeps the size the thing had: its Transform stops placing it from here on. Read after the move, which
+    // rewrites the scale to be the one under the character.
+    if (const Transform* t = w.get<Transform>(e); r.ok && t && !w.has<BoneAttachment>(e))
+        fields["scale"] = Json::array({t->scale.x, t->scale.y, t->scale.z});
+    if (r.ok)
+        r = edit_command(key, "scene.set_component",
+                         Json::object({{"id", id}, {"component", "BoneAttachment"}, {"fields", fields}}), &err);
+    if (!r.ok) notify("Could not attach it: " + err, 2);
 }
 
 }  // namespace fa::editor

@@ -363,6 +363,11 @@ through the `Animator` component, on the entity that has the model's `MeshRender
                        { "from": "run", "to": "idle", "when": "speed <= 0.1" } ] } } }
 ```
 
+Build and change the machine with commands rather than by writing JSON: `animator.create`, `set_state`,
+`set_transition`, `set_layer` (all with undo and `dryRun`, refused when the result would not validate), then
+`animator.state` for what plays and why, and `anim.check {"entity": "hero"}` for what is wrong, each finding with a
+command that mends it. A tested locomotion and combat recipe: `docs_read {"name":"animation-graph-commands"}`.
+
 ```js
 hero.animator.set("speed", Math.abs(vx));                       // the state machine does the rest
 hero.animator.play("Attack", 0.1);                                // or drive clips by hand: cross-fade 0.1 s
@@ -382,6 +387,100 @@ lightmap, one whose custom material reads buffers, entities on another LOD level
 have different joint counts (they are different models in practice). A character past the joints that fit in a camera's
 palette image (1M texels, 349 000 joints, fewer on a GPU with a small texture limit; 3 texels a joint) is drawn in its
 bind pose with one warning: use models with fewer joints before drawing fewer characters.
+
+**A sword in the hand.** A thing held by a skinned 3D model is a child of the character with a `BoneAttachment`; do not move it from a script.
+
+```
+rig.info {"path": "assets/models/hero.glb"}                       // bones, rig roles and sockets it has
+rig.add_socket {"path": "assets/models/hero.glb", "name": "grip", "bone": "hand_r", "offset": [0, -0.05, 0]}
+scene.set_parent {"id": "sword", "parent": "hero"}
+scene.set_component {"id": "sword", "component": "BoneAttachment", "fields": {"bone": "grip"}}
+game.screenshot                                                   // look; then adjust offset and rotation
+```
+
+It follows clips, fades, root motion, IK and spring bones; the entity's children and its collider follow too (colliders
+one step behind). `Transform` is not used while attached: place it with `offset`, `rotation`, `scale`. To drop it in
+play, in one callback: `sword.get("BoneAttachment").enabled = false; sword.setParent(null, true);` (it stays where it
+was). Full reference: `docs_read {"name":"animation-3d-attach"}`.
+
+**Combat over locomotion** (states inside states; 2D clips too). Keep moving in one machine and each attack chain in
+another, so a new combo does not touch the walking:
+
+```json
+"Animator": {
+  "params": { "speed": 0, "pace": 1 },
+  "states": {
+    "move": { "entry": "idle",
+      "states": { "idle": { "clip": "Idle" }, "run": { "clip": "Run", "speed": { "param": "pace", "min": 0.5, "max": 1.5 } } },
+      "transitions": [ { "from": "idle", "to": "run", "when": "speed > 0.1" },
+                       { "from": "run", "to": "idle", "when": "speed <= 0.1" } ] },
+    "combo": { "entry": "slash1",
+      "states": { "slash1": { "clip": "Slash1", "loop": false, "onEnter": "swing" },
+                  "slash2": { "clip": "Slash2", "loop": false, "onEnter": "swing" } },
+      "transitions": [ { "from": "slash1", "to": "slash2", "when": "attack", "exitTime": 0.4, "fade": 0.08 },
+                       { "from": "*", "to": "exit", "onFinish": true } ] },
+    "hurt": { "clip": "Hurt", "loop": false }
+  },
+  "transitions": [
+    { "from": "move", "to": "combo", "when": "attack", "fade": 0.08 },
+    { "onExit": "combo", "to": "move", "fade": 0.2 },
+    { "to": "hurt", "when": "hit", "fade": { "time": 0.1, "from": "frozen" }, "interrupt": "none" },
+    { "from": "hurt", "to": "move", "onFinish": true }
+  ] }
+```
+
+```js
+if (input.pressed("attack")) hero.animator.trigger("attack");   // again after 40 % of slash1 chains slash2
+if (hero.animator.state.startsWith("combo/")) velocity.x = 0;   // the path says where the machine is
+hero.animator.on("swing", () => audio.play("assets/sounds/swing.wav"));
+```
+
+Test it headless: `animator.trigger`, `game.step`, then check `hero.animator.state`. All the options:
+`docs_read {"name":"animation-graph"}`.
+
+**Blend spaces** (skinned models): a state takes `blend` instead of `clip` to mix clips by a parameter, so a character
+goes from idle to run without one state per speed (`docs_read {"name":"animation-graph"}`, "Blend states"):
+
+```json
+"Animator": {
+  "params": { "speed": 0, "side": 0, "forward": 0, "aiming": false },
+  "states": {
+    "move": { "blend": { "type": "1d", "x": "speed", "sync": true, "points": [
+      { "clip": "Idle", "at": 0 }, { "clip": "Walk", "at": 1.4 }, { "clip": "Run", "at": 4 } ] } },
+    "strafe": { "blend": { "type": "2d", "x": "side", "y": "forward", "space": "directional", "sync": true, "points": [
+      { "clip": "Idle", "at": [0, 0] }, { "clip": "Walk", "at": [0, 1] }, { "clip": "Back", "at": [0, -1] },
+      { "clip": "Left", "at": [-1, 0] }, { "clip": "Right", "at": [1, 0] } ] } } },
+  "transitions": [ { "from": "move", "to": "strafe", "when": "aiming", "fade": 0.2, "sync": true },
+                   { "from": "strafe", "to": "move", "when": "!aiming", "fade": 0.2, "sync": true } ] }
+```
+
+The script only writes parameters, in the units of the points: `hero.animator.set("speed", metresPerSecond)`.
+`sync` keeps the feet of the clips together; it needs the clips to cycle from the same foot, or sync markers. Events come
+from the clip that weighs the most, so a footstep sounds once.
+
+**Reload while running** (skinned models): a layer plays on some bones over whatever the base does, so there is no
+"run and reload" clip to make (`docs_read {"name":"animation-3d-layers"}`):
+
+```json
+"Animator": {
+  "clip": "Run",
+  "layers": [ { "name": "hands", "mask": { "bones": ["spine*"] } } ] }
+```
+
+```js
+if (input.pressed("reload")) hero.animator.playLayer("hands", "Reload", { once: true, fade: 0.15 });
+hero.animator.on("anim.finished", (e) => { if (e.layer === "hands") ammo = 30; });
+```
+
+`rig.info` lists the bones to name in `mask` (or their roles, `role:arm_upper.L`). Add `"space": "model"` for a torso that
+keeps aiming while the hips turn.
+
+**Aim at a target, breathe, flinch** (additive layers, which add a change over any stance). Do not write aim or hit poses
+by hand. `anim3d.aim_offset {"rig": "assets/models/hero.rig.glb"}` writes the aim poses and their layer and returns the
+`Animator`'s `graph` and `clips`; then call `this.entity.animator.aim(target.position)` every step. For small motions,
+`anim3d.generate` with `kind` `breathe`, `flinch`, `recoil` or `lean` makes an additive clip, and
+`anim3d.make_additive {"clip": "anim/hero_wave.anim.json"}` turns a clip you have into one. Play them with
+`{ "name": "extra", "mode": "additive" }` in `layers` and `playLayer("extra", "flinch", { once: true })`.
 
 ### 9.25.2 Building a character in parts, and animating it with commands
 

@@ -39,6 +39,8 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 ### [3D](components/3d.md)
 
 - [Billboard](components/3d.md#billboard): Puts the Sprite of the same entity in a 3D scene: a flat cutout that the 3D Lights light (ambient, the sun with its shadows, point and spot lights), that the meshes hide by depth and that casts a shadow of its alpha shape. _Since 0.64.0._
+- [BoneAttachment](components/3d.md#boneattachment): Keeps the entity on a bone of a skinned model: a sword in a hand, a hat on a head, a lamp on a belt (docs/animation/ANIMATION_3D_ATTACH.md). _Since 0.78.0._
+- [BoneConstraints](components/3d.md#boneconstraints): Bones of the skinned model of the Animator on the same entity that follow other bones: forearm twist bones, eyes, the helper bones of sleeves and shoulders (docs/animation/ANIMATION_3D_CONSTRAINTS.md). _Since 0.78.0._
 - [Buoyancy](components/3d.md#buoyancy): How a RigidBody3D floats: every fixed step the engine pushes each sample point under the surface of a Water up in proportion to how deep it is (Archimedes: the water displaced weighs `waterDensity`), at the point, so the body rights itself and rolls with the waves; the water slows the body (`linearDrag`, `angularDrag`, only while it is under) and a river's current pushes it (`flowForce`). _Since 0.66.0._
 - [Crowd](components/3d.md#crowd): A crowd of up to 100000 agents that walk to a goal and steer around each other, drawn as instances of one skinned model (docs/NAVIGATION.md, "Crowds"). _Since 0.70.0._
 - [Decal](components/3d.md#decal): A texture projected onto the 3D meshes that stand inside the box of this entity: bullet holes, blood, graffiti, dirt, road markings, the cracks of a wall. _Since 0.33.0._
@@ -195,11 +197,15 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim2d.generate`](commands/anim.md#anim2dgenerate-modifies-state): Write a 2D clip (idle, breath, blink, walk, run, jump, attack, hit, death) made from the proportions of a rig2d.create rig, the feet planted by IK2D. _Since 0.62.0._
 - [`anim2d.generators`](commands/anim.md#anim2dgenerators): List the 2D clip generators (idle, breath, blink, walk, run, jump, attack, hit, death) with the parameters of each: type, range, default and what it does. _Since 0.62.0._
 - [`anim3d.add_event`](commands/anim.md#anim3dadd_event-modifies-state): Add an event to a 3D clip: a game event and/or game feel actions the Animator runs when the clip passes its time. _Since 0.16.0._
+- [`anim3d.aim_offset`](commands/anim.md#anim3daim_offset-modifies-state): Make the poses of an aim offset (a rig turning its spine, neck and arms by yaw and pitch) and the animation graph layer that blends them. _Since 0.78.0._
+- [`anim3d.blend_space`](commands/anim.md#anim3dblend_space-modifies-state): Make a walk/jog/run (or eight-way strafe) blend for a rig: the clips, their sync markers and the animation graph. _Since 0.78.0._
 - [`anim3d.clean`](commands/anim.md#anim3dclean-modifies-state): Clean a 3D clip (an imported glTF animation or any .anim.json): smooth jitter, find and plant the feet, keep the root over them, drop keys within an error budget; returns a before/after filmstrip. _Since 0.48.0._
 - [`anim3d.create`](commands/anim.md#anim3dcreate-modifies-state): Write a new, empty 3D bone clip (*.anim.json, format factoria.anim3d/1) for a skinned rig; add tracks with anim3d.set_keys. _Since 0.16.0._
 - [`anim3d.generate`](commands/anim.md#anim3dgenerate-modifies-state): Generate a 3D bone clip for a baked rig from parameters: walk and run (stride, cadence, bounce, arm swing), quadruped trot and gallop, idle breathing, swings of tails and chains, hit reactions and whole-body actions (anim3d.generators lists every kind). Planted feet do not slide. _Since 0.16.0._
 - [`anim3d.generators`](commands/anim.md#anim3dgenerators): List the clip generators of anim3d.generate with their parameters, ranges and defaults. _Since 0.16.0._
 - [`anim3d.info`](commands/anim.md#anim3dinfo): Describe a 3D bone clip (duration, tracks, events, contacts, how it was generated) and, with `rig`, check its bones against a baked rig; with no `path`, list the 3D clips of the project. _Since 0.16.0._
+- [`anim3d.make_additive`](commands/anim.md#anim3dmake_additive-modifies-state): Turn a 3D clip into an additive one (its differences from a reference pose) to layer over other clips; writes a new file. _Since 0.78.0._
+- [`anim3d.mirror`](commands/anim.md#anim3dmirror-modifies-state): Mirror a whole 3D clip left to right (bones, contacts, footL/footR markers, travel direction). _Since 0.78.0._
 - [`anim3d.mirror_pose`](commands/anim.md#anim3dmirror_pose-modifies-state): Key the left/right mirror of a 3D clip's pose at a time: swap both sides, or copy one side onto the other (bones are paired by canonical name: thigh_l <-> thigh_r). _Since 0.16.0._
 - [`anim3d.motion_db`](commands/anim.md#anim3dmotion_db-modifies-state): Build the motion database of a set of 3D clips (one row of 27 features per frame, mirrored copies too) and list the speeds and turns it has no clip for. _Since 0.70.0._
 - [`anim3d.motion_db_info`](commands/anim.md#anim3dmotion_db_info): List the motion databases of the project, or one's clips, holes and whether a clip changed since it was built. _Since 0.70.0._
@@ -212,10 +218,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`anim3d.remove_track`](commands/anim.md#anim3dremove_track-modifies-state): Remove the tracks of one bone from a 3D clip (all its channels, or the one in `channel`; a weights track by `target`). _Since 0.16.0._
 - [`anim3d.restore`](commands/anim.md#anim3drestore-modifies-state): Put a 3D clip file back to a whole document, or delete it: the undo and redo of the anim3d.* edits. _Since 0.16.0._
 - [`anim3d.retarget`](commands/anim.md#anim3dretarget-modifies-state): Carry a 3D clip from one baked rig to another (other proportions, a different template) by bone role, index and side; root motion and feet are scaled and planted feet stay planted. _Since 0.16.0._
-- [`anim3d.set_clip`](commands/anim.md#anim3dset_clip-modifies-state): Set the duration, loop, ground speed or description of a 3D clip. _Since 0.16.0._
+- [`anim3d.set_clip`](commands/anim.md#anim3dset_clip-modifies-state): Set the duration (cut or retime), loop, ground speed or description of a 3D clip. _Since 0.16.0._
 - [`anim3d.set_event`](commands/anim.md#anim3dset_event-modifies-state): Move, rename or change the data or the game feel actions of an event of a 3D clip. _Since 0.16.0._
 - [`anim3d.set_interp`](commands/anim.md#anim3dset_interp-modifies-state): Set how selected keys of a 3D clip reach the next key: linear, step, bezier or an easing (the M42 curves). _Since 0.16.0._
 - [`anim3d.set_keys`](commands/anim.md#anim3dset_keys-modifies-state): Add or replace keys of one bone's track in a 3D clip (rotation as euler degrees or quaternion, translation, scale, or the weight of a morph target); a key at the time of an existing one replaces it. _Since 0.16.0._
+- [`anim3d.sync_markers`](commands/anim.md#anim3dsync_markers-modifies-state): Find or set the sync markers (footL, footR: when each foot lands) that keep the clips of a synced blend in step. _Since 0.78.0._
 - [`ik3d.check`](commands/anim.md#ik3dcheck): Check the `solvers` of an IK3D component against a baked rig: types, keys, number ranges, bone names ('did you mean') and chains (root -> mid -> end). _Since 0.16.0._
 - [`ik3d.key`](commands/anim.md#ik3dkey-modifies-state): Solve a 3D IK solver (two-bone with pole, or look-at) on a clip's pose at a time and key the bones it moved: the way an IK handle poses a chain. _Since 0.16.0._
 - [`ik3d.solve`](commands/anim.md#ik3dsolve): Run one IK3D solver offline on a baked rig (its rest pose, or a clip's pose at a time) and report whether it reached, the error and where the bones ended up. _Since 0.16.0._
@@ -272,6 +279,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`assets.inspect`](commands/assets.md#assetsinspect): Say how a picture was made (the recipe inside a baked PNG, compared with assets.json), or what a .fageo geometry cache holds. _Since 0.51.0._
 - [`assets.list`](commands/assets.md#assetslist): List project asset files with type and size. Types: texture, audio, font, mesh, script, scene, prefab, material, vfx, hdri, other (by file name).
 - [`assets.optimize_report`](commands/assets.md#assetsoptimize_report): Report what the project's textures and meshes cost on each platform (disk and video memory), what to change and how much each change saves, against per-platform budgets; optionally estimate one scene's GPU memory. _Since 0.54.0._
+- [`assets.optimize_skin`](commands/assets.md#assetsoptimize_skin-modifies-state): Make a .glb or .gltf's skin cost less: keep each vertex's heaviest joints (maxInfluences) and drop the joints no vertex follows and nothing names (pruneJoints), with a report of what stays and why. _Since 0.78.0._
 - [`assets.pack_atlas`](commands/assets.md#assetspack_atlas-modifies-state): Pack a folder of images into one atlas PNG and write the frame table (rect and pivot per frame) that a Sprite's `region` reads. _Since 0.3.0._
 - [`assets.pick`](commands/assets.md#assetspick-modifies-state): Keep the candidate the person chose: it becomes the slot, the others are dropped. _Since 0.18.0._
 - [`assets.preload`](commands/assets.md#assetspreload-modifies-state): Read a list of asset files in the background, ready for their first use. _Since 0.19.0._
@@ -420,11 +428,13 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`music.scale`](commands/assets.md#musicscale): Say which notes a scale or mode has and the chords built on its degrees (with Roman numerals). _Since 0.16.0._
 - [`probe.bake`](commands/assets.md#probebake-modifies-state): Capture a ReflectionProbe once and write its baked page and manifest into the project. _Since 0.33.0._
 - [`rig.add_chain`](commands/assets.md#rigadd_chain-modifies-state): Add a chain of swinging bones (hair, a cape, a skirt, ears) along a model part of a rig document, fit and bake again. _Since 0.48.0._
+- [`rig.add_socket`](commands/assets.md#rigadd_socket-modifies-state): Add a named place on a skinned model (a grip on a hand, a slot on the back) for things to hang from with a BoneAttachment. _Since 0.78.0._
 - [`rig.bake`](commands/assets.md#rigbake-modifies-state): Fit rig documents to their models and write the skinned .glb files next to them (only the missing or stale ones unless forced), with their recipe in assets.json. _Since 0.16.0._
 - [`rig.create`](commands/assets.md#rigcreate-modifies-state): Write a rig document for a model: a skeleton template (humanoid, quadruped, bird, tail, chain, generic) fitted to the model by its parts and landmarks, and bake it to a skinned .glb. _Since 0.16.0._
 - [`rig.fit`](commands/assets.md#rigfit-modifies-state): Change what a rig document tells the fit (parts, landmarks, options, symmetry, strict), fit the template to the model again and show what it matched; then bake. _Since 0.16.0._
-- [`rig.info`](commands/assets.md#riginfo): Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed. _Since 0.16.0._
+- [`rig.info`](commands/assets.md#riginfo): Check a rig document and fit it to its model without writing anything: every issue with its fix, the bones, where each joint came from and what the fit noticed. Of a .glb/.gltf: the sockets, bones and roles a BoneAttachment may name. _Since 0.16.0._
 - [`rig.remove_chain`](commands/assets.md#rigremove_chain-modifies-state): Remove a chain that rig.add_chain added to a rig document, fit and bake again. _Since 0.48.0._
+- [`rig.remove_socket`](commands/assets.md#rigremove_socket-modifies-state): Remove a socket that rig.add_socket added to a rig document or to a model's import settings. _Since 0.78.0._
 - [`rig.templates`](commands/assets.md#rigtemplates): List the skeleton templates (humanoid, quadruped, bird, tail, chain, generic) with their options and the words in part names they recognise; with `name`, the bones of one. _Since 0.16.0._
 - [`rig2d.create`](commands/assets.md#rig2dcreate-modifies-state): Build a 2D rig prefab from named parts (a PSD or layered image document, or a list of part PNGs): a Bone2D tree from a template, joints where the parts overlap, skinned parts, IK2D feet and spring chains. _Since 0.62.0._
 - [`rig2d.restore`](commands/assets.md#rig2drestore-modifies-state): Put a prefab back to the document it had (the undo of rig2d.create), or delete it. _Since 0.62.0._
@@ -443,7 +453,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`skin3d.auto`](commands/assets.md#skin3dauto-modifies-state): Choose how the weights are computed (auto, heat, voxel, rigid), for the whole rig or one part, and their settings; recompute and bake. _Since 0.16.0._
 - [`skin3d.clear`](commands/assets.md#skin3dclear-modifies-state): Remove one edit (by index) or all the edits from a rig document's skin, recompute and bake. _Since 0.16.0._
 - [`skin3d.info`](commands/assets.md#skin3dinfo): Show a rig document's skin: the method, its settings and edits, the bones with the parts they follow, and the quality of the weights it gives. _Since 0.16.0._
-- [`skin3d.limit`](commands/assets.md#skin3dlimit-modifies-state): Keep at most N influences per vertex (1 to 4) on a part or a selection, strongest first, and normalise. _Since 0.16.0._
+- [`skin3d.limit`](commands/assets.md#skin3dlimit-modifies-state): Keep at most N influences per vertex (1 to 8) on a part or a selection, strongest first, and normalise. _Since 0.16.0._
 - [`skin3d.mirror`](commands/assets.md#skin3dmirror-modifies-state): Copy the weights of one side of the character to the other (_l to _r or the other way), pairing each vertex with its mirror image. _Since 0.16.0._
 - [`skin3d.normalize`](commands/assets.md#skin3dnormalize-modifies-state): Drop negligible influences and make each vertex's weights sum to 1, on a part or a selection. _Since 0.16.0._
 - [`skin3d.preview`](commands/assets.md#skin3dpreview-modifies-state): Draw the skin weights of a rig: a heat map of one bone or one colour per bone, and optionally the model bent at a bone to see how the skin deforms; returns the PNG. _Since 0.16.0._
@@ -794,6 +804,28 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 ### [scene](commands/scene.md)
 
 - [`anim3d.motion_debug`](commands/scene.md#anim3dmotion_debug): What a MotionMatcher is doing: the wanted and matched paths, the clip and frame, the cost, the last jumps. _Since 0.70.0._
+- [`animator.create`](commands/scene.md#animatorcreate-modifies-state): Write a new animation graph file, and give it to an entity's Animator. _Since 0.78.0._
+- [`animator.extract`](commands/scene.md#animatorextract-modifies-state): Move an Animator's inline machine to a graph file. _Since 0.78.0._
+- [`animator.get`](commands/scene.md#animatorget): Read an animation graph or an Animator's machine: its parts, revision and problems. _Since 0.78.0._
+- [`animator.inline`](commands/scene.md#animatorinline-modifies-state): Move the graph file of an Animator into its own fields. _Since 0.78.0._
+- [`animator.move_layer`](commands/scene.md#animatormove_layer-modifies-state): Change the order of the layers. _Since 0.78.0._
+- [`animator.move_transition`](commands/scene.md#animatormove_transition-modifies-state): Move a transition to another position (the order they are tried in). _Since 0.78.0._
+- [`animator.remove_layer`](commands/scene.md#animatorremove_layer-modifies-state): Remove a layer. _Since 0.78.0._
+- [`animator.remove_param`](commands/scene.md#animatorremove_param-modifies-state): Remove a parameter nothing reads. _Since 0.78.0._
+- [`animator.remove_state`](commands/scene.md#animatorremove_state-modifies-state): Remove a state (by path). _Since 0.78.0._
+- [`animator.remove_transition`](commands/scene.md#animatorremove_transition-modifies-state): Remove the transition at a position. _Since 0.78.0._
+- [`animator.rename_state`](commands/scene.md#animatorrename_state-modifies-state): Rename a state and every reference to it in the graph. _Since 0.78.0._
+- [`animator.restore`](commands/scene.md#animatorrestore-modifies-state): Undo or redo an animator.* edit: put graph files and Animator fields back. _Since 0.78.0._
+- [`animator.scrub`](commands/scene.md#animatorscrub): What an Animator would show in a state at a time: evaluated on a copy, the world does not change. _Since 0.78.0._
+- [`animator.set`](commands/scene.md#animatorset-modifies-state): Set a parameter of an Animator's state machine, or go to a state. _Since 0.78.0._
+- [`animator.set_layer`](commands/scene.md#animatorset_layer-modifies-state): Add or change a layer. _Since 0.78.0._
+- [`animator.set_layout`](commands/scene.md#animatorset_layout-modifies-state): Positions of the nodes of a graph's diagram (the runtime ignores them). _Since 0.78.0._
+- [`animator.set_mask`](commands/scene.md#animatorset_mask-modifies-state): Add, change or remove a named bone mask of a graph file. _Since 0.78.0._
+- [`animator.set_param`](commands/scene.md#animatorset_param-modifies-state): Declare or change a parameter of a graph. _Since 0.78.0._
+- [`animator.set_state`](commands/scene.md#animatorset_state-modifies-state): Add or change a state (by path), also one inside a sub-machine. _Since 0.78.0._
+- [`animator.set_transition`](commands/scene.md#animatorset_transition-modifies-state): Add a transition, or change the one at a position. _Since 0.78.0._
+- [`animator.state`](commands/scene.md#animatorstate): What an Animator is doing now: open states, weights, layers, parameters and its last transitions. _Since 0.78.0._
+- [`animator.trigger`](commands/scene.md#animatortrigger-modifies-state): Fire a trigger of an Animator's state machine for its next step. _Since 0.78.0._
 - [`biomes.create`](commands/scene.md#biomescreate-modifies-state): Write a new biome set file (*.biomes.json) from a preset. _Since 0.68.0._
 - [`bones.create`](commands/scene.md#bonescreate-modifies-state): Create a chain of Bone2D entities along points, under a parent. _Since 0.7.0._
 - [`crowd.clear`](commands/scene.md#crowdclear-modifies-state): Remove every agent of a Crowd. _Since 0.70.0._

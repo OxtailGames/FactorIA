@@ -23,11 +23,18 @@ and blends them as it blends Transforms.
 Skeletal animation is GPU-free and lives in `fa_scene`, so simulation and tests never need a renderer:
 - `skeleton.h` (`load_skeleton`, cached per path + modification time) reads a glTF with cgltf through `fa::fs`: the node
   hierarchy with rest poses, skins (joints, inverse bind matrices), animation clips (translation / rotation / scale channels;
-  LINEAR, STEP, CUBICSPLINE) and the `JOINTS_0` / `WEIGHTS_0` of skinned primitives (`SkinVertices`, matched to the renderer's
-  loader by node and primitive index). The renderer loader ignores the transform of a skinned node (glTF spec) and keeps
-  each skinned part's joints/weights in vertex buffer 2 (`SubMesh::skinVb`, `SkinVertex`, at most `kMaxSkinJoints` = 128).
+  LINEAR, STEP, CUBICSPLINE) and the `JOINTS_n` / `WEIGHTS_n` of skinned primitives (`SkinVertices`, matched to the renderer's
+  loader by node and primitive index: the 8 heaviest influences of a vertex, `kSkinMaxInfluences`). The renderer loader ignores
+  the transform of a skinned node (glTF spec) and keeps each skinned part's joints/weights in vertex buffer 2
+  (`SubMesh::skinVb`, at most `kMaxSkinJoints` = 512 joints a skin) as two uint4 attributes in one of two layouts:
+  `SkinVertex` (20 bytes, four influences) or, for a part where some vertex has more (`SubMesh::skinWide`), `SkinVertexWide`
+  (32 bytes: eight 16-bit joints and eight unorm16 weights). The vertex shaders take the layout from a uniform
+  (`fa_skin_layout.x`), not from a program variant, so there are no extra shaders; only the pipelines differ.
 - `animation.h` samples clips into a `Pose`, blends poses and builds the skinning palette. `update_animators(world, dt)` runs
   every `Animator`: state machine, clip time, cross-fade, clip events (pushed to `world.events().game`), then the palette.
+- **Layers** (`fa/scene/anim_layers.h`, `anim_layers_runtime.h`): each is a hidden `Animator` stepped by the same code as
+  the base, with the parent's parameters and triggers lent to it. Its pose is mixed over the base (or over a matched pose)
+  when the pose is built, a job that reads only what the step left in the Animator. Without layers nothing changes.
 - **When it runs:** the runtime calls it once per FIXED step, after `physics.step` and before `scripts.dispatch_events`, with
   `fixedDt * time.scale` (not at all while the scale is 0). Events therefore reach `world.on` in the step that produced them and
   headless runs are deterministic. The variable-rate render step never advances animation.

@@ -1,6 +1,7 @@
 #include "render_internal.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -89,17 +90,20 @@ void set_instance_layout(gpu::PipelineDesc& d, int firstAttr, bool bufferInst = 
         d.layout.attrs[firstAttr + i].offset = i * 16;
     }
 }
-// Vertex buffer 2 of a skinned part: SkinVertex (joint indices as bytes, then four weights).
-void set_skin_layout(gpu::PipelineDesc& d, int jointsAttr, int weightsAttr) {
-    d.layout.buffers[2].stride = sizeof(SkinVertex);
-    d.layout.attrs[jointsAttr].format = gpu::VertexFormat::
-        Ubyte4N;  // normalized: the shaders multiply by 255 (an integer attribute would not be a float)
+// Vertex buffer 2 of a skinned part, two uint4 attributes. SkinVertex: the joint indices as four bytes, then the bits of its four float
+// weights (the shaders read them back with uintBitsToFloat). SkinVertexWide (`wide`): eight 16-bit indices, then eight 16-bit weights.
+void set_skin_layout(gpu::PipelineDesc& d, int jointsAttr, int weightsAttr, bool wide) {
+    d.layout.buffers[2].stride = wide ? int(sizeof(SkinVertexWide)) : int(sizeof(SkinVertex));
+    d.layout.attrs[jointsAttr].format = wide ? gpu::VertexFormat::Uint4 : gpu::VertexFormat::Ubyte4;
     d.layout.attrs[jointsAttr].bufferIndex = 2;
     d.layout.attrs[jointsAttr].offset = 0;
-    d.layout.attrs[weightsAttr].format = gpu::VertexFormat::Float4;
+    d.layout.attrs[weightsAttr].format = gpu::VertexFormat::Uint4;
     d.layout.attrs[weightsAttr].bufferIndex = 2;
-    d.layout.attrs[weightsAttr].offset = 4;
+    d.layout.attrs[weightsAttr].offset =
+        wide ? int(offsetof(SkinVertexWide, weights)) : int(offsetof(SkinVertex, weights));
 }
+// The bit of a PipelineKey that tells the SkinVertexWide layout apart from the SkinVertex one.
+constexpr std::uint32_t kWideSkinKey = 0x40000000u;
 // Vertex buffer 6 of a prepass program: the previous model matrix of every instance as three rows (mesh_common.glsl fa_prev_r0..2).
 void set_prev_layout(gpu::PipelineDesc& d, int firstAttr) {
     d.layout.buffers[kPrevModelBuffer].stride = kPrevModelBytes;
@@ -844,14 +848,16 @@ bool Gpu::gbuffer_wind_ready() {
     return ok;
 }
 
-gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, bool skinned,
+gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool doubleSided, int skin,
                                  gpu::Shader shader, MeshExtras extras, bool glass, bool lod, bool a2c, bool morph,
                                  bool hull) {
+    const bool skinned = skin != 0, wide = skin == 2;
     lod = lod && !shader.id;  // a custom material has no variant: its alphaMode "clip" program dithers
     a2c = a2c && shader.id && !blended && format.samples > 1;
     morph = morph && !shader.id;  // the engine's programs only (a material's morph variant comes as its own `shader`)
     PipelineKey key{0x200u | (blended ? 1u : 0u) | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (glass ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (hull ? 0x80u : 0u),
+                        (lod ? 0x10u : 0u) | (a2c ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (hull ? 0x80u : 0u) |
+                        (wide ? kWideSkinKey : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     if (shader.id)
@@ -871,7 +877,7 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
     d.layout.attrs[ATTR_mesh_mesh_fa_color].format =
         gpu::VertexFormat::Ubyte4N;  // vertex color, white without (MeshVertex::color)
     set_instance_layout(d, ATTR_mesh_mesh_fa_inst_m0, shader.id && extras.bufferInst);
-    if (skinned) set_skin_layout(d, ATTR_mesh_mesh_skin_fa_joints, ATTR_mesh_mesh_skin_fa_weights);
+    if (skinned) set_skin_layout(d, ATTR_mesh_mesh_skin_fa_joints, ATTR_mesh_mesh_skin_fa_weights, wide);
     if (shader.id) {
         set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
     } else if (!skinned) {
@@ -901,10 +907,11 @@ gpu::Pipeline Gpu::mesh_pipeline(const TargetFormat& format, bool blended, bool 
     return find_or_make(key, format, d);
 }
 
-gpu::Pipeline Gpu::full_pipeline(const TargetFormat& format, const MaterialPassState& state, bool skinned,
+gpu::Pipeline Gpu::full_pipeline(const TargetFormat& format, const MaterialPassState& state, int skin,
                                  gpu::Shader shader, MeshExtras extras) {
+    const bool skinned = skin != 0, wide = skin == 2;
     PipelineKey key{0x1000u | (skinned ? 1u : 0u) | (unsigned(state.cull) << 1) | (state.depthTest ? 8u : 0u) |
-                        (state.depthWrite ? 16u : 0u) | (unsigned(state.blend) << 5),
+                        (state.depthWrite ? 16u : 0u) | (unsigned(state.blend) << 5) | (wide ? kWideSkinKey : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     d.shader = shader;
@@ -914,7 +921,7 @@ gpu::Pipeline Gpu::full_pipeline(const TargetFormat& format, const MaterialPassS
     d.layout.attrs[ATTR_mesh_mesh_fa_tangent].format = gpu::VertexFormat::Float4;
     d.layout.attrs[ATTR_mesh_mesh_fa_color].format = gpu::VertexFormat::Ubyte4N;
     set_instance_layout(d, ATTR_mesh_mesh_fa_inst_m0, shader.id && extras.bufferInst);
-    if (skinned) set_skin_layout(d, ATTR_mesh_mesh_skin_fa_joints, ATTR_mesh_mesh_skin_fa_weights);
+    if (skinned) set_skin_layout(d, ATTR_mesh_mesh_skin_fa_joints, ATTR_mesh_mesh_skin_fa_weights, wide);
     set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
     d.indexType = gpu::IndexType::Uint32;
     d.depth.compare = state.depthTest ? gpu::CompareFunc::LessEqual : gpu::CompareFunc::Always;
@@ -960,11 +967,13 @@ gpu::Pipeline Gpu::sky_pipeline(const TargetFormat& format, gpu::Shader shader) 
     return find_or_make(key, format, d);
 }
 
-gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, bool skinned, gpu::Shader shader, bool fullVertex,
+gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, int skin, gpu::Shader shader, bool fullVertex,
                                    MeshExtras extras, bool morph, bool wind) {
+    const bool skinned = skin != 0, wide = skin == 2;
     morph = morph && !shader.id && shadow_morph_ready(skinned);
     wind = wind && !shader.id && !skinned && !morph && shadow_wind_ready();
-    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u) | (morph ? 4u : 0u) | (wind ? 8u : 0u),
+    PipelineKey key{0x400u | (skinned ? 1u : 0u) | (fullVertex ? 2u : 0u) | (morph ? 4u : 0u) | (wind ? 8u : 0u) |
+                        (wide ? kWideSkinKey : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     d.shader = shader.id ? shader
@@ -982,7 +991,7 @@ gpu::Pipeline Gpu::shadow_pipeline(const TargetFormat& format, bool skinned, gpu
         d.layout.attrs[first + 3].format = gpu::VertexFormat::Ubyte4N;  // vertex color
     }
     set_instance_layout(d, ATTR_mesh_shadow_fa_inst_m0, shader.id && extras.bufferInst);
-    if (skinned) set_skin_layout(d, ATTR_mesh_shadow_skin_fa_joints, ATTR_mesh_shadow_skin_fa_weights);
+    if (skinned) set_skin_layout(d, ATTR_mesh_shadow_skin_fa_joints, ATTR_mesh_shadow_skin_fa_weights, wide);
     if (shader.id && fullVertex) set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
     if (wind) {  // the wind channel: two floats per vertex in the buffer of uv1, at the location after the instance matrix
         MeshExtras w;
@@ -1256,14 +1265,16 @@ bool Gpu::prepass_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, gpu::Shader shader,
+gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided, int skin, gpu::Shader shader,
                                     MeshExtras extras, bool cullFront, bool lod, bool gbuffer, bool morph, bool wind) {
+    const bool skinned = skin != 0, wide = skin == 2;
     if (!shader.id && !(gbuffer ? gbuffer_ready() : prepass_ready())) return {};
     lod = lod && !shader.id && !gbuffer;  // a custom material has no variant: its alphaMode "clip" program dithers
     morph = morph && !shader.id && (gbuffer ? gbuffer_morph_ready(skinned) : prepass_morph_ready(skinned, lod));
     wind = wind && !shader.id && !skinned && !morph && (gbuffer ? gbuffer_wind_ready() : prepass_wind_ready(lod));
     PipelineKey key{0xC00u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (cullFront ? 8u : 0u) |
-                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (wind ? 0x80u : 0u),
+                        (lod ? 0x10u : 0u) | (gbuffer ? 0x20u : 0u) | (morph ? 0x40u : 0u) | (wind ? 0x80u : 0u) |
+                        (wide ? kWideSkinKey : 0u),
                     shader.id};
     gpu::PipelineDesc d{};
     const int s = skinned ? 1 : 0;
@@ -1287,7 +1298,7 @@ gpu::Pipeline Gpu::prepass_pipeline(const TargetFormat& format, bool doubleSided
     d.layout.attrs[ATTR_mesh_prepass_fa_tangent].format = gpu::VertexFormat::Float4;
     d.layout.attrs[ATTR_mesh_prepass_fa_color].format = gpu::VertexFormat::Ubyte4N;
     set_instance_layout(d, ATTR_mesh_prepass_fa_inst_m0, shader.id && extras.bufferInst);
-    if (skinned) set_skin_layout(d, ATTR_mesh_prepass_skin_fa_joints, ATTR_mesh_prepass_skin_fa_weights);
+    if (skinned) set_skin_layout(d, ATTR_mesh_prepass_skin_fa_joints, ATTR_mesh_prepass_skin_fa_weights, wide);
     if (shader.id) set_extra_layout(d, skinned ? kExtraAttrBaseSkinned : kExtraAttrBase, extras);
     // The previous model matrix (M76): in the layout of every program that declares it, drawing with the velocity image or not (a vertex
     // layout must hold every attribute the vertex shader reads); the pass binds a buffer that has no use for it when nothing asks.
@@ -1389,10 +1400,12 @@ bool Gpu::gbuffer_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned, bool morph) {
+gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, int skin, bool morph) {
+    const bool skinned = skin != 0, wide = skin == 2;
     if (!sss_ready()) return {};
     morph = morph && sss_morph_ready(skinned);
-    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (morph ? 8u : 0u)};
+    PipelineKey key{0xD80u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (morph ? 8u : 0u) |
+                    (wide ? kWideSkinKey : 0u)};
     gpu::PipelineDesc d{};
     d.shader = morph ? (skinned ? sssSkinMorphShader_ : sssMorphShader_) : (skinned ? sssSkinShader_ : sssShader_);
     if (skinned) {
@@ -1402,7 +1415,7 @@ gpu::Pipeline Gpu::sss_pipeline(bool doubleSided, bool skinned, bool morph) {
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_tangent].format = gpu::VertexFormat::Float4;
         d.layout.attrs[ATTR_mesh_mesh_skin_sss_fa_color].format = gpu::VertexFormat::Ubyte4N;
         set_instance_layout(d, ATTR_mesh_mesh_skin_sss_fa_inst_m0, false);
-        set_skin_layout(d, ATTR_mesh_mesh_skin_sss_fa_joints, ATTR_mesh_mesh_skin_sss_fa_weights);
+        set_skin_layout(d, ATTR_mesh_mesh_skin_sss_fa_joints, ATTR_mesh_mesh_skin_sss_fa_weights, wide);
     } else {
         d.layout.attrs[ATTR_mesh_mesh_sss_fa_position].format = gpu::VertexFormat::Float3;
         d.layout.attrs[ATTR_mesh_mesh_sss_fa_normal].format = gpu::VertexFormat::Float3;
@@ -1490,12 +1503,13 @@ bool Gpu::debug_view_ready() {
     return true;
 }
 
-gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSided, bool skinned, bool additive,
+gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSided, int skin, bool additive,
                                        bool morph) {
+    const bool skinned = skin != 0, wide = skin == 2;
     if (!debug_view_ready()) return {};
     morph = morph && debug_view_morph_ready(skinned);
     PipelineKey key{0xD40u | (doubleSided ? 2u : 0u) | (skinned ? 4u : 0u) | (additive ? 8u : 0u) |
-                    (morph ? 0x10u : 0u)};
+                    (morph ? 0x10u : 0u) | (wide ? kWideSkinKey : 0u)};
     gpu::PipelineDesc d{};
     d.shader = morph ? debugViewMorphShader_[skinned ? 1 : 0] : skinned ? debugViewSkinShader_ : debugViewShader_;
     // The prepass's vertex stage, so the prepass's vertex layout (prepass_pipeline): the built-in program's attributes.
@@ -1505,7 +1519,7 @@ gpu::Pipeline Gpu::debug_view_pipeline(const TargetFormat& format, bool doubleSi
     d.layout.attrs[ATTR_mesh_debugview_fa_tangent].format = gpu::VertexFormat::Float4;
     d.layout.attrs[ATTR_mesh_debugview_fa_color].format = gpu::VertexFormat::Ubyte4N;
     set_instance_layout(d, ATTR_mesh_debugview_fa_inst_m0, false);
-    if (skinned) set_skin_layout(d, ATTR_mesh_debugview_skin_fa_joints, ATTR_mesh_debugview_skin_fa_weights);
+    if (skinned) set_skin_layout(d, ATTR_mesh_debugview_skin_fa_joints, ATTR_mesh_debugview_skin_fa_weights, wide);
     set_prev_layout(d, skinned ? ATTR_mesh_debugview_skin_fa_prev_r0 : ATTR_mesh_debugview_fa_prev_r0);
     d.indexType = gpu::IndexType::Uint32;
     if (additive) {  // overdraw and cost: every fragment adds its value, hidden or not

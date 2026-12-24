@@ -2,15 +2,19 @@
 
 Part of [Animation](../ANIMATION.md): 3D bone clips, 3D IK, generators, retargeting and previews.
 
-Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks) and
-[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching).
+Pages: this one (the clips, IK, morph targets, spring bones, generators, retargeting, cleaning, previews and checks),
+[ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md) (sync markers, generated blends, mirrored clips and strafes),
+[ANIMATION_3D_MOTION.md](ANIMATION_3D_MOTION.md) (root motion, the motion database and motion matching),
+[ANIMATION_3D_ATTACH.md](ANIMATION_3D_ATTACH.md) (things on bones and sockets) and
+[ANIMATION_3D_CONSTRAINTS.md](ANIMATION_3D_CONSTRAINTS.md) (bones that follow other bones: twist bones, eyes, helpers).
 
 ## 3D bone clips
 
 A skinned model made by `rig.bake` ([RIGGING.md](../RIGGING.md)) is animated with the same `*.anim.json` files, whose `format` is
 `factoria.anim3d/1` (`schemas/anim3d.schema.json`). A 2D clip drives fields of entities; a 3D clip drives the **bones** of the
 skin, each named by its canonical name (`thigh_l`, `spine_2`, `root`). The keys (`t`, `value`, `interp`, `in`, `out`), the easings
-and the events are the ones of the 2D clips.
+and the events are the ones of the 2D clips. An imported model keeps up to 8 joints a vertex
+([ASSETS_IMPORT.md](../assets/ASSETS_IMPORT.md), "Skin weights"); `rig.bake` writes 4.
 
 ```json
 { "format": "factoria.anim3d/1",
@@ -49,12 +53,15 @@ and the events are the ones of the 2D clips.
   state change, the end of a fade, `animator.stop()`). Stop it with `animator.stop()` to release its targets to 0. If the game
   removed the entity's `MorphWeights`, a release adds nothing back; only a clip that drives weights adds the component again.
   All meshes of the model share the entity's one `MorphWeights`: the same target name on two meshes is one weight. A non-finite
-  weight is written as 0. The Animator's layers and masks are for 2D clips,
-  so 3D clips have none. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
+  weight is written as 0. [Layers](ANIMATION_3D_LAYERS.md#masks) say in
+  their mask which targets they drive. Importing a glTF animation as a 3D clip (`anim3d.clean` with a glTF animation name) converts its weight channels into
   `weights` tracks (CUBICSPLINE keeps the key values, linear); `anim3d.retarget` and the cleaning keep the `weights` tracks as they are.
 - **`contacts`** say when a bone rests on the ground (`from`/`to` in seconds; `from > to` wraps through the end of a looping clip).
   `groundSpeed` is the speed in model units per second at which the ground moves under the feet in stance. The generators write
   both; retargeting uses them to keep feet planted; `anim3d.info` and the preview show them. A hand-made clip may leave them out.
+- **`groundHeading`** is the direction of that travel in degrees (0 forward, the default; 90 to the character's left).
+  Cleaning, the foot slide numbers, `anim3d.blend_space`, the motion database and motion matching read it.
+- **`markers`** are the sync markers of a blend ([ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md)).
 - **`rig`/`template`** record what the clip was made for (informational; `anim3d.retarget` reads them). `generated` records the
   generator and its parameters.
 - Errors name the file and a JSON pointer like the 2D clips: a track on a bone the rig lacks gets "did you mean", a key out of
@@ -158,7 +165,7 @@ presentation state: a replay hash does not include it. The cone is the one of th
 | Command | What it does |
 |---|---|
 | `anim3d.generators {}` | The catalog of generators with every parameter's doc, default and range. |
-| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death`, `fall`, `wave`, `climb`, `sit`, `turn` or `push` (17 kinds in all, `anim3d.generators` lists them); `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
+| `anim3d.generate {rig, kind, params?, out?, overwrite?}` | Makes a clip for a rig (`.rig.glb` or `.rig.json`): `kind` is `walk`, `run`, `trot`, `gallop`, `idle`, `swing`, `hit`, `jump`, `attack`, `crouch`, `death`, `fall`, `wave`, `climb`, `sit`, `turn`, `push`, or the additive `breathe`, `flinch`, `recoil`, `lean` (21 kinds in all, `anim3d.generators` lists them); `out` defaults to `anim/<rig>_<kind>.anim.json`. Returns the contacts and the Animator snippet. |
 | `anim3d.create {path, duration, loop?, rotation?, rig?, doc?, overwrite?}` | An empty clip, to fill with `anim3d.set_keys`. |
 | `anim3d.set_keys {path, bone, channel?, keys, duration?, rig?}` | Adds or replaces keys (within 1e-4 s of an existing key replaces it) of one bone's channel; with `rig` the bone must exist. The whole clip is checked before it is written, so a refused edit leaves the file untouched. |
 | `anim3d.remove_track {path, bone, channel?}` | Removes the track of that channel, or every track of the bone without `channel`. |
@@ -169,12 +176,13 @@ presentation state: a replay hash does not include it. The cone is the one of th
 | `anim3d.move_keys {path, keys, dt, extendDuration?}` | Moves keys by `dt` seconds. `keys` is `[{bone, channel?, t}]` (channel `rotation`, `translation` or `scale`). Refused when a key would land before 0, on another key, or past the end without `extendDuration`. |
 | `anim3d.remove_keys {path, keys}` | Removes those keys (a track left with no key is removed too). |
 | `anim3d.set_interp {path, keys, interp}` | Sets how the segment after each key is interpolated: `linear`, `step`, `bezier` or an easing name of `tween()`. |
-| `anim3d.set_clip {path, duration?, loop?, groundSpeed?, doc?}` | Changes the clip's own fields (the file is parsed again before it is written, so a clip the format refuses is not saved). |
+| `anim3d.set_clip {path, duration?, loop?, groundSpeed?, doc?, stretch?}` | Changes the clip's own fields; `stretch` retimes the whole clip to `duration` (the file is parsed again before it is written, so a clip the format refuses is not saved). |
 | `anim3d.add_event {path, t, name?, data?, feel?, extendDuration?}` / `anim3d.set_event {path, event, t?, name?, data?, feel?, extendDuration?}` / `anim3d.remove_event {path, event}` | Clip events (`event` is the index in the clip's list, in time order). |
 | `anim3d.mirror_pose {path, rig, time?, from?, to?, interp?}` | Keys the pose at `time` mirrored left/right at `to` (default the same time): `from` is `swap` (the default: both sides trade places), `left` (the left pose is copied onto the right) or `right` (the other way). Bones are paired by their `_l` / `_r` names; bones on the mid plane are mirrored in place. |
 | `anim3d.pose {path, rig?, pose, at, side?, amount?}` / `anim3d.poses {rig}` | Keys a named pose at `at` (see "Named poses"); `anim3d.poses` lists the poses and which of them the rig can be given. |
 | `ik3d.key {path, rig, time?, solver, interp?, groundHeight?}` | Runs one IK solver (a `two_bone` with a pole, or a `look_at`, the objects of `ik3d.solve`) on the clip's pose at `time` and keys the bones it moved. |
-| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo`; the editor keeps that on its undo stack. |
+| `anim3d.restore {path, clip, provenance?}` | Writes `clip` (the whole document; a `.motiondb.json` path puts back a motion database) back, or deletes the file and its `assets.json` record when `clip` is null. `provenance` (what every `undo` carries) is the record to put back exactly, with its recipe (it needs `origin` and `date`; null removes it; ignored with a null `clip`). Every writing `anim3d.*` command returns the call that undoes it as `undo` (`anim3d.blend_space` returns `undos`, one per file it wrote); the editor keeps that on its undo stack. A `.animgraph.json` path puts back an animation graph, of which only `format` is checked, so a graph that had errors comes back as it was. |
+| `anim3d.sync_markers` / `anim3d.blend_space` / `anim3d.mirror` | Sync markers, a generated walk/run blend and a whole clip mirrored: [ANIMATION_3D_BLEND.md](ANIMATION_3D_BLEND.md). |
 | `anim3d.motion_db {clips, rig, out?, mirror?, tags?, fps?, overwrite?}` / `anim3d.motion_db_info {path?}` | Builds the motion database of a set of clips and lists its holes with the `anim3d.generate` call that fills each; the info command lists the databases, or one's clips and whether any changed since. See "Motion database" in ANIMATION_3D_MOTION.md. |
 | `ik3d.check {rig, solvers}` | Checks `IK3D.solvers` against a rig: every problem with its JSON pointer, what is wrong and how to fix it. |
 | `ik3d.solve {rig, solver, clip?, time?, groundHeight?}` | Runs one solver offline on the rig's rest pose or a clip's pose at `time` and tells where the bones end up. |
@@ -285,9 +293,9 @@ to add one.
 | `colliders` | `[{bone, offset, radius, tail?}]`: what the chains stay out of. A sphere fixed to `bone`, centred `offset` from the bone's head in the bone's own frame, radius in model units. With `tail` (a second point, read like `offset`) it is a capsule: the same radius all along the segment from `offset` to `tail`, for a neck, the spine or a leg under a skirt. The editor draws the colliders of the selected entity (View > Show colliders). |
 | `status` | Runtime, one object per chain `{name, bones, active}`; `active` is false while the chain hangs still and nothing moves. |
 
-**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, spring bones, drawing), each
-strand starts from the pose the animation and IK3D solved (the Animator keeps it as `rt.solvedPose`, so the springs never change what
-the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
+**What the step does.** Every fixed step, after `update_ik3d` (the order in `engine.cpp` is clips, IK3D, [bone constraints](ANIMATION_3D_CONSTRAINTS.md),
+spring bones, drawing), each strand starts from the pose the animation, IK3D and the constraints made (the Animator keeps what IK
+solved as `rt.solvedPose`, so the springs never change what the clip or IK made) and is simulated as a string of particles, one per bone tail, in world space:
 
 1. the particle keeps its speed minus `damping`, falls with `gravity`, and is pulled back to where the animated pose puts it (the
    `stiffness` spring; at 1 it is placed there);
@@ -373,20 +381,34 @@ a clip by hand (`anim3d.set_keys`...) removes the recipe.
 humanoid with other proportions (or a bird, or the legs of a quadruped). `from` defaults to the rig the clip says it was made for.
 
 - Bones are matched by their canonical **(role, index, side)** triple, not by name.
-- A matched bone gets the source's track: rotations are copied (every rest pose is an identity rotation, so a rotation means the
-  same on either rig), translations are scaled.
+- A matched bone gets the source's track: rotations are copied (every rest pose is an identity rotation), translations are
+  scaled.
+- **Rest poses** (`matchRest`, default true; both rigs from the `humanoid` template, which includes imported VRM and MMD
+  characters). Two rigs may rest in different poses, a T-pose and an A-pose. For `arm_upper`, `arm_lower`, `thigh` and `shin`
+  the retarget finds the shortest rotation C from the target's rest direction (the bone's head to the next bone's head) to the
+  source's, and keys `C(parent)^-1 * q * C(bone)`, so each of those bones points in the model where the source's does. The hand
+  and what hangs from it (and from any other turned bone) follow the limb; the foot, clavicle, spine, neck, head and root are
+  not turned (a sole stays flat, and their rest differs by build, not by pose). A difference under 1 degree counts as none,
+  and with equal rest poses the result is exactly the copy. A bone the clip does not move gets a constant track when it needs
+  the turn. Quaternion keys are multiplied; an Euler track is resampled at `fps` plus its key times (a step segment stays a
+  step). Additive differences become `C^-1 * d * C`, a split limb composes the turn with its total bend, and a translation
+  turns with its parent's C. A limb that rests exactly the opposite way has no shortest rotation: a fixed axis is used.
+  `compensated` lists `{bone, degrees}`; `matchRest: false` copies the rotations as they are.
 - A chain with a different number of bones (`spine_1..3` against `spine_1..2`, a longer tail) keeps its total bend: the source's
   rotations are composed and shared evenly; the keys of such a chain become linear keys at the union of the source key times
   (`resampled` lists the roles).
+- A bone without a role (fingers, twist bones of an imported model) goes to the bone of the same name, and a bone of a chain (hair,
+  a cape) to its own strand of the chain of the same name.
 - A bone with no counterpart (a tail on a rig without one, toes) is `dropped` and listed; the target's bones the clip does not move
-  rest.
+  rest (with the constant turn of rest matching where needed).
 - The root translation, the `groundSpeed` and the feet are scaled by the ratio of the leg lengths (hip to ankle), or by `scale`.
 - **Planted feet.** If the clip has `contacts` and `plantFeet` is true (the default), the legs with a contact are solved again with
   the two-bone solver: each ankle follows the source ankle's path (its offset from the rest pose, scaled), so a foot that stands still on
   the ground in the source stands still in the result whatever the proportions. The legs are sampled at `fps` keys per second (30)
-  for that. A leg that cannot reach is stretched straight and told in `notes`. Without contacts the rotations are simply copied.
+  for that. A leg that cannot reach is stretched straight and told in `notes`. Without contacts the legs keep the rotations
+  of the step above.
 
-The result has `scale`, `mapped`, `dropped`, `resampled`, `planted` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
+The result has `scale`, `mapped`, `dropped`, `resampled`, `planted`, `compensated` and `notes`, and is written to `out` (required; `overwrite` replaces a file). Its
 `rig` is the target rig; a retargeted clip keeps the source's `generated`.
 
 ## Cleaning an imported clip

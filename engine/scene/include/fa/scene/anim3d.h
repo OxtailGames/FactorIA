@@ -26,6 +26,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -71,10 +72,18 @@ struct Anim3DClip {
     bool quat = false;  // rotation keys are quaternions (true) or euler degrees (false)
     float groundSpeed =
         0.0f;  // model units per second the ground moves under the feet in stance (0 = no stance or in place)
+    float groundHeading = 0.0f;  // degrees: where the character travels, 0 its front (+Z), 90 its left (+X), 180 back
     std::vector<Anim3DTrack> tracks;
     std::vector<ClipEvent> events;  // ascending in t
     std::vector<Anim3DContact> contacts;
+    std::vector<AnimMarker> markers;  // ascending in time; empty = the contacts of the feet stand for footL and footR
     Json generated = Json();  // what anim3d.generate made it from (kind and parameters), null for a hand-made clip
+    // Null for an ordinary clip. An object ({"reference": "first" | "rest" | {"clip", "time"}, "source"?}) marks an
+    // additive one: its keys are differences from a reference pose (rotation = reference * key, translation = reference +
+    // key, scale = reference + rest * (key - 1), a morph weight = reference + key), so over the rest pose it shows the
+    // differences alone. An additive Animator layer adds them as they are.
+    Json additive = Json();
+    bool is_additive() const { return additive.is_object(); }
 };
 
 // True when the JSON is a 3D bone clip (its `format` is "factoria.anim3d/1").
@@ -104,6 +113,25 @@ void sample_anim3d(const Anim3DClip& clip, const Anim3DBinding& binding, const S
 // `name` becomes the clip's name.
 AnimClip anim3d_to_anim_clip(const Anim3DClip& clip, const Anim3DBinding& binding, const SkeletonAsset& skeleton,
                              const std::string& name);
+
+// The unit direction (x, z) the character travels in the model's frame, from the clip's `groundHeading`: a planted foot
+// moves the opposite way at `groundSpeed`.
+Vec3 anim3d_ground_direction(const Anim3DClip& clip);
+
+// True when the clip goes round: it loops, or its pose ends as it began once the travel and the turn of the hips over the
+// ground are left out. A walk whose root moves forward does not loop as written, and its feet still cycle.
+bool anim3d_is_cycle(const Anim3DClip& clip, const SkeletonAsset* skeleton);
+// The copy the plants of such a cycle are detected from: every bone track sampled at `fps`, the hips' travel and turn
+// over the ground taken out frame by frame, the last key equal to the first, `loop` set, and `groundSpeed` and
+// `groundHeading` those of the travel. None when the clip needs no copy (not a cycle, or it loops where it stands).
+std::optional<Anim3DClip> anim3d_in_place(const Anim3DClip& clip, const SkeletonAsset& skeleton, float fps);
+
+// The markers the contacts stand for: for each limb role (`foot`: footL, footR; `hand`: handL, handR) the moment each of
+// its stances starts. A limb that rests through the whole clip marks no step, and in a clip that is no cycle
+// (anim3d_is_cycle) neither does one already planted at time 0: it did not land there. `skeleton` (null: none) says which bones
+// those are; without rig roles the bone's name does (`foot_l`). A clip without `markers` plays with those of `foot`.
+std::vector<AnimMarker> anim3d_contact_markers(const Anim3DClip& clip, const SkeletonAsset* skeleton,
+                                               const std::vector<std::string>& limbs = {"foot"});
 
 // Checks the clip against a rig: every bone a track names must exist (did you mean), contacts must name bones too.
 std::vector<ClipIssue> check_anim3d_rig(const Anim3DClip& clip, const Rig3D& rig);

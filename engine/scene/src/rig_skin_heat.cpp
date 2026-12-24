@@ -123,7 +123,11 @@ void solve_heat(const Weld& weld, const std::vector<RigBoneSet>& mask, const std
                     failed = true;
                 } else {
                     for (std::uint32_t j : list)
-                        if (x[j] > 1e-6) out[j].push_back({std::uint16_t(bone), float(x[j])});
+                        if (x[j] > 1e-6) {
+                            out[j].push_back({std::uint16_t(bone), float(x[j])});
+                            if (bones.size() > kLargeRig && out[j].size() >= 2 * kLargeRigCandidates)
+                                keep_strongest(out[j], kLargeRigCandidates);
+                        }
                 }
             }
             for (std::uint32_t j : list) active[j] = 0;
@@ -135,6 +139,7 @@ void solve_heat(const Weld& weld, const std::vector<RigBoneSet>& mask, const std
         }
         ++stats.componentsSolved;
         for (std::uint32_t j : all) {
+            if (bones.size() > kLargeRig) keep_strongest(out[j], kLargeRigCandidates);
             normalize_infl(out[j], 0.0f);
             normalize_infl(out[j], 1e-4f);
             if (out[j].empty()) {

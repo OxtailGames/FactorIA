@@ -16,9 +16,17 @@
 #include <vector>
 
 #include "fa/scene/anim_clip.h"
+#include "fa/scene/components.h"
 #include "fa/scene/world.h"
 
 namespace fa {
+
+// A value a frozen fade keeps: what one slot had when the fade started.
+struct ClipHeld {
+    std::array<float, 4> v{};
+    unsigned mask = 0;
+    Json raw;  // a stepping field
+};
 
 // One clip being played by the main player or a layer, with the clip it cross-fades from.
 struct ClipPlayer {
@@ -31,6 +39,10 @@ struct ClipPlayer {
     float fromTime = 0.0f;
     bool fromLoop = true;
     float fadeElapsed = 0.0f, fadeDuration = 0.0f;
+    int fadeCurve = 0;           // an index of clip_ease_names()
+    bool fromReverse = false;    // the clip fading out was playing backwards
+    bool frozen = false;         // the clip fading out stands still
+    std::vector<ClipHeld> held;  // per slot: the mix a frozen fade left, when it was in the middle of another
 };
 
 // A clip file resolved against the entity that plays it.
@@ -64,6 +76,7 @@ struct ClipLayer {
     Json config;  // the Animator.layers entry this was read from
     ClipPlayer player;
     std::string state;  // a layer with `states`
+    AnimMachineRuntime machine;
     bool started = false;
     float weight = 1.0f;
     bool additive = false;
@@ -103,8 +116,7 @@ Result<void> play_layer(World& w, Entity e, Animator& a, std::string_view layer,
 }  // namespace clipanim
 
 namespace animdetail {
-// The state machine's condition language and the game event, shared with the glTF side of the Animator (animation.cpp).
-bool condition_holds(const std::string& expr, const Json& values, const std::vector<std::string>& triggers);
+// The game event, shared with the glTF side of the Animator (animation.cpp).
 void emit_game_event(World& w, const std::string& name, Entity source, Json data);
 }  // namespace animdetail
 

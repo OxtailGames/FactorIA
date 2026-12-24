@@ -502,6 +502,39 @@ TEST_CASE("assets.bake_sheet: a clip of the Animator is baked by name, from time
     CHECK(read_all(p.file("assets/walker.png")) == first);
 }
 
+TEST_CASE("assets.bake_sheet: a graph file does not take the Animator away from the clip that is baked") {
+    BakeProject p;
+    Json withGraph = Json::parse(kWalkerPrefab);
+    Json& animator = withGraph["entity"]["components"]["Animator"];
+    animator.erase("states");
+    animator["graph"] = "anim/walker.animgraph.json";
+    p.put("prefabs/walker.prefab.json", kWalkerPrefab);
+    p.put("prefabs/graphed.prefab.json", withGraph.dump());
+    // holds with the default values, whatever state the Animator is in
+    p.put("anim/walker.animgraph.json", R"({"format":"factoria.animgraph/1","params":{"busy":false},
+        "states":{"rest":{"clip":"once"}},"transitions":[{"to":"rest","when":"!busy"}]})");
+    p.put("anim/swing.anim.json", kSwingClip);
+    p.put("anim/once.anim.json", kOnceClip);
+    auto bake = [&](const char* prefab, const char* sheet) {
+        return p.reg.call("assets.bake_sheet",
+                          Json{{"path", sheet},
+                               {"prefab", prefab},
+                               {"fps", 10},
+                               {"clips", Json::array({Json{{"name", "swing"}, {"clip", "swing"}}})},
+                               {"padding", 0},
+                               {"columns", 4}});
+    };
+    const CommandResult plain = bake("prefabs/walker.prefab.json", "assets/plain.png");
+    if (no_gpu(plain)) return;
+    REQUIRE_MESSAGE(plain.ok, plain.error.dump());
+    const CommandResult graphed = bake("prefabs/graphed.prefab.json", "assets/graphed.png");
+    REQUIRE_MESSAGE(graphed.ok, graphed.error.dump());
+    // the pixels: the files carry their own recipe, which names the prefab
+    const ImageDiff d = diff_images(read_png(p.file("assets/graphed.png")), read_png(p.file("assets/plain.png")), 0.0f);
+    CHECK(d.sameSize);
+    CHECK(d.maxError == 0.0);
+}
+
 TEST_CASE("assets.bake_sheet: the clip entries teach (unknown clip, no Animator, clip with call)") {
     BakeProject p;
     p.put("prefabs/walker.prefab.json", kWalkerPrefab);

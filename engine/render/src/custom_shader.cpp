@@ -301,9 +301,10 @@ Result<gpu::ShaderDesc> material_shader_desc(const std::string& label, const Jso
             return bad("an attribute slot outside 0.." + std::to_string(gpu::kMaxVertexAttributes - 1));
         gpu::ShaderVertexAttr& at = desc.attrs[slot];
         const std::string base = text_of(a, "base_type");
-        at.baseType = base == "Sint"   ? gpu::ShaderAttrBaseType::Sint
-                      : base == "Uint" ? gpu::ShaderAttrBaseType::Uint
-                                       : gpu::ShaderAttrBaseType::Float;
+        // sokol-shdc spells them "SInt" and "UInt" (the uvec4 joints and weights of a skinned program).
+        at.baseType = base == "SInt" || base == "Sint"   ? gpu::ShaderAttrBaseType::Sint
+                      : base == "UInt" || base == "Uint" ? gpu::ShaderAttrBaseType::Uint
+                                                         : gpu::ShaderAttrBaseType::Float;
         at.glslName = cstr_or_null(a, "glsl_name");
         at.hlslSemName = cstr_or_null(a, "hlsl_sem_name");
         at.hlslSemIndex = std::uint8_t(int_or(a, "hlsl_sem_index"));
