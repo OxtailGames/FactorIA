@@ -238,7 +238,8 @@ A trailer is a `Vehicle` with no engine (`torqueCurve: []`): a dynamic body with
 - Its brakes are those of its wheels (`Wheel.brakeTorque`, `handbrakeTorque`): 0 makes a trailer that only the tractor
   stops, which folds the rig on a slippery road.
 - A trailer may have any number of axles, two wheels on each end (twin wheels are two `Wheel` entities side by side) and
-  steered or unsteered axles. The weight on the hitch is what the centre of mass leaves ahead of the axles: keep it
+  steered or unsteered axles (a steered one turns with the trailer's own `steer`, which a script or `vehicle.set` writes:
+  it does not follow the tractor's). The weight on the hitch is what the centre of mass leaves ahead of the axles: keep it
   small for a light tractor.
 - Bodies that hold a `Vehicle` do not feel `RigidBody3D.chainDrag`: a rig coasting loses only its rolling resistance and
   the air.
@@ -270,7 +271,7 @@ a torque holds it up and leans it as its turn asks, `atan(v^2 / (R g))` for spee
 | `stand` | `auto` | Standing still: `auto` stays upright, `rider` holds up to 20 degrees of tilt (a foot down), `none` falls over |
 | `maxLean` | 45 | The most it leans, degrees |
 | `leanRate` | 90 | Degrees per second the lean it aims for changes: lower is heavier to flick |
-| `fallAngle` | 65 | Tilted further, nothing holds it and it falls. 0 = no balance at all |
+| `fallAngle` | 65 | Tilted further, nothing holds it and it falls; a turn never asks for a lean within 10 degrees of it. 0 = no balance at all |
 | `pitchAssist` | 1 | 1 = no wheelie and no stoppie, 0 = both are free |
 
 Above 2 m/s the handlebar turns less than asked: never more than `maxLean` (or 80 % of the side grip of the tyres) can

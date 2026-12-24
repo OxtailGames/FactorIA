@@ -594,14 +594,66 @@ TEST_CASE("vehicle trailer: hitching in play moves nothing with a jolt, unhitchi
     CHECK(length(s.pos() - s.pos("trailer")) > 8.0f);
     // And back: within range again, the same joint couples.
     s.car().throttle = 0.0f;
-    Vec3 near = left;
-    near.z -= length(mine - theirs) - 0.3f;
-    s.call("vehicle.set", {{"entity", "car"}, {"position", vec(near.x, 0, near.z)}, {"yaw", 0}});
+    Vec3 beside = left;
+    beside.z -= length(mine - theirs) - 0.3f;
+    s.call("vehicle.set", {{"entity", "car"}, {"position", vec(beside.x, 0, beside.z)}, {"yaw", 0}});
     s.seconds(1.0f);
     s.call("vehicle.hitch", {{"entity", "trailer"}});
     s.seconds(3.0f);
     CHECK_FALSE(s.joint().broken);
     CHECK(s.gap() < 0.02f);
+}
+
+TEST_CASE("vehicle trailer: a second trailer goes to the free hitch, and vehicle.info talks about a trailer as one") {
+    Car car;
+    car.hitchHeight = 0.55f;
+    Json tractor = car_node(car);
+    Vec3 left = behind(car), right = left;
+    left.x -= 1.4f;
+    right.x += 1.4f;
+    tractor["children"].push_back(point("left", "hitch", left.x, left.y, left.z));
+    tractor["children"].push_back(point("right", "hitch", right.x, right.y, right.z));
+    std::vector<Json> scene{ground_node()};
+    // The middle hitch away: only the two sides.
+    Json kept = Json::array();
+    for (const Json& child : tractor["children"])
+        if (child["id"] != "car_hitch") kept.push_back(child);
+    tractor["children"] = kept;
+    scene.push_back(tractor);
+    for (const char* id : {"a", "b"}) {
+        Trailer t;
+        t.id = id;
+        t.axles = {-0.7f, 0.9f};
+        t.hitch = std::string(id) == "a" ? left : right;
+        t.hitch.z += 0.3f;
+        // The second one stands nearer to the hitch of the first than to its own.
+        if (std::string(id) == "b") t.hitch.x = -0.05f;
+        t.mass = 300.0f;
+        t.length = 2.0f;
+        t.track = 0.8f;
+        t.radius = 0.3f;
+        t.body = Json::object();
+        Json n = trailer_node(t);
+        n["components"]["Collider3D"]["size"] = vec(0.4, 1.0, 2.0);
+        scene.push_back(n);
+    }
+    Sim s(scene);
+    s.seconds(1.0f);
+    const Json info = s.call("vehicle.info", {{"entity", "a"}});
+    const std::string why = info["why"].dump();
+    CHECK(why.find("has no engine") != std::string::npos);
+    CHECK(why.find("throttle") == std::string::npos);
+    CHECK(why.find("neutral") == std::string::npos);
+    CHECK(s.call("vehicle.hitch", {{"entity", "a"}, {"range", 3}})["hitch"] == "left");
+    s.seconds(2.0f);
+    CHECK(s.call("vehicle.hitch", {{"entity", "b"}, {"range", 3}})["hitch"] == "right");
+    s.seconds(8.0f);
+    CHECK(s.car("b").couplingGap == 0.0f);
+    CHECK(length(s.pos("right") - s.to_world("b", s.joint("b").anchor)) < 0.05f);
+
+    s.call("vehicle.unhitch", {{"entity", "b"}});
+    s.world().set_active(s.find("b"), false);
+    CHECK(s.fail("vehicle.hitch", {{"entity", "b"}}).find("is disabled") != std::string::npos);
 }
 
 TEST_CASE("vehicle trailer: a coupling turned past its limits is refused, and a script hitches and hears it") {
@@ -801,6 +853,41 @@ TEST_CASE("vehicle bike: in a steady turn it leans atan(v^2 / (R g)) to the insi
         CHECK(std::fabs(expected) < 47.0);
         CHECK(lean == doctest::Approx(expected).epsilon(0.05));
     }
+}
+
+TEST_CASE("vehicle bike: the model of the front wheel turns as far as the wheel does, not as the handlebar asked") {
+    Json bike = car_node(bike_spec());
+    bike["children"][0]["components"]["Wheel"]["visual"] = "tyre";
+    bike["children"].push_back(node("tyre", Json::object({{"Transform", place(0, 0.3, 0)}})));
+    Sim s({ground_node(), bike});
+    s.seconds(1.0f);
+    s.roll({"car"}, 15.0f);
+    cruise(s, 15.0f, 30);
+    s.car().steer = 1.0f;
+    cruise(s, 15.0f, 240);
+    const float angle = s.wheel("car", 0).steeringAngle;
+    CHECK(angle > 0.5f);
+    CHECK(angle < s.car().steeringAngle - 1.0f);  // cut down at speed
+    // The axle of the model, seen from above.
+    const Vec3 axle = Quat::from_euler_deg(s.world().get<Transform>(s.find("tyre"))->rotation).rotate({1, 0, 0});
+    CHECK(std::atan2(axle.z, axle.x) * 180.0f / kPi == doctest::Approx(angle).epsilon(0.02));
+}
+
+TEST_CASE("vehicle bike: a low fallAngle keeps the turns gentle instead of throwing it over") {
+    Car spec = bike_spec();
+    spec.vehicle = Json::object({{"fallAngle", 35}});
+    Sim s({ground_node(), car_node(spec)});
+    s.seconds(1.0f);
+    s.roll({"car"}, 12.0f);
+    cruise(s, 12.0f, 30);
+    s.car().steer = 1.0f;
+    float most = 0.0f;
+    for (int i = 0; i < 480; ++i) {
+        cruise(s, 12.0f, 1);
+        most = std::max(most, std::fabs(s.lean()));
+    }
+    CHECK(most > 15.0f);
+    CHECK(most < 32.0f);
 }
 
 TEST_CASE("vehicle bike: past its fall angle or without a foot it falls, and gets up again") {

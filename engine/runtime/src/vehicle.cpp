@@ -47,7 +47,7 @@ void VehicleSystem::before_step(World& world, Physics& physics, const Input& inp
 
 void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt)};
+    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_};
     for (const auto& family : families_) family->after_step(context);
 }
 

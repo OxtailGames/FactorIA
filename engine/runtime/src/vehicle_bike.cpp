@@ -26,6 +26,7 @@ constexpr float kRiderSpeed = 1.5f;    // m/s: below it a rider has a foot down.
 constexpr float kRiderTilt = 20.0f;    // ...that holds this many degrees
 constexpr float kTurningSpeed = 2.0f;  // m/s: below it the steering is not narrowed
 constexpr float kGripUsed = 0.8f;      // share of the tyres' side grip a turn may ask for
+constexpr float kFallMargin = 10.0f;   // degrees between the lean a turn may ask for and fallAngle
 constexpr float kLeanAhead = 15.0f;    // degrees: how far the steering may be ahead of the lean...
 constexpr float kLeastAllowed = 8.0f;  // ...and what it always gives, so a turn can begin
 
@@ -76,7 +77,6 @@ bool in_line(const World& world, Entity e) {
 class BikeFamily final : public VehicleFamily {
 public:
     void before_step(const VehicleContext& context, std::vector<WheelConstraint>& wheels) override {
-        steered_.clear();
         // The wheels of one vehicle come together.
         for (std::size_t first = 0, last = 0; first < wheels.size(); first = last) {
             const Entity chassis = wheels[first].chassis;
@@ -92,14 +92,8 @@ public:
         }
     }
 
-    void after_step(const VehicleContext& context) override {
-        for (const auto& [wheel, angle] : steered_)
-            if (context.world.alive(wheel))
-                if (Wheel* w = context.world.get<Wheel>(wheel)) w->steeringAngle = angle;
-        steered_.clear();
-    }
-
-    void clear() override { steered_.clear(); }
+    // The wheeled family reads the narrowed angles from the constraints.
+    void after_step(const VehicleContext&) override {}
 
     bool describe(const World& world, const Physics&, Entity e, Json& out) const override {
         const Vehicle* v = world.get<Vehicle>(e);
@@ -143,7 +137,8 @@ private:
         const float pace = std::fabs(speed);
 
         // The lean the turn under way asks for, reached no faster than leanRate.
-        const float maxLean = std::clamp(finite(v.maxLean), 0.0f, 70.0f);
+        // It never asks for a lean near the one it falls from.
+        const float maxLean = std::clamp(std::min(finite(v.maxLean), fallAngle - kFallMargin), 0.0f, 70.0f);
         float wanted = pace > 1.0f ? degrees(det::atan2(-speed * finite(omega.y), kVehicleGravity)) : 0.0f;
         wanted = std::clamp(wanted, -maxLean, maxLean);
         const float step = std::max(finite(v.leanRate), 0.0f) * context.dt;
@@ -217,11 +212,8 @@ private:
             }
             const float turned = det::atan2(det::sin(angle), det::cos(angle) * leaned);
             c.forward = {det::sin(turned), 0.0f, -det::cos(turned)};
-            steered_.emplace_back(c.wheel, degrees(turned));
         }
     }
-
-    std::vector<std::pair<Entity, float>> steered_;  // the step under way: the angles after_step writes
 };
 
 }  // namespace

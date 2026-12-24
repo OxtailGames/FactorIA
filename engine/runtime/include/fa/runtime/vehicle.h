@@ -9,6 +9,7 @@
 #pragma once
 
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -33,6 +34,8 @@ struct VehicleContext {
     const SurfaceTable& surfaces;  // the project's ground surfaces
     WaterCache& water;             // the one buoyancy and water.sample use
     float dt = 0.0f;               // the fixed step, time scale included
+    // In after_step(), the constraints the solver was given, as the last family left them.
+    std::span<const WheelConstraint> wheels{};
 };
 
 class VehicleFamily {

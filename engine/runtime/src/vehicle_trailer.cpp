@@ -37,7 +37,7 @@ Entity coupled_to(const World& world, Entity e) {
 // The vehicles of the scene sorted by id, and who is jointed to whom.
 struct Links {
     std::vector<Entity> vehicles;
-    std::map<std::uint64_t, std::vector<Entity>> near;
+    std::map<std::uint64_t, std::vector<Entity>> joined;
 
     explicit Links(const World& world) {
         std::vector<std::pair<std::string, Entity>> all;
@@ -48,14 +48,14 @@ struct Links {
         for (const Entity e : vehicles) {
             const Entity other = coupled_to(world, e);
             if (other.is_null()) continue;
-            near[e.bits()].push_back(other);
-            near[other.bits()].push_back(e);
+            joined[e.bits()].push_back(other);
+            joined[other.bits()].push_back(e);
         }
     }
     const std::vector<Entity>& of(Entity e) const {
         static const std::vector<Entity> none;
-        const auto it = near.find(e.bits());
-        return it != near.end() ? it->second : none;
+        const auto it = joined.find(e.bits());
+        return it != joined.end() ? it->second : none;
     }
     // `e` and everything coupled to it, however far.
     std::vector<Entity> group(Entity e) const {
@@ -106,10 +106,11 @@ Vec3 joint_point(const World& world, Entity holder, const Joint3D& j) {
                         : world.world_matrix(j.connected).transform_point(j.connectedAnchor);
 }
 
-// The hitch points a coupling already sits on.
-std::set<std::uint64_t> taken_hitches(const World& world, const Links& links) {
+// The hitch points a coupling already sits on, the one of `except` aside. A disabled trailer keeps its place.
+std::set<std::uint64_t> taken_hitches(const World& world, Entity except = kNullEntity) {
     std::set<std::uint64_t> out;
-    for (const Entity e : links.vehicles) {
+    for (const Entity e : world.entities_with<Vehicle>()) {
+        if (e == except || world.pending_destroy(e)) continue;
         const Entity other = coupled_to(world, e);
         if (other.is_null()) continue;
         const Vec3 at = joint_point(world, e, *world.get<Joint3D>(e));
@@ -265,9 +266,11 @@ private:
         const Joint3D& joint = *read.get<Joint3D>(e);
         const Mat4 frame = read.world_matrix(tractor);
         const Vec3 now = frame.transform_point(joint.connectedAnchor);
+        const std::set<std::uint64_t> taken = taken_hitches(read, e);
         Vec3 target{};
         float distance = -1.0f;
         for (const Entity h : points_of(read, tractor, "hitch")) {
+            if (taken.contains(h.bits())) continue;
             const float d = length(point_of(read, h) - now);
             if (distance < 0.0f || d < distance) target = point_of(read, h), distance = d;
         }
@@ -303,9 +306,12 @@ Result<VehicleCoupling> vehicle_hitch(World& world, Entity e, Entity other, floa
         if (!v.is_null() && !(read.alive(v) && read.get<Vehicle>(v)))
             return Error{std::format("'{}' has no Vehicle component", read.alive(v) ? read.id_of(v) : "?"),
                          "Name a trailer or a tractor: an entity with a Vehicle."};
+    for (const Entity v : {e, other})
+        if (!v.is_null() && !read.active_in_hierarchy(v))
+            return Error{std::format("'{}' is disabled", read.id_of(v)), "Enable it (and its parents) first."};
     if (e == other) return Error{"a vehicle cannot be coupled to itself", "Name another vehicle, or leave it out."};
     const Links links(read);
-    const std::set<std::uint64_t> taken = taken_hitches(read, links);
+    const std::set<std::uint64_t> taken = taken_hitches(read);
     const std::vector<Entity> own = links.group(e);
     const auto together = [&](Entity v) { return std::find(own.begin(), own.end(), v) != own.end(); };
 
