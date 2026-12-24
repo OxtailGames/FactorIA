@@ -41,8 +41,9 @@ This page: [declare the hosts](#1-declare-the-hosts) | [the call](#2-the-call) |
 | `purpose` | One sentence about what the game sends and why. Optional for the engine, but `factoria validate` warns without it: the privacy policy and the store forms need it ([section 7](#7-privacy-and-the-stores)). |
 
 The same section has `prediction` and `predictionHistoryMB` for multiplayer
-([your own character without delay](MULTIPLAYER.md#your-own-character-without-delay)); a section with only those needs
-no `hosts`.
+([your own character without delay](MULTIPLAYER.md#your-own-character-without-delay)), and `webrtc` and `iceServers`
+for [web players over WebRTC](NETWORKING_REALTIME.md#web-players-over-webrtc); a section with only those needs no
+`hosts`.
 
 `factoria validate` checks the section (every problem with its JSON pointer and a fix) and warns when a script calls
 `http.fetch` while no host is declared. `platform.state` (`game.platform.state()` in tests) shows the declared hosts as

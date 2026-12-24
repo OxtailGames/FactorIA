@@ -11,7 +11,7 @@ external library. For web requests and plain WebSocket connections see [NETWORKI
 [below](#seeing-and-breaking-the-network), which act on the connections the engine holds.
 
 This page: [what it gives](#what-it-gives) | [using it from C++](#using-it-from-c)
-| [over WebSocket](#over-websocket) | [a relay](#a-relay) | [on the local network](#on-the-local-network)
+| [over WebSocket](#over-websocket) | [web players over WebRTC](#web-players-over-webrtc) | [a relay](#a-relay) | [on the local network](#on-the-local-network)
 | [seeing and breaking the network](#seeing-and-breaking-the-network) | [platforms](#platforms) | [limits](#limits).
 
 ## What it gives
@@ -103,6 +103,34 @@ address count the client's (`X-Forwarded-For`) and not the terminator's: without
 of one address, and the log says so when that happens to a loopback or private one. A native client may use `ws://` or
 `wss://`. A connection that has sent no message 10 s after it opened is closed, whatever pings it answers.
 
+## Web players over WebRTC
+
+A web player starts on WebSocket, and a moment later its connection moves to a **WebRTC data channel**: real datagrams
+between the browser and the host, without order or retransmission, so a lost packet no longer holds what follows. It
+needs nothing from the game. It is the same connection, with the same keys and channels: nothing is lost in the move, and
+if the channel does not open within 5 s, or stops carrying, the datagrams go by WebSocket again. It works when a browser
+is at either end: a web client with a native host or dedicated server, and a native client with a web host.
+
+`net.info` and `net.stats` give each connection's `path`: `webrtc`, or the transport's kind (`relay`, `websocket`,
+`udp`). Turn it off for a game with:
+
+```json
+"network": {"webrtc": "off"}
+```
+
+**Whether a direct path exists** depends on the network. The browser must be able to reach the host's UDP port, or the
+host the browser: a host or dedicated server with a public address, or two machines of one network. Behind routers, name
+STUN servers of your choice so that each end learns the address it is seen at (none are named by default):
+
+```json
+"network": {"iceServers": ["stun:stun.example.com:3478"]}
+```
+
+A STUN server learns each player's IP address, and the two players learn each other's: say so in your privacy policy.
+Where no direct path exists (a symmetric NAT, a firewall that blocks UDP) the connection stays on the relay. There is no
+TURN: the relay already does that job. A host that receives the players needs its UDP port open (its own port when it
+listens on UDP, otherwise one the system chose), and the system's firewall may ask.
+
 ## A relay
 
 Two players behind home routers usually cannot reach each other. A relay is a program on a public address that both
@@ -126,7 +154,7 @@ auto client = fa::net::join_via_relay(options, hostPublicKey, config);
 Over UDP the two ends also try to reach each other straight (hole punching: the relay tells each the address it sees the
 other at, and both send to it). Where the routers allow it the traffic leaves the relay; where they do not (a symmetric
 NAT on either side), it keeps going through it. `route(peer)` says which, and so does the `address` in `net.stats`. A web
-peer is always relayed. Punching shows each player the other's IP address: `holePunching = false` keeps them hidden.
+peer is always relayed (its datagrams may still take a [data channel](#web-players-over-webrtc) around the relay). Punching shows each player the other's IP address: `holePunching = false` keeps them hidden.
 
 If the relay stops answering, both ends try again for `reconnectSeconds` (30) and get their room and their place back
 when it returns, also after a restart. The connection between the players is the transport's, and ends after
@@ -257,7 +285,7 @@ In C++ the same is `Transport::simulate`, `make_simulated_transport` (for a tran
 | Windows, macOS, Linux | yes | client and server | UDP or WebSocket | yes | The system's firewall may ask the player; a server's port must be reachable. A sandboxed macOS app needs the `com.apple.security.network.client` entitlement (`.server` to listen): `sign.macos` adds them for `network.hosts`, `network.relay` and `network.lan`. |
 | Android | yes | client and server | UDP or WebSocket | yes | The `INTERNET` permission: the export adds it for `network.hosts`, `network.relay` or `network.lan`, otherwise list it in `export.android.permissions`. The local network with `targetSdk` 37: see "On the local network". |
 | iOS | yes | client and server | UDP or WebSocket | yes, with Apple's grant | Talking to a device on the same network asks the player (`NSLocalNetworkUsageDescription`, written for `network.lan`). |
-| Web | no | client | WebSocket only, always relayed | no | A server or relay reachable by `wss://` when the page is `https`. |
+| Web | WebRTC data channel only | client | WebSocket, then a data channel when one opens | no | A server or relay reachable by `wss://` when the page is `https`. A content security policy that limits the page must allow WebRTC. |
 
 iOS can take the sockets of an app in the background away. A connection over WebSocket or a relay then ends or is made
 again (a relay gets the room back); a UDP socket opened by `connect_udp` or `listen_udp` is not reopened: when the app
@@ -275,4 +303,6 @@ comes back, create the transport again.
   96 KB/s at 100 ms. Keep real-time traffic well under that.
 - There are no accounts and no ratings: [lobbies](MULTIPLAYER.md#lobbies-and-matchmaking) list public games and match
   players, a room is known by its code only.
-- There is no WebRTC: web players reach a host through WebSocket, over TCP.
+- A web player whose network lets no data channel through stays on WebSocket, over TCP.
+- A data channel carries datagrams of up to 1150 bytes, and each costs 57 to 65 bytes more than over UDP (the headers
+  of SCTP and DTLS).
