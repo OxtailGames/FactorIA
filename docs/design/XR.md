@@ -74,14 +74,18 @@ branches (`tests/xr_origin_tests.cpp`, "xr off": with a runtime installed, not o
 One frame:
 
 1. `frame_begin`: `XrPlay::frame_begin` polls the session, calls `begin_frame` (which waits for the headset: the
-   window's vsync is off meanwhile) or samples the simulated headset, applies the game's recentring and gives the
-   result to `Input::on_xr_tracking`. A replay and a step played again skip it: they have theirs.
+   window's vsync is off only while there is such a frame) or samples the simulated headset, applies the game's
+   recentring and gives the result to `Input::on_xr_tracking`. A lost or broken session is closed by the next frame.
+   A replay and a step played again skip it: they have theirs. The `xr.*` commands know it
+   (`Engine::set_replay_headset`, told by every runner before the first frame whether the file has `xr` entries) and
+   touch no device then.
 2. `ScriptSystem::dispatch_xr` hands the changes of state and the recentrings to `game.on`.
 3. Each fixed step, before anything reads it, `xr_apply_head` writes the pose into the head camera's local
    `Transform`, under the `XROrigin` of `fa/scene/xr_origin.h`.
 4. `frame_end` ends the headset's frame (with no layers until a graphics binding draws).
 
-A paused app keeps the session's frames going (`XrPlay::idle`). The editor's Stop destroys the `XrPlay`.
+A paused app keeps the session's frames going (`XrPlay::idle`). The editor's Stop destroys the `XrPlay`, and so does
+`resetInput` of `factoria test` for a simulated headset (`ScriptHost::reset_simulated_headset`).
 
 ## Two poses
 

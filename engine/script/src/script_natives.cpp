@@ -6639,6 +6639,7 @@ NATIVE(resetInput) {
         if (it != ps["input"].end() && it->is_number()) dz = it->get<double>();
     }
     in.set_gamepad_deadzone(static_cast<float>(dz));
+    I->host->reset_simulated_headset();
     W.set_safe_insets({});  // a test that pretended to be a notched phone starts the next one on a plain screen
     in.reset_options();  // a test that rebound an action, hid the cursor or showed the keyboard starts the next one clean
     return JS_UNDEFINED;

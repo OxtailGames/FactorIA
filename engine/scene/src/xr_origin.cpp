@@ -37,8 +37,11 @@ bool uniform(const Vec3& s) {
 }  // namespace
 
 Entity xr_active_origin(const World& world) {
-    if (!world.any<XROrigin>()) return kNullEntity;
-    for (Entity e : world.entities())
+    // Asked at every step with a headset: one XROrigin, the usual scene, is found without listing every entity.
+    const std::vector<Entity> with = world.entities_with<XROrigin>();
+    if (with.empty()) return kNullEntity;
+    if (with.size() == 1) return world.active_in_hierarchy(with.front()) ? with.front() : kNullEntity;
+    for (Entity e : world.entities())  // two or more: the first in creation order
         if (world.get<XROrigin>(e) && world.active_in_hierarchy(e)) return e;
     return kNullEntity;
 }
@@ -124,9 +127,10 @@ void register_xr_origin_components(TypeRegistry& r) {
         .range(0, 3)
         .field("nearClip", &XROrigin::nearClip,
                "Near clip of the eyes, metres, when a headset's views need another than the head camera's; 0 = the "
-               "camera's.")
+               "camera's. No effect until the engine draws the eyes.")
         .range(0, 10)
-        .field("farClip", &XROrigin::farClip, "Far clip of the eyes, metres; 0 = the camera's.")
+        .field("farClip", &XROrigin::farClip,
+               "Far clip of the eyes, metres; 0 = the camera's. No effect until the engine draws the eyes.")
         .range(0, 100000);
 }
 

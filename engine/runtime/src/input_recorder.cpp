@@ -37,6 +37,13 @@ bool xr_flag(const Json& json, const char* key, bool& out, std::string& error) {
 
 }  // namespace
 
+bool replay_has_xr(const Json& frames) {
+    if (!frames.is_object()) return false;
+    for (const Json& entry : frames)
+        if (entry.is_object() && entry.contains("xr")) return true;
+    return false;
+}
+
 Json xr_tracking_to_json(const xr::Tracking& t) {
     const Vec3 p = t.head.position;
     const Quat q = t.head.orientation;

@@ -77,15 +77,31 @@ void add_scene(Json& out, const World& world) {
     if (const Entity head = xr_head_camera(world, origin); head != kNullEntity) out["camera"] = world.id_of(head);
 }
 
+// A replay, or steps run again by play.restore: the headset is the recording's, so no call opens, asks or changes one.
+bool from_recording(const Engine::Impl& I) { return I.xrReplay.has_value() || I.resimulating; }
+
+// There is a headset in what is being run again.
+bool recording_has_headset(const Engine::Impl& I) {
+    return I.xrReplay.value_or(false) || I.input.xr_tracking().state != xr::SessionState::Off ||
+           (I.resimulating && I.xrPlay);
+}
+
 // What xr.info and the commands that change the session answer.
 Json session_json(Engine::Impl& I) {
+    if (from_recording(I)) {
+        const bool any = recording_has_headset(I);
+        const xr::SessionState state = I.input.xr_tracking().state;
+        Json out = Json::object({{"headset", any}, {"replay", true}});
+        out["state"] =
+            std::string(xr::to_string(any && state == xr::SessionState::Off ? xr::SessionState::Waiting : state));
+        add_scene(out, I.world);
+        return out;
+    }
     XrPlay* play = I.xrPlay.get();
     Json out = play && play->simulated() ? Json::object({{"headset", true}}) : info_json(xr::probe());
     if (play) {
         const Json described = play->describe();
         for (auto it = described.begin(); it != described.end(); ++it) out[it.key()] = it.value();
-    } else if (const xr::SessionState state = I.input.xr_tracking().state; state != xr::SessionState::Off) {
-        out["state"] = std::string(xr::to_string(state));  // a replay of a session
     }
     add_scene(out, I.world);
     return out;
@@ -109,7 +125,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
          "XR_RUNTIME_JSON, else the Windows registry, the Linux XDG folders or Android's system folders; macOS has "
          "none. With the simulated headset the runtime is not opened and it answers {headset: true, simulated: true, "
-         "state, views, refreshRate, eyeDistance, ...}. The engine draws nothing to a headset yet, and a real session "
+         "state, views, refreshRate, eyeDistance, ...}. In a replay (and while play.restore runs steps again) it "
+         "answers {headset, replay: true, state} of the recording and asks no runtime; xr.start then succeeds only if "
+         "the recording has a headset, and xr.stop, xr.recenter and xr.simulate change nothing. "
+         "The engine draws nothing to a headset yet, and a real session "
          "has been tried only with the simulated runtime of its tests. See docs/XR.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
@@ -128,6 +147,12 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.start");
+            if (from_recording(I)) {
+                if (!recording_has_headset(I))
+                    throw CommandError("unavailable", "xr.start: this replay was recorded without a headset.",
+                                       "Record it again with a headset or with xr.simulate on.");
+                return session_json(I);
+            }
             if (Result<void> started = I.xr_start(); !started)
                 throw CommandError("unavailable", "xr.start: " + started.error().message, started.error().hint);
             return session_json(I);
@@ -140,6 +165,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.stop");
+            if (from_recording(I)) return Json::object({{"stopping", recording_has_headset(I)}});
             const bool any = I.xrPlay != nullptr;
             if (any) I.xrPlay->stop();
             return Json::object({{"stopping", any}});
@@ -153,6 +179,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{}})"), false, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.recenter");
+            if (from_recording(I)) return Json::object({{"recentred", recording_has_headset(I)}});
             const bool any = I.xrPlay != nullptr;
             if (any) I.xrPlay->recenter();
             return Json::object({{"recentred", any}});
@@ -164,7 +191,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "(XROrigin, poses in replays, xrState). {position: [x, y, z] metres from the origin (start: 0, 1.7, 0), "
          "rotation: [pitch, yaw, roll] degrees or lookAt: [x, y, z], state: \"focused\"|\"visible\"|\"asleep\"|"
          "\"lost\"|\"quit\", path: [{step, position?, rotation?}]}. A path moves the head over fixed steps counted "
-         "from the call. Examples: xr.simulate {\"lookAt\": [0, 1, -2]}; xr.simulate {\"path\": [{\"step\": 60, "
+         "from the call, and is read once per frame (at its last step): in a window the pose each step gets depends "
+         "on the frame rate, headless and in tests every step is a frame. Examples: xr.simulate {\"lookAt\": [0, 1, "
+         "-2]}; xr.simulate {\"path\": [{\"step\": 60, "
          "\"position\": [1, 1.7, 0], \"rotation\": [0, 90, 0]}]}" FA_COMMAND_DETAILS
          "Also: room {width, depth} metres of the marked play area (0: none), floor (false: a runtime with no floor), "
          "eyeDistance (0.063 m), fov {left, right, up, down} degrees (45), size [width, height] of one eye's image "
@@ -187,6 +216,11 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "controls":{"type":"boolean","description":"The keyboard and mouse move the head."}}})"),
          false, "xr"},
         [&I](const Json& a) {
+            if (from_recording(I)) {
+                XrPlay scratch;  // the same arguments are refused as in the run that was recorded
+                scratch.simulate(a.is_object() ? a : Json::object(), I.fixedStep, false);
+                return session_json(I);
+            }
             if (I.xrPlay && !I.xrPlay->simulated())
                 throw CommandError("invalid_state", "xr.simulate: a session with a real headset is running",
                                    "Call xr.stop {} first.");

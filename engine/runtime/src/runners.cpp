@@ -40,6 +40,7 @@ struct WindowedState {
     int replayFrame = 0;     // windowed frames run so far, the frame number of EngineConfig::inputReplayPath
     std::map<int, Json> replay;
     int replayLast = -1;         // the last frame the replay has an entry for
+    bool replayHasXr = false;    // the replay has "xr" entries
     int framesSinceResume = -1;  // -1: not waiting for the post-resume marker; else drawn frames since Resumed
     // The player's date when it came from the wall clock (no --date): read again when the app comes back, see refresh_clock_date.
     std::optional<CalendarDate> clockDate;
@@ -211,6 +212,8 @@ bool start_game(WindowedState& st) {
                     FA_WARN("player", "replay: frame key '{}' is not a number", it.key());
                 }
             }
+            st.replayHasXr = replay_has_xr(*frames);
+            st.engine.set_replay_headset(st.replayHasXr);  // before the first frame: a script's onStart may ask
             FA_INFO("player", "replaying {} ({} frames with input)", st.cfg.inputReplayPath, st.replay.size());
         }
     }
@@ -344,6 +347,8 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             // While the replay has frames, those without "loadUnits" take the fixed share of background loads, not what is
             // ready (it would differ). Once it is over the game plays on with the timed budget, which never waits for a file.
             st->engine.runtime_impl().replaying = st->replayFrame <= st->replayLast;
+            st->engine.set_replay_headset(st->replayFrame <= st->replayLast ? std::optional<bool>(st->replayHasXr)
+                                                                            : std::nullopt);
             if (auto it = st->replay.find(st->replayFrame); it != st->replay.end()) {
                 std::vector<std::string> problems;
                 st->engine.apply_input_entry(it->second, problems, st->replayFrame);
@@ -380,6 +385,10 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
         if (st->engine.renderer() && st->framesSinceResume >= 0 && ++st->framesSinceResume == 60) {
             FA_INFO("player", "60 frames rendered after resume");
             st->framesSinceResume = -1;
+        }
+        if (const std::string& why = st->engine.runtime_impl().xrRequiredFailure; !why.empty() && st->exitCode == 0) {
+            st->exitCode = 1;  // the game needs a headset: said where a start that failed is said
+            if (st->cfg.startupMessage) st->cfg.startupMessage(why);
         }
         if (st->engine.quit_requested()) app_request_quit();
         if (st->cfg.maxFrames > 0 && ++st->framesRun >= st->cfg.maxFrames) {
@@ -680,6 +689,7 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
                 effective.dateUtcOffsetMinutes = r.value().value("utcOffsetMinutes", 0);
             }
         }
+        effective.replayHeadset = replay_has_xr(*frames);
         for (auto it = frames->begin(); it != frames->end(); ++it) {
             try {
                 replay[std::stoi(it.key())] = *it;
@@ -1105,6 +1115,10 @@ int run_headless(const EngineConfig& configIn, const HeadlessRunOptions& options
     if (watchdogCut && options.failOnWatchdogCut) code = 1;
     if (videoFailed || videoStopped)
         code = 2;  // a video that stopped early is a problem of the run, though its file is there
+    if (!I.xrRequiredFailure.empty()) {
+        report["error"] = I.xrRequiredFailure;
+        code = std::max(code, 1);
+    }
     engine.shutdown();
     return finish(code);
 }

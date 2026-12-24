@@ -100,7 +100,17 @@ XrPlay::XrPlay() = default;
 XrPlay::~XrPlay() {
     (void)openFrame_.end();
     if (session_) session_->close();
-    if (restoreVsync_) app_set_vsync(true);
+    pace(false);
+}
+
+void XrPlay::pace(bool headsetFrame) {
+    if (!ownsWindow_) return;
+    if (headsetFrame && app_vsync()) {
+        restoreVsync_ = app_set_vsync(false) || restoreVsync_;
+    } else if (!headsetFrame && restoreVsync_) {
+        app_set_vsync(true);
+        restoreVsync_ = false;
+    }
 }
 
 bool XrPlay::simulated() const { return simulated_ != nullptr; }
@@ -109,8 +119,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
     auto session = std::make_unique<xr::Session>();
     if (Result<void> started = session->start(options); !started) return started.error();
     session_ = std::move(session);
-    // The headset's frames pace the game; the window's would hold it to the monitor's rate as well.
-    if (ownsWindow && app_vsync()) restoreVsync_ = app_set_vsync(false);
+    ownsWindow_ = ownsWindow;
     return {};
 }
 
@@ -159,11 +168,11 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     if (auto it = a.find("refreshRate"); it != a.end()) next.refreshRate = number(*it, "refreshRate", 30, 240);
     if (auto it = a.find("state"); it != a.end()) {
         const std::vector<std::string> states = {"focused", "visible", "asleep", "lost", "quit"};
-        const std::string state = it->is_string() ? it->get<std::string>() : it->dump().substr(0, 40);
-        if (std::find(states.begin(), states.end(), state) == states.end())
-            refuse("there is no state '" + state + "'",
-                   did_you_mean(state, states) + " It takes focused, visible, asleep, lost and quit.");
-        next.state = state;
+        const std::string wanted = it->is_string() ? it->get<std::string>() : it->dump().substr(0, 40);
+        if (std::find(states.begin(), states.end(), wanted) == states.end())
+            refuse("there is no state '" + wanted + "'",
+                   did_you_mean(wanted, states) + " It takes focused, visible, asleep, lost and quit.");
+        next.state = wanted;
     }
     if (auto it = a.find("controls"); it != a.end()) {
         if (!it->is_boolean()) refuse("'controls' must be true or false", "{\"controls\": false}");
@@ -284,7 +293,7 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
     return t;
 }
 
-xr::Tracking XrPlay::sample_session() {
+void XrPlay::poll_session() {
     const xr::PollResult polled = session_->poll();
     closedByRuntime_ = closedByRuntime_ || polled.closedByRuntime;
     if (polled.recentred) {
@@ -293,7 +302,12 @@ xr::Tracking XrPlay::sample_session() {
         heading_ = 0;
     }
     if (stopping_ && ++stopFrames_ > kStopFrames) session_->close();
+}
+
+xr::Tracking XrPlay::sample_session() {
+    poll_session();
     openFrame_ = session_->begin_frame();  // waits for the headset
+    pace(static_cast<bool>(openFrame_));
     xr::Tracking t = tracking_;
     t.state = session_->state();
     t.closedByRuntime = closedByRuntime_;
@@ -350,6 +364,8 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     }
     tracking_ = t;
     input.on_xr_tracking(t);
+    // A lost or broken session never comes back: it ends, now that the game has heard of it.
+    if (t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error) stopping_ = true;
 }
 
 void XrPlay::frame_end() { (void)openFrame_.end(); }
@@ -357,10 +373,13 @@ void XrPlay::frame_end() { (void)openFrame_.end(); }
 void XrPlay::idle() {
     (void)openFrame_.end();
     if (!session_) return;
-    const xr::PollResult polled = session_->poll();
-    closedByRuntime_ = closedByRuntime_ || polled.closedByRuntime;
+    poll_session();
     openFrame_ = session_->begin_frame();
+    pace(static_cast<bool>(openFrame_));
     (void)openFrame_.end();
+    // What xr.info answers; the game hears of it when it runs again.
+    tracking_.state = session_->state();
+    tracking_.closedByRuntime = closedByRuntime_;
 }
 
 Json XrPlay::describe() const {
@@ -422,8 +441,9 @@ void xr_apply_head(World& world, const xr::Tracking& tracking) {
 Result<void> Engine::Impl::xr_start() {
     if (xrPlay) {
         const xr::SessionState state = xrPlay->state();
-        if (xrPlay->simulated() || (state != xr::SessionState::Lost && state != xr::SessionState::Error)) return {};
-        xrPlay.reset();  // the runtime went away: start again
+        if (!xrPlay->stopping() && state != xr::SessionState::Lost && state != xr::SessionState::Error) return {};
+        xrPlay.reset();       // ending, or the runtime went away: start again
+        xrOffPending = true;  // the game hears that the old one ended, even if the new one does not start
     }
     xr::SessionOptions options;
     if (!project.name.empty()) options.applicationName = project.name;
@@ -447,21 +467,33 @@ void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
                 FA_ERROR("xr", "this game needs a headset (factoria.json \"xr\": {{\"start\": \"required\"}}): {}",
                          started.error().to_string());
                 startupProblems.push_back("xr: " + started.error().to_string());
+                xrRequiredFailure = "This game needs a headset. " + started.error().to_string();
                 quit = true;
             } else {
                 FA_INFO("xr", "no headset, the game runs on the screen: {}", started.error().message);
             }
         }
     }
+    if (std::exchange(xrOffPending, false) && !xrPlay) input.on_xr_tracking({});
     if (!xrPlay) return;
     xrPlay->frame_begin(input, fixedStep + static_cast<std::uint64_t>(std::max(fixedSteps, 0)), dt);
     if (xrPlay->done()) xrPlay.reset();
 }
 
+void Engine::Impl::xr_drop() {
+    xrPlay.reset();
+    xrOffPending = false;
+    input.on_xr_tracking({});
+    input.take_xr_events();
+    scripts.set_xr_hold(false);
+}
+
 void Engine::Impl::xr_update_hold() {
     const xr::SessionState state = input.xr_tracking().state;
+    // Lost and Error end the session by themselves: nothing would ever give the time back.
     scripts.set_xr_hold(project.xr.pauseUnfocused && state != xr::SessionState::Off &&
-                        state != xr::SessionState::Focused);
+                        state != xr::SessionState::Focused && state != xr::SessionState::Lost &&
+                        state != xr::SessionState::Error);
 }
 
 }  // namespace fa

@@ -184,6 +184,8 @@ public:
     }
     // A test file starts: every background job stops and every file read ahead is dropped.
     virtual void background_loads_reset() {}
+    // Between two tests: the simulated headset (xr.simulate) is taken off, so no test starts with the last one's.
+    virtual void reset_simulated_headset() {}
     // Forgets the tilemap.generate jobs the script side started (`jobs`: the numbers tilemap.generate_start answered to its calls;
     // frees their solver memory). The script system calls it when its JavaScript context is created or closed: the handles that
     // would cancel those jobs die with the context, and nothing else would ever step them. A job started by the console, the MCP

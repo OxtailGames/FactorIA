@@ -12,6 +12,7 @@
 #include "fa/platform/input.h"
 #include "fa/platform/xr.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/input_recorder.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -243,6 +244,15 @@ TEST_CASE("xr state: the game hears it, waits while it is not focused and ends t
     CHECK(heard(e) == "waiting>focused");
     CHECK(walked(e) > sum);
 
+    call(e, "xr.simulate", {{"state", "lost"}});
+    frames(e, 3);
+    CHECK(heard(e) == "focused>lost lost>off");
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    CHECK(e.scripts().time_scale() == 1.0);
+    call(e, "xr.simulate");
+    frames(e, 2);
+    CHECK(heard(e) == "off>focused");
+
     call(e, "xr.simulate", {{"state", "quit"}});
     frames(e, 3);
     CHECK(heard(e) == "focused>off!");
@@ -445,6 +455,81 @@ TEST_CASE("xr replay: 300 steps of a walking headset play the same with no heads
     CHECK(replayed.dump() == played.dump());
 }
 
+TEST_CASE("xr replay: the xr commands of a script touch no headset, real or simulated") {
+#if defined(FA_XR_FAKE_MANIFEST)
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    runtime.reset();
+#endif
+    // The script writes what xr.start answered into the log; a call that throws is a script error and a failed run.
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},
+        "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+        {"id":"setup","components":{"Script":{"path":"start.js"}}})");
+    game.put("start.js",
+             "import { Behaviour, fa } from 'factoria';\n"
+             "export default class Start extends Behaviour {\n"
+             "  onStart() {\n"
+             "    const r = fa.call('xr.start');\n"
+             "    if (!r.replay || !r.headset) throw new Error('not the recording: ' + JSON.stringify(r));\n"
+             "    fa.call('xr.simulate', { position: [5, 5, 5] });\n"
+             "    fa.call('xr.recenter');\n"
+             "    fa.call('xr.stop');\n"
+             "    if (fa.call('xr.info').state !== 'waiting') throw new Error('changed');\n"
+             "  }\n"
+             "}\n");
+#if defined(FA_XR_FAKE_MANIFEST)
+    xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+#endif
+    xr::Tracking pose;
+    pose.state = xr::SessionState::Focused;
+    pose.head.position = {0.25f, 1.5f, 0.0f};
+    pose.head.positionValid = pose.head.orientationValid = pose.head.tracked = true;
+    game.put("replay.json", Json{{"frames", {{"3", {{"xr", xr_tracking_to_json(pose)}}}}}}.dump());
+    HeadlessRunOptions options;
+    options.frames = 8;
+    options.inputReplayPath = (game.dir / "replay.json").generic_string();
+    Json report;
+    CHECK_MESSAGE(run_headless(game.config(), options, &report) == 0, report.dump());
+
+    // Recorded without a headset, xr.start fails as it did in the run, whatever this machine has.
+    game.put("replay.json", R"({"frames":{"3":{"press":["jump"]}}})");
+    CHECK(run_headless(game.config(), options, &report) == 1);
+    CHECK(report.at("scriptErrors").dump().find("recorded without a headset") != std::string::npos);
+#if defined(FA_XR_FAKE_MANIFEST)
+    CHECK(runtime.calls("xrCreateInstance") == 0);
+    CHECK(runtime.calls("xrNegotiateLoaderRuntimeInterface") == 0);
+#endif
+}
+
+TEST_CASE("xr in factoria test: the simulated headset of one test does not reach the next") {
+    XrGame game;
+    std::filesystem::create_directories(game.dir / "tests");
+    game.put("tests/headset.test.js", R"JS(
+import { test, expect, game } from "factoria:test";
+import { game as running, fa, world } from "factoria";
+test("puts the headset on and leaves it with its menu open", () => {
+  game.load("main.scene.json");
+  fa.call("xr.simulate", { state: "visible" });
+  game.step(3);
+  const y = world.find("walker").position.y;
+  game.step(3);
+  expect(world.find("walker").position.y).toBe(y);
+});
+test("starts with none", () => {
+  const heard = [];
+  running.on("xrState", (s) => heard.push(s.state));
+  const y = world.find("walker").position.y;
+  game.step(3);
+  expect(heard.length).toBe(0);
+  expect(world.find("walker").position.y).toBeGreaterThan(y);
+});
+)JS");
+    XR_INIT(e, game);
+    const TestReport rep = e.scripts().run_tests({"tests/headset.test.js"});
+    CHECK_MESSAGE(rep.ok(), rep.summary());
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+}
+
 TEST_CASE("xr replay: a wrong entry is a problem, not a pose") {
     XrGame game;
     XR_INIT(e, game);
@@ -520,16 +605,47 @@ TEST_CASE("xr session: xr.start and xr.stop, and a session that is lost") {
 
         call(e, "xr.start");
         frames(e, 10);
+        // Paused: the session is still polled and xr.info follows it; the game hears of it when it runs again.
+        e.set_paused(true);
+        runtime.act("sleep", 0);
+        frames(e, 10);
+        CHECK(call(e, "xr.info").value("state", "") == "waiting");
+        runtime.act("wake", 0);
+        frames(e, 10);
+        CHECK(call(e, "xr.info").value("state", "") == "focused");
+        e.set_paused(false);
+        frames(e, 3);
+
+        // xr.stop and xr.start at once: a new session, not the one that is ending.
+        CHECK(call(e, "xr.stop").value("stopping", false));
+        call(e, "xr.start");
+        frames(e, 10);
+        CHECK(e.runtime_impl().xrPlay != nullptr);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Focused);
+
+        // A lost session ends once the game has heard of it: the flat game goes on.
+        (void)heard(e);
+        float sum = walked(e);
         runtime.act("instanceLoss", 0);
         frames(e, 10);
-        CHECK(e.input().xr_tracking().state == xr::SessionState::Lost);
-        const float sum = walked(e);
-        frames(e, 3);
-        CHECK(walked(e) == sum);  // waiting for the headset, as any state but focused
+        CHECK(heard(e) == "focused>lost lost>off");
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+        CHECK(e.scripts().time_scale() == 1.0);
+        CHECK(walked(e) > sum);
         runtime.reset();
         call(e, "xr.start");
         frames(e, 10);
         CHECK(e.input().xr_tracking().state == xr::SessionState::Focused);
+
+        // Stopped and started again with no headset left: the game still hears that the old session ended.
+        runtime.set("headset", 0);
+        call(e, "xr.stop");
+        CHECK(refused(e, "xr.start", Json::object()).find("unavailable") != std::string::npos);
+        frames(e, 3);
+        CHECK(e.runtime_impl().xrPlay == nullptr);
+        CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+        CHECK(e.scripts().time_scale() == 1.0);
     }
     CHECK(runtime.liveHandles() == 0);
 }
@@ -558,6 +674,16 @@ TEST_CASE("xr session: without a headset an auto game is the flat game and a req
         std::string problems;
         for (const std::string& p : e.runtime_impl().startupProblems) problems += p;
         CHECK(problems.find("xr: ") != std::string::npos);
+        CHECK(e.runtime_impl().xrRequiredFailure.find("needs a headset") != std::string::npos);
+    }
+    {
+        XrGame game(kPlain, R"("xr":{"start":"required"})");
+        xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+        HeadlessRunOptions options;
+        options.frames = 10;
+        Json report;
+        CHECK(run_headless(game.config(true), options, &report) == 1);
+        CHECK(report.value("error", "").find("needs a headset") != std::string::npos);
     }
     CHECK(runtime.liveHandles() == 0);
 }

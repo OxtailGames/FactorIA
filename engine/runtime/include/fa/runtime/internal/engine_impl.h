@@ -375,10 +375,15 @@ struct Engine::Impl {
     // The headset (xr_play.h): null unless the game asked for one, so a flat game has none of it. A device, not state:
     // what the simulation knows of it is Input::xr_tracking, which snapshots and replays keep.
     std::unique_ptr<XrPlay> xrPlay;
-    bool xrStartPending = false;  // factoria.json "xr": {"start"}: tried at the first frame, with the scene there
-    Result<void> xr_start();      // a real session (xr.start and the project setting); Ok with a simulated headset on
+    bool xrStartPending = false;    // factoria.json "xr": {"start"}: tried at the first frame, with the scene there
+    bool xrOffPending = false;      // xr_start ended a session: the next frame tells the game, whatever came after
+    std::string xrRequiredFailure;  // "xr": {"start": "required"} found no headset: what the player is told
+    // Set while a replay feeds the input: whether the recording has "xr" entries (Engine::set_replay_headset).
+    std::optional<bool> xrReplay;
+    Result<void> xr_start();  // a real session (xr.start and the project setting); Ok with a simulated headset on
     void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
     void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
+    void xr_drop();                                  // the headset is off at once, and nothing is told to the game
     bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;

@@ -40,6 +40,7 @@ public:
     void frame_end();  // hands the headset's frame back
     void idle();       // a frame of a paused engine: the session is kept alive and nothing is fed
     bool done() const { return done_; }
+    bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
 
     xr::SessionState state() const { return tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
@@ -49,6 +50,9 @@ private:
     struct Simulated;
     xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
     xr::Tracking sample_session();
+    void poll_session();
+    // Vsync is off only while the headset's frames pace the loop: a session with no frame would spin it unbounded.
+    void pace(bool headsetFrame);
     void apply_recentre(xr::Tracking& tracking);
 
     std::unique_ptr<xr::Session> session_;
@@ -64,6 +68,7 @@ private:
     bool recentreAsked_ = false;
     bool closedByRuntime_ = false;
     bool done_ = false;
+    bool ownsWindow_ = false;  // the window's vsync is the session's to turn off
     bool restoreVsync_ = false;
 };
 

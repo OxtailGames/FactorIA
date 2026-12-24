@@ -1019,7 +1019,8 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         }
         // The headset: its frame begins here (a real one waits for the display) and its pose joins the input. A replay
         // and a step played again have theirs already.
-        if (!resimulating && !replaying && (xrPlay || xrStartPending)) xr_frame_begin(dt, fixedSteps);
+        if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
+            xr_frame_begin(dt, fixedSteps);
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
@@ -1910,6 +1911,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     }
     std::string serr;
     I.rewind = std::make_unique<PlayRewind>(I);
+    I.xrReplay = config.replayHeadset;
     // "xr": {"start"}: a game with a window (never the editor's) looks for a headset at its first frame.
     I.xrStartPending = I.project.xr.start != "off" && player_features().has(Feature::XR) && !config.editorMode &&
                        (I.windowed || config.xrWithoutWindow);
@@ -2292,13 +2294,13 @@ bool Engine::plugins_held_back_for_trust() const { return impl_->pluginsHeldBack
 bool Engine::play_world() const { return impl_->playWorld; }
 void Engine::set_play_world(bool on) {
     impl_->playWorld = on;
-    if (!on && impl_->cfg.editorMode && impl_->xrPlay) {  // the editor's Stop: the headset stops with the game
-        impl_->xrPlay.reset();
-        impl_->input.on_xr_tracking({});
-        impl_->input.take_xr_events();
-        impl_->scripts.set_xr_hold(false);
-    }
+    // The editor's Stop: the headset stops with the game.
+    if (!on && impl_->cfg.editorMode && impl_->xrPlay) impl_->xr_drop();
 }
+void Engine::reset_simulated_headset() {
+    if (impl_->xrPlay && impl_->xrPlay->simulated()) impl_->xr_drop();
+}
+void Engine::set_replay_headset(std::optional<bool> xrEntries) { impl_->xrReplay = xrEntries; }
 bool Engine::paused() const { return impl_->paused; }
 void Engine::reload_assets(const std::vector<std::string>& paths) {
     Impl& I = *impl_;

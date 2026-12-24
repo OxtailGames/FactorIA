@@ -35,6 +35,8 @@ namespace fa {
 // The "xr" field of a replay entry. Reading it takes any file: false with `error` for anything that is not one.
 Json xr_tracking_to_json(const xr::Tracking& tracking);
 bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error);
+// Whether the "frames" object of a replay has any "xr" entry (Engine::set_replay_headset).
+bool replay_has_xr(const Json& frames);
 
 class InputRecorder final : public InputObserver {
 public:

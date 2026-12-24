@@ -26,7 +26,7 @@ and `factoria.json` says when the headset starts:
 |---|---|
 | `"off"` (default) | nothing: no library is opened and nothing is allocated. `xr.start {}` starts it later |
 | `"auto"` | starts when a runtime with a headset answers; otherwise it is the flat game |
-| `"required"` | without a headset the game says why and ends |
+| `"required"` | without a headset the game ends with exit code 1 and the reason in the log; the exported player on Windows, started without a console, also shows it in a message box |
 
 `"auto"` and `"required"` act when the game has a window, not in the editor or a headless run: there `xr.start` or
 `xr.simulate` turn a headset on.
@@ -44,8 +44,9 @@ const head = world.find("head").worldPosition;
 ```
 
 While the headset is on and its state is not `focused` (its menu is over the game, the player took it off) the game's
-time stops, as with `time.scale = 0`; `"pauseUnfocused": false` lets it go on. `xr.recenter {}` makes where the player
-stands and looks the centre.
+time stops, as with `time.scale = 0`; `"pauseUnfocused": false` lets it go on. A session that is `lost` or in `error`
+does not hold the time: it is closed after the game has heard of it (`lost`, then `off`), and `xr.start {}` starts
+another. `xr.recenter {}` makes where the player stands and looks the centre.
 
 `XROrigin` also says which centre the runtime is asked for (`space`: `floor`, `stage` or `local` for a seated game),
 the height of the head over a runtime that knows no floor (`heightWithoutFloor`) and, for the eyes, other clip planes
@@ -66,7 +67,8 @@ xr.stop {}
 ```
 
 `position` and `rotation` are relative to the `XROrigin`; a `path` walks the head over fixed steps counted from the
-call. `state` is `focused`, `visible`, `asleep`, `lost` or `quit`. `room`, `floor`, `eyeDistance`, `fov`, `size` and
+call and is read once per frame (at its last step), so in a window the pose each step gets depends on the frame rate;
+headless and in tests every step is a frame. `state` is `focused`, `visible`, `asleep`, `lost` or `quit`. `room`, `floor`, `eyeDistance`, `fov`, `size` and
 `refreshRate` set the rest (`factoria docs commands`, `xr.simulate`). In Play, while the simulated headset is on and
 focused, the right mouse button looks, `W A S D` walk inside the room and `Q E` crouch and rise.
 
@@ -74,7 +76,12 @@ focused, the right mouse button looks, `W A S D` walk inside the room and `Q E` 
 
 The pose of the head is an input of the game, like a key. `input.record` writes it, `factoria run --input` plays it with
 no headset and no runtime, and `play.restore` goes back through it. A test made from a session with `play.to_test`
-does not replay headset poses yet (it says so): in a test, move the head with `fa.call("xr.simulate", {...})`.
+does not replay headset poses yet (it says so): in a test, move the head with `fa.call("xr.simulate", {...})`, which
+`factoria test` takes off again between tests.
+
+In a replay no command touches a headset or a runtime: `xr.start` succeeds if the recording has one and fails as it
+did without one, `xr.info` answers `{headset, replay: true, state}`, and `xr.stop`, `xr.recenter` and `xr.simulate`
+change nothing.
 
 ## Is there a headset?
 

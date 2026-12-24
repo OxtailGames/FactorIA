@@ -228,6 +228,8 @@ struct EngineConfig {
     std::function<bool()> projectTrusted;
     // Tests: factoria.json "xr": {"start"} also starts a headset session in a game without a window.
     bool xrWithoutWindow = false;
+    // Engine::set_replay_headset from the start of init, so that no script of the game runs before it holds.
+    std::optional<bool> replayHeadset;
 };
 
 // Why Engine::init returned false without an error: a native plugin asked the game to end before it started (plugin API 6,
@@ -339,6 +341,10 @@ public:
     // Applies one input-replay entry ({"press":[..],"release":[..],"keys":{..},"mouse":{..}}, format in
     // HeadlessRunOptions below) to the input state; problems (unknown names...) are appended to `problems`.
     void apply_input_entry(const Json& entry, std::vector<std::string>& problems, int frame = 0);
+    // The input of the next frames comes from a replay, until a call with nullopt: the headset is the recording's, so
+    // xr.start, xr.stop, xr.recenter and xr.simulate touch none. `xrEntries`: the file has "xr" entries
+    // (replay_has_xr, fa/runtime/input_recorder.h).
+    void set_replay_headset(std::optional<bool> xrEntries);
 
     // Draws the current state now when it has not been drawn yet (RenderMode::OnDemand); no-op otherwise.
     void render_now();
@@ -400,6 +406,7 @@ public:
     HeadlessGpu* headless_gpu();
 
     // ScriptHost
+    void reset_simulated_headset() override;
     World& world() override;
     Input& input() override;
     Audio& audio() override;

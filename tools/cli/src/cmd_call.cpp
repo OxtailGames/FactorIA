@@ -107,10 +107,12 @@ void prepare_session(Context& ctx, Session& session) {
         }
         int total = before >= 0 ? before : last + 1;
         std::vector<std::string> problems;
+        engine.set_replay_headset(replay_has_xr(*frames));
         for (int f = 0; f < total; ++f) {
             if (auto e = entries.find(f); e != entries.end()) engine.apply_input_entry(e->second, problems, f);
             engine.step(1);
         }
+        engine.set_replay_headset(std::nullopt);  // the command that follows is the user's
         for (const auto& p : problems) ctx.err << "warning: " << p << "\n";
         return;
     }
