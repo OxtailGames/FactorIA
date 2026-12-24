@@ -170,7 +170,15 @@ bool parse_log_level(std::string_view name, LogLevel& out) {
     return false;
 }
 
+namespace {
+std::atomic<int> g_logMuted{0};
+}  // namespace
+
+LogMute::LogMute() { g_logMuted.fetch_add(1, std::memory_order_relaxed); }
+LogMute::~LogMute() { g_logMuted.fetch_sub(1, std::memory_order_relaxed); }
+
 void log(LogLevel level, std::string_view category, std::string message) {
+    if (g_logMuted.load(std::memory_order_relaxed) > 0) return;
     LogState& s = state();
     std::vector<LogSink> sinks;
     LogEntry entry;

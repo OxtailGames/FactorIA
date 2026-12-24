@@ -104,6 +104,21 @@ public:
     // How many navigation grids were built since clear() (a rebuild after a changed static collider counts).
     std::uint64_t grid_builds() const;
 
+    // What it carries between steps and cannot work out again from the World and the Crowd components, for an engine
+    // snapshot (fa/runtime/snapshot.h). save() reuses the memory of `out`; after load() a Crowd not in it starts over.
+    struct Saved {
+        struct Crowd {
+            std::uint64_t entity = 0, order = 0;
+            int lastCount = -1;
+            std::uint32_t spawnCounter = 0;
+            bool hurry = false;
+            std::vector<float> dist;
+        };
+        std::vector<Crowd> crowds;
+    };
+    void save(Saved& out) const;
+    void load(const Saved& from);
+
 private:
     struct Impl;
     std::unique_ptr<Impl> impl_;

@@ -118,6 +118,7 @@ public:
     static const World* image_world(const Image& image);  // null: taken before the first step
     static std::size_t image_bytes(const Image& image);
     void capture(Image& out);
+    Result<void> can_restore(const Image& image);  // what restore() would refuse
     Result<void> restore(const Image& image);  // an error changes nothing
     void hash_state(class StateHasher& out);
 

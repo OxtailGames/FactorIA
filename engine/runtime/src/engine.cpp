@@ -597,6 +597,7 @@ bool Engine::Impl::load_scene_impl(const std::string& pathIn, std::string* error
 }
 
 void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string& label, std::string* error) {
+    ++sceneSerial;
     world.reset_clock();
     tileRules.clear();  // the new world's entities may reuse the ids (and revisions) of the old one's
     buoyancy.clear();   // the water sets and model bounds of the old scene

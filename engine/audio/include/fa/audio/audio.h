@@ -218,6 +218,39 @@ struct AudioOcclusionRay {
 // True when something of `ray.mask` stands between `ray.from` and `ray.to`. Called on the game thread, from update().
 using AudioOcclusionProbe = std::function<bool(World&, const AudioOcclusionRay&)>;
 
+// What sounds at one moment as the game side knows it, for an engine that goes back to an earlier step
+// (fa/runtime/snapshot.h). Not the mixer's state: Audio::restore() makes the voices match it.
+struct AudioImage {
+    struct Loop {  // a looping sound a script or the engine started
+        VoiceId id = 0;
+        std::string path, source, bus;
+        float volume = 1.0f, pitch = 1.0f, pan = 0.0f;
+        int priority = 128;
+    };
+    struct Layer {
+        std::string name, path;
+        float level = 1.0f;
+    };
+    struct Source {  // an AudioSource: what Audio::update remembers of it apart from the component
+        Entity entity;
+        std::string id;
+        int lastVariant = 0;
+        std::uint32_t plays = 0;
+        bool started = false;
+    };
+    VoiceId nextVoice = 1;  // voices from this one on started after the capture
+    std::vector<Loop> loops;
+    std::string music;  // "" = none, or music layers
+    float musicVolume = 1.0f;
+    bool musicPersist = false;
+    std::vector<Layer> layers;
+    float layerVolume = 0.6f;
+    std::string sceneMusic;
+    float sceneMusicVolume = -1.0f;
+    std::vector<Source> sources;
+    std::size_t bytes() const;
+};
+
 class Audio {
 public:
     Audio();
@@ -481,6 +514,16 @@ public:
     void reload_song(std::string_view songPath);
 
     struct Impl;
+
+    // ---- going back to an earlier step (fa/runtime/snapshot.h)
+    void capture(AudioImage& into) const;
+    // Makes what sounds match `image`: its loops and its music play (a loop that ended is started again and keeps answering
+    // to the id it had), loops started after the capture stop, one-shots ring out. Voices in `keep` are left alone: the
+    // engine's own loops follow the world by themselves.
+    void restore(const AudioImage& image, const std::vector<VoiceId>& keep);
+    // While on, steps already run are played again: a one-shot that starts is silent for its whole life, nothing is logged in
+    // the play history, and a looping sound that was playing before restore() is taken up again instead of starting over.
+    void set_replaying(bool on);
 
 private:
     friend struct AudioTestAccess;

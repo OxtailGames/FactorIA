@@ -28,6 +28,7 @@ public:
     int voice_count() const;
 
 private:
+    friend class EngineSnapshot;  // fa/runtime/snapshot.h
     struct Slot {
         std::string clip;
         VoiceId voice = 0;

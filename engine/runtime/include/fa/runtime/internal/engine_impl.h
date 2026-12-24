@@ -364,6 +364,7 @@ struct Engine::Impl {
     double lastRenderDt = 0.0;
     std::uint64_t renderedFrame = 0;  // frame index at the last draw
     std::uint64_t frame = 0;
+    std::uint64_t sceneSerial = 0;  // counts scene loads: a snapshot of another scene cannot be restored
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =

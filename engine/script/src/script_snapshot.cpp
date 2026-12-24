@@ -304,7 +304,7 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
     return {};
 }
 
-Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptImage& image) {
+Result<void> ScriptSnapshotAccess::can_restore(ScriptSystem& scripts, const ScriptImage& image) {
     ScriptSystem::Impl& I = *scripts.impl_;
     if (auto r = idle(I, "restore"); !r) return r;
     if (image.empty()) return Error{"cannot restore the scripts: the image is empty", "capture into it first"};
@@ -332,7 +332,16 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
             return Error{"cannot restore the scripts: a WebSocket that was open at the capture was dropped by a scene "
                          "change since",
                          "the restored game would wait on it for ever: capture again in the new scene"};
-    // The only step left that can fail, and it changes nothing when it does.
+    if (!I.arena->prepare_restore(d.heap))
+        return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
+    return {};
+}
+
+Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptImage& image) {
+    if (auto r = can_restore(scripts, image); !r) return r;
+    ScriptSystem::Impl& I = *scripts.impl_;
+    const ScriptImageData& d = *image.data_;
+    // can_restore() made sure of the memory: this changes nothing when it does fail.
     if (!I.arena->restore(d.heap))
         return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
 

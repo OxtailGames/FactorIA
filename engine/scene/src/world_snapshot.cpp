@@ -497,6 +497,21 @@ WorldSnapshot& WorldSnapshot::operator=(WorldSnapshot&&) noexcept = default;
 
 bool WorldSnapshot::empty() const { return !impl_ || !impl_->filled; }
 
+std::size_t WorldSnapshot::bytes() const {
+    if (empty()) return 0;
+    const Impl& s = *impl_;
+    std::size_t n = sizeof(Impl) + s.state.slots.size() * sizeof(WorldSlot);
+    for (const auto& pool : s.state.pools)
+        if (pool) n += pool->size() * pool->type().size;
+    for (const snap::TerrainCopy& t : s.terrains) {
+        if (!t.heights) continue;
+        n += t.heights->data.size() * sizeof(std::uint16_t) + t.heights->holes.size();
+        for (const TerrainSplat& splat : t.heights->splat) n += splat.rgba.size();
+    }
+    for (const auto& [entity, p] : s.particles) n += sizeof(p) + p.sim.particles.size() * sizeof(Particle);
+    return n;
+}
+
 void capture(const World& world, WorldSnapshot& out) {
     WorldSnapshot::Impl& s = SnapshotImplAccess::make(out);
     World& live = const_cast<World&>(world);  // each() has no const form; nothing below writes to the World

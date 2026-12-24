@@ -50,6 +50,15 @@ void set_log_level(LogLevel minLevel);  // affects stderr sink + ring buffer
 LogLevel log_level();
 void set_log_format(LogFormat format);    // stderr format; Json = one object per line
 void set_log_frame(std::uint64_t frame);  // engine updates this every frame
+// While one of these lives, entries are dropped (no ring, no sinks, no stderr): an engine plays again steps it has
+// already run (fa/runtime/snapshot.h), and what they would log was logged the first time. Process-wide; they nest.
+class LogMute {
+public:
+    LogMute();
+    ~LogMute();
+    LogMute(const LogMute&) = delete;
+    LogMute& operator=(const LogMute&) = delete;
+};
 
 // Optional filter for the stderr sink only (sinks and the ring buffer are unaffected): return false to keep an entry
 // off stderr. Pass an empty function to remove it. Used to capture a category (e.g. test output) without echoing it.
