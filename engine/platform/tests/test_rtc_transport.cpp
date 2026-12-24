@@ -2,9 +2,14 @@
 // calls itself "websocket" and the channel on a network of its own.
 #include <doctest.h>
 
+#include <chrono>
+#include <deque>
 #include <map>
+#include <thread>
 
+#include "../src/net/rtc/path.h"
 #include "../src/net/rtc/signal.h"
+#include "../src/net/rtc/stun.h"
 #include "../src/net/wire.h"
 #include "fa/platform/net/udp_transport.h"
 
@@ -16,15 +21,33 @@ namespace {
 // A socket of the memory network that says it is something else, so the channel does not share it.
 class Named final : public DatagramSocket {
 public:
-    Named(std::unique_ptr<DatagramSocket> inner, const char* kind) : inner_(std::move(inner)), kind_(kind) {}
+    // With `delayUs`, what arrives is handed on that much later by the clock `now`: a slower way.
+    Named(std::unique_ptr<DatagramSocket> inner, const char* kind, const u64* now = nullptr, const u64* delayUs = nullptr)
+        : inner_(std::move(inner)), kind_(kind), now_(now), delayUs_(delayUs) {}
     Address local_address() const override { return inner_->local_address(); }
     bool send(const Address& to, std::span<const u8> data) override { return inner_->send(to, data); }
-    bool receive(Address& from, std::vector<u8>& data) override { return inner_->receive(from, data); }
+    bool receive(Address& from, std::vector<u8>& data) override {
+        if (!delayUs_) return inner_->receive(from, data);
+        while (inner_->receive(from, data)) held_.push_back({*now_ + *delayUs_, from, data});
+        if (held_.empty() || held_.front().due > *now_) return false;
+        from = held_.front().from;
+        data = std::move(held_.front().data);
+        held_.pop_front();
+        return true;
+    }
     std::string_view transport_kind() const override { return kind_; }
 
 private:
+    struct Held {
+        u64 due;
+        Address from;
+        std::vector<u8> data;
+    };
     std::unique_ptr<DatagramSocket> inner_;
     const char* kind_;
+    const u64* now_;
+    const u64* delayUs_;
+    std::deque<Held> held_;
 };
 
 Address at(const char* host, u16 port) {
@@ -37,6 +60,7 @@ struct Rig {
     MemoryNetwork main, side;
     std::unique_ptr<UdpTransport> server, client;
     u64 now = 1'000'000;
+    u64 mainDelayUs = 0;
     int mainDatagrams = 0, sideDatagrams = 0;
     std::size_t largestSide = 0;
     bool sideDown = false;
@@ -47,7 +71,7 @@ struct Rig {
     bool clientConnected = false;
     int disconnects = 0;
 
-    Rig(bool serverChannel, bool clientChannel, const char* mainKind = "websocket") {
+    Rig(bool serverChannel, bool clientChannel, const char* mainKind = "websocket", bool onAdmission = false) {
         main.set_intercept([this](const Address&, const Address&, std::vector<u8>&) {
             ++mainDatagrams;
             return true;
@@ -60,10 +84,13 @@ struct Rig {
         });
         const NetIdentity identity = NetIdentity::generate().value();
         std::vector<std::unique_ptr<DatagramSocket>> sockets;
-        sockets.push_back(std::make_unique<Named>(main.open(at("10.0.0.1", 1000)), mainKind));
-        server = UdpTransport::listen(std::move(sockets), identity, config(serverChannel, "10.1.0.1")).value();
-        client = UdpTransport::connect(std::make_unique<Named>(main.open(at("10.0.0.2", 2000)), mainKind),
-                                       at("10.0.0.1", 1000), identity.publicKey, config(clientChannel, "10.1.0.2"))
+        sockets.push_back(std::make_unique<Named>(main.open(at("10.0.0.1", 1000)), mainKind, &now, &mainDelayUs));
+        UdpConfig serving = config(serverChannel, "10.1.0.1");
+        serving.webrtcOnAdmission = onAdmission;
+        server = UdpTransport::listen(std::move(sockets), identity, serving).value();
+        client = UdpTransport::connect(
+                     std::make_unique<Named>(main.open(at("10.0.0.2", 2000)), mainKind, &now, &mainDelayUs),
+                     at("10.0.0.1", 1000), identity.publicKey, config(clientChannel, "10.1.0.2"))
                      .value();
     }
 
@@ -172,6 +199,117 @@ TEST_CASE("rtc: the channel with loss") {
     rig.step(600);
     rig.check_all(said);
     CHECK(rig.disconnects == 0);
+}
+
+TEST_CASE("rtc: a socket slower than the channel costs nothing, what keeps it alive goes both ways") {
+    Rig rig(true, true);
+    rig.mainDelayUs = 100'000;
+    rig.step(300);
+    REQUIRE(rig.carrying());
+    int said = 0;
+    // The move itself puts later datagrams before earlier ones, once.
+    for (int i = 0; i < 200; ++i) {
+        rig.say(said++, 200);
+        rig.step();
+    }
+    const PeerStats server = *rig.server->stats(rig.peer), client = *rig.client->stats(1);
+    const int sockets = rig.mainDatagrams;
+    for (int i = 0; i < 2000; ++i) {
+        rig.say(said++, 200);
+        rig.step();
+    }
+    rig.step(50);
+    CHECK(rig.mainDatagrams > sockets);  // the socket is not forgotten
+    CHECK(rig.server->stats(rig.peer)->packetsLost == server.packetsLost);
+    CHECK(rig.client->stats(1)->packetsLost == client.packetsLost);
+    CHECK(rig.server->stats(rig.peer)->congestionWindowBytes >= server.congestionWindowBytes);
+    CHECK(rig.client->stats(1)->congestionWindowBytes >= client.congestionWindowBytes);
+    rig.check_all(said);
+}
+
+TEST_CASE("rtc: a channel that was quiet for a while carries again") {
+    Rig rig(true, true);
+    rig.step(100);
+    REQUIRE(rig.carrying());
+    int said = 0;
+    rig.sideDown = true;
+    for (int i = 0; i < 600; ++i) {  // 6 s: quiet after 3, given up only after 10
+        if (i % 10 == 0) rig.say(said++);
+        rig.step();
+    }
+    CHECK_FALSE(rig.carrying());
+    rig.sideDown = false;
+    for (int i = 0; i < 600; ++i) {
+        if (i % 10 == 0) rig.say(said++);
+        rig.step();
+    }
+    CHECK(rig.carrying());
+    rig.check_all(said);
+    CHECK(rig.disconnects == 0);
+}
+
+TEST_CASE("rtc: a loop that stands still does not use up the time a channel has to open") {
+    Rig rig(true, true);
+    rig.sideDown = true;
+    rig.step(20);
+    REQUIRE(rig.clientConnected);
+    rig.now += 6'000'000;  // a scene's load
+    rig.step(2);
+    rig.sideDown = false;
+    rig.step(300);
+    CHECK(rig.carrying());
+}
+
+TEST_CASE("rtc: a server that waits for the game to let a peer in offers it nothing before") {
+    Rig rig(true, true, "websocket", true);
+    rig.step(300);
+    REQUIRE(rig.peer != 0);
+    CHECK(rig.sideDatagrams == 0);
+    CHECK_FALSE(rig.carrying());
+    rig.server->admit(rig.peer);
+    rig.step(200);
+    CHECK(rig.carrying());
+}
+
+TEST_CASE("rtc: the addresses of a path leave room for what the STUN servers will say") {
+    rtc::PathOptions options;
+    options.offerer = true;
+    options.server = true;
+    options.iceServers = {"stun:10.9.9.9:3478"};
+    for (int i = 1; i <= 12; ++i) options.hostCandidates.push_back(at("10.2.0.1", static_cast<u16>(9000 + i)));
+    std::vector<u8> asked;
+    options.sendUdp = [&](const Address& to, rtc::ByteView datagram) {
+        if (to == at("10.9.9.9", 3478)) asked.assign(datagram.begin(), datagram.end());
+    };
+    const auto path = rtc::make_peer_path(options);
+    REQUIRE(path);
+    rtc::Bytes first;
+    REQUIRE(path->next_signal(first));
+    const auto offer = rtc::parse_signal(first);
+    REQUIRE(offer);
+    CHECK(offer->count == 6);  // of the 8 a peer takes: one for the server's answer, one for where checks come from
+    u64 now = 1'000'000;
+    for (int i = 0; i < 3000 && asked.empty(); ++i) {  // the name is looked up on a thread
+        path->update(now += 1'000);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const auto request = rtc::parse_stun(asked);
+    REQUIRE(request);
+    rtc::StunWriter answer(rtc::kStunBindingSuccess, request->transaction);
+    answer.xor_mapped(at("198.51.100.7", 4444));
+    CHECK(path->input_udp(at("10.9.9.9", 3478), answer.finish({}), now));
+    std::size_t told = 0;
+    bool mapped = false;
+    rtc::Bytes bytes;
+    path->update(now += 1'000'000);  // the offer is said again
+    while (path->next_signal(bytes)) {
+        const auto s = rtc::parse_signal(bytes);
+        REQUIRE(s);
+        told = std::max<std::size_t>(told, s->count);
+        for (std::size_t i = 0; i < s->count; ++i) mapped = mapped || s->candidates[i].port == 4444;
+    }
+    CHECK(mapped);
+    CHECK(told == 7);
 }
 
 TEST_CASE("rtc: without a channel on both ends, or one that never opens, the socket goes on alone") {

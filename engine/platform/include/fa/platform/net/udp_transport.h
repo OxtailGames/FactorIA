@@ -40,7 +40,10 @@ struct UdpConfig {
     // A WebRTC data channel beside a connection with an end in a browser (docs/NETWORKING_REALTIME.md): datagrams go by
     // it while it works, else by the socket as before. Both ends must allow it.
     bool webrtc = true;
-    std::vector<std::string> iceServers;  // "stun:host:port" (a browser also takes "turn:..."), none by default
+    std::vector<std::string> iceServers;  // STUN servers, "stun:host:port"; none by default
+    // A server offers a peer the channel, and with it this machine's addresses, only once admit() let the peer in (the
+    // engine's sessions do). Off: as soon as the peer is connected.
+    bool webrtcOnAdmission = false;
     // For tests: the sockets a native end opens for the channel (default: real UDP on a port of its own), and the
     // channel also between two native ends.
     std::function<std::vector<std::unique_ptr<DatagramSocket>>()> webrtcSockets;

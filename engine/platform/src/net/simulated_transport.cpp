@@ -73,6 +73,7 @@ public:
         return {};
     }
 
+    void admit(PeerId peer) override { inner_->admit(peer); }
     void disconnect(PeerId peer, std::string_view text) override {
         flush_outgoing(peer);
         inner_->disconnect(peer, text);

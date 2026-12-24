@@ -504,6 +504,7 @@ public:
     Result<void> send(PeerId peer, std::span<const u8> data, const SendOptions& options) override {
         return inner_->send(peer, data, options);
     }
+    void admit(PeerId peer) override { inner_->admit(peer); }
     void disconnect(PeerId peer, std::string_view text) override { inner_->disconnect(peer, text); }
     void close(std::string_view text) override { inner_->close(text); }
     std::vector<PeerId> peers() const override { return inner_->peers(); }
@@ -618,6 +619,12 @@ Result<std::unique_ptr<RelayLink>> make_link(const RelayOptions& options, RelayD
     return link;
 }
 
+// A data channel is a straight path too, and each end learns the other's addresses by it: without hole punching, none.
+UdpConfig relayed_config(const RelayOptions& options, UdpConfig config) {
+    config.webrtc = config.webrtc && options.holePunching;
+    return config;
+}
+
 }  // namespace
 
 Result<std::unique_ptr<RelayTransport>> host_via_relay(const RelayOptions& options, const NetIdentity& identity,
@@ -627,7 +634,7 @@ Result<std::unique_ptr<RelayTransport>> host_via_relay(const RelayOptions& optio
     RelayLink* raw = link->get();
     std::vector<std::unique_ptr<DatagramSocket>> sockets;
     sockets.push_back(std::move(*link));
-    auto inner = UdpTransport::listen(std::move(sockets), identity, config);
+    auto inner = UdpTransport::listen(std::move(sockets), identity, relayed_config(options, config));
     if (!inner.ok()) return inner.error();
     return std::unique_ptr<RelayTransport>(std::make_unique<Relayed>(std::move(*inner), raw, true));
 }
@@ -638,7 +645,7 @@ Result<std::unique_ptr<RelayTransport>> join_via_relay(const RelayOptions& optio
     auto link = make_link(options, std::move(dialer), false);
     if (!link.ok()) return link.error();
     RelayLink* raw = link->get();
-    auto inner = UdpTransport::connect(std::move(*link), relayed_host(), serverKey, config);
+    auto inner = UdpTransport::connect(std::move(*link), relayed_host(), serverKey, relayed_config(options, config));
     if (!inner.ok()) return inner.error();
     return std::unique_ptr<RelayTransport>(std::make_unique<Relayed>(std::move(*inner), raw, false));
 }

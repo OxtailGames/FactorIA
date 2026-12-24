@@ -151,8 +151,25 @@ TEST_CASE("network: every problem of the section says where it is and how to fix
         CHECK(has(turn.issues[0].hint, "network.relay"));
         CHECK(turn.policy.iceServers.empty());
         for (const char* bad : {R"({"iceServers": ["stun:"]})", R"({"iceServers": ["stun:a b"]})",
-                                R"({"iceServers": [3]})", R"({"iceServers": ["https://a.example"]})"})
-            CHECK(problems(bad).issues[0].pointer == "/network/iceServers/0");
+                                R"({"iceServers": [3]})", R"({"iceServers": ["https://a.example"]})",
+                                R"({"iceServers": ["stun:a:"]})", R"({"iceServers": ["stun::3478"]})",
+                                R"({"iceServers": ["stun:a:abc"]})", R"({"iceServers": ["stun:a:0"]})",
+                                R"({"iceServers": ["stun:a:65536"]})", R"({"iceServers": ["stun:a:999999999999"]})",
+                                R"({"iceServers": ["stun:a,b"]})", R"({"iceServers": ["stun:::1"]})",
+                                R"({"iceServers": ["stun:[::1"]})", R"({"iceServers": ["stun:[a.example]"]})",
+                                R"({"iceServers": ["stun:[::1]3478"]})"}) {
+            CAPTURE(bad);
+            const NetworkParse n2 = problems(bad);
+            CHECK(n2.issues[0].pointer == "/network/iceServers/0");
+            CHECK(n2.policy.iceServers.empty());
+        }
+        CHECK(has(problems(R"({"iceServers": ["stun:a:abc"]})").issues[0].message, "not a port"));
+        CHECK(has(problems(R"({"iceServers": ["stun:fd00::1:3478"]})").issues[0].message, "brackets"));
+        for (const char* good : {R"({"iceServers": ["stun:a:1"]})", R"({"iceServers": ["stun:[2001:db8::1]:3478"]})",
+                                 R"({"iceServers": ["stun:[::1]"]})", R"({"iceServers": ["stun:a:65535"]})"}) {
+            CAPTURE(good);
+            CHECK(problems(good).issues.empty());
+        }
     }
     CHECK(parse_network(Json()).issues.empty());  // no section: no network, nothing to say
     CHECK_FALSE(load_network(Json::parse(R"({"hosts": [3]})")).ok());

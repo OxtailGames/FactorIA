@@ -26,9 +26,12 @@ public:
     bool receive(Address& from, std::vector<u8>& datagram);
     void advance(u64 nowUs);
     void flush();
+    // The names of the STUN servers, looked up once for all the channels of the transport.
+    rtc::StunLookups& lookups() { return lookups_; }
 
 private:
     const UdpConfig& config_;
+    rtc::StunLookups lookups_;
     std::vector<DatagramSocket*> shared_;
     std::vector<std::unique_ptr<DatagramSocket>> own_;
     std::size_t next_ = 0;
@@ -45,7 +48,7 @@ public:
 
     // Signals and timers. Call before the connection's own update.
     void update(Connection& connection, u64 nowUs);
-    // False: the datagram goes the ordinary way (no channel, or it is that one's turn to stay alive).
+    // False: the datagram goes the ordinary way (no channel, or it is one that goes both ways).
     bool send(std::span<const u8> datagram, u64 nowUs);
     bool input_udp(const Address& from, std::span<const u8> datagram, u64 nowUs) {
         return path_->input_udp(from, datagram, nowUs);
@@ -59,7 +62,7 @@ private:
     explicit PathLink(std::unique_ptr<rtc::PeerPath> path) : path_(std::move(path)) {}
 
     std::unique_ptr<rtc::PeerPath> path_;
-    u64 socketUs_ = 0;  // the last datagram that went the ordinary way
+    u64 bothUs_ = 0;  // the last datagram that went both ways
 };
 
 // Whether a datagram of a shared UDP socket is for a channel (STUN or DTLS, RFC 7983), never one of our protocol.

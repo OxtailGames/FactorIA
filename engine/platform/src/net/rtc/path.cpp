@@ -34,11 +34,7 @@ std::string random_text(std::size_t length) {
 
 // The address of a "stun:host:port" server, resolved on a thread of its own.
 struct StunServer {
-    struct Lookup {
-        std::mutex mutex;
-        std::vector<Address> addresses;
-    };
-    std::shared_ptr<Lookup> lookup = std::make_shared<Lookup>();
+    std::shared_ptr<StunLookups::Lookup> lookup;
     Address address;
     StunTransaction transaction{};
     std::uint64_t nextUs = 0;
@@ -46,7 +42,7 @@ struct StunServer {
     bool answered = false;
 };
 
-std::optional<StunServer> stun_server(const std::string& url) {
+std::optional<StunServer> stun_server(const std::string& url, StunLookups& lookups) {
     if (url.rfind("stun:", 0) != 0) return std::nullopt;  // TURN is only the browser's side
     std::string at = url.substr(5);
     if (const std::size_t query = at.find('?'); query != std::string::npos) at.resize(query);
@@ -54,12 +50,22 @@ std::optional<StunServer> stun_server(const std::string& url) {
     if (!target.ok()) return std::nullopt;
     StunServer server;
     if (!crypto::random_bytes(server.transaction)) return std::nullopt;
-    std::thread([lookup = server.lookup, host = target->host, port = target->port] {
-        auto found = resolve_blocking(host, port);
-        if (!found.ok()) return;
-        const std::lock_guard<std::mutex> lock(lookup->mutex);
-        lookup->addresses = std::move(*found);
-    }).detach();
+    std::shared_ptr<StunLookups::Lookup>& known = lookups.byServer[url];
+    bool ask = !known;
+    if (known) {
+        const std::lock_guard<std::mutex> lock(known->mutex);
+        ask = known->done && known->addresses.empty();  // it failed: once more
+    }
+    if (ask) {
+        known = std::make_shared<StunLookups::Lookup>();
+        std::thread([lookup = known, host = target->host, port = target->port] {
+            auto found = resolve_blocking(host, port);
+            const std::lock_guard<std::mutex> lock(lookup->mutex);
+            lookup->done = true;
+            if (found.ok()) lookup->addresses = std::move(*found);
+        }).detach();
+    }
+    server.lookup = known;
     return server;
 }
 
@@ -69,11 +75,17 @@ public:
         : options_(std::move(options)), identity_(std::move(identity)) {
         local_.ufrag = random_text(8);
         local_.password = random_text(24);
-        for (const Address& a : options_.hostCandidates) add_local(0, a);
+        StunLookups own;
         for (const std::string& url : options_.iceServers) {
             if (servers_.size() >= kStunServers) break;
-            if (auto server = stun_server(url)) servers_.push_back(std::move(*server));
+            if (auto server = stun_server(url, options_.lookups ? *options_.lookups : own))
+                servers_.push_back(std::move(*server));
         }
+        // The peer checks at most kIceRemoteCandidates addresses and keeps one of those places for the address our
+        // checks turn out to come from: the cards' addresses leave the rest to what the STUN servers will say.
+        const std::size_t room = kIceRemoteCandidates - 1 - servers_.size();
+        for (const Address& a : options_.hostCandidates)
+            if (localHosts_.size() < room) add_local(0, a);
         if (options_.offerer) describe(SignalKind::Offer, Setup::ActPass);
     }
 
@@ -175,17 +187,25 @@ public:
             }
             note_open(nowUs);
         }
-        if (!openedUs_ && nowUs - startUs_ >= kPathOpenUs) failed_ = true;
+        // The end that answers counts from the offer on: until it comes there is nothing to open.
+        if (!openedUs_ && (options_.offerer || ice_)) openingUs_ += std::min(nowUs - updatedUs_, kPathOpenStepUs);
+        updatedUs_ = nowUs;
+        if (!openedUs_ && openingUs_ >= kPathOpenUs) failed_ = true;
         if (openedUs_ && nowUs - std::max(heardUs_, openedUs_) >= kPathSilentUs) failed_ = true;
         if ((ice_ && ice_->failed()) || (dtls_ && dtls_->failed()) || (sctp_ && sctp_->closed())) failed_ = true;
     }
 
     bool send(ByteView datagram, std::uint64_t nowUs) override {
         if (!usable(nowUs) || datagram.size() > kPathDatagram) return false;
+        probe(datagram, nowUs);
+        return true;
+    }
+
+    void probe(ByteView datagram, std::uint64_t nowUs) override {
+        if (!open() || datagram.size() > kPathDatagram) return;
         std::vector<Bytes> packets;
         sctp_->send(datagram, nowUs, packets);  // a full window drops it, as a network does
         send_packets(packets);
-        return true;
     }
 
     bool receive(Bytes& out) override {
@@ -205,7 +225,7 @@ private:
     void start(std::uint64_t nowUs) {
         if (started_) return;
         started_ = true;
-        startUs_ = nowUs_ = nowUs;
+        updatedUs_ = nowUs_ = nowUs;
     }
 
     void begin(bool controlling, bool dtlsServer, const Signal& s) {
@@ -242,15 +262,21 @@ private:
 
     // Our offer or answer. The offer is repeated until it is answered, the answer when the offer comes again.
     void describe(SignalKind kind, Setup setup) {
-        Signal s = with_candidates(kind, 0);
-        s.setup = setup;
+        kind_ = kind;
+        setup_ = setup;
+        encode_description();
+        due_ = true;
+        repeat_ = kind == SignalKind::Offer;
+        signalAtUs_ = nowUs_ + kSignalRepeatUs;
+    }
+
+    void encode_description() {
+        Signal s = with_candidates(kind_, 0);
+        s.setup = setup_;
         s.ufrag = local_.ufrag;
         s.password = local_.password;
         s.fingerprint = identity_->fingerprint;
         out_ = encode_signal(s);
-        due_ = true;
-        repeat_ = kind == SignalKind::Offer;
-        signalAtUs_ = nowUs_ + kSignalRepeatUs;
     }
 
     // Asks the configured STUN servers where this socket is seen from.
@@ -284,7 +310,8 @@ private:
             const std::size_t before = localHosts_.size();
             add_local(1, *message->mapped);
             if (localHosts_.size() > before) {
-                // An offer or answer not sent yet carries it too; one already out is followed by it.
+                // The offer or answer carries it from now on; one that already went is followed by it on its own.
+                if (!out_.empty()) encode_description();
                 extra_.push_back(encode_signal(with_candidates(SignalKind::Candidates, before)));
             }
             return true;
@@ -341,10 +368,12 @@ private:
     bool dtlsServer_ = false;
 
     Bytes out_;  // our offer or answer
+    SignalKind kind_ = SignalKind::Offer;
+    Setup setup_ = Setup::ActPass;
     bool due_ = false, repeat_ = false;
     std::uint64_t signalAtUs_ = 0;
     std::deque<Bytes> extra_, inbox_;
-    std::uint64_t startUs_ = 0, nowUs_ = 0, openedUs_ = 0, heardUs_ = 0;
+    std::uint64_t updatedUs_ = 0, openingUs_ = 0, nowUs_ = 0, openedUs_ = 0, heardUs_ = 0;
     bool started_ = false, failed_ = false;
 };
 

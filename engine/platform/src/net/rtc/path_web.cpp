@@ -216,7 +216,7 @@ public:
     void update(std::uint64_t nowUs) override {
         if (!started_) {
             started_ = true;
-            startUs_ = nowUs;
+            updatedUs_ = nowUs;
         }
         if (!described_) describe(nowUs);
         if (described_) gather();
@@ -233,14 +233,22 @@ public:
             if (size <= kLargestDatagram && inbox_.size() < 512) inbox_.push_back(std::move(data));
         }
         if (state_ == 2) failed_ = true;
-        if (openedUs_ == 0 && nowUs - startUs_ >= kPathOpenUs) failed_ = true;
+        // As path.cpp counts it: in steps, and for the end that answers from the offer on.
+        if (openedUs_ == 0 && (offerer_ || remote_)) openingUs_ += std::min(nowUs - updatedUs_, kPathOpenStepUs);
+        updatedUs_ = nowUs;
+        if (openedUs_ == 0 && openingUs_ >= kPathOpenUs) failed_ = true;
         if (openedUs_ != 0 && nowUs - std::max(heardUs_, openedUs_) >= kPathSilentUs) failed_ = true;
     }
 
     bool send(ByteView datagram, std::uint64_t nowUs) override {
         if (!usable(nowUs) || datagram.size() > kPathDatagram) return false;
-        fa_web_rtc_send(id_, reinterpret_cast<const char*>(datagram.data()), static_cast<int>(datagram.size()));
+        probe(datagram, nowUs);
         return true;
+    }
+
+    void probe(ByteView datagram, std::uint64_t) override {
+        if (!open() || datagram.size() > kPathDatagram) return;
+        fa_web_rtc_send(id_, reinterpret_cast<const char*>(datagram.data()), static_cast<int>(datagram.size()));
     }
 
     bool receive(Bytes& out) override {
@@ -310,7 +318,7 @@ private:
     int state_ = 0, sent_ = 0;
     Bytes out_;
     std::deque<Bytes> extra_, inbox_;
-    std::uint64_t startUs_ = 0, openedUs_ = 0, heardUs_ = 0, signalAtUs_ = 0;
+    std::uint64_t updatedUs_ = 0, openingUs_ = 0, openedUs_ = 0, heardUs_ = 0, signalAtUs_ = 0;
 };
 
 }  // namespace

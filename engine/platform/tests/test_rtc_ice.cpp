@@ -205,6 +205,13 @@ TEST_CASE("rtc ice: the addresses checked and the checks of each are bounded") {
     for (int i = 1; i <= 40; ++i) ends.left.add_remote(address(("10.0.0." + std::to_string(i) + ":9000").c_str()));
     ends.left.add_remote(address("0.0.0.0:9000"));
     ends.left.add_remote(address("224.0.0.1:9000"));
+    // Signalling fills all but one place: that one is for where the peer's checks really come from.
+    ends.right.add_remote(ends.a);
+    std::vector<Outgoing> check, answers;
+    ends.right.update(1'000'000, check);
+    REQUIRE_FALSE(check.empty());
+    ends.left.input(ends.b, check[0].bytes, 1'000'000, answers);
+    CHECK_FALSE(answers.empty());
     std::set<std::string> destinations;
     std::size_t sends = 0;
     for (std::uint64_t now = 1'000'000; now < 120'000'000; now += 10'000) {
@@ -216,6 +223,7 @@ TEST_CASE("rtc ice: the addresses checked and the checks of each are bounded") {
         }
     }
     CHECK(destinations.size() == kIceRemoteCandidates);
+    CHECK(destinations.count(ends.b.to_string()) == 1);
     CHECK(sends <= kIceRemoteCandidates * kIceCheckSends);
     CHECK(ends.left.failed());
     CHECK_FALSE(ice_usable(address("0.0.0.0:9000")));

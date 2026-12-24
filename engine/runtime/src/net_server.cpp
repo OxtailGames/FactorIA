@@ -50,6 +50,7 @@ void send_welcome(State& s, Peer& peer) {
     out.flag(s.game.sceneFromJson);
     server_write_secret(peer, out);
     send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+    s.links[peer.link].transport->admit(peer.remote);  // a player now: a web one is offered its data channel
 }
 
 void refuse(State& s, Peer& peer, const std::string& why,

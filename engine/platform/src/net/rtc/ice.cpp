@@ -41,7 +41,8 @@ bool IceAgent::knows(const Address& from) const {
 }
 
 void IceAgent::add_remote(const Address& address) {
-    if (!ice_usable(address) || pairs_.size() >= kIceRemoteCandidates || find(address)) return;
+    // One place stays for the address the peer's checks really come from (a router's, or one signalling could not name).
+    if (!ice_usable(address) || pairs_.size() >= kIceRemoteCandidates - 1 || find(address)) return;
     Pair p;
     p.address = address;
     pairs_.push_back(p);

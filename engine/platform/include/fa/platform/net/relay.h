@@ -18,7 +18,9 @@ struct RelayOptions {
     std::string server;            // the relay: "host:port" (UDP), "ws://host:port" or "wss://host"
     std::string token;             // host: the relay's secret, when it asks for one to make a room
     std::string code;              // join: the room's code. host: the code wanted, "" for any
-    bool holePunching = true;      // UDP: try a straight path too, which shows each end the other's IP address
+    // UDP: try a straight path too, which shows each end the other's IP address. Off: no data channel either
+    // (UdpConfig::webrtc), so the relay is all either end sees.
+    bool holePunching = true;
     int maxPeers = 16;             // host: the clients the room takes (the relay has its own limit)
     double reconnectSeconds = 30;  // how long a relay that stopped answering is tried again
 };

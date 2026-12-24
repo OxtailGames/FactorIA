@@ -37,7 +37,7 @@ class IceAgent {
 public:
     IceAgent(bool controlling, IceCredentials local, IceCredentials remote, std::uint64_t tieBreaker);
 
-    // A candidate of the peer's signalling. Ignored when unusable, known, or over kIceRemoteCandidates.
+    // A candidate of the peer's signalling. Ignored when unusable, known, or over kIceRemoteCandidates - 1.
     void add_remote(const Address& address);
     // A STUN datagram. True when it was one of this session's (by its user name or its transaction).
     bool input(const Address& from, ByteView datagram, std::uint64_t nowUs, std::vector<Outgoing>& out);

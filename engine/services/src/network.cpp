@@ -57,6 +57,36 @@ const char* kHostsExample = "\"network\": {\"hosts\": [\"api.example.com\"]}";
 
 constexpr std::size_t kMaxIceServers = 2;
 
+// What is wrong with the "host" or "host:port" after "stun:", or "".
+std::string stun_target_problem(const std::string& target) {
+    std::string host = target, port;
+    bool hasPort = false;
+    if (!target.empty() && target.front() == '[') {
+        const std::size_t end = target.find(']');
+        if (end == std::string::npos) return "the \"[\" of its IPv6 address is not closed";
+        if (!is_ipv6_literal(target.substr(1, end - 1))) return "there is no IPv6 address between the brackets";
+        if (end + 1 == target.size()) return {};
+        if (target[end + 1] != ':') return "only \":port\" may follow the \"]\"";
+        hasPort = true;
+        port = target.substr(end + 2);
+    } else {
+        const std::size_t colon = target.find(':');
+        if (colon != target.rfind(':')) return "an IPv6 address goes in brackets, \"stun:[2001:db8::1]:3478\"";
+        if (colon != std::string::npos) {
+            host = target.substr(0, colon);
+            hasPort = true;
+            port = target.substr(colon + 1);
+        }
+        if (!valid_domain(host)) return in_quotes(host) + " is not a host name or an address";
+    }
+    if (!hasPort) return {};
+    const bool number = !port.empty() && port.size() <= 5 &&
+                        std::all_of(port.begin(), port.end(), [](char c) { return c >= '0' && c <= '9'; });
+    if (!number || std::stoi(port) < 1 || std::stoi(port) > 65535)
+        return in_quotes(port) + " is not a port, a number from 1 to 65535";
+    return {};
+}
+
 void parse_ice_servers(Parser& p, const Json& list) {
     const char* const example = "\"iceServers\": [\"stun:stun.example.com:3478\"] (docs/NETWORKING_REALTIME.md).";
     if (!list.is_array() || list.size() > kMaxIceServers) {
@@ -79,6 +109,9 @@ void parse_ice_servers(Parser& p, const Json& list) {
                     url.rfind("turn", 0) == 0 ? std::string("TURN is not used: the relay (network.relay) carries the "
                                                             "traffic of players no direct path reaches.")
                                               : std::string("Example: ") + example);
+        else if (const std::string problem = stun_target_problem(url.substr(5)); !problem.empty())
+            p.issue("/network/iceServers/" + std::to_string(i), in_quotes(url) + ": " + problem,
+                    std::string("Example: ") + example);
         else
             p.out.policy.iceServers.push_back(url);
     }

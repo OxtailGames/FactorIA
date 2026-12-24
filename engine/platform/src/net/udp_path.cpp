@@ -8,9 +8,9 @@ namespace fa::net {
 
 namespace {
 
-// The connection keeps using its socket this often: a relay or a proxy lets go of one that says nothing.
-constexpr u64 kSocketUs = 5'000'000;
-constexpr std::size_t kCandidates = 8;
+// A datagram goes both ways this often while the channel carries, and while it is quiet.
+constexpr u64 kBothUs = 5'000'000;
+constexpr u64 kBothQuietUs = 1'000'000;
 
 #if defined(__EMSCRIPTEN__) && defined(FA_FEATURES_FIXED)
 // The small player of playable ads says it has no channel: its size is budgeted and an ad opens no connection, so the
@@ -42,14 +42,17 @@ void PathSockets::open() {
 }
 
 std::vector<Address> PathSockets::candidates() const {
-    std::vector<Address> out, loopback;
+    // In the order they are worth offering, for when not all fit: the cards' IPv4, their IPv6, and loopback last, which
+    // only helps a browser of the same computer.
+    std::vector<Address> v4, v6, loopback;
+    const auto keep = [&](const Address& a) { (a.family == Address::Family::IPv4 ? v4 : v6).push_back(a); };
     const auto add = [&](const DatagramSocket& socket) {
         for (const Address& bound : socket.local_addresses()) {
             const std::size_t bytes = bound.host_bytes();
             bool any = true;
             for (std::size_t i = 0; i < bytes; ++i) any = any && bound.ip[i] == 0;
             if (!any) {
-                out.push_back(bound);
+                keep(bound);
                 continue;
             }
             for (const NetworkInterface& card : network_interfaces()) {
@@ -57,17 +60,16 @@ std::vector<Address> PathSockets::candidates() const {
                 if (card.address.family != bound.family || card.loopback || card.address.scope != 0) continue;
                 Address a = card.address;
                 a.port = bound.port;
-                out.push_back(a);
+                keep(a);
             }
             loopback.push_back(Address::loopback(bound.family, bound.port));
         }
     };
     for (const DatagramSocket* s : shared_) add(*s);
     for (const auto& s : own_) add(*s);
-    // Loopback last: it only helps a browser of the same computer.
-    if (out.size() + loopback.size() > kCandidates) out.resize(kCandidates - std::min(loopback.size(), kCandidates));
-    out.insert(out.end(), loopback.begin(), loopback.end());
-    return out;
+    v4.insert(v4.end(), v6.begin(), v6.end());
+    v4.insert(v4.end(), loopback.begin(), loopback.end());
+    return v4;
 }
 
 void PathSockets::send(const Address& to, std::span<const u8> datagram) {
@@ -116,6 +118,7 @@ std::unique_ptr<PathLink> PathLink::make(const UdpConfig& config, u8 theirs, boo
     if (!browser) {
         sockets.open();
         options.hostCandidates = sockets.candidates();
+        options.lookups = &sockets.lookups();
         options.sendUdp = [&sockets](const Address& to, std::span<const u8> datagram) { sockets.send(to, datagram); };
     }
     auto path = rtc::make_peer_path(std::move(options));
@@ -132,13 +135,16 @@ void PathLink::update(Connection& connection, u64 nowUs) {
 }
 
 bool PathLink::send(std::span<const u8> datagram, u64 nowUs) {
-    if (nowUs - socketUs_ >= kSocketUs) {
-        socketUs_ = nowUs;
+    // Now and then a datagram goes both ways, and the replay window drops the copy that comes second. By the socket, so
+    // that a relay or a proxy keeps the link: sent only that way it would arrive after later ones of a faster channel,
+    // and be taken for lost. By the channel, so that the other end goes on hearing it, also after it went quiet: neither
+    // end sends on a channel it hears nothing from, and these copies are what brings it back.
+    if (nowUs - bothUs_ >= (path_->usable(nowUs) ? kBothUs : kBothQuietUs)) {
+        bothUs_ = nowUs;
+        path_->probe(datagram, nowUs);
         return false;
     }
-    if (path_->send(datagram, nowUs)) return true;
-    socketUs_ = nowUs;
-    return false;
+    return path_->send(datagram, nowUs);
 }
 
 }  // namespace fa::net

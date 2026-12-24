@@ -7,7 +7,9 @@
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -19,13 +21,27 @@ namespace fa::net::rtc {
 // 1280 bytes, and a browser sends it in one piece.
 inline constexpr std::size_t kPathDatagram = 1150;
 inline constexpr std::uint64_t kPathOpenUs = 5'000'000;     // a channel not open by then is given up
+// ... counting at most this much per update: a loop that stands still for a scene's load does not use the time up.
+inline constexpr std::uint64_t kPathOpenStepUs = 100'000;
 inline constexpr std::uint64_t kPathFreshUs = 3'000'000;    // heard this recently: datagrams go by the channel
 inline constexpr std::uint64_t kPathSilentUs = 10'000'000;  // nothing for this long: the path is given up
+
+// Natively: the names of STUN servers looked up so far, shared by the paths of one owner (one lookup each, on a thread
+// of its own, however many peers).
+struct StunLookups {
+    struct Lookup {
+        std::mutex mutex;
+        std::vector<Address> addresses;
+        bool done = false;
+    };
+    std::map<std::string, std::shared_ptr<Lookup>> byServer;
+};
 
 struct PathOptions {
     bool offerer = false;                 // makes the offer (a browser does, when one end is native)
     bool server = false;                  // natively: the DTLS role it answers with is the server's
-    std::vector<std::string> iceServers;  // "stun:host:port" (browsers also take turn:), none by default
+    std::vector<std::string> iceServers;  // "stun:host:port", none by default
+    StunLookups* lookups = nullptr;       // natively: null = this path looks the names up itself
     // Natively: where the peer can reach the owner's UDP sockets, and how to send from them.
     std::vector<Address> hostCandidates;
     std::function<void(const Address& to, ByteView datagram)> sendUdp;
@@ -48,6 +64,8 @@ public:
     virtual void update(std::uint64_t nowUs) = 0;
     // True when the channel took the datagram (or dropped it because it is full); false: send it the ordinary way.
     virtual bool send(ByteView datagram, std::uint64_t nowUs) = 0;
+    // A datagram on the channel whenever it is open, heard from lately or not.
+    virtual void probe(ByteView datagram, std::uint64_t nowUs) = 0;
     // The next datagram that came by the channel.
     virtual bool receive(Bytes& out) = 0;
 

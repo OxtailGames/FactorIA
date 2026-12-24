@@ -252,6 +252,11 @@ public:
         return it->second.connection->send(data, options, now_);
     }
 
+    void admit(PeerId peer) override {
+        const auto it = peers_.find(peer);
+        if (it != peers_.end()) it->second.admitted = true;
+    }
+
     void disconnect(PeerId peer, std::string_view text) override {
         const auto it = peers_.find(peer);
         if (it == peers_.end() || it->second.reported) return;
@@ -314,6 +319,8 @@ private:
         TokenBucket junk;     // the others, which anyone can send from the peer's address
         u8 features = 0;      // of the client's handshake
         bool channelTried = false;
+        bool admitted = false;   // by the game (UdpConfig::webrtcOnAdmission)
+        TokenBucket channelUdp;  // STUN and DTLS datagrams
         std::unique_ptr<PathLink> path;
         bool reported = false;  // its Disconnected event is out; it lives on until the close is sent
     };
@@ -335,7 +342,8 @@ private:
 
     // The peer's data channel: made once, dropped when it fails, and what came by it handled.
     void update_path(Peer& p) {
-        if (!p.channelTried && !p.reported && !conditions_.any()) {
+        const bool in = p.admitted || !config_.webrtcOnAdmission;
+        if (!p.channelTried && !p.reported && in && !conditions_.any()) {
             p.channelTried = true;
             p.path = PathLink::make(config_, p.features, true, paths_);
         }
@@ -353,8 +361,14 @@ private:
     // STUN or DTLS from a UDP socket: the channel it belongs to takes it; one that is nobody's is dropped.
     void channel_udp(const Address& from) {
         if (!is_channel_datagram(datagram_)) return;
-        for (auto& [id, p] : peers_)
-            if (p.path && p.path->input_udp(from, datagram_, now_)) return;
+        // Anyone can send these from a peer's address and checking them costs: what one peer is given of them has the
+        // limit of its datagrams.
+        const double rate = std::max(config_.maxPacketsPerSecond, 1);
+        for (auto& [id, p] : peers_) {
+            if (!p.path || !p.channelUdp.has(now_, rate, rate) || !p.path->input_udp(from, datagram_, now_)) continue;
+            (void)p.channelUdp.take(now_, rate, rate);
+            return;
+        }
     }
 
     std::map<PeerId, Peer>::iterator erase(std::map<PeerId, Peer>::iterator it) {

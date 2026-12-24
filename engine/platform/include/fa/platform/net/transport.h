@@ -99,6 +99,9 @@ public:
     virtual void disconnect(PeerId peer, std::string_view text) = 0;
     // Ends every connection and takes no more.
     virtual void close(std::string_view text) = 0;
+    // A server: the game let this peer in. Until then a transport may keep from it what only a player should learn
+    // (UdpConfig::webrtcOnAdmission); others ignore it.
+    virtual void admit(PeerId) {}
     virtual std::vector<PeerId> peers() const = 0;  // the connected ones, ascending
     virtual std::optional<PeerStats> stats(PeerId peer) const = 0;
     // How full the peer's send queue is, 0..1: stop sending what can wait well before 1.

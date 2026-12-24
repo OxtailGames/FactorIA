@@ -136,11 +136,15 @@ net::UdpConfig udp_config(const Engine::Impl& I) {
     net::UdpConfig config;
     config.gameVersion = I.project.version.substr(0, 32);
     const Json& raw = I.project.raw;
-    const auto policy = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
+    const Json section = raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json();
+    const auto policy = load_network(section);
     if (policy.ok()) {
         config.webrtc = policy.value().webrtc;
         config.iceServers = policy.value().iceServers;
     }
+    // Keeps addresses to itself, so it holds even when another mistake of the section leaves the rest at its defaults.
+    if (section.is_object() && section.contains("webrtc") && section.at("webrtc") == "off") config.webrtc = false;
+    config.webrtcOnAdmission = true;
     return config;
 }
 
