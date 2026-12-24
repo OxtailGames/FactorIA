@@ -451,11 +451,10 @@ Result<void> read_floating_origin(const Json& fo, FloatingOriginSettings& out) {
 // names scripts already use.
 const std::vector<std::string>& reserved_plugin_names() {
     static const std::vector<std::string> names = {
-        "ai",      "api",      "app",      "assets",  "audio",    "debug",  "docs",    "editor",   "engine",
-        "fa",      "factoria", "feedback", "fs",      "game",     "i18n",   "input",   "jobs",     "level",
-        "math",    "mcp",      "nav",      "physics", "play",     "plugin", "plugins", "platform", "prefab",
-        "project", "scene",    "script",   "session", "settings", "setup",  "test",    "ui",       "world",
-        "xr"};
+        "ai",       "api",      "app",   "assets", "audio",   "debug",    "docs",   "editor",  "engine", "fa",
+        "factoria", "feedback", "fs",    "game",   "i18n",    "input",    "jobs",   "level",   "math",   "mcp",
+        "nav",      "physics",  "play",  "plugin", "plugins", "platform", "prefab", "project", "scene",  "script",
+        "session",  "settings", "setup", "test",   "ui",      "world",    "xr"};
     return names;
 }
 
@@ -744,10 +743,10 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
             if (std::find(modes.begin(), modes.end(), mode) == modes.end())
-                return st->is_string() ? make_error(at("/xr/start") + ": there is no start '" + mode + "'",
-                                                    did_you_mean(mode, modes) +
-                                                        " \"off\" (the default), \"auto\" or \"required\".")
-                                       : field_error("/xr/start", "\"off\", \"auto\" or \"required\"", *st);
+                return st->is_string()
+                           ? make_error(at("/xr/start") + ": there is no start '" + mode + "'",
+                                        did_you_mean(mode, modes) + " \"off\" (the default), \"auto\" or \"required\".")
+                           : field_error("/xr/start", "\"off\", \"auto\" or \"required\"", *st);
             s.xr.start = mode;
         }
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));

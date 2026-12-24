@@ -72,8 +72,7 @@ bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& err
             return false;
         }
         float p[3] = {0, 0, 0}, q[4] = {0, 0, 0, 1};
-        if (!xr_numbers(*head, "position", p, 3, error) || !xr_numbers(*head, "orientation", q, 4, error))
-            return false;
+        if (!xr_numbers(*head, "position", p, 3, error) || !xr_numbers(*head, "orientation", q, 4, error)) return false;
         t.head.position = {p[0], p[1], p[2]};
         t.head.orientation = {q[0], q[1], q[2], q[3]};
         const float length = dot(t.head.orientation, t.head.orientation);

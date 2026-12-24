@@ -1,4 +1,4 @@
-// The headset of one running game (docs/design/XR.md, "Who owns the session"): a real xr::Session, or the simulated
+// The headset of one running game (docs/design/XR.md, "The session in the game's loop"): a real xr::Session, or the simulated
 // headset of xr.simulate, which stands where the session would. The engine makes one only when asked (factoria.json
 // "xr", xr.start, xr.simulate), so a flat game has none of this. Once per frame it takes the head's pose and the state
 // and gives them to fa::Input, where the recorder, a snapshot and a replay find them: the simulation reads them there

@@ -15,6 +15,9 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 | `src/xr/xr_discovery.*` | finding and reading the runtime's manifest |
 | `src/xr/xr_system*` | what differs per operating system: elevation, environment, registry, dynamic libraries |
 | `src/xr/xr_session.cpp` | the states, the frame loop, `probe` |
+| `include/fa/platform/xr_types.h` | `SessionState`, `Pose`, `Tracking`: what `Input` and recordings hold |
+| `engine/scene/.../xr_origin.h` | the `XROrigin` component and what is wrong with a scene's |
+| `engine/runtime/src/xr_play.*` | the session in the game's loop, the simulated headset |
 | `tests/programs/xr_fake/` | the simulated runtime |
 
 `openxr.h` declares only what is called. To call something more, add its structure with a `static_assert` of its size
@@ -59,11 +62,37 @@ A session and its frames belong to one thread, the game's; `probe` may be called
 the head at the predicted display time. The `Frame` it returns ends itself (`xrEndFrame`) when it goes out of scope,
 also with no layers, and the session ends it first when it stops or goes away, so no frame is left half done.
 
-A game that never calls `start` or `probe` pays nothing: no library is opened and nothing is allocated. Nothing in the
-engine's loop calls them yet.
+A game that never calls `start` or `probe` pays nothing: no library is opened and nothing is allocated.
 
-The head pose is for drawing: it is the runtime's prediction for this frame, in its own time. A game must not feed it
-into the simulation, which has to replay (`docs/design/ARCHITECTURE.md`, "Design principles").
+## The session in the game's loop
+
+`engine/runtime/src/xr_play.cpp` (`XrPlay`, owned by `Engine::Impl`) is the one owner of the session: started by
+`factoria.json` `xr.start` at the first frame of a game with a window (never in the editor), or by `xr.start`;
+`xr.simulate` puts a simulated headset in the same place. Off, `Engine::Impl` holds no `XrPlay` and a frame costs two
+branches (`tests/xr_origin_tests.cpp`, "xr off": with a runtime installed, not one call reaches it).
+
+One frame:
+
+1. `frame_begin`: `XrPlay::frame_begin` polls the session, calls `begin_frame` (which waits for the headset: the
+   window's vsync is off meanwhile) or samples the simulated headset, applies the game's recentring and gives the
+   result to `Input::on_xr_tracking`. A replay and a step played again skip it: they have theirs.
+2. `ScriptSystem::dispatch_xr` hands the changes of state and the recentrings to `game.on`.
+3. Each fixed step, before anything reads it, `xr_apply_head` writes the pose into the head camera's local
+   `Transform`, under the `XROrigin` of `fa/scene/xr_origin.h`.
+4. `frame_end` ends the headset's frame (with no layers until a graphics binding draws).
+
+A paused app keeps the session's frames going (`XrPlay::idle`). The editor's Stop destroys the `XrPlay`.
+
+## Two poses
+
+The pose of a frame (`FrameData`, kept in `XrPlay`) is for drawing: the runtime's prediction for the moment the frame
+is shown, never interpolated, never written to the World. The pose of the simulation is one `xr::Tracking` per frame
+(`fa/platform/xr_types.h`), an input like a key: `Input` holds it, `InputRecorder` writes it as the `xr` entry of a
+recording, the rewind copies it with the rest of `Input`, and only it reaches the World. The two can differ by some
+milliseconds. Poses are always local to the origin: moving the `XROrigin` and walking in the room never add up in the
+same numbers.
+
+A new field of `Tracking` goes in `operator==`, `xr_tracking_to_json` and `xr_tracking_from_json`, or a replay loses it.
 
 ## Axes and origin
 
@@ -93,3 +122,40 @@ so the whole of a binding is run without a GPU.
 
 Tests always name their manifest (`SessionOptions::runtimeManifest`, `set_default_runtime_manifest`): the runtime of the
 machine that runs them is never opened, and `XR_RUNTIME_JSON` is ignored by the elevated processes of some CI runners.
+
+## Two eyes: the plan (not built)
+
+Nothing draws in stereo yet. What follows was read from the pass list of the frame graph (`renderer.cpp`, the planning
+of the jobs; `renderer_draw.cpp`, `build_graph`), not checked pass by pass: whoever builds it verifies each row.
+
+Decided:
+
+- An XR view is the head camera planned twice, inside the same frame graph as split screen and `CameraView`: one scene
+  gather, one set of shadow maps and probes, one culling volume that holds both eyes, level of detail measured from the
+  head.
+- Projections are built from the four angles of each eye, in both depth ranges (a `Mat4` next to the symmetric one,
+  tested against it).
+- The renderer draws each eye into an image of its own behind a small interface (the eye target), which the swapchains
+  of a session replace. The size is the session's times a render scale.
+- Histories are keyed by camera today (`prevViewProj`, `TaaFx`, the denoisers, the upscalers, the occlusion pyramid,
+  all by `Entity::bits()`): in stereo the key takes the eye as well. Exposure and the bloom threshold stay one for both.
+- Screen-space UI is on neither eye: a panel at a set distance in front of the origin.
+
+| Pass or use of the camera | In stereo |
+|---|---|
+| Scene gather, skinning, particles, streaming, level of detail | once, from the head |
+| `shadow`, `light-cookies`, `sky-env`, probes, probe GI | once (cascades fitted to the volume of both eyes) |
+| `sky-view` | once, from the head |
+| `light-buffer`, 2D lighting and GI2D | per eye (screen space of the view) |
+| `prepass`, `velocity`, `quad-velocity`, `quad-reactive`, `gbuffer`, main pass, outline coverage, water | per eye |
+| `vol-march`, SSAO, SSR, fog, underwater, subsurface, bloom, custom post | per eye |
+| Ray traced shadows, reflections, AO and pixel GI with their denoisers | per eye, a history each |
+| TAA | per eye, a history each |
+| Auto exposure | once, both eyes get the same value |
+| Hierarchical occlusion | to decide: per eye, or off (one eye's result must not cull for the other) |
+| `CameraView` and render targets | once; a planar mirror computed for the head is wrong in stereo: off, with a warning |
+| Motion blur, depth of field, film grain, chromatic aberration, vignette, lens flares, light shafts | off by default |
+| Dynamic resolution, upscalers, frame generation | off by default |
+| Noise and dithering of screen effects | the same seed in both eyes |
+| Billboards | face the head, not the eye |
+| Screen-space UI and HUD | the mirror window only |

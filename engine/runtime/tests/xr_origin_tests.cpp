@@ -53,7 +53,8 @@ struct XrGame {
     stdfs::path dir = fs::make_temp_dir("fa_xr_origin_test").value();
     std::string entities;
 
-    explicit XrGame(const std::string& sceneEntities = kPlain, const std::string& project = "") : entities(sceneEntities) {
+    explicit XrGame(const std::string& sceneEntities = kPlain, const std::string& project = "")
+        : entities(sceneEntities) {
         put("factoria.json", R"({"format":"factoria.project/1","name":"Origin","id":"com.example.origin",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60})" +
                                  (project.empty() ? std::string() : "," + project) + "}");
@@ -80,11 +81,11 @@ struct XrGame {
     }
 };
 
-#define XR_INIT(engine, game, ...)                                      \
-    Engine engine;                                                      \
-    do {                                                                \
-        std::string err;                                                \
-        REQUIRE_MESSAGE(engine.init(game.config(__VA_ARGS__), nullptr, &err), err); \
+#define XR_INIT(engine, game, ...)                                                                                     \
+    Engine engine;                                                                                                     \
+    do {                                                                                                               \
+        std::string err;                                                                                               \
+        REQUIRE_MESSAGE(engine.init(game.config(__VA_ARGS__), nullptr, &err), err);                                    \
     } while (false)
 
 Json call(Engine& e, const char* command, const Json& args = Json::object()) {
@@ -113,12 +114,12 @@ Transform local(Engine& e, const char* id) { return *std::as_const(e.world()).ge
 
 Vec3 where(Engine& e, const char* id) { return e.world().world_position(find(e, id)); }
 
-#define CHECK_VEC(value, X, Y, Z)                  \
-    do {                                           \
-        const Vec3 v_ = (value);                   \
-        CHECK(v_.x == doctest::Approx(X).epsilon(0.001)); \
-        CHECK(v_.y == doctest::Approx(Y).epsilon(0.001)); \
-        CHECK(v_.z == doctest::Approx(Z).epsilon(0.001)); \
+#define CHECK_VEC(value, X, Y, Z)                                                                                      \
+    do {                                                                                                               \
+        const Vec3 v_ = (value);                                                                                       \
+        CHECK(v_.x == doctest::Approx(X).epsilon(0.001));                                                              \
+        CHECK(v_.y == doctest::Approx(Y).epsilon(0.001));                                                              \
+        CHECK(v_.z == doctest::Approx(Z).epsilon(0.001));                                                              \
     } while (false)
 
 // What the walker has summed: it grows with every step the game's time moves.
@@ -281,6 +282,39 @@ TEST_CASE("xr recenter: where the player stands and looks becomes the centre") {
     CHECK(local(e, "head").rotation.x == doctest::Approx(10.0).epsilon(0.001));
     CHECK(local(e, "head").rotation.y == doctest::Approx(0.0).epsilon(0.001));
     CHECK(heard(e) == "recentred");
+}
+
+TEST_CASE("xr simulate: a game's own script can put the headset on") {
+    XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},
+        "children":[{"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+        {"id":"setup","components":{"Script":{"path":"sim.js"}}})");
+    game.put("sim.js", "import { Behaviour, fa } from 'factoria';\n"
+                       "export default class Sim extends Behaviour {\n"
+                       "  onStart() { fa.call('xr.simulate', { position: [0, 1, -0.5] }); }\n"
+                       "}\n");
+    XR_INIT(e, game);
+    frames(e, 3);
+    CHECK_VEC(local(e, "head").position, 0.0, 1.0, -0.5);
+}
+
+TEST_CASE("xr editor: a simulated headset moves the camera only in Play, and Stop takes it off") {
+    XrGame game(kPlain, R"("xr":{"start":"auto"})");
+    EngineConfig c = game.config(true);
+    c.editorMode = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    CHECK_FALSE(e.runtime_impl().xrStartPending);  // the editor never starts a headset by itself
+    call(e, "xr.simulate", {{"position", Json::array({1, 1.7, 0})}});
+    frames(e, 2);
+    CHECK_VEC(local(e, "head").position, 0.0, 0.0, 0.0);  // editing: the scene stays as authored
+    e.set_play_world(true);
+    frames(e, 2);
+    CHECK_VEC(local(e, "head").position, 1.0, 1.7, 0.0);
+    e.set_play_world(false);
+    CHECK(e.runtime_impl().xrPlay == nullptr);
+    CHECK(e.input().xr_tracking().state == xr::SessionState::Off);
+    CHECK(e.scripts().time_scale() == 1.0);
 }
 
 TEST_CASE("xr off: a game that does not ask for a headset has none") {

@@ -7108,8 +7108,9 @@ constexpr std::string_view kWritingCommands[] = {"anim.filmstrip",
 bool leaves_game(ScriptSystem::Impl& I, std::string_view command) {
     const CommandInfo* info = I.host->commands().info(command);
     if (!info) return false;  // refused alike both times
+    // platform.* and xr.* talk to a service or a device outside the game: a step played again is told what they answered.
     return !capability_sets::changes_state().has_all(info->capabilities) || command.starts_with("platform.") ||
-           std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
+           command.starts_with("xr.") || std::ranges::find(kWritingCommands, command) != std::end(kWritingCommands);
 }
 
 std::string stringify(JSContext* ctx, JSValueConst value) {

@@ -127,7 +127,8 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         next.position = {};
     }
     if (auto it = a.find("floor"); it != a.end()) {
-        if (!it->is_boolean()) refuse("'floor' must be true or false", "{\"floor\": false} is a runtime with no floor.");
+        if (!it->is_boolean())
+            refuse("'floor' must be true or false", "{\"floor\": false} is a runtime with no floor.");
         next.floor = it->get<bool>();
     }
     if (auto it = a.find("position"); it != a.end()) next.position = vector(*it, "position", kFar);
@@ -200,7 +201,7 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     if (!simulated_) simulated_ = std::make_unique<Simulated>();
     *simulated_ = std::move(next);
     stopping_ = false;
-    tracking_.state = simulated_->state == "visible"   ? xr::SessionState::Visible
+    tracking_.state = simulated_->state == "visible"  ? xr::SessionState::Visible
                       : simulated_->state == "asleep" ? xr::SessionState::Waiting
                       : simulated_->state == "lost"   ? xr::SessionState::Lost
                       : simulated_->state == "quit"   ? xr::SessionState::Off
@@ -251,10 +252,8 @@ xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
             s.position.x = std::clamp(s.position.x + length * (-sine * ahead + cosine * side), -kFar, kFar);
             s.position.z = std::clamp(s.position.z + length * (-cosine * ahead - sine * side), -kFar, kFar);
             s.position.y = std::clamp(s.position.y + length * rise, -kFar, kFar);
-            if (s.roomWidth > 0)
-                s.position.x = std::clamp(s.position.x, -s.roomWidth * 0.5f, s.roomWidth * 0.5f);
-            if (s.roomDepth > 0)
-                s.position.z = std::clamp(s.position.z, -s.roomDepth * 0.5f, s.roomDepth * 0.5f);
+            if (s.roomWidth > 0) s.position.x = std::clamp(s.position.x, -s.roomWidth * 0.5f, s.roomWidth * 0.5f);
+            if (s.roomDepth > 0) s.position.z = std::clamp(s.position.z, -s.roomDepth * 0.5f, s.roomDepth * 0.5f);
         }
         orientation = Quat::from_euler_deg(s.rotation);
     }

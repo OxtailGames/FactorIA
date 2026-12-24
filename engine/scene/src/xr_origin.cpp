@@ -60,15 +60,17 @@ std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
         if (!origin) continue;
         const std::string id = world.id_of(e);
         if (active != kNullEntity && e != active && world.active_in_hierarchy(e))
-            out.push_back({id, "a second XROrigin: the player stands at '" + world.id_of(active) + "' and this is not used",
+            out.push_back({id,
+                           "a second XROrigin: the player stands at '" + world.id_of(active) + "' and this is not used",
                            "Keep one active XROrigin per scene; to move the player, move that entity's Transform."});
         const Entity head = xr_head_camera(world, e);
         if (head == kNullEntity) {
             out.push_back({id, "XROrigin has no Camera below it, so no camera follows the headset",
                            "Add a child entity with a Camera (projection \"perspective\"): it is the player's head."});
         } else if (origin->camera != kNullEntity && origin->camera != head) {
-            out.push_back({id, "XROrigin.camera is not an active Camera below this entity, so '" + world.id_of(head) +
-                                   "' is used as the head",
+            out.push_back({id,
+                           "XROrigin.camera is not an active Camera below this entity, so '" + world.id_of(head) +
+                               "' is used as the head",
                            "Name a child of this entity that has a Camera, or leave `camera` empty."});
         }
         // Every scale between the player and the world: the origin's, its parents' and the head camera's parents'.
@@ -104,7 +106,8 @@ void register_xr_origin_components(TypeRegistry& r) {
          "(and its parents') moves, turns and scales the player (the same number in x, y, z: 10 makes a giant, whose "
          "eyes are also ten times as far apart). Put the Camera on a child entity: while a headset or xr.simulate is "
          "on, the engine writes the head's pose into that child's Transform every simulation step, so scripts, sounds "
-         "and physics queries read it there; move the player by moving this entity, never the camera. Without a headset "
+         "and physics queries read it there; move the player by moving this entity, never the camera. Without a "
+         "headset "
          "nothing is written and the camera is an ordinary camera. docs/XR.md.",
          "XR")
         .field("camera", &XROrigin::camera,
