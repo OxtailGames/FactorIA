@@ -1,0 +1,673 @@
+// The part of the OpenXR API the engine calls, declared here by hand from the public specification
+// (registry.khronos.org/OpenXR): no header or loader of the OpenXR SDK is part of the engine. Only what is used is
+// declared; whoever calls one more function adds its types, its value of XrStructureType and its layout checks here.
+//
+// The names are those of the specification, inside fa::openxr so that they never meet the SDK's own. Every structure has
+// its size checked for 64-bit and for 32-bit targets (Android armeabi-v7a, wasm32): a member out of place here would be
+// memory corrupted by the runtime. The layout checks of 32 bits assume 64-bit integers aligned to 8 bytes, which is so
+// on ARM, wasm32 and Windows; where it is not (32-bit x86 System V) only the runtime's own ABI decides, and it follows
+// the same compiler.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#if defined(_WIN32)
+#define FA_XRAPI_ATTR
+#define FA_XRAPI_CALL __stdcall
+#define FA_XRAPI_PTR __stdcall
+#elif defined(__ANDROID__) && defined(__ARM_ARCH) && __ARM_ARCH >= 7 && defined(__ARM_32BIT_STATE)
+#define FA_XRAPI_ATTR __attribute__((pcs("aapcs-vfp")))
+#define FA_XRAPI_CALL
+#define FA_XRAPI_PTR FA_XRAPI_ATTR
+#else
+#define FA_XRAPI_ATTR
+#define FA_XRAPI_CALL
+#define FA_XRAPI_PTR
+#endif
+
+namespace fa::openxr {
+
+// ---------------------------------------------------------------------------
+// Base types and handles
+// ---------------------------------------------------------------------------
+using XrVersion = std::uint64_t;
+using XrFlags64 = std::uint64_t;
+using XrBool32 = std::uint32_t;
+using XrTime = std::int64_t;      // nanoseconds, in the runtime's own clock
+using XrDuration = std::int64_t;  // nanoseconds
+using XrSystemId = std::uint64_t;
+using XrPath = std::uint64_t;
+
+// A handle is a pointer where pointers have 64 bits and a 64-bit integer elsewhere. `XrSession{}` is the null handle.
+#if UINTPTR_MAX > 0xffffffffu
+#define FA_XR_HANDLE(name) using name = struct name##_T*
+#else
+#define FA_XR_HANDLE(name) using name = std::uint64_t
+#endif
+FA_XR_HANDLE(XrInstance);
+FA_XR_HANDLE(XrSession);
+FA_XR_HANDLE(XrSpace);
+FA_XR_HANDLE(XrSwapchain);
+#undef FA_XR_HANDLE
+
+inline constexpr XrVersion make_version(std::uint32_t major, std::uint32_t minor, std::uint32_t patch) {
+    return ((XrVersion(major) & 0xffffu) << 48) | ((XrVersion(minor) & 0xffffu) << 32) | XrVersion(patch);
+}
+inline constexpr std::uint32_t version_major(XrVersion v) { return std::uint32_t((v >> 48) & 0xffffu); }
+inline constexpr std::uint32_t version_minor(XrVersion v) { return std::uint32_t((v >> 32) & 0xffffu); }
+inline constexpr std::uint32_t version_patch(XrVersion v) { return std::uint32_t(v & 0xffffffffu); }
+
+inline constexpr XrDuration XR_INFINITE_DURATION = 0x7fffffffffffffffLL;
+inline constexpr XrSystemId XR_NULL_SYSTEM_ID = 0;
+
+inline constexpr std::size_t XR_MAX_EXTENSION_NAME_SIZE = 128;
+inline constexpr std::size_t XR_MAX_APPLICATION_NAME_SIZE = 128;
+inline constexpr std::size_t XR_MAX_ENGINE_NAME_SIZE = 128;
+inline constexpr std::size_t XR_MAX_RUNTIME_NAME_SIZE = 128;
+inline constexpr std::size_t XR_MAX_SYSTEM_NAME_SIZE = 256;
+inline constexpr std::size_t XR_MAX_RESULT_STRING_SIZE = 64;
+
+inline constexpr const char* XR_EXT_LOCAL_FLOOR_EXTENSION_NAME = "XR_EXT_local_floor";
+inline constexpr const char* XR_MND_HEADLESS_EXTENSION_NAME = "XR_MND_headless";
+
+// ---------------------------------------------------------------------------
+// Enumerations. Each has a 32-bit underlying type, as the C ones have.
+// ---------------------------------------------------------------------------
+enum XrResult : std::int32_t {
+    XR_SUCCESS = 0,
+    XR_TIMEOUT_EXPIRED = 1,
+    XR_SESSION_LOSS_PENDING = 3,
+    XR_EVENT_UNAVAILABLE = 4,
+    XR_SPACE_BOUNDS_UNAVAILABLE = 7,
+    XR_SESSION_NOT_FOCUSED = 8,
+    XR_FRAME_DISCARDED = 9,
+    XR_ERROR_VALIDATION_FAILURE = -1,
+    XR_ERROR_RUNTIME_FAILURE = -2,
+    XR_ERROR_OUT_OF_MEMORY = -3,
+    XR_ERROR_API_VERSION_UNSUPPORTED = -4,
+    XR_ERROR_INITIALIZATION_FAILED = -6,
+    XR_ERROR_FUNCTION_UNSUPPORTED = -7,
+    XR_ERROR_FEATURE_UNSUPPORTED = -8,
+    XR_ERROR_EXTENSION_NOT_PRESENT = -9,
+    XR_ERROR_LIMIT_REACHED = -10,
+    XR_ERROR_SIZE_INSUFFICIENT = -11,
+    XR_ERROR_HANDLE_INVALID = -12,
+    XR_ERROR_INSTANCE_LOST = -13,
+    XR_ERROR_SESSION_RUNNING = -14,
+    XR_ERROR_SESSION_NOT_RUNNING = -16,
+    XR_ERROR_SESSION_LOST = -17,
+    XR_ERROR_SYSTEM_INVALID = -18,
+    XR_ERROR_LAYER_INVALID = -23,
+    XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED = -26,
+    XR_ERROR_SESSION_NOT_READY = -28,
+    XR_ERROR_SESSION_NOT_STOPPING = -29,
+    XR_ERROR_TIME_INVALID = -30,
+    XR_ERROR_REFERENCE_SPACE_UNSUPPORTED = -31,
+    XR_ERROR_FORM_FACTOR_UNSUPPORTED = -34,
+    XR_ERROR_FORM_FACTOR_UNAVAILABLE = -35,
+    XR_ERROR_CALL_ORDER_INVALID = -37,
+    XR_ERROR_GRAPHICS_DEVICE_INVALID = -38,
+    XR_ERROR_POSE_INVALID = -39,
+    XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED = -41,
+    XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED = -42,
+    XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING = -50,
+    XR_ERROR_RUNTIME_UNAVAILABLE = -51,
+    XR_RESULT_MAX_ENUM = 0x7FFFFFFF,
+};
+
+inline constexpr bool succeeded(XrResult r) { return static_cast<std::int32_t>(r) >= 0; }
+
+enum XrStructureType : std::int32_t {
+    XR_TYPE_UNKNOWN = 0,
+    XR_TYPE_EXTENSION_PROPERTIES = 2,
+    XR_TYPE_INSTANCE_CREATE_INFO = 3,
+    XR_TYPE_SYSTEM_GET_INFO = 4,
+    XR_TYPE_SYSTEM_PROPERTIES = 5,
+    XR_TYPE_VIEW_LOCATE_INFO = 6,
+    XR_TYPE_VIEW = 7,
+    XR_TYPE_SESSION_CREATE_INFO = 8,
+    XR_TYPE_SWAPCHAIN_CREATE_INFO = 9,
+    XR_TYPE_SESSION_BEGIN_INFO = 10,
+    XR_TYPE_VIEW_STATE = 11,
+    XR_TYPE_FRAME_END_INFO = 12,
+    XR_TYPE_EVENT_DATA_BUFFER = 16,
+    XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING = 17,
+    XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED = 18,
+    XR_TYPE_INSTANCE_PROPERTIES = 32,
+    XR_TYPE_FRAME_WAIT_INFO = 33,
+    XR_TYPE_COMPOSITION_LAYER_PROJECTION = 35,
+    XR_TYPE_REFERENCE_SPACE_CREATE_INFO = 37,
+    XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING = 40,
+    XR_TYPE_VIEW_CONFIGURATION_VIEW = 41,
+    XR_TYPE_SPACE_LOCATION = 42,
+    XR_TYPE_FRAME_STATE = 44,
+    XR_TYPE_VIEW_CONFIGURATION_PROPERTIES = 45,
+    XR_TYPE_FRAME_BEGIN_INFO = 46,
+    XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW = 48,
+    XR_TYPE_EVENT_DATA_EVENTS_LOST = 49,
+    XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO = 55,
+    XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO = 56,
+    XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO = 57,
+    XR_TYPE_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrFormFactor : std::int32_t {
+    XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY = 1,
+    XR_FORM_FACTOR_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrViewConfigurationType : std::int32_t {
+    XR_VIEW_CONFIGURATION_TYPE_NONE = 0,  // ignored by a headless session (XR_MND_headless)
+    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_MONO = 1,
+    XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO = 2,
+    XR_VIEW_CONFIGURATION_TYPE_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrEnvironmentBlendMode : std::int32_t {
+    XR_ENVIRONMENT_BLEND_MODE_OPAQUE = 1,
+    XR_ENVIRONMENT_BLEND_MODE_ADDITIVE = 2,
+    XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND = 3,
+    XR_ENVIRONMENT_BLEND_MODE_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrReferenceSpaceType : std::int32_t {
+    XR_REFERENCE_SPACE_TYPE_VIEW = 1,
+    XR_REFERENCE_SPACE_TYPE_LOCAL = 2,
+    XR_REFERENCE_SPACE_TYPE_STAGE = 3,
+    XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR = 1000426000,  // OpenXR 1.1 or XR_EXT_local_floor
+    XR_REFERENCE_SPACE_TYPE_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrSessionState : std::int32_t {
+    XR_SESSION_STATE_UNKNOWN = 0,
+    XR_SESSION_STATE_IDLE = 1,
+    XR_SESSION_STATE_READY = 2,
+    XR_SESSION_STATE_SYNCHRONIZED = 3,
+    XR_SESSION_STATE_VISIBLE = 4,
+    XR_SESSION_STATE_FOCUSED = 5,
+    XR_SESSION_STATE_STOPPING = 6,
+    XR_SESSION_STATE_LOSS_PENDING = 7,
+    XR_SESSION_STATE_EXITING = 8,
+    XR_SESSION_STATE_MAX_ENUM = 0x7FFFFFFF,
+};
+
+enum XrEyeVisibility : std::int32_t {
+    XR_EYE_VISIBILITY_BOTH = 0,
+    XR_EYE_VISIBILITY_MAX_ENUM = 0x7FFFFFFF,
+};
+
+inline constexpr XrFlags64 XR_SPACE_LOCATION_ORIENTATION_VALID_BIT = 1;
+inline constexpr XrFlags64 XR_SPACE_LOCATION_POSITION_VALID_BIT = 2;
+inline constexpr XrFlags64 XR_SPACE_LOCATION_ORIENTATION_TRACKED_BIT = 4;
+inline constexpr XrFlags64 XR_SPACE_LOCATION_POSITION_TRACKED_BIT = 8;
+// The same four bits, for XrViewState.
+inline constexpr XrFlags64 XR_VIEW_STATE_ORIENTATION_VALID_BIT = 1;
+inline constexpr XrFlags64 XR_VIEW_STATE_POSITION_VALID_BIT = 2;
+inline constexpr XrFlags64 XR_VIEW_STATE_ORIENTATION_TRACKED_BIT = 4;
+inline constexpr XrFlags64 XR_VIEW_STATE_POSITION_TRACKED_BIT = 8;
+
+inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT = 0x1;
+inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT = 0x2;
+inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_SAMPLED_BIT = 0x20;
+
+// ---------------------------------------------------------------------------
+// Structures
+// ---------------------------------------------------------------------------
+struct XrExtensionProperties {
+    XrStructureType type;
+    void* next;
+    char extensionName[XR_MAX_EXTENSION_NAME_SIZE];
+    std::uint32_t extensionVersion;
+};
+
+struct XrApplicationInfo {
+    char applicationName[XR_MAX_APPLICATION_NAME_SIZE];
+    std::uint32_t applicationVersion;
+    char engineName[XR_MAX_ENGINE_NAME_SIZE];
+    std::uint32_t engineVersion;
+    XrVersion apiVersion;
+};
+
+struct XrInstanceCreateInfo {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+    XrApplicationInfo applicationInfo;
+    std::uint32_t enabledApiLayerCount;
+    const char* const* enabledApiLayerNames;
+    std::uint32_t enabledExtensionCount;
+    const char* const* enabledExtensionNames;
+};
+
+struct XrInstanceProperties {
+    XrStructureType type;
+    void* next;
+    XrVersion runtimeVersion;
+    char runtimeName[XR_MAX_RUNTIME_NAME_SIZE];
+};
+
+// The head every event shares.
+struct XrEventDataBaseHeader {
+    XrStructureType type;
+    const void* next;
+};
+
+// Room for any event: xrPollEvent writes one into it.
+struct XrEventDataBuffer {
+    XrStructureType type;
+    const void* next;
+    std::uint8_t varying[4000];
+};
+
+struct XrEventDataSessionStateChanged {
+    XrStructureType type;
+    const void* next;
+    XrSession session;
+    XrSessionState state;
+    XrTime time;
+};
+
+struct XrEventDataInstanceLossPending {
+    XrStructureType type;
+    const void* next;
+    XrTime lossTime;
+};
+
+struct XrQuaternionf {
+    float x, y, z, w;
+};
+struct XrVector3f {
+    float x, y, z;
+};
+struct XrPosef {
+    XrQuaternionf orientation;
+    XrVector3f position;
+};
+struct XrFovf {
+    float angleLeft, angleRight, angleUp, angleDown;  // radians; left and down are negative in a symmetric view
+};
+struct XrExtent2Df {
+    float width, height;
+};
+struct XrOffset2Di {
+    std::int32_t x, y;
+};
+struct XrExtent2Di {
+    std::int32_t width, height;
+};
+struct XrRect2Di {
+    XrOffset2Di offset;
+    XrExtent2Di extent;
+};
+
+struct XrEventDataReferenceSpaceChangePending {
+    XrStructureType type;
+    const void* next;
+    XrSession session;
+    XrReferenceSpaceType referenceSpaceType;
+    XrTime changeTime;
+    XrBool32 poseValid;
+    XrPosef poseInPreviousSpace;
+};
+
+struct XrEventDataEventsLost {
+    XrStructureType type;
+    const void* next;
+    std::uint32_t lostEventCount;
+};
+
+struct XrSystemGetInfo {
+    XrStructureType type;
+    const void* next;
+    XrFormFactor formFactor;
+};
+
+struct XrSystemGraphicsProperties {
+    std::uint32_t maxSwapchainImageHeight;
+    std::uint32_t maxSwapchainImageWidth;
+    std::uint32_t maxLayerCount;
+};
+
+struct XrSystemTrackingProperties {
+    XrBool32 orientationTracking;
+    XrBool32 positionTracking;
+};
+
+struct XrSystemProperties {
+    XrStructureType type;
+    void* next;
+    XrSystemId systemId;
+    std::uint32_t vendorId;
+    char systemName[XR_MAX_SYSTEM_NAME_SIZE];
+    XrSystemGraphicsProperties graphicsProperties;
+    XrSystemTrackingProperties trackingProperties;
+};
+
+struct XrViewConfigurationView {
+    XrStructureType type;
+    void* next;
+    std::uint32_t recommendedImageRectWidth;
+    std::uint32_t maxImageRectWidth;
+    std::uint32_t recommendedImageRectHeight;
+    std::uint32_t maxImageRectHeight;
+    std::uint32_t recommendedSwapchainSampleCount;
+    std::uint32_t maxSwapchainSampleCount;
+};
+
+struct XrSessionCreateInfo {
+    XrStructureType type;
+    const void* next;  // the graphics binding; nothing in a headless session
+    XrFlags64 createFlags;
+    XrSystemId systemId;
+};
+
+struct XrSessionBeginInfo {
+    XrStructureType type;
+    const void* next;
+    XrViewConfigurationType primaryViewConfigurationType;
+};
+
+struct XrReferenceSpaceCreateInfo {
+    XrStructureType type;
+    const void* next;
+    XrReferenceSpaceType referenceSpaceType;
+    XrPosef poseInReferenceSpace;
+};
+
+struct XrSpaceLocation {
+    XrStructureType type;
+    void* next;
+    XrFlags64 locationFlags;
+    XrPosef pose;
+};
+
+struct XrViewLocateInfo {
+    XrStructureType type;
+    const void* next;
+    XrViewConfigurationType viewConfigurationType;
+    XrTime displayTime;
+    XrSpace space;
+};
+
+struct XrViewState {
+    XrStructureType type;
+    void* next;
+    XrFlags64 viewStateFlags;
+};
+
+struct XrView {
+    XrStructureType type;
+    void* next;
+    XrPosef pose;
+    XrFovf fov;
+};
+
+struct XrFrameWaitInfo {
+    XrStructureType type;
+    const void* next;
+};
+
+struct XrFrameState {
+    XrStructureType type;
+    void* next;
+    XrTime predictedDisplayTime;
+    XrDuration predictedDisplayPeriod;
+    XrBool32 shouldRender;
+};
+
+struct XrFrameBeginInfo {
+    XrStructureType type;
+    const void* next;
+};
+
+struct XrCompositionLayerBaseHeader {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 layerFlags;
+    XrSpace space;
+};
+
+struct XrFrameEndInfo {
+    XrStructureType type;
+    const void* next;
+    XrTime displayTime;
+    XrEnvironmentBlendMode environmentBlendMode;
+    std::uint32_t layerCount;
+    const XrCompositionLayerBaseHeader* const* layers;
+};
+
+struct XrSwapchainSubImage {
+    XrSwapchain swapchain;
+    XrRect2Di imageRect;
+    std::uint32_t imageArrayIndex;
+};
+
+struct XrCompositionLayerProjectionView {
+    XrStructureType type;
+    const void* next;
+    XrPosef pose;
+    XrFovf fov;
+    XrSwapchainSubImage subImage;
+};
+
+struct XrCompositionLayerProjection {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 layerFlags;
+    XrSpace space;
+    std::uint32_t viewCount;
+    const XrCompositionLayerProjectionView* views;
+};
+
+struct XrSwapchainCreateInfo {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+    XrFlags64 usageFlags;
+    std::int64_t format;  // the graphics API's own format number
+    std::uint32_t sampleCount;
+    std::uint32_t width;
+    std::uint32_t height;
+    std::uint32_t faceCount;
+    std::uint32_t arraySize;
+    std::uint32_t mipCount;
+};
+
+// The head of every XrSwapchainImage*KHR of a graphics API.
+struct XrSwapchainImageBaseHeader {
+    XrStructureType type;
+    void* next;
+};
+
+struct XrSwapchainImageAcquireInfo {
+    XrStructureType type;
+    const void* next;
+};
+struct XrSwapchainImageWaitInfo {
+    XrStructureType type;
+    const void* next;
+    XrDuration timeout;
+};
+struct XrSwapchainImageReleaseInfo {
+    XrStructureType type;
+    const void* next;
+};
+
+// ---------------------------------------------------------------------------
+// The negotiation between a loader and a runtime ("Loader and Runtime Negotiation"). The engine is the loader here.
+// ---------------------------------------------------------------------------
+enum XrLoaderInterfaceStructs : std::int32_t {
+    XR_LOADER_INTERFACE_STRUCT_UNINTIALIZED = 0,  // (sic: the specification's spelling)
+    XR_LOADER_INTERFACE_STRUCT_LOADER_INFO = 1,
+    XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST = 3,
+    XR_LOADER_INTERFACE_STRUCTS_MAX_ENUM = 0x7FFFFFFF,
+};
+
+inline constexpr std::uint32_t XR_LOADER_INFO_STRUCT_VERSION = 1;
+inline constexpr std::uint32_t XR_RUNTIME_INFO_STRUCT_VERSION = 1;
+inline constexpr std::uint32_t XR_CURRENT_LOADER_RUNTIME_VERSION = 1;
+
+using PFN_xrVoidFunction = void(FA_XRAPI_PTR*)();
+using PFN_xrGetInstanceProcAddr = XrResult(FA_XRAPI_PTR*)(XrInstance, const char*, PFN_xrVoidFunction*);
+
+struct XrNegotiateLoaderInfo {
+    XrLoaderInterfaceStructs structType;
+    std::uint32_t structVersion;
+    std::size_t structSize;
+    std::uint32_t minInterfaceVersion;
+    std::uint32_t maxInterfaceVersion;
+    XrVersion minApiVersion;
+    XrVersion maxApiVersion;
+};
+
+struct XrNegotiateRuntimeRequest {
+    XrLoaderInterfaceStructs structType;
+    std::uint32_t structVersion;
+    std::size_t structSize;
+    std::uint32_t runtimeInterfaceVersion;
+    XrVersion runtimeApiVersion;
+    PFN_xrGetInstanceProcAddr getInstanceProcAddr;
+};
+
+using PFN_xrNegotiateLoaderRuntimeInterface = XrResult(FA_XRAPI_PTR*)(const XrNegotiateLoaderInfo*,
+                                                                      XrNegotiateRuntimeRequest*);
+inline constexpr const char* XR_NEGOTIATE_FUNCTION_NAME = "xrNegotiateLoaderRuntimeInterface";
+
+// ---------------------------------------------------------------------------
+// Layout checks
+// ---------------------------------------------------------------------------
+namespace layout {
+struct Align64Probe {
+    char c;
+    std::uint64_t v;
+};
+inline constexpr bool k64 = sizeof(void*) == 8;
+// The 32-bit sizes below hold where a 64-bit integer is aligned to 8 bytes.
+inline constexpr bool k32 = sizeof(void*) == 4 && offsetof(Align64Probe, v) == 8;
+}  // namespace layout
+
+#define FA_XR_SIZE(type, size64, size32)                                                              \
+    static_assert((!layout::k64 || sizeof(type) == size64) && (!layout::k32 || sizeof(type) == size32), \
+                  #type " does not have the layout of the specification")
+#define FA_XR_AT(type, member, at64, at32)                                              \
+    static_assert((!layout::k64 || offsetof(type, member) == at64) &&                    \
+                      (!layout::k32 || offsetof(type, member) == at32),                  \
+                  #type "::" #member " is not where the specification puts it")
+
+FA_XR_SIZE(XrExtensionProperties, 152, 140);
+FA_XR_SIZE(XrApplicationInfo, 272, 272);
+FA_XR_AT(XrApplicationInfo, apiVersion, 264, 264);
+FA_XR_SIZE(XrInstanceCreateInfo, 328, 304);
+FA_XR_AT(XrInstanceCreateInfo, applicationInfo, 24, 16);
+FA_XR_AT(XrInstanceCreateInfo, enabledExtensionNames, 320, 300);
+FA_XR_SIZE(XrInstanceProperties, 152, 144);
+FA_XR_AT(XrInstanceProperties, runtimeName, 24, 16);
+FA_XR_SIZE(XrEventDataBaseHeader, 16, 8);
+FA_XR_SIZE(XrEventDataBuffer, 4016, 4008);
+FA_XR_SIZE(XrEventDataSessionStateChanged, 40, 32);
+FA_XR_AT(XrEventDataSessionStateChanged, state, 24, 16);
+FA_XR_SIZE(XrEventDataInstanceLossPending, 24, 16);
+FA_XR_SIZE(XrPosef, 28, 28);
+FA_XR_AT(XrPosef, position, 16, 16);
+FA_XR_SIZE(XrFovf, 16, 16);
+FA_XR_SIZE(XrRect2Di, 16, 16);
+FA_XR_SIZE(XrEventDataReferenceSpaceChangePending, 72, 64);
+FA_XR_AT(XrEventDataReferenceSpaceChangePending, poseInPreviousSpace, 44, 36);
+FA_XR_SIZE(XrEventDataEventsLost, 24, 12);
+FA_XR_SIZE(XrSystemGetInfo, 24, 12);
+FA_XR_SIZE(XrSystemProperties, 304, 296);
+FA_XR_AT(XrSystemProperties, systemName, 28, 20);
+FA_XR_AT(XrSystemProperties, graphicsProperties, 284, 276);
+FA_XR_SIZE(XrViewConfigurationView, 40, 32);
+FA_XR_SIZE(XrSessionCreateInfo, 32, 24);
+FA_XR_AT(XrSessionCreateInfo, systemId, 24, 16);
+FA_XR_SIZE(XrSessionBeginInfo, 24, 12);
+FA_XR_SIZE(XrReferenceSpaceCreateInfo, 48, 40);
+FA_XR_AT(XrReferenceSpaceCreateInfo, poseInReferenceSpace, 20, 12);
+FA_XR_SIZE(XrSpaceLocation, 56, 48);
+FA_XR_AT(XrSpaceLocation, pose, 24, 16);
+FA_XR_SIZE(XrViewLocateInfo, 40, 32);
+FA_XR_AT(XrViewLocateInfo, space, 32, 24);
+FA_XR_SIZE(XrViewState, 24, 16);
+FA_XR_SIZE(XrView, 64, 52);
+FA_XR_AT(XrView, fov, 44, 36);
+FA_XR_SIZE(XrFrameWaitInfo, 16, 8);
+FA_XR_SIZE(XrFrameState, 40, 32);
+FA_XR_AT(XrFrameState, shouldRender, 32, 24);
+FA_XR_SIZE(XrFrameBeginInfo, 16, 8);
+FA_XR_SIZE(XrCompositionLayerBaseHeader, 32, 24);
+FA_XR_SIZE(XrFrameEndInfo, 40, 32);
+FA_XR_AT(XrFrameEndInfo, layers, 32, 24);
+FA_XR_SIZE(XrSwapchainSubImage, 32, 32);
+FA_XR_AT(XrSwapchainSubImage, imageArrayIndex, 24, 24);
+FA_XR_SIZE(XrCompositionLayerProjectionView, 96, 88);
+FA_XR_AT(XrCompositionLayerProjectionView, subImage, 64, 56);
+FA_XR_SIZE(XrCompositionLayerProjection, 48, 32);
+FA_XR_AT(XrCompositionLayerProjection, views, 40, 28);
+FA_XR_SIZE(XrSwapchainCreateInfo, 64, 56);
+FA_XR_AT(XrSwapchainCreateInfo, format, 32, 24);
+FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
+FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
+FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
+FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrNegotiateLoaderInfo, 40, 40);
+FA_XR_AT(XrNegotiateLoaderInfo, minApiVersion, 24, 24);
+FA_XR_SIZE(XrNegotiateRuntimeRequest, 40, 32);
+FA_XR_AT(XrNegotiateRuntimeRequest, getInstanceProcAddr, 32, 24);
+
+#undef FA_XR_SIZE
+#undef FA_XR_AT
+
+// ---------------------------------------------------------------------------
+// The functions, each as X(name, parameters). The dispatch table of the engine and the lookup of the simulated runtime
+// are both written from this list.
+// ---------------------------------------------------------------------------
+#define FA_XR_INSTANCE_FUNCTIONS(X)                                                                                   \
+    X(xrDestroyInstance, (XrInstance))                                                                                \
+    X(xrGetInstanceProperties, (XrInstance, XrInstanceProperties*))                                                   \
+    X(xrPollEvent, (XrInstance, XrEventDataBuffer*))                                                                  \
+    X(xrResultToString, (XrInstance, XrResult, char*))                                                                \
+    X(xrGetSystem, (XrInstance, const XrSystemGetInfo*, XrSystemId*))                                                 \
+    X(xrGetSystemProperties, (XrInstance, XrSystemId, XrSystemProperties*))                                           \
+    X(xrEnumerateViewConfigurations,                                                                                  \
+      (XrInstance, XrSystemId, std::uint32_t, std::uint32_t*, XrViewConfigurationType*))                              \
+    X(xrEnumerateViewConfigurationViews,                                                                              \
+      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrViewConfigurationView*))     \
+    X(xrEnumerateEnvironmentBlendModes,                                                                               \
+      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrEnvironmentBlendMode*))      \
+    X(xrCreateSession, (XrInstance, const XrSessionCreateInfo*, XrSession*))                                          \
+    X(xrDestroySession, (XrSession))                                                                                  \
+    X(xrBeginSession, (XrSession, const XrSessionBeginInfo*))                                                         \
+    X(xrEndSession, (XrSession))                                                                                      \
+    X(xrRequestExitSession, (XrSession))                                                                              \
+    X(xrEnumerateReferenceSpaces, (XrSession, std::uint32_t, std::uint32_t*, XrReferenceSpaceType*))                  \
+    X(xrCreateReferenceSpace, (XrSession, const XrReferenceSpaceCreateInfo*, XrSpace*))                               \
+    X(xrGetReferenceSpaceBoundsRect, (XrSession, XrReferenceSpaceType, XrExtent2Df*))                                 \
+    X(xrDestroySpace, (XrSpace))                                                                                      \
+    X(xrLocateSpace, (XrSpace, XrSpace, XrTime, XrSpaceLocation*))                                                    \
+    X(xrLocateViews,                                                                                                  \
+      (XrSession, const XrViewLocateInfo*, XrViewState*, std::uint32_t, std::uint32_t*, XrView*))                     \
+    X(xrWaitFrame, (XrSession, const XrFrameWaitInfo*, XrFrameState*))                                                \
+    X(xrBeginFrame, (XrSession, const XrFrameBeginInfo*))                                                             \
+    X(xrEndFrame, (XrSession, const XrFrameEndInfo*))                                                                 \
+    X(xrEnumerateSwapchainFormats, (XrSession, std::uint32_t, std::uint32_t*, std::int64_t*))                         \
+    X(xrCreateSwapchain, (XrSession, const XrSwapchainCreateInfo*, XrSwapchain*))                                     \
+    X(xrDestroySwapchain, (XrSwapchain))                                                                              \
+    X(xrEnumerateSwapchainImages, (XrSwapchain, std::uint32_t, std::uint32_t*, XrSwapchainImageBaseHeader*))          \
+    X(xrAcquireSwapchainImage, (XrSwapchain, const XrSwapchainImageAcquireInfo*, std::uint32_t*))                     \
+    X(xrWaitSwapchainImage, (XrSwapchain, const XrSwapchainImageWaitInfo*))                                           \
+    X(xrReleaseSwapchainImage, (XrSwapchain, const XrSwapchainImageReleaseInfo*))
+
+// The two that are looked up before an instance exists.
+#define FA_XR_GLOBAL_FUNCTIONS(X)                                                                                \
+    X(xrEnumerateInstanceExtensionProperties,                                                                    \
+      (const char*, std::uint32_t, std::uint32_t*, XrExtensionProperties*))                                      \
+    X(xrCreateInstance, (const XrInstanceCreateInfo*, XrInstance*))
+
+#define FA_XR_DECLARE_PFN(name, params) using PFN_##name = XrResult(FA_XRAPI_PTR*) params;
+FA_XR_GLOBAL_FUNCTIONS(FA_XR_DECLARE_PFN)
+FA_XR_INSTANCE_FUNCTIONS(FA_XR_DECLARE_PFN)
+#undef FA_XR_DECLARE_PFN
+
+}  // namespace fa::openxr

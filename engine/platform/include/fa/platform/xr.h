@@ -1,0 +1,201 @@
+// fa::xr: a headset, through the OpenXR runtime installed on the machine (docs/design/XR.md). The engine finds the
+// runtime itself and ships no loader. A game that never asks pays nothing: no library is opened and no memory is
+// taken until Session::start or probe.
+//
+//     fa::xr::Session session;
+//     if (auto started = session.start(); !started) log(started.error().to_string());
+//     while (running) {
+//         session.poll();                                  // every frame of the game, headset or not
+//         if (fa::xr::Frame frame = session.begin_frame()) {  // waits for the headset's next frame
+//             place_camera(frame.data().head);
+//         }                                                // the frame ends here, also on an early return
+//     }
+//
+// Threads: a Session and its frames belong to one thread, the game's. begin_frame blocks until the runtime wants the
+// next frame, which is what paces a game in a headset. probe may be called from any thread.
+//
+// Space: metres, right handed, +Y up, -Z forward, the engine's own axes (fa/core/math.h). OpenXR uses the same ones,
+// so a pose is copied, never mirrored.
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/math.h"
+#include "fa/core/types.h"
+
+namespace fa::xr {
+
+// What a session is doing, as the game sees it.
+enum class SessionState : u8 {
+    Off,       // no session
+    Waiting,   // there is a session and the headset shows nothing of the game yet (or any more: it is asleep)
+    Visible,   // the game is on the display but does not have the input (a system menu is over it)
+    Focused,   // the game is on the display and has the input
+    Stopping,  // the runtime, or stop(), is ending the session
+    Lost,      // the runtime or the headset went away; start() may be called again
+    Error,     // the session failed; error() says why and start() may be called again
+};
+std::string_view to_string(SessionState state);  // "off", "waiting", "visible", ...
+
+// Where the origin of the tracked poses is wanted. The runtime may not have it: Info::originSpace says what it got.
+enum class OriginSpace : u8 {
+    Floor,  // on the floor under the player, else the middle of the room, else at the height of the head
+    Stage,  // the middle of the room on its floor, else under the player, else at the height of the head
+    Local,  // at the height of the head where the session started (a seated game)
+};
+
+struct Pose {
+    Vec3 position{};  // metres from the origin
+    Quat orientation{};
+    bool positionValid = false;
+    bool orientationValid = false;
+    bool tracked = false;  // both come from tracking now, not from a guess
+};
+
+// The angles of one eye's view from its forward axis, in radians. left and down are negative in a symmetric view.
+struct Fov {
+    float left = 0, right = 0, up = 0, down = 0;
+};
+
+struct Eye {
+    Pose pose;
+    Fov fov;
+};
+
+struct FrameData {
+    i64 displayTime = 0;    // when the frame will be seen: nanoseconds of the runtime's clock
+    i64 displayPeriod = 0;  // nanoseconds between two frames of the display
+    bool shouldRender = false;
+    Pose head;
+    std::array<Eye, 2> eyes{};  // left, right
+    u32 eyeCount = 0;           // 0 when the views could not be located
+};
+
+// The room the player marked, centred on the stage origin, in metres.
+struct StageBounds {
+    float width = 0;  // along X
+    float depth = 0;  // along Z
+};
+
+// What is installed and what a session found. Members past `runtimeName` are filled as far as `problem` allowed.
+struct Info {
+    bool installed = false;  // a runtime manifest was found
+    std::string source;      // where the manifest came from: "XR_RUNTIME_JSON", "registry", "active_runtime"...
+    std::string manifest;    // its path (UTF-8)
+    std::string library;     // the runtime's library (UTF-8)
+    std::string runtimeName;
+    std::string runtimeVersion;
+    std::string apiVersion;               // of the OpenXR instance: "1.0" or "1.1"
+    std::vector<std::string> extensions;  // every extension the runtime offers, sorted
+
+    bool headset = false;  // the runtime sees a head mounted display
+    std::string system;    // its name
+    u32 vendorId = 0;
+    bool orientationTracking = false;
+    bool positionTracking = false;
+    u32 eyeCount = 0;
+    u32 eyeWidth = 0, eyeHeight = 0;  // the size the runtime recommends for each eye's image
+    u32 maxEyeWidth = 0, maxEyeHeight = 0;
+    std::vector<std::string> blendModes;  // "opaque", "additive", "alphaBlend"
+    std::string blendMode;                // the one a session uses
+
+    bool spacesKnown = false;  // reference spaces can only be listed by a session
+    std::vector<std::string> referenceSpaces;  // "view", "local", "localFloor", "stage"
+    std::string originSpace;                   // of a session: the space poses are given in
+    bool floorOrigin = false;                  // of a session: y = 0 is the floor
+    std::optional<StageBounds> stageBounds;
+
+    SessionState state = SessionState::Off;  // of the session of this process
+    std::optional<Error> problem;            // why the rest is missing
+};
+
+class GraphicsBinding;  // how a session gets images from a graphics API (src/xr/xr_binding.h)
+
+struct SessionOptions {
+    std::string applicationName = "FactorIA";  // what the runtime's menus call the game
+    u32 applicationVersion = 1;
+    std::filesystem::path runtimeManifest;  // empty: the machine's active runtime
+    OriginSpace origin = OriginSpace::Floor;
+    std::vector<std::string> requiredExtensions;  // start() fails when the runtime has not one of them
+    std::vector<std::string> optionalExtensions;  // enabled when the runtime has them
+    // Null: a session without images (XR_MND_headless), which only the runtimes that offer it can make.
+    std::shared_ptr<GraphicsBinding> graphics;
+};
+
+struct PollResult {
+    std::vector<SessionState> changes;  // every state passed through since the last poll, oldest first
+    bool recentred = false;             // the runtime moved the origin or the room's bounds (the player recentred)
+    bool closedByRuntime = false;       // the session ended because the player or the runtime closed it, not stop()
+};
+
+namespace detail {
+class Backend;
+}
+
+// One frame of the headset, from xrWaitFrame and xrBeginFrame to xrEndFrame. A frame that was begun is always ended:
+// by end(), by the destructor or by the session when it goes away.
+class Frame {
+public:
+    Frame() = default;
+    Frame(Frame&& other) noexcept;
+    Frame& operator=(Frame&& other) noexcept;
+    Frame(const Frame&) = delete;
+    Frame& operator=(const Frame&) = delete;
+    ~Frame();
+
+    explicit operator bool() const { return serial_ != 0; }  // a frame was begun and is not ended yet
+    const FrameData& data() const { return data_; }
+    Result<void> end();  // hands the frame to the runtime; nothing for an empty frame
+
+private:
+    friend class Session;
+    std::weak_ptr<detail::Backend> backend_;
+    u64 serial_ = 0;
+    FrameData data_{};
+};
+
+class Session {
+public:
+    Session() = default;
+    ~Session();
+    Session(Session&&) noexcept = default;
+    Session& operator=(Session&& other) noexcept;
+    Session(const Session&) = delete;
+    Session& operator=(const Session&) = delete;
+
+    // Finds the runtime, opens it and creates a session. The state is then Waiting; frames are wanted once poll() has
+    // seen the runtime get ready. An error leaves the state Error and nothing open. One session per process.
+    Result<void> start(const SessionOptions& options = {});
+    // Reads the runtime's events and begins and ends the session when it says so. Cheap; call it every game frame.
+    PollResult poll();
+    // Asks the runtime to end the session: the state goes through Stopping to Off over the next polls. A session that
+    // is not running is closed at once.
+    void stop();
+    void close();  // ends everything now, without waiting for the runtime
+    // Waits for the runtime's next frame and begins it. Empty when the session is not running or a frame is open.
+    Frame begin_frame();
+
+    SessionState state() const;
+    bool running() const;  // the runtime wants frames
+    Error error() const;   // why the state is Error or Lost; empty otherwise
+    Info info() const;     // empty before start()
+
+private:
+    std::shared_ptr<detail::Backend> backend_;  // null until start()
+};
+
+// The manifest used wherever none is given, for tools and tests (empty again: the machine's active runtime).
+void set_default_runtime_manifest(const std::filesystem::path& manifest);
+
+// Looks at what is installed and closes everything it opened before it returns. While a session of this process is
+// live, answers what that session found (a runtime allows one instance). `runtimeManifest` empty: the active runtime.
+Info probe(const std::filesystem::path& runtimeManifest = {});
+
+}  // namespace fa::xr

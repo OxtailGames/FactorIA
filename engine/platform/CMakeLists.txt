@@ -62,6 +62,30 @@ elseif(FA_PLATFORM STREQUAL "android")
     target_link_libraries(fa_platform PUBLIC GLESv3 EGL android log aaudio)
 endif()
 fa_add_tests(platform)
+# A simulated OpenXR runtime (tests/programs/xr_fake): a shared library and its manifest for the tests of this module and
+# of the runtime's (fa_target_uses_xr_fake). Nothing ships it.
+if(FA_BUILD_TESTS AND FA_PLATFORM MATCHES "^(linux|windows|macos)$")
+    add_library(fa_xr_fake MODULE tests/programs/xr_fake/fake_runtime.cpp)
+    target_include_directories(fa_xr_fake PRIVATE src)
+    target_link_libraries(fa_xr_fake PRIVATE fa_warnings)
+    set_target_properties(fa_xr_fake PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON)
+    # library_path is relative to the manifest, as most installed runtimes write it.
+    file(GENERATE OUTPUT "$<TARGET_FILE_DIR:fa_xr_fake>/fa_xr_fake_runtime.json" CONTENT "{
+    \"file_format_version\": \"1.0.0\",
+    \"runtime\": { \"name\": \"FactorIA simulated runtime\", \"library_path\": \"./$<TARGET_FILE_NAME:fa_xr_fake>\" }
+}
+")
+    function(fa_target_uses_xr_fake target)
+        add_dependencies(${target} fa_xr_fake)
+        target_include_directories(${target} PRIVATE ${FA_ROOT}/engine/platform/src ${FA_ROOT}/engine/platform/tests)
+        target_compile_definitions(${target} PRIVATE
+            FA_XR_FAKE_LIBRARY="$<TARGET_FILE:fa_xr_fake>"
+            FA_XR_FAKE_MANIFEST="$<TARGET_FILE_DIR:fa_xr_fake>/fa_xr_fake_runtime.json")
+    endfunction()
+    if(TARGET fa_test_platform)
+        fa_target_uses_xr_fake(fa_test_platform)
+    endif()
+endif()
 # The threaded WebSocket clients and the loopback test server (a reader thread per connection) belong to the CI job linux-tsan
 # (`ctest -L tsan`); the rest of the platform tests stay out of it.
 if(FA_SANITIZE_THREAD AND TARGET fa_test_platform)

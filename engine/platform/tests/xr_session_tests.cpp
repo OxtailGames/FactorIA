@@ -1,0 +1,738 @@
+// fa::xr::Session against the simulated runtime: every state, losses, restarts, the frame and its call order. The
+// runtime writes down every call the specification does not allow, and each case ends with none and nothing left open.
+#include "fa/platform/xr.h"
+
+#include <doctest.h>
+
+#include <chrono>
+#include <cmath>
+#include <string>
+#include <vector>
+
+#include "fa/core/fs.h"
+
+#if defined(FA_XR_FAKE_MANIFEST)
+#include "programs/xr_fake/fake_client.h"
+#include "xr/xr_binding.h"
+#include "xr/xr_swapchain.h"
+
+using namespace fa;
+using xr::SessionState;
+
+namespace {
+
+using States = std::vector<SessionState>;
+
+struct Fake {
+    const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+    Fake() { runtime.reset(); }
+    ~Fake() {
+        CHECK(std::string(runtime.violations()) == "");
+        CHECK(runtime.liveHandles() == 0);
+    }
+    xr::SessionOptions options() const {
+        xr::SessionOptions o;
+        o.runtimeManifest = fa_xr_fake::manifest();
+        return o;
+    }
+    // A session that has been polled once: with the runtime's automatic states, focused.
+    void start(xr::Session& session) const { start(session, options()); }
+    void start(xr::Session& session, const xr::SessionOptions& o) const {
+        const Result<void> started = session.start(o);
+        REQUIRE_MESSAGE(started.ok(), (started.ok() ? std::string() : started.error().to_string()));
+        session.poll();
+    }
+};
+
+bool contains(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+bool near(const Vec3& a, const Vec3& b) {
+    return std::fabs(a.x - b.x) < 1e-4f && std::fabs(a.y - b.y) < 1e-4f && std::fabs(a.z - b.z) < 1e-4f;
+}
+
+// The test's graphics API: one swapchain per eye, cleared and released every frame.
+struct FakeBinding final : xr::GraphicsBinding {
+    fa_xr_fake::GraphicsBindingFake binding;
+    std::vector<xr::Swapchain> swapchains;
+    std::vector<openxr::XrViewConfigurationView> sizes;
+    std::vector<openxr::XrCompositionLayerProjectionView> views;
+    openxr::XrCompositionLayerProjection projection{};
+    bool release = true;  // false: a frame whose images were never drawn gives no layer
+    bool failCreation = false;
+    int ended = 0, layerCalls = 0;
+
+    std::string_view extension() const override { return fa_xr_fake::kGraphicsExtension; }
+    Result<void> requirements(xr::Runtime& rt, openxr::XrSystemId system) override {
+        using Fn = openxr::XrResult(FA_XRAPI_PTR*)(openxr::XrInstance, openxr::XrSystemId);
+        const auto ask = reinterpret_cast<Fn>(rt.lookup(fa_xr_fake::kRequirementsFunction));
+        if (!ask || !openxr::succeeded(ask(rt.instance, system))) return Error{"no requirements", ""};
+        return {};
+    }
+    const void* session_binding() override { return &binding; }
+    Result<void> session_created(xr::Runtime& rt, openxr::XrSession session,
+                                 std::span<const openxr::XrViewConfigurationView> eyes) override {
+        sizes.assign(eyes.begin(), eyes.end());
+        for (const openxr::XrViewConfigurationView& eye : eyes) {
+            openxr::XrSwapchainCreateInfo info{};
+            info.type = openxr::XR_TYPE_SWAPCHAIN_CREATE_INFO;
+            info.usageFlags = openxr::XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT;
+            info.format = fa_xr_fake::kSwapchainFormat;
+            info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
+            info.width = eye.recommendedImageRectWidth;
+            info.height = eye.recommendedImageRectHeight;
+            Result<xr::Swapchain> made = xr::Swapchain::create(rt, session, info);
+            if (!made) return made.error();
+            Result<u32> count = made->image_count();
+            if (!count) return count.error();
+            std::vector<fa_xr_fake::SwapchainImageFake> images(*count);
+            if (Result<void> r =
+                    made->images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), *count);
+                !r)
+                return r;
+            CHECK(images.front().image == 100);
+            swapchains.push_back(std::move(made).value());
+            if (failCreation) return Error{"no memory for the second eye", ""};
+        }
+        return {};
+    }
+    void draw() {
+        for (xr::Swapchain& swapchain : swapchains) {
+            REQUIRE(swapchain.acquire().ok());
+            REQUIRE(swapchain.release().ok());
+        }
+    }
+    void layers(const xr::FrameLayers& frame,
+                std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
+        ++layerCalls;
+        if (!release) return;
+        views.assign(frame.views.size(), openxr::XrCompositionLayerProjectionView{});
+        for (std::size_t i = 0; i < views.size(); ++i) {
+            views[i].type = openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW;
+            views[i].pose = frame.views[i].pose;
+            views[i].fov = frame.views[i].fov;
+            views[i].subImage.swapchain = swapchains[i].handle();
+            views[i].subImage.imageRect.extent = {static_cast<std::int32_t>(sizes[i].recommendedImageRectWidth),
+                                                  static_cast<std::int32_t>(sizes[i].recommendedImageRectHeight)};
+        }
+        projection = {};
+        projection.type = openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+        projection.space = frame.space;
+        projection.viewCount = static_cast<std::uint32_t>(views.size());
+        projection.views = views.data();
+        out.push_back(reinterpret_cast<const openxr::XrCompositionLayerBaseHeader*>(&projection));
+    }
+    void session_ending(xr::Runtime&) override {
+        ++ended;
+        swapchains.clear();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("xr session: starting reads the headset and follows the runtime to focused") {
+    Fake fake;
+    xr::Session session;
+    CHECK(session.state() == SessionState::Off);
+    CHECK_FALSE(session.begin_frame());
+    CHECK(session.poll().changes.empty());
+
+    xr::SessionOptions options = fake.options();
+    options.applicationName = "Sable Run";
+    REQUIRE(session.start(options).ok());
+    CHECK(session.state() == SessionState::Waiting);
+    CHECK_FALSE(session.running());
+    const xr::PollResult polled = session.poll();
+    CHECK(polled.changes == States{SessionState::Waiting, SessionState::Visible, SessionState::Focused});
+    CHECK_FALSE(polled.closedByRuntime);
+    CHECK_FALSE(polled.recentred);
+    CHECK(session.running());
+    CHECK(session.state() == SessionState::Focused);
+
+    const xr::Info info = session.info();
+    CHECK(info.installed);
+    CHECK(info.source == "given");
+    CHECK(info.runtimeName == "FactorIA simulated runtime");
+    CHECK(info.runtimeVersion == "2.5.1");
+    CHECK(info.apiVersion == "1.1");
+    CHECK(info.headset);
+    CHECK(info.system == "Simulated headset");
+    CHECK(info.vendorId == 4242);
+    CHECK(info.positionTracking);
+    CHECK(info.eyeCount == 2);
+    CHECK(info.eyeWidth == 1440);
+    CHECK(info.eyeHeight == 1600);
+    CHECK(info.maxEyeWidth == 2880);
+    CHECK(info.blendModes == std::vector<std::string>{"opaque", "additive"});
+    CHECK(info.blendMode == "opaque");
+    CHECK(info.spacesKnown);
+    CHECK(info.referenceSpaces == std::vector<std::string>{"view", "local", "stage", "localFloor"});
+    CHECK(info.originSpace == "localFloor");
+    CHECK(info.floorOrigin);
+    REQUIRE(info.stageBounds);
+    CHECK(info.stageBounds->width == doctest::Approx(3.0f));
+    CHECK(info.stageBounds->depth == doctest::Approx(2.5f));
+    CHECK(info.state == SessionState::Focused);
+    CHECK_FALSE(info.problem);
+    CHECK(std::string(fake.runtime.applicationName()) == "Sable Run");
+
+    const Result<void> again = session.start(fake.options());
+    REQUIRE_FALSE(again.ok());
+    CHECK(contains(again.error().message, "already focused"));
+    CHECK(session.state() == SessionState::Focused);
+}
+
+TEST_CASE("xr session: the version asked and the floor origin of older runtimes") {
+    Fake fake;
+    xr::Session session;
+    SUBCASE("OpenXR 1.0 with the local floor extension") {
+        fake.runtime.set("apiMinor", 0);
+        fake.start(session);
+        CHECK(session.info().apiVersion == "1.0");
+        CHECK(session.info().originSpace == "localFloor");
+    }
+    SUBCASE("OpenXR 1.0 without it: the stage") {
+        fake.runtime.set("apiMinor", 0);
+        fake.runtime.extension("XR_EXT_local_floor", 0);
+        fake.start(session);
+        CHECK(session.info().originSpace == "stage");
+        CHECK(session.info().floorOrigin);
+    }
+    SUBCASE("neither a floor nor a stage: the local space") {
+        fake.runtime.set("apiMinor", 0);
+        fake.runtime.set("stage", 0);
+        fake.runtime.extension("XR_EXT_local_floor", 0);
+        fake.start(session);
+        CHECK(session.info().originSpace == "local");
+        CHECK_FALSE(session.info().floorOrigin);
+        CHECK_FALSE(session.info().stageBounds);
+    }
+    SUBCASE("a runtime that says 1.1 and refuses it") {
+        fake.runtime.set("rejectApi11", 1);
+        fake.start(session);
+        CHECK(session.info().apiVersion == "1.0");
+        CHECK(fake.runtime.calls("xrCreateInstance") == 2);
+    }
+    SUBCASE("the game asks for the local space") {
+        xr::SessionOptions options = fake.options();
+        options.origin = xr::OriginSpace::Local;
+        fake.start(session, options);
+        CHECK(session.info().originSpace == "local");
+    }
+    SUBCASE("the game asks for the stage") {
+        xr::SessionOptions options = fake.options();
+        options.origin = xr::OriginSpace::Stage;
+        fake.start(session, options);
+        CHECK(session.info().originSpace == "stage");
+    }
+    SUBCASE("a runtime without bounds") {
+        fake.runtime.bounds(0, 0);
+        fake.start(session);
+        CHECK_FALSE(session.info().stageBounds);
+    }
+}
+
+TEST_CASE("xr session: a runtime that cannot be used says why, and nothing stays open") {
+    Fake fake;
+    xr::Session session;
+    const auto refused = [&](const xr::SessionOptions& options, const std::string& part) {
+        const Result<void> started = session.start(options);
+        REQUIRE_FALSE(started.ok());
+        CHECK_MESSAGE(contains(started.error().message, part), started.error().message);
+        CHECK(session.state() == SessionState::Error);
+        CHECK(session.error().message == started.error().message);
+        CHECK(session.info().problem);
+        CHECK(session.poll().changes == States{SessionState::Error});
+        CHECK_FALSE(session.begin_frame());
+        CHECK(fake.runtime.liveHandles() == 0);
+    };
+    SUBCASE("the negotiation is refused") {
+        fake.runtime.set("negotiate", -6);
+        refused(fake.options(), "refused");
+    }
+    SUBCASE("a runtime of OpenXR 2") {
+        fake.runtime.set("runtimeApiMajor", 2);
+        refused(fake.options(), "OpenXR 2.1.0");
+    }
+    SUBCASE("another interface version") {
+        fake.runtime.set("interfaceVersion", 2);
+        refused(fake.options(), "interface version 2");
+    }
+    SUBCASE("a function is missing") {
+        fake.runtime.fail("missing:xrWaitFrame", 0, 0, 1);
+        refused(fake.options(), "has no xrWaitFrame");
+    }
+    SUBCASE("a needed extension is missing") {
+        xr::SessionOptions options = fake.options();
+        options.requiredExtensions = {"XR_EXT_eye_gaze_interaction"};
+        refused(options, "XR_EXT_eye_gaze_interaction");
+        CHECK(contains(session.error().message, "FactorIA simulated runtime"));
+    }
+    SUBCASE("no headless sessions and no graphics") {
+        fake.runtime.extension("XR_MND_headless", 0);
+        refused(fake.options(), "without a graphics device");
+    }
+    SUBCASE("the graphics API of the binding is missing") {
+        xr::SessionOptions options = fake.options();
+        options.graphics = std::make_shared<FakeBinding>();
+        refused(options, "XR_FA_fake_graphics");
+    }
+    SUBCASE("no headset") {
+        fake.runtime.set("headset", 0);
+        refused(fake.options(), "sees no headset");
+    }
+    SUBCASE("no stereo view") {
+        fake.runtime.set("mono", 1);
+        refused(fake.options(), "stereo");
+    }
+    SUBCASE("no manifest there") {
+        xr::SessionOptions options = fake.options();
+        options.runtimeManifest = fa_xr_fake::manifest().parent_path() / "none.json";
+        refused(options, "none.json");
+    }
+    // The same session starts once the reason is gone.
+    fake.runtime.reset();
+    fake.start(session);
+    CHECK(session.state() == SessionState::Focused);
+    CHECK_FALSE(session.info().problem);
+    CHECK(session.error().message.empty());
+}
+
+TEST_CASE("xr session: a failure of any call while starting leaves nothing open") {
+    Fake fake;
+    const std::pair<const char*, int> calls[] = {
+        {"xrEnumerateInstanceExtensionProperties", 0},
+        {"xrEnumerateInstanceExtensionProperties", 1},
+        {"xrCreateInstance", 0},
+        {"xrGetInstanceProperties", 0},
+        {"xrGetSystem", 0},
+        {"xrGetSystemProperties", 0},
+        {"xrEnumerateViewConfigurations", 0},
+        {"xrEnumerateViewConfigurationViews", 0},
+        {"xrEnumerateEnvironmentBlendModes", 0},
+        {"xrCreateSession", 0},
+        {"xrEnumerateReferenceSpaces", 0},
+        {"xrCreateReferenceSpace", 0},
+        {"xrCreateReferenceSpace", 1},
+    };
+    for (const auto& [function, skip] : calls) {
+        CAPTURE(function);
+        CAPTURE(skip);
+        fake.runtime.reset();
+        fake.runtime.fail(function, -2 /* XR_ERROR_RUNTIME_FAILURE */, skip, 1);
+        xr::Session session;
+        const Result<void> started = session.start(fake.options());
+        REQUIRE_FALSE(started.ok());
+        CHECK(contains(started.error().message, function));
+        CHECK(session.state() == SessionState::Error);
+        CHECK(fake.runtime.liveHandles() == 0);
+        CHECK(std::string(fake.runtime.violations()) == "");
+        CHECK(session.start(fake.options()).ok());
+    }
+}
+
+TEST_CASE("xr session: every state the runtime sends") {
+    Fake fake;
+    fake.runtime.set("auto", 0);
+    xr::Session session;
+    fake.start(session);
+    const auto send = [&](openxr::XrSessionState state) {
+        fake.runtime.act("state", state);
+        return session.poll().changes;
+    };
+    CHECK(send(openxr::XR_SESSION_STATE_IDLE).empty());
+    CHECK(send(openxr::XR_SESSION_STATE_READY).empty());
+    CHECK(session.running());
+    CHECK(fake.runtime.calls("xrBeginSession") == 1);
+    CHECK(send(openxr::XR_SESSION_STATE_SYNCHRONIZED).empty());
+    CHECK(send(openxr::XR_SESSION_STATE_VISIBLE) == States{SessionState::Visible});
+    CHECK(send(openxr::XR_SESSION_STATE_FOCUSED) == States{SessionState::Focused});
+    CHECK(send(openxr::XR_SESSION_STATE_VISIBLE) == States{SessionState::Visible});  // the headset's menu is open
+    CHECK(send(openxr::XR_SESSION_STATE_SYNCHRONIZED) == States{SessionState::Waiting});
+    CHECK(send(openxr::XR_SESSION_STATE_STOPPING) == States{SessionState::Stopping});
+    CHECK_FALSE(session.running());
+    CHECK(fake.runtime.calls("xrEndSession") == 1);
+    CHECK_FALSE(session.begin_frame());
+    CHECK(send(openxr::XR_SESSION_STATE_IDLE) == States{SessionState::Waiting});
+    CHECK(send(openxr::XR_SESSION_STATE_READY).empty());  // awake again
+    CHECK(session.running());
+    CHECK(fake.runtime.calls("xrBeginSession") == 2);
+}
+
+TEST_CASE("xr session: a headset put to sleep and back") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    fake.runtime.act("sleep", 0);
+    const xr::PollResult slept = session.poll();
+    CHECK(slept.changes == States{SessionState::Waiting, SessionState::Stopping, SessionState::Waiting});
+    CHECK_FALSE(slept.closedByRuntime);
+    CHECK_FALSE(session.running());
+    CHECK_FALSE(session.begin_frame());
+    fake.runtime.act("wake", 0);
+    CHECK(session.poll().changes == States{SessionState::Visible, SessionState::Focused});
+    CHECK(session.begin_frame());
+}
+
+TEST_CASE("xr session: stopping, closing and the user quitting from the headset") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    SUBCASE("the game stops it") {
+        session.stop();
+        CHECK(session.state() == SessionState::Stopping);
+        session.stop();
+        const xr::PollResult polled = session.poll();
+        CHECK(polled.changes == States{SessionState::Stopping, SessionState::Off});
+        CHECK_FALSE(polled.closedByRuntime);
+        CHECK(fake.runtime.calls("xrRequestExitSession") == 1);
+        CHECK(fake.runtime.calls("xrEndSession") == 1);
+    }
+    SUBCASE("the game closes it at once") {
+        session.close();
+        CHECK(session.state() == SessionState::Off);
+        CHECK(fake.runtime.calls("xrDestroyInstance") == 1);
+    }
+    SUBCASE("the runtime refuses to be asked") {
+        fake.runtime.fail("xrRequestExitSession", -2, 0, 1);
+        session.stop();
+        CHECK(session.state() == SessionState::Off);
+    }
+    SUBCASE("the user quits from the headset's menu") {
+        fake.runtime.act("quit", 0);
+        const xr::PollResult polled = session.poll();
+        CHECK(polled.closedByRuntime);
+        CHECK(polled.changes == States{SessionState::Waiting, SessionState::Stopping, SessionState::Waiting,
+                                       SessionState::Off});
+        CHECK_FALSE(session.poll().closedByRuntime);
+    }
+    CHECK(session.state() == SessionState::Off);
+    CHECK(session.error().message.empty());
+    CHECK(fake.runtime.liveHandles() == 0);
+    session.close();
+    session.stop();
+    fake.start(session);
+    CHECK(session.state() == SessionState::Focused);
+}
+
+TEST_CASE("xr session: stopping before the runtime was ready") {
+    Fake fake;
+    xr::Session session;
+    REQUIRE(session.start(fake.options()).ok());
+    session.stop();
+    CHECK(session.state() == SessionState::Off);
+    CHECK(fake.runtime.calls("xrBeginSession") == 0);
+}
+
+TEST_CASE("xr session: the session or the runtime is lost, and another starts") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    SUBCASE("the runtime says it will lose the session") { fake.runtime.act("lossPending", 0); }
+    SUBCASE("the runtime is going away") { fake.runtime.act("instanceLoss", 0); }
+    SUBCASE("polling finds it gone") { fake.runtime.fail("xrPollEvent", -51, 0, 1); }
+    const xr::PollResult polled = session.poll();
+    CHECK(polled.changes == States{SessionState::Lost});
+    CHECK(session.state() == SessionState::Lost);
+    CHECK_FALSE(session.running());
+    CHECK(contains(session.error().message, "FactorIA simulated runtime"));
+    CHECK(contains(session.error().hint, "Session::start"));
+    CHECK(session.info().problem);
+    CHECK_FALSE(session.begin_frame());
+    CHECK(fake.runtime.liveHandles() == 0);
+    fake.start(session);
+    CHECK(session.state() == SessionState::Focused);
+    CHECK(session.begin_frame());
+}
+
+TEST_CASE("xr session: one live session per program, and what is installed while it runs") {
+    Fake fake;
+    xr::Session first, second;
+    fake.start(first);
+    const Result<void> refused = second.start(fake.options());
+    REQUIRE_FALSE(refused.ok());
+    CHECK(contains(refused.error().message, "already running"));
+    CHECK(second.state() == SessionState::Error);
+    CHECK(first.state() == SessionState::Focused);
+
+    const xr::Info live = xr::probe(fa_xr_fake::manifest());
+    CHECK(live.state == SessionState::Focused);
+    CHECK(live.system == "Simulated headset");
+    CHECK(fake.runtime.calls("xrCreateInstance") == 1);
+
+    xr::Session moved = std::move(first);
+    CHECK(moved.state() == SessionState::Focused);
+    moved.close();
+    CHECK(second.start(fake.options()).ok());
+}
+
+TEST_CASE("xr session: thirty frames of a moving head, in the engine's axes") {
+    Fake fake;
+    const float position[3] = {1.0f, 1.6f, -2.0f};
+    const float perFrame[3] = {0.0f, 0.0f, -0.1f};
+    fake.runtime.head(position, 90.0f, perFrame, 0.0f);
+    xr::Session session;
+    fake.start(session);
+    i64 before = 0;
+    for (int i = 0; i < 30; ++i) {
+        xr::Frame frame = session.begin_frame();
+        REQUIRE(frame);
+        const xr::FrameData& data = frame.data();
+        CHECK(data.displayPeriod == 11'111'111);
+        CHECK(data.displayTime > before);
+        before = data.displayTime;
+        CHECK_FALSE(data.shouldRender);  // headless
+        CHECK(data.head.tracked);
+        CHECK(near(data.head.position, {1.0f, 1.6f, -2.0f - 0.1f * static_cast<float>(i)}));
+        // Turned 90 degrees to the left around +Y: forward (-Z) points to -X, and the right eye's side (+X) to -Z.
+        CHECK(near(data.head.orientation.rotate({0, 0, -1}), {-1, 0, 0}));
+        REQUIRE(data.eyeCount == 2);
+        CHECK(near(data.eyes[1].pose.position - data.eyes[0].pose.position, {0, 0, -0.064f}));
+        CHECK(data.eyes[0].fov.left == doctest::Approx(-0.9f));
+        CHECK(data.eyes[1].fov.right == doctest::Approx(0.9f));
+        CHECK(data.eyes[0].fov.up > 0);
+        CHECK(data.eyes[0].fov.down < 0);
+        CHECK(frame.end().ok());
+        CHECK_FALSE(frame);
+        CHECK(frame.end().ok());
+    }
+    CHECK(fake.runtime.calls("xrWaitFrame") == 30);
+    CHECK(fake.runtime.calls("xrEndFrame") == 30);
+    CHECK(fake.runtime.calls("layer") == 0);
+}
+
+TEST_CASE("xr session: poses the runtime has not located are marked") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    SUBCASE("valid but not tracked") {
+        fake.runtime.set("tracked", 0);
+        xr::Frame frame = session.begin_frame();
+        CHECK(frame.data().head.positionValid);
+        CHECK_FALSE(frame.data().head.tracked);
+    }
+    SUBCASE("numbers that are not numbers") {
+        fake.runtime.set("badPose", 1);
+        xr::Frame frame = session.begin_frame();
+        CHECK_FALSE(frame.data().head.positionValid);
+        CHECK_FALSE(frame.data().head.orientationValid);
+        CHECK(near(frame.data().head.position, {0, 0, 0}));
+        CHECK(frame.data().head.orientation.w == doctest::Approx(1.0f));
+    }
+}
+
+TEST_CASE("xr session: a frame that was begun is always ended") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    { xr::Frame dropped = session.begin_frame(); }
+    CHECK(fake.runtime.calls("xrEndFrame") == 1);
+
+    xr::Frame held = session.begin_frame();
+    REQUIRE(held);
+    CHECK_FALSE(session.begin_frame());  // one at a time
+    CHECK(fake.runtime.calls("xrWaitFrame") == 2);
+    xr::Frame moved = std::move(held);
+    CHECK_FALSE(held);
+    CHECK(moved.end().ok());
+    CHECK(fake.runtime.calls("xrEndFrame") == 2);
+    moved = session.begin_frame();
+    REQUIRE(moved);
+
+    SUBCASE("replaced by another") {
+        moved = xr::Frame();
+        CHECK(fake.runtime.calls("xrEndFrame") == 3);
+    }
+    SUBCASE("the session is closed first") {
+        session.close();
+        CHECK(fake.runtime.calls("xrEndFrame") == 3);
+        CHECK(moved.end().ok());
+        CHECK(fake.runtime.calls("xrEndFrame") == 3);
+    }
+    SUBCASE("the session is destroyed first") {
+        session = xr::Session();
+        CHECK(fake.runtime.calls("xrEndFrame") == 3);
+        CHECK(moved.end().ok());
+    }
+    SUBCASE("the runtime stops the session in the middle of it") {
+        fake.runtime.act("sleep", 0);
+        session.poll();
+        CHECK(fake.runtime.calls("xrEndFrame") == 3);
+        const std::string history = fake.runtime.history();
+        CHECK(history.rfind("xrEndFrame") < history.rfind("xrEndSession"));
+        CHECK(moved.end().ok());
+    }
+    SUBCASE("the session is lost in the middle of it") {
+        fake.runtime.act("lossPending", 0);
+        session.poll();
+        CHECK(session.state() == SessionState::Lost);
+        CHECK(moved.end().ok());
+        CHECK(fake.runtime.calls("xrEndFrame") == 2);  // nothing to end in a lost session
+    }
+}
+
+TEST_CASE("xr session: a failure inside a frame") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    const auto fails = [&](const char* function, int result, SessionState state) {
+        fake.runtime.fail(function, result, 0, 1);
+        CHECK_FALSE(session.begin_frame());
+        CHECK(session.state() == state);
+        CHECK(contains(session.error().message, function));
+        CHECK(fake.runtime.liveHandles() == 0);
+    };
+    SUBCASE("waiting finds the runtime gone") { fails("xrWaitFrame", -13, SessionState::Lost); }
+    SUBCASE("waiting fails") { fails("xrWaitFrame", -2, SessionState::Error); }
+    SUBCASE("beginning finds the session lost") { fails("xrBeginFrame", -17, SessionState::Lost); }
+    SUBCASE("locating the eyes finds the session lost") { fails("xrLocateViews", -17, SessionState::Lost); }
+    SUBCASE("locating the head finds the session lost") { fails("xrLocateSpace", -17, SessionState::Lost); }
+    SUBCASE("ending finds the session lost") {
+        xr::Frame frame = session.begin_frame();
+        fake.runtime.fail("xrEndFrame", -17, 0, 1);
+        const Result<void> ended = frame.end();
+        REQUIRE_FALSE(ended.ok());
+        CHECK(contains(ended.error().message, "XR_ERROR_SESSION_LOST"));
+        CHECK(session.state() == SessionState::Lost);
+    }
+    SUBCASE("eyes that cannot be located once") {
+        fake.runtime.fail("xrLocateViews", -30, 0, 1);
+        xr::Frame frame = session.begin_frame();
+        REQUIRE(frame);
+        CHECK(frame.data().eyeCount == 0);
+        CHECK(frame.end().ok());
+        CHECK(session.state() == SessionState::Focused);
+    }
+}
+
+TEST_CASE("xr session: a failure while the runtime changes its state") {
+    Fake fake;
+    xr::Session session;
+    SUBCASE("beginning") {
+        fake.runtime.fail("xrBeginSession", -2, 0, 1);
+        fake.start(session);
+        CHECK(session.state() == SessionState::Error);
+        CHECK(contains(session.error().message, "xrBeginSession"));
+    }
+    SUBCASE("ending") {
+        fake.start(session);
+        fake.runtime.fail("xrEndSession", -2, 0, 1);
+        fake.runtime.act("sleep", 0);
+        session.poll();
+        CHECK(session.state() == SessionState::Error);
+        CHECK(contains(session.error().message, "xrEndSession"));
+    }
+    CHECK(fake.runtime.liveHandles() == 0);
+}
+
+TEST_CASE("xr session: recentring reads the bounds again") {
+    Fake fake;
+    xr::Session session;
+    fake.start(session);
+    fake.runtime.bounds(4.0f, 1.0f);
+    fake.runtime.act("recentre", 0);
+    const xr::PollResult polled = session.poll();
+    CHECK(polled.recentred);
+    CHECK(polled.changes.empty());
+    REQUIRE(session.info().stageBounds);
+    CHECK(session.info().stageBounds->width == doctest::Approx(4.0f));
+    CHECK(xr::probe().stageBounds->depth == doctest::Approx(1.0f));
+    CHECK_FALSE(session.poll().recentred);
+}
+
+TEST_CASE("xr session: a graphics binding draws into swapchains and its layers reach the runtime") {
+    Fake fake;
+    fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+    auto binding = std::make_shared<FakeBinding>();
+    xr::SessionOptions options = fake.options();
+    options.graphics = binding;
+    xr::Session session;
+
+    SUBCASE("frames") {
+        fake.start(session, options);
+        CHECK(fake.runtime.calls(fa_xr_fake::kRequirementsFunction) == 1);
+        CHECK(binding->swapchains.size() == 2);
+        for (int i = 0; i < 4; ++i) {
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            CHECK(frame.data().shouldRender);
+            binding->draw();
+            CHECK(frame.end().ok());
+        }
+        CHECK(binding->layerCalls == 4);
+        CHECK(fake.runtime.calls("projectionLayer") == 4);
+        // A frame nobody drew is ended without layers.
+        binding->release = false;
+        CHECK(session.begin_frame().end().ok());
+        CHECK(fake.runtime.calls("projectionLayer") == 4);
+        session.close();
+        CHECK(binding->ended == 1);
+    }
+    SUBCASE("a binding that fails half way") {
+        binding->failCreation = true;
+        const Result<void> started = session.start(options);
+        REQUIRE_FALSE(started.ok());
+        CHECK(started.error().message == "no memory for the second eye");
+        CHECK(binding->ended == 1);
+    }
+    SUBCASE("the session is lost") {
+        fake.start(session, options);
+        fake.runtime.act("lossPending", 0);
+        session.poll();
+        CHECK(binding->ended == 1);
+        CHECK(binding->swapchains.empty());
+    }
+}
+
+TEST_CASE("xr probe: what is installed, closed again before it returns") {
+    Fake fake;
+    SUBCASE("a headset") {
+        const xr::Info info = xr::probe(fa_xr_fake::manifest());
+        CHECK(info.installed);
+        CHECK(info.runtimeName == "FactorIA simulated runtime");
+        CHECK(info.extensions == std::vector<std::string>{"XR_EXT_hand_tracking", "XR_EXT_local_floor",
+                                                          "XR_MND_headless"});
+        CHECK(info.system == "Simulated headset");
+        CHECK(info.spacesKnown);
+        CHECK(info.referenceSpaces.size() == 4);
+        CHECK(info.stageBounds);
+        CHECK(info.originSpace.empty());
+        CHECK(info.state == SessionState::Off);
+        CHECK_FALSE(info.problem);
+    }
+    SUBCASE("without headless sessions the spaces are unknown") {
+        fake.runtime.extension("XR_MND_headless", 0);
+        const xr::Info info = xr::probe(fa_xr_fake::manifest());
+        CHECK(info.headset);
+        CHECK_FALSE(info.spacesKnown);
+        CHECK(fake.runtime.calls("xrCreateSession") == 0);
+        CHECK_FALSE(info.problem);
+    }
+    SUBCASE("no headset") {
+        fake.runtime.set("headset", 0);
+        const xr::Info info = xr::probe(fa_xr_fake::manifest());
+        CHECK(info.installed);
+        CHECK_FALSE(info.headset);
+        REQUIRE(info.problem);
+        CHECK(contains(info.problem->message, "sees no headset"));
+    }
+    SUBCASE("a session that cannot be made") {
+        fake.runtime.fail("xrCreateSession", -2, 0, 1);
+        const xr::Info info = xr::probe(fa_xr_fake::manifest());
+        REQUIRE(info.problem);
+    }
+    SUBCASE("the default manifest") {
+        xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+        CHECK(xr::probe().runtimeName == "FactorIA simulated runtime");
+        xr::Session session;
+        CHECK(session.start().ok());
+        session.close();
+        xr::set_default_runtime_manifest({});
+    }
+    CHECK(fake.runtime.calls("xrCreateInstance") == fake.runtime.calls("xrDestroyInstance"));
+}
+#endif  // FA_XR_FAKE_MANIFEST
+
+TEST_CASE("xr session: names of the states") {
+    CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
+    CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
+}

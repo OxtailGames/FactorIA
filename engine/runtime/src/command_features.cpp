@@ -54,6 +54,8 @@ constexpr std::array kTable = {
     CommandFeature{"anim3d.motion_debug", Feature::Mesh3D},
     // The fake platform's controls and the services behind them.
     CommandFeature{"platform.", Feature::PlatformServices},
+    // The headset's runtime (OpenXR), which no playable ad opens.
+    CommandFeature{"xr.", Feature::XR},
 };
 
 }  // namespace

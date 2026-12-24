@@ -1,0 +1,55 @@
+// What a graphics API gives a session so that the headset shows images: its graphics binding, the swapchains and the
+// layers of each frame. One implementation per graphics API; every call is on the session's thread.
+#pragma once
+
+#include <memory>
+#include <span>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/types.h"
+#include "xr/openxr_decl.h"
+#include "xr/xr_runtime.h"
+
+namespace fa::xr {
+
+// The frame a binding builds its layers for.
+struct FrameLayers {
+    openxr::XrSpace space{};                // the space of the views' poses
+    std::span<const openxr::XrView> views;  // left, right: where each eye looks from
+    openxr::XrTime displayTime = 0;
+};
+
+class GraphicsBinding {
+public:
+    virtual ~GraphicsBinding() = default;
+    // The instance extension of the API ("XR_KHR_vulkan_enable2"...). A runtime without it cannot start a session.
+    virtual std::string_view extension() const = 0;
+    // Before xrCreateSession: asks the runtime's graphics requirements (a runtime refuses a session without).
+    virtual Result<void> requirements(Runtime& runtime, openxr::XrSystemId system) = 0;
+    // The XrGraphicsBinding* structure for XrSessionCreateInfo::next; null for a headless session. It has to stay
+    // alive until session_ending.
+    virtual const void* session_binding() = 0;
+    // The session exists: create the swapchains, one image size per eye (`views`). An error ends the session.
+    virtual Result<void> session_created(Runtime& runtime, openxr::XrSession session,
+                                         std::span<const openxr::XrViewConfigurationView> views) {
+        (void)runtime;
+        (void)session;
+        (void)views;
+        return {};
+    }
+    // The layers of a frame that should be seen: what was drawn into the swapchains and released since it began. The
+    // structures have to stay alive until the next call. Not called when the runtime wants no image or when the eyes
+    // could not be located: that frame is ended without layers.
+    virtual void layers(const FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
+        (void)frame;
+        (void)out;
+    }
+    // Before xrDestroySession, also when session_created failed or the session is lost: destroy the swapchains.
+    virtual void session_ending(Runtime& runtime) { (void)runtime; }
+};
+
+// A session without images (XR_MND_headless): poses, states and input only.
+std::shared_ptr<GraphicsBinding> headless_binding();
+
+}  // namespace fa::xr

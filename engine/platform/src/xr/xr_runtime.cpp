@@ -1,0 +1,241 @@
+#include "xr/xr_runtime.h"
+
+#include <algorithm>
+#include <cstring>
+
+#include "fa/core/fs.h"
+#include "fa/core/strings.h"
+
+namespace fa::xr {
+
+using namespace openxr;
+
+namespace {
+
+constexpr std::uint32_t kMaxExtensions = 1024;
+
+bool contains(const std::vector<std::string>& list, std::string_view value) {
+    return std::find(list.begin(), list.end(), value) != list.end();
+}
+
+// Copies into a fixed array, never splitting a UTF-8 character.
+template <std::size_t N>
+void copy_name(char (&out)[N], std::string_view text) {
+    std::size_t n = std::min(text.size(), N - 1);
+    while (n > 0 && n < text.size() && (static_cast<unsigned char>(text[n]) & 0xC0) == 0x80) --n;
+    std::memcpy(out, text.data(), n);
+    out[n] = '\0';
+}
+
+std::string version_text(XrVersion v) {
+    return std::to_string(version_major(v)) + "." + std::to_string(version_minor(v)) + "." +
+           std::to_string(version_patch(v));
+}
+
+}  // namespace
+
+std::string runtime_text(const char* data, std::size_t capacity) {
+    const void* end = std::memchr(data, '\0', capacity);
+    std::string text(data, end ? static_cast<const char*>(end) : data + capacity);
+    if (!is_valid_utf8(text))
+        for (char& c : text)
+            if (static_cast<unsigned char>(c) >= 0x80) c = '?';
+    return text;
+}
+
+const char* result_code_name(XrResult result) {
+    switch (result) {
+#define FA_XR_NAME(value) \
+    case value: return #value;
+        FA_XR_NAME(XR_SUCCESS)
+        FA_XR_NAME(XR_TIMEOUT_EXPIRED)
+        FA_XR_NAME(XR_SESSION_LOSS_PENDING)
+        FA_XR_NAME(XR_ERROR_VALIDATION_FAILURE)
+        FA_XR_NAME(XR_ERROR_RUNTIME_FAILURE)
+        FA_XR_NAME(XR_ERROR_OUT_OF_MEMORY)
+        FA_XR_NAME(XR_ERROR_API_VERSION_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_INITIALIZATION_FAILED)
+        FA_XR_NAME(XR_ERROR_FUNCTION_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_FEATURE_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_EXTENSION_NOT_PRESENT)
+        FA_XR_NAME(XR_ERROR_LIMIT_REACHED)
+        FA_XR_NAME(XR_ERROR_SIZE_INSUFFICIENT)
+        FA_XR_NAME(XR_ERROR_HANDLE_INVALID)
+        FA_XR_NAME(XR_ERROR_INSTANCE_LOST)
+        FA_XR_NAME(XR_ERROR_SESSION_RUNNING)
+        FA_XR_NAME(XR_ERROR_SESSION_NOT_RUNNING)
+        FA_XR_NAME(XR_ERROR_SESSION_LOST)
+        FA_XR_NAME(XR_ERROR_SYSTEM_INVALID)
+        FA_XR_NAME(XR_ERROR_LAYER_INVALID)
+        FA_XR_NAME(XR_ERROR_SWAPCHAIN_FORMAT_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_SESSION_NOT_READY)
+        FA_XR_NAME(XR_ERROR_SESSION_NOT_STOPPING)
+        FA_XR_NAME(XR_ERROR_TIME_INVALID)
+        FA_XR_NAME(XR_ERROR_REFERENCE_SPACE_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_FORM_FACTOR_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_FORM_FACTOR_UNAVAILABLE)
+        FA_XR_NAME(XR_ERROR_CALL_ORDER_INVALID)
+        FA_XR_NAME(XR_ERROR_GRAPHICS_DEVICE_INVALID)
+        FA_XR_NAME(XR_ERROR_POSE_INVALID)
+        FA_XR_NAME(XR_ERROR_VIEW_CONFIGURATION_TYPE_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_ENVIRONMENT_BLEND_MODE_UNSUPPORTED)
+        FA_XR_NAME(XR_ERROR_GRAPHICS_REQUIREMENTS_CALL_MISSING)
+        FA_XR_NAME(XR_ERROR_RUNTIME_UNAVAILABLE)
+#undef FA_XR_NAME
+        default: return "";
+    }
+}
+
+bool is_loss(XrResult result) {
+    return result == XR_ERROR_SESSION_LOST || result == XR_ERROR_INSTANCE_LOST ||
+           result == XR_ERROR_RUNTIME_UNAVAILABLE;
+}
+
+Error Runtime::failure(std::string_view call, XrResult result) const {
+    std::string what = result_code_name(result);
+    if (what.empty() && instance != XrInstance{} && api.xrResultToString) {
+        char buffer[XR_MAX_RESULT_STRING_SIZE] = {};
+        if (succeeded(api.xrResultToString(instance, result, buffer)))
+            what = runtime_text(buffer, XR_MAX_RESULT_STRING_SIZE);
+    }
+    if (what.empty()) what = "result " + std::to_string(static_cast<std::int32_t>(result));
+    std::string hint = "restart the headset's software and try again";
+    if (result == XR_ERROR_RUNTIME_UNAVAILABLE) hint = "start the headset's software and try again";
+    if (result == XR_ERROR_LIMIT_REACHED)
+        hint = "the runtime takes one instance per program: close the other one first";
+    if (result == XR_ERROR_GRAPHICS_DEVICE_INVALID)
+        hint = "the game has to draw with the graphics device the headset is connected to";
+    return Error{std::string(call) + " failed in the OpenXR runtime " + (name.empty() ? "of this machine" : name) +
+                     ": " + what,
+                 hint};
+}
+
+bool Runtime::has(std::string_view extension) const { return contains(enabled, extension); }
+
+PFN_xrVoidFunction Runtime::lookup(const char* function) const {
+    PFN_xrVoidFunction found = nullptr;
+    if (!getInstanceProcAddr_ || !succeeded(getInstanceProcAddr_(instance, function, &found))) return nullptr;
+    return found;
+}
+
+Runtime::~Runtime() {
+    if (instance != XrInstance{} && api.xrDestroyInstance) api.xrDestroyInstance(instance);
+}
+
+Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const RuntimeRequest& request) {
+    Result<sys::Library> library = sys::Library::open(manifest.library, manifest.bareName);
+    if (!library) return library.error();
+    std::unique_ptr<Runtime> rt(new Runtime());
+    rt->library_ = std::move(library).value();
+    rt->name = manifest.name;
+
+    const std::string shown = fs::path_to_utf8(manifest.library);
+    const char* reinstall = "reinstall the headset's software, or choose another active OpenXR runtime";
+    const auto negotiate = reinterpret_cast<PFN_xrNegotiateLoaderRuntimeInterface>(
+        rt->library_.symbol(manifest.negotiateFunction.c_str()));
+    if (!negotiate)
+        return Error{shown + " is not an OpenXR runtime: it exports no " + manifest.negotiateFunction, reinstall};
+
+    XrNegotiateLoaderInfo loader{};
+    loader.structType = XR_LOADER_INTERFACE_STRUCT_LOADER_INFO;
+    loader.structVersion = XR_LOADER_INFO_STRUCT_VERSION;
+    loader.structSize = sizeof(loader);
+    loader.minInterfaceVersion = 1;
+    loader.maxInterfaceVersion = XR_CURRENT_LOADER_RUNTIME_VERSION;
+    loader.minApiVersion = make_version(1, 0, 0);
+    loader.maxApiVersion = make_version(1, 0x3ff, 0xfff);
+    XrNegotiateRuntimeRequest answer{};
+    answer.structType = XR_LOADER_INTERFACE_STRUCT_RUNTIME_REQUEST;
+    answer.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION;
+    answer.structSize = sizeof(answer);
+    const XrResult negotiated = negotiate(&loader, &answer);
+    if (!succeeded(negotiated))
+        return Error{"the OpenXR runtime " + shown + " refused to talk to the engine (" +
+                         std::string(result_code_name(negotiated)) + ")",
+                     "update the headset's software: the engine needs a runtime of OpenXR 1.x"};
+    if (!answer.getInstanceProcAddr || answer.runtimeInterfaceVersion != XR_CURRENT_LOADER_RUNTIME_VERSION ||
+        version_major(answer.runtimeApiVersion) != 1)
+        return Error{"the OpenXR runtime " + shown + " answered with interface version " +
+                         std::to_string(answer.runtimeInterfaceVersion) + " and OpenXR " +
+                         version_text(answer.runtimeApiVersion) + "; the engine speaks interface 1 and OpenXR 1.x",
+                     "update the engine or the headset's software"};
+
+    rt->getInstanceProcAddr_ = answer.getInstanceProcAddr;
+    const auto missing = [&](const char* function) {
+        return Error{"the OpenXR runtime " + (rt->name.empty() ? shown : rt->name) + " has no " + function,
+                     reinstall};
+    };
+#define FA_XR_LOOK_UP(fn, params)                                                         \
+    rt->api.fn = reinterpret_cast<PFN_##fn>(rt->lookup(#fn));                                \
+    if (!rt->api.fn) return missing(#fn);
+    FA_XR_GLOBAL_FUNCTIONS(FA_XR_LOOK_UP)
+
+    std::uint32_t count = 0;
+    XrResult r = rt->api.xrEnumerateInstanceExtensionProperties(nullptr, 0, &count, nullptr);
+    if (!succeeded(r)) return rt->failure("xrEnumerateInstanceExtensionProperties", r);
+    XrExtensionProperties blank{};
+    blank.type = XR_TYPE_EXTENSION_PROPERTIES;
+    std::vector<XrExtensionProperties> properties(std::min(count, kMaxExtensions), blank);
+    const auto capacity = static_cast<std::uint32_t>(properties.size());
+    if (capacity > 0) {
+        r = rt->api.xrEnumerateInstanceExtensionProperties(nullptr, capacity, &count, properties.data());
+        if (!succeeded(r)) return rt->failure("xrEnumerateInstanceExtensionProperties", r);
+    }
+    properties.resize(std::min(count, capacity));
+    for (const XrExtensionProperties& p : properties)
+        rt->available.push_back(runtime_text(p.extensionName, XR_MAX_EXTENSION_NAME_SIZE));
+    std::sort(rt->available.begin(), rt->available.end());
+
+    for (const std::vector<std::string>* wanted : {&request.required, &request.optional})
+        for (const std::string& extension : *wanted)
+            if (contains(rt->available, extension) && !contains(rt->enabled, extension))
+                rt->enabled.push_back(extension);
+    std::vector<const char*> names;
+    names.reserve(rt->enabled.size());
+    for (const std::string& extension : rt->enabled) names.push_back(extension.c_str());
+
+    XrInstanceCreateInfo create{};
+    create.type = XR_TYPE_INSTANCE_CREATE_INFO;
+    create.next = request.instanceNext;
+    copy_name(create.applicationInfo.applicationName, request.applicationName);
+    create.applicationInfo.applicationVersion = request.applicationVersion;
+    copy_name(create.applicationInfo.engineName, "FactorIA");
+    create.applicationInfo.engineVersion = 1;
+    create.enabledExtensionCount = static_cast<std::uint32_t>(names.size());
+    create.enabledExtensionNames = names.empty() ? nullptr : names.data();
+    // 1.1 when the runtime has it (it brings LOCAL_FLOOR), else 1.0, which is all the engine needs.
+    rt->apiVersion = make_version(1, version_minor(answer.runtimeApiVersion) >= 1 ? 1 : 0, 0);
+    create.applicationInfo.apiVersion = rt->apiVersion;
+    XrInstance instance{};
+    r = rt->api.xrCreateInstance(&create, &instance);
+    if (r == XR_ERROR_API_VERSION_UNSUPPORTED && version_minor(rt->apiVersion) != 0) {
+        rt->apiVersion = make_version(1, 0, 0);
+        create.applicationInfo.apiVersion = rt->apiVersion;
+        r = rt->api.xrCreateInstance(&create, &instance);
+    }
+    if (!succeeded(r)) return rt->failure("xrCreateInstance", r);
+    rt->instance = instance;
+
+    // xrDestroyInstance first: from here on the destructor can undo the instance.
+    rt->api.xrDestroyInstance = reinterpret_cast<PFN_xrDestroyInstance>(rt->lookup("xrDestroyInstance"));
+    if (!rt->api.xrDestroyInstance) return missing("xrDestroyInstance");
+    FA_XR_INSTANCE_FUNCTIONS(FA_XR_LOOK_UP)
+#undef FA_XR_LOOK_UP
+
+    XrInstanceProperties about{};
+    about.type = XR_TYPE_INSTANCE_PROPERTIES;
+    r = rt->api.xrGetInstanceProperties(instance, &about);
+    if (!succeeded(r)) return rt->failure("xrGetInstanceProperties", r);
+    if (std::string said = runtime_text(about.runtimeName, XR_MAX_RUNTIME_NAME_SIZE); !said.empty())
+        rt->name = std::move(said);
+    rt->version = version_text(about.runtimeVersion);
+
+    for (const std::string& extension : request.required)
+        if (!contains(rt->enabled, extension))
+            return Error{"the OpenXR runtime " + rt->name + " has not the extension " + extension +
+                             ", which this game needs",
+                         "update the headset's software, or make a runtime that has it the active one"};
+    return rt;
+}
+
+}  // namespace fa::xr

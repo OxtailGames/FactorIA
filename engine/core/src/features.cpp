@@ -34,6 +34,7 @@ constexpr FeatureText kFeatureTable[kFeatureCount] = {
     {Feature::DevCommands, "DevCommands",
      "development commands (wfc, shot, play.auto, test runners, validators, plugins)"},
     {Feature::PlatformServices, "PlatformServices", "platform services (achievements, purchases, cloud saves)"},
+    {Feature::XR, "XR", "headsets (OpenXR runtimes and sessions)"},
 };
 
 const FeatureText& text_of(Feature f) {

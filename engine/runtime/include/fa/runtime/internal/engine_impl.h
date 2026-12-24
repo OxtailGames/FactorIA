@@ -579,6 +579,7 @@ void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
 void register_net_commands(Engine& engine, Engine::Impl& impl);      // net_commands.cpp: net.stats, net.simulate
+void register_xr_commands(Engine& engine, Engine::Impl& impl);       // xr_commands.cpp: xr.info
 void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
