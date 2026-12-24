@@ -20,8 +20,7 @@ struct TempDir {
     TempDir() {
         static int counter = 0;
         const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        path = stdfs::temp_directory_path() /
-               ("fa_xr_" + std::to_string(stamp) + "_" + std::to_string(++counter));
+        path = stdfs::temp_directory_path() / ("fa_xr_" + std::to_string(stamp) + "_" + std::to_string(++counter));
         stdfs::create_directories(path);
         path = stdfs::canonical(path);
     }
@@ -118,15 +117,15 @@ TEST_CASE("xr manifest: what is wrong is said with its place") {
     CHECK(error(R"({"file_format_version":1})").find("file_format_version") != std::string::npos);
     CHECK(error(R"({"file_format_version":"1.0.0"})").find("/runtime") != std::string::npos);
     CHECK(error(R"({"file_format_version":"1.0.0","runtime":[]})").find("/runtime") != std::string::npos);
-    for (const char* runtime : {R"({})", R"({"library_path":5})", R"({"library_path":""})",
-                                R"({"library_path":"a\u0000b"})"})
+    for (const char* runtime :
+         {R"({})", R"({"library_path":5})", R"({"library_path":""})", R"({"library_path":"a\u0000b"})"})
         CHECK(error(std::string(R"({"file_format_version":"1.0.0","runtime":)") + runtime + "}")
                   .find("/runtime/library_path") != std::string::npos);
     error(manifest_text(std::string(kMaxManifestPathBytes + 1, 'a')));
     error(manifest_text("r.so", std::string(300, 'n')));
-    for (const char* functions : {R"(3)", R"({"xrNegotiateLoaderRuntimeInterface":4})",
-                                  R"({"xrNegotiateLoaderRuntimeInterface":"a b"})",
-                                  R"({"xrNegotiateLoaderRuntimeInterface":""})"})
+    for (const char* functions :
+         {R"(3)", R"({"xrNegotiateLoaderRuntimeInterface":4})", R"({"xrNegotiateLoaderRuntimeInterface":"a b"})",
+          R"({"xrNegotiateLoaderRuntimeInterface":""})"})
         CHECK(error(std::string(R"({"file_format_version":"1.0.0","runtime":{"library_path":"r","functions":)") +
                     functions + "}}")
                   .find("/runtime/functions") != std::string::npos);

@@ -51,8 +51,8 @@ Json info_json(const xr::Info& info) {
         out["floorOrigin"] = info.floorOrigin;
     }
     if (info.stageBounds)
-        out["bounds"] = Json::object(
-            {{"width", rounded(info.stageBounds->width)}, {"depth", rounded(info.stageBounds->depth)}});
+        out["bounds"] =
+            Json::object({{"width", rounded(info.stageBounds->width)}, {"depth", rounded(info.stageBounds->depth)}});
     if (info.problem) out["problem"] = Json::object({{"message", info.problem->message}, {"hint", info.problem->hint}});
     return out;
 }
@@ -62,7 +62,8 @@ Json info_json(const xr::Info& info) {
 void register_xr_commands(Engine& engine, Engine::Impl& I) {
     (void)engine;
     I.commands.add(
-        {"xr.info", "Whether a headset runtime (OpenXR) is installed on this machine, and what it and the headset offer.",
+        {"xr.info",
+         "Whether a headset runtime (OpenXR) is installed on this machine, and what it and the headset offer.",
          "Returns {installed, headset, state, tested, source, manifest, library, runtime: {name, version}, "
          "apiVersion, extensions, system: {name, vendorId, orientationTracking, positionTracking}, views: {count, "
          "width, height, maxWidth, maxHeight}, blendMode, blendModes, spaces, originSpace, floorOrigin, bounds: "

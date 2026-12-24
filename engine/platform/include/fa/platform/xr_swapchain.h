@@ -25,7 +25,7 @@ public:
     Result<u32> image_count() const;
     // Fills an array of `count` XrSwapchainImage*KHR structures of the graphics API (their `type` already set).
     Result<void> images(openxr::XrSwapchainImageBaseHeader* first, u32 count) const;
-    Result<u32> acquire();  // the index of the image to draw into, once it is free (waits for it)
+    Result<u32> acquire();   // the index of the image to draw into, once it is free (waits for it)
     Result<void> release();  // the image is drawn
     void destroy();
 

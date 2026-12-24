@@ -51,7 +51,8 @@ Result<Manifest> parse_manifest(std::string_view text, const std::filesystem::pa
     if (!version || !version->is_string()) return bad("/file_format_version: a string is required");
     const std::string& format = version->get_ref<const std::string&>();
     if (format != "1.0.0")
-        return bad("/file_format_version is " + (format.size() <= 32 ? "\"" + format + "\"" : std::string("another version")) +
+        return bad("/file_format_version is " +
+                   (format.size() <= 32 ? "\"" + format + "\"" : std::string("another version")) +
                    ": the engine reads version 1.0.0");
 
     const Json* runtime = member(root, "runtime");

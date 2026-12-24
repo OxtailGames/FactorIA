@@ -47,7 +47,7 @@ std::string runtime_text(const char* data, std::size_t capacity) {
 
 const char* result_code_name(XrResult result) {
     switch (result) {
-#define FA_XR_NAME(value) \
+#define FA_XR_NAME(value)                                                                                              \
     case value: return #value;
         FA_XR_NAME(XR_SUCCESS)
         FA_XR_NAME(XR_TIMEOUT_EXPIRED)
@@ -164,11 +164,10 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
 
     rt->getInstanceProcAddr_ = answer.getInstanceProcAddr;
     const auto missing = [&](const char* function) {
-        return Error{"the OpenXR runtime " + (rt->name.empty() ? shown : rt->name) + " has no " + function,
-                     reinstall};
+        return Error{"the OpenXR runtime " + (rt->name.empty() ? shown : rt->name) + " has no " + function, reinstall};
     };
-#define FA_XR_LOOK_UP(fn, params)                                                         \
-    rt->api.fn = reinterpret_cast<PFN_##fn>(rt->lookup(#fn));                                \
+#define FA_XR_LOOK_UP(fn, params)                                                                                      \
+    rt->api.fn = reinterpret_cast<PFN_##fn>(rt->lookup(#fn));                                                          \
     if (!rt->api.fn) return missing(#fn);
     FA_XR_GLOBAL_FUNCTIONS(FA_XR_LOOK_UP)
 

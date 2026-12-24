@@ -101,8 +101,7 @@ struct FakeBinding final : xr::GraphicsBinding {
             REQUIRE(swapchain.release().ok());
         }
     }
-    void layers(const xr::FrameLayers& frame,
-                std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
+    void layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
         ++layerCalls;
         if (!release) return;
         views.assign(frame.views.size(), openxr::XrCompositionLayerProjectionView{});
@@ -401,8 +400,8 @@ TEST_CASE("xr session: stopping, closing and the user quitting from the headset"
         fake.runtime.act("quit", 0);
         const xr::PollResult polled = session.poll();
         CHECK(polled.closedByRuntime);
-        CHECK(polled.changes == States{SessionState::Waiting, SessionState::Stopping, SessionState::Waiting,
-                                       SessionState::Off});
+        CHECK(polled.changes ==
+              States{SessionState::Waiting, SessionState::Stopping, SessionState::Waiting, SessionState::Off});
         CHECK_FALSE(session.poll().closedByRuntime);
     }
     CHECK(session.state() == SessionState::Off);
@@ -524,7 +523,9 @@ TEST_CASE("xr session: a frame that was begun is always ended") {
     Fake fake;
     xr::Session session;
     fake.start(session);
-    { xr::Frame dropped = session.begin_frame(); }
+    {
+        xr::Frame dropped = session.begin_frame();
+    }
     CHECK(fake.runtime.calls("xrEndFrame") == 1);
 
     xr::Frame held = session.begin_frame();
@@ -689,8 +690,8 @@ TEST_CASE("xr probe: what is installed, closed again before it returns") {
         const xr::Info info = xr::probe(fa_xr_fake::manifest());
         CHECK(info.installed);
         CHECK(info.runtimeName == "FactorIA simulated runtime");
-        CHECK(info.extensions == std::vector<std::string>{"XR_EXT_hand_tracking", "XR_EXT_local_floor",
-                                                          "XR_MND_headless"});
+        CHECK(info.extensions ==
+              std::vector<std::string>{"XR_EXT_hand_tracking", "XR_EXT_local_floor", "XR_MND_headless"});
         CHECK(info.system == "Simulated headset");
         CHECK(info.spacesKnown);
         CHECK(info.referenceSpaces.size() == 4);

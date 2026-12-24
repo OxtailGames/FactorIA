@@ -547,12 +547,12 @@ inline constexpr bool k64 = sizeof(void*) == 8;
 inline constexpr bool k32 = sizeof(void*) == 4 && offsetof(Align64Probe, v) == 8;
 }  // namespace layout
 
-#define FA_XR_SIZE(type, size64, size32)                                                              \
-    static_assert((!layout::k64 || sizeof(type) == size64) && (!layout::k32 || sizeof(type) == size32), \
+#define FA_XR_SIZE(type, size64, size32)                                                                               \
+    static_assert((!layout::k64 || sizeof(type) == size64) && (!layout::k32 || sizeof(type) == size32),                \
                   #type " does not have the layout of the specification")
-#define FA_XR_AT(type, member, at64, at32)                                              \
-    static_assert((!layout::k64 || offsetof(type, member) == at64) &&                    \
-                      (!layout::k32 || offsetof(type, member) == at32),                  \
+#define FA_XR_AT(type, member, at64, at32)                                                                             \
+    static_assert((!layout::k64 || offsetof(type, member) == at64) &&                                                  \
+                      (!layout::k32 || offsetof(type, member) == at32),                                                \
                   #type "::" #member " is not where the specification puts it")
 
 FA_XR_SIZE(XrExtensionProperties, 152, 140);
@@ -623,46 +623,44 @@ FA_XR_AT(XrNegotiateRuntimeRequest, getInstanceProcAddr, 32, 24);
 // The functions, each as X(name, parameters). The dispatch table of the engine and the lookup of the simulated runtime
 // are both written from this list.
 // ---------------------------------------------------------------------------
-#define FA_XR_INSTANCE_FUNCTIONS(X)                                                                                   \
-    X(xrDestroyInstance, (XrInstance))                                                                                \
-    X(xrGetInstanceProperties, (XrInstance, XrInstanceProperties*))                                                   \
-    X(xrPollEvent, (XrInstance, XrEventDataBuffer*))                                                                  \
-    X(xrResultToString, (XrInstance, XrResult, char*))                                                                \
-    X(xrGetSystem, (XrInstance, const XrSystemGetInfo*, XrSystemId*))                                                 \
-    X(xrGetSystemProperties, (XrInstance, XrSystemId, XrSystemProperties*))                                           \
-    X(xrEnumerateViewConfigurations,                                                                                  \
-      (XrInstance, XrSystemId, std::uint32_t, std::uint32_t*, XrViewConfigurationType*))                              \
-    X(xrEnumerateViewConfigurationViews,                                                                              \
-      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrViewConfigurationView*))     \
-    X(xrEnumerateEnvironmentBlendModes,                                                                               \
-      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrEnvironmentBlendMode*))      \
-    X(xrCreateSession, (XrInstance, const XrSessionCreateInfo*, XrSession*))                                          \
-    X(xrDestroySession, (XrSession))                                                                                  \
-    X(xrBeginSession, (XrSession, const XrSessionBeginInfo*))                                                         \
-    X(xrEndSession, (XrSession))                                                                                      \
-    X(xrRequestExitSession, (XrSession))                                                                              \
-    X(xrEnumerateReferenceSpaces, (XrSession, std::uint32_t, std::uint32_t*, XrReferenceSpaceType*))                  \
-    X(xrCreateReferenceSpace, (XrSession, const XrReferenceSpaceCreateInfo*, XrSpace*))                               \
-    X(xrGetReferenceSpaceBoundsRect, (XrSession, XrReferenceSpaceType, XrExtent2Df*))                                 \
-    X(xrDestroySpace, (XrSpace))                                                                                      \
-    X(xrLocateSpace, (XrSpace, XrSpace, XrTime, XrSpaceLocation*))                                                    \
-    X(xrLocateViews,                                                                                                  \
-      (XrSession, const XrViewLocateInfo*, XrViewState*, std::uint32_t, std::uint32_t*, XrView*))                     \
-    X(xrWaitFrame, (XrSession, const XrFrameWaitInfo*, XrFrameState*))                                                \
-    X(xrBeginFrame, (XrSession, const XrFrameBeginInfo*))                                                             \
-    X(xrEndFrame, (XrSession, const XrFrameEndInfo*))                                                                 \
-    X(xrEnumerateSwapchainFormats, (XrSession, std::uint32_t, std::uint32_t*, std::int64_t*))                         \
-    X(xrCreateSwapchain, (XrSession, const XrSwapchainCreateInfo*, XrSwapchain*))                                     \
-    X(xrDestroySwapchain, (XrSwapchain))                                                                              \
-    X(xrEnumerateSwapchainImages, (XrSwapchain, std::uint32_t, std::uint32_t*, XrSwapchainImageBaseHeader*))          \
-    X(xrAcquireSwapchainImage, (XrSwapchain, const XrSwapchainImageAcquireInfo*, std::uint32_t*))                     \
-    X(xrWaitSwapchainImage, (XrSwapchain, const XrSwapchainImageWaitInfo*))                                           \
+#define FA_XR_INSTANCE_FUNCTIONS(X)                                                                                    \
+    X(xrDestroyInstance, (XrInstance))                                                                                 \
+    X(xrGetInstanceProperties, (XrInstance, XrInstanceProperties*))                                                    \
+    X(xrPollEvent, (XrInstance, XrEventDataBuffer*))                                                                   \
+    X(xrResultToString, (XrInstance, XrResult, char*))                                                                 \
+    X(xrGetSystem, (XrInstance, const XrSystemGetInfo*, XrSystemId*))                                                  \
+    X(xrGetSystemProperties, (XrInstance, XrSystemId, XrSystemProperties*))                                            \
+    X(xrEnumerateViewConfigurations,                                                                                   \
+      (XrInstance, XrSystemId, std::uint32_t, std::uint32_t*, XrViewConfigurationType*))                               \
+    X(xrEnumerateViewConfigurationViews,                                                                               \
+      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrViewConfigurationView*))      \
+    X(xrEnumerateEnvironmentBlendModes,                                                                                \
+      (XrInstance, XrSystemId, XrViewConfigurationType, std::uint32_t, std::uint32_t*, XrEnvironmentBlendMode*))       \
+    X(xrCreateSession, (XrInstance, const XrSessionCreateInfo*, XrSession*))                                           \
+    X(xrDestroySession, (XrSession))                                                                                   \
+    X(xrBeginSession, (XrSession, const XrSessionBeginInfo*))                                                          \
+    X(xrEndSession, (XrSession))                                                                                       \
+    X(xrRequestExitSession, (XrSession))                                                                               \
+    X(xrEnumerateReferenceSpaces, (XrSession, std::uint32_t, std::uint32_t*, XrReferenceSpaceType*))                   \
+    X(xrCreateReferenceSpace, (XrSession, const XrReferenceSpaceCreateInfo*, XrSpace*))                                \
+    X(xrGetReferenceSpaceBoundsRect, (XrSession, XrReferenceSpaceType, XrExtent2Df*))                                  \
+    X(xrDestroySpace, (XrSpace))                                                                                       \
+    X(xrLocateSpace, (XrSpace, XrSpace, XrTime, XrSpaceLocation*))                                                     \
+    X(xrLocateViews, (XrSession, const XrViewLocateInfo*, XrViewState*, std::uint32_t, std::uint32_t*, XrView*))       \
+    X(xrWaitFrame, (XrSession, const XrFrameWaitInfo*, XrFrameState*))                                                 \
+    X(xrBeginFrame, (XrSession, const XrFrameBeginInfo*))                                                              \
+    X(xrEndFrame, (XrSession, const XrFrameEndInfo*))                                                                  \
+    X(xrEnumerateSwapchainFormats, (XrSession, std::uint32_t, std::uint32_t*, std::int64_t*))                          \
+    X(xrCreateSwapchain, (XrSession, const XrSwapchainCreateInfo*, XrSwapchain*))                                      \
+    X(xrDestroySwapchain, (XrSwapchain))                                                                               \
+    X(xrEnumerateSwapchainImages, (XrSwapchain, std::uint32_t, std::uint32_t*, XrSwapchainImageBaseHeader*))           \
+    X(xrAcquireSwapchainImage, (XrSwapchain, const XrSwapchainImageAcquireInfo*, std::uint32_t*))                      \
+    X(xrWaitSwapchainImage, (XrSwapchain, const XrSwapchainImageWaitInfo*))                                            \
     X(xrReleaseSwapchainImage, (XrSwapchain, const XrSwapchainImageReleaseInfo*))
 
 // The two that are looked up before an instance exists.
-#define FA_XR_GLOBAL_FUNCTIONS(X)                                                                                \
-    X(xrEnumerateInstanceExtensionProperties,                                                                    \
-      (const char*, std::uint32_t, std::uint32_t*, XrExtensionProperties*))                                      \
+#define FA_XR_GLOBAL_FUNCTIONS(X)                                                                                      \
+    X(xrEnumerateInstanceExtensionProperties, (const char*, std::uint32_t, std::uint32_t*, XrExtensionProperties*))    \
     X(xrCreateInstance, (const XrInstanceCreateInfo*, XrInstance*))
 
 #define FA_XR_DECLARE_PFN(name, params) using PFN_##name = XrResult(FA_XRAPI_PTR*) params;

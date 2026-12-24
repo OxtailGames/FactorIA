@@ -106,7 +106,7 @@ struct Info {
     std::vector<std::string> blendModes;  // "opaque", "additive", "alphaBlend"
     std::string blendMode;                // the one a session uses
 
-    bool spacesKnown = false;  // reference spaces can only be listed by a session
+    bool spacesKnown = false;                  // reference spaces can only be listed by a session
     std::vector<std::string> referenceSpaces;  // "view", "local", "localFloor", "stage"
     std::string originSpace;                   // of a session: the space poses are given in
     bool floorOrigin = false;                  // of a session: y = 0 is the floor

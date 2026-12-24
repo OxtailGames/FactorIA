@@ -160,11 +160,10 @@ Result<System> query_system(Runtime& rt, Info& info) {
 
     XrViewConfigurationView blankView{};
     blankView.type = XR_TYPE_VIEW_CONFIGURATION_VIEW;
-    r = list(system.views, blankView,
-             [&](std::uint32_t capacity, std::uint32_t* count, XrViewConfigurationView* out) {
-                 return rt.api.xrEnumerateViewConfigurationViews(
-                     rt.instance, system.id, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, capacity, count, out);
-             });
+    r = list(system.views, blankView, [&](std::uint32_t capacity, std::uint32_t* count, XrViewConfigurationView* out) {
+        return rt.api.xrEnumerateViewConfigurationViews(
+            rt.instance, system.id, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, capacity, count, out);
+    });
     if (!succeeded(r)) return rt.failure("xrEnumerateViewConfigurationViews", r);
     if (system.views.size() != 2)
         return Error{"the OpenXR runtime " + rt.name + " describes " + std::to_string(system.views.size()) +
@@ -418,8 +417,7 @@ private:
         if (!types) return types.error();
         spaceTypes_ = *types;
         constexpr XrReferenceSpaceType floor = XR_REFERENCE_SPACE_TYPE_LOCAL_FLOOR,
-                                       stage = XR_REFERENCE_SPACE_TYPE_STAGE,
-                                       local = XR_REFERENCE_SPACE_TYPE_LOCAL;
+                                       stage = XR_REFERENCE_SPACE_TYPE_STAGE, local = XR_REFERENCE_SPACE_TYPE_LOCAL;
         std::array<XrReferenceSpaceType, 3> order{floor, stage, local};
         if (wanted == OriginSpace::Stage) order = {stage, floor, local};
         if (wanted == OriginSpace::Local) order = {local, local, local};

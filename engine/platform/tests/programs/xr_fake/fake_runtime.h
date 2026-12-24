@@ -43,13 +43,13 @@ struct Control {
     void (*fail)(const char* function, int result, int skip, int count);
     // The head at the first frame, and how it moves each frame: position in metres, yaw in degrees around +Y.
     void (*head)(const float position[3], float yawDegrees, const float perFrame[3], float yawPerFrame);
-    void (*bounds)(float width, float depth);       // of the STAGE; 0: the runtime has none
-    const char* (*violations)();                    // one per line: calls the specification does not allow
-    int (*calls)(const char* function);             // how many times it was called
-    const char* (*history)();                       // every call, one per line, events polled excluded
-    int (*liveHandles)();                           // instances, sessions, spaces and swapchains not destroyed
-    const char* (*applicationName)();               // of the last instance
-    std::int64_t (*requestedApiVersion)();          // of the last xrCreateInstance that succeeded
+    void (*bounds)(float width, float depth);  // of the STAGE; 0: the runtime has none
+    const char* (*violations)();               // one per line: calls the specification does not allow
+    int (*calls)(const char* function);        // how many times it was called
+    const char* (*history)();                  // every call, one per line, events polled excluded
+    int (*liveHandles)();                      // instances, sessions, spaces and swapchains not destroyed
+    const char* (*applicationName)();          // of the last instance
+    std::int64_t (*requestedApiVersion)();     // of the last xrCreateInstance that succeeded
 };
 
 using ControlFunction = const Control* (*)();

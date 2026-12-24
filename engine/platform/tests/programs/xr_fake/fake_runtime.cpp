@@ -142,10 +142,9 @@ XrResult enter(const char* function, bool logged = true) {
     return result;
 }
 
-#define FA_XR_ENTER(name)                                    \
-    std::lock_guard lock(g_mutex);                           \
-    if (const XrResult injected = enter(name); injected != 0) \
-    return injected
+#define FA_XR_ENTER(name)                                                                                              \
+    std::lock_guard lock(g_mutex);                                                                                     \
+    if (const XrResult injected = enter(name); injected != 0) return injected
 
 bool typed(XrStructureType type, XrStructureType wanted, const char* what) {
     if (type == wanted) return true;
@@ -440,8 +439,7 @@ XrResult FA_XRAPI_CALL fakeCreateSession(XrInstance instance, const XrSessionCre
         headless = true;
     } else {
         const auto* binding = static_cast<const fa_xr_fake::GraphicsBindingFake*>(info->next);
-        if (binding->type != fa_xr_fake::kGraphicsBindingType ||
-            g.enabled.count(fa_xr_fake::kGraphicsExtension) == 0) {
+        if (binding->type != fa_xr_fake::kGraphicsBindingType || g.enabled.count(fa_xr_fake::kGraphicsExtension) == 0) {
             violation("session_binding_wrong");
             return XR_ERROR_GRAPHICS_DEVICE_INVALID;
         }
@@ -659,8 +657,8 @@ XrResult FA_XRAPI_CALL fakeWaitFrame(XrSession session, const XrFrameWaitInfo* i
     g.predicted = kStartTime + g.frames * kPeriod;
     out->predictedDisplayTime = g.predicted;
     out->predictedDisplayPeriod = kPeriod;
-    out->shouldRender = !g.headless && (g.sessionState == XR_SESSION_STATE_VISIBLE ||
-                                        g.sessionState == XR_SESSION_STATE_FOCUSED);
+    out->shouldRender =
+        !g.headless && (g.sessionState == XR_SESSION_STATE_VISIBLE || g.sessionState == XR_SESSION_STATE_FOCUSED);
     return XR_SUCCESS;
 }
 
@@ -726,8 +724,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
         ++g.calls["layer"];
         if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
         ++g.calls["projectionLayer"];
-        const XrResult r =
-            check_projection(*reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]));
+        const XrResult r = check_projection(*reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]));
         if (r != XR_SUCCESS) return r;
     }
     for (auto it = g.scheduled.begin(); it != g.scheduled.end();) {
@@ -776,8 +773,8 @@ XrResult FA_XRAPI_CALL fakeDestroySwapchain(XrSwapchain swapchain) {
     return XR_SUCCESS;
 }
 
-XrResult FA_XRAPI_CALL fakeEnumerateSwapchainImages(XrSwapchain swapchain, std::uint32_t capacity,
-                                                    std::uint32_t* count, XrSwapchainImageBaseHeader* out) {
+XrResult FA_XRAPI_CALL fakeEnumerateSwapchainImages(XrSwapchain swapchain, std::uint32_t capacity, std::uint32_t* count,
+                                                    XrSwapchainImageBaseHeader* out) {
     FA_XR_ENTER("xrEnumerateSwapchainImages");
     if (!find(to_id(swapchain), Kind::Swapchain, "xrEnumerateSwapchainImages")) return XR_ERROR_HANDLE_INVALID;
     *count = kImages;
@@ -851,11 +848,11 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     }
     if (instance != XrInstance{} && !find(to_id(instance), Kind::Instance, "xrGetInstanceProcAddr"))
         return XR_ERROR_HANDLE_INVALID;
-#define FA_XR_GIVE(function)                                                              \
-    if (wanted == "xr" #function) {                                                       \
-        const PFN_xr##function typedFunction = &fake##function; /* checks the signature */ \
-        *out = reinterpret_cast<PFN_xrVoidFunction>(typedFunction);                       \
-        return XR_SUCCESS;                                                                \
+#define FA_XR_GIVE(function)                                                                                           \
+    if (wanted == "xr" #function) {                                                                                    \
+        const PFN_xr##function typedFunction = &fake##function; /* checks the signature */                             \
+        *out = reinterpret_cast<PFN_xrVoidFunction>(typedFunction);                                                    \
+        return XR_SUCCESS;                                                                                             \
     }
     FA_XR_GIVE(EnumerateInstanceExtensionProperties)
     FA_XR_GIVE(CreateInstance)
@@ -996,12 +993,19 @@ FA_XR_FAKE_EXPORT XrResult FA_XRAPI_CALL xrNegotiateLoaderRuntimeInterface(const
 }
 
 FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
-    static const fa_xr_fake::Control control{control_reset,      control_set,
-                                             control_extension,  control_act,
-                                             control_act_after_frames, control_fail,
-                                             control_head,       control_bounds,
-                                             control_violations, control_calls,
-                                             control_history,    control_live_handles,
-                                             control_application_name, control_requested_api_version};
+    static const fa_xr_fake::Control control{control_reset,
+                                             control_set,
+                                             control_extension,
+                                             control_act,
+                                             control_act_after_frames,
+                                             control_fail,
+                                             control_head,
+                                             control_bounds,
+                                             control_violations,
+                                             control_calls,
+                                             control_history,
+                                             control_live_handles,
+                                             control_application_name,
+                                             control_requested_api_version};
     return &control;
 }
