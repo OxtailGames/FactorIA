@@ -52,7 +52,7 @@ int run_server(const EngineConfig& configIn, const ServerRunOptions& options) {
     }
     // A server with nothing in it would look healthy to whoever watches it.
     if (Engine::Impl& game = engine.runtime_impl(); game.sceneErrorCount > 0 && engine.world().entity_count() == 0) {
-        FA_ERROR("server", "the scene did not load , so the port was not opened: {}",
+        FA_ERROR("server", "the scene did not load, so the port was not opened: {}",
                  game.sceneIssues.empty() ? "" : game.sceneIssues.front());
         engine.shutdown();
         return 2;

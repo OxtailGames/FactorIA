@@ -299,6 +299,36 @@ TEST_CASE("net scripts: who may not call is told at once, the server calls every
     CHECK(a.eval("net.joined") == true);
 }
 
+TEST_CASE("net scripts: one client's calls are bounded in total, however many names they go under") {
+    Rig rig;
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return client.eval("net.joined") == true; }));
+    const std::string declare = "globalThis.got = 0; for (let i = 0; i < 6; i++) "
+                                "net.on('n' + i, { from: 'any', perSecond: 1000 }, () => { globalThis.got++; })";
+    rig.server->eval(declare);
+    client.eval(declare);
+    // 3600 calls in under a second: within each name's own limit, over the client's.
+    for (int i = 0; i < 40; ++i) {
+        client.eval("for (let i = 0; i < 90; i++) net.call('n' + (i % 6), {})");
+        rig.step();
+    }
+    rig.step(10);
+    const int got = rig.server->number("globalThis.got");
+    CHECK(got >= 1000);
+    CHECK(got <= 4000);
+    CHECK(got < 3600);
+    CHECK(client.eval("net.joined") == true);
+    CHECK_FALSE(rig.server->net->set_team(77, 1).ok());  // no such peer
+    CHECK(rig.server->net->set_team(static_cast<std::uint32_t>(client.number("net.localPeer")), 1).ok());
+}
+
+TEST_CASE("net scripts: a call on this machine runs on an entity on its way out") {
+    Rig rig;
+    rig.server->eval("const p = world.find('p2'); const b = p.behaviour; p.destroy(); b.call('cheer', {}); "
+                     "globalThis.cheers = b.log.filter((l) => l.startsWith('cheer')).length");
+    CHECK(rig.server->number("globalThis.cheers") == 1);
+}
+
 TEST_CASE("net scripts: what an earlier call of a step changed holds for the next one") {
     Rig rig;
     rig.two_players();

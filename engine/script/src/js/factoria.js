@@ -2901,7 +2901,6 @@
   }
   // Runs the one handler of a call here. `from` is the peer that sent it, 0 for the server or this machine itself.
   function netRun(name, args, from, h) {
-    if (h !== null && N.pendingDestroy(h)) return;  // an earlier call of this step destroyed it
     const found = netLookup(name, h);
     if (!found) {
       if (!netUnhandled.has(name)) N.log(3, `net: the call '${name}' came from peer ${from}, but nothing here handles it`);
@@ -2976,6 +2975,7 @@
     for (const item of list) {
       const h = item.entity ?? null;
       if (item.k === "call" && running && netRole() === 0) continue;  // a handler of this batch left the session
+      if (item.k === "call" && h !== null && N.pendingDestroy(h)) continue;  // an earlier call of this batch destroyed it
       if (item.k === "call") netRun(item.name, item.args, item.from, h);
       else if (item.k === "replicated") netHook(h, "onReplicated", [Object.freeze(item.fields)]);
       else if (item.type === "joined") {

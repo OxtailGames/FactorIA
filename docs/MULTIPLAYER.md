@@ -198,7 +198,7 @@ net.call("chat", { text: "hello" });
 | Option | Default | Meaning |
 |---|---|---|
 | `from` | `"server"` | Who may call: `"server"`, `"owner"` (of the entity) or `"any"` client. The server may always. |
-| `perSecond` | 20 | Calls a second each caller may make (up to 1000). More are dropped and logged. |
+| `perSecond` | 20 | Calls a second each caller may make (up to 1000; 2000 for all the names of one client together). More are dropped and logged. |
 | `maxBytes` | 8192 | Size of the arguments as JSON (up to 65536). |
 | `reliable` | true | Arrives, once and in order. `false` may be lost: for what the next call replaces. |
 

@@ -693,14 +693,14 @@ int main(int argc, char** argv) {
 #endif
         } else if (a == "--server") {
             serverFlag = true;
-        } else if (const std::size_t eq = a.find('='), name = std::min(eq, a.size());
-                   a.compare(0, name, "--port") == 0 || a.compare(0, name, "--max-peers") == 0) {
+        } else if (const std::size_t cut = a.find('='), flagLen = std::min(cut, a.size());
+                   a.compare(0, flagLen, "--port") == 0 || a.compare(0, flagLen, "--max-peers") == 0) {
             const bool port = a[2] == 'p';
-            const std::string value = eq != std::string::npos ? a.substr(eq + 1) : (i + 1 < argc ? argv[++i] : "");
+            const std::string value = cut != std::string::npos ? a.substr(cut + 1) : (i + 1 < argc ? argv[++i] : "");
             char* end = nullptr;
             const long n = std::strtol(value.c_str(), &end, 10);
             if (value.empty() || *end != 0 || n < (port ? 0 : 1) || n > (port ? 65535 : 256)) {
-                std::fprintf(stderr, "error: %s needs a whole number from %s, e.g. %s\n", a.substr(0, name).c_str(),
+                std::fprintf(stderr, "error: %s needs a whole number from %s, e.g. %s\n", a.substr(0, flagLen).c_str(),
                              port ? "0 to 65535" : "1 to 256", port ? "--port 7777" : "--max-peers 16");
                 return 2;
             }
