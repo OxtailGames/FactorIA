@@ -1035,6 +1035,65 @@ TEST_CASE("vehicle.create makes a boat of a model, turning its front to -z") {
     CHECK(f.entities() == 1);
 }
 
+TEST_CASE("vehicle.create measures the hull of a yacht without its mast, sail and keel") {
+    Fixture f;
+    add_lake(f);
+    const std::vector<Node> yacht = {{"Hull", false, {0, 0.6f, 0}, {2.4f, 1.2f, 7}},
+                                     {"main_mast", false, {0, 5.5f, 1}, {0.1f, 9, 0.1f}},
+                                     {"MainSail", false, {0, 5.5f, -0.5f}, {0.02f, 7, 3}},
+                                     {"keel.001", false, {0, -0.6f, 0}, {0.1f, 1.2f, 1.5f}}};
+    f.p.write("assets/yacht.gltf", gltf(yacht));
+    const Json r = f.ok("vehicle.create", {{"preset", "sailingBoat"}, {"model", "assets/yacht.gltf"}});
+    CHECK(r["size"][1].get<double>() == doctest::Approx(1.2));
+    CHECK(r["mass"].get<double>() == doctest::Approx(1200));
+    CHECK(r["ignored"].size() == 3);
+    const Entity root = f.find(r["entity"]);
+    f.e.step(60 * 20);
+    CHECK(f.at(root).y == doctest::Approx(-0.42).epsilon(0.1));
+
+    // The same in one mesh: what is far too tall for a hull is not taken for one.
+    f.p.write("assets/one.gltf", gltf({{"yacht", false, {0, 5, 0}, {2.4f, 10, 7}}}));
+    const Json one =
+        f.ok("vehicle.create", {{"preset", "sailingBoat"}, {"model", "assets/one.gltf"}, {"dryRun", true}});
+    CHECK(one["size"][1].get<double>() == doctest::Approx(1.2));
+    CHECK(one["warnings"].dump().find("tall") != std::string::npos);
+}
+
+TEST_CASE("vehicle.create on an entity that shows a boat's model keeps how it looks and sails bow first") {
+    Fixture f;
+    add_lake(f);
+    f.p.write("assets/hull.gltf",
+              gltf({{"hull", false, {0, 0.5f, 0}, {2, 1, 5}}, {"bow", false, {0, 0.5f, 3}, {1, 1, 1}}}));
+    f.ok("scene.spawn", {{"id", "boat"},
+                         {"components",
+                          {{"Transform", {{"rotation", {0, 30, 0}}, {"scale", {2, 2, 2}}}},
+                           {"MeshRenderer", {{"mesh", "assets/hull.gltf"}, {"color", {1, 0, 0, 1}}}}}}});
+    f.ok("scene.spawn",
+         {{"id", "lamp"}, {"parent", "boat"}, {"components", {{"Transform", {{"position", {0, 1, 3}}}}}}});
+    const Entity root = f.find("boat");
+    const Vec3 bow = f.world().world_matrix(root).transform_point({0, 0.5f, 3.5f});
+    const Vec3 lamp = f.at(f.find("lamp"));
+
+    const Json r = f.ok("vehicle.create", {{"entity", "boat"}, {"preset", "motorboat"}});
+    CHECK(r["mode"] == "model");
+    CHECK(r["size"][2].get<double>() == doctest::Approx(12));
+    CHECK(f.world().get<MeshRenderer>(root) == nullptr);
+    const Entity body = f.child(root, "body");
+    CHECK(f.world().get<MeshRenderer>(body)->color.r == doctest::Approx(1));
+    CHECK(length(f.world().world_matrix(body).transform_point({0, 0.5f, 3.5f}) - bow) < 1e-3f);
+    CHECK(length(f.at(f.find("lamp")) - lamp) < 1e-3f);
+    f.e.step(60 * 10);
+    f.world().get<Vehicle>(root)->throttle = 1.0f;
+    f.e.step(60 * 10);
+    const Vec3 went = f.at(root);
+    CHECK(dot(went, normalize(Vec3{bow.x, 0, bow.z})) > 5.0f);  // towards where the bow is seen
+
+    f.undo(r);
+    CHECK(f.entities() == 3);
+    CHECK(f.world().get<MeshRenderer>(root)->mesh == "assets/hull.gltf");
+    CHECK(f.world().children(root).size() == 1);
+}
+
 TEST_CASE("vehicle.create and apply_preset refuse what does not fit a boat, and say what does") {
     Fixture f;
     const std::string typo = f.err("vehicle.create", {{"preset", "motorbot"}});

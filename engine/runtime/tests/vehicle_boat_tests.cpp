@@ -236,6 +236,41 @@ TEST_CASE("boat: the top speed is where the thrust equals the drag, ahead and as
     CHECK(info.at("propellers").size() == 1);
 }
 
+TEST_CASE("boat: vehicle.info says why a boat does not move, for the pedal and the propeller that rule") {
+    const auto why = [](Sea& s) {
+        s.seconds(0.5f);
+        const Json info = s.call("vehicle.info", {{"entity", "boat"}});
+        return info.at("why").empty() ? std::string() : info.at("why").dump();
+    };
+    Hull h;
+    h.units = {{"screw", unit("Propeller", {0, -0.4f, 2}, Json::object({{"maxThrust", 1000}, {"spoolTime", 0}}))},
+               {"rudder", unit("Propeller", {0, 3, 2}, Json::object({{"maxThrust", 0}, {"rudderArea", 0.1}}))}};
+    Sea s({lake(), hull_node(h)});
+    CHECK(why(s).find("no throttle") != std::string::npos);
+    // Astern the brake does nothing; the rudder above the water is not a dry propeller.
+    s.boat().gear = -1;
+    s.boat().brake = 1.0f;
+    CHECK(why(s).find("throttle is 0") != std::string::npos);
+    CHECK(why(s).find("in the water") == std::string::npos);
+    s.boat().throttle = 1.0f;
+    CHECK(why(s).empty());
+
+    // One with its own throttle does not look at the pedals.
+    h.units = {{"screw", unit("Propeller", {0, -0.4f, 2},
+                              Json::object({{"maxThrust", 1000}, {"spoolTime", 0}, {"control", "own"}}))}};
+    Sea own({lake(), hull_node(h)});
+    CHECK(why(own).find("Propeller.throttle") != std::string::npos);
+    own.propeller().throttle = 0.1f;
+    CHECK(why(own).empty());
+
+    // An air propeller works out of the water.
+    h.units = {{"fan", unit("Propeller", {0, 2, 2},
+                            Json::object({{"maxThrust", 1000}, {"spoolTime", 0}, {"medium", "air"}}))}};
+    Sea air({lake(), hull_node(h)});
+    air.boat().throttle = 1.0f;
+    CHECK(why(air).empty());
+}
+
 TEST_CASE("boat: a propeller out of the water pushes nothing, and half out pushes half") {
     Hull h;
     h.units = {{"screw", unit("Propeller", {0, 1.0f, 2}, Json::object({{"maxThrust", 1000}, {"spoolTime", 0}}))}};

@@ -210,7 +210,12 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
             const float flow = std::sqrt(ahead * ahead + aside * aside);
             if (flow > kSleepyFlow) {
                 const float angle = steer * sense * clamp(finite_or_zero(p.rudderAngle), 0.0f, 60.0f);
-                const Vec2 in = rudder_force(rho * share, washed, angle, ahead, aside);
+                Vec2 in = rudder_force(rho * share, washed, angle, ahead, aside);
+                // Turned far, the blade would push the jet back harder than the propeller pushes it: no jet does that.
+                const Vec2 still =
+                    rudder_force(rho * share, washed, angle, dot(rel, hull->forward), dot(rel, hull->right));
+                const float most = std::fabs(thrust) + std::fabs(still.y);
+                in.y = clamp(in.y, -most, most);
                 const Vec2 out =
                     rudder_force(rho * share, area - washed, angle, dot(rel, hull->forward), dot(rel, hull->right));
                 const Vec3 force =
@@ -225,8 +230,8 @@ void BoatFamily::before_step(const VehicleContext& context, std::vector<WheelCon
             if (thrust != 0.0f || speed > kWakeSpeed) {
                 WaterRippleRequest ripple;
                 const DVec3& o = read.origin();
-                ripple.x = float(o.x + double(pos.x));
-                ripple.z = float(o.z + double(pos.z));
+                ripple.x = o.x + double(pos.x);
+                ripple.z = o.z + double(pos.z);
                 ripple.radius = clamp(3.0f * p.radius, kWaterRippleMinRadius, kWaterRippleMaxRadius);
                 ripple.strength = clamp(finite_or_zero(speed / 15.0f + std::fabs(power) * 0.3f), 0.0f, 1.0f);
                 ripple.water = water->water;
@@ -290,15 +295,25 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
         {"throttle", round3(v->throttle)}, {"brake", round3(v->brake)}, {"steer", round3(v->steer)}, {"gear", v->gear}};
     out["sleeping"] = physics.sleeping3d(e);
     Json propellers = Json::array(), sails = Json::array();
+    // What keeps the propellers from pushing: the vehicle's pedals (those it drives), their own throttle, the medium.
+    bool pushes = false, driven = false, commanded = false, inMedium = false, inWater = false;
     std::vector<Entity> open{e};
     for (std::size_t i = 0; i < open.size(); ++i) {
         const Entity cur = open[i];
-        if (const Propeller* p = world.get<Propeller>(cur))
+        if (const Propeller* p = world.get<Propeller>(cur)) {
             propellers.push_back({{"id", world.id_of(cur)},
                                   {"name", world.info(cur).name},
                                   {"power", round3(p->power)},
                                   {"thrust", round3(p->thrust)},
                                   {"immersion", round3(p->immersion)}});
+            if (p->maxThrust > 0.0f) {  // one of 0 is a rudder
+                pushes = true;
+                driven = driven || p->control == ThrustControl::Vehicle;
+                commanded = commanded || command_of(*p, v) != 0.0f;
+                inMedium = inMedium || thrust_medium_share(p->medium, p->immersion) > 0.0f;
+                inWater = inWater || p->medium == ThrustMedium::Water;
+            }
+        }
         if (const Sail* s = world.get<Sail>(cur))
             sails.push_back({{"id", world.id_of(cur)},
                              {"name", world.info(cur).name},
@@ -315,12 +330,22 @@ bool BoatFamily::describe(const World& world, const Physics& physics, Entity e, 
     else if (body->type != BodyType::Dynamic)
         why.push_back("RigidBody3D.type is not \"dynamic\"");
     if (propellers.empty() && sails.empty()) why.push_back("nothing pushes it: add a child with a Propeller or a Sail");
-    if (sails.empty() && !propellers.empty()) {
-        if (v->gear == 0) why.push_back("gear is 0 (neutral)");
-        if (v->throttle <= 0.0f && v->brake <= 0.0f) why.push_back("no throttle");
-        const bool dry = std::all_of(propellers.begin(), propellers.end(),
-                                     [](const Json& p) { return p["immersion"].get<double>() <= 0.0; });
-        if (dry) why.push_back("no propeller was in the water at the last step");
+    if (sails.empty() && !propellers.empty() && !pushes)
+        why.push_back("every Propeller has maxThrust 0, which is a rudder alone: give one some maxThrust");
+    if (sails.empty() && pushes) {
+        if (!commanded && !driven)
+            why.push_back("Propeller.throttle is 0, and its control is \"own\"");
+        else if (!commanded && v->gear == 0)
+            why.push_back("gear is 0 (neutral)");
+        else if (!commanded && v->gear < 0)
+            why.push_back("gear is -1 and throttle is 0: astern, the throttle pushes and the brake does nothing");
+        else if (!commanded)
+            why.push_back(v->throttle > 0.0f ? "throttle and brake cancel out" : "no throttle");
+        if (!inMedium)
+            why.push_back(inWater
+                              ? "no propeller was in the water at the last step: lower its entity under the hull, or "
+                                "add an entity with a Water"
+                              : "the propellers with medium \"air\" were under water at the last step: raise them");
     }
     out["why"] = std::move(why);
     out["propellers"] = std::move(propellers);

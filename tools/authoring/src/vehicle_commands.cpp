@@ -1174,6 +1174,21 @@ void revert(Engine::Impl& I, Journal& j, const Request& r, const View& v) {
     }
 }
 
+// Turns the entity about its own Y and its children back, so that they look as they did.
+void turn_entity(World& w, Journal& j, const std::string& id, int degrees) {
+    const Entity e = j.entity(id);
+    const Vec3 rotation = turned_rotation(std::as_const(w).get<Transform>(e)->rotation, degrees, false);
+    std::vector<std::string> children;
+    for (Entity c : w.children(e)) children.push_back(w.id_of(c));
+    j.set(id, "Transform", {{"rotation", numbers(rotation)}});
+    for (const std::string& child : children) {
+        const Transform t = *std::as_const(w).get<Transform>(j.entity(child));
+        j.set(child, "Transform",
+              {{"position", numbers(turn_yaw(t.position, -degrees))},
+               {"rotation", numbers(turned_rotation(t.rotation, -degrees, true))}});
+    }
+}
+
 struct Built {
     std::string id;
     std::vector<std::string> wheels;
@@ -1193,19 +1208,7 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
     const std::vector<Entity> artParts = s.entity;
 
     // The entity faces -z from now on, and looks as it did.
-    if (p.entityTurn != 0) {
-        const Entity e = j.entity(id);
-        const Vec3 rotation = turned_rotation(std::as_const(w).get<Transform>(e)->rotation, p.entityTurn, false);
-        std::vector<std::string> children;
-        for (Entity c : w.children(e)) children.push_back(w.id_of(c));
-        j.set(id, "Transform", {{"rotation", numbers(rotation)}});
-        for (const std::string& child : children) {
-            const Transform t = *std::as_const(w).get<Transform>(j.entity(child));
-            j.set(child, "Transform",
-                  {{"position", numbers(turn_yaw(t.position, -p.entityTurn))},
-                   {"rotation", numbers(turned_rotation(t.rotation, -p.entityTurn, true))}});
-        }
-    }
+    if (p.entityTurn != 0) turn_entity(w, j, id, p.entityTurn);
     float factor = 1.0f;
     if (s.mode == Mode::Children && r.scale != 1.0) {
         factor = float(r.scale);
@@ -1530,14 +1533,86 @@ Outputs write_plan(Engine::Impl& I, const Request& r, const View& v, Plan& p) {
 // per Propeller and Sail, and a stand-in of boxes, or the model or parts it was given. Nothing is written to disk.
 
 constexpr float kSmallestHull = 0.1f, kLargestHull = 1000.0f;  // metres, on every side
+constexpr float kTallHull = 2.0f;  // over this many times the preset's height for its length, a mast is in the mesh
 
-// The box of the meshes of the entity and everything below it, in the entity's local units; false when there are none.
-bool mesh_box(Engine::Impl& I, const Request& r, Box& box, std::vector<std::string>& warnings) {
+// Whether a part of this name stands over the hull or hangs under it: its box says nothing about the hull's.
+bool outside_hull(const std::string& name) {
+    std::vector<std::string> words(1);
+    char before = 0;
+    for (const char c : name) {
+        const bool upper = c >= 'A' && c <= 'Z', small = c >= 'a' && c <= 'z';
+        const bool wasSmall = before >= 'a' && before <= 'z';
+        if ((!upper && !small) || (upper && wasSmall)) words.emplace_back();
+        if (upper || small) words.back() += upper ? static_cast<char>(c - 'A' + 'a') : c;
+        before = c;
+    }
+    bool out = false;
+    for (std::string word : words) {
+        if (word.size() > 3 && word.back() == 's') word.pop_back();
+        for (const char* hull : {"hull", "boat", "yacht", "ship", "vessel", "deck", "cabin"})
+            if (ends_with(word, hull)) return false;
+        for (const char* tail : {"mast", "sail", "keel", "rudder"}) out = out || ends_with(word, tail);
+        for (const char* part : {"boom", "rig", "rigging", "shroud", "jib", "spinnaker", "halyard", "spar", "flag",
+                                 "antenna", "outboard", "propeller", "oar", "paddle"})
+            out = out || word == part;
+    }
+    return out;
+}
+
+// The hull of a boat: the box of its parts but the mast, the sails, the keel and the like.
+struct HullBox {
+    Box hull, whole;
+    std::vector<std::string> left;  // the parts that were left out
+
+    void add(const std::string& name, bool out, const std::vector<Vec3>& points, const Mat4& m) {
+        if (points.empty()) return;
+        for (const Vec3& p : points) {
+            const Vec3 at = m.transform_point(p);
+            whole.add(at);
+            if (!out) hull.add(at);
+        }
+        if (out)
+            left.push_back(name);
+        else
+            any = true;
+    }
+    // A boat with nothing but such parts is measured whole.
+    Box take() {
+        if (any) return hull;
+        left.clear();
+        return whole;
+    }
+
+private:
+    bool any = false;
+};
+
+template <class Nodes>
+void add_nodes(HullBox& box, const Nodes& nodes, const Mat4& m) {
+    std::vector<char> out(nodes.size(), 0);
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        int up = int(i);
+        for (std::size_t steps = 0; up >= 0 && std::size_t(up) < nodes.size() && steps < nodes.size(); ++steps) {
+            if (outside_hull(nodes[std::size_t(up)].name)) out[i] = 1;
+            up = nodes[std::size_t(up)].parent;
+        }
+        box.add(nodes[i].name, out[i] != 0, nodes[i].points, m);
+    }
+}
+
+// The meshes of the entity and everything below it, in the entity's local units; false when there are none.
+bool measure_entity(Engine::Impl& I, const Request& r, HullBox& box, std::vector<std::string>& warnings) {
     const World& w = I.world;
     const Mat4 toRoot = w.world_matrix(r.entity).inverse();
     std::vector<Entity> all{r.entity};
     for (Entity c : below(w, r.entity).all) all.push_back(c);
     std::size_t points = 0;
+    const auto count = [&](std::size_t more) {
+        points += more;
+        if (points > kMaxSourcePoints)
+            refuse("the meshes of '" + r.id + "' have over " + std::to_string(kMaxSourcePoints) + " vertices together",
+                   "Use lower-detail meshes for the hull.");
+    };
     for (Entity e : all) {
         const MeshRenderer* mr = w.get<MeshRenderer>(e);
         if (!mr || mr->mesh.empty()) continue;
@@ -1545,17 +1620,28 @@ bool mesh_box(Engine::Impl& I, const Request& r, Box& box, std::vector<std::stri
             warnings.push_back(called(w, e) + " shows a mesh made at run time, which is not measured");
             continue;
         }
+        bool out = false;
+        for (Entity up = e; !up.is_null() && up != r.entity; up = w.parent(up))
+            out = out || outside_hull(w.info(up).name);
+        const Mat4 m = toRoot * w.world_matrix(e);
+        if (is_gltf(mr->mesh) && !out) {
+            auto nodes = read_gltf_nodes(mr->mesh, w.import_limits());
+            if (!nodes) {
+                warnings.push_back(called(w, e) + ": " + nodes.error().message);
+                continue;
+            }
+            for (const GltfNode& n : *nodes) count(n.points.size());
+            add_nodes(box, *nodes, m);
+            continue;
+        }
         auto g = load_mesh_geometry(mr->mesh, w.import_limits());
         if (!g) {
             warnings.push_back(called(w, e) + ": " + g.error().message);
             continue;
         }
-        points += (*g)->positions.size();
-        if (points > kMaxSourcePoints)
-            refuse("the meshes of '" + r.id + "' have over " + std::to_string(kMaxSourcePoints) + " vertices together",
-                   "Use lower-detail meshes for the hull.");
-        const Mat4 m = toRoot * w.world_matrix(e);
-        for (const Vec3& p : (*g)->positions) box.add(m.transform_point(p));
+        count((*g)->positions.size());
+        const std::string& name = w.info(e).name;
+        box.add(name.empty() ? w.id_of(e) : name, out, (*g)->positions, m);
     }
     return points > 0;
 }
@@ -1585,10 +1671,17 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
     const float unit = v.isNew ? 1.0f : v.scale;
 
     std::vector<std::string> warnings;
+    // The glTF the entity itself shows is its model: it moves to a child that can be turned, and looks as it did.
+    const std::string rootMesh = v.renderer.is_object() ? v.renderer.value("mesh", std::string()) : std::string();
+    if (!v.isNew && !r.model.empty() && !is_gltf(rootMesh)) refuse_child_model(I, r, r.model);
+    const bool shown = is_gltf(rootMesh) && (r.model.empty() || fs::normalize(r.model) == fs::normalize(rootMesh));
+    if (shown) r.model = rootMesh;
     const bool fromModel = !r.model.empty();
-    const float scale = float(r.scale);
-    int yaw = 0;  // of the model's child, so that its front looks to -z
-    Box box;      // the hull, in metres from the entity
+    const float scale = float(r.scale) * (shown ? unit : 1.0f);
+    int yaw = 0;         // of the model's child, so that its front looks to -z
+    int entityTurn = 0;  // of the entity that shows the model, so that the model stays as it is seen
+    HullBox measured;
+    Box box;  // the hull, in metres from the entity
     std::string mode = "shapes";
     if (fromModel) {
         mode = "model";
@@ -1600,14 +1693,21 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
             warnings.push_back(
                 "the front of the model is taken to be +z (as glTF has it): pass `forward` if it is not");
         yaw = -yaw_of(front);
-        for (const Part& part : gltf_parts(I, r.model))
-            for (const Vec3& p : part.points) box.add(turn_yaw(p, yaw) * scale);
+        if (shown) entityTurn = -yaw;
+        add_nodes(measured, gltf_parts(I, r.model), Mat4::trs({}, {0, float(yaw), 0}, Vec3{1, 1, 1} * scale));
+        box = measured.take();
+        if (!v.isNew && w.get<Animator>(r.entity))
+            warnings.push_back(
+                "its Animator stays on the entity while the model moves to the child 'body': move it there");
     } else {
         if (!r.forward.empty() && r.forward != "-z")
             refuse("/forward: an entity is pushed along its own -z, so only a `model` can be turned",
                    "Turn the parts so that the bow looks to -z, or pass `model`.");
-        Box own;
-        if (!r.entity.is_null() && mesh_box(I, r, own, warnings)) {
+        if (!r.entity.is_null() && measure_entity(I, r, measured, warnings)) {
+            const Box own = measured.take();
+            if (r.forward.empty())
+                warnings.push_back("the bow is taken to be at the entity's own -z: turn the parts if it is not "
+                                   "(\"forward\": \"-z\" says it is)");
             if (given("scale"))
                 refuse("/scale: the entity's own meshes are measured as they are",
                        "Set Transform.scale of the entity, or leave `scale` out.");
@@ -1619,6 +1719,16 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
             box.add({-0.5f * size.x, 0.0f, -0.5f * size.z});
             box.add({0.5f * size.x, size.y, 0.5f * size.z});
         }
+    }
+    // One mesh with its mast in it: the box would put the hull metres under the water.
+    const float likely = preset.size.y / preset.size.z * box.size().z;
+    if (mode != "shapes" && box.size().y > kTallHull * likely) {
+        warnings.push_back(std::format(
+            "it is {:.2f} m tall for {:.2f} m of length, more than a hull is, so the lowest {:.2f} m are taken "
+            "for the hull. Name the parts that are not hull (mast, sail, keel...) as objects of their own to "
+            "have the hull measured, or correct Collider3D and Buoyancy.points",
+            box.size().y, box.size().z, likely));
+        box.hi.y = box.lo.y + likely;
     }
     const Vec3 dims = box.size(), centre = box.centre();
     const float low = std::min({dims.x, dims.y, dims.z}), high = std::max({dims.x, dims.y, dims.z});
@@ -1686,6 +1796,12 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                    {"size", numbers(dims)},   {"draught", tidy(double(preset.draft) * dims.y)},
                    {"volume", volume},        {"centerOfMass", numbers(com * (1.0f / unit))},
                    {"units", std::move(rows)}};
+    if (!measured.left.empty()) {
+        Json ignored = Json::array();
+        for (const std::string& name : measured.left)
+            ignored.push_back({{"name", name}, {"reason", "not part of the hull, by its name"}});
+        result["ignored"] = std::move(ignored);
+    }
     if (!r.id.empty()) result["entity"] = r.id;
     if (r.dryRun) {
         result["warnings"] = warnings;
@@ -1700,6 +1816,7 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
             const std::string name = given("name") || fromModel ? r.name : preset.name;
             id = j.spawn({{"name", name}, {"components", {{"Transform", {{"position", numbers(r.position)}}}}}});
         }
+        if (entityTurn != 0) turn_entity(I.world, j, id, entityTurn);
         j.set(id, "RigidBody3D",
               {{"type", "dynamic"},
                {"mass", tidy(mass)},
@@ -1722,16 +1839,20 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                                     {"components", {{"Transform", transform(u.position)}, {u.component, u.fields}}}}));
             result["units"][i]["id"] = made.back();
         }
-        if (fromModel)
+        if (fromModel) {
+            Json renderer = v.renderer.is_object() ? v.renderer : Json::object();
+            renderer["mesh"] = r.model;
+            if (!shown) renderer["lods"] = Json::array();
             j.spawn({{"name", "body"},
                      {"parent", id},
                      {"tags", Json::array({kBodyTag})},
                      {"components",
                       {{"Transform", transform({0, 0, 0}, {0, float(yaw), 0}, Vec3{1, 1, 1} * (scale / unit))},
-                       {"MeshRenderer", {{"mesh", r.model}}}}}});
-        else if (mode == "shapes")
+                       {"MeshRenderer", renderer}}}});
+            if (v.renderer.is_object()) j.remove(id, "MeshRenderer");
+        } else if (mode == "shapes") {
             for (const VehicleBox& part : preset.parts) {
-                const bool sail = part.name == "sail";
+                const bool sail = part.name == "canvas";
                 const bool wood = part.name == "mast" || part.name == "seat";
                 const Json color = sail   ? Json::array({0.93, 0.92, 0.86, 1.0})
                                    : wood ? Json::array({0.45, 0.3, 0.17, 1.0})
@@ -1744,6 +1865,7 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                           {{"Transform", transform(at(part.centre), {0, 0, 0}, size * (1.0f / unit))},
                            {"MeshRenderer", {{"mesh", "cube"}, {"color", color}}}}}});
             }
+        }
     } catch (const CommandError&) {  // all or nothing
         j.roll_back();
         throw;

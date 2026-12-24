@@ -312,7 +312,10 @@ vehicle.create {"preset": "sailingBoat", "model": "assets/yacht.glb"}
 `vehicle.create` takes `preset`, `model`, `entity`, `name`, `position`, `forward`, `scale`, `mass` and `dryRun` for a
 boat; `feel`, `wheels`, `dir` and `replace` are for wheeled vehicles. With a model (or an entity that shows one) the box,
 the float points and the units are sized to it, and nothing is written to disk; a model is taken to face +Z unless
-`forward` says otherwise. Without one it builds the hull out of cubes. A new boat has its origin at the bottom of its
+`forward` says otherwise. The hull is measured without the parts named mast, sail, boom, rigging, keel, rudder, outboard,
+oar and the like (`ignored` lists them); a single mesh much taller than a hull is measured by its lowest part, with a
+warning. An `entity` made of parts is sized to them and its bow is its own -Z. Without a model it builds the hull out of
+cubes. A new boat has its origin at the bottom of its
 hull, so at rest the origin sits its draught under the surface.
 
 | `preset` | Mass (kg) | Size w x h x l (m) | Draught (m) | Pushed by | Top speed (m/s) | Turning radius (m) |
@@ -326,7 +329,7 @@ hull, so at rest the origin sits its draught under the surface.
 Measured on still water, at full throttle and full steer.
 
 **Driving.** The pedals are the `Vehicle`'s: `throttle` ahead, `brake` astern, `gear` -1 turns the throttle astern and 0
-gives none, `steer` left to right. `handbrake` and `clutch` do nothing. `vehicle.info` lists each propeller (`power`,
+gives none (at -1 the brake does nothing), `steer` left to right. `handbrake` and `clutch` do nothing. `vehicle.info` lists each propeller (`power`,
 `thrust`, `immersion`), each sail (`boomAngle`, `force`) and `why` it does not move.
 
 **`Propeller`** is a propeller, a water jet or a fan, at its entity's position, pushing along its -Z (`pitch` up, `yaw`
