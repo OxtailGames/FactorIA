@@ -255,17 +255,15 @@ std::vector<RaycastHit> Physics::raycast2d_all(World& world, Vec2 from, Vec2 to,
 }
 std::vector<Entity> Physics::overlap_circle2d(World& world, Vec2 center, float radius, std::int32_t mask) {
     if (impl_->past.empty()) return impl_->p2d.overlap_circle(world, center, radius, mask);
-    return overlap_with_past(
-        world, impl_->past, impl_->pastEntities, {center.x, center.y, 0.0f}, radius, true,
-        [&](Vec3 c) { return impl_->p2d.overlap_circle(world, {c.x, c.y}, radius, mask); });
+    return overlap_with_past(world, impl_->past, impl_->pastEntities, {center.x, center.y, 0.0f}, radius, true,
+                             [&](Vec3 c) { return impl_->p2d.overlap_circle(world, {c.x, c.y}, radius, mask); });
 }
 std::vector<Entity> Physics::overlap_box2d(World& world, Rect box, std::int32_t mask) {
     if (impl_->past.empty()) return impl_->p2d.overlap_box(world, box, mask);
     const Vec2 half{box.w * 0.5f, box.h * 0.5f};
-    return overlap_with_past(world, impl_->past, impl_->pastEntities, {box.x + half.x, box.y + half.y, 0.0f},
-                             length(half), true, [&](Vec3 c) {
-                                 return impl_->p2d.overlap_box(world, {c.x - half.x, c.y - half.y, box.w, box.h}, mask);
-                             });
+    return overlap_with_past(
+        world, impl_->past, impl_->pastEntities, {box.x + half.x, box.y + half.y, 0.0f}, length(half), true,
+        [&](Vec3 c) { return impl_->p2d.overlap_box(world, {c.x - half.x, c.y - half.y, box.w, box.h}, mask); });
 }
 std::optional<RaycastHit> Physics::raycast3d(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                              std::int32_t mask) {
@@ -332,11 +330,9 @@ std::optional<RaycastHit> Physics::shape_cast3d(World& world, const CastShape& s
             RaycastOptions o = options;
             o.without = impl_->pastEntities;
             const float reach = std::max(shape.radius, length(shape.size) * 0.5f);
-            return nearest_with_past(world, impl_->past, from, to, reach, false, o,
-                                     p3->shape_cast(world, shape, from, to, o),
-                                     [&](const RaycastOptions& one, Vec3 a, Vec3 b) {
-                                         return p3->shape_cast(world, shape, a, b, one);
-                                     });
+            return nearest_with_past(
+                world, impl_->past, from, to, reach, false, o, p3->shape_cast(world, shape, from, to, o),
+                [&](const RaycastOptions& one, Vec3 a, Vec3 b) { return p3->shape_cast(world, shape, a, b, one); });
         }
     return std::nullopt;
 }

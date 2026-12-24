@@ -925,7 +925,7 @@ private:
     std::array<PlayerState, kMaxPlayers> players_;
     std::unordered_map<std::string, std::vector<Binding>> actions_;
     bool framed_ = false;
-    std::unordered_map<std::string, std::size_t> framedIndex_;  // action name -> its place in framedActions_
+    std::unordered_map<std::string, std::size_t> framedIndex_;          // action name -> its place in framedActions_
     std::vector<std::pair<std::uint8_t, std::uint8_t>> framedActions_;  // value 0..255, bit 0 pressed, bit 1 released
     const std::pair<std::uint8_t, std::uint8_t>* framed_action(std::string_view action) const;
     // Action overrides: only `true` entries are stored (setting false erases and

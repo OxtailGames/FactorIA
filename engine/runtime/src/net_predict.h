@@ -33,7 +33,7 @@ public:
 
     void frame_starts(double dt, int steps);  // between frames: the pending correction, then the history's note
     void scene_loaded();
-    void frame_input();                       // from receive(): the frame's input is there
+    void frame_input();                               // from receive(): the frame's input is there
     void packet(std::span<const std::uint8_t> data);  // a message of the server's handled in this frame
     void replay_packets();                            // from receive() of a frame played again
     bool replaying() const { return history_.replaying(); }
@@ -93,8 +93,8 @@ private:
     FrameHistory history_;
     std::array<Record, kInputSlots> mine_;
     std::array<TruthRecord, kInputSlots> truth_;
-    std::uint64_t pending_ = 0;  // the step to correct at the next frame
-    std::string cause_;          // what differed the last time
+    std::uint64_t pending_ = 0;   // the step to correct at the next frame
+    std::string cause_;           // what differed the last time
     std::set<std::string> said_;  // the causes already warned about; not in the ClientState, which a replay restores
     std::map<std::uint64_t, Vec3> offsets_;  // by Entity::bits(): drawn - simulated, fading
     std::deque<std::uint64_t> recent_;       // the steps of the corrections of the last second

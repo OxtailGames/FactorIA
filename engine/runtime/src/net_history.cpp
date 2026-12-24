@@ -24,8 +24,9 @@ void FrameHistory::drop_front() {
 HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep) {
     current_ = nullptr;
     // Frames that do not follow each other (a scene change, a step run outside a frame, a restore) lead nowhere.
-    if (!frames_.empty() && (serial_ != game_.sceneSerial ||
-                             frames_.back()->step + static_cast<std::uint64_t>(frames_.back()->steps) != game_.fixedStep))
+    if (!frames_.empty() &&
+        (serial_ != game_.sceneSerial ||
+         frames_.back()->step + static_cast<std::uint64_t>(frames_.back()->steps) != game_.fixedStep))
         clear();
     serial_ = game_.sceneSerial;
     // What is older than the oldest step anyone asks for goes, a snapshot and the frames that hang from it at a time.

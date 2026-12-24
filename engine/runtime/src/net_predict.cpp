@@ -370,12 +370,13 @@ void ClientPrediction::say_restless(std::uint32_t netId) {
     const auto it = s_.client->remotes.find(netId);
     if (it == s_.client->remotes.end() || !s_.world().alive(it->second.e)) return;
     if (!said_.insert(cause_).second) return;
-    FA_WARN("net",
-            "prediction is corrected on almost every step: {} of '{}' is not what the server says. Something that decides "
-            "it is not in Networked.fields, or is not the same on both machines (a timer or tween started at different "
-            "moments, what a behaviour reads of another entity that is not predicted): replicate what it depends on, or "
-            "take the field out of Networked.fields (docs/MULTIPLAYER.md)",
-            cause_, s_.world().id_of(it->second.e));
+    FA_WARN(
+        "net",
+        "prediction is corrected on almost every step: {} of '{}' is not what the server says. Something that decides "
+        "it is not in Networked.fields, or is not the same on both machines (a timer or tween started at different "
+        "moments, what a behaviour reads of another entity that is not predicted): replicate what it depends on, or "
+        "take the field out of Networked.fields (docs/MULTIPLAYER.md)",
+        cause_, s_.world().id_of(it->second.e));
 }
 
 bool ClientPrediction::on_input_ack(BitReader& in) {

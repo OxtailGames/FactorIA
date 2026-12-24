@@ -74,16 +74,14 @@ void HitHistory::at(double view, std::int32_t peer, std::vector<PastPose>& out) 
     if (!before) before = after;
     if (!after) after = before;
     if (!before) return;
-    const float t = after->tick == before->tick
-                        ? 0.0f
-                        : static_cast<float>((view - static_cast<double>(before->tick)) /
-                                             static_cast<double>(after->tick - before->tick));
+    const float t = after->tick == before->tick ? 0.0f
+                                                : static_cast<float>((view - static_cast<double>(before->tick)) /
+                                                                     static_cast<double>(after->tick - before->tick));
     for (const Sample& s : before->samples) {
         if (s.owner == peer) continue;  // its own: its machine draws them in the present
         PastPose pose = s.pose;
-        const auto next = std::lower_bound(
-            after->samples.begin(), after->samples.end(), pose.entity,
-            [](const Sample& a, Entity e) { return by_entity(a.pose.entity, e); });
+        const auto next = std::lower_bound(after->samples.begin(), after->samples.end(), pose.entity,
+                                           [](const Sample& a, Entity e) { return by_entity(a.pose.entity, e); });
         if (next != after->samples.end() && next->pose.entity == pose.entity)
             for (int i = 0; i < 16; ++i) pose.transform.m[i] = lerp(pose.transform.m[i], next->pose.transform.m[i], t);
         out.push_back(pose);

@@ -166,8 +166,8 @@ struct SpawnKey {
 };
 
 struct Peer {
-    std::shared_ptr<PeerInput> input;  // once it has sent any
-    std::vector<SpawnKey> spawnKeys;   // made by its predicted behaviours, not told yet
+    std::shared_ptr<PeerInput> input;            // once it has sent any
+    std::vector<SpawnKey> spawnKeys;             // made by its predicted behaviours, not told yet
     std::vector<std::uint32_t> predictedSpawns;  // net ids of those told that are predicted
     std::uint64_t spawnSeq = 0;
     std::uint32_t spawnOrdinal = 0;
@@ -218,8 +218,8 @@ struct ServerState {
     PrefabBaseCache prefabs;
     std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
     bool warnedActions = false;
-    HitHistory hits;             // where the colliders of Networked.rewindHits were (net_hits.h)
-    std::vector<PastPose> past;  // scratch of Replication::past_begin
+    HitHistory hits;                        // where the colliders of Networked.rewindHits were (net_hits.h)
+    std::vector<PastPose> past;             // scratch of Replication::past_begin
     std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
     std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
@@ -268,8 +268,8 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
-    bool predicted = false;  // simulated here: the server's values only correct it
-    bool adopted = false;    // made here by a predicted behaviour before the server's arrived
+    bool predicted = false;          // simulated here: the server's values only correct it
+    bool adopted = false;            // made here by a predicted behaviour before the server's arrived
     Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
     struct ScriptValue {
         Json sent;  // the server's value
@@ -290,12 +290,12 @@ struct Remote {
 struct ClientState {
     // Input and prediction (net_predict.h). `input` is shared: what a correction takes back does not include it.
     std::shared_ptr<ClientInput> input;
-    double viewAt = 0;  // the server time the others are drawn at, in ticks; 0 = unknown
-    bool owns = false;        // some entity is this peer's
-    bool predicting = false;  // and some entity is predicted here
-    bool unpredictable = false;  // this game cannot be taken back (a streamed world): nothing is predicted
-    std::vector<SpawnKey> provisional;               // made here ahead of the server
-    std::map<std::uint32_t, SpawnKey> spawnKeys;     // by net id: what the server is about to spawn that may be one
+    double viewAt = 0;                  // the server time the others are drawn at, in ticks; 0 = unknown
+    bool owns = false;                  // some entity is this peer's
+    bool predicting = false;            // and some entity is predicted here
+    bool unpredictable = false;         // this game cannot be taken back (a streamed world): nothing is predicted
+    std::vector<SpawnKey> provisional;  // made here ahead of the server
+    std::map<std::uint32_t, SpawnKey> spawnKeys;  // by net id: what the server is about to spawn that may be one
     std::uint64_t spawnSeq = 0;
     std::uint32_t spawnOrdinal = 0;
     bool helloSent = false;
@@ -369,7 +369,7 @@ struct Replication::State {
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
-    std::unique_ptr<Input> noInput;  // what an entity of another player reads
+    std::unique_ptr<Input> noInput;                      // what an entity of another player reads
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }

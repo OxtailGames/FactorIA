@@ -384,7 +384,8 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     r.relevant = true;
     r.stateDirty = r.parentDirty = true;
     apply(s, r, kNow);
-    if (made || wasAway || (r.adopted && !existed)) s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
+    if (made || wasAway || (r.adopted && !existed))
+        s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
     return true;
 }
 
@@ -829,15 +830,15 @@ Json client_info(State& s) {
     }
     const auto stats = s.links.front().transport->stats(c.server);
     Json info = Json::object({{"role", "client"},
-                         {"tick", s.tick},
-                         {"joined", c.joined},
-                         {"peer", c.localPeer},
-                         {"stateBytes", c.stateBytes},
-                         {"worldBytes", c.worldBytes},
-                         {"bufferedBytes", *c.heldBytes},
-                         {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
-                         {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
-                         {"entities", std::move(entities)}});
+                              {"tick", s.tick},
+                              {"joined", c.joined},
+                              {"peer", c.localPeer},
+                              {"stateBytes", c.stateBytes},
+                              {"worldBytes", c.worldBytes},
+                              {"bufferedBytes", *c.heldBytes},
+                              {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
+                              {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
+                              {"entities", std::move(entities)}});
     if (s.prediction) info["prediction"] = s.prediction->info();
     return info;
 }

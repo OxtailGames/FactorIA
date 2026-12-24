@@ -27,7 +27,7 @@ private:
         std::int32_t owner = 0;
     };
     struct Frame {
-        std::uint64_t tick = 0;  // 0: empty
+        std::uint64_t tick = 0;       // 0: empty
         std::vector<Sample> samples;  // by entity
     };
     std::vector<Frame> ring_;

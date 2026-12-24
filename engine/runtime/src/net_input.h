@@ -67,7 +67,7 @@ struct ClientInput {
     // added or left out.
     int minMargin = 1 << 20;
     int margins = 0;
-    int adjust = 0;  // steps to add (> 0) or leave out (< 0), one per frame
+    int adjust = 0;    // steps to add (> 0) or leave out (< 0), one per frame
     int cooldown = 0;  // acks to let pass after a change
     std::uint64_t added = 0, removed = 0;
 

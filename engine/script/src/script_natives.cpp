@@ -1763,7 +1763,7 @@ NATIVE(spawn) {
     log_load_warnings(report);
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
     for (const DeferredRef& d : report.deferred) I->waitingRefs.push_back({d, 0});
-    I->resolve_waiting_refs(false);    // this spawn may be the knob an earlier slider is waiting for
+    I->resolve_waiting_refs(false);  // this spawn may be the knob an earlier slider is waiting for
     if (!by.is_null()) I->host->script_spawned(e, by);
     I->construct_for(report.created);  // entity.behaviour exists right away; onStart runs before the first update
     localize_created(I, report.created);

@@ -65,9 +65,8 @@ bool entity_or_ancestor_is(const World& world, Entity e, Entity ignore);
 // Whether RaycastOptions::only / without keep a query from seeing `e`.
 inline bool left_out(const RaycastOptions& opt, Entity e) {
     if (!opt.only.is_null() && e != opt.only) return true;
-    return !opt.without.empty() &&
-           std::binary_search(opt.without.begin(), opt.without.end(), e,
-                              [](Entity a, Entity b) { return a.bits() < b.bits(); });
+    return !opt.without.empty() && std::binary_search(opt.without.begin(), opt.without.end(), e,
+                                                      [](Entity a, Entity b) { return a.bits() < b.bits(); });
 }
 
 // ------------------------------------------------------------------ 2D ----

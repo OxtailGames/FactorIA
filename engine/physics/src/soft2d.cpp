@@ -1853,7 +1853,8 @@ void Soft2D::raycast_all(const World& world, Vec2 from, Vec2 to, const RaycastOp
         auto it = recs_.find(key);
         if (it == recs_.end()) continue;
         const SoftBody2D* sb = queryable(world, it->second, opt.mask, opt.ignore);
-        if (!sb || left_out(opt, it->second.e) || inside_outline(sb->rt.points, from)) continue;  // from inside: skipped
+        if (!sb || left_out(opt, it->second.e) || inside_outline(sb->rt.points, from))
+            continue;  // from inside: skipped
         const std::vector<Vec2>& p = sb->rt.points;
         float best = kNoHit;
         std::size_t edge = 0;

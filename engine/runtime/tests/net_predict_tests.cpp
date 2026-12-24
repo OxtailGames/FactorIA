@@ -297,7 +297,7 @@ TEST_CASE("prediction: the owner moves at once and matches the server with no co
         client.hold("right");
         rig.step();
         rig.step();
-        CHECK(client.x() > start);              // without waiting for the server
+        CHECK(client.x() > start);  // without waiting for the server
         CHECK(rig.server->x() == doctest::Approx(start));
         rig.step(90);
         client.hold("fire");
@@ -313,7 +313,8 @@ TEST_CASE("prediction: the owner moves at once and matches the server with no co
         // The timer the behaviour started read the owner's input too.
         CHECK(client.field("held") == rig.server->field("held"));
         CHECK(rig.server->field("held") >= 1000);
-        INFO(client.prediction().dump() << rig.server->engine.commands().call("net.info", Json::object()).result.dump());
+        INFO(
+            client.prediction().dump() << rig.server->engine.commands().call("net.info", Json::object()).result.dump());
         CHECK(client.stat("corrections") == corrections);
         CHECK(client.stat("snapped") == 0);
     }

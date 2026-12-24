@@ -89,8 +89,8 @@ public:
     VehicleSystem& operator=(const VehicleSystem&) = delete;
 
     // `surfaces` is the "surfaces" section of factoria.json.
-    void before_step(World& world, Physics& physics, const EntityInputs& inputs, const Json& surfaces, WaterCache& water,
-                     double dt);
+    void before_step(World& world, Physics& physics, const EntityInputs& inputs, const Json& surfaces,
+                     WaterCache& water, double dt);
     void after_step(World& world, Physics& physics, const EntityInputs& inputs, WaterCache& water, double dt,
                     bool drawn = false);
     void clear();
