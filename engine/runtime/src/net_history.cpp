@@ -20,8 +20,12 @@ void FrameHistory::drop_front() {
     std::unique_ptr<HistoryFrame> f = std::move(frames_.front());
     frames_.pop_front();
     if (current_ == f.get()) current_ = nullptr;
-    if (f->shot) spareShot_ = std::move(f->shot);
-    spare_ = std::move(f);
+    if (f->shot) {
+        spareShot_ = std::move(f->shot);
+        spareShotFrame_ = std::move(f);
+    } else {
+        spare_ = std::move(f);
+    }
 }
 
 void FrameHistory::drop_segment() {
@@ -45,12 +49,14 @@ HistoryFrame* FrameHistory::begin(double dt, int steps, std::uint64_t keep, std:
         if (next >= frames_.size() || frames_[next]->step + keep > game_.fixedStep) break;
         drop_segment();
     }
-    std::unique_ptr<HistoryFrame> f = spare_ ? std::move(spare_) : std::make_unique<HistoryFrame>();
+    const bool due = frames_.empty() || game_.fixedStep >= lastShot_ + kCaptureEvery;
+    std::unique_ptr<HistoryFrame>& spare = due && spareShotFrame_ ? spareShotFrame_ : spare_;
+    std::unique_ptr<HistoryFrame> f = spare ? std::move(spare) : std::make_unique<HistoryFrame>();
     f->step = game_.fixedStep;
     f->dt = dt;
     f->steps = steps;
     f->hasInput = false;
-    if (frames_.empty() || game_.fixedStep >= lastShot_ + kCaptureEvery) {
+    if (due) {
         f->shot = spareShot_ ? std::move(spareShot_) : std::make_unique<EngineSnapshot>();
         if (Result<void> ok = game_.self->capture(*f->shot); !ok) {
             reason_ = ok.error().message;

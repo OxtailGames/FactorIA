@@ -240,6 +240,7 @@ struct ServerState {
 
 // A value received, shared by the samples that hold it; it is counted while any does.
 struct HeldValue {
+    mutable std::uint32_t seen = 0;  // the last count of the live ones that met it
     HeldValue(NetValue v, std::size_t size, std::shared_ptr<std::size_t> held)
         : value(std::move(v)), bytes(size), total(std::move(held)) {
         *total += bytes;
@@ -338,6 +339,9 @@ struct ClientState {
     std::set<std::string> warnedWrites;  // "script#field" of the replicated fields a script here wrote
     // Estimated memory of the values waiting in the samples of every entity (kMaxHeldBytes, kMaxNewestBytes).
     std::shared_ptr<std::size_t> heldBytes = std::make_shared<std::size_t>(0);
+    // Of those, what only the history's mirrors of this state still hold: history memory, not the buffers'.
+    std::size_t mirrorBytes = 0;
+    std::size_t held_here() const { return *heldBytes - std::min(*heldBytes, mirrorBytes); }
 };
 
 struct Link {

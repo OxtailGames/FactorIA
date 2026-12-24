@@ -275,8 +275,14 @@ bool read_values(ClientState& c, Remote& r, BitReader& in, std::uint32_t seq, do
         last.values[i] = std::make_shared<const HeldValue>(std::move(values[i]), sizes[i], c.heldBytes);
     }
     while (r.samples.size() > kMaxSamples) r.samples.pop_front();
-    while (r.samples.size() > 1 && *c.heldBytes > kMaxHeldBytes) r.samples.pop_front();  // less smooth, not larger
-    return *c.heldBytes <= kMaxNewestBytes;
+    while (r.samples.size() > 1 && c.held_here() > kMaxHeldBytes) {  // less smooth, not larger
+        const Sample gone = std::move(r.samples.front());
+        r.samples.pop_front();
+        for (std::size_t i = 0; i < gone.values.size(); ++i)  // what a mirror keeps alive moves to its account
+            if (gone.values[i] && gone.values[i].use_count() > 1 && r.samples.front().values[i] != gone.values[i])
+                c.mirrorBytes += gone.values[i]->bytes;
+    }
+    return c.held_here() <= kMaxNewestBytes;
 }
 
 // The state part of a Spawn or an Update.
@@ -836,7 +842,7 @@ Json client_info(State& s) {
                               {"peer", c.localPeer},
                               {"stateBytes", c.stateBytes},
                               {"worldBytes", c.worldBytes},
-                              {"bufferedBytes", *c.heldBytes},
+                              {"bufferedBytes", c.held_here()},
                               {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
                               {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
                               {"entities", std::move(entities)}});

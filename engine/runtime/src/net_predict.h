@@ -82,7 +82,10 @@ private:
     void correct(std::uint64_t seq);
     std::string blocked() const;             // why nothing can be predicted in this game as it is; "" = it can
     void fall_back(const std::string& why);  // everything follows the server, and the log says so once
+    void count_mirrored();                   // ClientState::mirrorBytes, before a mirror is taken
     void write_truth(const TruthRecord& truth);
+    // The server's state of step `seq` when the game cannot go back there: what was predicted since is kept.
+    void carry_forward(const TruthRecord& truth, std::uint64_t seq);
     // What is not as the server says: "Component.field" of the first one, "its velocity", or empty.
     std::string differs(const Truth& truth, const State1& mine);
     void say_restless(std::uint32_t netId);
@@ -101,6 +104,7 @@ private:
     std::string reason_;          // of the last fall back
     bool refused_ = false;        // the history could not be begun last frame
     bool starved_ = false;        // the history's cap does not reach the server's answers
+    std::uint32_t mark_ = 0;      // of count_mirrored
     int unreached_ = 0;           // corrections in a row that the capped history did not reach
     std::map<std::uint64_t, Vec3> offsets_;  // by Entity::bits(): drawn - simulated, fading
     std::deque<std::uint64_t> recent_;       // the steps of the corrections of the last second

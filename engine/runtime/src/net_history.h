@@ -71,6 +71,7 @@ private:
     Engine::Impl& game_;
     std::deque<std::unique_ptr<HistoryFrame>> frames_;  // the first one always has a snapshot
     std::unique_ptr<HistoryFrame> spare_;
+    std::unique_ptr<HistoryFrame> spareShotFrame_;  // one that had a snapshot: what it noted keeps its memory
     std::unique_ptr<EngineSnapshot> spareShot_;
     HistoryFrame* current_ = nullptr;
     std::uint64_t lastShot_ = 0;

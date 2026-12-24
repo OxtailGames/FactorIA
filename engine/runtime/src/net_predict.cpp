@@ -240,7 +240,8 @@ void ClientPrediction::frame_starts(double dt, int steps) {
     if (const std::uint64_t seq = std::exchange(pending_, 0); seq != 0) correct(seq);
     if (s_.leaving) return;  // asked for in the replay
     const int mb = s_.game.platform.network().predictionHistoryMB;
-    const std::size_t cap = static_cast<std::size_t>(mb > 0 ? mb : FrameHistory::kDefaultHistoryMB) << 20;
+    std::size_t cap = static_cast<std::size_t>(mb > 0 ? mb : FrameHistory::kDefaultHistoryMB) << 20;
+    cap -= std::min(cap, c.mirrorBytes);
     HistoryFrame* f = history_.begin(dt, steps, max_replay() + FrameHistory::kCaptureEvery, cap);
     // A refusal (a level still being generated, memory) is asked about again every frame.
     refused_ = !f;
@@ -249,6 +250,7 @@ void ClientPrediction::frame_starts(double dt, int steps) {
     FrameState& state = frame_state(*f);
     state.count = 0;
     if (f->shot) {
+        count_mirrored();
         state.mirror = *s_.client;
         state.tick = s_.tick;
     }
@@ -290,6 +292,20 @@ void ClientPrediction::fall_back(const std::string& why) {
                 world.id_of(r.e), why);
         return;
     }
+}
+
+void ClientPrediction::count_mirrored() {
+    ClientState& c = *s_.client;
+    ++mark_;
+    std::size_t live = 0;
+    for (const auto& [netId, r] : c.remotes)
+        for (const Sample& sample : r.samples)
+            for (const auto& v : sample.values)
+                if (v && v->seen != mark_) {
+                    v->seen = mark_;
+                    live += v->bytes;
+                }
+    c.mirrorBytes = *c.heldBytes - std::min(live, *c.heldBytes);
 }
 
 void ClientPrediction::frame_input() { history_.input_sampled(); }
@@ -549,6 +565,54 @@ void ClientPrediction::write_truth(const TruthRecord& record) {
     }
 }
 
+void ClientPrediction::carry_forward(const TruthRecord& record, std::uint64_t seq) {
+    // Written over the present as it is, a state a round trip old would jump everything back. The present moves instead
+    // by how far the server is from what was here at that step.
+    const Record& mine = mine_[seq % kInputSlots];
+    if (mine.seq != seq) return write_truth(record);
+    ClientState& c = *s_.client;
+    TruthRecord moved = record;
+    State1 here;
+    for (Truth& truth : moved.entities) {
+        const auto it = truth.netId != 0 ? c.remotes.find(truth.netId) : c.remotes.end();
+        if (it == c.remotes.end()) continue;
+        const Remote& r = it->second;
+        if (!r.predicted || r.layout != truth.layout || !s_.world().alive(r.e)) continue;
+        const auto end = mine.entities.begin() + static_cast<std::ptrdiff_t>(mine.count);
+        const auto then = std::find_if(mine.entities.begin(), end, [&](const State1& state) {
+            return state.netId == truth.netId && state.layout == truth.layout;
+        });
+        if (then == end || !read_state_of(r.e, r, here)) continue;
+        BitReader before(then->body.data());
+        BitReader after(here.body.data());
+        for (std::size_t i = 0; i < r.fields.size() && i < truth.present.size(); ++i) {
+            NetValue was, now;
+            const bool had = before.flag(), has = after.flag();
+            if ((had && !decode_value(before, r.fields[i], was)) || (has && !decode_value(after, r.fields[i], now)))
+                break;
+            if (!truth.present[i] || !had || !has) continue;
+            NetValue& theirs = truth.values[i];
+            const FieldInfo* info = r.fields[i].field;
+            if (!theirs.num.empty() && theirs.num.size() == was.num.size() && theirs.num.size() == now.num.size()) {
+                for (std::size_t k = 0; k < theirs.num.size(); ++k)
+                    theirs.num[k] = now.num[k] + theirs.num[k] - was.num[k];
+            } else if (info && info->kind == FieldKind::Int) {
+                theirs.integer = now.integer + theirs.integer - was.integer;
+            } else if (theirs.json.is_number() && was.json.is_number() && now.json.is_number()) {
+                theirs.json = now.json.get<double>() + theirs.json.get<double>() - was.json.get<double>();
+            } else if (theirs == was) {
+                truth.present[i] = 0;  // the server says nothing new: what was predicted since stays
+            }
+        }
+        for (std::size_t k = 0; k < truth.velocity.size(); ++k)
+            truth.velocity[k] = here.velocity[k] + truth.velocity[k] - then->velocity[k];
+    }
+    write_truth(moved);
+    // What was noted since was without it: compared, it would be moved a second time.
+    for (Record& later : mine_)
+        if (later.seq >= seq) later.seq = 0;
+}
+
 void ClientPrediction::after_step() {
     ClientState& c = *s_.client;
     if (!c.predicting) return;
@@ -635,7 +699,7 @@ void ClientPrediction::correct(std::uint64_t seq) {
     if (s_.leaving) return;
     if (!replayed) {
         ++snaps_;
-        write_truth(truth);
+        carry_forward(truth, seq);
     }
     lastMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     if (lastMs_ > kBudgetMs) backoffUntil_ = now + static_cast<std::uint64_t>(s_.tick_rate()) / 2;
@@ -747,6 +811,7 @@ Json ClientPrediction::info() const {
         out["stepsAdded"] = c.input->added;
         out["stepsRemoved"] = c.input->removed;
     }
+    out["mirrorKB"] = c.mirrorBytes / 1024;
     if (c.unpredictable) out["reason"] = reason_;
     return out;
 }

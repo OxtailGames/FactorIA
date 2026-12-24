@@ -194,6 +194,23 @@ export default class Mover extends Behaviour {
 }
 )JS";
 
+// Something that sends a long string every step, beside the walker.
+const char* kChatter = R"({"format":"factoria.scene/1","entities":[
+  {"id":"cam","components":{"Camera":{}}},
+  {"id":"walker","components":{"Transform":{},
+     "Networked":{"fields":["Transform.position"],"relevance":"always","predict":true}}},
+  {"id":"board","components":{"Script":{"path":"scripts/board.js"},
+     "Networked":{"fields":["Script.text"],"relevance":"always"}}}]})";
+
+const char* kBoard = R"JS(
+import { Behaviour, net } from "factoria";
+export default class Board extends Behaviour {
+  text = "";
+  n = 0;
+  onFixedUpdate() { if (net.isServer) this.text = "x".repeat(2000) + this.n++; }
+}
+)JS";
+
 struct Project {
     stdfs::path dir;
     Project() {
@@ -212,6 +229,8 @@ struct Project {
         write("scripts/shooter.js", kShooter);
         write("scripts/mover.js", kMover);
         write("scenes/duel.scene.json", kDuel);
+        write("scenes/chatter.scene.json", kChatter);
+        write("scripts/board.js", kBoard);
         write("scripts/runner.js", kRunner);
     }
     ~Project() {
@@ -912,4 +931,36 @@ TEST_CASE("prediction: a C++ handler runs once for each call, corrections or not
     rig.step(60);
     CHECK(client.stat("corrections") > before);
     CHECK(heard == 40);
+}
+
+TEST_CASE("prediction: what the history's mirrors keep of the received values is counted as theirs") {
+    Rig rig("chatter");
+    Node& client = rig.connect({}, 49);
+    rig.own(client);
+    CHECK(client.stat("mirrorKB") > 0);
+}
+
+TEST_CASE("prediction: with a server too far to replay, a correction moves the present and does not jump back") {
+    Rig rig;
+    Conditions far_away;
+    far_away.delayMs = 350;
+    Node& client = rig.connect(far_away, 50);
+    rig.own(client, "walker", 600);
+    client.hold("right");
+    rig.step(120);
+    rig.server->at("walker").position.y = 10;
+    const int snapped = client.stat("snapped");
+    float last = client.x();
+    int back = 0;
+    for (int i = 0; i < 120; ++i) {
+        rig.step();
+        back += client.x() < last - 0.02f ? 1 : 0;
+        last = client.x();
+    }
+    CHECK(client.stat("snapped") > snapped);
+    CHECK(back == 0);
+    CHECK(client.at("walker").position.y == doctest::Approx(10.0f));
+    client.hold("right", false);
+    rig.step(240);
+    CHECK(same_place(client, *rig.server));
 }
