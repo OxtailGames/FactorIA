@@ -35,8 +35,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             if (!net::decode_value(in, field, value)) return 0;
             if (field.script()) continue;
             DefaultObject object(*field.type);
-            net::apply_field(
-                field, object.get(), value, [](const net::NetRef&, Entity&) { return false; }, DVec3{});
+            net::apply_field(field, object.get(), value, [](const net::NetRef&, Entity&) { return false; }, DVec3{});
         }
     }
     return 0;

@@ -61,9 +61,9 @@ TEST_CASE("networked: components, wildcards, script fields and precision") {
 TEST_CASE("networked: unknown names are refused with a suggestion") {
     ensure_builtin_components();
     std::vector<NetProblem> problems;
-    const auto fields = resolve_net_fields(
-        Json{"Transfrom", "Transform.positon", "Networked.owner", "Script.two words", 7}, Json{{"Sprite.color", 1}},
-        &problems);
+    const auto fields =
+        resolve_net_fields(Json{"Transfrom", "Transform.positon", "Networked.owner", "Script.two words", 7},
+                           Json{{"Sprite.color", 1}}, &problems);
     CHECK(fields.empty());
     REQUIRE(at(problems, "/fields/0"));
     CHECK(at(problems, "/fields/0")->hint.find("Transform") != std::string::npos);

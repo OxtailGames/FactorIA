@@ -17,9 +17,7 @@ constexpr float kAngleStep = 360.0f / 65536.0f;
 constexpr float kColorStep = 1.0f / 255.0f;
 
 // The fields of Script that are the component's own; any other name is a field of the script's instance.
-bool is_script_component_field(std::string_view name) {
-    return name == "path" || name == "props" || name == "enabled";
-}
+bool is_script_component_field(std::string_view name) { return name == "path" || name == "props" || name == "enabled"; }
 
 std::vector<std::string> field_names(const TypeInfo& type) {
     std::vector<std::string> names;
@@ -217,24 +215,26 @@ NetRoster collect_net_roster(World& world) {
 }
 
 void register_networked_components(TypeRegistry& r) {
-    r.add<Networked>(
-         "Networked",
-         "Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the "
-         "fields listed here to the clients. Without a session it does nothing.",
-         "Gameplay")
-        .field("fields", &Networked::fields,
-               "What travels: a list of \"Component.field\", a whole component (\"Health\" or \"Health.*\") or a field of "
-               "the entity's script instance (\"Script.score\"). Empty (default) = Transform.position and "
-               "Transform.rotation.")
+    r.add<Networked>("Networked",
+                     "Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state "
+                     "and sends the "
+                     "fields listed here to the clients. Without a session it does nothing.",
+                     "Gameplay")
+        .field(
+            "fields", &Networked::fields,
+            "What travels: a list of \"Component.field\", a whole component (\"Health\" or \"Health.*\") or a field of "
+            "the entity's script instance (\"Script.score\"). Empty (default) = Transform.position and "
+            "Transform.rotation.")
         .field("rate", &Networked::rate, "1..120: how many times a second its changes are sent at most. Default 20.")
         .range(1, 120)
         .field("priority", &Networked::priority,
                "0.01..100: its share when the send budget does not fit everything; priority x time waiting x closeness "
                "decides who goes first. Default 1.")
         .range(0.01f, 100)
-        .field("owner", &Networked::owner,
-               "The peer that controls it: 0 (default) = the server. A client always receives what it owns, and only its "
-               "owner may make the remote calls on it that are limited to the owner.")
+        .field(
+            "owner", &Networked::owner,
+            "The peer that controls it: 0 (default) = the server. A client always receives what it owns, and only its "
+            "owner may make the remote calls on it that are limited to the owner.")
         .range(0, 65535)
         .enum_field("relevance", &Networked::relevance, {"distance", "team", "always", "owner"},
                     "Which clients get it: distance (default; near the client's own entities or its view point), team "
@@ -244,12 +244,14 @@ void register_networked_components(TypeRegistry& r) {
         .range(0, 10000000)
         .field("team", &Networked::team, "The team for relevance \"team\".")
         .range(0, 65535)
-        .field("interpolate", &Networked::interpolate,
-               "true (default): a client that does not own it moves it smoothly between the states it received, a little "
-               "behind the server. false: it takes each state as it arrives.")
-        .field("precision", &Networked::precision,
-               "Quantization steps by field, e.g. {\"Transform.position\": 0.01}; 0 = exact. Defaults: position and scale "
-               "1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact.");
+        .field(
+            "interpolate", &Networked::interpolate,
+            "true (default): a client that does not own it moves it smoothly between the states it received, a little "
+            "behind the server. false: it takes each state as it arrives.")
+        .field(
+            "precision", &Networked::precision,
+            "Quantization steps by field, e.g. {\"Transform.position\": 0.01}; 0 = exact. Defaults: position and scale "
+            "1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact.");
 }
 
 }  // namespace fa

@@ -1,4 +1,4 @@
-// The binary form replicated values travel in (docs/design/NETWORKING_REPLICATION.md, "Encoding"): bit-packed over
+// The binary form replicated values travel in (docs/design/NETWORK_REPLICATION.md, "Encoding"): bit-packed over
 // reflection, bounded, and versioned by a hash of the component schema. Everything that reads is meant for bytes from
 // another machine: a BitReader that runs past the end or meets a value outside its limits fails and stays failed.
 #pragma once
@@ -17,11 +17,11 @@
 
 namespace fa::net {
 
-inline constexpr std::size_t kMaxNetString = 4096;    // a string or resource path field
-inline constexpr std::size_t kMaxNetArray = 4096;     // elements of an array field
-inline constexpr std::size_t kMaxNetJson = 16384;     // bytes of a Json field or a script value
-inline constexpr std::size_t kMaxNetEntityId = 128;   // a stable id naming an entity
-inline constexpr std::size_t kMaxNetName = 64;        // a component or field name
+inline constexpr std::size_t kMaxNetString = 4096;   // a string or resource path field
+inline constexpr std::size_t kMaxNetArray = 4096;    // elements of an array field
+inline constexpr std::size_t kMaxNetJson = 16384;    // bytes of a Json field or a script value
+inline constexpr std::size_t kMaxNetEntityId = 128;  // a stable id naming an entity
+inline constexpr std::size_t kMaxNetName = 64;       // a component or field name
 
 class BitWriter {
 public:
@@ -32,7 +32,7 @@ public:
     void varint(std::int64_t v);
     void f32(float v);
     void f64(double v);
-    void str(std::string_view s);  // length + bytes
+    void str(std::string_view s);                                         // length + bytes
     void raw(std::span<const std::uint8_t> bytes, std::size_t bitCount);  // another writer's bits
     std::size_t bit_size() const { return bits_; }
     std::size_t byte_size() const { return bytes_.size(); }
@@ -76,7 +76,7 @@ struct NetRef {
 
 // A decoded value. Which member holds it follows from the field (NetField).
 struct NetValue {
-    std::vector<double> num;  // Float, Vec2..Rect, ArrayF32, ArrayI32, ArrayU8
+    std::vector<double> num;   // Float, Vec2..Rect, ArrayF32, ArrayI32, ArrayU8
     std::int64_t integer = 0;  // Bool, Int, Enum
     std::string text;          // String, Asset
     Json json;                 // Json fields and script fields
@@ -112,8 +112,8 @@ bool decode_layout(BitReader& in, std::vector<NetField>& out);
 // quantization, in name order.
 struct SchemaComponent {
     std::string name;
-    std::string signature;    // "field:kind,..."; empty when only the hash travelled
-    std::uint64_t hash = 0;   // of the signature
+    std::string signature;   // "field:kind,..."; empty when only the hash travelled
+    std::uint64_t hash = 0;  // of the signature
 };
 struct Schema {
     std::vector<SchemaComponent> components;  // sorted by name

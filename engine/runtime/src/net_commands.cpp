@@ -116,7 +116,8 @@ int whole_arg(const Json& a, const char* key, int fallback, int min, int max, co
     if (d < min || d != std::floor(d))
         throw CommandError("invalid_argument",
                            std::string(command) + ": " + key + ": " + describe_json_value(a[key]) +
-                               " is not a whole number from " + std::to_string(min) + " to " + std::to_string(max) + ".",
+                               " is not a whole number from " + std::to_string(min) + " to " + std::to_string(max) +
+                               ".",
                            std::string("Pass \"") + key + "\" in that range.");
     return static_cast<int>(d);
 }
@@ -136,20 +137,21 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
         {"net.host", "Makes this engine the server of a multiplayer session: its world is replicated to who joins.",
          "Listens on UDP. Only entities with a Networked component travel. Without `address` only this machine can "
          "connect (127.0.0.1); \"*\" listens on every address of the machine. Returns {role, addresses, publicKey}: a "
-         "client given the public key accepts no other server. Example: net.host {\"port\":7777,\"address\":\"*\"}"
-         FA_COMMAND_DETAILS
+         "client given the public key accepts no other server. Example: net.host "
+         "{\"port\":7777,\"address\":\"*\"}" FA_COMMAND_DETAILS
          "The server is the engine that runs the game: it simulates, and the clients are told. A new key is made each "
          "time. See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{
                "port":{"type":"integer","minimum":0,"maximum":65535,"description":"UDP port; default 7777, 0 takes a free one."},
                "address":{"type":"string","description":"Address to listen on; default 127.0.0.1 (this machine only), \"*\" every address."},
-               "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"How far from a client's entities an entity with relevance distance still travels; 0 is no limit."},
+               "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world."},
                "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
                "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
                "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."}}})"),
          false, "net"},
         [&engine, &I](const Json& a) {
-            check_args_known(a, {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"}, "net.host");
+            check_args_known(a, {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate"},
+                             "net.host");
             const u16 port = static_cast<u16>(whole_arg(a, "port", kDefaultPort, 0, 65535, "net.host"));
             const std::string where = text_arg(a, "address", "127.0.0.1", "net.host");
             std::vector<net::Address> addresses;
@@ -217,22 +219,23 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
             return Json::object({{"role", "client"}, {"server", server}});
         });
 
-    I.commands.add(
-        {"net.leave", "Ends the multiplayer session of this engine, as server or client.",
-         "Returns {left}: false when no session was running. A server's clients are disconnected. Example: net.leave {}",
-         parse_schema(R"({"type":"object","properties":{}})"), false, "net"},
-        [&engine](const Json& a) {
-            check_args_known(a, {}, "net.leave");
-            net::Replication* session = net::Replication::find(engine);
-            const bool running = session && session->role() != net::SessionRole::Off;
-            if (running) session->leave();
-            return Json::object({{"left", running}});
-        });
+    I.commands.add({"net.leave", "Ends the multiplayer session of this engine, as server or client.",
+                    "Returns {left}: false when no session was running. A server's clients are disconnected. Example: "
+                    "net.leave {}",
+                    parse_schema(R"({"type":"object","properties":{}})"), false, "net"},
+                   [&engine](const Json& a) {
+                       check_args_known(a, {}, "net.leave");
+                       net::Replication* session = net::Replication::find(engine);
+                       const bool running = session && session->role() != net::SessionRole::Off;
+                       if (running) session->leave();
+                       return Json::object({{"left", running}});
+                   });
 
     I.commands.add(
         {"net.info", "The multiplayer session: peers, replicated entities and the bytes each one and each field costs.",
          "Returns {role: \"off\"} without a session. A server: {role, tick, peers: [{id, joined, team, entities, "
-         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, bytes, "
+         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs}], entities: [{netId, id, owner, "
+         "bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, rttMs, delayTicks, "
          "entities: [{netId, id, owner, relevant, bytes}]}. Example: net.info {}" FA_COMMAND_DETAILS
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "

@@ -1,4 +1,4 @@
-// Replication of a game's world over the network (docs/MULTIPLAYER.md, docs/design/NETWORKING_REPLICATION.md): one
+// Replication of a game's world over the network (docs/MULTIPLAYER.md, docs/design/NETWORK_REPLICATION.md): one
 // engine, the server, owns the world; the others, its clients, are told what the entities with a `Networked` component
 // are doing. A session is made of transports (fa/platform/net/transport.h) somebody hands it, and runs on the game's
 // thread from the engine's own loop: nothing here is called every frame by the game.
@@ -90,7 +90,7 @@ public:
     Result<void> join(std::unique_ptr<Transport> transport);
     void leave(std::string_view reason = "left");
     bool joined() const;
-    std::uint32_t local_peer() const;  // 0 on the server
+    std::uint32_t local_peer() const;          // 0 on the server
     std::vector<std::uint32_t> peers() const;  // server: the clients that said hello, ascending
 
     // Server: entities (those with Networked.owner 0 are the server's) and what each client is interested in.

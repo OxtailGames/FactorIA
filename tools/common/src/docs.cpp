@@ -406,6 +406,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"modeling-voxels",
          "3D models made of cubes: voxel documents (*.voxel.json), the voxel.* commands, undo, glTF voxelising.",
          aud({kGameAi, kUser, kEngineDev})},
+        {"multiplayer", "Replicate a world: the Networked component, server and clients, net.host and net.join.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"music", "Music as data: song documents (*.song.json), stems and playback.", aud({kGameAi})},
         {"music-songs",
          "Music pages: the song document, notes, swing, instruments, the mixer, SoundFonts, layers and stems.",

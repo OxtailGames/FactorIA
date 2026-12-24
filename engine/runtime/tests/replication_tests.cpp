@@ -163,8 +163,7 @@ bool near(const Vec3& a, const Vec3& b) {
 
 double score(Node& node) {
     Json value;
-    auto r = node.engine.commands().call("script.eval",
-                                         Json::object({{"code", "world.find('hero').behaviour.score"}}));
+    auto r = node.engine.commands().call("script.eval", Json::object({{"code", "world.find('hero').behaviour.score"}}));
     INFO(r.error.dump());
     REQUIRE(r.ok);
     return r.result["value"].get<double>();

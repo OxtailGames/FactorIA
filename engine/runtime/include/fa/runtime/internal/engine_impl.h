@@ -415,7 +415,7 @@ struct Engine::Impl {
     std::vector<std::function<void()>> shutdownHooks;
     net::NetHub netHub;  // the real-time connections by name (Engine::net_hub, net.stats, net.simulate)
     std::string currentScene;
-    NetRoster netRoster;  // of the scene as it was loaded
+    NetRoster netRoster;                            // of the scene as it was loaded
     std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
@@ -582,8 +582,9 @@ void register_voxel_volume_commands(
 void register_timeofday_commands(Engine& engine,
                                  Engine::Impl& impl);                // timeofday_commands.cpp: timeofday.evaluate
 void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_commands.cpp: weather.covered
-void register_net_commands(Engine& engine, Engine::Impl& impl);      // net_commands.cpp: net.host, .join, .leave, .info, .stats, ...
-void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
+void register_net_commands(Engine& engine,
+                           Engine::Impl& impl);  // net_commands.cpp: net.host, .join, .leave, .info, .stats, ...
+void register_water_commands(Engine& engine, Engine::Impl& impl);  // water_commands.cpp: water.sample
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
 void register_ragdoll_play_commands(Engine& engine,

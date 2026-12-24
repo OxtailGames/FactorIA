@@ -1,5 +1,5 @@
 // The inside of a replication session (fa/runtime/replication.h): what net_session.cpp, net_server.cpp and
-// net_client.cpp share. The messages and their limits are described in docs/design/NETWORKING_REPLICATION.md.
+// net_client.cpp share. The messages and their limits are described in docs/design/NETWORK_REPLICATION.md.
 #pragma once
 
 #include <algorithm>
@@ -38,10 +38,10 @@ enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
 inline constexpr std::uint32_t kNetProtocol = 1;
-inline constexpr std::size_t kStatePacketBytes = 1100;          // fits a datagram: a lost fragment loses no more
-inline constexpr std::size_t kMaxClientMessage = 128u * 1024;   // anything longer from a client is hostile
-inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;   // a structural message is closed beyond this
-inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;        // a spawned entity tree as JSON text
+inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
+inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
+inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this
+inline constexpr std::size_t kMaxSpawnJson = 64u * 1024;       // a spawned entity tree as JSON text
 inline constexpr std::size_t kMaxLayouts = 4096;
 inline constexpr std::size_t kMaxRemotes = 65536;
 inline constexpr std::size_t kMaxInflight = 1024;

@@ -685,8 +685,8 @@ void send_state(State& s, Peer& peer, const View& view, int sendEvery) {
     });
 
     Transport& transport = *s.links[peer.link].transport;
-    std::size_t budget = server.options.maxBytesPerSecond * static_cast<std::size_t>(sendEvery) /
-                         static_cast<std::size_t>(rate);
+    std::size_t budget =
+        server.options.maxBytesPerSecond * static_cast<std::size_t>(sendEvery) / static_cast<std::size_t>(rate);
     const double pressure = transport.pressure(peer.remote);
     if (pressure > 0.5) budget /= 4;
     const auto stats = transport.stats(peer.remote);
@@ -815,7 +815,8 @@ void server_disconnected(State& s, std::size_t link, PeerId from) {
 
 void server_tick(State& s) {
     ServerState& server = *s.server;
-    const int sendEvery = std::max(1, s.tick_rate() / std::max(1, server.options.sendRate));
+    const int sendRate = std::max(1, server.options.sendRate);
+    const int sendEvery = std::max(1, (s.tick_rate() + sendRate - 1) / sendRate);  // never more often than asked
     if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0 || server.peers.empty()) return;
     std::vector<std::uint32_t> drop;
     for (auto& [id, peer] : server.peers)
@@ -896,10 +897,8 @@ Json server_info(State& s) {
                                          {"bytes", total},
                                          {"fields", std::move(fields)}}));
     }
-    return Json::object({{"role", "server"},
-                         {"tick", s.tick},
-                         {"peers", std::move(peers)},
-                         {"entities", std::move(entities)}});
+    return Json::object(
+        {{"role", "server"}, {"tick", s.tick}, {"peers", std::move(peers)}, {"entities", std::move(entities)}});
 }
 
 }  // namespace fa::net

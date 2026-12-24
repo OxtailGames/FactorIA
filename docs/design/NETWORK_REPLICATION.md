@@ -1,0 +1,92 @@
+# Replication: design and messages
+
+How the world of one engine reaches the others. Using it: [docs/MULTIPLAYER.md](../MULTIPLAYER.md). The transport under
+it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
+
+## Where the code is
+
+| File | What |
+|---|---|
+| `engine/scene/src/networked.cpp` | the `Networked` component, its names resolved against reflection, the scene roster |
+| `engine/scene/src/net_codec.cpp` | bit-packed values, field layouts, the component schema hash |
+| `engine/runtime/include/fa/runtime/replication.h` | the C++ API: session, calls, events |
+| `engine/runtime/src/net_session.cpp` | links, the engine hooks, remote calls |
+| `engine/runtime/src/net_server.cpp` | tracking, interest, baselines, budget |
+| `engine/runtime/src/net_client.cpp` | creating entities, interpolation |
+| `engine/runtime/src/net_commands.cpp` | `net.host`, `net.join`, `net.leave`, `net.info` |
+
+The engine calls a `SessionHooks` it owns (`fa/runtime/internal/net_hooks.h`): `receive` once a frame, `before_step` and
+`after_step` around each fixed step, `scene_loaded` before a new scene's scripts start. Without a session the pointer is
+null. The server sends after a step; the client writes what it was told before one, then its scripts and physics run
+(bodies marked `Networked::remote` follow their transforms). Interpolation writes components, on the client's fixed
+step, from the server ticks the packets carry: the wall clock only drives the transport.
+
+## Identity
+
+The net id is separate from `Entity`. When a scene loads, `collect_net_roster` lists its entities with `Networked` by
+stable id in byte order: they are 1..n on every machine, and a hash of the ids and what each replicates proves it. Spawned
+and streamed entities get numbers from n+1, given by the server. A reference to an entity travels as a net id, or as the
+stable id of a scene entity that is not replicated; one that is not known yet leaves the field as it was and is applied
+when the entity is there.
+
+## Encoding
+
+Values are bit-packed (`BitWriter`/`BitReader`). Integers are varints, quantized numbers are a varint of value / step,
+others 32-bit floats; enums are checked against their names; rotations are Euler degrees. A reader that runs past the
+end, meets NaN, an infinity or a count over its limit fails and stays failed. `Transform.position` is sent in absolute
+coordinates, so two machines with different floating origins agree.
+
+The **schema** is, per component, its serialized fields with their types, enum values and default steps, in name order,
+and a hash of that. A client sends the hashes; a server that finds a difference answers with its signature of the
+differing components, and the client says which field.
+
+A **layout** is the list of (component, field, step) of an entity's replicated fields. The server numbers the layouts it
+uses and tells a client each one once; values then travel as a mask and the values in layout order.
+
+## Messages
+
+Each starts with a type byte. Channel 0 carries what must arrive in order, channel 1 the state.
+
+| Message | From | Delivery | Content |
+|---|---|---|---|
+| `Hello` | client | reliable | magic, protocol, game version, component hashes |
+| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step |
+| `Reject` | server | reliable | why, signatures of up to 8 components |
+| `Ready` | client | reliable | generation, roster hash |
+| `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn` |
+| `State` | server | unreliable | sequence, tick, records: net id, layout, bit length, mask, values |
+| `Ack` | client | unreliable | newest sequence and a mask of the 64 before it |
+| `View` | client | unreliable, sequenced | a point of interest |
+| `Joined` | server | reliable | the client has the whole world |
+| `Call`, `ServerCall` | either | either | name, arguments as JSON text, the entity it is about |
+
+`generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
+entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
+a prefab path with the differences, or the whole tree as JSON.
+
+## Baselines and loss
+
+Per client and entity the server keeps, per field, the version it sent and the state packet that carried it. A version
+that differs from the entity's is sent again. A state packet that is not acknowledged within a few round trips marks its
+fields unsent, unless a newer packet carried them since. A client does not acknowledge a packet that names an entity or
+a layout it does not have yet. Structure travels reliably and needs none of this.
+
+A state packet stays under 1100 bytes, one datagram: a lost one loses nothing else. A record larger than that goes by
+itself, reliably. Each send has a byte budget (the client's share per second, a quarter of it when the transport's queue
+is half full, nothing when it is nearly full); candidates are ordered by priority x steps waiting x closeness, then net
+id, so the order is total and none starves.
+
+## Hostile input
+
+A client sends only `Hello`, `Ready`, `Ack`, `View` and `Call`, never state. A message of an impossible size, one that
+cannot be read, or one out of place counts against the peer, and 8 of them disconnect it. Calls are checked by the
+receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: paths stay inside
+the project, spawn JSON is at most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session`
+(`tools/fuzz/`).
+
+## What comes on top
+
+Scripts (`net.call`, events) register with `register_call` or `set_call_fallback` and listen with `add_listener`. A
+dedicated server calls `host`. Prediction and rollback need the client's own entities apart from the interpolated ones
+(`owner == local_peer()` takes states as they arrive today). Until rollback exists, whatever puts a world back in time
+must refuse with `rewind_refusal`.

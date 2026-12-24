@@ -340,6 +340,12 @@ Text lives in string tables, `locales/<language>.json`, and the engine shows the
   (tests, headless, `call`, `mcp`, replays) keeps `EngineConfig::date`: every source answers it with status `ok`. A test moves an
   invented device with `game.advanceClock` / `game.setDate` / `game.rebootClock`; each test starts without one.
 
+## Replication
+
+A server engine's world on its clients: the `Networked` component (`engine/scene`), its wire encoding (`engine/scene`,
+`net_codec`) and the session (`engine/runtime/src/net_*.cpp`), which the engine reaches through hooks around the fixed
+step. Design and messages: [NETWORK_REPLICATION.md](NETWORK_REPLICATION.md).
+
 ## Headless
 `HeadlessGpu` creates a window-less device: EGL (Linux; Mesa llvmpipe works
 without a GPU), Metal (macOS), D3D11 with WARP fallback (Windows). Used by

@@ -2000,7 +2000,7 @@ void Engine::shutdown() {
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
     I.netSession.reset();
-    I.netHub.clear();           // each connection tells its peer it is closing
+    I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued
     // are dropped. Other engines' jobs keep running: the pool joins its threads when the last engine stops it.
     {

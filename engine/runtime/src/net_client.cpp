@@ -297,8 +297,8 @@ bool on_despawn(State& s, BitReader& in) {
     World& world = s.world();
     auto it = c.remotes.find(netId);
     const bool listed = netId <= s.game.netRoster.ids.size();
-    const bool stays = it != c.remotes.end() ? it->second.kind == SpawnKind::Roster || it->second.kind == SpawnKind::ById
-                                             : listed;
+    const bool stays =
+        it != c.remotes.end() ? it->second.kind == SpawnKind::Roster || it->second.kind == SpawnKind::ById : listed;
     if (irrelevant && stays) {
         // A scene entity is not destroyed for being far: it is switched off until it matters again.
         Remote& r = c.remotes[netId];
@@ -593,16 +593,15 @@ Json client_info(State& s) {
                                          {"bytes", (r.bits + 7) / 8}}));
     }
     const auto stats = s.links.front().transport->stats(c.server);
-    return Json::object(
-        {{"role", "client"},
-         {"tick", s.tick},
-         {"joined", c.joined},
-         {"peer", c.localPeer},
-         {"stateBytes", c.stateBytes},
-         {"worldBytes", c.worldBytes},
-         {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
-         {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
-         {"entities", std::move(entities)}});
+    return Json::object({{"role", "client"},
+                         {"tick", s.tick},
+                         {"joined", c.joined},
+                         {"peer", c.localPeer},
+                         {"stateBytes", c.stateBytes},
+                         {"worldBytes", c.worldBytes},
+                         {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
+                         {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
+                         {"entities", std::move(entities)}});
 }
 
 }  // namespace fa::net

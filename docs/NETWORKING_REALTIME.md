@@ -5,9 +5,9 @@ connection stays open between a server and its clients, everything in it is encr
 that it arrives or so that it is never late. It uses no external library. For web requests and WebSocket connections see
 [NETWORKING.md](NETWORKING.md).
 
-**In this version it is C++ engine code.** Game scripts cannot open a connection, and nothing in the engine opens one by
-itself. What scripts and tools can use today are the two commands [below](#seeing-and-breaking-the-network), which act on
-the connections the engine holds (none, until some engine code adds one).
+**In this version it is C++ engine code.** Game scripts cannot open a connection. What uses it in the engine is
+[multiplayer replication](MULTIPLAYER.md), started by `net.host` or `net.join`. Tools also have the two commands
+[below](#seeing-and-breaking-the-network), which act on the connections the engine holds.
 
 This page: [what it gives](#what-it-gives) | [using it from C++](#using-it-from-c)
 | [seeing and breaking the network](#seeing-and-breaking-the-network) | [platforms](#platforms) | [limits](#limits).

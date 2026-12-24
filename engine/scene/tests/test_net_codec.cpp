@@ -121,15 +121,13 @@ TEST_CASE("net codec: a reference to an entity that is not known yet is not appl
     BoneAttachment from;
     from.target = hero;
     BitWriter w;
-    REQUIRE(encode_field(
-        w, target, &from, [](Entity) { return NetRef{7, {}}; }, DVec3{}, nullptr));
+    REQUIRE(encode_field(w, target, &from, [](Entity) { return NetRef{7, {}}; }, DVec3{}, nullptr));
     BitReader r(w.data());
     NetValue value;
     REQUIRE(decode_value(r, target, value));
     CHECK(value.ref.netId == 7);
     BoneAttachment to;
-    CHECK_FALSE(apply_field(
-        target, &to, value, [](const NetRef&, Entity&) { return false; }, DVec3{}));
+    CHECK_FALSE(apply_field(target, &to, value, [](const NetRef&, Entity&) { return false; }, DVec3{}));
     CHECK(to.target.is_null());
     CHECK(apply_field(
         target, &to, value,

@@ -18,7 +18,8 @@ class World;
 enum class NetRelevance : std::int32_t { Distance, Team, Always, Owner };
 
 struct Networked {
-    Json fields = Json::array();  // "Transform.position", "Health", "Health.*", "Script.score"; empty = the default pair
+    Json fields =
+        Json::array();  // "Transform.position", "Health", "Health.*", "Script.score"; empty = the default pair
     float rate = 20.0f;
     float priority = 1.0f;
     std::int32_t owner = 0;
