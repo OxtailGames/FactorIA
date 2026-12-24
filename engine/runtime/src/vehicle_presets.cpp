@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <set>
+#include <utility>
 
 #include "embedded_runtime_data.h"
 #include "fa/core/det_math.h"
@@ -24,9 +25,9 @@ double vehicle_tidy(double v) {
 namespace {
 
 struct Data {
-    std::vector<VehiclePreset> presets;
+    std::vector<VehiclePreset> presets, tracked;
     std::vector<VehicleFeel> feels;
-    std::vector<BoatPreset> boats;
+    std::vector<BoatPreset> boats, hovercraft;
 };
 
 Vec3 vec3_of(const Json& j) {
@@ -45,7 +46,8 @@ Data load_data() {
         auto parsed = parse_json(file.data, "vehicle_presets.json");
         FA_ASSERT(parsed.ok(), "engine/runtime/data/vehicle_presets.json is not valid JSON");
         const Json& root = parsed.value();
-        for (const Json& p : root.at("presets")) {
+        for (const auto& [list, into] : {std::pair{"presets", &out.presets}, std::pair{"tracked", &out.tracked}})
+            for (const Json& p : root.at(list)) {
             VehiclePreset v;
             v.name = p.at("name").get<std::string>();
             v.doc = p.at("doc").get<std::string>();
@@ -64,12 +66,14 @@ Data load_data() {
             for (const Json& b : n.at("boxes"))
                 v.boxes.push_back({b.at("name").get<std::string>(), vec3_of(b.at("size")), vec3_of(b.at("centre"))});
             v.fields = p.at("fields");
-            out.presets.push_back(std::move(v));
+            if (p.contains("tracks")) v.tracks = p.at("tracks");
+            into->push_back(std::move(v));
         }
         for (const Json& f : root.at("feels"))
             out.feels.push_back(
                 {f.at("name").get<std::string>(), f.at("doc").get<std::string>(), f.at("scale"), f.at("set")});
-        for (const Json& p : root.at("boats")) {
+        for (const auto& [list, into] : {std::pair{"boats", &out.boats}, std::pair{"hovercraft", &out.hovercraft}})
+            for (const Json& p : root.at(list)) {
             BoatPreset b;
             b.name = p.at("name").get<std::string>();
             b.doc = p.at("doc").get<std::string>();
@@ -84,7 +88,8 @@ Data load_data() {
             for (const Json& part : p.at("parts"))
                 b.parts.push_back(
                     {part.at("name").get<std::string>(), vec3_of(part.at("size")), vec3_of(part.at("centre"))});
-            out.boats.push_back(std::move(b));
+            if (p.contains("cushion")) b.cushion = p.at("cushion");
+            into->push_back(std::move(b));
         }
     }
     return out;
@@ -134,15 +139,19 @@ void times(const TypeInfo& type, Json& fields, const std::string& name, double f
 
 const std::vector<BoatPreset>& boat_presets() { return data().boats; }
 
+const std::vector<BoatPreset>& hover_presets() { return data().hovercraft; }
+
 const BoatPreset* find_boat_preset(std::string_view name) {
-    for (const BoatPreset& p : boat_presets())
-        if (p.name == name) return &p;
+    for (const auto* list : {&boat_presets(), &hover_presets()})
+        for (const BoatPreset& p : *list)
+            if (p.name == name) return &p;
     return nullptr;
 }
 
 std::vector<std::string> boat_preset_names() {
     std::vector<std::string> out;
-    for (const BoatPreset& p : boat_presets()) out.push_back(p.name);
+    for (const auto* list : {&boat_presets(), &hover_presets()})
+        for (const BoatPreset& p : *list) out.push_back(p.name);
     return out;
 }
 
@@ -150,9 +159,12 @@ const std::vector<VehiclePreset>& vehicle_presets() { return data().presets; }
 
 const std::vector<VehicleFeel>& vehicle_feels() { return data().feels; }
 
+const std::vector<VehiclePreset>& tracked_presets() { return data().tracked; }
+
 const VehiclePreset* find_vehicle_preset(std::string_view name) {
-    for (const VehiclePreset& p : vehicle_presets())
-        if (p.name == name) return &p;
+    for (const auto* list : {&vehicle_presets(), &tracked_presets()})
+        for (const VehiclePreset& p : *list)
+            if (p.name == name) return &p;
     return nullptr;
 }
 
@@ -164,7 +176,8 @@ const VehicleFeel* find_vehicle_feel(std::string_view name) {
 
 std::vector<std::string> vehicle_preset_names() {
     std::vector<std::string> out;
-    for (const VehiclePreset& p : vehicle_presets()) out.push_back(p.name);
+    for (const auto* list : {&vehicle_presets(), &tracked_presets()})
+        for (const VehiclePreset& p : *list) out.push_back(p.name);
     return out;
 }
 
@@ -185,11 +198,12 @@ VehicleTuning vehicle_tuning(const VehiclePreset& preset, const VehicleFeel& fee
     if (!(radiusRatio > 0.0) || !std::isfinite(radiusRatio)) radiusRatio = 1.0;
 
     std::set<std::string> vehicleNames, wheelNames;
-    for (const VehiclePreset& p : vehicle_presets()) {
-        for (const auto& [key, value] : p.fields.at("Vehicle").items()) vehicleNames.insert(key);
-        for (const char* part : {"Wheel", "frontWheel", "rearWheel"})
-            for (const auto& [key, value] : p.fields.at(part).items()) wheelNames.insert(key);
-    }
+    for (const auto* list : {&vehicle_presets(), &tracked_presets()})
+        for (const VehiclePreset& p : *list) {
+            for (const auto& [key, value] : p.fields.at("Vehicle").items()) vehicleNames.insert(key);
+            for (const char* part : {"Wheel", "frontWheel", "rearWheel"})
+                for (const auto& [key, value] : p.fields.at(part).items()) wheelNames.insert(key);
+        }
     for (const VehicleFeel& f : vehicle_feels())
         for (const auto& [key, value] : f.set.at("Vehicle").items()) vehicleNames.insert(key);
 

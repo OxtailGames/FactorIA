@@ -337,5 +337,91 @@
         {"name": "handlebar", "size": [0.65, 0.08, 0.04], "centre": [0, 1.0, -0.15]}
       ]
     }
+  ],
+  "tracked": [
+    {
+      "name": "tank",
+      "doc": "A tracked armoured vehicle of 30 t with six wheels a side: it climbs steps and 30 degree slopes and pivots on the spot.",
+      "nominal": {
+        "size": [3.3, 1.93, 5.8], "clearance": 0.47, "wheelRadius": 0.35, "wheelWidth": 0.45, "track": 2.8,
+        "axles": [-2.35, -1.41, -0.47, 0.47, 1.41, 2.35], "mass": 30000, "comHeight": 0.9, "frontWeight": 0.5,
+        "boxes": [
+          {"name": "chassis", "size": [2.2, 0.75, 5.6], "centre": [0, 0.85, 0]},
+          {"name": "fenders", "size": [3.3, 0.08, 5.8], "centre": [0, 1.23, 0]},
+          {"name": "turret", "size": [2.1, 0.65, 2.4], "centre": [0, 1.6, 0.35]},
+          {"name": "barrel", "size": [0.2, 0.2, 2.1], "centre": [0, 1.65, -1.9]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[800, 3000], [1400, 4200], [2000, 4000], [2600, 3000]],
+          "idleRpm": 700, "maxRpm": 2600, "engineInertia": 4, "engineBraking": 800, "transmission": "automatic",
+          "gears": [4.2, 2.4, 1.5, 1.0], "reverseRatio": 4.0, "finalDrive": 8, "shiftUpRpm": 2200,
+          "shiftDownRpm": 1100, "shiftTime": 0.3, "autoReverse": true, "clutchTorque": 9000, "drive": "all",
+          "frontShare": 0.5, "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3,
+          "rearDifferential": "open", "rearDiffPreload": 50, "rearDiffLock": 0.3, "maxSteerAngle": 30,
+          "highSpeedSteerAngle": 30, "steerFadeSpeed": 20, "steerRate": 120, "ackermann": 1, "dragArea": 5,
+          "downforceArea": 0, "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 20, "cast": "sphere", "suspensionTravel": 0.22, "suspensionFrequency": 1.8, "bumpDamping": 0.45,
+          "reboundDamping": 0.65, "bumpStop": 0.04, "handbrakeTorque": 6000, "tyre": "offroad", "tyreGrip": 1.1
+        },
+        "frontWheel": {"antiRoll": 20000, "brakeTorque": 6000},
+        "rearWheel": {"antiRoll": 20000, "brakeTorque": 6000}
+      },
+      "tracks": {"turnRate": 40, "lateralGrip": 0.9, "turnGrip": 0.45, "linkLength": 0.2, "thickness": 0.06}
+    },
+    {
+      "name": "excavator",
+      "doc": "The base of an excavator: 14 t on short tracks, a walking pace and tight turns. The arm is yours to add.",
+      "nominal": {
+        "size": [2.5, 2.75, 3.9], "clearance": 0.45, "wheelRadius": 0.32, "wheelWidth": 0.45, "track": 2.0,
+        "axles": [-1.35, -0.45, 0.45, 1.35], "mass": 14000, "comHeight": 0.9, "frontWeight": 0.5,
+        "boxes": [
+          {"name": "chassis", "size": [1.4, 0.45, 3.2], "centre": [0, 0.68, 0]},
+          {"name": "house", "size": [2.5, 1.0, 2.7], "centre": [0, 1.45, 0.4]},
+          {"name": "cabin", "size": [0.8, 0.8, 1.2], "centre": [-0.75, 2.35, -0.3]}
+        ]
+      },
+      "fields": {
+        "Vehicle": {
+          "torqueCurve": [[800, 500], [1400, 650], [2200, 500]],
+          "idleRpm": 800, "maxRpm": 2200, "engineInertia": 1.2, "engineBraking": 200, "transmission": "automatic",
+          "gears": [2.0, 1.0], "reverseRatio": 2.0, "finalDrive": 40, "shiftUpRpm": 1800, "shiftDownRpm": 900,
+          "shiftTime": 0.3, "autoReverse": true, "clutchTorque": 1400, "drive": "all", "frontShare": 0.5,
+          "frontDifferential": "open", "frontDiffPreload": 50, "frontDiffLock": 0.3, "rearDifferential": "open",
+          "rearDiffPreload": 50, "rearDiffLock": 0.3, "maxSteerAngle": 30, "highSpeedSteerAngle": 30,
+          "steerFadeSpeed": 20, "steerRate": 120, "ackermann": 1, "dragArea": 4, "downforceArea": 0,
+          "downforceBalance": 0.5
+        },
+        "Wheel": {
+          "inertia": 12, "cast": "sphere", "suspensionTravel": 0.14, "suspensionFrequency": 2.4, "bumpDamping": 0.5,
+          "reboundDamping": 0.7, "bumpStop": 0.03, "handbrakeTorque": 4000, "tyre": "offroad", "tyreGrip": 1.1
+        },
+        "frontWheel": {"antiRoll": 10000, "brakeTorque": 4000},
+        "rearWheel": {"antiRoll": 10000, "brakeTorque": 4000}
+      },
+      "tracks": {"turnRate": 25, "lateralGrip": 0.9, "turnGrip": 0.45, "linkLength": 0.18, "thickness": 0.06}
+    }
+  ],
+  "hovercraft": [
+    {
+      "name": "hovercraft",
+      "doc": "A light hovercraft, 4.6 m and 1200 kg: over land, water and the shore between, with a ducted fan that steers it.",
+      "size": [2.4, 1.3, 4.6], "mass": 1200, "draft": 0.25, "comHeight": 0.25,
+      "points": [[-0.45, 0, -0.45], [0.45, 0, -0.45], [-0.45, 0, 0.45], [0.45, 0, 0.45]],
+      "buoyancy": {"linearDrag": 0.5, "angularDrag": 4, "hullDrag": [2, 8, 1]},
+      "cushion": {"height": 0.35, "damping": 0.6, "maxSlope": 25, "sideDrag": 0.6, "yawDamping": 1.2},
+      "propellers": [
+        {"name": "fan", "at": [0, 0.75, 0.45], "fields": {"medium": "air", "maxThrust": 4500, "reverse": 0.3, "spoolTime": 1, "radius": 0.6, "zeroThrustSpeed": 40, "steerAngle": 14, "rudderArea": 0.6, "rudderAngle": 25}}
+      ],
+      "parts": [
+        {"name": "skirt", "size": [1, 0.22, 1], "centre": [0, 0.11, 0]},
+        {"name": "deck", "size": [0.9, 0.22, 0.92], "centre": [0, 0.33, 0]},
+        {"name": "cabin", "size": [0.55, 0.3, 0.3], "centre": [0, 0.59, -0.15]},
+        {"name": "fan duct", "size": [0.5, 0.55, 0.1], "centre": [0, 0.72, 0.45]}
+      ]
+    }
   ]
 }

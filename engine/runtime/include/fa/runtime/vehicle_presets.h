@@ -30,6 +30,7 @@ struct VehiclePreset {
     float hitchHeight = 0;  // height of the `hitch` entity at the back; 0 = none
     std::vector<VehicleBox> boxes;
     Json fields;  // {"Vehicle": {...}, "Wheel": {...}, "frontWheel": {...}, "rearWheel": {...}}
+    Json tracks;  // the Tracks fields of a tracked one; null for a wheeled one
 };
 
 struct VehicleFeel {
@@ -59,17 +60,20 @@ struct BoatPreset {
     std::vector<BoatUnit> propellers;
     std::vector<BoatUnit> sails;
     std::vector<VehicleBox> parts;  // the stand-in, sizes and centres as shares
+    Json cushion;                   // the HoverCushion fields of a hovercraft; null for a boat
 };
 
-const std::vector<BoatPreset>& boat_presets();
-const BoatPreset* find_boat_preset(std::string_view name);
-std::vector<std::string> boat_preset_names();
+const std::vector<BoatPreset>& boat_presets();  // the boats that float
+const std::vector<BoatPreset>& hover_presets();
+const BoatPreset* find_boat_preset(std::string_view name);  // a boat or a hovercraft
+std::vector<std::string> boat_preset_names();               // boats, then hovercraft
 
-const std::vector<VehiclePreset>& vehicle_presets();
+const std::vector<VehiclePreset>& vehicle_presets();  // the wheeled ones
+const std::vector<VehiclePreset>& tracked_presets();
 const std::vector<VehicleFeel>& vehicle_feels();
-const VehiclePreset* find_vehicle_preset(std::string_view name);
+const VehiclePreset* find_vehicle_preset(std::string_view name);  // wheeled or tracked
 const VehicleFeel* find_vehicle_feel(std::string_view name);
-std::vector<std::string> vehicle_preset_names();
+std::vector<std::string> vehicle_preset_names();  // wheeled, then tracked
 std::vector<std::string> vehicle_feel_names();
 
 // The values a preset and a feel give a vehicle whose body weighs `massRatio` times the preset's and whose wheels are

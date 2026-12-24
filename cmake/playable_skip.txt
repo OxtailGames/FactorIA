@@ -640,3 +640,5 @@ case: the joints inside a prefab join the entities of their own instance
 file: vehicle_trailer_bike_tests.cpp
 # vehicle_telemetry_tests.cpp: the telemetry and tune report of vehicles that drive with the 3D physics
 file: vehicle_telemetry_tests.cpp
+# vehicle_tracks_tests.cpp: tracked vehicles and hovercraft need the 3D physics
+file: vehicle_tracks_tests.cpp

@@ -26,6 +26,8 @@ namespace {
 constexpr float kMiddle = 0.05f;    // m from the middle across under which a wheel is under neither track
 constexpr float kPedal = 0.01f;     // a pedal or the stick under this is not pressed
 constexpr float kStanding = 0.5f;   // m/s under which `hold` brakes
+constexpr float kPivotHold = 3.0f;   // 1/s: how fast a drift while pivoting dies
+constexpr float kPivotMost = 0.2f;   // of its weight: the most the pivot holds with
 constexpr float kGoing = 1.0f;      // m/s from which `brake` steering brakes a side instead of pivoting
 constexpr float kBrakeSteer = 0.5f; // of the weight, what `brake` steering puts on the inner side at full lock
 constexpr int kMaxLinks = 400;      // of one track
@@ -39,7 +41,8 @@ struct Side {
     int count = 0;
 };
 
-void drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, std::span<WheelConstraint> wheels) {
+// Returns whether the vehicle is turning on the spot.
+bool drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, std::span<WheelConstraint> wheels) {
     const Entity chassis = wheels.front().chassis;
     const RigidBody3D* body = world.get<RigidBody3D>(chassis);
     const float mass = body && std::isfinite(body->mass) ? std::max(body->mass, 0.001f) : 1.0f;
@@ -55,6 +58,7 @@ void drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, st
         c.forward = {0.0f, 0.0f, -1.0f};
         c.lockPartner = kNullEntity;
         c.lockTorque = 0.0f;
+        c.lockSum = false;
         c.antiLockSlip = c.tractionSlip = 0.0f;
         drive += c.driveTorque;
         c.driveTorque = 0.0f;
@@ -70,9 +74,13 @@ void drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, st
         for (Vec2& p : c.tyre.lateral) p.y *= grip;
     }
     const int present = (sides[0].lead ? 1 : 0) + (sides[1].lead ? 1 : 0);
+    // Turning on the spot: the idling engine does not push, and the tracks run against each other at one speed.
+    const bool pivot =
+        std::fabs(steer) >= kPedal && v.throttle < kPedal && v.brake < kPedal && std::fabs(speed) < kGoing;
+    if (pivot) drive = 0.0f;
     for (const Side& s : sides)
         if (s.lead) s.lead->driveTorque = drive / static_cast<float>(present);
-    if (present < 2) return;
+    if (present < 2) return false;
 
     const float weight = mass * kVehicleGravity * radius;  // Nm: the weight at the radius of a wheel
     const bool steering = std::fabs(steer) >= kPedal;
@@ -89,9 +97,36 @@ void drive_tracks(const World& world, const Tracks& tracks, const Vehicle& v, st
         sides[0].lead->lockTorque = most > 0.0f ? most : weight;
         sides[0].lead->lockSpeed =
             track_wheel_difference(track_yaw_rate(steer, tracks.turnRate, std::fabs(speed)), width, wheel);
+        if (pivot) {
+            // The lock above holds the difference of the two speeds; this one holds their sum at nothing, or the
+            // vehicle walks off while it turns.
+            sides[1].lead->lockPartner = sides[0].lead->wheel;
+            sides[1].lead->lockTorque = sides[0].lead->lockTorque;
+            sides[1].lead->lockSum = true;
+        }
     }
     if (tracks.hold && !steering && v.throttle < kPedal && v.brake < kPedal && std::fabs(speed) < kStanding)
         for (const Side& s : sides) s.lead->brakeTorque += weight;
+    return pivot;
+}
+
+// Turning on the spot every link slides, and sliding friction does not resist a small drift of the whole vehicle (it
+// is as strong one way as the other): this takes the drift away, so the pivot stays where it is.
+void hold_pivot(const VehicleContext& context, Entity e, std::span<const WheelConstraint> wheels) {
+    const World& read = context.world;
+    const RigidBody3D* body = read.get<RigidBody3D>(e);
+    if (!body || !std::isfinite(body->mass)) return;
+    const bool grounded = std::any_of(wheels.begin(), wheels.end(), [&](const WheelConstraint& c) {
+        const Wheel* w = read.get<Wheel>(c.wheel);
+        return w && w->grounded;
+    });
+    if (!grounded) return;
+    const Vec3 up = normalize(read.world_matrix(e).transform_dir({0.0f, 1.0f, 0.0f}));
+    Vec3 push = (body->velocity - up * dot(body->velocity, up)) * (-kPivotHold);
+    const float most = kPivotMost * kVehicleGravity, asked = length(push);
+    if (!std::isfinite(asked)) return;
+    if (asked > most) push = push * (most / asked);
+    context.physics.apply_force(context.world, e, push * std::max(body->mass, 0.001f));
 }
 
 // ---- the track that is drawn ---------------------------------------------------------------------------------------------
@@ -275,7 +310,8 @@ public:
             const Tracks* tracks = read.get<Tracks>(e);
             const Vehicle* v = read.get<Vehicle>(e);
             if (!tracks || !v) continue;
-            drive_tracks(read, *tracks, *v, std::span(wheels).subspan(first, last - first));
+            const auto own = std::span(wheels).subspan(first, last - first);
+            if (drive_tracks(read, *tracks, *v, own)) hold_pivot(context, e, own);
             if (v->steerAssistActive) context.world.get<Vehicle>(e)->steerAssistActive = false;
         }
     }

@@ -53,6 +53,7 @@ bool sanitize(const WheelConstraint& in, WheelConstraint& out) {
     out.antiRollStiffness = bounded(in.antiRollStiffness, 1e12f);
     out.lockTorque = bounded(in.lockTorque, 1e9f);
     out.lockSpeed = bounded_signed(in.lockSpeed, kMaxSpin);
+    out.lockSum = in.lockSum;
     out.driveTorque = bounded_signed(in.driveTorque, 1e9f);
     out.brakeTorque = bounded(in.brakeTorque, 1e9f);
     out.inertia = clamp(finite_or(in.inertia, 1.0f), 1e-3f, 1e9f);
@@ -77,6 +78,7 @@ bool input_changed(const WheelConstraint& a, const WheelConstraint& b) {
     if (std::fabs(b.brakeTorque - a.brakeTorque) > 0.5f + 0.01f * a.brakeTorque) return true;
     if (std::fabs(b.angularSpeed) * b.radius > kWheelRest) return true;
     if (std::fabs(b.grip - a.grip) > 1e-3f || std::fabs(b.lockSpeed - a.lockSpeed) > 1e-3f) return true;
+    if (b.lockSum != a.lockSum) return true;
     if (length_sq(b.up - a.up) > 1e-6f || length_sq(b.forward - a.forward) > 1e-6f) return true;
     const Suspension &s = a.suspension, &t = b.suspension;
     return !same(a.anchor, b.anchor) || !same(a.radius, b.radius) || !same(a.restLength, b.restLength) ||
@@ -544,7 +546,7 @@ void Physics3D::wheel_differential(Wheel3D& w, float impulse, float h) {
         t.omega = lead.groupOmega;
     };
     move(w, -impulse);
-    move(other, impulse);
+    move(other, w.in.lockSum ? -impulse : impulse);
 }
 
 // The sub-step's iterations, before its motion, so a tyre that holds leaves no speed for the motion to carry.
@@ -646,8 +648,9 @@ void Physics3D::wheels_solve(float h) {
             const float theirs = other.spin == kNoBody ? other.in.inertia : wheels_[other.spin].groupInertia;
             const float reduced = mine * theirs / (mine + theirs);
             const float most = w.in.lockTorque * h;
-            const float apart = (w.spin == kNoBody ? w.omega : wheels_[w.spin].groupOmega) -
-                                (other.spin == kNoBody ? other.omega : wheels_[other.spin].groupOmega);
+            const float theirSpin = other.spin == kNoBody ? other.omega : wheels_[other.spin].groupOmega;
+            const float apart =
+                (w.spin == kNoBody ? w.omega : wheels_[w.spin].groupOmega) + (w.in.lockSum ? theirSpin : -theirSpin);
             const float wanted = clamp(w.lambdaL + (apart - w.in.lockSpeed) * reduced, -most, most);
             wheel_differential(w, wanted - w.lambdaL, h);
         }

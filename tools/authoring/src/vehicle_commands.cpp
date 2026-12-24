@@ -27,6 +27,7 @@
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/thrust.h"
+#include "fa/scene/tracks.h"
 #include "fa/scene/vehicle.h"
 #include "fa/scene/vehicle_math.h"
 #include "fa/scene/water.h"
@@ -1120,6 +1121,18 @@ Json transform(Vec3 position, Vec3 rotation = {0, 0, 0}, Vec3 scale = {1, 1, 1})
     return {{"position", numbers(position)}, {"rotation", numbers(rotation)}, {"scale", numbers(scale)}};
 }
 
+// The Tracks of a tracked preset, its links as big as the wheels are; a wheeled preset takes them off.
+void set_tracks(const World& world, Journal& j, const std::string& id, const VehiclePreset& preset, float radiusRatio) {
+    if (preset.tracks.is_null()) {
+        if (world.get<Tracks>(j.entity(id))) j.remove(id, "Tracks");
+        return;
+    }
+    Json tracks = preset.tracks;
+    for (const char* key : {"linkLength", "thickness"})
+        tracks[key] = tidy(tracks.value(key, 0.1) * double(radiusRatio));
+    j.set(id, "Tracks", tracks);
+}
+
 // Takes back what an earlier vehicle.create made, so the plan's view of the entity is the real one.
 void revert(Engine::Impl& I, Journal& j, const Request& r, const View& v) {
     if (r.entity.is_null()) return;
@@ -1280,6 +1293,7 @@ Built build(Engine::Impl& I, Journal& j, const Request& r, const View& v, const 
     vehicle["setup"] = setup;
     j.set(id, "Vehicle", vehicle);
     if (!out.effects.is_null()) j.set(id, "VehicleEffects", out.effects);
+    set_tracks(I.world, j, id, *r.preset, p.radiusRatio);
 
     int front = 1 << 30;
     for (const PlanWheel& pw : p.wheels) front = std::min(front, pw.slot.axle);
@@ -1670,8 +1684,10 @@ bool measure_entity(Engine::Impl& I, const Request& r, HullBox& box, std::vector
 
 Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
     auto given = [&](const char* key) { return a.contains(key) && !a[key].is_null(); };
-    if (given("feel")) refuse("/feel: a feel tunes wheeled vehicles, not a boat", "Leave it out.");
-    if (given("wheels")) refuse("/wheels: a boat has no wheels", "Leave it out.");
+    const bool hover = !preset.cushion.is_null();
+    const std::string kind = hover ? "hovercraft" : "boat";
+    if (given("feel")) refuse("/feel: a feel tunes wheeled vehicles, not a " + kind, "Leave it out.");
+    if (given("wheels")) refuse("/wheels: a " + kind + " has no wheels", "Leave it out.");
     if (given("dir")) refuse("/dir: a boat's model is used as it is, so no file is written", "Leave it out.");
     if (given("sounds") && a["sounds"] != false)
         refuse("/sounds: only wheeled vehicles get sounds made for them",
@@ -1811,7 +1827,8 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
         units.push_back({u.name, "Sail", at(u.at), std::move(fields)});
     }
     if (!w.any<Water>())
-        warnings.push_back("the scene has no Water, so the boat falls: add an entity with a Water component");
+        if (!hover)
+            warnings.push_back("the scene has no Water, so the boat falls: add an entity with a Water component");
 
     Json rows = Json::array();
     for (const Unit& u : units)
@@ -1855,7 +1872,8 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
                {"size", numbers(dims * (1.0f / unit))}});
         j.set(id, "Buoyancy", buoyancy);
         j.set(id, "Vehicle",
-              {{"kind", "boat"}, {"setup", {{"preset", preset.name}, {"mode", mode}, {"mass", tidy(mass)}}}});
+              {{"kind", kind}, {"setup", {{"preset", preset.name}, {"mode", mode}, {"mass", tidy(mass)}}}});
+        if (hover) j.set(id, "HoverCushion", preset.cushion);
         for (std::size_t i = 0; i < units.size(); ++i) {
             const Unit& u = units[i];
             made.push_back(j.spawn({{"name", u.name},
@@ -1879,8 +1897,10 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
             for (const VehicleBox& part : preset.parts) {
                 const bool sail = part.name == "canvas";
                 const bool wood = part.name == "mast" || part.name == "seat";
+                const bool dark = part.name == "skirt" || part.name == "fan duct";
                 const Json color = sail   ? Json::array({0.93, 0.92, 0.86, 1.0})
                                    : wood ? Json::array({0.45, 0.3, 0.17, 1.0})
+                                   : dark ? Json::array({0.12, 0.12, 0.13, 1.0})
                                           : Json::array({0.16, 0.36, 0.6, 1.0});
                 const Vec3 size{part.size.x * dims.x, part.size.y * dims.y, part.size.z * dims.z};
                 j.spawn({{"name", part.name},
@@ -1908,8 +1928,9 @@ Json vehicle_create(Engine::Impl& I, const Json& a) {
         if (const BoatPreset* boat = find_boat_preset(a["preset"].get<std::string>())) return boat_create(I, a, *boat);
     Request r = read_request(I, a);
     if (!r.entity.is_null())
-        if (const Vehicle* had = std::as_const(I.world).get<Vehicle>(r.entity); had && had->kind == VehicleKind::Boat)
-            refuse("'" + r.id + "' is a boat",
+        if (const Vehicle* had = std::as_const(I.world).get<Vehicle>(r.entity);
+            had && had->kind != VehicleKind::Wheeled)
+            refuse("'" + r.id + "' is a " + (had->kind == VehicleKind::Boat ? "boat" : "hovercraft"),
                    "Pass a boat preset (" + join(boat_preset_names(), ", ") + "), or remove its Vehicle first.");
     const View v = view_of(I, r);
     // What the first run was given stays, unless this one says otherwise.
@@ -2071,12 +2092,14 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     const Vehicle* vehicle = w.get<Vehicle>(e);
     if (!vehicle)
         refuse("'" + id + "' has no Vehicle", "Make it one with vehicle.create {\"entity\": \"" + id + "\"}.");
-    if (vehicle->kind == VehicleKind::Boat)
-        refuse("'" + id + "' is a boat: presets and feels tune wheeled vehicles",
-               "Set the fields of its Propeller, Sail and Buoyancy with scene.set_component.");
+    if (vehicle->kind != VehicleKind::Wheeled)
+        refuse("'" + id + "' is a " + (vehicle->kind == VehicleKind::Boat ? "boat" : "hovercraft") +
+                   ": presets and feels tune wheeled vehicles",
+               "Set the fields of its Propeller, Sail, Buoyancy and HoverCushion with scene.set_component.");
     if (a.contains("preset") && a["preset"].is_string() && find_boat_preset(a["preset"].get<std::string>()))
-        refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat, and '" + id + "' has wheels",
-               "Make a boat with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
+        refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat or hovercraft, and '" + id +
+                   "' has wheels",
+               "Make one with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
     const Json setup = vehicle->setup.is_object() ? vehicle->setup : Json::object();
     auto text = [&](const Json& from, const char* key) {
         return from.contains(key) && from[key].is_string() ? from[key].get<std::string>() : std::string();
@@ -2206,6 +2229,9 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
     Journal j(I);
     try {
         for (const auto& [who, what] : sets) j.set(who, what.first, what.second);
+        // Another preset puts its tracks on or takes them off; the same one again leaves yours as they are.
+        if (preset->name != text(setup, "preset"))
+            set_tracks(w, j, id, *preset, wheelRadius / preset->wheelRadius);
     } catch (const CommandError&) {
         j.roll_back();
         throw;
@@ -2240,7 +2266,7 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one."},
                "model":{"type":"string","description":"A .glb/.gltf of the project with the wheels as objects of their own. It is read, never changed."},
-               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; or a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki."},
+               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; tracked: tank or excavator; a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki; or hovercraft (made as a boat is, with a HoverCushion)."},
                "feel":{"type":"string","description":"arcade, balanced (default) or simulation."},
                "wheels":{"type":"array","items":{"type":"string"},"description":"Names of the parts (model nodes or child entities) that are wheels, instead of finding them."},
                "forward":{"type":"string","enum":["+x","-x","+z","-z"],"description":"The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it."},
@@ -2264,7 +2290,7 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          "[\"gears\"]}" FA_COMMAND_DETAILS "",
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a Vehicle."},
-               "preset":{"type":"string","description":"cityCar, sportsCar, offRoad, van, lorry, motorbike or kart. Default: the one applied before."},
+               "preset":{"type":"string","description":"cityCar, sportsCar, offRoad, van, lorry, motorbike, kart, tank or excavator. Default: the one applied before."},
                "feel":{"type":"string","description":"arcade, balanced or simulation. Default: the one applied before."},
                "keep":{"type":"array","items":{"type":"string"},"description":"Fields to leave as they are: \"tyreGrip\", or \"Vehicle.gears\" / \"Wheel.antiRoll\"."},
                "dryRun":{"type":"boolean","description":"Only say what it would change."}}})"),
