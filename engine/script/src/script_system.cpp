@@ -1326,9 +1326,9 @@ bool ScriptSystem::Impl::init(ScriptHost& h, std::string* error) {
         const std::uint64_t capacity = memoryBytes + memoryBytes / 2 + (16u << 20);
         arena = ScriptArena::create(static_cast<std::size_t>(std::min<std::uint64_t>(capacity, SIZE_MAX / 2)));
         // The system gave less address space than the scripts may use: a game that asked for no snapshots keeps its memory.
-        const bool small = arena && arena->capacity() < memoryBytes;
-        if (small && !snapshotsWanted) arena.reset();
-        if (small && snapshotsWanted)
+        const bool shortOfRoom = arena && arena->capacity() < memoryBytes;
+        if (shortOfRoom && !snapshotsWanted) arena.reset();
+        if (shortOfRoom && snapshotsWanted)
             log(LogLevel::Warn, "script",
                 "the script heap can only grow to " + std::to_string(arena->capacity() >> 20) +
                     " MB: the system has no room for the project's limit in one piece "

@@ -303,7 +303,10 @@ void Physics3D::hash_state(StateHasher& out) const {
         out.add(w.groundCenter, w.groundRot[0], w.groundRot[1], w.groundRot[2]);
         out.add(w.out.grounded, w.out.ground, w.out.point, w.out.normal, w.out.compression, w.out.load);
         out.add(w.out.slipRatio, w.out.slipAngle, w.out.angularSpeed, w.out.longitudinal, w.out.lateral, w.out.force);
+        out.add(w.out.antiLock, w.out.traction);
         out.add(w.in.driveTorque, w.in.brakeTorque, w.in.angularSpeed, w.in.anchor, w.in.forward);
+        // (the group a wheel turns with, its inertia and its spin are worked out again in every step from these)
+        out.add(w.lock, w.spin, w.in.lockSpeed, w.in.lockSum, w.in.spinPartner, w.in.antiLockSlip, w.in.tractionSlip);
     }
     for (const auto& [wheel, chassis] : wheelSeen_) out.add(wheel, chassis);
     for (const std::uint64_t e : wheeledBodies_) out.add(e);

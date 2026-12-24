@@ -274,22 +274,26 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
                   "springImp stallTime stepped sumL sumP swing1 swing2 swingB swingGap swingImp swingJ swingK swingOn "
                   "t1 t2 target translation twistAxis twistCos twistK twistLowImp twistLower twistOn twistU "
                   "twistUpImp twistUpper type upImp upper useLimits useMotor wantedLength wokeTarget");
-    check_members("Physics3D::Wheel3D", body_of(three, "Wheel3D"),
-                  "cast chassis chassisEntity damping entity f ground groundCenter groundRot hit in input key kf kn ks "
-                  "lambdaF lambdaL lambdaN lambdaS live lock muLat muLong n next omega omegaFree out partner "
-                  "planeNormal planePoint ra rb s siblings slopeLat slopeLong spring sumForce sumLat sumLoad sumLong "
-                  "usable vgf vgs warmGround x");
+    check_members(
+        "Physics3D::Wheel3D", body_of(three, "Wheel3D"),
+        "antiLock cast chassis chassisEntity damping entity f ground groundCenter groundRot groupBrake groupFree "
+        "groupInertia groupOmega groupReaction hit in input key kf kn ks lambdaF lambdaL lambdaN lambdaS live "
+        "lock muLat muLong n next omega omegaFree out partner planeNormal planePoint ra rb s siblings "
+        "slopeLat slopeLong spin spring sumForce sumLat sumLoad sumLong traction usable vgf vgs warmGround x");
     check_members("Physics3D::NavState", body_of(three, "NavState"),
                   "attempted baked cfg e error grid id linkSig links linksResolved obstacleSig position sig stale "
                   "stats");
 
     const std::string wheels = code_of("include/fa/physics/wheels.h");
-    check_members("WheelConstraint", body_of(wheels, "WheelConstraint"),
-                  "anchor angularSpeed antiRollPartner antiRollStiffness brakeTorque cast chassis driveTorque forward "
-                  "grip inertia lockPartner lockTorque nominalLoad radius restLength suspension tyre up wheel");
-    check_members("WheelState", body_of(wheels, "WheelState"),
-                  "angularSpeed chassis compression force ground grounded lateral load longitudinal normal point "
-                  "slipAngle slipRatio wheel");
+    check_members(
+        "WheelConstraint", body_of(wheels, "WheelConstraint"),
+        "anchor angularSpeed antiLockSlip antiRollPartner antiRollStiffness brakeTorque cast chassis driveTorque "
+        "forward grip inertia lockPartner lockSpeed lockSum lockTorque nominalLoad radius restLength "
+        "spinPartner suspension tractionSlip tyre up wheel");
+    check_members(
+        "WheelState", body_of(wheels, "WheelState"),
+        "angularSpeed antiLock chassis compression force ground grounded lateral load longitudinal normal point "
+        "slipAngle slipRatio traction wheel");
     check_members("VoxelShape", body_of(internal, "VoxelShape"),
                   "bvhBuilds chunks data epoch problem rebuilds seen volumeId whole");
     check_members("ShapeData", body_of(code_of("src/shape3d.h"), "ShapeData"),
