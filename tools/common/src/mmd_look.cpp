@@ -102,7 +102,7 @@ struct Builder {
         // The folder's path ends in a separator, so that "model-other" is not inside "model".
         std::string inside = root;
         if (!inside.empty() && inside.back() != '/' && inside.back() != '\\')
-            inside += static_cast<char>(stdfs::path::preferred_separator);
+            inside += '/';  // path_to_utf8 writes '/' on every system
         if (ec || !real.starts_with(inside)) return std::nullopt;
         return at;
     }

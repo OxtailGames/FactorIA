@@ -17,12 +17,7 @@
 #include "gpu/device.h"
 
 #if defined(SOKOL_D3D11)
-#define WIN32_LEAN_AND_MEAN
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#include <d3dcompiler.h>  // the D3DCOMPILE_* flag values only: D3DCompile itself is loaded below
+#include "gpu/d3d_compile_win32.h"  // D3DCompile itself is loaded below
 #endif
 
 namespace stdfs = std::filesystem;
@@ -46,22 +41,23 @@ bool engine_caches_here() {
 #if defined(SOKOL_D3D11)
 // D3DCompile is loaded from d3dcompiler_47.dll (no import library, no header of the compiler needed), from System32 only
 // (fa/core/dll_search.h): a copy next to the game or in the current folder is never used.
-using PD3DCompile = HRESULT(WINAPI*)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
-                                     UINT, UINT, ID3DBlob**, ID3DBlob**);
 // The flags the engine compiles with: the ones sokol_gfx uses for D3D11 when shader_debugging is off, plus
 // PREFER_FLOW_CONTROL: without
 // it d3dcompiler_47 flattens the branches of the 3D lighting into one straight line and, on some programs (a custom material
 // whose lighting() walks the lights and then reads the shadow of one), recurses until its stack overflows and the process
-// dies (fxc /O3 crashes the same way; /Gfp is this flag). The cache key names them.
+// dies (fxc /O3 crashes the same way; /Gfp is this flag). It is not enough for every program: gpu::d3d_compile stops the overflows
+// that remain. The cache key names them.
 constexpr UINT kCompileFlags =
     D3DCOMPILE_PACK_MATRIX_COLUMN_MAJOR | D3DCOMPILE_OPTIMIZATION_LEVEL3 | D3DCOMPILE_PREFER_FLOW_CONTROL;
 constexpr const char* kCompileFlagsText = "column_major+O3+flow";
 
+constexpr const char* kCompilerOverflow = "D3DCompile ran out of stack";
+
 bool d3d_compile_stage(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>& out, std::string& error) {
     static std::string loadError;
     static HMODULE dll = static_cast<HMODULE>(load_system_library("d3dcompiler_47.dll", &loadError));
-    static PD3DCompile compile =
-        dll ? reinterpret_cast<PD3DCompile>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
+    static gpu::D3dCompileFn compile =
+        dll ? reinterpret_cast<gpu::D3dCompileFn>(reinterpret_cast<void*>(GetProcAddress(dll, "D3DCompile"))) : nullptr;
     if (!compile) {
         // One sentence per literal, so the formatter never cuts a phrase ("Windows N or KN edition") in two.
         error = dll ? "d3dcompiler_47.dll has no D3DCompile"
@@ -74,14 +70,14 @@ bool d3d_compile_stage(const gpu::ShaderFunction& fn, std::vector<std::uint8_t>&
     }
     ID3DBlob* code = nullptr;
     ID3DBlob* messages = nullptr;
-    const HRESULT hr = compile(fn.source, strlen(fn.source), fn.d3d11Filepath, nullptr, nullptr,
-                               fn.entry ? fn.entry : "main", fn.d3d11Target, kCompileFlags, 0, &code, &messages);
+    const HRESULT hr = gpu::d3d_compile(compile, fn.source, fn.d3d11Filepath, fn.entry ? fn.entry : "main",
+                                        fn.d3d11Target, kCompileFlags, &code, &messages);
     if (messages)
         messages
             ->Release();  // warnings: the device shows them when it compiles; here a failure falls back to the device, which reports it
     if (FAILED(hr) || !code) {
         if (code) code->Release();
-        error = "D3DCompile failed";
+        error = hr == gpu::kD3dCompileOverflow ? kCompilerOverflow : "D3DCompile failed";
         return false;
     }
     const auto* p = static_cast<const std::uint8_t*>(code->GetBufferPointer());
@@ -249,13 +245,25 @@ gpu::Shader make_shader_via(gpu::Backend backend, const gpu::ShaderDesc& desc, c
         const Stage stages[] = {{&copy.vertexFunc, &vs, "vs"},
                                 {&copy.fragmentFunc, &fsb, "fs"},
                                 {d3d12 ? &copy.computeFunc : nullptr, &csb, "cs"}};
+        bool overflowed = false;
+        const StageCompiler compileStage = [&](const gpu::ShaderFunction& fn, std::vector<std::uint8_t>& out,
+                                               std::string& error) {
+            const bool ok = d3d_compile_stage(fn, out, error);
+            if (!ok && error == kCompilerOverflow) overflowed = true;
+            return ok;
+        };
         for (const Stage& st : stages) {
             if (!st.fn || st.fn->bytecode.ptr || !st.fn->source)
                 continue;  // given as bytecode already, or no such stage
             std::string error;
             const bool made = cached ? cached_stage_bytecode(fs::cache_dir() / "shaders", keyBase, st.name, *st.fn,
-                                                             d3d_compile_stage, *st.bytes, g_stats)
-                                     : d3d_compile_stage(*st.fn, *st.bytes, error);
+                                                             compileStage, *st.bytes, g_stats)
+                                     : compileStage(*st.fn, *st.bytes, error);
+            if (!made && overflowed) {
+                // The backend would compile the same text on this thread and overflow it: it gets one that fails with a message.
+                st.fn->source = "#error the HLSL compiler ran out of stack on this shader (make it simpler)\n";
+                break;
+            }
             if (!made) {
                 viaCache = false;  // the backend compiles it and reports what is wrong
                 break;
