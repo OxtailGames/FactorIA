@@ -3,7 +3,9 @@
 
 #include "fa/core/strings.h"
 #include "fa/scene/components_world.h"
+#include "fa/scene/components.h"
 #include "net_internal.h"
+#include "net_predict.h"
 
 namespace fa::net {
 
@@ -370,6 +372,7 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
         ent.kind = SpawnKind::Full;
         ent.spawnTick = ~0ull;
     }
+    server.predicted = 0;
     for (auto& [netId, ent] : server.entities) {
         Networked* n = world.get<Networked>(ent.e);
         const EntityInfo* info = world.get<EntityInfo>(ent.e);
@@ -405,6 +408,8 @@ void scan(State& s, std::vector<std::uint32_t>& destroyed, std::vector<std::uint
             ent.owner = n->owner;
             ent.team = n->team;
             ent.interpolate = n->interpolate;
+            ent.predict = n->predict;
+            server.predicted += ent.predict ? 1 : 0;
         } else if (ent.layout == 0) {
             ent.layout = intern_layout(server, {});
         }
@@ -1001,6 +1006,9 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
             return;
         }
         case Msg::Call: return on_call(s, *peer, in);
+        case Msg::Input:
+            if (!server_input(s, *peer, in)) violation(s, *peer, "input that cannot be read");
+            return;
         default: return violation(s, *peer, "a message a client does not send");
     }
 }
@@ -1143,9 +1151,11 @@ void server_tick(State& s) {
         if (!peer.ready) continue;
         take_losses(s, peer, sendEvery);
         const View view = view_of(s, peer, radius);
+        server_spawn_keys(s, peer);  // ahead of the spawns, on the same ordered channel
         const bool waiting = send_structure(s, peer, view, destroyed, unloaded, detached);
         server_flush_calls(s, peer, true);
         send_state(s, peer, view, sendEvery);
+        server_input_ack(s, peer);
         if (!peer.joined && !waiting) {
             peer.joined = true;
             BitWriter out;
@@ -1172,6 +1182,8 @@ void server_scene_loaded(State& s) {
     server.nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
     for (auto& [id, peer] : server.peers) {
         if (!peer.hello) continue;
+        peer.spawnKeys.clear();
+        peer.predictedSpawns.clear();
         // Calls made before the change go first: their entities are of the scene the client still has.
         for (const PendingCall& call : peer.calls) {
             if (call.replicated && call.netId == 0) continue;  // its entity never reached the client, and is gone
@@ -1182,6 +1194,44 @@ void server_scene_loaded(State& s) {
             send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
         }
         send_welcome(s, peer);
+    }
+}
+
+void write_predicted(State& s, Peer& peer, BitWriter& out) {
+    ServerState& server = *s.server;
+    World& world = s.world();
+    std::vector<ServerEntity*> list;
+    if (server.predicted > 0)
+        for (auto& [netId, ent] : server.entities)
+            if (ent.predict && ent.owner == static_cast<std::int32_t>(peer.id) && world.alive(ent.e) &&
+                list.size() < kMaxAckEntities)
+                list.push_back(&ent);
+    std::erase_if(peer.predictedSpawns, [&](std::uint32_t netId) {
+        const auto it = server.entities.find(netId);
+        if (it == server.entities.end() || !world.alive(it->second.e)) return true;
+        if (it->second.owner != static_cast<std::int32_t>(peer.id) && list.size() < kMaxAckEntities)
+            list.push_back(&it->second);
+        return false;
+    });
+    out.varuint(list.size());
+    const PeerEntity none;
+    for (ServerEntity* ent : list) {
+        encode(s, *ent);
+        std::uint64_t mask = 0;
+        const BitWriter body = values_body(*ent, none, true, mask);
+        out.varuint(ent->netId);
+        out.varuint(ent->layout);
+        out.varuint(body.bit_size());
+        out.raw(body.data(), body.bit_size());
+        const RigidBody2D* flat = world.get<RigidBody2D>(ent->e);
+        const RigidBody3D* solid = flat ? nullptr : world.get<RigidBody3D>(ent->e);
+        out.bits(flat ? 2u : solid ? 3u : 0u, 2);
+        if (flat)
+            for (const float v : {flat->velocity.x, flat->velocity.y, flat->angularVelocity}) out.f32(v);
+        if (solid)
+            for (const float v : {solid->velocity.x, solid->velocity.y, solid->velocity.z, solid->angularVelocity.x,
+                                  solid->angularVelocity.y, solid->angularVelocity.z})
+                out.f32(v);
     }
 }
 
@@ -1201,6 +1251,9 @@ Json server_info(State& s) {
                                       {"worldBytes", p.worldBytes},
                                       {"resentFields", p.resentFields},
                                       {"refusedCalls", p.refusedCalls},
+                                      {"inputUnderruns", p.input ? p.input->underruns : 0},
+                                      {"inputLate", p.input ? p.input->late : 0},
+                                      {"inputSkipped", p.input ? p.input->skipped : 0},
                                       {"violations", p.violations},
                                       {"ackMs", std::round(p.rtt * 1000.0 / s.tick_rate())}}));
     }

@@ -1,0 +1,608 @@
+#include "net_predict.h"
+
+#include <chrono>
+
+#include "fa/scene/components.h"
+#include "fa/scene/interpolation.h"
+#include "fa/scene/networked.h"
+#include "fa/script/script.h"
+
+namespace fa::net {
+
+namespace {
+
+constexpr std::size_t kMaxProvisional = 128;
+constexpr std::uint64_t kConfirmSteps = 90;  // a provisional entity the server has not named this long after goes
+
+std::uint8_t read_velocity(const World& world, Entity e, std::array<float, 6>& out) {
+    if (const RigidBody2D* b = world.get<RigidBody2D>(e)) {
+        out = {b->velocity.x, b->velocity.y, b->angularVelocity, 0, 0, 0};
+        return 2;
+    }
+    if (const RigidBody3D* b = world.get<RigidBody3D>(e)) {
+        out = {b->velocity.x,        b->velocity.y,        b->velocity.z,
+               b->angularVelocity.x, b->angularVelocity.y, b->angularVelocity.z};
+        return 3;
+    }
+    return 0;
+}
+
+void write_velocity(World& world, Entity e, std::uint8_t dimensions, const std::array<float, 6>& v) {
+    if (dimensions == 2) {
+        if (RigidBody2D* b = world.get<RigidBody2D>(e)) {
+            b->velocity = {v[0], v[1]};
+            b->angularVelocity = v[2];
+        }
+    } else if (dimensions == 3) {
+        if (RigidBody3D* b = world.get<RigidBody3D>(e)) {
+            b->velocity = {v[0], v[1], v[2]};
+            b->angularVelocity = {v[3], v[4], v[5]};
+        }
+    }
+}
+
+bool close(double a, double b, double tolerance) {
+    return std::abs(a - b) <= std::max(tolerance, 1e-4 * std::max(1.0, std::abs(a)));
+}
+
+// Json values with numbers that may differ in their last digits.
+bool alike(const Json& a, const Json& b, double tolerance) {
+    if (a.is_number() && b.is_number()) return close(a.get<double>(), b.get<double>(), tolerance);
+    if (a.is_array() && b.is_array() && a.size() == b.size()) {
+        for (std::size_t i = 0; i < a.size(); ++i)
+            if (!alike(a[i], b[i], tolerance)) return false;
+        return true;
+    }
+    if (a.is_object() && b.is_object() && a.size() == b.size()) {
+        for (auto it = a.begin(); it != a.end(); ++it) {
+            const auto other = b.find(it.key());
+            if (other == b.end() || !alike(it.value(), *other, tolerance)) return false;
+        }
+        return true;
+    }
+    return a == b;
+}
+
+Peer* peer_of(ServerState& server, std::int32_t owner) {
+    if (owner <= 0) return nullptr;
+    const auto it = server.peers.find(static_cast<std::uint32_t>(owner));
+    return it != server.peers.end() ? &it->second : nullptr;
+}
+
+}  // namespace
+
+const Networked* networked_of(const World& world, Entity e) {
+    for (int depth = 0; depth < 64 && e != kNullEntity && world.alive(e); ++depth, e = world.parent(e))
+        if (const Networked* n = world.get<Networked>(e)) return n;
+    return nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Server.
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool server_input(Replication::State& s, Peer& peer, BitReader& in) {
+    const std::uint32_t hash = static_cast<std::uint32_t>(in.bits(32));
+    const std::uint64_t first = in.count(kMaxInputSeq);
+    const std::uint64_t n = in.count(kInputFrames);
+    if (!in.ok() || first == 0 || n == 0) return false;
+    if (!peer.joined) return true;
+    if (!peer.input) peer.input = std::make_shared<PeerInput>(s.game.input, s.game.input.action_names());
+    PeerInput& input = *peer.input;
+    if (hash != input.hash) {
+        if (!s.server->warnedActions)
+            FA_WARN("net",
+                    "peer {} has other input actions than this server: its input is ignored (factoria.json \"input\" "
+                    "has to be the same on both)",
+                    peer.id);
+        s.server->warnedActions = true;
+        return true;
+    }
+    InputState frames[2];
+    for (std::uint64_t i = 0; i < n; ++i) {
+        InputState& frame = frames[i & 1];
+        if (!decode_input(in, frame, i ? &frames[(i ^ 1) & 1] : nullptr, input.actions)) return false;
+        input.receive(first + i, frame);
+    }
+    return true;
+}
+
+void server_input_step(Replication::State& s) {
+    for (auto& [id, peer] : s.server->peers)
+        if (peer.input) peer.input->step();
+}
+
+void server_input_ack(Replication::State& s, Peer& peer) {
+    if (!peer.input || !peer.input->started || peer.input->used == 0) return;
+    const PeerInput& input = *peer.input;
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::InputAck));
+    out.varuint(input.used);
+    out.varint(static_cast<std::int64_t>(input.newest) - static_cast<std::int64_t>(input.used));
+    write_predicted(s, peer, out);
+    s.send(s.links[peer.link], peer.remote, out, Delivery::Unreliable, kStateChannel);
+}
+
+void server_spawn_keys(Replication::State& s, Peer& peer) {
+    if (peer.spawnKeys.empty()) return;
+    World& world = s.world();
+    ServerState& server = *s.server;
+    std::vector<std::pair<std::uint32_t, SpawnKey>> told;
+    std::erase_if(peer.spawnKeys, [&](const SpawnKey& k) {
+        if (!world.alive(k.e)) return true;
+        const auto it = server.byEntity.find(k.e.bits());
+        if (it == server.byEntity.end()) return false;  // not tracked yet
+        told.emplace_back(it->second, k);
+        return true;
+    });
+    if (told.empty()) return;
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::SpawnKeys));
+    out.varuint(told.size());
+    for (const auto& [netId, k] : told) {
+        out.varuint(netId);
+        out.varuint(k.seq);
+        out.varuint(k.ordinal);
+        out.varuint(k.spawner);
+        if (const Networked* n = world.get<Networked>(k.e);
+            n && n->predict && peer.predictedSpawns.size() < kMaxAckEntities)
+            peer.predictedSpawns.push_back(netId);
+    }
+    s.send(s.links[peer.link], peer.remote, out, Delivery::ReliableOrdered, kWorldChannel);
+}
+
+void server_spawned(Replication::State& s, Entity e, Entity by) {
+    World& world = s.world();
+    const Networked* n = networked_of(world, by);
+    if (!n || !n->predict || !world.alive(e) || !world.has<Networked>(e)) return;
+    Peer* peer = peer_of(*s.server, n->owner);
+    if (!peer || !peer->input || peer->input->used == 0 || peer->spawnKeys.size() >= kMaxProvisional) return;
+    if (peer->spawnSeq != peer->input->used) {
+        peer->spawnSeq = peer->input->used;
+        peer->spawnOrdinal = 0;
+    }
+    peer->spawnKeys.push_back({peer->spawnSeq, peer->spawnOrdinal++, n->netId, e});
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Client.
+// ---------------------------------------------------------------------------------------------------------------------
+
+struct ClientPrediction::FrameState {
+    ClientState mirror;  // as it was before the frame, on the frames with a snapshot
+    std::uint64_t tick = 0;
+    std::vector<std::vector<std::uint8_t>> packets;  // the server's messages the frame handled, in order
+    std::size_t count = 0;                           // how many of `packets` are this frame's
+};
+
+ClientPrediction::ClientPrediction(Replication::State& s) : s_(s), history_(s.game) {}
+
+ClientPrediction::FrameState& ClientPrediction::frame_state(HistoryFrame& f) {
+    if (!f.state) f.state = std::make_shared<FrameState>();
+    return *static_cast<FrameState*>(f.state.get());
+}
+
+std::uint64_t ClientPrediction::max_replay() const {
+    return static_cast<std::uint64_t>(std::lround(kReplaySeconds * s_.tick_rate()));
+}
+
+void ClientPrediction::frame_starts(double dt, int steps) {
+    ClientState& c = *s_.client;
+    World& world = s_.world();
+    // What was made ahead of the server and never confirmed goes away.
+    if (c.input)
+        std::erase_if(c.provisional, [&](const SpawnKey& k) {
+            if (k.seq + kConfirmSteps > c.input->acked) return false;
+            if (world.alive(k.e)) world.destroy(k.e);
+            return true;
+        });
+    if (!c.predicting || c.unpredictable) {
+        history_.clear();
+        pending_ = 0;
+        return;
+    }
+    bool streamed = false;
+    world.each<StreamedWorld>([&](Entity, StreamedWorld& w) { streamed = streamed || w.enabled; });
+    if (streamed) {
+        c.unpredictable = true;
+        FA_WARN("net", "a streamed world cannot be taken back: Networked.predict does nothing here");
+        return;
+    }
+    if (const std::uint64_t seq = std::exchange(pending_, 0); seq != 0) correct(seq);
+    HistoryFrame* f = history_.begin(dt, steps, max_replay() + FrameHistory::kCaptureEvery);
+    if (!f) return;
+    FrameState& state = frame_state(*f);
+    state.count = 0;
+    if (f->shot) {
+        state.mirror = *s_.client;
+        state.tick = s_.tick;
+    }
+}
+
+void ClientPrediction::frame_input() { history_.input_sampled(); }
+
+void ClientPrediction::scene_loaded() {
+    if (replaying()) return;  // the history ends by itself: its frames are of another scene
+    history_.clear();
+    pending_ = 0;
+    offsets_.clear();
+    for (Record& r : mine_) r.seq = 0;
+    for (TruthRecord& r : truth_) r.seq = 0;
+}
+
+void ClientPrediction::packet(std::span<const std::uint8_t> data) {
+    HistoryFrame* f = history_.current();
+    if (!f || history_.replaying() || data.empty() || data[0] == static_cast<std::uint8_t>(Msg::InputAck)) return;
+    FrameState& state = frame_state(*f);
+    if (state.count == state.packets.size()) state.packets.emplace_back();
+    state.packets[state.count++].assign(data.begin(), data.end());
+}
+
+void ClientPrediction::replay_packets() {
+    HistoryFrame* f = history_.current();
+    if (!f) return;
+    const FrameState& state = frame_state(*f);
+    for (std::size_t i = 0; i < state.count; ++i) client_message(s_, state.packets[i]);
+}
+
+int ClientPrediction::adjust_steps(int steps) {
+    ClientInput* input = s_.client->input.get();
+    if (!input || steps <= 0 || input->adjust == 0) return steps;
+    if (input->adjust > 0) {
+        --input->adjust;
+        ++input->added;
+        return steps + 1;
+    }
+    ++input->adjust;
+    ++input->removed;
+    return steps - 1;
+}
+
+void ClientPrediction::before_step() {
+    ClientState& c = *s_.client;
+    if (!c.ready || !c.owns) return;
+    if (!c.input) c.input = std::make_shared<ClientInput>(s_.game.input, s_.game.input.action_names());
+    ClientInput& input = *c.input;
+    const std::uint64_t seq = s_.game.fixedStep + 1;
+    InputSlot& slot = input.slots[seq % kInputSlots];
+    if (!replaying() || slot.seq != seq) {
+        if (!replaying() && input.newest >= seq) {  // the game was taken back by other means: a new numbering
+            for (InputSlot& other : input.slots) other.seq = 0;
+            input.acked = 0;
+        }
+        s_.game.input.read_state(slot.state, input.names);
+        slot.seq = seq;
+        input.newest = seq;
+    }
+    input.devices.write_state(slot.state);
+    if (replaying()) return;
+    // Everything the server has not said it used, again: a lost packet costs nothing.
+    const std::uint64_t oldest = std::max(input.acked + 1, seq >= kInputFrames ? seq - kInputFrames + 1 : 1);
+    std::uint64_t first = seq;
+    while (first > oldest && input.slots[(first - 1) % kInputSlots].seq == first - 1) --first;
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::Input));
+    out.bits(input.hash, 32);
+    out.varuint(first);
+    out.varuint(seq - first + 1);
+    const InputState* previous = nullptr;
+    for (std::uint64_t q = first; q <= seq; ++q) {
+        const InputState& state = input.slots[q % kInputSlots].state;
+        encode_input(out, state, previous);
+        previous = &state;
+    }
+    s_.send(s_.links.front(), c.server, out, Delivery::Unreliable, kStateChannel);
+}
+
+bool ClientPrediction::read_state_of(Entity e, const Remote& r, State1& out) {
+    World& world = s_.world();
+    const EntityToRef refs = [&world](Entity to) {
+        const Networked* n = world.get<Networked>(to);
+        return n && n->netId != 0 ? NetRef{n->netId, {}} : NetRef{0, world.id_of(to)};
+    };
+    const DVec3 origin = world.parent(e) == kNullEntity ? world.origin() : DVec3{};
+    out.netId = r.netId;
+    out.layout = r.layout;
+    out.body.clear();
+    BitWriter value;
+    std::string why;
+    for (const NetField& field : r.fields) {
+        value.clear();
+        bool ok = false;
+        if (field.script()) {
+            Json json;
+            if (s_.game.scripts.instance_field(e, field.name, json))
+                ok = encode_script_value(value, json, field.step, &why);
+        } else if (const void* component = world.get(e, *field.type)) {
+            ok = encode_field(value, field, component, refs, origin, &why);
+        }
+        out.body.flag(ok);
+        if (ok) out.body.raw(value.data(), value.bit_size());
+    }
+    out.dimensions = read_velocity(world, e, out.velocity);
+    return true;
+}
+
+bool ClientPrediction::differs(const Truth& truth, const State1& mine) {
+    const Remote& r = s_.client->remotes.at(truth.netId);
+    BitReader in(mine.body.data());
+    for (std::size_t i = 0; i < r.fields.size(); ++i) {
+        const bool present = in.flag();
+        NetValue value;
+        if (present && !decode_value(in, r.fields[i], value)) return true;
+        if (i >= truth.present.size() || !truth.present[i]) continue;
+        if (!present) return true;
+        const NetValue& theirs = truth.values[i];
+        const double tolerance = 1.5 * r.fields[i].step;
+        if (theirs.num.size() != value.num.size()) return true;
+        for (std::size_t k = 0; k < value.num.size(); ++k)
+            if (!close(theirs.num[k], value.num[k], tolerance)) return true;
+        if (theirs.integer != value.integer || theirs.text != value.text || !(theirs.ref == value.ref) ||
+            !alike(theirs.json, value.json, tolerance))
+            return true;
+    }
+    if (truth.dimensions != mine.dimensions) return false;
+    for (std::size_t k = 0; k < truth.velocity.size(); ++k)
+        if (std::abs(truth.velocity[k] - mine.velocity[k]) > (k < static_cast<std::size_t>(truth.dimensions) ? 0.05f : 0.5f))
+            return true;
+    return false;
+}
+
+bool ClientPrediction::on_input_ack(BitReader& in) {
+    ClientState& c = *s_.client;
+    const std::uint64_t used = in.count(kMaxInputSeq);
+    const std::int64_t margin = in.varint();
+    const std::uint64_t n = in.count(kMaxAckEntities);
+    if (!in.ok() || used == 0) return false;
+    if (!c.input || used > c.input->newest) return true;  // of a numbering that is gone
+    if (used <= c.input->acked) return true;              // late
+    c.input->acked = used;
+    margin_ = static_cast<int>(std::clamp<std::int64_t>(margin, -100, 100));
+    c.input->margin(margin_);
+    TruthRecord& record = truth_[used % kInputSlots];
+    record.seq = used;
+    record.entities.resize(static_cast<std::size_t>(n));
+    for (Truth& truth : record.entities) {
+        truth.netId = static_cast<std::uint32_t>(in.count(0xffffffffu));
+        truth.layout = static_cast<std::uint32_t>(in.count(kMaxLayouts));
+        const std::uint64_t length = in.varuint();
+        if (!in.ok() || length > in.remaining_bits()) return false;
+        const auto it = c.remotes.find(truth.netId);
+        if (it == c.remotes.end() || it->second.layout != truth.layout) {
+            for (std::uint64_t left = length; left > 0;) {
+                const int take = static_cast<int>(std::min<std::uint64_t>(left, 64));
+                in.bits(take);
+                left -= static_cast<std::uint64_t>(take);
+            }
+            truth.netId = 0;
+        } else {
+            const std::vector<NetField>& fields = it->second.fields;
+            const std::size_t before = in.remaining_bits();
+            truth.present.assign(fields.size(), 0);
+            truth.values.resize(fields.size());
+            for (std::uint8_t& present : truth.present) present = in.flag() ? 1 : 0;
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                truth.values[i] = NetValue{};
+                if (!truth.present[i]) continue;
+                if (!decode_value(in, fields[i], truth.values[i])) return false;
+                if (!truth.values[i].refused.empty()) truth.present[i] = 0;
+            }
+            if (before - in.remaining_bits() != length) return false;
+        }
+        truth.dimensions = static_cast<std::uint8_t>(in.bits(2));
+        if (truth.dimensions == 1) return false;
+        truth.velocity = {};
+        const int floats = truth.dimensions == 2 ? 3 : truth.dimensions == 3 ? 6 : 0;
+        for (int k = 0; k < floats; ++k) truth.velocity[static_cast<std::size_t>(k)] = in.f32();
+    }
+    if (!in.ok()) return false;
+
+    const Record& mine = mine_[used % kInputSlots];
+    if (mine.seq != used) return true;
+    for (const Truth& truth : record.entities) {
+        if (truth.netId == 0) continue;
+        for (std::size_t i = 0; i < mine.count; ++i) {
+            const State1& state = mine.entities[i];
+            if (state.netId != truth.netId || state.layout != truth.layout) continue;
+            if (differs(truth, state)) pending_ = pending_ == 0 ? used : std::min(pending_, used);
+        }
+    }
+    return true;
+}
+
+void ClientPrediction::write_truth(const TruthRecord& record) {
+    ClientState& c = *s_.client;
+    World& world = s_.world();
+    const RefToEntity refs = [this](const NetRef& ref, Entity& out) {
+        out = find_ref_of(s_, ref);
+        return out != kNullEntity || ref.null();
+    };
+    for (const Truth& truth : record.entities) {
+        const auto it = truth.netId != 0 ? c.remotes.find(truth.netId) : c.remotes.end();
+        if (it == c.remotes.end()) continue;
+        const Remote& r = it->second;
+        if (!r.predicted || r.layout != truth.layout || !world.alive(r.e)) continue;
+        const DVec3 origin = world.parent(r.e) == kNullEntity ? world.origin() : DVec3{};
+        for (std::size_t i = 0; i < r.fields.size() && i < truth.present.size(); ++i) {
+            if (!truth.present[i]) continue;
+            const NetField& field = r.fields[i];
+            if (field.script())
+                s_.game.scripts.set_instance_field(r.e, field.name, truth.values[i].json);
+            else if (void* component = world.get(r.e, *field.type))
+                apply_field(field, component, truth.values[i], refs, origin);
+        }
+        write_velocity(world, r.e, truth.dimensions, truth.velocity);
+    }
+}
+
+void ClientPrediction::after_step() {
+    ClientState& c = *s_.client;
+    if (!c.predicting) return;
+    World& world = s_.world();
+    const std::uint64_t seq = s_.game.fixedStep + 1;
+    if (replaying() && truth_[seq % kInputSlots].seq == seq) write_truth(truth_[seq % kInputSlots]);
+    Record& record = mine_[seq % kInputSlots];
+    record.seq = seq;
+    record.count = 0;
+    for (const auto& [netId, r] : c.remotes) {
+        if (!r.predicted || !world.alive(r.e) || record.count >= kMaxAckEntities) continue;
+        if (record.count == record.entities.size()) record.entities.emplace_back();
+        read_state_of(r.e, r, record.entities[record.count++]);
+    }
+}
+
+Vec3 ClientPrediction::drawn_position(Entity e) const {
+    const World& world = s_.world();
+    if (const Transform* pose = s_.world().interp().pose_of(e)) return pose->position;
+    if (const auto it = offsets_.find(e.bits()); it != offsets_.end())
+        if (const Transform* t = world.get<Transform>(e)) return t->position + it->second;
+    const Transform* t = world.get<Transform>(e);
+    return t ? t->position : Vec3{};
+}
+
+void ClientPrediction::correct(std::uint64_t seq) {
+    ClientState& c = *s_.client;
+    World& world = s_.world();
+    const TruthRecord& truth = truth_[seq % kInputSlots];
+    const std::uint64_t now = s_.game.fixedStep;
+    if (truth.seq != seq || now < seq) return;
+    // A step from before the history began (prediction just started) has nothing to be compared with: a later one will.
+    if (now - seq <= max_replay() && !history_.reaches(seq - 1)) return;
+    ++corrections_;
+    recent_.push_back(now);
+    while (!recent_.empty() && recent_.front() + static_cast<std::uint64_t>(s_.tick_rate()) < now) recent_.pop_front();
+
+    std::vector<std::pair<Entity, Vec3>> drawn;
+    for (const auto& [netId, r] : c.remotes)
+        if (r.predicted && world.alive(r.e)) drawn.emplace_back(r.e, drawn_position(r.e));
+    const auto start = std::chrono::steady_clock::now();
+    bool replayed = false;
+    if (now - seq <= max_replay() && now >= backoffUntil_ && history_.reaches(seq - 1)) {
+        s_.game.scripts.set_net_live(true);
+        replayed = history_.replay(
+            seq - 1,
+            [&](HistoryFrame& f) {
+                const FrameState& state = frame_state(f);
+                *s_.client = state.mirror;
+                s_.tick = state.tick;
+                replayed_ += now - f.step;
+            },
+            [&](HistoryFrame& f, bool captured) {
+                if (!captured) return;
+                FrameState& state = frame_state(f);
+                state.mirror = *s_.client;
+                state.tick = s_.tick;
+            });
+        s_.game.scripts.set_net_live(false);
+    }
+    if (!replayed) {
+        ++snaps_;
+        write_truth(truth);
+    }
+    lastMs_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    if (lastMs_ > kBudgetMs) backoffUntil_ = now + static_cast<std::uint64_t>(s_.tick_rate()) / 2;
+
+    for (const auto& [e, before] : drawn) {
+        const Transform* t = world.alive(e) ? world.get<Transform>(e) : nullptr;
+        const Vec3 off = t ? before - t->position : Vec3{};
+        const float far2 = off.x * off.x + off.y * off.y + off.z * off.z;
+        if (t && far2 > 1e-8f && far2 <= kSnapDistance * kSnapDistance)
+            offsets_[e.bits()] = off;
+        else
+            offsets_.erase(e.bits());
+    }
+}
+
+void ClientPrediction::drawn(double dt) {
+    World& world = s_.world();
+    const float keep = static_cast<float>(std::exp(-std::max(0.0, dt) / kFadeSeconds));
+    for (auto it = offsets_.begin(); it != offsets_.end();) {
+        const Entity e = Entity::from_bits(it->first);
+        Vec3& off = it->second;
+        off = {off.x * keep, off.y * keep, off.z * keep};
+        if (!world.alive(e) || off.x * off.x + off.y * off.y + off.z * off.z < 1e-6f) {
+            it = offsets_.erase(it);
+            continue;
+        }
+        interp_offset(world, e, off);
+        ++it;
+    }
+}
+
+bool ClientPrediction::on_spawn_keys(BitReader& in) {
+    ClientState& c = *s_.client;
+    const std::uint64_t n = in.count(kMaxProvisional);
+    for (std::uint64_t i = 0; i < n && in.ok(); ++i) {
+        const std::uint32_t netId = static_cast<std::uint32_t>(in.count(0xffffffffu));
+        SpawnKey key;
+        key.seq = in.count(kMaxInputSeq);
+        key.ordinal = static_cast<std::uint32_t>(in.count(0xffffffffu));
+        key.spawner = static_cast<std::uint32_t>(in.count(0xffffffffu));
+        if (c.spawnKeys.size() >= kMaxProvisional) c.spawnKeys.erase(c.spawnKeys.begin());
+        c.spawnKeys[netId] = key;
+    }
+    return in.ok();
+}
+
+bool ClientPrediction::predicts(Entity e) const {
+    const ClientState& c = *s_.client;
+    if (!c.predicting) return false;
+    const Networked* n = networked_of(s_.world(), e);
+    if (!n || !n->predict || n->remote) return false;
+    if (n->netId != 0) return true;
+    return std::any_of(c.provisional.begin(), c.provisional.end(),
+                       [&](const SpawnKey& k) { return k.e != kNullEntity && s_.world().get<Networked>(k.e) == n; });
+}
+
+void ClientPrediction::spawned(Entity e, Entity by) {
+    ClientState& c = *s_.client;
+    World& world = s_.world();
+    if (!predicts(by) || !world.alive(e) || !world.has<Networked>(e) || c.provisional.size() >= kMaxProvisional) return;
+    const std::uint64_t seq = s_.game.fixedStep + 1;
+    if (c.spawnSeq != seq) {
+        c.spawnSeq = seq;
+        c.spawnOrdinal = 0;
+    }
+    const Networked* n = networked_of(world, by);
+    c.provisional.push_back({seq, c.spawnOrdinal++, n ? n->netId : 0, e});
+}
+
+Entity ClientPrediction::adopt(std::uint32_t netId) {
+    ClientState& c = *s_.client;
+    const auto key = c.spawnKeys.find(netId);
+    if (key == c.spawnKeys.end()) return kNullEntity;
+    const SpawnKey wanted = key->second;
+    c.spawnKeys.erase(key);
+    for (auto it = c.provisional.begin(); it != c.provisional.end(); ++it) {
+        if (it->seq != wanted.seq || it->ordinal != wanted.ordinal || it->spawner != wanted.spawner) continue;
+        const Entity e = it->e;
+        c.provisional.erase(it);
+        return s_.world().alive(e) ? e : kNullEntity;
+    }
+    return kNullEntity;
+}
+
+Json ClientPrediction::info() const {
+    const ClientState& c = *s_.client;
+    std::size_t entities = 0;
+    for (const auto& [netId, r] : c.remotes) entities += r.predicted ? 1 : 0;
+    std::size_t lately = 0;
+    for (const std::uint64_t step : recent_)
+        lately += step + static_cast<std::uint64_t>(s_.tick_rate()) >= s_.game.fixedStep ? 1 : 0;
+    Json out = Json::object({{"entities", entities},
+                             {"corrections", corrections_},
+                             {"correctionsPerSecond", lately},
+                             {"snapped", snaps_},
+                             {"stepsReplayed", replayed_},
+                             {"lastMs", std::round(lastMs_ * 100) / 100},
+                             {"historyKB", history_.bytes() / 1024},
+                             {"provisional", c.provisional.size()}});
+    if (c.input) {
+        out["inputMargin"] = margin_;
+        out["stepsAdded"] = c.input->added;
+        out["stepsRemoved"] = c.input->removed;
+    }
+    return out;
+}
+
+}  // namespace fa::net

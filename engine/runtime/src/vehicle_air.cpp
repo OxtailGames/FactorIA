@@ -504,11 +504,11 @@ void AirFamily::before_step(const VehicleContext& context, std::vector<WheelCons
     for (std::size_t i = 0; i < found.size(); ++i) {
         const Entity e = found[i].first;
         if (i > 0 && found[i - 1].first == e) continue;
-        if (Aircraft* a = world.get<Aircraft>(e)) read_pilot(context.input, *a);
+        if (Aircraft* a = world.get<Aircraft>(e)) read_pilot(context.inputs.of(e), *a);
         const Vehicle* v = read.get<Vehicle>(e);
         if (v && v->kind == VehicleKind::Wheeled && !carries_thrust(read, e) &&
             !any_wheel(read, parts_of(read, e), false))
-            vehicle_read_inputs(context.input, *world.get<Vehicle>(e));
+            vehicle_read_inputs(context.inputs.of(e), *world.get<Vehicle>(e));
     }
     if (!(dt > 0.0f)) return;
 

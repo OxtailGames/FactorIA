@@ -1,4 +1,5 @@
 #include "fa/platform/input.h"
+#include "fa/platform/input_state.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1628,6 +1629,125 @@ std::vector<std::string> Input::action_names() const {
     return names;
 }
 
+// ------------------------------------------------------------------------------------------------ another machine's devices ---
+void InputState::clear_edges() {
+    for (Action& a : actions) a.pressed = a.released = false;
+    for (Finger& f : fingers) f.pressed = false;
+    keysPressed.reset();
+    keysReleased.reset();
+    mousePressed = mouseReleased = 0;
+    dx = dy = wheel = 0;
+}
+
+namespace {
+std::int32_t pointer_units(float v) {
+    if (!std::isfinite(v)) return 0;
+    const double u = std::round(static_cast<double>(v) * InputState::kUnits);
+    return static_cast<std::int32_t>(std::clamp(u, -double(InputState::kMaxPointer), double(InputState::kMaxPointer)));
+}
+}  // namespace
+
+void Input::read_state(InputState& out, const std::vector<std::string>& actions) const {
+    out.actions.resize(std::min(actions.size(), InputState::kMaxActions));
+    for (std::size_t i = 0; i < out.actions.size(); ++i) {
+        InputState::Action& a = out.actions[i];
+        const float v = action_value(actions[i]);  // not a number reads as not pressed
+        a.value = static_cast<std::uint8_t>(std::lround((v > 0.0f ? std::min(v, 1.0f) : 0.0f) * 255.0f));
+        a.pressed = action_pressed(actions[i]);
+        a.released = action_released(actions[i]);
+    }
+    for (std::size_t k = 0; k < out.keys.size(); ++k) {
+        out.keys[k] = key_down(static_cast<Key>(k));
+        out.keysPressed[k] = key_pressed(static_cast<Key>(k));
+        out.keysReleased[k] = key_released(static_cast<Key>(k));
+    }
+    out.mouse = out.mousePressed = out.mouseReleased = 0;
+    for (std::size_t b = 0; b < static_cast<std::size_t>(MouseButton::Count); ++b) {
+        const auto button = static_cast<MouseButton>(b);
+        const auto bit = static_cast<std::uint8_t>(1u << b);
+        if (mouse_down(button)) out.mouse |= bit;
+        if (mouse_pressed(button)) out.mousePressed |= bit;
+        if (mouse_released(button)) out.mouseReleased |= bit;
+    }
+    const Vec2 p = mouse_position(), d = mouse_delta();
+    out.x = pointer_units(p.x);
+    out.y = pointer_units(p.y);
+    out.dx = pointer_units(d.x);
+    out.dy = pointer_units(d.y);
+    out.wheel = pointer_units(mouse_wheel());
+    out.fingers.clear();
+    const auto add = [&](const Touch& t) {
+        if (out.fingers.size() < InputState::kMaxFingers)
+            out.fingers.push_back({static_cast<std::uint32_t>(t.id), pointer_units(t.position.x),
+                                   pointer_units(t.position.y), touch_pressed(t)});
+    };
+    for (const Touch& t : touches_) add(t);
+    for (const Touch& t : endedTouches_)
+        if (touch_pressed(t)) add(t);
+}
+
+void Input::make_framed(const std::vector<std::string>& actions) {
+    observer_ = nullptr;  // nothing that happens to this object is an event of this machine
+    release_all();
+    discard_pending_edges();
+    framed_ = true;
+    overrides_.clear();
+    padEvents_.clear();
+    playableEvents_.clear();
+    rumbleLog_.clear();
+    vibrations_.clear();
+    for (Pad& pad : pads_) pad = Pad();
+    touches_.clear();
+    endedTouches_.clear();
+    keys_.fill(false);
+    mouse_buttons_.fill(false);
+    framedIndex_.clear();
+    for (std::size_t i = 0; i < std::min(actions.size(), InputState::kMaxActions); ++i) framedIndex_[actions[i]] = i;
+    framedActions_.assign(framedIndex_.size(), {});
+    write_state(InputState{});
+}
+
+const std::pair<std::uint8_t, std::uint8_t>* Input::framed_action(std::string_view action) const {
+    const auto it = framedIndex_.find(std::string(action));
+    return it == framedIndex_.end() || it->second >= framedActions_.size() ? nullptr : &framedActions_[it->second];
+}
+
+void Input::write_state(const InputState& state) {
+    if (!framed_) return;
+    for (std::size_t i = 0; i < framedActions_.size(); ++i) {
+        const InputState::Action a = i < state.actions.size() ? state.actions[i] : InputState::Action{};
+        framedActions_[i] = {a.value, static_cast<std::uint8_t>((a.pressed ? 1 : 0) | (a.released ? 2 : 0))};
+    }
+    for (std::size_t k = 0; k < keys_.size(); ++k) keys_[k] = state.keys[k];
+    for (std::size_t b = 0; b < mouse_buttons_.size(); ++b) mouse_buttons_[b] = (state.mouse >> b) & 1u;
+    constexpr float unit = 1.0f / InputState::kUnits;
+    mouse_ = {static_cast<float>(state.x) * unit, static_cast<float>(state.y) * unit};
+    for (Layer& l : layers_) {
+        for (std::size_t k = 0; k < keys_.size(); ++k) {
+            l.keyPressed[k] = state.keysPressed[k];
+            l.keyReleased[k] = state.keysReleased[k];
+            l.prevKeys[k] = state.keysReleased[k] || (state.keys[k] && !state.keysPressed[k]);
+        }
+        for (std::size_t b = 0; b < mouse_buttons_.size(); ++b) {
+            l.mousePressed[b] = (state.mousePressed >> b) & 1u;
+            l.mouseReleased[b] = (state.mouseReleased >> b) & 1u;
+            l.prevMouse[b] = l.mouseReleased[b] || (mouse_buttons_[b] && !l.mousePressed[b]);
+        }
+        l.mouseDelta = {static_cast<float>(state.dx) * unit, static_cast<float>(state.dy) * unit};
+        l.wheel = static_cast<float>(state.wheel) * unit;
+        l.consumedActions.clear();
+        l.consumedBindings.clear();
+    }
+    touches_.clear();
+    for (const InputState::Finger& f : state.fingers) {
+        Touch t;
+        t.id = f.id;
+        t.position = {static_cast<float>(f.x) * unit, static_cast<float>(f.y) * unit};
+        t.pressedThisFrame = t.pressedThisStep = t.pressedLate = f.pressed;
+        touches_.push_back(t);
+    }
+}
+
 bool Input::has_action(std::string_view action) const { return actions_.count(std::string(action)) != 0; }
 
 bool Input::binding_typed(const Binding& b) const {
@@ -1685,6 +1805,10 @@ void Input::consume_action(std::string_view action) {
 }
 
 float Input::action_value(std::string_view action) const {
+    if (framed_) {
+        const auto* a = framed_action(action);
+        return a ? static_cast<float>(a->first) / 255.0f : 0.0f;
+    }
     std::string key(action);
     if (overrides_.count(key)) return 1.0f;
     auto it = actions_.find(key);
@@ -1702,6 +1826,10 @@ bool Input::action_pressed(std::string_view action) const {
     const Layer& view = L();
     if (std::find(view.consumedActions.begin(), view.consumedActions.end(), name) != view.consumedActions.end())
         return false;
+    if (framed_) {
+        const auto* a = framed_action(action);
+        return a && (a->second & 1u) != 0;
+    }
     bool wasDown = view.prevOverrides.count(name) != 0;
     bool edge = view.overridePressed.count(name) != 0;
     auto it = actions_.find(name);
@@ -1719,6 +1847,10 @@ bool Input::action_pressed(std::string_view action) const {
 
 bool Input::action_released(std::string_view action) const {
     std::string name(action);
+    if (framed_) {
+        const auto* a = framed_action(action);
+        return a && (a->second & 2u) != 0;
+    }
     if (action_down(action)) return false;
     bool wasDown = L().prevOverrides.count(name) != 0;
     bool edge = L().overrideReleased.count(name) != 0;
@@ -2117,6 +2249,7 @@ const std::vector<Input::Binding>* Input::player_list(int player, Family family,
 }
 
 float Input::player_action_value(int player, std::string_view action) const {
+    if (framed_) return player == 0 ? action_value(action) : 0.0f;
     const std::string name(action);
     const View view = player_view(player);
     float v = 0.0f;
@@ -2131,6 +2264,7 @@ bool Input::player_action_down(int player, std::string_view action) const {
 }
 
 bool Input::player_action_pressed(int player, std::string_view action) const {
+    if (framed_) return player == 0 && action_pressed(action);
     const std::string name(action);
     const View view = player_view(player);
     bool wasDown = false, edge = false;
@@ -2143,6 +2277,7 @@ bool Input::player_action_pressed(int player, std::string_view action) const {
 }
 
 bool Input::player_action_released(int player, std::string_view action) const {
+    if (framed_) return player == 0 && action_released(action);
     if (player_action_down(player, action)) return false;
     const std::string name(action);
     const View view = player_view(player);

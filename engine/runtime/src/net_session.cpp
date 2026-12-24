@@ -1,5 +1,6 @@
 // A replication session: its links, its events and its remote calls (fa/runtime/replication.h).
 #include "net_internal.h"
+#include "net_predict.h"
 
 namespace fa::net {
 
@@ -51,7 +52,9 @@ void skip_bits(BitReader& in, std::uint64_t n) {
 }
 
 void Replication::State::emit(const NetEvent& event) {
-    for (std::size_t i = 0; i < listeners.size(); ++i) listeners[i](event);
+    // A frame played again tells only the scripts, whose listener is the first one (attach_scripts): the game heard it
+    // once, and everybody else did too.
+    for (std::size_t i = 0; i < listeners.size() && (i == 0 || !game.resimulating); ++i) listeners[i](event);
 }
 
 Result<void> Replication::State::add_link(std::unique_ptr<Transport> transport) {
@@ -84,6 +87,8 @@ void Replication::State::lost(std::string why) {
 
 void Replication::State::teardown() {
     leaving = false;
+    prediction.reset();  // the history it holds is of this session
+    noInput.reset();
     if (role == SessionRole::Client) client_release(*this);
     if (server)
         for (auto& [id, entity] : server->entities)
@@ -264,6 +269,7 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
                      "Send less, or raise CallSpec::maxBytes where the call is registered."};
     const Delivery delivery = reliable ? Delivery::ReliableOrdered : Delivery::Unreliable;
     const std::string callName(name);
+    if (s.game.resimulating) return {};  // a step played again: the call left the first time
 
     if (s.role == SessionRole::Client) {
         if (target != CallTarget::Server)
@@ -337,6 +343,15 @@ void Replication::receive() {
     State& s = *s_;
     if (s.role == SessionRole::Off) return flush_scripts(s);  // what a session that has just ended still has to say
     s.processing = true;
+    if (s.role == SessionRole::Client) {
+        if (!s.prediction) s.prediction = std::make_unique<ClientPrediction>(s);
+        if (s.prediction->replaying()) {  // what arrived in this frame the first time, and nothing else
+            s.prediction->replay_packets();
+            s.processing = false;
+            return flush_scripts(s);
+        }
+        s.prediction->frame_input();
+    }
     Event event;
     for (std::size_t i = 0; i < s.links.size() && !s.leaving; ++i) {
         Transport& t = *s.links[i].transport;
@@ -351,6 +366,7 @@ void Replication::receive() {
                 if (event.type == Event::Type::Connected) {
                     client_connected(s, event.peer);
                 } else if (event.type == Event::Type::Message) {
+                    s.prediction->packet(event.data);
                     client_message(s, event.data);
                 } else {
                     s.lost(!s.client->rejected.empty() ? s.client->rejected
@@ -367,16 +383,19 @@ void Replication::receive() {
 }
 
 void Replication::before_step() {
+    if (s_->role == SessionRole::Server) return server_input_step(*s_);
     if (s_->role != SessionRole::Client) return;
     ++s_->tick;
     s_->processing = true;
     client_apply(*s_);
+    if (s_->prediction && !s_->leaving) s_->prediction->before_step();
     s_->processing = false;
     if (s_->leaving) s_->teardown();
     flush_scripts(*s_);
 }
 
 void Replication::after_step() {
+    if (s_->role == SessionRole::Client && s_->prediction) return s_->prediction->after_step();
     if (s_->role != SessionRole::Server) return;
     ++s_->tick;
     s_->processing = true;
@@ -386,7 +405,56 @@ void Replication::after_step() {
     flush_scripts(*s_);
 }
 
+Input& Replication::input_for(Entity e, Input& local) {
+    State& s = *s_;
+    if (s.role == SessionRole::Off) return local;
+    const Networked* n = networked_of(s.world(), e);
+    if (!n || n->owner <= 0) return local;
+    if (s.role == SessionRole::Server) {
+        const auto it = s.server->peers.find(static_cast<std::uint32_t>(n->owner));
+        if (it != s.server->peers.end() && it->second.input) return it->second.input->devices;
+    } else {
+        const ClientState& c = *s.client;
+        if (n->owner == static_cast<std::int32_t>(c.localPeer))
+            // A predicted entity reads the numbers the server gets; the rest this machine's devices, as they are.
+            return !n->remote && c.predicting && c.input ? c.input->devices : local;
+    }
+    // Another player's, or one the server has heard nothing from: nothing is held.
+    if (!s.noInput) {
+        s.noInput = std::make_unique<Input>(local);
+        s.noInput->make_framed(local.action_names());
+    }
+    return *s.noInput;
+}
+
+bool Replication::routes_input() const { return s_->role != SessionRole::Off; }
+
+void Replication::frame_starts(double dt, int steps) {
+    if (s_->role == SessionRole::Client && s_->prediction && s_->client->ready) s_->prediction->frame_starts(dt, steps);
+}
+
+int Replication::adjust_steps(int steps) {
+    return s_->role == SessionRole::Client && s_->prediction ? s_->prediction->adjust_steps(steps) : steps;
+}
+
+void Replication::frame_ran(double dt) {
+    if (s_->role == SessionRole::Client && s_->prediction) s_->prediction->drawn(dt);
+}
+
+void Replication::spawned(Entity e, Entity by) {
+    State& s = *s_;
+    if (s.role == SessionRole::Server)
+        server_spawned(s, e, by);
+    else if (s.role == SessionRole::Client && s.prediction)
+        s.prediction->spawned(e, by);
+}
+
+bool Replication::predicts(Entity e) const {
+    return s_->role == SessionRole::Client && s_->prediction && s_->prediction->predicts(e);
+}
+
 void Replication::scene_loaded() {
+    if (s_->role == SessionRole::Client && s_->prediction) s_->prediction->scene_loaded();
     State& s = *s_;
     if (s.role == SessionRole::Off) return;
     const bool nested = std::exchange(s.processing, true);

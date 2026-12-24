@@ -8,6 +8,7 @@
 // behaviour of one, does not touch the engine's step or the script natives.
 #pragma once
 
+#include "fa/runtime/entity_input.h"
 #include <memory>
 #include <span>
 #include <string>
@@ -24,6 +25,7 @@
 
 namespace fa {
 
+class EntityInputs;
 class Input;
 class Physics;
 
@@ -31,7 +33,7 @@ class Physics;
 struct VehicleContext {
     World& world;
     Physics& physics;
-    const Input& input;
+    const EntityInputs& inputs;    // what each vehicle's driver presses
     const SurfaceTable& surfaces;  // the project's ground surfaces
     WaterCache& water;             // the one buoyancy and water.sample use
     float dt = 0.0f;               // the fixed step, time scale included
@@ -87,9 +89,9 @@ public:
     VehicleSystem& operator=(const VehicleSystem&) = delete;
 
     // `surfaces` is the "surfaces" section of factoria.json.
-    void before_step(World& world, Physics& physics, const Input& input, const Json& surfaces, WaterCache& water,
+    void before_step(World& world, Physics& physics, const EntityInputs& inputs, const Json& surfaces, WaterCache& water,
                      double dt);
-    void after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt,
+    void after_step(World& world, Physics& physics, const EntityInputs& inputs, WaterCache& water, double dt,
                     bool drawn = false);
     void clear();
     // The project's surfaces as the last step read them (for the skid marks and sounds, vehicle_feel.h).

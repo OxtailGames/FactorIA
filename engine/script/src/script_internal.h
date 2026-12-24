@@ -123,6 +123,7 @@ struct ScriptSystem::Impl {
         false;  // set_exported_player: no read checks on the API objects; errors may blame an old player
     std::set<std::string> caseWarned;      // component names already warned about for a wrong case (find_type)
     std::set<std::string> netWriteWarned;  // "Component.field" a client's script wrote over the server's value
+    bool netLive = false;                  // the network session delivers what arrived in the steps being replayed
     std::map<std::string, const TypeInfo*>
         caseFixed;  // the same names -> the component they mean, so a repeat skips the search
     JSRuntime* rt = nullptr;

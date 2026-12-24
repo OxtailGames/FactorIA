@@ -16,6 +16,8 @@
 #include "fa/platform/net/hub.h"
 #include "fa/runtime/internal/net_hooks.h"
 #include "fa/runtime/replication.h"
+#include "net_history.h"
+#include "net_input.h"
 #include "fa/scene/net_codec.h"
 #include "fa/scene/serialize.h"
 
@@ -28,12 +30,15 @@ enum class Msg : std::uint8_t {
     Ack = 3,
     View = 4,
     Call = 5,
+    Input = 6,  // the last frames of what the client's player does (net_input.h)
     Welcome = 16,
     Reject = 17,
     World = 18,  // structure, reliable: layouts, spawns, updates, despawns
     State = 19,  // values, unreliable
     Joined = 20,
     ServerCall = 21,
+    InputAck = 22,   // which input the server is at, and the state of what the client predicts
+    SpawnKeys = 23,  // which of the entities about to be spawned the client has already made (net_predict.h)
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
@@ -54,6 +59,7 @@ inline constexpr std::size_t kMaxLayouts = 4096;
 inline constexpr std::size_t kMaxRemotes = 65536;
 inline constexpr std::size_t kMaxInflight = 1024;
 inline constexpr int kMaxViolations = 8;
+inline constexpr std::size_t kMaxAckEntities = 64;  // predicted entities of one peer
 inline constexpr std::uint8_t kWorldChannel = 0;
 inline constexpr std::uint8_t kStateChannel = 1;
 
@@ -88,6 +94,7 @@ struct ServerEntity {
     std::string cell;     // of a streamed cell's entity: the id of the cell's root
     // The Networked settings, read again before each send.
     bool hasNetworked = false;
+    bool predict = false;
     Json fieldNames;
     Json precision;
     float rate = 20.0f;
@@ -149,7 +156,20 @@ struct PendingCall {
     std::uint64_t tick = 0;
 };
 
+// An entity a predicted behaviour made: which step of its client, and the how-manieth of that step (net_predict.h).
+struct SpawnKey {
+    std::uint64_t seq = 0;
+    std::uint32_t ordinal = 0;
+    std::uint32_t spawner = 0;  // the net id of the entity whose behaviour made it
+    Entity e = kNullEntity;
+};
+
 struct Peer {
+    std::shared_ptr<PeerInput> input;  // once it has sent any
+    std::vector<SpawnKey> spawnKeys;   // made by its predicted behaviours, not told yet
+    std::vector<std::uint32_t> predictedSpawns;  // net ids of those told that are predicted
+    std::uint64_t spawnSeq = 0;
+    std::uint32_t spawnOrdinal = 0;
     std::uint32_t id = 0;
     std::size_t link = 0;
     PeerId remote = 0;
@@ -195,6 +215,8 @@ struct ServerState {
     std::uint32_t nextNetId = 1;
     std::uint32_t generation = 1;
     PrefabBaseCache prefabs;
+    std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
+    bool warnedActions = false;
     std::unordered_set<std::string> apart;  // the ids of the entities spawned on their own, as of `apartTick`
     std::uint64_t apartTick = ~0ull;
     std::set<std::string> warned;
@@ -243,6 +265,8 @@ struct Remote {
     bool interpolate = true;
     bool active = true;
     bool relevant = true;
+    bool predicted = false;  // simulated here: the server's values only correct it
+    bool adopted = false;    // made here by a predicted behaviour before the server's arrived
     Entity scriptsOf = kNullEntity;  // the entity `scriptValues` is about
     struct ScriptValue {
         Json sent;  // the server's value
@@ -261,6 +285,15 @@ struct Remote {
 };
 
 struct ClientState {
+    // Input and prediction (net_predict.h). `input` is shared: what a correction takes back does not include it.
+    std::shared_ptr<ClientInput> input;
+    bool owns = false;        // some entity is this peer's
+    bool predicting = false;  // and some entity is predicted here
+    bool unpredictable = false;  // this game cannot be taken back (a streamed world): nothing is predicted
+    std::vector<SpawnKey> provisional;               // made here ahead of the server
+    std::map<std::uint32_t, SpawnKey> spawnKeys;     // by net id: what the server is about to spawn that may be one
+    std::uint64_t spawnSeq = 0;
+    std::uint32_t spawnOrdinal = 0;
     bool helloSent = false;
     bool welcomed = false;
     bool awaitingScene = false;
@@ -331,6 +364,8 @@ struct Replication::State {
     std::map<std::uint64_t, std::vector<std::string>> scriptChanged;
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
+    std::unique_ptr<class ClientPrediction> prediction;  // of a client session
+    std::unique_ptr<Input> noInput;  // what an entity of another player reads
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }
     int tick_rate() const { return std::max(1, static_cast<int>(std::lround(1.0 / game.fixedDt))); }
@@ -367,6 +402,9 @@ void client_apply(Replication::State& s);
 void client_scene_loaded(Replication::State& s);
 void client_release(Replication::State& s);
 Json client_info(Replication::State& s);
+// The server's predicted entities of one peer into its InputAck: how many, then each with every value it has.
+void write_predicted(Replication::State& s, Peer& peer, BitWriter& out);
+Entity find_ref_of(Replication::State& s, const NetRef& ref);  // of a client; null: not here
 
 // Both.
 void write_ref(BitWriter& out, const NetRef& ref);

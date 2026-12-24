@@ -25,6 +25,7 @@
 #include "fa/core/i18n.h"
 #include "fa/core/jobs.h"
 #include "fa/platform/net/hub.h"
+#include "fa/runtime/entity_input.h"
 #include "fa/runtime/internal/net_hooks.h"
 #include "fa/scene/networked.h"
 #include "fa/platform/websocket.h"
@@ -453,6 +454,7 @@ struct Engine::Impl {
     void run_frame(double dt, int fixedSteps);
     void frame_begin(double dt, bool profiled, int fixedSteps);  // profiled: not a frame nested in another one
     void simulate_step();                                        // one fixed step
+    EntityInputs entity_inputs();                                // what the C++ components of each entity read
     void frame_end(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
     // Moves the origin by `offset` (a whole multiple of the project's step per axis): World::rebase (Transforms, particles, queued

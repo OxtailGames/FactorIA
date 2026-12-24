@@ -179,4 +179,26 @@ void interp_update(World& w, double alpha, bool stepped) {
     }
 }
 
+void interp_offset(World& w, Entity e, const Vec3& offset) {
+    const Transform* t = w.get<Transform>(e);
+    if (!t) return;
+    InterpState& s = w.interp();
+    if (e.index >= s.slots.size()) s.slots.resize(e.index + 1, 0);
+    if (s.slots[e.index] == 0 || s.records[s.slots[e.index] - 1].bits != e.bits()) {
+        InterpRecord record;
+        record.bits = e.bits();
+        record.seen = s.stamp;
+        record.prev = record.last = *t;
+        s.records.push_back(record);
+        s.slots[e.index] = static_cast<std::uint32_t>(s.records.size());
+    }
+    InterpRecord& r = s.records[s.slots[e.index] - 1];
+    if (!r.hasPose) {
+        r.pose = *t;
+        r.hasPose = true;
+        ++s.poseCount;
+    }
+    r.pose.position = r.pose.position + offset;
+}
+
 }  // namespace fa

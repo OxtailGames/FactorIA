@@ -10,8 +10,12 @@ void ScriptSystem::deliver_net(Json list) {
     Impl& I = *impl_;
     if (!I.initialized || !list.is_array() || list.empty()) return;
     const Impl::FrameScope frameScope(I);
-    I.deliver({InboxKind::Net, std::move(list), {}});
+    InboxDelivery delivery{InboxKind::Net, std::move(list), {}};
+    if (I.netLive) return I.hand_over(delivery);
+    I.deliver(std::move(delivery));
 }
+
+void ScriptSystem::set_net_live(bool on) { impl_->netLive = on; }
 
 Json ScriptSystem::net_call_spec(std::string_view name, Entity e) {
     Impl& I = *impl_;

@@ -958,11 +958,27 @@ bool Engine::Impl::cut_pad_rumble_on_pause() {
     return edge;
 }
 
+EntityInputs Engine::Impl::entity_inputs() {
+    if (!netSession || !netSession->routes_input()) return EntityInputs(input);
+    return EntityInputs(
+        input,
+        [](void* session, Entity e, const Input& local) -> const Input& {
+            // input_for answers with the local devices themselves, or with another player's; nothing writes through it.
+            return static_cast<net::SessionHooks*>(session)->input_for(e, const_cast<Input&>(local));
+        },
+        netSession.get());
+}
+
 void Engine::Impl::run_frame(double dt, int fixedSteps) {
     const jobs::OwnerScope jobScope(&jobOwner);  // the jobs a system or script of this frame queues are this engine's
     const LoadTrace::ReadingFor reading(traceOwner);  // play.auto and the headless runner call this directly
     // A nested frame (a script stepping the game) belongs to the outer one, and so does a frame played again.
     const bool profiled = !inFrame && !resimulating;
+    // A client that predicts runs a step more or less now and then, and takes back what the server disagreed with.
+    if (profiled && netSession) {
+        fixedSteps = netSession->adjust_steps(fixedSteps);
+        netSession->frame_starts(dt, fixedSteps);
+    }
     if (profiled && rewind) rewind->frame_starts();
     frame_begin(dt, profiled, fixedSteps);
     for (int i = 0; i < fixedSteps; ++i) simulate_step();
@@ -1087,12 +1103,12 @@ void Engine::Impl::simulate_step() {
                 if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
                     // The Vehicles hand the solver their wheels, and read back what it did with them.
-                    vehicles.before_step(world, physics, input, project.surfaces, buoyancy.cache(world),
+                    vehicles.before_step(world, physics, entity_inputs(), project.surfaces, buoyancy.cache(world),
                                          fixedDt * scale);
                 }
                 physics.step(world, float(fixedDt * scale));
                 if (feature_on(player_features(), Feature::Physics3D)) {
-                    vehicles.after_step(world, physics, input, buoyancy.cache(world), fixedDt * scale,
+                    vehicles.after_step(world, physics, entity_inputs(), buoyancy.cache(world), fixedDt * scale,
                                         renderer != nullptr);
                     vehiclePresentation.step(world, physics, input, &audio, vehicles.surfaces(), vehicleEvents,
                                              float(fixedDt * scale));
@@ -1226,7 +1242,7 @@ void Engine::Impl::simulate_step() {
         update_dialogue(world, dialogueHost);
         // The FollowCamera entities, once their targets have moved (docs/VEHICLES_CAMERA.md).
         if (feature_on(player_features(), Feature::Mesh3D))
-            update_follow_cameras(world, physics, input, float(fixedDt * scale));
+            update_follow_cameras(world, physics, entity_inputs(), float(fixedDt * scale));
         // Floating origin: the end of the fixed step is where the origin may move, after everything that moves things ran and
         // before the events are dispatched, so a script hears `originShifted` in the step that rebased.
         if (player_features().has(Feature::Terrain)) auto_rebase_origin();
@@ -1293,6 +1309,7 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // (`time_scale()`: a hit-stop or a pause holds them).
     feel_update(world, dt * scripts.user_time_scale(), dt * scripts.time_scale());
     interp_update(world, interpAlpha, false);  // what scripts moved since the steps is drawn where it is, not blended
+    if (netSession && !resimulating) netSession->frame_ran(dt);  // what a correction moved is drawn fading to its place
     if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::SimulationEnd);
     render(dt);
     {

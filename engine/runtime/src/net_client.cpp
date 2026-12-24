@@ -4,6 +4,7 @@
 
 #include "fa/scene/components.h"
 #include "net_internal.h"
+#include "net_predict.h"
 
 namespace fa::net {
 
@@ -148,8 +149,20 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
     }
 }
 
+// Whether this machine simulates the entity itself (Networked.predict), and what that makes of the component.
+bool decide_predicted(State& s, Remote& r) {
+    const ClientState& c = *s.client;
+    Networked* n = s.world().get<Networked>(r.e);
+    const bool mine = r.owner == static_cast<std::int32_t>(c.localPeer);
+    const bool predicted = n && n->predict && !c.unpredictable && r.relevant && (mine || r.adopted);
+    if (n && n->remote == predicted) n->remote = !predicted;
+    return predicted;
+}
+
 // Writes what the server said about one entity, as of the render tick `at`.
 void apply(State& s, Remote& r, double at) {
+    ClientState& c = *s.client;
+    if (r.owner == static_cast<std::int32_t>(c.localPeer)) c.owns = true;
     bind(s, r);
     World& world = s.world();
     if (r.e == kNullEntity || !world.alive(r.e)) return;
@@ -182,6 +195,17 @@ void apply(State& s, Remote& r, double at) {
             }
             r.parentDirty = r.orphaned = false;
         }
+    }
+    // A predicted entity is simulated here. It starts from the newest thing the server said (one this machine made
+    // starts from itself); from then on the server's values only correct it (net_predict.h).
+    const bool predicted = decide_predicted(s, r);
+    const bool began = predicted && !r.predicted && !r.adopted;
+    r.predicted = predicted;
+    if (predicted) {
+        c.predicting = true;
+        while (r.samples.size() > 1) r.samples.pop_front();
+        if (began && !r.samples.empty()) write_values(s, r, r.samples.front(), nullptr, 0);
+        return;
     }
     if (!r.relevant || r.samples.empty()) return;
     const bool newest = at == kNow || !r.interpolate || r.owner == static_cast<std::int32_t>(s.client->localPeer);
@@ -342,12 +366,15 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
             if (!in.ok() || (kind == SpawnKind::Prefab && !safe_path(prefab))) return false;
             const Json json = parse_json_lenient(text);
             if (json.is_discarded() || !json.is_object()) return false;
-            if (r.e != kNullEntity && s.world().alive(r.e)) s.world().destroy(r.e);
-            r.e = make_entity(s, kind, prefab, json);
+            // Made here already by a predicted behaviour: that entity becomes the server's.
+            const Entity ahead = s.prediction ? s.prediction->adopt(netId) : kNullEntity;
+            if (r.e != kNullEntity && r.e != ahead && s.world().alive(r.e)) s.world().destroy(r.e);
+            r.adopted = ahead != kNullEntity;
+            r.e = r.adopted ? ahead : make_entity(s, kind, prefab, json);
             r.tree.clear();
             if (r.e != kNullEntity) collect_tree(s.world(), r.e, r.tree);
             r.bound = true;
-            made = true;
+            made = !r.adopted;
             break;
         }
     }
@@ -357,7 +384,7 @@ bool on_spawn(State& s, BitReader& in, std::uint32_t seq, double tick) {
     r.relevant = true;
     r.stateDirty = r.parentDirty = true;
     apply(s, r, kNow);
-    if (made || wasAway) s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
+    if (made || wasAway || (r.adopted && !existed)) s.emit({NetEvent::Type::Spawned, static_cast<std::uint32_t>(r.owner), r.e, netId, {}});
     return true;
 }
 
@@ -690,6 +717,8 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
             }
             break;
         case Msg::ServerCall: ok = on_server_call(s, in); break;
+        case Msg::InputAck: ok = !c.ready || !s.prediction || s.prediction->on_input_ack(in); break;
+        case Msg::SpawnKeys: ok = !c.ready || !s.prediction || s.prediction->on_spawn_keys(in); break;
         default: break;
     }
     if (!ok) stop(s, "the server sent something this client cannot read");
@@ -729,6 +758,7 @@ void client_apply(State& s) {
         s.game.streamer->set_session(std::move(session));
     }
     if (!c.ready) return;
+    c.owns = c.predicting = false;
     const double delay = std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0);
     const double at = c.haveOffset ? static_cast<double>(c.localTick) + c.offset - delay : kNow;
     World& world = s.world();
@@ -743,10 +773,14 @@ void client_apply(State& s) {
             hidden = true;
         }
     for (auto& [netId, r] : c.remotes) apply(s, r, at);
+    // What a predicted behaviour made and the server has not named yet is simulated here too.
+    c.predicting = c.predicting || !c.provisional.empty();
 }
 
 void client_scene_loaded(State& s) {
     ClientState& c = *s.client;
+    c.provisional.clear();  // gone with the scene
+    c.spawnKeys.clear();
     if (!c.welcomed) return;  // the client's own game, before the server answered
     if (c.awaitingScene && s.game.currentScene == c.scene) return send_ready(s);
     if (!c.awaitingScene) stop(s, "this client loaded another scene");
@@ -754,6 +788,8 @@ void client_scene_loaded(State& s) {
 
 void client_release(State& s) {
     World& world = s.world();
+    for (const SpawnKey& made : s.client->provisional)
+        if (world.alive(made.e)) world.destroy(made.e);
     // What the session spawned goes; what it switched off for being out of interest comes back.
     for (const auto& [netId, r] : s.client->remotes) {
         if (!world.alive(r.e) || world.pending_destroy(r.e)) continue;
@@ -772,6 +808,12 @@ void client_release(State& s) {
     });
 }
 
+Entity find_ref_of(State& s, const NetRef& ref) {
+    Entity e = kNullEntity;
+    find_ref(s, ref, e);
+    return e;
+}
+
 Json client_info(State& s) {
     ClientState& c = *s.client;
     World& world = s.world();
@@ -785,7 +827,7 @@ Json client_info(State& s) {
                                          {"bytes", (r.bits + 7) / 8}}));
     }
     const auto stats = s.links.front().transport->stats(c.server);
-    return Json::object({{"role", "client"},
+    Json info = Json::object({{"role", "client"},
                          {"tick", s.tick},
                          {"joined", c.joined},
                          {"peer", c.localPeer},
@@ -795,6 +837,8 @@ Json client_info(State& s) {
                          {"rttMs", stats ? std::round(stats->rttMs) : 0.0},
                          {"delayTicks", std::round(std::clamp(c.gap + 2 * c.jitter + 2, 3.0, 30.0))},
                          {"entities", std::move(entities)}});
+    if (s.prediction) info["prediction"] = s.prediction->info();
+    return info;
 }
 
 }  // namespace fa::net

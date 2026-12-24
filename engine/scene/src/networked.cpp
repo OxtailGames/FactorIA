@@ -248,6 +248,11 @@ void register_networked_components(TypeRegistry& r) {
             "interpolate", &Networked::interpolate,
             "true (default): a client that does not own it moves it smoothly between the states it received, a little "
             "behind the server. false: it takes each state as it arrives.")
+        .field("predict", &Networked::predict,
+               "true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server "
+               "and is corrected when the server disagrees. For the character or vehicle a player controls, and what "
+               "that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "
+               "\"Your own character without delay\").")
         .field(
             "precision", &Networked::precision,
             "Quantization steps by field, e.g. {\"Transform.position\": 0.01}; 0 = exact. Defaults: position and scale "

@@ -92,6 +92,9 @@ Transform interp_blend(const Transform& a, const Transform& b, float alpha);
 // frame (stepped = true: the poses the steps left become the "after" poses) and again before drawing (stepped = false: a
 // Transform written since is snapped). alpha 1 = nothing is blended.
 void interp_begin_step(World& w);
+// Draws `e` displaced by `offset` (parent space) this frame, on top of its pose, without touching its Transform: how a
+// correction of network prediction fades out. After the frame's last interp_update.
+void interp_offset(World& w, Entity e, const Vec3& offset);
 void interp_update(World& w, double alpha, bool stepped);
 
 }  // namespace fa

@@ -8,6 +8,7 @@
 #include "fa/core/strings.h"
 #include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/replication.h"
+#include "resimulation.h"
 
 namespace fa {
 
@@ -21,22 +22,6 @@ Json describe(const EngineSnapshot& s) {
     return Json::object({{"step", s.step()}, {"time", round4(s.time())}, {"bytes", s.bytes()}});
 }
 
-// Sets Impl::resimulating: what a step already did towards the outside is not done twice (docs/REWIND.md).
-struct Resimulation {
-    Engine::Impl& I;
-    LogMute quiet;
-    explicit Resimulation(Engine::Impl& impl) : I(impl) {
-        I.resimulating = true;
-        I.audio.set_replaying(true);
-        I.self->speech().set_replaying(true);
-    }
-    ~Resimulation() {
-        I.self->speech().set_replaying(false);
-        I.audio.set_replaying(false);
-        I.input.stop_all_rumble();
-        I.resimulating = false;
-    }
-};
 }  // namespace
 
 bool PlayRewind::on() const { return I.project.rewind.seconds > 0.0; }

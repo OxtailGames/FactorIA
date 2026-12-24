@@ -198,6 +198,17 @@ public:
         (void)e;
         return true;
     }
+    // Network play: the devices a behaviour of `e` reads are those of the player that owns it, on the server and on
+    // that player's machine. routes_input() false (the default): every behaviour reads input().
+    virtual bool routes_input() const { return false; }
+    virtual Input& input_for(Entity e) {
+        (void)e;
+        return input();
+    }
+    // Whether `e` is simulated here ahead of the server (Networked.predict), so its behaviours may spawn.
+    virtual bool net_predicts(Entity) const { return false; }
+    // A behaviour of `by` made `e`.
+    virtual void script_spawned(Entity, Entity /*by*/) {}
     // {localPeer, peers, joined, dedicated}
     virtual Json net_status() const {
         return Json::object({{"localPeer", 0}, {"peers", Json::array()}, {"joined", false}, {"dedicated", false}});
@@ -668,6 +679,9 @@ public:
     // {k: "call", name, args, from, entity}, {k: "event", type, peer, entity, text} and {k: "replicated", entity, fields},
     // entities as their bits (0: none). Behaviours new to the world are constructed and started first.
     void deliver_net(Json list);
+    // While a client plays steps again to apply a correction, the session delivers what arrived in them itself: what
+    // the record of a snapshot holds of the network is dropped, and what is delivered goes straight to the scripts.
+    void set_net_live(bool on);
     // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
     Json net_call_spec(std::string_view name, Entity e);
     // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.

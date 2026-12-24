@@ -119,6 +119,14 @@ public:
     void before_step() override;
     void after_step() override;
     void scene_loaded() override;
+    Input& input_for(Entity e, Input& local) override;
+    bool routes_input() const override;
+    void frame_starts(double dt, int steps) override;
+    int adjust_steps(int steps) override;
+    void frame_ran(double dt) override;
+    void spawned(Entity e, Entity by) override;
+    // Whether `e` and its behaviours are predicted on this machine (Networked.predict).
+    bool predicts(Entity e) const;
 
     struct State;  // internal
 

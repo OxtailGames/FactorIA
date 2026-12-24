@@ -270,6 +270,8 @@ struct Touch {
 // Told about every event the feed below receives, BEFORE it changes the state: what the input recorder (fa/runtime/input_recorder.h)
 // writes a replay from. Only the events a caller feeds are reported: the mouse a touch drives and the pad disconnects of
 // release_all() are consequences, not events, and are not (the replay reproduces them from the touch / release_all).
+struct InputState;
+
 class InputObserver {
 public:
     virtual ~InputObserver() = default;
@@ -739,6 +741,15 @@ public:
     // One observer at a time (nullptr = none): the runtime's recorder. Not owned.
     void set_observer(InputObserver* observer) { observer_ = observer; }
 
+    // ---- another machine's devices (fa/platform/input_state.h; network play) ----
+    // What this view reads now, the actions in the order of `actions`. Allocates nothing once `out` has its sizes.
+    void read_state(InputState& out, const std::vector<std::string>& actions) const;
+    // From here on this object holds no devices of its own: every read answers from write_state(). The bindings of the
+    // project stay (action names), pads, events and injection do not apply. player(0) reads the same actions.
+    void make_framed(const std::vector<std::string>& actions);
+    bool framed() const { return framed_; }
+    void write_state(const InputState& state);
+
 private:
     InputObserver* tap() const { return observerDepth_ == 0 ? observer_ : nullptr; }
     struct ObserverMute {  // events fed by another event (a touch's mouse) are not reported on their own
@@ -913,6 +924,10 @@ private:
     std::map<std::string, ActionTable> keyDefaults_;  // per scheme, per action: the default key bindings
     std::array<PlayerState, kMaxPlayers> players_;
     std::unordered_map<std::string, std::vector<Binding>> actions_;
+    bool framed_ = false;
+    std::unordered_map<std::string, std::size_t> framedIndex_;  // action name -> its place in framedActions_
+    std::vector<std::pair<std::uint8_t, std::uint8_t>> framedActions_;  // value 0..255, bit 0 pressed, bit 1 released
+    const std::pair<std::uint8_t, std::uint8_t>* framed_action(std::string_view action) const;
     // Action overrides: only `true` entries are stored (setting false erases and
     // hands control back to the bindings).
     std::unordered_map<std::string, bool> overrides_;

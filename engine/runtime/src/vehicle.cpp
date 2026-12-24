@@ -31,7 +31,7 @@ VehicleSystem::VehicleSystem() {
 
 VehicleSystem::~VehicleSystem() = default;
 
-void VehicleSystem::before_step(World& world, Physics& physics, const Input& input, const Json& surfaces,
+void VehicleSystem::before_step(World& world, Physics& physics, const EntityInputs& inputs, const Json& surfaces,
                                 WaterCache& water, double dt) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
     if (!surfacesBuilt_ || surfaceSource_ != surfaces) {
@@ -40,17 +40,17 @@ void VehicleSystem::before_step(World& world, Physics& physics, const Input& inp
         surfacesBuilt_ = true;
     }
     wheels_.clear();
-    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt)};
+    const VehicleContext context{world, physics, inputs, surfaces_, water, static_cast<float>(dt)};
     for (const auto& family : families_) family->before_step(context, wheels_);
     // A world without wheels never calls the solver; one that just lost them all hands it the empty list once.
     if (!wheels_.empty() || handed_ > 0) physics.set_wheels(wheels_);
     handed_ = wheels_.size();
 }
 
-void VehicleSystem::after_step(World& world, Physics& physics, const Input& input, WaterCache& water, double dt,
+void VehicleSystem::after_step(World& world, Physics& physics, const EntityInputs& inputs, WaterCache& water, double dt,
                                bool drawn) {
     if (!(dt > 0.0) || !std::isfinite(dt)) return;
-    const VehicleContext context{world, physics, input, surfaces_, water, static_cast<float>(dt), wheels_, drawn};
+    const VehicleContext context{world, physics, inputs, surfaces_, water, static_cast<float>(dt), wheels_, drawn};
     for (const auto& family : families_) family->after_step(context);
     if (!telemetry_.empty()) telemetry_.sample(world, physics, static_cast<float>(dt));
 }

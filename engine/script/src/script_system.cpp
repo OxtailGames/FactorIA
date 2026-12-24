@@ -1709,7 +1709,8 @@ void ScriptSystem::Impl::deliver(InboxDelivery what) {
 
 void ScriptSystem::Impl::drain_inbox() {
     InboxDelivery due;
-    while (inbox.take_due(due)) hand_over(due);
+    while (inbox.take_due(due))
+        if (!netLive || due.kind != InboxKind::Net) hand_over(due);
 }
 
 bool ScriptSystem::Impl::orphaned(InboxKind kind, std::uint64_t id) {

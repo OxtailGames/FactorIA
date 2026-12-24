@@ -176,6 +176,39 @@ std::string_view client_refusal(Impl& I) {
                : "";
 }
 
+// The entity of the behaviour whose code runs (factoria.js `running.of`); none outside one, and after an `await`.
+Entity running_entity(Impl& I) {
+    if (!I.running.valid()) return kNullEntity;
+    JSContext* ctx = I.ctx;
+    Entity e = kNullEntity;
+    const JSValue of = JS_GetPropertyStr(ctx, I.running.get(), "of");
+    if (JS_IsObject(of)) {
+        const JSValue entity = JS_GetPropertyStr(ctx, of, "entity");
+        if (JS_IsObject(entity)) {
+            const JSValue h = JS_GetPropertyStr(ctx, entity, "$h");
+            if (JS_IsNumber(h)) e = ent_from(ctx, h);
+            JS_FreeValue(ctx, h);
+        }
+        JS_FreeValue(ctx, entity);
+    }
+    JS_FreeValue(ctx, of);
+    return e;
+}
+
+// The devices the running code reads: in a network session, those of the player that owns its entity
+// (docs/MULTIPLAYER.md, "Whose input a script reads").
+Input& read_input(Impl& I) {
+    if (!I.host->routes_input()) return I.host->input();
+    const Entity e = running_entity(I);
+    return e.is_null() ? I.host->input() : I.host->input_for(e);
+}
+
+// Whether this machine may not make a Networked entity now: a client, outside a behaviour it predicts.
+std::string_view spawn_refusal(Impl& I, Entity by) {
+    const std::string_view why = client_refusal(I);
+    return why.empty() || (!by.is_null() && I.host->net_predicts(by)) ? std::string_view() : why;
+}
+
 // On a client, a replicated field is the server's: a script that writes it is told once per field, with the way to do it.
 void note_server_field(Impl& I, Entity e, std::string_view component, std::string_view field) {
     if (e.is_null() || !I.host->net_replaces(e, component, field)) return;
@@ -1706,7 +1739,8 @@ NATIVE(spawn) {
     if (!report.ok() || e.is_null()) {
         return throw_err(ctx, "world.spawn failed:\n" + report.summary());
     }
-    if (const std::string_view why = client_refusal(*I); !why.empty()) {
+    const Entity by = I->host->routes_input() ? running_entity(*I) : kNullEntity;
+    if (const std::string_view why = spawn_refusal(*I, by); !why.empty()) {
         if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
             W.destroy(e);
             return throw_err(ctx, "world.spawn: a client cannot spawn a Networked entity. " + std::string(why));
@@ -1716,6 +1750,7 @@ NATIVE(spawn) {
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
     for (const DeferredRef& d : report.deferred) I->waitingRefs.push_back({d, 0});
     I->resolve_waiting_refs(false);    // this spawn may be the knob an earlier slider is waiting for
+    if (!by.is_null()) I->host->script_spawned(e, by);
     I->construct_for(report.created);  // entity.behaviour exists right away; onStart runs before the first update
     localize_created(I, report.created);
     return ent_val(ctx, e);
@@ -1737,7 +1772,8 @@ NATIVE(spawnPrefab) {
     Entity e = instantiate_prefab(W, path, parent, report, overrides, index);
     if (!report.ok() || e.is_null())
         return throw_err(ctx, "world.spawnPrefab('" + path + "') failed:\n" + report.summary());
-    if (const std::string_view why = client_refusal(*I); !why.empty()) {
+    const Entity by = I->host->routes_input() ? running_entity(*I) : kNullEntity;
+    if (const std::string_view why = spawn_refusal(*I, by); !why.empty()) {
         if (std::ranges::any_of(report.created, [&](Entity c) { return W.has<Networked>(c); })) {
             W.destroy(e);
             return throw_err(ctx, "world.spawnPrefab('" + path + "'): a client cannot spawn a Networked entity. " +
@@ -1746,6 +1782,7 @@ NATIVE(spawnPrefab) {
     }
     log_load_warnings(report);  // a deprecated component or field of the prefab says so (once per process)
     for (Entity c : report.created) label_info(W, c).scriptSpawned = true;  // scene.save leaves these out
+    if (!by.is_null()) I->host->script_spawned(e, by);
     I->construct_for(report.created);
     localize_created(I, report.created);
     return ent_val(ctx, e);
@@ -3396,7 +3433,7 @@ NATIVE(inAction) {
     std::string a = arg_str(ctx, argc, argv, 1);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     return JS_NewBool(ctx, kind == 0 ? in.action_down(a) : kind == 1 ? in.action_pressed(a) : in.action_released(a));
 }
 
@@ -3405,7 +3442,7 @@ NATIVE(inConsume) {  // (action): the press of the action is handled; later read
     std::string a = arg_str(ctx, argc, argv, 0);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    I->host->input().consume_action(a);
+    read_input(*I).consume_action(a);
     return JS_UNDEFINED;
 }
 
@@ -3414,7 +3451,7 @@ NATIVE(inAxis) {
     std::string n = arg_str(ctx, argc, argv, 0), p = arg_str(ctx, argc, argv, 1);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, n, exc) || !check_action(I, ctx, p, exc)) return exc;
-    return float_to_js(ctx, I->host->input().axis(n, p));
+    return float_to_js(ctx, read_input(*I).axis(n, p));
 }
 
 NATIVE(inVector) {
@@ -3424,7 +3461,7 @@ NATIVE(inVector) {
     JSValue exc = JS_UNDEFINED;
     for (auto& s : a)
         if (!check_action(I, ctx, s, exc)) return exc;
-    Vec2 v = I->host->input().vector(a[0], a[1], a[2], a[3]);
+    Vec2 v = read_input(*I).vector(a[0], a[1], a[2], a[3]);
     return array_of(ctx, {v.x, v.y});
 }
 
@@ -3447,7 +3484,7 @@ NATIVE(inKey) {
     int kind = static_cast<int>(arg_num(ctx, argc, argv, 0));
     JSValue exc = JS_UNDEFINED;
     bool ok = false;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     if (key_from_name(arg_str(ctx, argc, argv, 1)) ==
         Key::Unknown)  // "Ctrl", "Shift", "Alt", "Super": either side's key
         if (std::uint8_t bit = modifier_from_name(arg_str(ctx, argc, argv, 1)))
@@ -3471,7 +3508,7 @@ MouseButton parse_button(const std::string& s, bool& ok) {
 
 NATIVE(inMouse) {
     SETUP;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     JSValue o = JS_NewObject(ctx);
     Vec2 p = in.mouse_position(), d = in.mouse_delta();
     JS_SetPropertyStr(ctx, o, "position", array_of(ctx, {p.x, p.y}));
@@ -3488,7 +3525,7 @@ NATIVE(inMouseButton) {
     if (!ok)
         return throw_err(ctx, "unknown mouse button '" + arg_str(ctx, argc, argv, 1) +
                                   "'; use \"left\", \"right\" or \"middle\"");
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     return JS_NewBool(ctx, kind == 0 ? in.mouse_down(b) : kind == 1 ? in.mouse_pressed(b) : in.mouse_released(b));
 }
 
@@ -3496,11 +3533,11 @@ NATIVE(inTouches) {
     SETUP;
     JSValue a = JS_NewArray(ctx);
     uint32_t i = 0;
-    for (const Touch& t : I->host->input().touches_in_view()) {
+    for (const Touch& t : read_input(*I).touches_in_view()) {
         JSValue o = JS_NewObject(ctx);
         JS_SetPropertyStr(ctx, o, "id", JS_NewFloat64(ctx, static_cast<double>(t.id)));
         JS_SetPropertyStr(ctx, o, "position", array_of(ctx, {t.position.x, t.position.y}));
-        JS_SetPropertyStr(ctx, o, "pressed", JS_NewBool(ctx, I->host->input().touch_pressed(t)));
+        JS_SetPropertyStr(ctx, o, "pressed", JS_NewBool(ctx, read_input(*I).touch_pressed(t)));
         JS_SetPropertyUint32(ctx, a, i++, o);
     }
     return a;
@@ -3511,7 +3548,7 @@ NATIVE(inValue) {
     std::string a = arg_str(ctx, argc, argv, 0);
     JSValue exc = JS_UNDEFINED;
     if (!check_action(I, ctx, a, exc)) return exc;
-    return float_to_js(ctx, I->host->input().action_value(a));
+    return float_to_js(ctx, read_input(*I).action_value(a));
 }
 
 // A gamepad index argument (0..3). Returns false with the error thrown in `exc`.
@@ -3544,7 +3581,7 @@ NATIVE(inPad) {  // (kind 0 connected|1 down|2 pressed|3 released|4 axis (deadzo
     int i = 0;
     JSValue exc = JS_UNDEFINED;
     if (!pad_index(ctx, argc, argv, 1, i, exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);  // a raw pad is not sent: another player's reads as none
     if (kind == 0) return JS_NewBool(ctx, in.gamepad_connected(i));
     std::string name = arg_str(ctx, argc, argv, 2);
     if (kind >= 4) {
@@ -3620,7 +3657,7 @@ NATIVE(inWheel) {
 // ---- input settings: rebinding, last input, button names, text, cursor, keyboard ------------------------------------
 NATIVE(inText) {
     SETUP;
-    return JS_NewString(ctx, I->host->input().text_utf8().c_str());
+    return JS_NewString(ctx, read_input(*I).text_utf8().c_str());
 }
 
 NATIVE(inComposition) {  // (kind 0 composing: boolean | 1 composition text: string)
@@ -3715,7 +3752,7 @@ NATIVE(inPlayerRead) {  // (kind, player, action...) kind: 0 down, 1 pressed, 2 
     const int count = kind == 5 ? 4 : kind == 4 ? 2 : 1;
     for (int i = 0; i < count; ++i)
         if (!check_player_action(I, ctx, a[i], exc)) return exc;
-    Input& in = I->host->input();
+    Input& in = read_input(*I);
     switch (kind) {
         case 0: return JS_NewBool(ctx, in.player_action_down(player, a[0]));
         case 1: return JS_NewBool(ctx, in.player_action_pressed(player, a[0]));

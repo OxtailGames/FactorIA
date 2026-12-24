@@ -145,6 +145,21 @@ ScriptNetRole Engine::net_role() const {
     return session->role() == net::SessionRole::Client ? ScriptNetRole::Client : ScriptNetRole::Server;
 }
 
+bool Engine::routes_input() const { return impl_->netSession && impl_->netSession->routes_input(); }
+
+Input& Engine::input_for(Entity e) {
+    return routes_input() ? impl_->netSession->input_for(e, impl_->input) : impl_->input;
+}
+
+bool Engine::net_predicts(Entity e) const {
+    const net::Replication* session = running(*this);
+    return session && session->predicts(e);
+}
+
+void Engine::script_spawned(Entity e, Entity by) {
+    if (impl_->netSession) impl_->netSession->spawned(e, by);
+}
+
 bool Engine::net_owns(Entity e) const {
     const net::Replication* session = running(*this);
     if (!session) return true;
@@ -159,7 +174,7 @@ bool Engine::net_replaces(Entity e, std::string_view component, std::string_view
     if (net_role() != ScriptNetRole::Client) return false;
     const World& w = const_cast<Engine&>(*this).world();
     const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
-    if (!n) return false;
+    if (!n || !n->remote) return false;  // a predicted entity is this machine's until the server disagrees
     if (!n->fields.is_array() || n->fields.empty())
         return component == "Transform" && (field == "position" || field == "rotation");
     for (const Json& entry : n->fields) {
