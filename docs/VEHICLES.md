@@ -331,8 +331,8 @@ and shifts their pitch (0.5 to 2.5 times). A paused game is silent. `vehicle.cre
 made with `sfx.bake` or recorded must wrap without a click.
 
 **Rumble** goes to the pad of the `player` in `inputActions` (sliding, kerbs, landings); a vehicle whose
-`inputActions` is `{}` rumbles nobody. `rumble: false` turns it off, and the platform's own vibration setting applies
-(`input.rumble`).
+`inputActions` is `{}` rumbles nobody. `rumble: false` turns it off (a game's Vibration option sets it); it goes
+through `input.rumble`, so a pad that cannot rumble ignores it.
 
 For a camera behind it, use a `FollowCamera` ([VEHICLES_CAMERA.md](VEHICLES_CAMERA.md)).
 
