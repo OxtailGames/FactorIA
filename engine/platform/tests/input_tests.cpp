@@ -475,6 +475,22 @@ TEST_CASE("rebind replaces the bindings of an action and input follows") {
     CHECK_FALSE(in.action_down("jump"));
 }
 
+TEST_CASE("a player's rebind replaces a gamepad's bindings or a headset's, whichever it names") {
+    Input in;
+    in.set_actions(Json::parse(R"({"jump": ["Space", "GamepadA", "XRRightPrimary"]})"));
+    REQUIRE(in.use_player_device(0, PlayerDevice{0, "", ""}).empty());
+    using Names = std::vector<std::string>;
+    CHECK(in.player_rebind(0, "jump", {"GamepadB"}).empty());
+    CHECK(in.player_bindings(0, "jump", "pad") == Names{"GamepadB", "XRRightPrimary"});
+    CHECK(in.player_rebind(0, "jump", {"XRLeftPrimary"}, "pad").empty());
+    CHECK(in.player_bindings(0, "jump", "pad") == Names{"XRLeftPrimary", "GamepadB"});
+    CHECK(in.player_bindings(0, "jump", "keys") == Names{"Space"});
+    CHECK(in.player_rebind(0, "jump", {"GamepadX", "XRRightSecondary"}).empty());
+    CHECK(in.player_bindings(0, "jump", "pad") == Names{"GamepadX", "XRRightSecondary"});
+    CHECK(in.player_rebind(0, "jump", {}, "pad").empty());  // an empty list unbinds both kinds
+    CHECK(in.player_bindings(0, "jump", "pad").empty());
+}
+
 TEST_CASE("rebind is all-or-nothing and its errors teach") {
     Input in;
     in.set_actions(jump_and_move());
@@ -1624,9 +1640,9 @@ TEST_CASE("headset bindings: players, chords and mistakes") {
     CHECK(in.player_bindings(0, "jump") == std::vector<std::string>{"GamepadA", "XRRightPrimary"});
     CHECK(in.player_bindings(1, "jump").empty());
     CHECK(in.player_rebind(0, "jump", {"XRLeftTrigger"}).empty());
-    CHECK(in.player_bindings(0, "jump", "pad") == std::vector<std::string>{"XRLeftTrigger"});
+    CHECK(in.player_bindings(0, "jump", "pad") == std::vector<std::string>{"XRLeftTrigger", "GamepadA"});
     CHECK_FALSE(in.player_action_down(0, "jump"));
-    CHECK(in.player_export(0)["pad"]["jump"] == Json{"XRLeftTrigger"});
+    CHECK(in.player_export(0)["pad"]["jump"] == Json{"XRLeftTrigger", "GamepadA"});
 
     CHECK(in.rebind("jump", {"XRLeftGrip"}).empty());
     CHECK(Input::is_binding_name("XRRightPadClick"));

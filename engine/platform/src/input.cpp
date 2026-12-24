@@ -2494,6 +2494,14 @@ std::vector<std::string> Input::player_rebind(int player, std::string_view actio
     PlayerState& st = players_[size_t(player)];
     const bool replaceKeys = haveFamily ? only == Family::Keys : (bindings.empty() || !keys.empty());
     const bool replacePad = haveFamily ? only == Family::Pad : (bindings.empty() || !pad.empty());
+    if (replacePad && !pad.empty()) {
+        // A gamepad's and a headset's bindings are two kinds of one family: naming one kind keeps the other's.
+        const bool givesXr = std::any_of(pad.begin(), pad.end(), [](const Binding& b) { return is_xr(b); });
+        const bool givesGamepad = std::any_of(pad.begin(), pad.end(), [](const Binding& b) { return !is_xr(b); });
+        if (const std::vector<Binding>* now = player_list(player, Family::Pad, name))
+            for (const Binding& b : *now)
+                if (is_xr(b) ? !givesXr : !givesGamepad) pad.push_back(b);
+    }
     if (replaceKeys) st.keysOverride[name] = std::move(keys);
     if (replacePad) st.padOverride[name] = std::move(pad);
     return problems;

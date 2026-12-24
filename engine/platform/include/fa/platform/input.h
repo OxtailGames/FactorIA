@@ -748,7 +748,8 @@ public:
     // player's scheme are not listed (they do not count either).
     std::vector<std::string> player_bindings(int player, std::string_view action, std::string_view family = {}) const;
     // Replaces one family's list of an action for this player. `family` is "keys" or "pad", or "" to take it from the
-    // names (they must all be of one family; an empty list with no family unbinds both). All or nothing: problems for an
+    // names (they must all be of one family; an empty list with no family unbinds both). The "pad" family holds a
+    // gamepad's and a headset's bindings, and only the kind the names are of is replaced. All or nothing: problems for an
     // unknown action or binding (with "did you mean"), a mouse or touch binding, a key outside the player's scheme (outside
     // "all" while the player has no keys device), a name of the other family than `family`.
     std::vector<std::string> player_rebind(int player, std::string_view action,

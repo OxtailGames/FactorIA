@@ -200,7 +200,9 @@ when a loop needs it many times.
   `input.down()` and the rest keep hearing every device. Each player has bindings of their own (the project's, filtered to
   the device; `schemes.<name>.actions` overrides the keys of an action): `bindings(action, family?)`, `rebind(action,
   names, family?)` (all keys or all pad names; a key outside the player's scheme or a mouse name is an error; the family
-  `"keys"` or `"pad"` is optional and lets a menu edit a list the player has no device for yet), `reset(action?)` and
+  `"keys"` or `"pad"` is optional and lets a menu edit a list the player has no device for yet; a headset's `XR...`
+  names are pad names, and a rebind replaces only the gamepad bindings or only the headset's, whichever the names are,
+  while an empty list unbinds both), `reset(action?)` and
   `lastPressed()` (only that player's devices) are per player, and `export()` / `import(data)` move what the player
   rebound to and from `storage`: `import` skips entries that no longer fit and returns a description of each. What a player
   rebound stays with the player when its device changes. Devices are not saved: a game assigns them each time its scene
@@ -211,7 +213,7 @@ when a loop needs it many times.
   me.use({ pad: 1 });                                  // the second gamepad
   const dir = me.vector("move_left", "move_right", "move_down", "move_up");
   if (me.pressed("jump")) jump(this.entity);
-  if (b = me.lastPressed()) { me.rebind("jump", [b], b.startsWith("Gamepad") ? "pad" : "keys"); storage.set("p2", me.export()); }
+  if (b = me.lastPressed()) { me.rebind("jump", [b]); storage.set("p2", me.export()); }
   ```
 - Options menus (rebinding, "press any key", button labels):
   - `actions()` lists the action names; `bindings(action)` the names bound to one (`["Space", "GamepadA"]`).
