@@ -15,6 +15,7 @@
 #include "fa/platform/input.h"
 #include "fa/runtime/vehicle.h"
 #include "fa/runtime/vehicle_telemetry.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/tracks.h"
 #include "fa/scene/vehicle.h"
@@ -593,6 +594,13 @@ Json vehicle_tune_report(const World& world, Entity vehicle, const Json& surface
                              {"measured", std::move(measured)},
                              {"notes", std::move(report.notes)}});
     };
+
+    if (world.alive(vehicle) && world.get<Aircraft>(vehicle)) {
+        report.add(true, "aircraft", id, "",
+                   "It has an Aircraft component, and this report drives wheels on a road: it cannot fly it. Fly it "
+                   "and read vehicle.info or vehicle.telemetry.");
+        return finish();
+    }
 
     VehicleLayout layout;
     const RigidBody3D* body = world.alive(vehicle) ? world.get<RigidBody3D>(vehicle) : nullptr;

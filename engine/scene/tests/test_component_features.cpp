@@ -52,7 +52,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
     CHECK(names_of(Feature::Physics3D) ==
           std::set<std::string>{"RigidBody3D", "Collider3D", "Heightfield3D", "Joint3D", "CharacterController3D",
                                 "NavMesh3D", "NavLink3D", "Buoyancy", "Ragdoll", "Vehicle", "Wheel", "VehicleEffects",
-                                "Propeller", "Sail", "Tracks", "HoverCushion"});
+                                "Propeller", "Sail", "Tracks", "HoverCushion", "AeroSurface", "Rotor", "Aircraft"});
     CHECK(names_of(Feature::Video) == std::set<std::string>{"Video"});
     for (const ComponentFeature& c : component_features()) {
         const Feature f = c.feature;

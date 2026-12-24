@@ -9,6 +9,7 @@
 
 #include "engine_impl.h"
 #include "vehicle_command_helpers.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/vehicle.h"
 
 namespace fa {
@@ -100,7 +101,9 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
          "automatic: -1 reverse, 0 neutral, 1 drive; a manual: the gear). They stay until written again; an input that "
          "Vehicle.inputActions names is overwritten by the player's device every step (the reply lists those in "
          "`overridden`). `upright` puts it on its wheels, still, keeping its heading; `position` and `yaw` teleport it "
-         "there, still. `wheel` with `enabled` takes a wheel off or puts it back. Example: vehicle.set "
+         "there, still. `wheel` with `enabled` takes a wheel off or puts it back. `pitch`, `roll`, `flaps`, `climb`, "
+         "`engine`, `arcade`, `aimYaw` and `aimPitch` write the Aircraft component of an aircraft. Example: "
+         "vehicle.set "
          "{\"entity\": \"car\", \"throttle\": 1, \"steer\": -0.3}",
          parse_schema(R"({"type":"object","required":["entity"],"properties":{
                "entity":{"type":"string","description":"Entity (id or name) with a Vehicle."},
@@ -113,6 +116,14 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                "upright":{"type":"boolean","description":"Put it back on its wheels, still, where it is."},
                "position":{"type":"array","items":{"type":"number"},"minItems":3,"maxItems":3,"description":"Teleport here [x, y, z] (world), upright and still."},
                "yaw":{"type":"number","description":"Heading in degrees for upright or position."},
+               "pitch":{"type":"number","description":"Aircraft: -1 nose down .. 1 nose up."},
+               "roll":{"type":"number","description":"Aircraft: -1 left .. 1 right."},
+               "flaps":{"type":"number","description":"Aircraft: flaps 0..1."},
+               "climb":{"type":"number","description":"Rotorcraft: -1 go down .. 1 go up."},
+               "engine":{"type":"boolean","description":"Aircraft: false stops the rotors (they autorotate)."},
+               "arcade":{"type":"boolean","description":"Aircraft: the nose goes to aimYaw and aimPitch."},
+               "aimYaw":{"type":"number","description":"Arcade heading in degrees."},
+               "aimPitch":{"type":"number","description":"Arcade climb angle in degrees, -90..90."},
                "wheel":{"type":"string","description":"A wheel of the vehicle (id or name), with `enabled`."},
                "enabled":{"type":"boolean","description":"With `wheel`: false takes the wheel off."}}})"),
          false, "physics"},
@@ -124,6 +135,34 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
             const char* keys[5] = {"throttle", "brake", "steer", "handbrake", "clutch"};
             for (int i = 0; i < 5; ++i)
                 if (has(keys[i])) values[i] = static_cast<float>(read_number(a, keys[i], i == 2 ? -1.0 : 0.0, 1.0));
+            struct Stick {
+                const char* key;
+                double lo, hi;
+                float Aircraft::* field;
+                float value;
+            };
+            Stick sticks[6] = {{"pitch", -1, 1, &Aircraft::pitch, 0},
+                               {"roll", -1, 1, &Aircraft::roll, 0},
+                               {"flaps", 0, 1, &Aircraft::flaps, 0},
+                               {"climb", -1, 1, &Aircraft::climb, 0},
+                               {"aimYaw", -36000, 36000, &Aircraft::aimYaw, 0},
+                               {"aimPitch", -90, 90, &Aircraft::aimPitch, 0}};
+            const char* flown = nullptr;  // the first key given that only an aircraft has
+            for (Stick& s : sticks) {
+                if (!has(s.key)) continue;
+                s.value = static_cast<float>(read_number(a, s.key, s.lo, s.hi));
+                if (!flown) flown = s.key;
+            }
+            for (const char* key : {"engine", "arcade"}) {
+                if (!has(key)) continue;
+                if (!a[key].is_boolean())
+                    throw CommandError("invalid_argument", std::string("/") + key + ": expected true or false", "");
+                if (!flown) flown = key;
+            }
+            if (flown && !I.world.get<Aircraft>(e))
+                throw CommandError("invalid_argument",
+                                   std::string("/") + flown + ": the vehicle has no Aircraft component to write to",
+                                   "Add one with scene.set_component, or leave the key out.");
             int gear = 0;
             if (has("gear")) gear = static_cast<int>(read_number(a, "gear", -1.0, kVehicleMaxGears));
             Vec3 position{};
@@ -176,6 +215,23 @@ void register_vehicle_play_commands(Engine&, Engine::Impl& I) {
                 if (mapped) overridden.push_back(keys[i]);
             }
             if (has("gear")) v.gear = gear;
+            if (flown) {
+                Aircraft& air = *I.world.get<Aircraft>(e);
+                const auto mapped = [&](const char* action) {
+                    return air.inputActions.is_object() && air.inputActions.contains(action);
+                };
+                for (const Stick& s : sticks) {
+                    if (!has(s.key)) continue;
+                    air.*s.field = s.value;
+                    const std::string key = s.key;
+                    if ((key == "pitch" && (mapped("pitchUp") || mapped("pitchDown"))) ||
+                        (key == "roll" && (mapped("rollLeft") || mapped("rollRight"))) ||
+                        (key == "climb" && (mapped("climbUp") || mapped("climbDown"))))
+                        overridden.push_back(s.key);
+                }
+                if (has("engine")) air.engine = a["engine"].get<bool>();
+                if (has("arcade")) air.arcade = a["arcade"].get<bool>();
+            }
             Json out = Json{{"entity", I.world.id_of(e)}};
             if (!overridden.empty()) out["overridden"] = std::move(overridden);
             return out;

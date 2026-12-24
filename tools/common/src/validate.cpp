@@ -23,6 +23,7 @@
 #include "fa/platform/input.h"
 #include "fa/render/builtin_fonts.h"
 #include "fa/render/hdri.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/components.h"
 #include "fa/scene/geo_cache.h"
@@ -845,7 +846,8 @@ void check_rich_text_use(Ctx& c, const std::string& file, const std::string& poi
 // stiff for physics.fixedHz, surface names that do not exist.
 void check_vehicles(Ctx& c, const std::string& file, World& world, bool prefab) {
     if (!world.any<Vehicle>() && !world.any<Wheel>() && !world.any<Propeller>() && !world.any<Sail>() &&
-        !world.any<Collider3D>() && !world.any<Terrain3D>())
+        !world.any<AeroSurface>() && !world.any<Rotor>() && !world.any<Aircraft>() && !world.any<Collider3D>() &&
+        !world.any<Terrain3D>())
         return;
     SurfaceTable surfaces;
     float fixedHz = 60.0f;

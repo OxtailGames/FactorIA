@@ -60,6 +60,9 @@ constexpr auto kComponentFeatures = std::to_array<ComponentFeature>({
     {"Sail", Feature::Physics3D},
     {"Tracks", Feature::Physics3D},
     {"HoverCushion", Feature::Physics3D},
+    {"AeroSurface", Feature::Physics3D},
+    {"Rotor", Feature::Physics3D},
+    {"Aircraft", Feature::Physics3D},
     // Video.
     {"Video", Feature::Video},
 });

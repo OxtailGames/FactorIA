@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <system_error>
@@ -21,6 +22,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/runtime/vehicle_presets.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/gltf_mesh.h"
 #include "fa/scene/mesh_geometry.h"
@@ -32,6 +34,7 @@
 #include "fa/scene/vehicle_math.h"
 #include "fa/scene/water.h"
 #include "fa/scene/world.h"
+#include "vehicle_aircraft.h"
 #include "vehicle_fit.h"
 #include "vehicle_sounds.h"
 
@@ -1416,6 +1419,7 @@ std::vector<std::string> scene_warnings(Engine::Impl& I, const std::string& id,
 std::vector<std::string> every_preset_name() {
     std::vector<std::string> out = vehicle_preset_names();
     for (std::string& name : boat_preset_names()) out.push_back(std::move(name));
+    for (std::string& name : vehicle_aircraft::names()) out.push_back(std::move(name));
     return out;
 }
 
@@ -1428,7 +1432,8 @@ Request read_request(Engine::Impl& I, const Json& a) {
     if (!r.preset)
         refuse("/preset: there is no preset '" + preset + "'",
                did_you_mean(preset, every_preset_name()) + " The presets: " + join(vehicle_preset_names(), ", ") +
-                   "; boats: " + join(boat_preset_names(), ", ") + ".");
+                   "; boats: " + join(boat_preset_names(), ", ") +
+                   "; aircraft: " + join(vehicle_aircraft::names(), ", ") + ".");
     r.feel = find_vehicle_feel(feel);
     if (!r.feel)
         refuse("/feel: there is no feel '" + feel + "'",
@@ -1932,16 +1937,361 @@ Json boat_create(Engine::Impl& I, const Json& a, const BoatPreset& preset) {
     return result;
 }
 
+// ------------------------------------------------------------------------------------------------------ aircraft
+
+namespace craft = vehicle_aircraft;
+
+// The meshes of a craft as named parts, in metres from the entity.
+struct CraftParts {
+    std::vector<craft::Part> parts;
+    Box box;
+    std::size_t points = 0;
+
+    void add(const std::string& name, craft::Kind kind, const std::string& entity, const std::vector<Vec3>& own,
+             const Mat4& m) {
+        points += own.size();
+        if (points > kMaxSourcePoints)
+            refuse("the meshes have over " + std::to_string(kMaxSourcePoints) + " vertices together",
+                   "Use lower-detail meshes for the aircraft.");
+        Box mine;
+        for (const Vec3& p : own) mine.add(m.transform_point(p));
+        if (mine.empty) return;
+        box.add(mine);
+        parts.push_back({name, kind, mine.lo, mine.hi, entity});
+    }
+
+    // The nodes of a glTF file: a node without a kind of its own has that of the one it hangs from, else `kind`.
+    void add_nodes(const std::vector<Part>& nodes, craft::Kind kind, const std::string& entity, const Mat4& m) {
+        for (const Part& node : nodes) {
+            craft::Kind mine = craft::classify(node.name);
+            int up = node.parent;
+            for (std::size_t steps = 0;
+                 mine == craft::Kind::Body && up >= 0 && std::size_t(up) < nodes.size() && steps < nodes.size();
+                 ++steps) {
+                mine = craft::classify(nodes[std::size_t(up)].name);
+                up = nodes[std::size_t(up)].parent;
+            }
+            add(node.name, mine == craft::Kind::Body ? kind : mine, entity, node.points, m);
+        }
+    }
+};
+
+// The meshes of the entity and everything below it; `scale` takes the entity's local units to metres. A part belongs
+// to the highest entity of its kind, which is the one that may turn.
+CraftParts entity_craft_parts(Engine::Impl& I, const Request& r, float scale, std::vector<std::string>& warnings) {
+    const World& w = I.world;
+    const Mat4 toRoot = Mat4::trs({}, {}, Vec3{1, 1, 1} * scale) * w.world_matrix(r.entity).inverse();
+    CraftParts out;
+    std::vector<Entity> all{r.entity};
+    for (Entity c : below(w, r.entity).all) all.push_back(c);
+    for (Entity e : all) {
+        const MeshRenderer* mr = w.get<MeshRenderer>(e);
+        if (!mr || mr->mesh.empty()) continue;
+        if (starts_with(mr->mesh, "mesh:")) {
+            warnings.push_back(called(w, e) + " shows a mesh made at run time, which is not measured");
+            continue;
+        }
+        craft::Kind kind = craft::Kind::Body;
+        std::string turns;
+        for (Entity up = e; !up.is_null() && up != r.entity; up = w.parent(up)) {
+            const craft::Kind here = craft::classify(w.info(up).name);
+            if (kind == craft::Kind::Body) kind = here;
+            if (kind != craft::Kind::Body && here == kind) turns = w.id_of(up);
+        }
+        const Mat4 m = toRoot * w.world_matrix(e);
+        if (is_gltf(mr->mesh)) {
+            out.add_nodes(gltf_parts(I, mr->mesh), kind, turns, m);
+        } else if (auto g = load_mesh_geometry(mr->mesh, w.import_limits()); g) {
+            out.add(w.info(e).name, kind, turns, (*g)->positions, m);
+        } else {
+            warnings.push_back(called(w, e) + ": " + g.error().message);
+        }
+    }
+    return out;
+}
+
+// The side a model's front looks to, away from its tail; nothing for a model that names none.
+std::optional<Vec3> front_from_tail(const CraftParts& model) {
+    Box tail;
+    for (const craft::Part& p : model.parts)
+        if (p.kind == craft::Kind::Tailplane || p.kind == craft::Kind::Fin || p.kind == craft::Kind::TailRotor)
+            tail.add(p.lo), tail.add(p.hi);
+    if (tail.empty) return std::nullopt;
+    const Vec3 d = tail.centre() - model.box.centre(), size = model.box.size();
+    const bool alongX = std::fabs(d.x) > std::fabs(d.z);
+    if (!(std::fabs(alongX ? d.x : d.z) > 0.1f * (alongX ? size.x : size.z))) return std::nullopt;
+    if (alongX) return Vec3{d.x > 0 ? -1.0f : 1.0f, 0, 0};
+    return Vec3{0, 0, d.z > 0 ? -1.0f : 1.0f};
+}
+
+Json aircraft_create(Engine::Impl& I, const Json& a, const craft::Preset& preset) {
+    auto given = [&](const char* key) { return a.contains(key) && !a[key].is_null(); };
+    if (given("wheels"))
+        refuse("/wheels: an aircraft's wheels are found by name", "Leave it out, and name the parts `wheel...`.");
+    if (given("dir")) refuse("/dir: an aircraft's model is used as it is, so no file is written", "Leave it out.");
+    if (given("sounds") && a["sounds"] != false)
+        refuse("/sounds: only wheeled vehicles get sounds made for them",
+               "Leave it out, and add an AudioSource to the aircraft.");
+    if (given("replace") && a["replace"] != false)
+        refuse("/replace: an aircraft is not made again in place",
+               "Take the first one back with the `undo` calls of its result, or change its components.");
+    std::optional<double> wanted;  // a drone weighs less than the kilogram a car needs at least
+    if (given("mass")) {
+        wanted = a["mass"].is_number() ? a["mass"].get<double>() : 0.0;
+        if (!(*wanted >= 0.05 && *wanted <= 1e6))
+            refuse("/mass: expected a mass in kilograms from 0.05 to 1000000",
+                   "Leave it out to have it from the size.");
+    }
+    Json rest = a;
+    rest.erase("preset");
+    rest.erase("mass");
+    Request r = read_request(I, rest);
+    const World& w = I.world;
+    if (!r.entity.is_null()) {
+        if (w.get<Vehicle>(r.entity) || w.get<Aircraft>(r.entity))
+            refuse("'" + r.id + "' is already a vehicle",
+                   "Take back the vehicle.create that made it with its `undo` calls, or remove its Vehicle and "
+                   "Aircraft.");
+        for (Entity c : below(w, r.entity).all)
+            if (w.get<AeroSurface>(c) || w.get<Rotor>(c) || w.get<Propeller>(c) || w.get<Wheel>(c))
+                refuse("'" + r.id + "' already has a wing, rotor, propeller or wheel below it (" + called(w, c) + ")",
+                       "Remove it, or keep it and add the Vehicle and Aircraft yourself.");
+    }
+    const View v = view_of(I, r);
+    const float unit = v.isNew ? 1.0f : v.scale;
+
+    std::vector<std::string> warnings;
+    const std::string rootMesh = v.renderer.is_object() ? v.renderer.value("mesh", std::string()) : std::string();
+    if (!v.isNew && !r.model.empty() && !is_gltf(rootMesh)) refuse_child_model(I, r, r.model);
+    const bool shown = is_gltf(rootMesh) && (r.model.empty() || fs::normalize(r.model) == fs::normalize(rootMesh));
+    if (shown) r.model = rootMesh;
+    const bool fromModel = !r.model.empty();
+    const float scale = float(r.scale) * (shown ? unit : 1.0f);
+    int yaw = 0;         // of the model's child, so that its front looks to -z
+    int entityTurn = 0;  // of the entity that shows the model, so that the model stays as it is seen
+    CraftParts measured;
+    Box box;
+    Vec3 shift{};  // of the model's child: a new craft stands on its position
+    std::string mode = "shapes";
+    if (fromModel) {
+        mode = "model";
+        const std::vector<Part> nodes = gltf_parts(I, r.model);
+        CraftParts raw;
+        raw.add_nodes(nodes, craft::Kind::Body, "", Mat4::trs({}, {}, Vec3{1, 1, 1} * scale));
+        Vec3 front = r.forward == "+x"   ? Vec3{1, 0, 0}
+                     : r.forward == "-x" ? Vec3{-1, 0, 0}
+                     : r.forward == "-z" ? Vec3{0, 0, -1}
+                                         : Vec3{0, 0, 1};
+        if (r.forward.empty()) {
+            if (const std::optional<Vec3> told = front_from_tail(raw))
+                front = *told;
+            else
+                warnings.push_back(
+                    "the front of the model is taken to be +z (as glTF has it): pass `forward` if it is not");
+        }
+        yaw = -yaw_of(front);
+        if (shown) entityTurn = -yaw;
+        measured.add_nodes(nodes, craft::Kind::Body, "", Mat4::trs({}, {0, float(yaw), 0}, Vec3{1, 1, 1} * scale));
+        box = measured.box;
+        if (v.isNew && !box.empty) {
+            shift = {-box.centre().x, -box.lo.y, -box.centre().z};
+            box.lo = box.lo + shift, box.hi = box.hi + shift;
+            for (craft::Part& p : measured.parts) p.lo = p.lo + shift, p.hi = p.hi + shift;
+        }
+    } else {
+        if (!r.forward.empty() && r.forward != "-z")
+            refuse("/forward: an entity flies along its own -z, so only a `model` can be turned",
+                   "Turn the parts so that the nose looks to -z, or pass `model`.");
+        if (!r.entity.is_null()) measured = entity_craft_parts(I, r, unit, warnings);
+        if (!measured.parts.empty()) {
+            if (given("scale"))
+                refuse("/scale: the entity's own meshes are measured as they are",
+                       "Set Transform.scale of the entity, or leave `scale` out.");
+            mode = "entity";
+            box = measured.box;
+            if (const std::optional<Vec3> told = front_from_tail(measured); told && told->z != -1.0f)
+                warnings.push_back("its tail does not look to +z, so its nose does not look to -z, the way it "
+                                   "flies: turn the parts");
+        } else {
+            const Vec3 size = preset.size * scale;
+            box.add({-0.5f * size.x, 0.0f, -0.5f * size.z});
+            box.add({0.5f * size.x, size.y, 0.5f * size.z});
+        }
+    }
+    const Vec3 dims = box.size();
+    if (box.empty || !(std::min({dims.x, dims.y, dims.z}) >= 0.01f && std::max({dims.x, dims.y, dims.z}) <= 1000.0f))
+        refuse("the aircraft would measure " + std::format("{:.2f} x {:.2f} x {:.2f} m", dims.x, dims.y, dims.z) +
+                   ", out of 0.01 to 1000 m",
+               fromModel ? "Pass `scale`: 0.01 for a model in centimetres."
+                         : "Check the mesh and its Transform.scale, or pass `scale`.");
+    if (preset.shape == craft::Shape::Plane && dims.x < 0.35f * dims.z)
+        warnings.push_back("it is much longer than it is wide, unlike an aeroplane: check `forward`");
+
+    const craft::Plan plan = craft::plan(preset, r.feel->name, box.lo, box.hi, measured.parts, wanted);
+    for (const std::string& text : plan.warnings) warnings.push_back(text);
+    const float per = 1.0f / unit;
+
+    Json rows = Json::array();
+    for (const craft::Unit& u : plan.units)
+        rows.push_back({{"name", u.name}, {"component", u.component}, {"position", numbers(u.position * per)}});
+    Json result = {{"preset", preset.name},
+                   {"mode", mode},
+                   {"feel", r.feel->name},
+                   {"dryRun", r.dryRun},
+                   {"mass", plan.mass},
+                   {"size", numbers(dims)},
+                   {"centerOfMass", numbers(plan.centerOfMass * per)},
+                   {"units", std::move(rows)}};
+    if (plan.centerOfLift) {
+        result["centerOfLift"] = numbers(*plan.centerOfLift * per);
+        result["staticMargin"] = fine(plan.staticMargin);
+    }
+    if (!r.id.empty()) result["entity"] = r.id;
+    if (r.dryRun) {
+        result["warnings"] = warnings;
+        return result;
+    }
+
+    // The child entity that turns with a rotor: the one of its kind at its hub.
+    const auto visual_of = [&](const craft::Unit& u) {
+        const bool tail = u.fields.value("role", std::string()) == "tail";
+        const float radius = u.fields.value("radius", 0.0f);
+        for (const craft::Part& p : measured.parts) {
+            const bool blades = p.kind == (tail ? craft::Kind::TailRotor : craft::Kind::Rotor) ||
+                                (preset.shape == craft::Shape::Drone && p.kind == craft::Kind::Propeller);
+            if (!blades || p.entity.empty()) continue;
+            const Entity e = w.find_by_id(p.entity);
+            if (e.is_null() || length((p.lo + p.hi) * 0.5f - u.position) > 0.6f * radius) continue;
+            // Rotor.visual turns its own Transform.rotation.y about its own origin.
+            const Mat4 m = w.world_matrix(r.entity).inverse() * w.world_matrix(e);
+            const Vec3 pivot = m.transform_point({0, 0, 0});
+            const Vec3 spins = normalize(m.transform_point({0, 1, 0}) - pivot);
+            const Vec3 axle = tail ? Vec3{1, 0, 0} : Vec3{0, 1, 0};
+            const Transform* t = w.get<Transform>(e);
+            if (length(pivot * unit - u.position) > 0.25f * radius)
+                warnings.push_back(called(w, e) + " does not turn: its origin is not at its hub");
+            else if (!t || std::fabs(t->rotation.x) > 0.5f || std::fabs(t->rotation.z) > 0.5f ||
+                     std::fabs(dot(spins, axle)) < 0.95f)
+                warnings.push_back(called(w, e) +
+                                   " does not turn: a visual spins about its own Y, so give it a parent turned to "
+                                   "the axle and no rotation of its own but yaw");
+            else
+                return p.entity;
+            break;
+        }
+        return std::string();
+    };
+
+    Journal j(I);
+    std::string id = r.id;
+    std::vector<std::string> made;
+    bool still = false;  // a rotor with nothing that turns
+    try {
+        if (r.entity.is_null()) {
+            const std::string name = given("name") || fromModel ? r.name : preset.name;
+            id = j.spawn({{"name", name}, {"components", {{"Transform", {{"position", numbers(r.position)}}}}}});
+        }
+        if (entityTurn != 0) turn_entity(I.world, j, id, entityTurn);
+        j.set(id, "RigidBody3D",
+              {{"type", "dynamic"},
+               {"mass", plan.mass},
+               {"linearDamping", 0},
+               {"inertiaScale", numbers(plan.inertiaScale)},
+               {"centerOfMass", numbers((plan.centerOfMass - plan.colliderCentre) * per)}});
+        j.set(id, "Collider3D",
+              {{"shape", "box"},
+               {"isTrigger", false},
+               {"enabled", true},
+               {"offset", numbers(plan.colliderCentre * per)},
+               {"size", numbers(plan.colliderSize * per)}});
+        Json vehicle = plan.vehicle;
+        vehicle.update(
+            Json{{"torqueCurve", Json::array()},
+                 {"dragArea", 0},
+                 {"downforceArea", 0},
+                 {"setup", {{"preset", preset.name}, {"mode", mode}, {"feel", r.feel->name}, {"mass", plan.mass}}}});
+        j.set(id, "Vehicle", vehicle);
+        j.set(id, "Aircraft", plan.aircraft);
+        for (std::size_t i = 0; i < plan.units.size(); ++i) {
+            const craft::Unit& u = plan.units[i];
+            made.push_back(j.spawn(
+                {{"name", u.name},
+                 {"parent", id},
+                 {"tags", Json::array({kPartTag})},
+                 {"components", {{"Transform", transform(u.position * per, u.rotation)}, {u.component, u.fields}}}}));
+            result["units"][i]["id"] = made.back();
+            if (u.component != "Rotor") continue;
+            std::string turns;
+            if (mode == "shapes" && u.blades > 0.0f) {
+                const Vec3 blade = Vec3{u.blades, 0.015f * u.blades, 0.05f * u.blades} * per;
+                turns =
+                    j.spawn({{"name", u.name + "Blades"},
+                             {"parent", made.back()},
+                             {"tags", Json::array({kPartTag})},
+                             {"components",
+                              {{"Transform", transform({0, 0, 0}, {0, 0, 0}, blade)},
+                               {"MeshRenderer", {{"mesh", "cube"}, {"color", Json::array({0.1, 0.1, 0.11, 1.0})}}}}}});
+            } else if (mode == "entity") {
+                turns = visual_of(u);
+            }
+            if (turns.empty())
+                still = true;
+            else
+                j.set(made.back(), "Rotor", {{"visual", turns}});
+        }
+        if (fromModel) {
+            Json renderer = v.renderer.is_object() ? v.renderer : Json::object();
+            renderer["mesh"] = r.model;
+            if (!shown) renderer["lods"] = Json::array();
+            j.spawn({{"name", "body"},
+                     {"parent", id},
+                     {"tags", Json::array({kBodyTag})},
+                     {"components",
+                      {{"Transform", transform(shift * per, {0, float(yaw), 0}, Vec3{1, 1, 1} * (scale * per))},
+                       {"MeshRenderer", renderer}}}});
+            if (v.renderer.is_object()) j.remove(id, "MeshRenderer");
+        }
+        for (const craft::Stand& s : plan.stands) {
+            if (mode != "shapes") break;
+            j.spawn({{"name", s.name},
+                     {"parent", id},
+                     {"tags", Json::array({kPartTag})},
+                     {"components",
+                      {{"Transform", transform(s.centre * per, {0, 0, 0}, s.size * per)},
+                       {"MeshRenderer",
+                        {{"mesh", "cube"}, {"color", Json::array({s.color.x, s.color.y, s.color.z, 1.0})}}}}}});
+        }
+    } catch (const CommandError&) {  // all or nothing
+        j.roll_back();
+        throw;
+    }
+    if (still)
+        warnings.push_back(
+            "its rotors do not turn on screen: make each a child entity named `rotor...` with its origin "
+            "at the hub, and set it as Rotor.visual");
+    result["entity"] = id;
+    for (std::string& text : scene_warnings(I, id, made)) warnings.push_back(std::move(text));
+    result["warnings"] = warnings;
+    result["undo"] = j.undo();
+    return result;
+}
+
 Json vehicle_create(Engine::Impl& I, const Json& a) {
     const bool named = a.contains("preset") && a["preset"].is_string();
     if (named)
         if (const BoatPreset* boat = find_boat_preset(a["preset"].get<std::string>())) return boat_create(I, a, *boat);
+    if (named)
+        if (const craft::Preset* flying = craft::find(a["preset"].get<std::string>()))
+            return aircraft_create(I, a, *flying);
     Request r = read_request(I, a);
     if (!r.entity.is_null())
         if (const Vehicle* had = std::as_const(I.world).get<Vehicle>(r.entity);
             had && had->kind != VehicleKind::Wheeled)
             refuse("'" + r.id + "' is a " + (had->kind == VehicleKind::Boat ? "boat" : "hovercraft"),
                    "Pass a boat preset (" + join(boat_preset_names(), ", ") + "), or remove its Vehicle first.");
+    if (!r.entity.is_null() && std::as_const(I.world).get<Aircraft>(r.entity))
+        refuse("'" + r.id + "' is an aircraft", "Pass an aircraft preset (" + join(craft::names(), ", ") +
+                                                    "), or remove its Aircraft and Vehicle first.");
     const View v = view_of(I, r);
     // What the first run was given stays, unless this one says otherwise.
     const bool otherModel = !r.model.empty() && r.model != setup_text(v.setup, "source");
@@ -2106,6 +2456,12 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
         refuse("'" + id + "' is a " + (vehicle->kind == VehicleKind::Boat ? "boat" : "hovercraft") +
                    ": presets and feels tune wheeled vehicles",
                "Set the fields of its Propeller, Sail, Buoyancy and HoverCushion with scene.set_component.");
+    if (w.get<Aircraft>(e))
+        refuse("'" + id + "' is an aircraft: presets and feels tune wheeled vehicles",
+               "Set the fields of its Aircraft, AeroSurface and Rotor with scene.set_component.");
+    if (a.contains("preset") && a["preset"].is_string() && craft::find(a["preset"].get<std::string>()))
+        refuse("/preset: '" + a["preset"].get<std::string>() + "' is an aircraft, and '" + id + "' has wheels",
+               "Make an aircraft with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
     if (a.contains("preset") && a["preset"].is_string() && find_boat_preset(a["preset"].get<std::string>()))
         refuse("/preset: '" + a["preset"].get<std::string>() + "' is a boat or hovercraft, and '" + id + "' has wheels",
                "Make one with vehicle.create {\"preset\": \"" + a["preset"].get<std::string>() + "\"}.");
@@ -2274,7 +2630,8 @@ Json apply_preset(Engine::Impl& I, const Json& a) {
 
 void register_vehicle_commands(Engine&, Engine::Impl& I) {
     I.commands.add(
-        {"vehicle.create", "Make a car or a boat out of a model, out of an entity's parts or out of simple shapes.",
+        {"vehicle.create",
+         "Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes.",
          "With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and "
          "by "
          "shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a "
@@ -2294,7 +2651,7 @@ void register_vehicle_commands(Engine&, Engine::Impl& I) {
          parse_schema(R"({"type":"object","properties":{
                "entity":{"type":"string","description":"Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one."},
                "model":{"type":"string","description":"A .glb/.gltf of the project with the wheels as objects of their own. It is read, never changed."},
-               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; tracked: tank or excavator; a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki; or hovercraft (made as a boat is, with a HoverCushion)."},
+               "preset":{"type":"string","description":"cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; tracked: tank or excavator; a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki; hovercraft (made as a boat is, with a HoverCushion); or an aircraft (wings or rotors, no file written): lightPlane, jet, glider, helicopter or drone."},
                "feel":{"type":"string","description":"arcade, balanced (default) or simulation."},
                "wheels":{"type":"array","items":{"type":"string"},"description":"Names of the parts (model nodes or child entities) that are wheels, instead of finding them."},
                "forward":{"type":"string","enum":["+x","-x","+z","-z"],"description":"The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it."},

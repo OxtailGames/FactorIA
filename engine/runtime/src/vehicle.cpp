@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/physics/physics.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/components.h"
 #include "fa/scene/hover.h"
 #include "fa/scene/thrust.h"
@@ -19,7 +20,7 @@ namespace {
 using FamilyFactory = std::unique_ptr<VehicleFamily> (*)();
 constexpr FamilyFactory kVehicleFamilies[] = {
     make_trailer_vehicle_family, make_wheeled_vehicle_family, make_tracked_vehicle_family, make_assist_vehicle_family,
-    make_bike_vehicle_family,    make_boat_vehicle_family,    make_hover_vehicle_family,
+    make_bike_vehicle_family,    make_boat_vehicle_family,    make_hover_vehicle_family,   make_air_vehicle_family,
 };
 
 }  // namespace
@@ -103,7 +104,10 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         body->angularVelocity = {};
     }
     physics.set_velocity(world, e, {});
-    // The wheels of this vehicle stop, and what was drawn does not travel to the new place.
+    // The wheels of this vehicle stop, and what was drawn does not travel to the new place. Rotors under power keep
+    // turning, or a helicopter moved in the air would drop while they spool up again.
+    const Aircraft* pilot = std::as_const(world).get<Aircraft>(e);
+    const bool powered = !pilot || pilot->engine;
     std::vector<Entity> open{e};
     while (!open.empty()) {
         const Entity cur = open.back();
@@ -123,6 +127,18 @@ Result<void> vehicle_reset(World& world, Physics& physics, Entity e, const Vec3*
         if (Sail* sail = world.get<Sail>(cur)) {
             sail->boomAngle = 0.0f;
             sail->force = 0.0f;
+        }
+        if (AeroSurface* s = world.get<AeroSurface>(cur)) {
+            s->angleOfAttack = s->lift = s->dragForce = s->controlAngle = 0.0f;
+            s->stalled = false;
+        }
+        if (Rotor* r = world.get<Rotor>(cur)) {
+            if (!powered) r->speed = 0.0f;
+            r->thrust = r->collective = r->spinAngle = 0.0f;
+        }
+        if (Aircraft* air = world.get<Aircraft>(cur)) {
+            air->airspeed = air->angleOfAttack = air->sideslip = air->trim = air->trimRoll = 0.0f;
+            air->stalled = air->holding = false;
         }
         for (const Entity child : world.children(cur))
             if (!std::as_const(world).get<Vehicle>(child)) open.push_back(child);

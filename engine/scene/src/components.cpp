@@ -7,6 +7,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/core/reflect.h"
+#include "fa/scene/aircraft.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/card_cut.h"
 #include "fa/scene/component_features.h"
@@ -6646,6 +6647,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_thrust_components(r, fs);         // fa/scene/thrust.h (M122): Propeller and Sail need Physics3D
     register_track_components(r, fs);          // fa/scene/tracks.h (M122): Tracks needs Physics3D
     register_hover_components(r, fs);          // fa/scene/hover.h (M122): HoverCushion needs Physics3D
+    register_aircraft_components(r, fs);       // fa/scene/aircraft.h (M122): AeroSurface, Rotor, Aircraft
 
     // ------------------------------------------------------------ Scene ---
     r.add<TimeOfDay>(

@@ -22,8 +22,9 @@ namespace fa {
 
 // Where a Propeller pushes: in water (nothing out of it), in air (nothing under water) or anywhere.
 enum class ThrustMedium : std::int32_t { Water, Air, Any };
-// What sets how hard a Propeller works: the Vehicle above it (its pedals and gear) or its own `throttle`.
-enum class ThrustControl : std::int32_t { Vehicle, Own };
+// What sets how hard a Propeller works: the Vehicle above it (its pedals and gear), its own `throttle`, or that Vehicle's
+// throttle alone.
+enum class ThrustControl : std::int32_t { Vehicle, Own, Throttle };
 
 // See the doc strings in thrust.cpp (they are the documentation AIs read).
 struct Propeller {
