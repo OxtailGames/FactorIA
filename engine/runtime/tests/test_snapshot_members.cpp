@@ -119,9 +119,9 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
           "netHub netSession netLobby netRoster"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
-         {"left: the ring and the named snapshots themselves, and the switch that is on only while a step is played "
-          "again",
-          "rewind resimulating"},
+         {"left: the ring and the named snapshots themselves, and the switches that are on only while a step is played "
+          "again or while a step of a match runs",
+          "rewind resimulating inMatchStep"},
          {"left: the player's picture settings and what measures them",
           "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource "
           "gpuFrameScratch "
@@ -259,6 +259,9 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
           "voices ents musicVoice musicPath musicPersist layers layerVolume shots ended"},
          {"the restore's own: ids of loops started again, voices parked while steps are played again",
           "alias parked replaying"},
+         {"left: which one-shots each step of a rollback match started (mark_step, redo_from): a restore keeps them "
+          "for the steps played again",
+          "redo step stepMarked stepShots"},
          {"left: the mixer, the device and the queue of commands to it",
           "VoiceTap mixer apiMu depth batchSeq curBatch cmdSeq staged stagedDroppable stagedLossy stagedPlays "
           "stagedKeys "

@@ -51,7 +51,7 @@ enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, D
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
 
 inline constexpr std::uint32_t kNetMagic = 0x46414E52;  // "FANR"
-inline constexpr std::uint32_t kNetProtocol = 2;
+inline constexpr std::uint32_t kNetProtocol = 1;
 inline constexpr std::size_t kStatePacketBytes = 1100;         // fits a datagram: a lost fragment loses no more
 inline constexpr std::size_t kMaxClientMessage = 128u * 1024;  // anything longer from a client is hostile
 inline constexpr std::size_t kWorldMessageBytes = 32u * 1024;  // a structural message is closed beyond this

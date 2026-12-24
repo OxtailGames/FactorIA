@@ -514,8 +514,8 @@ net.join("203.0.113.7:7777");                                // as in any sessio
 
 `players` is 2 to 4, one each machine. The match starts when all of them are connected: every machine loads the host's
 scene from its beginning. `Networked` components do nothing in these modes. A client with another engine version, other
-scripts or data (every `.js` and `.json` of the project but the tests, and `factoria.json` without its export, network
-and editor settings), other components or another fixed step is refused with the reason.
+scripts or data (every script, `.json`, `.tmj`, `.tsj` and `.csv` of the project but the tests; of `factoria.json`, all
+but its export, network and editor settings), other components or another fixed step is refused with the reason.
 
 ### In the scripts
 

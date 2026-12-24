@@ -612,13 +612,13 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          false, "net"},
         [&engine](const Json& a) {
             check_args_known(a, {"path"}, "net.replay_save");
+            std::string path;
+            const bool writes = a.contains("path") && a["path"].is_string();
+            if (writes) path = resolve_caller_project_path(a["path"].get<std::string>(), "net.replay_save");
             const net::Replication* session = net::Replication::find(engine);
             if (!session)
                 throw CommandError("unavailable", "net.replay_save: no rollback or lockstep match is running.",
                                    "net.host {\"mode\": \"rollback\"} or \"lockstep\" starts one.");
-            std::string path;
-            const bool writes = a.contains("path") && a["path"].is_string();
-            if (writes) path = resolve_caller_project_path(a["path"].get<std::string>(), "net.replay_save");
             auto replay = session->match_replay();
             if (!replay) failed("net.replay_save", replay.error());
             Json out = Json::object({{"steps", replay.value()["match"]["steps"]}});
