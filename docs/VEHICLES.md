@@ -8,6 +8,9 @@ aeroplanes, helicopters and drones ("Aircraft").
 In Play a vehicle drives by itself from what its inputs ask: write `throttle`, `brake` and `steer` from a script or with
 `vehicle.set`, or name input actions in `inputActions`. When it does not move, `vehicle.info` says why.
 
+A whole race to start from, with laps, rivals and a HUD: `factoria new <name> --template 3d-racing`. From a model of
+your own to a car in that race: the AI guide, 9.21.4.
+
 ## A car
 
 ```json
