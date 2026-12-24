@@ -1,13 +1,20 @@
 #include "script_vmem.h"
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 
 namespace fa::vmem {
 
-std::size_t page_size() {
+// VirtualAlloc reserves at multiples of the allocation granularity (64 KB); a smaller unit would leave holes.
+std::size_t granularity() {
     SYSTEM_INFO info{};
     ::GetSystemInfo(&info);
-    return info.dwPageSize;
+    return info.dwAllocationGranularity;
 }
 
 void* reserve(std::size_t bytes) { return ::VirtualAlloc(nullptr, bytes, MEM_RESERVE, PAGE_NOACCESS); }

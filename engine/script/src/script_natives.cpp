@@ -7034,6 +7034,113 @@ JSValue n_feature_unavailable(JSContext* ctx, JSValueConst, int, JSValueConst*, 
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------------------------------
+// Natives that reach outside the simulation, while snapshots record (script_inbox.h): a replay that makes the same call at
+// the same fixed step is told what the first one was told, and nothing is sent, written or started a second time.
+// ---------------------------------------------------------------------------------------------------------------------
+namespace {
+
+constexpr std::string_view kRecorded[] = {
+    "platformStart",      "platformInfo",     "pluginCall",           "playableEnd",
+    "playableInstall",    "wsInfo",           "wsOpen",               "wsSend",
+    "wsClose",            "wsBuffered",       "preloadStart",         "storageGet",
+    "storageIsEncrypted", "storageSize",      "storageKeys",          "storageCorrupt",
+    "storageProblems",    "storageFileText",  "storagePeekCloud",     "storageSet",
+    "storageSetAsync",    "storageRemove",    "storageClear",         "storageRestore",
+    "storageResetProtection", "clipboardSupported", "clipboardGet",   "clipboardSet",
+    "today",              "nowMs"};
+
+// FNV-1a over the native's row and its arguments.
+std::uint64_t call_key(ScriptSystem::Impl& I, int row, int argc, JSValueConst* argv) {
+    std::uint64_t h = 14695981039346656037ull;
+    auto mix = [&h](const void* data, std::size_t size) {
+        const auto* p = static_cast<const std::uint8_t*>(data);
+        for (std::size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    };
+    mix(&row, sizeof(row));
+    std::string bytes;
+    for (int i = 0; i < argc; ++i) {
+        char tag = 'j';
+        if (JS_IsString(argv[i])) {
+            tag = 's';
+            size_t len = 0;
+            const char* s = JS_ToCStringLen(I.ctx, &len, argv[i]);
+            bytes.assign(s ? s : "", s ? len : 0);
+            if (s) JS_FreeCString(I.ctx, s);
+        } else if (JS_IsObject(argv[i]) && js_bytes(I.ctx, argv[i], bytes)) {
+            tag = 'b';
+        } else if (JS_IsUndefined(argv[i])) {
+            tag = 'u';
+            bytes.clear();
+        } else {
+            bytes = I.to_json(argv[i]).dump(-1, ' ', false, Json::error_handler_t::replace);
+        }
+        const std::uint64_t size = bytes.size();
+        mix(&tag, 1);
+        mix(&size, sizeof(size));
+        mix(bytes.data(), bytes.size());
+    }
+    return h;
+}
+
+// What the delivery that answers this call will carry, 0 when nothing does.
+std::uint64_t request_of(JSContext* ctx, std::string_view name, JSValueConst result) {
+    auto number = [ctx](JSValueConst v) -> std::uint64_t {
+        double d = 0;
+        if (!JS_IsNumber(v) || JS_ToFloat64(ctx, &d, v) < 0 || !(d > 0 && d < 1e15)) return 0;
+        return static_cast<std::uint64_t>(d);
+    };
+    InboxKind kind = InboxKind::Platform;
+    std::uint64_t id = 0;
+    if (name == "storageSetAsync") {
+        kind = InboxKind::StorageDone;
+        id = number(result);
+    } else if (name == "platformStart" || name == "preloadStart" || name == "wsOpen") {
+        kind = name == "platformStart" ? InboxKind::Platform
+               : name == "preloadStart" ? InboxKind::Preload
+                                        : InboxKind::WebSocket;
+        JSValue v = JS_GetPropertyStr(ctx, result, "id");
+        id = number(v);
+        JS_FreeValue(ctx, v);
+    }
+    return id ? inbox_request(kind, id) : 0;
+}
+
+JSValue n_recorded(JSContext* ctx, JSValueConst thisv, int argc, JSValueConst* argv, int row) {
+    ScriptSystem::Impl& I = *impl_of(ctx);
+    const Reg& reg = kRegs[row];
+    if (!I.inbox.active()) return reg.fn(ctx, thisv, argc, argv);
+    const std::uint64_t key = call_key(I, row, argc, argv);
+    if (const std::string* told = I.inbox.replayed_call(key)) {
+        if (told->empty()) return JS_UNDEFINED;
+        JSValue result = JS_ParseJSON(ctx, told->c_str(), told->size(), "<recorded>");
+        // A connection the restore set aside is this one again.
+        if (std::string_view(reg.name) == "wsOpen" && !JS_IsException(result))
+            if (const std::uint64_t request = request_of(ctx, "wsOpen", result))
+                if (auto node = I.futureSockets.extract(static_cast<int>(request & 0xffffffffu)); !node.empty())
+                    I.websockets.insert(std::move(node));
+        return result;
+    }
+    JSValue result = reg.fn(ctx, thisv, argc, argv);
+    if (JS_IsException(result)) return result;  // a mistake in the arguments: the replay makes it again
+    std::string told;
+    JSValue text = JS_JSONStringify(ctx, result, JS_UNDEFINED, JS_UNDEFINED);
+    if (JS_IsException(text)) {
+        JS_FreeValue(ctx, JS_GetException(ctx));
+    } else if (!JS_IsUndefined(text)) {
+        size_t len = 0;
+        if (const char* s = JS_ToCStringLen(ctx, &len, text)) {
+            told.assign(s, len);
+            JS_FreeCString(ctx, s);
+        }
+    }
+    JS_FreeValue(ctx, text);
+    I.inbox.record_call(key, std::move(told), request_of(ctx, reg.name, result));
+    return result;
+}
+
+}  // namespace
+
 std::span<const ScriptNativeFeature> script_native_features() { return kFeatureNatives; }
 
 void Impl::install_natives(JSValue N) {
@@ -7044,7 +7151,13 @@ void Impl::install_natives(JSValue N) {
         def.finalizer = nav_handle_finalizer;
         JS_NewClass(jsRuntime, g_navHandleClass, &def);
     }
-    for (const Reg& r : kRegs) JS_SetPropertyStr(ctx, N, r.name, JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    for (int row = 0; row < static_cast<int>(std::size(kRegs)); ++row) {
+        const Reg& r = kRegs[row];
+        const bool recorded = arena && std::ranges::find(kRecorded, std::string_view(r.name)) != std::end(kRecorded);
+        JS_SetPropertyStr(ctx, N, r.name,
+                          recorded ? JS_NewCFunctionMagic(ctx, n_recorded, r.name, r.argc, JS_CFUNC_generic_magic, row)
+                                   : JS_NewCFunction(ctx, r.fn, r.name, r.argc));
+    }
     // The natives of a feature: the real ones when the profile has it, else one stub per name that throws the teaching error.
     if (feature_on(player_features(), Feature::Physics3D))
         for (const Reg& r : kPhysics3dRegs)

@@ -1,16 +1,18 @@
-// The snapshot prototype (../src/script_snapshot.h): the script heap captured and put back in place goes on the same.
+// fa/script/snapshot.h: the script heap captured and put back in place goes on the same.
 #include <doctest.h>
 
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #include "../src/script_arena.h"
-#include "../src/script_snapshot.h"
 #include "fa/scene/components.h"
+#include "fa/script/snapshot.h"
 #include "test_host.h"
 
 using namespace fa;
@@ -120,9 +122,9 @@ TEST_CASE("snapshot arena: the allocator keeps its blocks, its limits and repeat
 
 TEST_CASE("snapshot: the language state goes on the same after a restore") {
     TestHost h("snap_lang");
-    ScriptSnapshotAccess::use_arena(h.scripts, true);
+    h.scripts.set_snapshots(true);
     REQUIRE(h.start());
-    REQUIRE(ScriptSnapshotAccess::uses_arena(h.scripts));
+    REQUIRE(ScriptSnapshotAccess::available(h.scripts));
     run(h, R"JS(
         globalThis.log = [];
         const makeCounter = () => { let n = 0; return () => ++n; };
@@ -184,45 +186,45 @@ TEST_CASE("snapshot: the language state goes on the same after a restore") {
     };
 
     ScriptSnapshotAccess::run_gc(h.scripts);  // a collection before the capture
-    auto image = ScriptSnapshotAccess::make_image();
-    capture(h, *image);
+    ScriptImage image;
+    capture(h, image);
     rngThen = h.w.rng();
     const auto first = steps(5, 30, 12);
-    auto afterFirst = ScriptSnapshotAccess::make_image();
-    capture(h, *afterFirst);
+    ScriptImage afterFirst;
+    capture(h, afterFirst);
     const Rng rngAfterFirst = h.w.rng();
     CHECK(first[6] != first[7]);
     CHECK(first[20].find("gone7") != std::string::npos);  // the collection reached the finalization registry
 
-    back_to(*image, rngThen);
-    auto back = ScriptSnapshotAccess::make_image();
-    capture(h, *back);  // a capture right after a restore is the same image
-    CHECK(differing_bytes(ScriptSnapshotAccess::heap(*image), ScriptSnapshotAccess::heap(*back)) == 0);
+    back_to(image, rngThen);
+    ScriptImage back;
+    capture(h, back);  // a capture right after a restore is the same image
+    CHECK(differing_bytes(ScriptSnapshotAccess::heap(image), ScriptSnapshotAccess::heap(back)) == 0);
     const auto second = steps(5, 30, 12);
     for (std::size_t i = 0; i < first.size(); ++i) {
         CAPTURE(i);
         REQUIRE(second[i] == first[i]);
     }
-    auto afterSecond = ScriptSnapshotAccess::make_image();
-    capture(h, *afterSecond);
+    ScriptImage afterSecond;
+    capture(h, afterSecond);
     MESSAGE("heap bytes that differ between the two runs: "
-            << differing_bytes(ScriptSnapshotAccess::heap(*afterFirst), ScriptSnapshotAccess::heap(*afterSecond))
-            << " of " << ScriptSnapshotAccess::heap_bytes(*afterFirst));
+            << differing_bytes(ScriptSnapshotAccess::heap(afterFirst), ScriptSnapshotAccess::heap(afterSecond))
+            << " of " << ScriptSnapshotAccess::heap(afterFirst).size());
 
-    back_to(*back, rngThen);  // the image captured after a restore, and twice to the same one
+    back_to(back, rngThen);  // the image captured after a restore, and twice to the same one
     CHECK(steps(5, 30, 12) == first);
-    back_to(*image, rngThen);
+    back_to(image, rngThen);
     ScriptSnapshotAccess::run_gc(h.scripts);  // a collection right after a restore
     CHECK(steps(5, 30, 12) == first);
-    back_to(*afterFirst, rngAfterFirst);
+    back_to(afterFirst, rngAfterFirst);
     const auto onwards = steps(30, 40, -1);
-    back_to(*afterFirst, rngAfterFirst);
+    back_to(afterFirst, rngAfterFirst);
     CHECK(steps(30, 40, -1) == onwards);
 }
 
 TEST_CASE("snapshot: behaviours, tweens, wait(), timers, listeners and modules loaded after the capture") {
     TestHost h("snap_game");
-    ScriptSnapshotAccess::use_arena(h.scripts, true);
+    h.scripts.set_snapshots(true);
     h.file("scripts/mover.js", R"JS(
         import { Behaviour, world } from "factoria";
         export default class Mover extends Behaviour {
@@ -257,8 +259,8 @@ TEST_CASE("snapshot: behaviours, tweens, wait(), timers, listeners and modules l
     h.step_frames(20);
 
     const std::string read = "JSON.stringify([log.splice(0), globalThis.lateLoads ?? 0, probes])";
-    auto image = ScriptSnapshotAccess::make_image();
-    capture(h, *image);
+    ScriptImage image;
+    capture(h, image);
     const WorldEvents queued = h.w.events();  // what timers emitted and no frame has delivered yet: the World's part
     auto play = [&] {
         h.w.events() = queued;
@@ -277,16 +279,16 @@ TEST_CASE("snapshot: behaviours, tweens, wait(), timers, listeners and modules l
     const auto first = play();
     CHECK(first.back().find("late1:") != std::string::npos);  // the module loaded after the capture, once
     CHECK(first.front() != first.back());
-    restore(h, *image);
+    restore(h, image);
     const auto second = play();
     CHECK(second == first);
-    restore(h, *image);
+    restore(h, image);
     CHECK(play() == first);
 }
 
 TEST_CASE("snapshot: nav grids and flow fields come back, also the ones collected since") {
     TestHost h("snap_nav");
-    ScriptSnapshotAccess::use_arena(h.scripts, true);
+    h.scripts.set_snapshots(true);
     REQUIRE(h.start());
     run(h, R"JS(
         globalThis.grid = nav.createGrid({ width: 16, height: 16 });
@@ -294,8 +296,8 @@ TEST_CASE("snapshot: nav grids and flow fields come back, also the ones collecte
         globalThis.probe = () => JSON.stringify([field.distance(0, 0), grid.getCost(3, 3), field.pathFrom(0, 0).length]);
     )JS");
     const std::string before = run(h, "probe()");
-    auto image = ScriptSnapshotAccess::make_image();
-    capture(h, *image);
+    ScriptImage image;
+    capture(h, image);
     auto change = [&] {
         return run(h, R"JS(
             for (let r = 0; r < 16; r++) grid.setCost(8, r, 5);
@@ -308,47 +310,344 @@ TEST_CASE("snapshot: nav grids and flow fields come back, also the ones collecte
     const std::string first = change();
     CHECK(first != before);
     for (int i = 0; i < 3; ++i) {
-        restore(h, *image);
+        restore(h, image);
         CHECK(run(h, "probe()") == before);
         CHECK(change() == first);
     }
-    restore(h, *image);
+    restore(h, image);
 }
 
-TEST_CASE("snapshot: what an image refuses, and a promise whose native request was answered since") {
+TEST_CASE("snapshot: what an image refuses, and an answer that arrived after the capture is handed again") {
     TestHost h("snap_refuse", Json::parse(R"({"platform":{"stats":[{"id":"kills"}]}})"));
-    ScriptSnapshotAccess::use_arena(h.scripts, true);
+    h.scripts.set_snapshots(true);
     h.file("scripts/util.js", "export const one = 1;\n");
     auto delayed = std::make_unique<FakeBackend>();
     delayed->set_delay_frames(2);  // answered by a later frame, as a real store does
     h.platformServices.set_backend(std::move(delayed), "the test host uses a slow fake");
     REQUIRE(h.start());
-    auto image = ScriptSnapshotAccess::make_image();
+    ScriptImage image;
+    CHECK(image.empty());
+    CHECK_FALSE(ScriptSnapshotAccess::restore(h.scripts, image).ok());  // nothing captured into it
     run(h, R"JS(
         globalThis.got = "waiting";
         platform.stats.get("kills").then((v) => { got = "answered " + v; }, (e) => { got = "failed"; });
     )JS");
     CHECK(run(h, "got") == "waiting");
-    capture(h, *image);
+    capture(h, image);
+    CHECK(image.bytes() > 100000);
     h.step_frames(5);
     CHECK(run(h, "got") == "answered 0");
-    restore(h, *image);
-    h.step_frames(10);
-    // The limit this prototype states: the answer was delivered once, and the restored promise waits for ever.
-    CHECK(run(h, "got") == "waiting");
+    for (int round = 0; round < 2; ++round) {
+        restore(h, image);
+        CHECK(run(h, "got") == "waiting");
+        h.step_frames(5);
+        CHECK(run(h, "got") == "answered 0");  // the promise settles again, from the record
+    }
 
+    run(h, "globalThis.u = 0; import('./scripts/util.js').then((m) => { u = m.one; });");  // before other hosts
     TestHost other("snap_other");
-    ScriptSnapshotAccess::use_arena(other.scripts, true);
+    other.scripts.set_snapshots(true);
     REQUIRE(other.start());
-    CHECK_FALSE(ScriptSnapshotAccess::restore(other.scripts, *image).ok());
+    CHECK_FALSE(ScriptSnapshotAccess::restore(other.scripts, image).ok());
     TestHost plain("snap_plain");
     REQUIRE(plain.start());
-    if (!ScriptSnapshotAccess::uses_arena(plain.scripts))  // FA_SCRIPT_ARENA=1 turns it on everywhere
-        CHECK_FALSE(ScriptSnapshotAccess::capture(plain.scripts, *image).ok());
+    if (!ScriptSnapshotAccess::available(plain.scripts))  // the web, phones and ASan: only when asked
+        CHECK_FALSE(ScriptSnapshotAccess::capture(plain.scripts, image).ok());
 
-    capture(h, *image);
+    capture(h, image);
     h.scripts.reload_module("scripts/util.js");
-    CHECK_FALSE(ScriptSnapshotAccess::restore(h.scripts, *image).ok());
-    capture(h, *image);
-    restore(h, *image);
+    const auto refused = ScriptSnapshotAccess::restore(h.scripts, image);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().to_string().find("reloaded since the capture") != std::string::npos);
+    CHECK(refused.error().to_string().find("capture again") != std::string::npos);
+    capture(h, image);
+    restore(h, image);
+}
+
+namespace {
+void spawn(TestHost& h, const std::string& body) {
+    h.file("scripts/outside.js",
+           "import { Behaviour, platform, storage, websocket, render } from \"factoria\";\n"
+           "export default class Outside extends Behaviour {\n"
+           "  onFixedUpdate() { globalThis.tick++; const tick = globalThis.tick; " +
+               body + " }\n}\n");
+    REQUIRE(h.start());
+    run(h, "globalThis.tick = 0; globalThis.log = []; globalThis.fire = true");
+    scripted(h, "outside", "scripts/outside.js");
+    h.scripts.on_scene_loaded();
+}
+std::string logged(TestHost& h) { return run(h, "JSON.stringify(log)"); }
+}  // namespace
+
+TEST_CASE("snapshot: a request made again by a replay is not sent twice; one it does not make is dropped") {
+    TestHost h("snap_requests", Json::parse(R"({"platform":{"stats":[{"id":"kills"}]}})"));
+    h.scripts.set_snapshots(true);
+    h.use_store_like_platform_backend();
+    spawn(h, R"JS(
+        if (fire && tick === 3) platform.stats.get("kills").then(() => log.push("got at " + tick + "/" + globalThis.tick),
+                                                                 () => log.push("failed"));
+    )JS");
+    ScriptImage image;
+    capture(h, image);
+    h.step_frames(10);
+    const std::string first = logged(h);
+    CHECK(first == R"(["got at 3/3"])");
+    CHECK(h.storeLikeBackend->requests == 1);
+    restore(h, image);
+    h.step_frames(10);
+    CHECK(logged(h) == first);
+    CHECK(h.storeLikeBackend->requests == 1);  // the replay was told the same id and its answer
+
+    restore(h, image);
+    run(h, "globalThis.fire = false");  // this time the game does not ask
+    h.step_frames(12);
+    CHECK(logged(h) == "[]");
+    CHECK(h.storeLikeBackend->requests == 1);
+    // ...and a game that asks later is answered normally.
+    run(h, "platform.stats.get('kills').then(() => log.push('new'))");
+    h.step_frames(3);
+    CHECK(logged(h) == R"(["new"])");
+    CHECK(h.storeLikeBackend->requests == 2);
+}
+
+TEST_CASE("snapshot: storage reads and writes are replayed, not performed again") {
+    TestHost h("snap_storage");
+    h.scripts.set_snapshots(true);
+    spawn(h, R"JS(
+        if (tick === 2) { const n = storage.get("n", 0); log.push("read " + n); storage.set("n", n + 1); }
+        if (tick === 4) storage.setAsync("m", tick).then(() => log.push("written after " + globalThis.tick));
+    )JS");
+    ScriptImage image;
+    capture(h, image);
+    h.step_frames(4);
+    // The write runs on a worker thread: the step that hears of it is the machine's to choose, and the record keeps it.
+    int frames = 4;
+    while (logged(h).find("written after") == std::string::npos && frames < 5000) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        h.step_frames(1);
+        ++frames;
+    }
+    const std::string first = logged(h);
+    CHECK(first.find("read 0") != std::string::npos);
+    REQUIRE(first.find("written after") != std::string::npos);
+    restore(h, image);
+    h.step_frames(frames);  // no waiting: the record hands the answer over at the same step
+    CHECK(logged(h) == first);
+    CHECK(run(h, "storage.get('n')") == "1");  // written once
+}
+
+TEST_CASE("snapshot: web socket events come again, and nothing is sent or opened a second time") {
+    TestHost h("snap_socket", Json::parse(R"({"network":{"hosts":["game.example.com"]}})"));
+    h.scripts.set_snapshots(true);
+    spawn(h, R"JS(
+        if (tick === 1) {
+            globalThis.before = websocket.connect("wss://game.example.com/a");
+            before.on("message", (m) => { log.push("a:" + m.data + "@" + globalThis.tick); before.send("ack " + m.data); });
+        }
+        if (tick === 5) {
+            const after = websocket.connect("wss://game.example.com/b");
+            after.on("open", () => after.send("hello"));
+            after.on("message", (m) => log.push("b:" + m.data + "@" + globalThis.tick));
+        }
+    )JS");
+    h.step_frames(3);
+    REQUIRE(h.websockets.peer_count() == 1);
+    ScriptImage image;
+    capture(h, image);
+    h.websockets.peer(0)->send_text("one");
+    h.step_frames(4);
+    REQUIRE(h.websockets.peer_count() == 2);
+    h.websockets.peer(1)->send_text("two");
+    h.step_frames(3);
+    const std::string first = logged(h);
+    CHECK(first.find("a:one@") != std::string::npos);
+    CHECK(first.find("b:two@") != std::string::npos);
+    const std::size_t sentA = h.websockets.peer(0)->received.size(), sentB = h.websockets.peer(1)->received.size();
+    CHECK(sentA == 1);
+    CHECK(sentB == 1);
+    restore(h, image);
+    h.step_frames(7);
+    CHECK(logged(h) == first);
+    CHECK(h.websockets.peer_count() == 2);
+    CHECK(h.websockets.peer(0)->received.size() == sentA);
+    CHECK(h.websockets.peer(1)->received.size() == sentB);
+    // Past the replay both connections are live again.
+    h.websockets.peer(1)->send_text("three");
+    h.step_frames(2);
+    CHECK(logged(h).find("b:three@") != std::string::npos);
+}
+
+TEST_CASE("snapshot: the record is bounded; an image whose record was dropped is refused with what to do") {
+    TestHost h("snap_bounds");
+    h.scripts.set_snapshots(true);
+    spawn(h, R"JS( storage.get("n", 0); )JS");
+    ScriptImage old;
+    capture(h, old);
+    ScriptSnapshotAccess::set_record_limits(h.scripts, 1u << 20, 8);
+    h.step_frames(30);
+    CHECK(ScriptSnapshotAccess::record_bytes(h.scripts) < 4096);
+    const auto refused = ScriptSnapshotAccess::restore(h.scripts, old);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().to_string().find("forget_before") != std::string::npos);
+    CHECK(run(h, "tick") == "30");  // nothing changed
+    ScriptImage recent;
+    capture(h, recent);
+    h.step_frames(3);
+    ScriptSnapshotAccess::forget_before(h.scripts, recent);
+    restore(h, recent);
+    CHECK(run(h, "tick") == "30");
+}
+
+TEST_CASE("snapshot: run-time textures made after the capture go, and are made again under the same ids") {
+    TestHost h("snap_textures");
+    h.scripts.set_snapshots(true);
+    REQUIRE(h.start());
+    const char* make = "render.textureFromPNG('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')";
+    run(h, std::string("globalThis.a = ") + make);
+    ScriptImage image;
+    capture(h, image);
+    const std::string made = run(h, std::string("globalThis.b = ") + make + "; b.id");
+    for (int i = 0; i < 3; ++i) {
+        restore(h, image);
+        CHECK(run(h, "typeof b") == "undefined");
+        CHECK(run(h, std::string("globalThis.b = ") + make + "; b.id") == made);  // and the limit is not used up
+        CHECK(run(h, "a.toPNG().length > 0") == "true");
+    }
+}
+
+TEST_CASE("snapshot: a restore keeps the app's own pause as it is now") {
+    TestHost h("snap_suspend");
+    h.scripts.set_snapshots(true);
+    REQUIRE(h.start());
+    ScriptImage playing, away;
+    capture(h, playing);
+    h.scripts.app_event(ScriptSystem::AppLifecycle::Suspend);
+    CHECK(run(h, "time.scale") == "0");
+    capture(h, away);
+    restore(h, playing);  // still in the background: paused
+    CHECK(run(h, "time.scale") == "0");
+    h.scripts.app_event(ScriptSystem::AppLifecycle::Resume);
+    CHECK(run(h, "time.scale") == "1");
+    restore(h, away);  // back in front: the pause of the background does not come back
+    CHECK(run(h, "time.scale") == "1");
+}
+
+TEST_CASE("snapshot: a generation running refuses a capture, and one started after it is dropped") {
+    TestHost h("snap_generate");
+    h.scripts.set_snapshots(true);
+    int nextJob = 40;
+    const Json anyObject =
+        Json::object({{"type", "object"}, {"properties", Json::object()}, {"additionalProperties", true}});
+    h.cmds.add({"tilemap.generate_start", "builtin", "", anyObject, false, "scene"}, [&](const Json&) {
+        return Json::object({{"job", ++nextJob}, {"width", 4}, {"height", 4}, {"seed", 1}});
+    });
+    h.cmds.add({"tilemap.generate_step", "builtin", "", anyObject, false, "scene"}, [](const Json&) {
+        return Json::object({{"done", false}, {"progress", 0.0}, {"attempts", 1}, {"work", 0}});
+    });
+    h.cmds.add({"tilemap.generate_cancel", "builtin", "", anyObject, false, "scene"},
+               [](const Json&) { return Json::object({{"cancelled", true}}); });
+    for (const char* name : {"tilemap.generate_start", "tilemap.generate_step", "tilemap.generate_cancel"})
+        REQUIRE(h.cmds.declare_capabilities(name, capability_sets::changes_state()));
+    REQUIRE(h.start());
+    ScriptImage image;
+    capture(h, image);
+    CHECK(ScriptSnapshotAccess::issues(h.scripts).empty());
+    run(h, "tilemap.generate({ sample: ['##', '##'], legend: { '#': 0 }, size: [4, 4], seed: 1 }); 1");
+    h.step_frames(2);
+    ScriptImage during;
+    const auto refused = ScriptSnapshotAccess::capture(h.scripts, during);
+    REQUIRE_FALSE(refused.ok());
+    CHECK(refused.error().to_string().find("tilemap.generate") != std::string::npos);
+    CHECK(ScriptSnapshotAccess::issues(h.scripts).size() == 1);
+    CHECK(h.droppedJobs.empty());
+    restore(h, image);
+    CHECK(h.droppedJobs == std::vector<int>{41});
+    CHECK(ScriptSnapshotAccess::issues(h.scripts).empty());
+    h.step_frames(2);
+}
+
+TEST_CASE("snapshot: the check names each read of the wall clock by module and line") {
+    TestHost h("snap_clock");
+    h.file("scripts/clock.js", R"JS(// Date.now() in a comment is not code
+export const label = "new Date() in a string is not either";
+export const a = () => Date.now();
+export const b = () => new Date();
+export const c = () => [new Date(2020, 0, 1), Date.parse("2020-01-01"), level.Date(), myDate(), updateDate];
+export const d = () => performance . now () + globalThis.Date.now();
+export const e = () => `at ${Date()}`;
+export const f = () => new Date;
+)JS");
+    REQUIRE(h.start());
+    run(h, "globalThis.m = 0; import('./scripts/clock.js').then(() => { m = 1; });");
+    REQUIRE(run(h, "m") == "1");
+    std::vector<std::string> found;
+    for (const ScriptSnapshotIssue& i : ScriptSnapshotAccess::issues(h.scripts)) {
+        CHECK(i.file == "scripts/clock.js");
+        CHECK_FALSE(i.fix.empty());
+        found.push_back(std::to_string(i.line) + " " + i.what.substr(0, i.what.find(" reads")));
+    }
+    CHECK(found == std::vector<std::string>{"3 Date.now()", "4 new Date()", "6 performance.now()", "6 Date.now()",
+                                            "7 Date()", "8 new Date()"});
+}
+
+TEST_CASE("snapshot arena: in blocks that grow (the web), the same allocator") {
+    auto arena = ScriptArena::create_chunked(64u << 10, 16u << 20);
+    REQUIRE(arena);
+    CHECK(arena->chunks() == 1);
+    CHECK(arena->committed() <= (128u << 10));
+    std::vector<std::pair<std::uint8_t*, std::size_t>> live;
+    std::uint64_t state = 99;
+    auto next = [&state](std::uint64_t n) {
+        state = state * 6364136223846793005ULL + 1442695040888963407ULL;
+        return (state >> 33) % n;
+    };
+    auto churn = [&](int rounds, std::vector<const void*>* log) {
+        for (int i = 0; i < rounds; ++i) {
+            const std::size_t size = next(40) == 0 ? 1 + next(200000) : 1 + next(900);
+            if (live.size() < 400 && (next(10) < 5 || live.empty())) {
+                auto* p = static_cast<std::uint8_t*>(arena->allocate(size));
+                REQUIRE(p);
+                REQUIRE(reinterpret_cast<std::uintptr_t>(p) % 16 == 0);
+                std::memset(p, 7, size);
+                live.push_back({p, size});
+            } else {
+                const std::size_t at = next(live.size());
+                if (next(2) == 0) {
+                    arena->free(live[at].first);
+                    live[at] = live.back();
+                    live.pop_back();
+                } else {
+                    auto* p = static_cast<std::uint8_t*>(arena->reallocate(live[at].first, size));
+                    REQUIRE(p);
+                    for (std::size_t k = 0; k < std::min(size, live[at].second); ++k) REQUIRE(p[k] == 7);
+                    std::memset(p, 7, size);
+                    live[at] = {p, size};
+                }
+            }
+            if (log && !live.empty()) log->push_back(live.back().first);
+            if (i % 200 == 0) REQUIRE(std::string(arena->check()).empty());
+        }
+    };
+    churn(3000, nullptr);
+    CHECK(arena->chunks() > 3);
+    std::vector<std::uint8_t> image;
+    arena->capture(image);
+    const auto liveThen = live;
+    const std::uint64_t stateThen = state;
+    const std::size_t chunksThen = arena->chunks();
+    std::vector<const void*> first, second;
+    churn(3000, &first);
+    const std::size_t chunksAfter = arena->chunks();
+    REQUIRE(arena->restore(image));
+    CHECK(arena->chunks() >= chunksThen);
+    live = liveThen;
+    state = stateThen;
+    CHECK(std::string(arena->check()).empty());
+    churn(3000, &second);
+    CHECK(arena->chunks() == chunksAfter);  // blocks taken after the capture are used again
+    CHECK(first.size() == second.size());
+    for (auto& [p, size] : live) arena->free(p);
+    CHECK(std::string(arena->check()).empty());
+    CHECK(arena->allocate(64u << 20) == nullptr);
+    CHECK(std::string(arena->check()).empty());
 }

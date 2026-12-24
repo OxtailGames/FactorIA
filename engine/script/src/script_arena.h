@@ -1,6 +1,9 @@
-// The script heap in one block of address space: a two-level segregated-fit allocator (TLSF) whose free lists and bounds
-// live inside the block, so copying [base, base + used()) is the whole state of the allocator and of every object in it,
-// and copying it back puts the heap back exactly (same addresses, same free lists, so the same future allocations).
+// The script heap in memory of our own: a two-level segregated-fit allocator (TLSF) whose free lists and bounds live inside
+// that memory, so copying the used part of it is the whole state of the allocator and of every object in it, and copying
+// it back puts the heap back exactly (same addresses, same free lists, so the same future allocations).
+// Two shapes: one range of address space reserved once and committed as it grows (desktop and mobile), or a chain of chunks
+// taken one at a time (the web, where reserving address space takes the memory). No allocation crosses two chunks, and a
+// chunk, once taken, is never given back: an image's addresses stay good for the life of the arena.
 // One runtime, one thread.
 #pragma once
 
@@ -15,9 +18,14 @@ namespace fa {
 
 class ScriptArena {
 public:
-    // Reserves `reserveBytes` of address space; when the system refuses, half of it and so on down to 16 MB.
-    // nullptr when not even that could be had.
-    static std::unique_ptr<ScriptArena> create(std::size_t reserveBytes);
+    static constexpr std::size_t kWebChunk = 4u << 20;
+
+    // The arena of this platform, holding at most about `capacity` bytes. One range: reserves `capacity` of address space;
+    // when the system refuses, half of it and so on down to 16 MB. The web: chunks of kWebChunk (or one allocation's size).
+    // nullptr when not even the start could be had.
+    static std::unique_ptr<ScriptArena> create(std::size_t capacity);
+    // The chunked shape on any platform (the web's; tests use it natively).
+    static std::unique_ptr<ScriptArena> create_chunked(std::size_t chunkBytes, std::size_t capacity);
     ~ScriptArena();
     ScriptArena(const ScriptArena&) = delete;
     ScriptArena& operator=(const ScriptArena&) = delete;
@@ -30,14 +38,16 @@ public:
     void free(void* ptr);
     static std::size_t usable_size(const void* ptr);
 
-    // Bytes of the block in use, from its start to the end of the highest live allocation.
+    // Bytes an image of the heap takes: what is in use, from the start of each chunk to the end of its highest block.
     std::size_t used() const;
-    std::size_t reserved() const { return reserved_; }
-    std::size_t committed() const { return committed_; }
+    std::size_t capacity() const { return capacity_; }
+    std::size_t committed() const { return committed_; }  // memory taken from the system; it only grows
+    std::size_t chunks() const { return chunks_.size(); }
 
     // Copies the used part into `out` (which keeps its capacity between calls).
     void capture(std::vector<std::uint8_t>& out) const;
-    // Puts an image back. False when the pages it needs cannot be committed; the heap is then unchanged.
+    // Puts an image back. False when the pages it needs cannot be committed or it is not an image of this arena; the
+    // heap is then unchanged.
     bool restore(const std::vector<std::uint8_t>& image);
 
     // Walks every block and checks the invariants (tests). "" when the arena is sound.
@@ -46,10 +56,18 @@ public:
 private:
     struct Block;
     struct Control;
-    ScriptArena(std::uint8_t* base, std::size_t reserved) : base_(base), reserved_(reserved) {}
-    bool init();
-    bool ensure_committed(std::size_t end);
+    struct Chunk {
+        std::uint8_t* base;
+        std::size_t size;
+    };
+    ScriptArena(std::size_t capacity, std::size_t chunkBytes) : capacity_(capacity), chunkBytes_(chunkBytes) {}
+    bool init(std::size_t firstBytes);
+    bool add_chunk(std::size_t bytes);
+    bool ensure_committed(std::size_t end);  // one range only: [0, end) of it
+    bool next_chunk(std::size_t need);
+    void close_chunk();
     Control& control() const;
+    bool is_top(const Block* b) const;
     void insert(Block* b);
     void remove(Block* b);
     Block* find(std::size_t size);
@@ -57,9 +75,10 @@ private:
     void trim(Block* b, std::size_t size);
     void link_next(Block* b);
 
-    std::uint8_t* base_ = nullptr;
-    std::size_t reserved_ = 0;
-    std::size_t committed_ = 0;  // physical state, outside the image: it only grows
+    std::vector<Chunk> chunks_;  // the physical memory, outside every image; chunks_[0] starts with the Control
+    std::size_t capacity_ = 0;
+    std::size_t chunkBytes_ = 0;  // 0: one range
+    std::size_t committed_ = 0;
 };
 
 }  // namespace fa

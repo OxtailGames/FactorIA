@@ -1,8 +1,14 @@
-#include "script_snapshot.h"
+#include "fa/script/snapshot.h"
 
+#include <algorithm>
+#include <cctype>
 #include <optional>
+#include <string_view>
 #include <utility>
 
+#include "fa/core/fs.h"
+#include "fa/core/js_capability_scan.h"
+#include "fa/render/renderer.h"
 #include "script_arena.h"
 #include "script_internal.h"
 #include "script_nav.h"
@@ -18,9 +24,12 @@ struct HeldValue {
 };
 }  // namespace
 
-struct ScriptImage {
+// The used part of the heap arena and, bit by bit, every JSValue the C++ side holds (no dup, no free: their reference
+// counts are in the heap image, so they already match) with the plain state that must agree with the heap.
+struct ScriptImageData {
     std::uint64_t runtimeSerial = 0;
     std::vector<std::uint8_t> heap;
+    ScriptInbox::Mark mark;  // where the record of the outside stood
 
     struct BehaviourImage {
         Entity entity;
@@ -50,7 +59,12 @@ struct ScriptImage {
     double timeScale = 1.0;
     float lastDt = 0.0f;
     std::uint64_t seed = 1;
-    int generateJobs = 0;
+    bool pausedBySuspend = false;
+    double scaleBeforeSuspend = 1.0;
+
+    std::set<std::string> textures;  // ids of the run-time textures alive
+    int nextPlainTexture = 1;
+    std::size_t wfcJobs = 0, assembleJobs = 0;  // generations the scripts had started
     int nextWebSocketId = 1;
 
     struct NavImage {
@@ -61,23 +75,47 @@ struct ScriptImage {
     std::vector<NavImage> nav;
 };
 
+ScriptImage::ScriptImage() = default;
+ScriptImage::~ScriptImage() = default;
+ScriptImage::ScriptImage(ScriptImage&&) noexcept = default;
+ScriptImage& ScriptImage::operator=(ScriptImage&&) noexcept = default;
+
+bool ScriptImage::empty() const { return !data_ || data_->heap.empty(); }
+
+std::size_t ScriptImage::bytes() const {
+    if (empty()) return 0;
+    const ScriptImageData& d = *data_;
+    std::size_t n = sizeof(d) + d.heap.size() + d.behaviours.size() * sizeof(ScriptImageData::BehaviourImage) +
+                    d.destroyedOrder.size() * 64 + d.waitingRefs.size() * sizeof(ScriptSystem::Impl::WaitingRef);
+    for (const auto& g : d.nav) {
+        if (g.grid) n += static_cast<std::size_t>(g.grid->width()) * static_cast<std::size_t>(g.grid->height()) * 4;
+        if (g.field) {
+            const NavCostGrid& over = g.field->cost_grid();
+            n += static_cast<std::size_t>(over.width()) * static_cast<std::size_t>(over.height()) * 5;
+        }
+    }
+    return n;
+}
+
 namespace {
 Result<void> idle(const ScriptSystem::Impl& I, const char* what) {
     const std::string head = std::string("cannot ") + what + " the scripts: ";
     if (!I.initialized) return Error{head + "they are not initialized", "call ScriptSystem::init first"};
-    if (!I.arena) return Error{head + "the heap is not in an arena", "set FA_SCRIPT_ARENA=1 before the scripts start"};
+    if (!I.arena)
+        return Error{head + "their heap cannot be copied in this run",
+                     "ask for snapshots before the scripts start: ScriptSystem::set_snapshots(true)"};
     if (I.debugger) return Error{head + "a debugger is attached", "it holds values of the heap: run without it"};
     if (!I.guards.empty() || I.frameDepth != 0) return Error{head + "a script is running", "do it between frames"};
     return {};
 }
 }  // namespace
 
-void ScriptSnapshotAccess::use_arena(ScriptSystem& scripts, bool on) { scripts.impl_->useArena = on; }
-bool ScriptSnapshotAccess::uses_arena(const ScriptSystem& scripts) { return scripts.impl_->arena != nullptr; }
+bool ScriptSnapshotAccess::available(const ScriptSystem& scripts) { return scripts.impl_->arena != nullptr; }
 
-std::shared_ptr<ScriptImage> ScriptSnapshotAccess::make_image() { return std::make_shared<ScriptImage>(); }
-std::size_t ScriptSnapshotAccess::heap_bytes(const ScriptImage& image) { return image.heap.size(); }
-const std::vector<std::uint8_t>& ScriptSnapshotAccess::heap(const ScriptImage& image) { return image.heap; }
+const std::vector<std::uint8_t>& ScriptSnapshotAccess::heap(const ScriptImage& image) {
+    static const std::vector<std::uint8_t> none;
+    return image.data_ ? image.data_->heap : none;
+}
 
 std::size_t ScriptSnapshotAccess::arena_committed(const ScriptSystem& scripts) {
     return scripts.impl_->arena ? scripts.impl_->arena->committed() : 0;
@@ -98,48 +136,155 @@ const char* ScriptSnapshotAccess::check_arena(const ScriptSystem& scripts) {
     return scripts.impl_->arena ? scripts.impl_->arena->check() : "";
 }
 
+std::size_t ScriptSnapshotAccess::record_bytes(const ScriptSystem& scripts) { return scripts.impl_->inbox.bytes(); }
+
+void ScriptSnapshotAccess::set_record_limits(ScriptSystem& scripts, std::size_t bytes, std::size_t entries) {
+    scripts.impl_->inbox.set_limits(bytes, entries);
+}
+
+namespace {
+bool identifier_char(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '$' || (static_cast<unsigned char>(c) & 0x80);
+}
+
+// The word that ends right before `at`, white space skipped: its text and where it starts.
+std::pair<std::string_view, std::size_t> word_before(std::string_view code, std::size_t at) {
+    while (at > 0 && std::isspace(static_cast<unsigned char>(code[at - 1]))) --at;
+    std::size_t start = at;
+    while (start > 0 && identifier_char(code[start - 1])) --start;
+    return {code.substr(start, at - start), start};
+}
+
+char next_char(std::string_view code, std::size_t& at) {
+    while (at < code.size() && std::isspace(static_cast<unsigned char>(code[at]))) ++at;
+    return at < code.size() ? code[at] : '\0';
+}
+
+// The word after `.` at `at`, "" when there is none.
+std::string_view member_after(std::string_view code, std::size_t at) {
+    if (next_char(code, at) != '.') return {};
+    ++at;
+    next_char(code, at);
+    std::size_t end = at;
+    while (end < code.size() && identifier_char(code[end])) ++end;
+    return code.substr(at, end - at);
+}
+
+// Reads of the wall clock in the code of one module (comments and strings already blanked).
+void scan_wall_clock(const std::string& file, std::string_view code, std::vector<ScriptSnapshotIssue>& out) {
+    const std::string fix = "count time with time.time or the dt of onFixedUpdate; for the calendar use time.today()";
+    for (std::size_t at = 0; at < code.size(); ++at) {
+        if (!identifier_char(code[at]) || (at > 0 && identifier_char(code[at - 1]))) continue;
+        std::size_t end = at;
+        while (end < code.size() && identifier_char(code[end])) ++end;
+        const std::string_view word = code.substr(at, end - at);
+        if (word != "Date" && word != "performance") continue;
+        std::size_t start = at;  // where the expression starts: `globalThis.Date` is Date, `level.Date` is not
+        auto before = word_before(code, start);
+        if (before.first.empty() && before.second > 0 && code[before.second - 1] == '.') {
+            const auto owner = word_before(code, before.second - 1);
+            if (owner.first != "globalThis" && owner.first != "window") continue;
+            start = owner.second;
+            before = word_before(code, start);
+        }
+        std::string what;
+        const std::string_view member = member_after(code, end);
+        if (member == "now")
+            what = std::string(word) + ".now()";
+        else if (word == "Date" && member.empty()) {
+            std::size_t p = end;
+            const bool call = next_char(code, p) == '(';
+            const bool made = before.first == "new";
+            if (call) ++p;
+            const bool empty = call && next_char(code, p) == ')';
+            if (made && (empty || !call))
+                what = "new Date()";
+            else if (!made && call)
+                what = "Date()";
+        }
+        if (what.empty()) continue;
+        const int line = 1 + static_cast<int>(std::count(code.begin(), code.begin() + static_cast<std::ptrdiff_t>(at), '\n'));
+        out.push_back({file, line, what + " reads the wall clock: a replay gets another value", fix});
+    }
+}
+}  // namespace
+
+std::vector<ScriptSnapshotIssue> ScriptSnapshotAccess::issues(ScriptSystem& scripts) {
+    ScriptSystem::Impl& I = *scripts.impl_;
+    std::vector<ScriptSnapshotIssue> out;
+    if (!I.initialized) return out;
+    for (const std::string& file : I.everLoaded) {
+        // Tools and tests are not part of the game that is replayed.
+        if (file.starts_with("tools/") || file.starts_with("tests/")) continue;
+        const auto source = fs::read_text(file);
+        if (source.ok()) scan_wall_clock(file, mask_js_source(source.value()).bare, out);
+    }
+    if (I.generateJobs > 0)
+        out.push_back({"", 0, "a tilemap.generate or level.assemble is running: its solver is outside the script heap",
+                       "capture before it starts or after it has finished (await it while the level loads)"});
+    return out;
+}
+
+void ScriptSnapshotAccess::forget_before(ScriptSystem& scripts, const ScriptImage& oldest) {
+    if (!oldest.empty() && oldest.data_->runtimeSerial == scripts.impl_->runtimeSerial)
+        scripts.impl_->inbox.forget_before(oldest.data_->mark);
+}
+
 Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& into) {
     ScriptSystem::Impl& I = *scripts.impl_;
     if (auto r = idle(I, "capture"); !r) return r;
-    into.runtimeSerial = I.runtimeSerial;
-    I.arena->capture(into.heap);
+    if (I.generateJobs > 0)
+        return Error{"cannot capture the scripts: a tilemap.generate or level.assemble is still running",
+                     "its solver is outside the script heap: capture before it starts or after it has finished"};
+    if (!into.data_) into.data_ = std::make_unique<ScriptImageData>();
+    ScriptImageData& d = *into.data_;
+    I.inbox.activate();
+    d.mark = I.inbox.mark();
+    d.runtimeSerial = I.runtimeSerial;
+    I.arena->capture(d.heap);
 
-    into.behaviours.clear();
+    d.behaviours.clear();
     for (const auto& b : I.behaviours) {
         auto it = I.byEntity.find(b->entity.bits());
-        into.behaviours.push_back({b->entity, b->path, b->className, HeldValue::of(b->instance), b->started,
-                                   b->enabledState, b->loadFailed, b->faulted, b->ending, b->dead,
-                                   it != I.byEntity.end() && it->second == b.get()});
+        d.behaviours.push_back({b->entity, b->path, b->className, HeldValue::of(b->instance), b->started,
+                                b->enabledState, b->loadFailed, b->faulted, b->ending, b->dead,
+                                it != I.byEntity.end() && it->second == b.get()});
     }
-    into.namespaces.clear();
-    for (const auto& [name, v] : I.namespaces) into.namespaces.emplace_back(name, HeldValue::of(v));
-    into.tools.clear();
-    for (const auto& [name, t] : I.tools) into.tools.push_back({name, t.loadedAt, HeldValue::of(t.fn)});
-    into.rejections.clear();
-    for (const auto& r : I.pendingRejections) into.rejections.emplace_back(r.promise, r.reason);
+    d.namespaces.clear();
+    for (const auto& [name, v] : I.namespaces) d.namespaces.emplace_back(name, HeldValue::of(v));
+    d.tools.clear();
+    for (const auto& [name, t] : I.tools) d.tools.push_back({name, t.loadedAt, HeldValue::of(t.fn)});
+    d.rejections.clear();
+    for (const auto& r : I.pendingRejections) d.rejections.emplace_back(r.promise, r.reason);
 
-    into.versions = I.versions;
-    into.importers = I.importers;
-    into.firstImporter = I.firstImporter;
-    into.moduleImports = I.moduleImports;
-    into.everLoaded = I.everLoaded;
-    into.moduleMtime = I.moduleMtime;
-    into.waitingRefs = I.waitingRefs;
-    into.destroyedIds = I.destroyedIds;
-    into.destroyedOrder = I.destroyedOrder;
-    into.timeScale = I.timeScale;
-    into.lastDt = I.lastDt;
-    into.seed = I.seed;
-    into.generateJobs = I.generateJobs;
-    into.nextWebSocketId = I.nextWebSocketId;
+    d.versions = I.versions;
+    d.importers = I.importers;
+    d.firstImporter = I.firstImporter;
+    d.moduleImports = I.moduleImports;
+    d.everLoaded = I.everLoaded;
+    d.moduleMtime = I.moduleMtime;
+    d.waitingRefs = I.waitingRefs;
+    d.destroyedIds = I.destroyedIds;
+    d.destroyedOrder = I.destroyedOrder;
+    d.timeScale = I.timeScale;
+    d.lastDt = I.lastDt;
+    d.seed = I.seed;
+    d.pausedBySuspend = I.pausedBySuspend;
+    d.scaleBeforeSuspend = I.scaleBeforeSuspend;
+    d.textures.clear();
+    for (const auto& [id, img] : I.runtimeTextures) d.textures.insert(id);
+    d.nextPlainTexture = I.nextPlainTexture;
+    d.wfcJobs = I.wfcJobIds.size();
+    d.assembleJobs = I.assembleJobIds.size();
+    d.nextWebSocketId = I.nextWebSocketId;
 
-    into.nav.clear();
+    d.nav.clear();
     for (const auto& [ptr, handle] : I.navRegistry->live) {
-        ScriptImage::NavImage n;
+        ScriptImageData::NavImage n;
         n.handle = handle;
         if (handle->grid) n.grid.emplace(*handle->grid);
         if (handle->field) n.field.emplace(*handle->field);
-        into.nav.push_back(std::move(n));
+        d.nav.push_back(std::move(n));
     }
     return {};
 }
@@ -147,18 +292,25 @@ Result<void> ScriptSnapshotAccess::capture(ScriptSystem& scripts, ScriptImage& i
 Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptImage& image) {
     ScriptSystem::Impl& I = *scripts.impl_;
     if (auto r = idle(I, "restore"); !r) return r;
-    if (image.runtimeSerial != I.runtimeSerial)
+    if (image.empty()) return Error{"cannot restore the scripts: the image is empty", "capture into it first"};
+    const ScriptImageData& d = *image.data_;
+    if (d.runtimeSerial != I.runtimeSerial)
         return Error{"cannot restore the scripts: the image is of another script runtime",
                      "an image lives as long as the runtime it was captured from"};
-    bool reloaded = image.versions != I.versions || image.tools.size() != I.tools.size();
-    for (const auto& t : image.tools) {
+    bool reloaded = d.versions != I.versions || d.tools.size() != I.tools.size();
+    for (const auto& t : d.tools) {
         auto it = I.tools.find(t.name);
         reloaded = reloaded || it == I.tools.end() || it->second.loadedAt != t.loadedAt;
     }
     if (reloaded)
-        return Error{"cannot restore the scripts: modules or tools were reloaded since the capture", "capture again"};
-    // The only step that can fail, and it changes nothing when it does.
-    if (!I.arena->restore(image.heap))
+        return Error{"cannot restore the scripts: modules or tools were reloaded since the capture",
+                     "a hot reload ends the images taken before it: capture again"};
+    if (!I.inbox.can_rewind(d.mark))
+        return Error{
+            "cannot restore the scripts: the record of what arrived from outside since this capture is no longer complete",
+            "restore a newer image (the record is capped: forget_before() the images you will not use)"};
+    // The only step left that can fail, and it changes nothing when it does.
+    if (!I.arena->restore(d.heap))
         return Error{"cannot restore the scripts: no memory for the heap image", "free memory and try again"};
 
     // The C++ holders let go of their values WITHOUT freeing them (their counts were in the heap that was just replaced)
@@ -167,7 +319,7 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
     for (auto& [name, v] : I.namespaces) v.release();
     I.byEntity.clear();
     I.behaviours.clear();
-    for (const auto& s : image.behaviours) {
+    for (const auto& s : d.behaviours) {
         auto b = std::make_unique<Behaviour>();
         b->entity = s.entity;
         b->path = s.path;
@@ -183,37 +335,74 @@ Result<void> ScriptSnapshotAccess::restore(ScriptSystem& scripts, const ScriptIm
         I.behaviours.push_back(std::move(b));
     }
     I.namespaces.clear();
-    for (const auto& [name, v] : image.namespaces) I.namespaces.emplace(name, v.in(I.ctx));
-    for (const auto& t : image.tools) {
+    for (const auto& [name, v] : d.namespaces) I.namespaces.emplace(name, v.in(I.ctx));
+    for (const auto& t : d.tools) {
         ToolEntry& entry = I.tools.find(t.name)->second;
         entry.fn.release();
         entry.fn = t.fn.in(I.ctx);
     }
     I.pendingRejections.clear();
-    for (const auto& [promise, reason] : image.rejections) I.pendingRejections.push_back({promise, reason});
+    for (const auto& [promise, reason] : d.rejections) I.pendingRejections.push_back({promise, reason});
 
-    I.versions = image.versions;
-    I.importers = image.importers;
-    I.firstImporter = image.firstImporter;
-    I.moduleImports = image.moduleImports;
-    I.everLoaded = image.everLoaded;
-    I.moduleMtime = image.moduleMtime;
-    I.waitingRefs = image.waitingRefs;
-    I.destroyedIds = image.destroyedIds;
-    I.destroyedOrder = image.destroyedOrder;
-    I.timeScale = image.timeScale;
-    I.lastDt = image.lastDt;
-    I.seed = image.seed;
-    I.generateJobs = image.generateJobs;
-    // Connections opened after the capture belong to the discarded future: no script knows them any more.
-    I.websockets.erase(I.websockets.lower_bound(image.nextWebSocketId), I.websockets.end());
+    I.versions = d.versions;
+    I.importers = d.importers;
+    I.firstImporter = d.firstImporter;
+    I.moduleImports = d.moduleImports;
+    I.everLoaded = d.everLoaded;
+    I.moduleMtime = d.moduleMtime;
+    I.waitingRefs = d.waitingRefs;
+    I.destroyedIds = d.destroyedIds;
+    I.destroyedOrder = d.destroyedOrder;
+    I.timeScale = d.timeScale;
+    I.lastDt = d.lastDt;
+    I.seed = d.seed;
+
+    // Whether the app is in the background is the system's to say, now: a pause it made is undone or made to fit.
+    I.pausedBySuspend = d.pausedBySuspend;
+    I.scaleBeforeSuspend = d.scaleBeforeSuspend;
+    if (!I.appSuspended)
+        I.end_suspend_pause();
+    else
+        I.pause_for_suspend();
+
+    // Textures made after the capture belong to the discarded future (a replay makes them again, under the same ids when
+    // there is no renderer). One destroyed since stays destroyed.
+    for (auto it = I.runtimeTextures.begin(); it != I.runtimeTextures.end();) {
+        if (d.textures.count(it->first)) {
+            ++it;
+            continue;
+        }
+        if (Renderer* r = I.host->renderer()) r->destroy_runtime_texture(it->first);
+        it = I.runtimeTextures.erase(it);
+    }
+    I.nextPlainTexture = d.nextPlainTexture;
+
+    // Generations running now were started after the capture (none ran then): they are dropped, and a replay starts them
+    // again.
+    if (I.wfcJobIds.size() > d.wfcJobs) {
+        I.host->drop_script_jobs({I.wfcJobIds.begin() + static_cast<std::ptrdiff_t>(d.wfcJobs), I.wfcJobIds.end()});
+        I.wfcJobIds.resize(d.wfcJobs);
+    }
+    if (I.assembleJobIds.size() > d.assembleJobs) {
+        I.host->drop_script_assemble_jobs(
+            {I.assembleJobIds.begin() + static_cast<std::ptrdiff_t>(d.assembleJobs), I.assembleJobIds.end()});
+        I.assembleJobIds.resize(d.assembleJobs);
+    }
+    I.generateJobs = 0;
+
+    // Sockets stay as they are. Those opened after the capture are set aside until the replay opens them again; ids are
+    // never rewound, so no event can reach another connection.
+    I.websockets.merge(I.futureSockets);
+    for (auto it = I.websockets.lower_bound(d.nextWebSocketId); it != I.websockets.end();)
+        I.futureSockets.insert(I.websockets.extract(it++));
 
     I.navRegistry->live.clear();
-    for (const auto& n : image.nav) {
+    for (const auto& n : d.nav) {
         I.navRegistry->live.emplace(n.handle.get(), n.handle);
         if (n.grid) *n.handle->grid = *n.grid;
         if (n.field) *n.handle->field = *n.field;
     }
+    I.inbox.rewind(d.mark);
     return {};
 }
 
