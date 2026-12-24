@@ -624,7 +624,7 @@ void muscles_update(World& world, Physics& physics, Entity e, Ragdoll& r, Animat
         }
         if (finished(r)) {
             r.reactions = Json::object();
-            r.anchor.assign(nullptr, 0);
+            r.anchor.clear();
         }
     }
     a.rt.ragdollPartial = partial;
