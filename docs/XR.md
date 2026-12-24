@@ -175,6 +175,9 @@ focus. In a test `game.haptics()` lists the requests.
 When the runtime offers hand tracking (`XR_EXT_hand_tracking`) and a hand holds no controller, the hand is the input
 (`source` is `"hand"`): pinching thumb and index is the trigger, closing the fist is the grip, and the aim ray and poke
 point are made from the joints when the runtime gives none. So a game made for controllers can be played with hands.
+Joints a runtime estimates from a held controller leave the controller the input. A runtime with
+`XR_EXT_hand_tracking_data_source` says which joints are those; without it, a controller that offers only the Khronos
+simple profile cannot be told from a bare hand the runtime invented that profile for, so the pinch replaces its select.
 A gesture starts and ends at different distances (a pinch starts with the tips 2 cm apart and ends near 3 cm), so
 trembling tracking presses once; a relaxed hand's trigger and grip are 0, and they are 0.5 or more only while it holds.
 `"xr": {"handsAsControllers": false}` turns the pinch and fist off; the joints and `game.xr.hand(side).pinch` and `grab`

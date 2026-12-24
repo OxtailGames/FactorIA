@@ -27,6 +27,7 @@ inline constexpr XrDuration XR_MIN_HAPTIC_DURATION = -1;
 inline constexpr float XR_FREQUENCY_UNSPECIFIED = 0.0f;
 
 inline constexpr const char* XR_EXT_HAND_TRACKING_EXTENSION_NAME = "XR_EXT_hand_tracking";
+inline constexpr const char* XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME = "XR_EXT_hand_tracking_data_source";
 inline constexpr const char* XR_EXT_EYE_GAZE_EXTENSION_NAME = "XR_EXT_eye_gaze_interaction";
 inline constexpr const char* XR_FB_TOUCH_PRO_EXTENSION_NAME = "XR_FB_touch_controller_pro";
 inline constexpr const char* XR_META_TOUCH_PLUS_EXTENSION_NAME = "XR_META_touch_controller_plus";
@@ -55,6 +56,8 @@ inline constexpr XrStructureType XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT = xr_type(
 inline constexpr XrStructureType XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT = xr_type(1000051002);
 inline constexpr XrStructureType XR_TYPE_HAND_JOINT_LOCATIONS_EXT = xr_type(1000051003);
 inline constexpr XrStructureType XR_TYPE_HAND_JOINT_VELOCITIES_EXT = xr_type(1000051004);
+inline constexpr XrStructureType XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT = xr_type(1000428000);
+inline constexpr XrStructureType XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT = xr_type(1000428001);
 
 enum XrActionType : std::int32_t {
     XR_ACTION_TYPE_BOOLEAN_INPUT = 1,
@@ -76,6 +79,13 @@ enum XrHandJointSetEXT : std::int32_t {
     XR_HAND_JOINT_SET_MAX_ENUM_EXT = 0x7FFFFFFF,
 };
 inline constexpr std::uint32_t XR_HAND_JOINT_COUNT_EXT = 26;
+
+// XR_EXT_hand_tracking_data_source: what a hand's joints are worked out from.
+enum XrHandTrackingDataSourceEXT : std::int32_t {
+    XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT = 1,  // the hand itself, seen
+    XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT = 2,    // estimated from the controller it holds
+    XR_HAND_TRACKING_DATA_SOURCE_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
 
 inline constexpr XrFlags64 XR_SPACE_VELOCITY_LINEAR_VALID_BIT = 1;
 inline constexpr XrFlags64 XR_SPACE_VELOCITY_ANGULAR_VALID_BIT = 2;
@@ -263,6 +273,20 @@ struct XrHandJointVelocitiesEXT {
     XrHandJointVelocityEXT* jointVelocities;
 };
 
+struct XrHandTrackingDataSourceInfoEXT {  // chained to XrHandTrackerCreateInfoEXT
+    XrStructureType type;
+    const void* next;
+    std::uint32_t requestedDataSourceCount;
+    XrHandTrackingDataSourceEXT* requestedDataSources;
+};
+
+struct XrHandTrackingDataSourceStateEXT {  // chained to XrHandJointLocationsEXT, only of a tracker created with the above
+    XrStructureType type;
+    void* next;
+    XrBool32 isActive;
+    XrHandTrackingDataSourceEXT dataSource;
+};
+
 // Chained to XrSystemProperties::next.
 struct XrSystemHandTrackingPropertiesEXT {
     XrStructureType type;
@@ -318,6 +342,8 @@ FA_XR_SIZE(XrHandJointLocationsEXT, 32, 20);
 FA_XR_SIZE(XrHandJointVelocitiesEXT, 32, 16);
 FA_XR_SIZE(XrSystemHandTrackingPropertiesEXT, 24, 12);
 FA_XR_SIZE(XrSystemEyeGazeInteractionPropertiesEXT, 24, 12);
+FA_XR_SIZE(XrHandTrackingDataSourceInfoEXT, 32, 16);
+FA_XR_SIZE(XrHandTrackingDataSourceStateEXT, 24, 16);
 #undef FA_XR_SIZE
 #undef FA_XR_AT
 

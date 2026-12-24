@@ -385,6 +385,25 @@ TEST_CASE("xr input: tracked hands give joints, and win over the controller a ru
     CHECK_FALSE(data.hands[1].joints.active);
 }
 
+TEST_CASE("xr input: a simple controller keeps its select where the runtime says its joints are estimated from it") {
+    Fake fake;
+    fake.runtime.extension("XR_EXT_hand_tracking_data_source", 1);
+    xr::Session session;
+    fake.start(session);
+    const std::vector<float> hand = open_hand();
+    fake.runtime.joints(1, hand.data());
+    fake.place(1, {}, 0, 0, {});
+    fake.runtime.profile(1, kSimple);
+    session.poll();
+    fake.runtime.input(1, "/input/select/click", 1, 0);
+    CHECK(frame(session).hands[1].source == xr::HandSource::Hand);  // seen joints: a bare hand
+    fake.runtime.set("handSource", 2);
+    const xr::FrameData data = frame(session);
+    CHECK(data.hands[1].source == xr::HandSource::Controller);
+    CHECK(data.hands[1].controls.trigger == 1.0f);
+    CHECK(data.hands[1].joints.active);
+}
+
 TEST_CASE("xr input: a runtime's quaternions that are not of length 1 are made so") {
     Fake fake;
     xr::Session session;

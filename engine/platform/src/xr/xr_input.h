@@ -67,8 +67,9 @@ private:
     ControllerState controls(int hand, bool& active) const;
     bool locate(Runtime& rt, openxr::XrSpace space, openxr::XrSpace origin, openxr::XrTime time, MovingPose& out,
                 openxr::XrResult& lost) const;
+    // `fromController`: the runtime says it worked the joints out from the controller the hand holds.
     bool locate_joints(Runtime& rt, int hand, openxr::XrSpace origin, openxr::XrTime time, HandState& out,
-                       openxr::XrResult& lost) const;
+                       bool& fromController, openxr::XrResult& lost) const;
 
     Functions fn_;
     openxr::XrSession session_{};
@@ -78,6 +79,7 @@ private:
     std::array<openxr::XrSpace, kHandCount> gripSpaces_{}, aimSpaces_{};
     openxr::XrSpace gazeSpace_{};
     std::array<openxr::XrHandTrackerEXT, kHandCount> trackers_{};
+    std::array<bool, kHandCount> sourced_{};  // the tracker says what its joints come from
     std::array<bool, kHandCount>
         simpleProfile_{};  // the runtime binds the hand to the simple controller, or to nothing
     bool attached_ = false, eyes_ = false;

@@ -313,6 +313,8 @@ bool xr_hand_joints(const xr::Tracking& tracking, const XRHand& hand, xr::HandJo
     const int side = hand.hand == XrSide::Left ? 0 : 1;
     const xr::HandState& state = tracking.hands[static_cast<std::size_t>(side)];
     if (state.source == xr::HandSource::None) return false;
+    // Joints a runtime estimates from a held controller are no hand the headset sees: `controllers` answers for them too.
+    if (state.source == xr::HandSource::Controller && !hand.controllers) return false;
     if (state.joints.active) {
         out = state.joints;
         return true;

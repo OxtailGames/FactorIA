@@ -449,6 +449,13 @@ XrResult FA_XRAPI_CALL fakeCreateHandTrackerEXT(XrSession session, const XrHandT
     if (info->hand != XR_HAND_LEFT_EXT && info->hand != XR_HAND_RIGHT_EXT) return XR_ERROR_VALIDATION_FAILURE;
     const std::uint64_t id = make_object(Kind::HandTracker);
     g.objects[id].hand = info->hand == XR_HAND_LEFT_EXT ? 0 : 1;
+    if (const auto* source = static_cast<const XrHandTrackingDataSourceInfoEXT*>(info->next)) {
+        typed(source->type, XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT, "XrHandTrackingDataSourceInfoEXT");
+        if (g.enabled.count("XR_EXT_hand_tracking_data_source") == 0)
+            violation("chain_without_extension:hand_tracking_data_source");
+        if (source->requestedDataSourceCount == 0) return XR_ERROR_VALIDATION_FAILURE;
+        g.objects[id].sourced = true;
+    }
     *out = to_handle<XrHandTrackerEXT>(id);
     return XR_SUCCESS;
 }
@@ -474,6 +481,13 @@ XrResult FA_XRAPI_CALL fakeLocateHandJointsEXT(XrHandTrackerEXT tracker, const X
     if (joints.empty()) return XR_SUCCESS;
     const float* velocity = g.input.poses[static_cast<std::size_t>(object->hand)].velocity;
     auto* velocities = static_cast<XrHandJointVelocitiesEXT*>(out->next);
+    if (velocities && velocities->next) {
+        auto* source = static_cast<XrHandTrackingDataSourceStateEXT*>(velocities->next);
+        typed(source->type, XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT, "XrHandTrackingDataSourceStateEXT");
+        if (!object->sourced) return XR_ERROR_VALIDATION_FAILURE;
+        source->isActive = 1;
+        source->dataSource = static_cast<XrHandTrackingDataSourceEXT>(option("handSource", 1));
+    }
     for (std::size_t i = 0; i < XR_HAND_JOINT_COUNT_EXT; ++i) {
         XrHandJointLocationEXT& joint = out->jointLocations[i];
         joint.locationFlags = flags_of(2);

@@ -60,7 +60,10 @@ Pose pose_from(const XrPosef& p, XrFlags64 flags) {
 }
 
 void SessionInput::add_extensions(const SessionOptions& options, std::vector<std::string>& optional) {
-    if (options.handTracking) optional.emplace_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+    if (options.handTracking) {
+        optional.emplace_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
+        optional.emplace_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+    }
     if (options.eyeGaze) optional.emplace_back(XR_EXT_EYE_GAZE_EXTENSION_NAME);
     optional.emplace_back(XR_FB_TOUCH_PRO_EXTENSION_NAME);
     optional.emplace_back(XR_META_TOUCH_PLUS_EXTENSION_NAME);
@@ -332,7 +335,19 @@ void SessionInput::create_hand_trackers(Runtime& rt, Info& info) {
                                           hand == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT,
                                           XR_HAND_JOINT_SET_DEFAULT_EXT};
         XrHandTrackerEXT& tracker = trackers_[static_cast<std::size_t>(hand)];
-        const XrResult r = fn_.xrCreateHandTrackerEXT(session_, &create, &tracker);
+        // Asking for both kinds of source keeps what a runtime estimates from a controller, and has it say which is which.
+        XrHandTrackingDataSourceEXT sources[] = {XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT,
+                                                 XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT};
+        XrHandTrackingDataSourceInfoEXT source{XR_TYPE_HAND_TRACKING_DATA_SOURCE_INFO_EXT, nullptr, 2, sources};
+        bool& sourced = sourced_[static_cast<std::size_t>(hand)];
+        sourced = rt.has(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+        if (sourced) create.next = &source;
+        XrResult r = fn_.xrCreateHandTrackerEXT(session_, &create, &tracker);
+        if (!succeeded(r) && sourced) {  // a runtime may refuse the request: the tracker it gives without it still works
+            sourced = false;
+            create.next = nullptr;
+            r = fn_.xrCreateHandTrackerEXT(session_, &create, &tracker);
+        }
         if (!succeeded(r)) {
             tracker = XrHandTrackerEXT{};
             FA_WARN("xr", "{}", rt.failure("xrCreateHandTrackerEXT", r).message);
@@ -361,6 +376,7 @@ void SessionInput::destroy(Runtime& rt) {
     actions_ = {};
     session_ = XrSession{};
     simpleProfile_ = {};
+    sourced_ = {};
     attached_ = eyes_ = false;
 }
 
@@ -454,7 +470,7 @@ bool SessionInput::locate(Runtime& rt, XrSpace space, XrSpace origin, XrTime tim
 }
 
 bool SessionInput::locate_joints(Runtime& rt, int hand, XrSpace origin, XrTime time, HandState& out,
-                                 XrResult& lost) const {
+                                 bool& fromController, XrResult& lost) const {
     static_assert(kHandJoints == XR_HAND_JOINT_COUNT_EXT);
     const XrHandTrackerEXT tracker = trackers_[static_cast<std::size_t>(hand)];
     if (tracker == XrHandTrackerEXT{}) return true;
@@ -462,6 +478,9 @@ bool SessionInput::locate_joints(Runtime& rt, int hand, XrSpace origin, XrTime t
     std::array<XrHandJointVelocityEXT, kHandJoints> velocities{};
     XrHandJointVelocitiesEXT moving{XR_TYPE_HAND_JOINT_VELOCITIES_EXT, nullptr, XR_HAND_JOINT_COUNT_EXT,
                                     velocities.data()};
+    XrHandTrackingDataSourceStateEXT source{XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT, nullptr, 0,
+                                            XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT};
+    if (sourced_[static_cast<std::size_t>(hand)]) moving.next = &source;
     XrHandJointLocationsEXT located{XR_TYPE_HAND_JOINT_LOCATIONS_EXT, &moving, 0, XR_HAND_JOINT_COUNT_EXT,
                                     joints.data()};
     XrHandJointsLocateInfoEXT locate{XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT, nullptr, origin, time};
@@ -474,6 +493,7 @@ bool SessionInput::locate_joints(Runtime& rt, int hand, XrSpace origin, XrTime t
     constexpr XrFlags64 kPlaced = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     // A hand with its palm or wrist unplaced says nothing a game could use.
     if ((joints[0].locationFlags & kPlaced) != kPlaced || (joints[1].locationFlags & kPlaced) != kPlaced) return true;
+    fromController = source.isActive != 0 && source.dataSource == XR_HAND_TRACKING_DATA_SOURCE_CONTROLLER_EXT;
     out.joints.active = true;
     for (std::size_t i = 0; i < joints.size(); ++i) {
         const Pose pose = pose_from(joints[i].pose, joints[i].locationFlags);
@@ -522,10 +542,11 @@ bool SessionInput::sample(Runtime& rt, XrSpace origin, XrTime time, FrameData& d
             if (!locate(rt, gripSpaces_[i], origin, time, state.grip, lost)) return false;
             if (!locate(rt, aimSpaces_[i], origin, time, state.aim, lost)) return false;
         }
-        if (!locate_joints(rt, hand, origin, time, state, lost)) return false;
+        bool fromController = false;
+        if (!locate_joints(rt, hand, origin, time, state, fromController, lost)) return false;
         // Bare hands win over the "simple controller" some runtimes invent for them; a real controller wins over the
-        // joints a runtime estimates from it.
-        if (state.joints.active && (!controller || simpleProfile_[i]))
+        // joints a runtime estimates from it, also a simple one where the runtime says that is what they are.
+        if (state.joints.active && (!controller || (simpleProfile_[i] && !fromController)))
             state.source = HandSource::Hand;
         else if (controller)
             state.source = HandSource::Controller;

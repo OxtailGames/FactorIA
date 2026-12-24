@@ -51,6 +51,7 @@ struct Object {
     // Of an action space (its action) and of a hand tracker: 0 left, 1 right, 2 the eyes; -1 neither.
     std::uint64_t action = 0;
     int hand = -1;
+    bool sourced = false;  // a hand tracker that was told which data sources the application takes
 };
 
 // The API of a session: none (headless), the fake one or a real one.

@@ -1221,6 +1221,20 @@ TEST_CASE("xr hands: what the engine makes to show a hand is in no file and coun
     CHECK_FALSE(e.world().meshes().find(mesh));
 }
 
+TEST_CASE("xr hands: joints estimated from a held controller show a hand only where `controllers` does") {
+    xr::Tracking tracking;
+    xr::HandState& right = tracking.hands[1];
+    right.source = xr::HandSource::Controller;
+    right.joints.active = true;
+    XRHand hand;
+    xr::HandJoints joints;
+    CHECK(xr_hand_joints(tracking, hand, joints));
+    hand.controllers = false;
+    CHECK_FALSE(xr_hand_joints(tracking, hand, joints));
+    right.source = xr::HandSource::Hand;  // a hand the headset itself sees
+    CHECK(xr_hand_joints(tracking, hand, joints));
+}
+
 TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever way the rig points") {
     XrGame game(R"({"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
         {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
