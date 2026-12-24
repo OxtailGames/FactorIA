@@ -145,7 +145,9 @@ of silence, and a straight path that went quiet for 3 s is punched again.
 `'F' 'L', u8 version 1, u8 type (1 query, 2 answer), u64 nonce, text game id`. A query is padded to 512 bytes. An answer
 adds `u64 instance, u16 port, u16 players, u16 maxPlayers, text name, text version, u16 length, extra`, and is never
 longer than the query. A host answers its game's id to private, link-local and loopback addresses; a browser takes
-answers with the nonce of one of its last 8 questions. Port 47777, groups 239.255.70.65 and ff02::4641.
+answers with the nonce of one of its last 8 questions, asks every 0.9 to 1.1 s, lists at most 64 hosts and at most 4
+from one address (an IPv6 /64), and when the list is full gives a newcomer the place of the address that holds the most.
+Port 47777, groups 239.255.70.65 and ff02::4641.
 
 ## Testing
 

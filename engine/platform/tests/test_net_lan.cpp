@@ -65,6 +65,54 @@ struct World {
     }
 };
 
+NetworkInterface card(const char* address, const char* broadcast = nullptr, bool loopback = false) {
+    NetworkInterface c;
+    c.address = at(address);
+    if (broadcast) c.broadcast = at(broadcast);
+    c.loopback = loopback;
+    return c;
+}
+
+// A socket whose card is gone under it: nothing leaves.
+class Cut final : public DatagramSocket {
+public:
+    Cut(std::unique_ptr<DatagramSocket> inner, std::shared_ptr<bool> cut)
+        : inner_(std::move(inner)), cut_(std::move(cut)) {}
+    Address local_address() const override { return inner_->local_address(); }
+    bool send(const Address& to, std::span<const u8> data) override { return !*cut_ && inner_->send(to, data); }
+    bool receive(Address& from, std::vector<u8>& data) override { return inner_->receive(from, data); }
+
+private:
+    std::unique_ptr<DatagramSocket> inner_;
+    std::shared_ptr<bool> cut_;
+};
+
+// The system of Host::open and Browser::open, in memory: its cards are whatever the test says.
+struct FakeSystem {
+    MemoryNetwork net;
+    std::vector<NetworkInterface> cards;
+    std::vector<std::string> opened, joined;
+    std::vector<std::shared_ptr<bool>> cut;  // one per opened socket
+
+    lan::System system() {
+        lan::System s;
+        s.cards = [this] { return cards; };
+        s.open = [this](const Address& bind, const UdpSocketOptions&) -> Result<std::unique_ptr<DatagramSocket>> {
+            auto socket = net.open(bind);
+            if (!socket) return make_error("in use");
+            opened.push_back(bind.to_string());
+            cut.push_back(std::make_shared<bool>(false));
+            return std::unique_ptr<DatagramSocket>(std::make_unique<Cut>(std::move(socket), cut.back()));
+        };
+        s.join = [this](DatagramSocket&, const Address& group, const Address& via) {
+            joined.push_back(group.to_string() + " " + via.to_string());
+        };
+        return s;
+    }
+};
+
+using Strings = std::vector<std::string>;
+
 }  // namespace
 
 TEST_CASE("net: a browser lists the hosts of its game, follows what they say and forgets the silent ones") {
@@ -232,18 +280,206 @@ TEST_CASE("net: a browser ignores answers it did not ask for and hostile ones") 
     w.run(0.05);
     CHECK(w.browser->hosts().empty());
 
-    // Every cut of a real answer, and each byte changed, neither crashes nor lists a broken host.
-    u32 seed = 7;
+    // The same answer to the latest question is taken: what follows reaches the reader of the answer, not only the check
+    // of its number.
+    w.net.set_intercept([&](const Address&, const Address& to, std::vector<u8>& data) {
+        if (to.port == 47777) question = data;
+        return true;
+    });
+    w.run(1.2);
+    const auto answering = [&] {
+        std::vector<u8> a = real;
+        std::copy_n(question.begin() + 4, 8, a.begin() + 4);
+        return a;
+    };
+    liar->send(asker, answering());
+    w.run(0.05);
+    REQUIRE(w.browser->hosts().size() == 1);
+    CHECK(w.browser->hosts()[0].advert.name == "Real");
+    w.run(6);
+    REQUIRE(w.browser->hosts().empty());
+
+    // A cut answer is none.
     for (std::size_t n = 0; n < real.size(); ++n) {
-        liar->send(asker, std::vector<u8>(real.begin(), real.begin() + std::ptrdiff_t(n)));
-        std::vector<u8> changed = real;
+        std::vector<u8> cut = answering();
+        cut.resize(n);
+        liar->send(asker, cut);
+        w.run(0.01);
+    }
+    CHECK(w.browser->hosts().empty());
+
+    // A changed byte may still make a legal answer (another name, another port): what is listed keeps to the limits, and
+    // one address gets no more than its four places.
+    u32 seed = 7;
+    std::size_t listed = 0;
+    for (std::size_t n = 12; n < real.size(); ++n) {
+        std::vector<u8> changed = answering();
         changed[n] ^= u8((seed = seed * 1103515245u + 12345u) >> 16);
         liar->send(asker, changed);
         w.run(0.01);
+        const auto found = w.browser->hosts();
+        CHECK(found.size() <= 4);
+        listed = std::max(listed, found.size());
+        for (const lan::FoundHost& h : found) {
+            CHECK(h.advert.name.size() <= lan::kMaxNameBytes);
+            CHECK(h.advert.version.size() <= lan::kMaxVersionBytes);
+            CHECK(h.advert.extra.size() <= lan::kMaxExtraBytes);
+            CHECK(std::none_of(h.advert.name.begin(), h.advert.name.end(), [](char c) { return u8(c) < 0x20; }));
+            CHECK(h.address.port != 0);
+            CHECK(lan::local_network(h.address));
+        }
     }
+    CHECK(listed > 0);
     liar->send(asker, std::vector<u8>(2000, 0x46));
     w.run(0.05);
-    CHECK(w.browser->hosts().empty());
+}
+
+TEST_CASE("net: one address that answers as many hosts does not hide the games of the others") {
+    const auto crowd = [](int sources, int each) {
+        std::vector<std::string> where;
+        for (int s = 0; s < sources; ++s)
+            for (int i = 0; i < each; ++i)
+                where.push_back("10.0.0." + std::to_string(s + 1) + ":" + std::to_string(2000 + i));
+        where.push_back("192.168.1.10:47777");  // the honest one answers last
+        return where;
+    };
+    const auto look = [](World& w, const std::vector<std::string>& where) {
+        std::vector<const char*> targets;
+        for (std::size_t i = 0; i < where.size(); ++i) {
+            const bool honest = i + 1 == where.size();
+            w.host(where[i].c_str(), advert(honest ? "Honest" : "Noise"));
+            targets.push_back(where[i].c_str());
+        }
+        w.browse(targets);
+        w.run(3.5);
+        return w.browser->hosts();
+    };
+    {
+        World w;
+        const auto found = look(w, crowd(1, 10));
+        REQUIRE(found.size() == 5);
+        CHECK(found[0].advert.name == "Honest");
+    }
+    {
+        World w;  // a full list
+        const auto found = look(w, crowd(16, 4));
+        REQUIRE(found.size() == lan::kMaxFoundHosts);
+        CHECK(found[0].advert.name == "Honest");
+    }
+}
+
+TEST_CASE("net: the address a browser shows stays while it answers") {
+    World w;
+    std::vector<std::unique_ptr<DatagramSocket>> sockets;
+    sockets.push_back(w.net.open(at("192.168.1.10:47777")));
+    sockets.push_back(w.net.open(at("10.0.0.3:47777")));
+    auto host = lan::Host::make(kGame, advert("Twice"), std::move(sockets));
+    REQUIRE(host.ok());
+    w.hosts.push_back(std::move(*host));
+    w.browse({"192.168.1.10:47777", "10.0.0.3:47777"});
+    w.run(0.1);
+    REQUIRE(w.browser->hosts().size() == 1);
+    const Address first = w.browser->hosts()[0].address;
+    for (int i = 0; i < 50; ++i) {
+        w.run(0.1);
+        CHECK(w.browser->hosts()[0].address == first);
+    }
+    w.net.set_intercept(
+        [&](const Address& from, const Address&, std::vector<u8>&) { return !from.same_host(first); });
+    w.run(4.5);
+    REQUIRE(w.browser->hosts().size() == 1);
+    CHECK_FALSE(w.browser->hosts()[0].address.same_host(first));
+}
+
+TEST_CASE("net: a browser asks about once a second, not on a beat") {
+    World w;
+    std::vector<u64> asked;
+    w.net.set_intercept([&](const Address&, const Address&, std::vector<u8>&) {
+        asked.push_back(w.now);
+        return true;
+    });
+    w.browse({"192.168.1.10:47777"});
+    w.run(20);
+    REQUIRE(asked.size() >= 18);
+    u64 least = ~0ull, most = 0;
+    for (std::size_t i = 1; i < asked.size(); ++i) {
+        least = std::min(least, asked[i] - asked[i - 1]);
+        most = std::max(most, asked[i] - asked[i - 1]);
+    }
+    CHECK(least >= 900'000);
+    CHECK(most <= 1'110'000);
+    CHECK(most > least);
+}
+
+TEST_CASE("net: a host follows the network cards and opens its sockets anew after the app was away") {
+    FakeSystem sys;
+    sys.cards = {card("192.168.1.10:0")};
+    auto host = lan::Host::open(kGame, advert("Mine"), 47777, sys.system());
+    REQUIRE_MESSAGE(host.ok(), host.error().message);
+    CHECK(sys.opened == Strings{"0.0.0.0:47777", "[::]:47777"});
+    CHECK(sys.joined == Strings{"239.255.70.65:47777 192.168.1.10:0"});
+    u64 now = 1'000'000;
+    const auto run = [&](double seconds) {
+        for (u64 i = 0; i < u64(seconds * 10); ++i) (*host)->update(now += 100'000);
+    };
+    run(12);
+    CHECK(sys.opened.size() == 2);
+
+    sys.cards.push_back(card("10.0.0.2:0"));
+    sys.joined.clear();
+    run(5.2);
+    CHECK(sys.opened == Strings{"0.0.0.0:47777", "[::]:47777", "0.0.0.0:47777"});
+    CHECK(sys.joined == Strings{"239.255.70.65:47777 10.0.0.2:0", "239.255.70.65:47777 192.168.1.10:0"});
+
+    now += 30'000'000;  // in the background
+    run(0.1);
+    CHECK(sys.opened.size() == 5);
+}
+
+TEST_CASE("net: a browser follows the network cards and opens a socket that stopped sending anew") {
+    FakeSystem sys;
+    sys.cards = {card("127.0.0.1:0", nullptr, true)};
+    std::vector<std::unique_ptr<DatagramSocket>> sockets;
+    sockets.push_back(sys.net.open(at("127.0.0.1:47777")));
+    auto host = lan::Host::make(kGame, advert("Here"), std::move(sockets));
+    REQUIRE(host.ok());
+    auto browser = lan::Browser::open(kGame, 47777, sys.system());
+    REQUIRE_MESSAGE(browser.ok(), browser.error().message);
+    u64 now = 1'000'000;
+    const auto run = [&](double seconds) {
+        for (u64 i = 0; i < u64(seconds * 100); ++i) {
+            now += 10'000;
+            (*browser)->update(now);
+            (*host)->update(now);
+        }
+    };
+    run(1);
+    REQUIRE((*browser)->hosts().size() == 1);
+    CHECK(sys.opened == Strings{"127.0.0.1:0"});
+
+    sys.cards.push_back(card("192.168.1.20:0", "192.168.1.255:0"));
+    run(5);
+    CHECK(sys.opened == Strings{"127.0.0.1:0", "192.168.1.20:0"});  // the link that was there stays
+
+    *sys.cut[0] = true;
+    run(6.5);
+    CHECK(sys.opened == Strings{"127.0.0.1:0", "192.168.1.20:0", "127.0.0.1:0"});
+    CHECK((*browser)->hosts().size() == 1);
+
+    sys.cards.erase(sys.cards.begin());
+    run(11);
+    CHECK((*browser)->hosts().empty());
+    CHECK(sys.opened.size() == 3);
+}
+
+TEST_CASE("net: with more cards than links the IPv4 ones are asked through first") {
+    FakeSystem sys;
+    for (int i = 1; i <= 20; ++i) sys.cards.push_back(card(("[fe80::" + std::to_string(i) + "]:0").c_str()));
+    sys.cards.push_back(card("192.168.1.20:0", "192.168.1.255:0"));
+    auto browser = lan::Browser::open(kGame, 47777, sys.system());
+    REQUIRE_MESSAGE(browser.ok(), browser.error().message);
+    REQUIRE(sys.opened.size() == 16);
+    CHECK(sys.opened[0] == "192.168.1.20:0");
 }
 
 TEST_CASE("net: the addresses discovery talks to") {

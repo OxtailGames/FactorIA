@@ -7,6 +7,7 @@
 // docs/NETWORKING_REALTIME.md, "On the local network".
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -46,11 +47,23 @@ Address multicast_group(Address::Family family, u16 port);
 // Whether discovery talks to this address: private, link-local or loopback.
 bool local_network(const Address& address);
 
+// The system that Host::open and Browser::open run on. What is left empty is this computer's; tests give their own.
+struct System {
+    std::function<std::vector<NetworkInterface>()> cards;
+    std::function<Result<std::unique_ptr<DatagramSocket>>(const Address& bind, const UdpSocketOptions& options)> open;
+    // Joins a socket that open() gave to the multicast `group` on the card `via`.
+    std::function<void(DatagramSocket& socket, const Address& group, const Address& via)> join;
+};
+
+// Both look at the network cards again every 5 s of the caller's clock and follow what changed, and open their sockets
+// anew after 2 s without an update (iOS takes away those of an app in the background). On Android each holds a Wi-Fi
+// multicast lock for as long as it exists: drop it when the app is paused to save that battery.
 class Host {
 public:
     virtual ~Host() = default;
     // Answers on every network card of this computer.
-    static Result<std::unique_ptr<Host>> open(std::string_view gameId, const Advert& advert, u16 port = kDefaultPort);
+    static Result<std::unique_ptr<Host>> open(std::string_view gameId, const Advert& advert, u16 port = kDefaultPort,
+                                              System system = {});
     // Answers what arrives on `sockets` (tests).
     static Result<std::unique_ptr<Host>> make(std::string_view gameId, const Advert& advert,
                                               std::vector<std::unique_ptr<DatagramSocket>> sockets);
@@ -68,11 +81,12 @@ struct Link {
 class Browser {
 public:
     virtual ~Browser() = default;
-    // Asks through every network card. Make it when the list of games opens and drop it when it closes: the cards are
-    // those of that moment.
-    static Result<std::unique_ptr<Browser>> open(std::string_view gameId, u16 port = kDefaultPort);
+    // Asks through every network card (at most 16, IPv4 ones first). Make it when the list of games opens and drop it
+    // when it closes.
+    static Result<std::unique_ptr<Browser>> open(std::string_view gameId, u16 port = kDefaultPort, System system = {});
     static Result<std::unique_ptr<Browser>> make(std::string_view gameId, std::vector<Link> links);
-    // Asks once a second, reads the answers and forgets the hosts silent for 5 s.
+    // Asks about once a second, reads the answers and forgets the hosts silent for 5 s. It lists at most 4 hosts from one
+    // address.
     virtual void update(u64 nowUs) = 0;
     virtual std::vector<FoundHost> hosts() const = 0;  // by name, then address
 };

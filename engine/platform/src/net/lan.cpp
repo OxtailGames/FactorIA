@@ -14,7 +14,13 @@ namespace {
 
 constexpr u8 kQuery = 1, kAnswer = 2;
 constexpr u64 kAskEveryUs = 1'000'000;
+constexpr u64 kAskJitterUs = 100'000;  // either way: the browsers of one network must not ask in step
 constexpr u64 kForgetUs = 5'000'000;
+constexpr u64 kRefreshUs = 5'000'000;       // how often the network cards are looked at again
+constexpr u64 kAwayUs = 2'000'000;          // this long without an update: the app was away
+constexpr u64 kAddressQuietUs = 2'500'000;  // the shown address of a host gives way after two silent questions
+constexpr std::size_t kPerSource = 4;       // hosts listed from one address
+constexpr std::size_t kMaxLinks = 16;
 constexpr std::size_t kNonces = 8;        // the last questions whose answers still count
 constexpr int kDatagramsPerUpdate = 256;  // per socket
 constexpr double kAnswersPerSecond = 20, kAnswersBurst = 40;
@@ -75,10 +81,64 @@ Result<void> check_advert(const Advert& a) {
     return {};
 }
 
+UdpSocketOptions small_buffers() {
+    UdpSocketOptions o;
+    o.sendBufferBytes = 1 << 16;
+    o.receiveBufferBytes = 1 << 18;
+    o.dontFragment = false;
+    return o;
+}
+
+// What the caller left out is this computer's.
+System completed(System s) {
+    if (!s.cards) s.cards = network_interfaces;
+    if (!s.open) {
+        s.open = [](const Address& bind, const UdpSocketOptions& options) -> Result<std::unique_ptr<DatagramSocket>> {
+            auto socket = UdpSocket::open(bind, options);
+            if (!socket.ok()) return socket.error();
+            return std::unique_ptr<DatagramSocket>(std::move(*socket));
+        };
+        s.join = [](DatagramSocket& socket, const Address& group, const Address& via) {
+            (void)static_cast<UdpSocket&>(socket).join_multicast(group, via);  // what open() above made
+        };
+    }
+    if (!s.join) s.join = [](DatagramSocket&, const Address&, const Address&) {};
+    return s;
+}
+
+// When to look at the cards again. After a gap every socket is opened anew: iOS takes away those of an app in the
+// background without saying so.
+struct Refresh {
+    u64 lastUs = 0, nextUs = 0;
+    bool due(u64 nowUs, bool& away) {
+        away = lastUs != 0 && nowUs - lastUs > kAwayUs;
+        lastUs = nowUs;
+        if (!away && nowUs < nextUs) return false;
+        nextUs = nowUs + kRefreshUs;
+        return true;
+    }
+};
+
 class HostImpl final : public Host {
 public:
-    HostImpl(std::string gameId, Advert advert, std::vector<std::unique_ptr<DatagramSocket>> sockets, u64 id)
-        : gameId_(std::move(gameId)), advert_(std::move(advert)), sockets_(std::move(sockets)), id_(id) {}
+    HostImpl(std::string gameId, Advert advert, u64 id) : gameId_(std::move(gameId)), advert_(std::move(advert)), id_(id) {}
+
+    // Sockets of the caller: answered on as they are.
+    void use(std::vector<std::unique_ptr<DatagramSocket>> sockets) {
+        for (auto& socket : sockets) listeners_.push_back({std::move(socket), Address::Family::None, {}});
+    }
+
+    // One socket per address family on `port`, kept to the cards there are.
+    Result<void> listen(System system, u16 port) {
+        system_ = std::move(system);
+        port_ = port;
+        for (const auto family : {Address::Family::IPv4, Address::Family::IPv6})
+            listeners_.push_back({nullptr, family, {}});
+        refresh(true);
+        if (std::none_of(listeners_.begin(), listeners_.end(), [](const Listener& l) { return l.socket != nullptr; }))
+            return make_error("lan: cannot listen for players: " + why_);
+        return {};
+    }
 
     Result<void> set(const Advert& advert) override {
         if (auto r = check_advert(advert); !r.ok()) return r;
@@ -88,15 +148,53 @@ public:
 
     void update(u64 nowUs) override {
         now_ = std::max(now_, nowUs);
-        for (auto& socket : sockets_) {
-            socket->advance(now_);
+        bool away = false;
+        if (system_.open && refresh_.due(now_, away)) refresh(away);
+        for (auto& l : listeners_) {
+            if (!l.socket) continue;
+            l.socket->advance(now_);
             Address from;
-            for (int n = 0; n < kDatagramsPerUpdate && socket->receive(from, in_); ++n) answer(*socket, from);
-            socket->flush();
+            for (int n = 0; n < kDatagramsPerUpdate && l.socket->receive(from, in_); ++n) answer(*l.socket, from);
+            l.socket->flush();
         }
     }
 
 private:
+    struct Listener {
+        std::unique_ptr<DatagramSocket> socket;
+        Address::Family family;
+        std::vector<Address> cards;  // those its multicast group was joined on
+    };
+
+    // Opens again the sockets whose cards changed (all of them when `all`), and those that could not be opened before.
+    void refresh(bool all) {
+        std::vector<NetworkInterface> cards = system_.cards();
+        std::sort(cards.begin(), cards.end(),
+                  [](const NetworkInterface& a, const NetworkInterface& b) { return a.address < b.address; });
+        for (Listener& l : listeners_) {
+            std::vector<Address> now;
+            for (const NetworkInterface& card : cards)
+                if (card.address.family == l.family) now.push_back(card.address);
+            if (l.socket && !all && now == l.cards) continue;
+            UdpSocketOptions options = small_buffers();
+            options.sharePort = true;
+            l.socket.reset();
+            auto socket = system_.open(Address::any(l.family, port_), options);
+            if (!socket.ok()) {
+                why_ = socket.error().message;
+                continue;
+            }
+            // A card that cannot do multicast is still reached by broadcast.
+            for (const Address& card : now) {
+                Address group = multicast_group(l.family, port_);
+                group.scope = card.scope;
+                system_.join(**socket, group, card);
+            }
+            l.socket = std::move(*socket);
+            l.cards = std::move(now);
+        }
+    }
+
     void answer(DatagramSocket& socket, const Address& from) {
         if (in_.size() != kQueryBytes || !local_network(from)) return;
         wire::Reader r{in_};
@@ -124,7 +222,11 @@ private:
 
     std::string gameId_;
     Advert advert_;
-    std::vector<std::unique_ptr<DatagramSocket>> sockets_;
+    std::vector<Listener> listeners_;
+    System system_;  // no open(): the sockets are the caller's
+    Refresh refresh_;
+    std::string why_ = "no network card";
+    u16 port_ = 0;
     u64 id_;
     u64 now_ = 0;
     std::shared_ptr<void> lock_ = multicast_lock();
@@ -135,16 +237,35 @@ private:
 
 class BrowserImpl final : public Browser {
 public:
-    BrowserImpl(std::string gameId, std::vector<Link> links) : gameId_(std::move(gameId)), links_(std::move(links)) {}
+    explicit BrowserImpl(std::string gameId) : gameId_(std::move(gameId)) {}
+
+    // Links of the caller: asked through as they are.
+    void use(std::vector<Link> links) {
+        for (auto& link : links) links_.push_back({std::move(link), {}});
+    }
+
+    // One link per network card, kept to the cards there are.
+    Result<void> look(System system, u16 port) {
+        system_ = std::move(system);
+        port_ = port;
+        refresh(true);
+        if (links_.empty()) return make_error("lan: cannot look for games: " + why_);
+        return {};
+    }
 
     void update(u64 nowUs) override {
         now_ = std::max(now_, nowUs);
-        for (auto& link : links_) link.socket->advance(now_);
+        bool away = false;
+        if (system_.open && refresh_.due(now_, away)) {
+            refresh(away);
+            if (away) nextAskUs_ = now_;
+        }
+        for (auto& l : links_) l.link.socket->advance(now_);
         if (now_ >= nextAskUs_) ask();
-        for (auto& link : links_) {
+        for (auto& l : links_) {
             Address from;
-            for (int n = 0; n < kDatagramsPerUpdate && link.socket->receive(from, in_); ++n) hear(from);
-            link.socket->flush();
+            for (int n = 0; n < kDatagramsPerUpdate && l.link.socket->receive(from, in_); ++n) hear(from);
+            l.link.socket->flush();
         }
         std::erase_if(found_, [&](const auto& e) { return now_ - e.second.heardUs >= kForgetUs; });
     }
@@ -166,15 +287,71 @@ public:
 private:
     struct Entry {
         FoundHost host;
+        Address source;  // who sent the first answer: no port, and only its host_bytes()
         u64 heardUs = 0;
+        u64 addressUs = 0;  // when the shown address last answered
     };
+    struct Asking {
+        Link link;
+        NetworkInterface card;
+        bool failed = false;  // nothing of the last question left
+    };
+
+    // Keeps the links of the cards that are still there and opens the rest; all of them anew when `all`.
+    void refresh(bool all) {
+        std::vector<NetworkInterface> cards = system_.cards();
+        // IPv4 first: the IPv6 address that every virtual card has must not push the Wi-Fi out of the links.
+        std::stable_partition(cards.begin(), cards.end(), [](const NetworkInterface& c) {
+            return c.address.family == Address::Family::IPv4;
+        });
+        std::vector<Asking> next;
+        for (const NetworkInterface& card : cards) {
+            if (next.size() >= kMaxLinks) break;
+            const auto had = std::find_if(links_.begin(), links_.end(), [&](const Asking& a) {
+                return a.link.socket && a.card.address == card.address && a.card.broadcast == card.broadcast;
+            });
+            if (had != links_.end()) {
+                if (!all && !had->failed) {
+                    next.push_back(std::move(*had));
+                    continue;
+                }
+                had->link.socket.reset();
+            }
+            const bool v4 = card.address.family == Address::Family::IPv4;
+            UdpSocketOptions options = small_buffers();
+            options.broadcast = v4;
+            options.multicastInterface = card.address;
+            Address bind = card.address;
+            bind.port = 0;
+            auto socket = system_.open(bind, options);
+            if (!socket.ok()) {
+                why_ = socket.error().message;
+                continue;
+            }
+            Asking a;
+            a.card = card;
+            a.link.socket = std::move(*socket);
+            Address group = multicast_group(card.address.family, port_);
+            group.scope = card.address.scope;
+            a.link.targets.push_back(group);
+            if (card.broadcast.valid()) {
+                Address everyone = card.broadcast;
+                everyone.port = port_;
+                a.link.targets.push_back(everyone);
+            }
+            if (card.loopback) a.link.targets.push_back(Address::loopback(card.address.family, port_));
+            next.push_back(std::move(a));
+        }
+        links_ = std::move(next);
+    }
 
     void ask() {
         nextAskUs_ = now_ + kAskEveryUs;
-        std::array<u8, 8> random{};
+        std::array<u8, 16> random{};
         if (!crypto::random_bytes(random).ok()) return;
         wire::Reader r{random};
         const u64 nonce = r.u64_();
+        nextAskUs_ = now_ + kAskEveryUs - kAskJitterUs + r.u64_() % (2 * kAskJitterUs + 1);
         nonces_.push_back(nonce);
         if (nonces_.size() > kNonces) nonces_.pop_front();
         out_.clear();
@@ -182,8 +359,11 @@ private:
         header(w, kQuery, nonce, gameId_);
         out_.resize(kQueryBytes, 0);
         // A card without a route fails to send: that is the system's answer, not an error of the list.
-        for (auto& link : links_)
-            for (const Address& to : link.targets) link.socket->send(to, out_);
+        for (auto& l : links_) {
+            bool left = false;
+            for (const Address& to : l.link.targets) left = l.link.socket->send(to, out_) || left;
+            l.failed = !left && !l.link.targets.empty();
+        }
     }
 
     // How good an address is to reach a host that answered from several.
@@ -214,32 +394,71 @@ private:
         if (!r.ok || r.left() != 0 || !check_advert(a).ok()) return;
         auto it = found_.find(id);
         if (it == found_.end()) {
-            if (found_.size() >= kMaxFoundHosts) return;
+            Address source = from;  // as limits count it: an IPv6 machine has its whole /64
+            source.port = 0;
+            std::fill(source.ip.begin() + std::ptrdiff_t(source.host_bytes()), source.ip.end(), u8(0));
+            if (!make_room(source)) return;
             it = found_.emplace(id, Entry{}).first;
+            it->second.source = source;
         }
         Entry& e = it->second;
         Address at = from;
         at.port = a.port;
-        if (!e.host.address.valid() || rank(at) <= rank(e.host.address)) e.host.address = at;
+        // The address shown stays while it answers: two as good as each other would otherwise take turns.
+        Address shown = e.host.address;
+        shown.port = a.port;  // a host may change the port it says
+        if (!e.host.address.valid() || at == shown || rank(at) < rank(shown) || now_ - e.addressUs >= kAddressQuietUs) {
+            e.host.address = at;
+            e.addressUs = now_;
+        }
         e.host.advert = std::move(a);
         e.host.id = id;
         e.heardUs = now_;
     }
 
+    // Whether a host not listed yet, heard from `source`, gets a place: one machine that answers as many hosts must not
+    // hide the games of the others.
+    bool make_room(const Address& source) {
+        std::map<Address, std::size_t> held;
+        for (const auto& [id, e] : found_) ++held[e.source];
+        const auto mine = held.find(source);
+        const std::size_t have = mine == held.end() ? 0 : mine->second;
+        if (have >= kPerSource) return false;
+        if (found_.size() < kMaxFoundHosts) return true;
+        // Full: the source with the most gives its longest silent one to a source with two less.
+        auto victim = found_.end();
+        std::size_t most = have + 1;
+        for (auto it = found_.begin(); it != found_.end(); ++it) {
+            const std::size_t n = held[it->second.source];
+            if (n > most || (victim != found_.end() && n == most && it->second.heardUs < victim->second.heardUs)) {
+                victim = it;
+                most = n;
+            }
+        }
+        if (victim == found_.end()) return false;
+        found_.erase(victim);
+        return true;
+    }
+
     std::string gameId_;
-    std::vector<Link> links_;
+    std::vector<Asking> links_;
+    System system_;  // no open(): the links are the caller's
+    Refresh refresh_;
+    std::string why_ = "no network card";
+    u16 port_ = 0;
     std::map<u64, Entry> found_;
     std::deque<u64> nonces_;
     u64 now_ = 0, nextAskUs_ = 0;
     std::vector<u8> in_, out_;
 };
 
-UdpSocketOptions small_buffers() {
-    UdpSocketOptions o;
-    o.sendBufferBytes = 1 << 16;
-    o.receiveBufferBytes = 1 << 18;
-    o.dontFragment = false;
-    return o;
+Result<std::unique_ptr<HostImpl>> new_host(std::string_view gameId, const Advert& advert) {
+    if (auto r = check_game(gameId); !r.ok()) return r.error();
+    if (auto r = check_advert(advert); !r.ok()) return r.error();
+    std::array<u8, 8> random{};
+    if (auto r = crypto::random_bytes(random); !r.ok()) return r.error();
+    wire::Reader reader{random};
+    return std::make_unique<HostImpl>(std::string(gameId), advert, reader.u64_());
 }
 
 }  // namespace
@@ -270,82 +489,38 @@ bool local_network(const Address& a) {
 
 Result<std::unique_ptr<Host>> Host::make(std::string_view gameId, const Advert& advert,
                                          std::vector<std::unique_ptr<DatagramSocket>> sockets) {
-    if (auto r = check_game(gameId); !r.ok()) return r.error();
-    if (auto r = check_advert(advert); !r.ok()) return r.error();
+    auto host = new_host(gameId, advert);
+    if (!host.ok()) return host.error();
     if (sockets.empty() || std::any_of(sockets.begin(), sockets.end(), [](const auto& s) { return s == nullptr; }))
         return make_error("lan: no socket to answer on");
-    std::array<u8, 8> random{};
-    if (auto r = crypto::random_bytes(random); !r.ok()) return r.error();
-    wire::Reader reader{random};
-    return std::unique_ptr<Host>(
-        std::make_unique<HostImpl>(std::string(gameId), advert, std::move(sockets), reader.u64_()));
+    (*host)->use(std::move(sockets));
+    return std::unique_ptr<Host>(std::move(*host));
 }
 
-Result<std::unique_ptr<Host>> Host::open(std::string_view gameId, const Advert& advert, u16 port) {
-    if (!UdpSocket::supported()) return make_error("lan: a web build cannot be found on the local network");
-    std::vector<std::unique_ptr<DatagramSocket>> sockets;
-    std::string why = "no network card";
-    const std::vector<NetworkInterface> cards = network_interfaces();
-    for (const auto family : {Address::Family::IPv4, Address::Family::IPv6}) {
-        UdpSocketOptions options = small_buffers();
-        options.sharePort = true;
-        auto socket = UdpSocket::open(Address::any(family, port), options);
-        if (!socket.ok()) {
-            why = socket.error().message;
-            continue;
-        }
-        // A card that cannot do multicast is still reached by broadcast.
-        for (const NetworkInterface& card : cards) {
-            if (card.address.family != family) continue;
-            Address group = multicast_group(family, port);
-            group.scope = card.address.scope;
-            (void)(*socket)->join_multicast(group, card.address);
-        }
-        sockets.push_back(std::move(*socket));
-    }
-    if (sockets.empty()) return make_error("lan: cannot listen for players: " + why);
-    return make(gameId, advert, std::move(sockets));
+Result<std::unique_ptr<Host>> Host::open(std::string_view gameId, const Advert& advert, u16 port, System system) {
+    if (!system.open && !UdpSocket::supported())
+        return make_error("lan: a web build cannot be found on the local network");
+    auto host = new_host(gameId, advert);
+    if (!host.ok()) return host.error();
+    if (auto r = (*host)->listen(completed(std::move(system)), port); !r.ok()) return r.error();
+    return std::unique_ptr<Host>(std::move(*host));
 }
 
 Result<std::unique_ptr<Browser>> Browser::make(std::string_view gameId, std::vector<Link> links) {
     if (auto r = check_game(gameId); !r.ok()) return r.error();
     if (links.empty() || std::any_of(links.begin(), links.end(), [](const Link& l) { return l.socket == nullptr; }))
         return make_error("lan: no socket to ask through");
-    return std::unique_ptr<Browser>(std::make_unique<BrowserImpl>(std::string(gameId), std::move(links)));
+    auto browser = std::make_unique<BrowserImpl>(std::string(gameId));
+    browser->use(std::move(links));
+    return std::unique_ptr<Browser>(std::move(browser));
 }
 
-Result<std::unique_ptr<Browser>> Browser::open(std::string_view gameId, u16 port) {
-    if (!UdpSocket::supported()) return make_error("lan: a web build cannot look on the local network");
-    std::vector<Link> links;
-    std::string why = "no network card";
-    for (const NetworkInterface& card : network_interfaces()) {
-        if (links.size() >= 16) break;
-        const bool v4 = card.address.family == Address::Family::IPv4;
-        UdpSocketOptions options = small_buffers();
-        options.broadcast = v4;
-        options.multicastInterface = card.address;
-        Address bind = card.address;
-        bind.port = 0;
-        auto socket = UdpSocket::open(bind, options);
-        if (!socket.ok()) {
-            why = socket.error().message;
-            continue;
-        }
-        Link link;
-        link.socket = std::move(*socket);
-        Address group = multicast_group(card.address.family, port);
-        group.scope = card.address.scope;
-        link.targets.push_back(group);
-        if (card.broadcast.valid()) {
-            Address all = card.broadcast;
-            all.port = port;
-            link.targets.push_back(all);
-        }
-        if (card.loopback) link.targets.push_back(Address::loopback(card.address.family, port));
-        links.push_back(std::move(link));
-    }
-    if (links.empty()) return make_error("lan: cannot look for games: " + why);
-    return make(gameId, std::move(links));
+Result<std::unique_ptr<Browser>> Browser::open(std::string_view gameId, u16 port, System system) {
+    if (!system.open && !UdpSocket::supported()) return make_error("lan: a web build cannot look on the local network");
+    if (auto r = check_game(gameId); !r.ok()) return r.error();
+    auto browser = std::make_unique<BrowserImpl>(std::string(gameId));
+    if (auto r = browser->look(completed(std::move(system)), port); !r.ok()) return r.error();
+    return std::unique_ptr<Browser>(std::move(browser));
 }
 
 }  // namespace fa::net::lan

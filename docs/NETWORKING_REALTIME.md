@@ -185,12 +185,18 @@ for (const fa::net::lan::FoundHost& found : (*browser)->hosts())
     show(found.advert.name, found.address.to_string());  // connect_udp takes the address
 ```
 
-The browser asks every second by multicast and broadcast on every network card, over IPv4 and IPv6 (UDP port 47777), and
-forgets a host silent for 5 s. A host announces nothing on its own: it answers questions for its game's id, only to
+The browser asks about once a second by multicast and broadcast on every network card (16 at most, IPv4 first), over
+IPv4 and IPv6 (UDP port 47777), and forgets a host silent for 5 s. It lists at most 64 hosts and at most 4 from one
+address, and keeps showing one address of a host while that one answers. A host announces nothing on its own: it answers questions for its game's id, only to
 private and link-local addresses, about 20 answers per second at most and never with more bytes than the question. A name is at
 most 64 bytes, a version 32 and `extra` 256; text with control characters or bad UTF-8 is refused. **A list entry is what
 a stranger on the network says**: it proves nothing about who runs that server. To be sure, ship the server's public key
 or exchange it some other way.
+
+`Host::open` and `Browser::open` look at the network cards again every 5 s and follow what changed (Wi-Fi turned on after
+the game started). After 2 s without an `update` they open their sockets anew, because iOS takes away those of an app in
+the background without saying so. On Android each holds a Wi-Fi multicast lock for as long as it exists, which costs
+battery: drop the object when the app is paused (the engine's app events `Suspended` and `Resumed`) and open it again.
 
 In `factoria.json`, a game that does this says so:
 
