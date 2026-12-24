@@ -531,6 +531,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     // The Vulkan variant (export.android.vulkanPlayer): built from source with the GL player, or taken from the prebuilt
     // players when every ABI has it (an older download has only the GL player: the export ships that, and says so).
     bool vulkan = s.vulkanPlayer && !a.live;
+    const Json projectJson = load_project_json(p.dir);
     if (a.live && s.vulkanPlayer && projectJson.is_object() &&
         projectJson.value(Json::json_pointer("/export/android/vulkanPlayer"), Json()) == Json(true))
         report.warnings.push_back("export.android.vulkanPlayer is true, but the development app of a live export draws "

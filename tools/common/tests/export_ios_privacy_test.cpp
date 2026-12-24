@@ -100,7 +100,7 @@ TEST_CASE("export ios: network.lan writes the local network reason and the multi
         auto r = export_ios(proj, tmp);
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
         const stdfs::path out(r->outputDir);
-        CHECK(contains(testing::read_all(out / "factoria_player_info.plist.in"), "NSLocalNetworkUsageDescription"));
+        CHECK(contains(testing::read_all(out / "InfoPlistExtra.xml"), "NSLocalNetworkUsageDescription"));
         const stdfs::path entitlements = out / "factoria_player.entitlements";
         REQUIRE(stdfs::exists(entitlements) == multicast);
         if (multicast)

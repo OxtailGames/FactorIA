@@ -231,6 +231,25 @@ TEST_CASE("relay: a host and its clients meet by code and talk through the relay
     CHECK(w.until([&] { return w.relay->counts().rooms == 0; }));
 }
 
+TEST_CASE("relay: net.simulate delays and loses what goes through a relay") {
+    World w;
+    RelayOptions relayed;
+    relayed.holePunching = false;
+    End& server = w.host(relayed);
+    End& client = w.join(w.code_of(server), Nat::Symmetric, relayed);
+    REQUIRE(w.until([&] { return client.count(Event::Type::Connected) == 1; }));
+    w.seen(server);
+    Conditions slow;
+    slow.delayMs = 300;
+    slow.loss = 0.2;
+    REQUIRE(client.t->can_simulate());
+    REQUIRE(client.t->simulate(slow, 3));
+    const u64 sentAt = w.now;
+    REQUIRE(client.t->send(1, bytes("late"), {}).ok());
+    REQUIRE(w.until([&] { return server.has("late"); }, 20));  // reliable: it arrives in spite of the loss
+    CHECK(w.now - sentAt >= 300'000);
+}
+
 TEST_CASE("relay: what is sent before the room is joined waits for it") {
     World w;
     End& server = w.host();

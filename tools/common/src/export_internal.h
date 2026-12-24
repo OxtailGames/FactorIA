@@ -56,10 +56,15 @@ inline std::string generic(const stdfs::path& p) { return p.generic_string(); }
 
 // ---- project -----------------------------------------------------------------------------------------
 
+// factoria.json of the project in `dir` as it is (discarded when it does not parse).
+inline Json load_project_json(const stdfs::path& dir) {
+    std::ifstream file(os_path(dir / "factoria.json"), std::ios::binary);
+    return Json::parse(file, nullptr, false);
+}
+
 // factoria.json "network" of the project in `dir`; nothing declared when it is missing or has errors (validate says why).
 inline NetworkPolicy project_network(const stdfs::path& dir) {
-    std::ifstream file(os_path(dir / "factoria.json"), std::ios::binary);
-    const Json doc = Json::parse(file, nullptr, false);
+    const Json doc = load_project_json(dir);
     const NetworkParse parsed =
         parse_network(doc.is_object() && doc.contains(kNetworkKey) ? doc[kNetworkKey] : Json());
     return parsed.ok() ? parsed.policy : NetworkPolicy{};
