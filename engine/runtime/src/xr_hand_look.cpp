@@ -363,6 +363,11 @@ void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints) {
     world.get<MeshRenderer>(entity)->mesh = id;
 }
 
+void xr_release_hand(World& world, Entity entity) {
+    const std::string id = MeshStore::keyed_id(entity.index);
+    if (world.meshes().find(id)) (void)world.meshes().destroy(id);
+}
+
 std::array<int, xr::kHandJoints> xr_hand_bones(const SkeletonAsset& skeleton, const Json& overrides, int side,
                                                std::vector<std::string>* problems) {
     std::array<int, xr::kHandJoints> out;

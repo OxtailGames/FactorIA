@@ -1210,6 +1210,15 @@ TEST_CASE("xr hands: what the engine makes to show a hand is in no file and coun
     REQUIRE(std::as_const(e.world()).get<MeshRenderer>(find(e, "own")));
     CHECK(std::as_const(e.world()).get<MeshRenderer>(find(e, "own"))->mesh == "cube");
     CHECK(shown(e, "own"));
+    // The mesh the engine made goes with its entity.
+    call(e, "xr.simulate", hands({{"right", {{"position", {0.2, 1.3, -0.4}}}}}));
+    frames(e, 2);
+    const Entity gone = find(e, "mine");
+    const std::string mesh = MeshStore::keyed_id(gone.index);
+    REQUIRE(e.world().meshes().find(mesh));
+    e.world().destroy(gone);
+    frames(e, 1);
+    CHECK_FALSE(e.world().meshes().find(mesh));
 }
 
 TEST_CASE("xr hands: the bones of a model follow the tracked joints, whatever way the rig points") {

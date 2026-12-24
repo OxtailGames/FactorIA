@@ -2086,6 +2086,11 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         }));
         I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) { ragdoll_let_go(I.world, e); }));
     }
+    // The capsule hand of an XRHand is the engine's: its mesh goes with the entity.
+    if (World::type_of_or_null<XRHand>())
+        I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) {
+            if (std::as_const(I.world).get<XRHand>(e)) xr_release_hand(I.world, e);
+        }));
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {

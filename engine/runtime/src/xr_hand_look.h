@@ -24,6 +24,9 @@ bool xr_hand_joints(const xr::Tracking& tracking, const XRHand& hand, xr::HandJo
 // none). The entity stands at the wrist. The mesh is built again only when a joint moved.
 void xr_shape_hand(World& world, Entity entity, const xr::HandJoints& joints);
 
+// Frees the capsule mesh of the XRHand of `entity`, which is about to be destroyed.
+void xr_release_hand(World& world, Entity entity);
+
 // Poses the models of the XRHands that have an Animator. After the step's animators, which it writes over.
 void xr_pose_hands(World& world, const xr::Tracking& tracking);
 
