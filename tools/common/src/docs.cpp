@@ -593,6 +593,8 @@ const std::vector<DocManifestEntry>& manifest() {
         {"ui", "Declared UI motion: transitions for appear, leave, hover and press with no tween code.",
          aud({kGameAi})},
         {"vector", "Vector illustration: the vector.* commands and SVG import.", aud({kGameAi})},
+        {"xr", "Headsets (VR/AR): finding the OpenXR runtime, xr.info, and what works on each platform today.",
+         aud({kGameAi, kUser, kEngineDev})},
     };
     return m;
 }

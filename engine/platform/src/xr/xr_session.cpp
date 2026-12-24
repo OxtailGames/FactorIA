@@ -1,5 +1,5 @@
 // fa::xr::Session, Frame and probe over OpenXR: the life of a session as the runtime drives it (docs/design/XR.md,
-// "The session" and "The frame").
+// "Session states" and "Frames and threads").
 #include <algorithm>
 #include <array>
 #include <cmath>

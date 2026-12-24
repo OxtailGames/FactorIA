@@ -166,6 +166,7 @@ Topics, one page each:
 - Text and menus: [docs/TEXT.md](docs/TEXT.md) (fonts, fallback, shaping, right-to-left text, text size), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (string tables, `key` fields, the `i18n` API), [docs/MENUS.md](docs/MENUS.md) (main menu, options, credits, loading screen, pause), [docs/UI.md](docs/UI.md) (declared UI motion: appear, leave, hover, press with no tween code).
 - Floating on water: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (a RigidBody3D with a Buoyancy floats on Water: float points, lift, drag, the current).
 - Vehicles: [docs/VEHICLES.md](docs/VEHICLES.md) (`Vehicle` and `Wheel` components, tyres and ground surfaces).
+- Headsets (VR/AR): [docs/XR.md](docs/XR.md) (the OpenXR runtime and `xr.info`; what works on each platform, so far only tried with a simulated runtime; nothing is drawn to a headset yet).
 - Soft bodies in 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: jelly, slime, balloons and tyres that squash, push and are pushed).
 - Outdoors: [docs/OUTDOORS.md](docs/OUTDOORS.md) (a time of day: sun, moon and stars from a clock, `*.daycycle.json` curves over the hours, hour events; one scene wind for foliage, sprites, particles, hair and clouds; weather states that blend over the day: rain, storm, snow, fog).
 - Dialogue and data: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversations written like a script: nodes, choices, conditions, line ids, localization, voice; the expression language), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (typed tables of game data in `*.table.json`, with computed columns and CSV).
@@ -199,6 +200,7 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): design of sharing feedback with the engine developer.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): design of the script debugger and its VS Code extension.
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
+- [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 
 ## License

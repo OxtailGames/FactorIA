@@ -61,6 +61,7 @@ constexpr CategoryPurpose kPurposes[] = {
     {"ui", "UI checks and helpers: layout overflow, captions, touch interface, focus."},
     {"world", "Big worlds (M75): streamed cells, the floating origin, terrain and foliage are built (see "
               "docs/BIG_WORLDS.md)."},
+    {"xr", "Headsets: whether an OpenXR runtime is installed and what it offers (`xr.info`), docs/XR.md."},
 };
 
 const char* purpose_of(const std::string& category) {

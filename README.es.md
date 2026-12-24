@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:baf95f618ff107d1 -->
+<!-- follows README.md sha256:83ec5b186e633388 -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -175,6 +175,7 @@ Temas, una página cada uno:
 - Texto y menús: [docs/TEXT.md](docs/TEXT.md) (fuentes, fuentes de reserva, composición tipográfica, texto de derecha a izquierda, tamaño del texto), [docs/LOCALIZATION.md](docs/LOCALIZATION.md) (tablas de textos, campos `key`, la API `i18n`), [docs/MENUS.md](docs/MENUS.md) (menú principal, opciones, créditos, pantalla de carga, pausa), [docs/UI.md](docs/UI.md) (movimiento declarado de la interfaz: aparecer, irse, pasar el cursor, pulsar, sin código de tweens).
 - Flotar en el agua: [docs/WATER_PHYSICS.md](docs/WATER_PHYSICS.md) (un RigidBody3D con un Buoyancy flota sobre Water: puntos de flotación, empuje, resistencia, la corriente).
 - Vehículos: [docs/VEHICLES.md](docs/VEHICLES.md) (componentes `Vehicle` y `Wheel`, neumáticos y superficies del terreno).
+- Visores (VR/AR): [docs/XR.md](docs/XR.md) (el runtime de OpenXR y `xr.info`; qué funciona en cada plataforma, por ahora solo probado con un runtime simulado; todavía no se dibuja nada en un visor).
 - Cuerpos blandos en 2D: [docs/SOFT_BODIES_2D.md](docs/SOFT_BODIES_2D.md) (`SoftBody2D`: gelatina, baba, globos y neumáticos que se aplastan, empujan y son empujados).
 - Exteriores: [docs/OUTDOORS.md](docs/OUTDOORS.md) (la hora del día: sol, luna y estrellas según un reloj, curvas `*.daycycle.json` a lo largo de las horas, eventos por hora; un único viento de escena para follaje, sprites, partículas, pelo y nubes; estados del tiempo que se funden a lo largo del día: lluvia, tormenta, nieve, niebla).
 - Diálogos y datos: [docs/DIALOGUE.md](docs/DIALOGUE.md) (conversaciones escritas como un guion: nodos, elecciones, condiciones, identificadores de línea, localización, voz; el lenguaje de expresiones), [docs/DATA_TABLES.md](docs/DATA_TABLES.md) (tablas tipadas de datos del juego en `*.table.json`, con columnas calculadas y CSV).
@@ -208,6 +209,7 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/FEEDBACK_SHARING.md](docs/design/FEEDBACK_SHARING.md): diseño del envío de feedback a quien desarrolla el motor.
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): diseño del depurador de scripts y de su extensión de VS Code.
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
+- [docs/design/XR.md](docs/design/XR.md): cómo habla el motor con un runtime de OpenXR: detección, la sesión, los fotogramas y los enlaces gráficos (cómo usarlo: [docs/XR.md](docs/XR.md)).
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 
 ## Licencia

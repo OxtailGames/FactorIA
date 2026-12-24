@@ -56,4 +56,4 @@ runtime `xr.info` still answers, without `spaces` and `bounds`.
 
 The player of playable ads has no XR (the feature `XR` of the feature profiles).
 
-How it works inside, for people changing the engine: `docs/design/XR.md`.
+How it works inside, for people changing the engine: `docs/design/XR.md` (repository only, not in the binary).
