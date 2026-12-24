@@ -143,7 +143,8 @@ of silence, and a straight path that went quiet for 3 s is punched again.
 With `lobbies`, the relay also listens with the protocol above on its own entrances: a datagram that does not start
 `'F' 'R'` (the protocol's types are 1 to 6, never `'F'`) goes to that transport, with a generated key, whose
 `gameVersion` is `lobby 1`. Each message is one JSON object: `{"op", "rid", ...}` from a client, answered by `ok` or
-`error` with the same `rid`; `lobby`, `chat`, `left` and `started` arrive on their own.
+`error` with the same `rid`; `lobby`, `chat`, `left` and `started` arrive on their own. A connection with no `hello`
+after 10 s, or in no lobby for 120 s, is disconnected.
 
 ## LAN discovery
 

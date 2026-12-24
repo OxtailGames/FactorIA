@@ -75,6 +75,11 @@ void RelayLobbies::update(u64 nowUs) {
         }
     }
     book_.update(nowUs);
+    // A place is kept for who uses the lobbies, not for any connection that answers its pings.
+    for (const u64 connection : book_.overdue(nowUs)) {
+        transport_->disconnect(static_cast<net::PeerId>(connection), "in no lobby for too long");
+        book_.disconnect(connection, nowUs);
+    }
     for (const lobby::Outgoing& o : book_.take())
         // A player who does not read what it is sent fills its own queue and is told nothing more.
         (void)transport_->send(static_cast<net::PeerId>(o.connection),

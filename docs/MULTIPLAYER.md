@@ -212,7 +212,8 @@ handler that throws is logged and the session goes on. `net.on` returns the func
 behaviour's handlers go with it.
 
 The **receiver** checks who may call, the size and the rate. The server's calls reach the clients that have loaded the
-scene: a call to one peer before that is an error, a call to all skips it. A call about an entity still on its way to a
+scene: a call to one peer before that is an error, a call to all skips it (a client whose connection dropped is
+different: [When somebody drops](#when-somebody-drops)). A call about an entity still on its way to a
 client (spawned in the same step, or waiting for room in the budget) waits for it, and the reliable calls after it wait
 behind it, for at most 600 fixed steps. One about an entity the client is not going to have (destroyed, out of its
 interest) is not sent; the server logs it for a reliable call. An unreliable call never waits past the next send.
@@ -310,7 +311,7 @@ const match = await net.quickMatch({ players: 2, data: { mode: "duel" } });
 | `net.lobby.leave()`; `net.lobby.leave` | a member | the lobby passes to its next member when its owner leaves |
 | `net.lobby.setMember({name, data, ready})`, `setReady()`; `set_member`, `set_ready` | a member | |
 | `net.lobby.setData({data, name, public})`; `set_data` | the owner | `data` is replaced whole |
-| `net.lobby.kick(id)`; `net.lobby.kick` | the owner | |
+| `net.lobby.kick(id)`; `net.lobby.kick` | the owner | who is kicked cannot come back to that lobby for a minute |
 | `net.lobby.chat(text)`; `net.lobby.chat` | a member | at most 512 bytes; everybody gets it, the sender too |
 | `net.lobby.start(opts)`; `net.lobby.start` | the owner | hosts and tells the members how to join |
 | `net.lobby.info()`; `net.lobby.info` | anybody | `{provider, server?, lobby, you}` |
@@ -331,17 +332,22 @@ A lobby's `data` is flat: at most 32 keys with strings, numbers and booleans, 2 
 **Starting.** `net.lobby.start()` opens a room for the game on a relay (`{relay}`, else the lobby server, else
 `network.relay`), waits for its code and tells the members, who join it with the host's key, so that nobody else passes
 for the host. `maxPeers` is the lobby's size unless you say otherwise. To be reached directly, pass `{port, address,
-advertise}`: the members join `advertise` (`"host:port"`, needed unless `address` and `port` already say it). The lobby
-is gone once the members were told; a player who was not in it then joins the room by its code.
+advertise}`: the members join `advertise` (`"host:port"`, needed unless `address` and `port` already say it; an address
+of every interface, `"*"`, `"0.0.0.0"` or `"::"`, does not). The lobby is gone once the members were told; a player who
+was not in it then joins the room by its code. A start that fails (no room in 15 s, a lobby server that refuses it or is
+gone) rejects, and ends the session it had opened; one that was already running stays.
 
 **Whose lobbies.** `"network": {"lobbies": "relay" | "platform", "relay": "host:port"}` in `factoria.json`; without
 `lobbies`, `"relay"` when `relay` is set, else the platform's. `{server}` in a request uses another lobby server.
 
 - **Your relay** (`factoria relay --lobbies`, [Hosting a relay](NETWORKING_REALTIME.md#hosting-a-relay)). Lobbies live in
   its memory and end with their members: no accounts, nothing on disk, only the names players give, while they are there.
-  It takes at most 1000 lobbies (`--max-lobbies`), closes one nobody sends anything about for an hour, and limits how
-  fast each player asks and how often one address tries codes. With a relay token, making a lobby asks for it (`token`);
-  joining does not. **Over UDP the engine does not check the lobby server's identity**: on a network you do not trust, use
+  It takes at most 1000 lobbies (`--max-lobbies`) and closes one nobody sends anything about for an hour. It limits how
+  fast each player asks, how often one goes in and out of lobbies (once a second after ten in a row) or lists them (once
+  a second after five), with a wider limit for all who share an address, and how often one address tries codes. A
+  connection that has not said hello in 10 s, or has been in no lobby for two minutes, is closed; the game connects again
+  with its next request. It knows a kicked player by its address, so whoever shares it is kept out of that lobby too.
+  With a relay token, making a lobby asks for it (`token`); joining does not. **Over UDP the engine does not check the lobby server's identity**: on a network you do not trust, use
   `wss://`.
 - **The platform's** (a store's lobbies, such as Steam's): the engine has the interface, and the fake backend of tests
   and development runs implements it in memory. **No store backend implements it yet**: in an exported game the request
@@ -359,9 +365,17 @@ client connects again by itself. `game.on("netReconnecting", ({ peer }))` says s
 closed, are not waited for.
 
 A client that is back is sent the world as somebody who joins late: it loads the server's scene again, so its scripts
-start anew. While it is away, a reliable call to it fails and says so (an unreliable one is lost), and `net.joined` is
-false on that client. What it owned stays its own until it is given up; then `Networked.onOwnerLeft` decides: `"keep"`
-(it becomes the server's) or `"despawn"`.
+start anew, and `netJoined` is not repeated there: what your `netJoined` handler sets up on a client (a HUD, the
+camera's target), set up in `netReconnected` too. On the server `netJoined` comes again for that peer, before
+`netReconnected`, only when the scene changed while it was away, so that the new scene's scripts make its player.
+
+Reliable calls to it, or to `"all"`, made while it is away or coming back are kept and reach it in order once it is
+back, and so are those sent while the connection was dying that it had not confirmed. At most 256 calls and 256 KB wait
+for a client; past that the rest are dropped and the server logs it, with the name of the first. Unreliable calls are
+lost, and so are calls about an entity when the scene changes meanwhile.
+
+`net.joined` is false on that client while it connects again. What it owned stays its own until it is given up; then
+`Networked.onOwnerLeft` decides: `"keep"` (it becomes the server's) or `"despawn"`.
 
 The client shows a secret it was given when it joined. Without `serverKey` it shows it to whoever answers at that
 address.

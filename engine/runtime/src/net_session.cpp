@@ -307,16 +307,11 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
         }
         peer = static_cast<std::uint32_t>(n->owner);
     }
-    if (target != CallTarget::All) {
-        if (server.away.count(peer)) {
-            if (!reliable) return {};  // may be lost, and is
-            return Error{"peer " + std::to_string(peer) + " lost its connection and is not back yet",
-                         "Call it after its NetEvent::Reconnected."};
-        }
+    if (target != CallTarget::All && !server.away.count(peer)) {  // one that is away gets it when it is back
         const auto found = server.peers.find(peer);
         if (found == server.peers.end())
             return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them."};
-        if (!found->second.ready)
+        if (!found->second.ready && !found->second.resume.returning)
             return Error{"peer " + std::to_string(peer) + " has not loaded the scene yet",
                          "Call it after its NetEvent::Joined."};
     }
@@ -330,10 +325,17 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
     pending.reliable = reliable;
     pending.tick = s.tick;
     for (auto& [id, p] : server.peers) {
-        if (!p.hello || p.closing || !p.ready || (target != CallTarget::All && id != peer)) continue;
-        p.calls.push_back(pending);
-        server_flush_calls(s, p, false);  // at once, unless its entity is still on the way
+        if (!p.hello || p.closing || (target != CallTarget::All && id != peer)) continue;
+        if (p.ready) {
+            p.calls.push_back(pending);
+            server_flush_calls(s, p, false);  // at once, unless its entity is still on the way
+        } else if (p.resume.returning && reliable) {
+            server_keep_call(server, p, pending);
+        }
     }
+    if (!reliable) return {};  // what a client that is away is not sent may be lost, and is
+    for (auto& [id, away] : server.away)
+        if (target == CallTarget::All || id == peer) server_keep_call(server, away.peer, pending);
     return {};
 }
 

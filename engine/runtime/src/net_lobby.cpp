@@ -205,6 +205,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
     const auto loaded = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
     const NetworkPolicy policy = loaded.ok() ? loaded.value() : NetworkPolicy{};
     std::string server = string_of(args, "server");
+    if (open_ && server.empty()) return {};  // without `server`, what is open stays
     std::string provider = "relay";
     if (server.empty()) {
         if (policy.lobbies == "platform" || (policy.lobbies.empty() && policy.relay.empty()))
@@ -216,9 +217,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
                          "Set \"network\": {\"relay\": \"host:port\"} in factoria.json, or pass {server}."};
     }
     if (open_) {
-        // Without `server`, what is open stays.
-        const bool same = string_of(args, "server").empty() || (provider == provider_ && server == server_);
-        if (same) return {};
+        if (provider == provider_ && server == server_) return {};
         if (!lobby_.is_null() || !pending_.empty())
             return Error{what + ": this game is in a lobby of " + (server_.empty() ? provider_ : server_),
                          "Call net.lobby.leave first."};
@@ -331,7 +330,6 @@ Result<void> Client::start(const Json& a, Done done) {
         hostArgs["maxPeers"] = std::max(1, static_cast<int>(players) - self);
     }
     Starting starting;
-    starting.done = std::move(done);
     starting.join = Json::object();
     starting.deadlineUs = now() + kRoomUs;
     bool hosted = session.role() == SessionRole::Server;
@@ -339,7 +337,8 @@ Result<void> Client::start(const Json& a, Done done) {
         std::string advertise = string_of(a, "advertise");
         const std::string address = string_of(a, "address");
         const double port = a.contains("port") ? a["port"].get<double>() : 7777.0;
-        if (advertise.empty() && !address.empty() && address != "*" && port >= 1 && port <= 65535)
+        const bool everywhere = address == "*" || address == "0.0.0.0" || address == "::" || address == "[::]";
+        if (advertise.empty() && !address.empty() && !everywhere && port >= 1 && port <= 65535)
             advertise = (address.find(':') == std::string::npos ? address : "[" + address + "]") + ":" +
                         std::to_string(static_cast<int>(port));
         if (advertise.empty())
@@ -374,12 +373,22 @@ Result<void> Client::start(const Json& a, Done done) {
         starting.relay = relay;
     }
     if (!hosted) {
+        const bool opens = session.role() != SessionRole::Server;  // else it only adds a way in
         try {
             host_session(engine_, hostArgs);
         } catch (const CommandError& error) {
             return Error{error.what(), error.hint};
         }
+        if (opens)
+            // A start that fails leaves no session behind: this one was opened for it.
+            done = [this, inner = std::move(done)](const Json& reply) {
+                Replication& net = Replication::of(engine_);
+                if (string_of(reply, "op") != "ok" && net.role() == SessionRole::Server && net.peers().empty())
+                    net.leave("the game could not be started");
+                inner(reply);
+            };
     }
+    starting.done = std::move(done);
     const auto identity = session.identity();
     if (identity.ok()) starting.join["serverKey"] = crypto::hex_encode(identity.value().publicKey);
     starting_ = std::move(starting);
@@ -435,9 +444,13 @@ void Client::close() {
 void Client::lost(const std::string& why) {
     close();
     left("disconnected");
-    std::deque<Pending> pending = std::exchange(pending_, {});
+    const std::deque<Pending> pending = std::exchange(pending_, {});
+    // A game being started has not told the lobby yet: nothing else would ever answer it.
+    std::optional<Starting> starting = std::exchange(starting_, std::nullopt);
+    const Json answer = refusal("disconnected", "the lobby server is gone: " + why);
     for (const Pending& p : pending)
-        if (p.done) p.done(refusal("disconnected", "the lobby server is gone: " + why));
+        if (p.done) p.done(answer);
+    if (starting && starting->done) starting->done(answer);
 }
 
 void Client::join_game(const Json& join) {
@@ -474,6 +487,8 @@ void Client::handle(const Json& message) {
             for (Pending& p : pending_) send(p);
             return;
         }
+        // A server that forgot who is talking (the fake platform after a reset): the next request says hello again.
+        if (op == "error" && string_of(message, "code") == "noHello") return lost("it no longer knows this game");
         for (auto it = pending_.begin(); it != pending_.end(); ++it) {
             if (it->rid != rid || rid == 0) continue;
             const Pending pending = std::move(*it);
@@ -579,9 +594,10 @@ Json run(Engine& engine, const std::string& op, const Json& args) {
     const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     for (;;) {
         client.receive();
+        // An open session is served meanwhile: its peers would take a silent engine for a lost one, and a game being
+        // started waits for its relay's room, which the session brings.
+        if (engine.runtime_impl().netSession) engine.runtime_impl().netSession->receive();
         if (*answer) break;
-        // A game being started waits for its relay's room, which the session brings.
-        if (op == "start" && engine.runtime_impl().netSession) engine.runtime_impl().netSession->receive();
         if (std::chrono::steady_clock::now() >= until)
             throw CommandError("failed", name + ": no answer.", "See net.lobby.info.");
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

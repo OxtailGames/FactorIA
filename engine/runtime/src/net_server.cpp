@@ -37,7 +37,6 @@ void send_welcome(State& s, Peer& peer) {
     peer.toldGone = false;
     peer.inflight.clear();
     peer.givenUp.clear();
-    peer.calls.clear();
     BitWriter out;
     out.u8(static_cast<std::uint8_t>(Msg::Welcome));
     out.varuint(peer.id);
@@ -118,6 +117,7 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
     const bool resuming = in.flag();
     const std::uint32_t former = resuming ? static_cast<std::uint32_t>(in.count(0x7fffffff)) : 0;
     const ResumeToken secret = resuming ? read_token(in) : ResumeToken{};
+    const std::uint32_t seen = resuming ? static_cast<std::uint32_t>(in.count(0xffffffffu)) : 0;
     if (!in.ok()) return violation(s, peer, "a hello cut short");
     std::sort(theirs.components.begin(), theirs.components.end(),
               [](const SchemaComponent& a, const SchemaComponent& b) { return a.name < b.name; });
@@ -137,7 +137,7 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
                       signatures);
     }
     if (resuming) {
-        Peer* back = server_resume(s, peer.id, former, secret);  // `peer` is gone when it is taken
+        Peer* back = server_resume(s, peer.id, former, secret, seen);  // `peer` is gone when it is taken
         if (!back) return refuse(s, peer, "the server does not keep a place for this client any more");
         return send_welcome(s, *back);
     }
@@ -1016,6 +1016,12 @@ void server_message(State& s, std::size_t link, PeerId from, std::span<const std
             return;
         }
         case Msg::Call: return on_call(s, *peer, in);
+        case Msg::CallsSeen: {
+            const std::uint32_t seen = static_cast<std::uint32_t>(in.count(0xffffffffu));
+            if (!in.ok()) return violation(s, *peer, "a count of calls cut short");
+            server_calls_seen(*peer, seen);
+            return;
+        }
         default: return violation(s, *peer, "a message a client does not send");
     }
 }
@@ -1074,6 +1080,16 @@ CallState resolve_call(State& s, const Peer& peer, const PendingCall& call, NetR
                                                                                      : CallState::Never;
 }
 
+// A reliable call is numbered and kept until the client says it has it.
+void send_call(State& s, Peer& peer, const PendingCall& call, const NetRef& about, Delivery delivery) {
+    const std::uint32_t seq = call.reliable ? ++peer.log.seq : 0;
+    if (call.reliable) server_record_call(peer, seq, call);
+    BitWriter out;
+    write_call(out, Msg::ServerCall, call.name, call.args, about);
+    out.varuint(seq);
+    send_to(s, peer, out, delivery, kWorldChannel);
+}
+
 }  // namespace
 
 // Sends the calls that can go, reliable ones in the order they were made. `final`: the send's spawns are out, so what
@@ -1108,9 +1124,7 @@ void server_flush_calls(State& s, Peer& peer, bool final) {
                                          "interest or not spawned in time)");
             continue;
         }
-        BitWriter out;
-        write_call(out, Msg::ServerCall, call.name, call.args, about);
-        send_to(s, peer, out, call.reliable ? Delivery::ReliableOrdered : Delivery::Unreliable, kWorldChannel);
+        send_call(s, peer, call, about, call.reliable ? Delivery::ReliableOrdered : Delivery::Unreliable);
     }
     peer.calls = std::move(left);
 }
@@ -1177,7 +1191,7 @@ void server_tick(State& s) {
             BitWriter out;
             out.u8(static_cast<std::uint8_t>(Msg::Joined));
             send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
-            joinedNow.emplace_back(id, server_joined(peer));
+            server_joined(peer, joinedNow);
         }
     }
     server.cellNews.clear();  // a peer that was not ready gets the whole list when it is
@@ -1196,17 +1210,22 @@ void server_scene_loaded(State& s) {
     server.goneCells.clear();
     server.cellNews.clear();
     server.nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
+    for (auto& [id, away] : server.away) server_drop_entity_calls(away.peer, true);
     for (auto& [id, peer] : server.peers) {
         if (!peer.hello) continue;
-        // Calls made before the change go first: their entities are of the scene the client still has.
-        for (const PendingCall& call : peer.calls) {
-            if (call.replicated && call.netId == 0) continue;  // its entity never reached the client, and is gone
-            NetRef about = call.about;
-            if (call.netId != 0) about = {call.netId, {}};
-            BitWriter out;
-            write_call(out, Msg::ServerCall, call.name, call.args, about);
-            send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+        // One that is coming back and has no world keeps what waits for it. To the others, calls made before the change
+        // go first: their entities are of the scene the client still has.
+        const bool returning = peer.resume.returning && !peer.ready;
+        if (!returning) {
+            for (const PendingCall& call : peer.calls) {
+                if (call.replicated && call.netId == 0) continue;  // its entity never reached the client, and is gone
+                NetRef about = call.about;
+                if (call.netId != 0) about = {call.netId, {}};
+                send_call(s, peer, call, about, Delivery::ReliableOrdered);
+            }
+            peer.calls.clear();
         }
+        server_drop_entity_calls(peer, returning);
         send_welcome(s, peer);
     }
 }

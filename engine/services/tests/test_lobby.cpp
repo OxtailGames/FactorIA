@@ -22,10 +22,11 @@ struct Rig {
 
     explicit Rig(lobby::Config config = {}) : book(std::move(config)) {}
 
-    u64 open(const std::string& game = "com.example.game", const std::string& version = "1") {
+    u64 open(const std::string& game = "com.example.game", const std::string& version = "1",
+             const std::string& address = {}) {
         const u64 id = ++next;
         heard.emplace_back();
-        book.connect(id, "host " + std::to_string(id), now);
+        book.connect(id, address.empty() ? "host " + std::to_string(id) : address, now);
         const Json hello = ask(id, Json::object({{"op", "hello"}, {"game", game}, {"version", version}}));
         REQUIRE(hello.value("op", "") == "ok");
         nonces.push_back(hello.value("nonce", ""));
@@ -51,6 +52,18 @@ struct Rig {
             REQUIRE(o.connection < heard.size());
             heard[o.connection].push_back(Json::parse(o.text));
         }
+    }
+    // Sends without any time passing, so no limit refills.
+    void at_once(u64 id, const Json& message) {
+        const std::string text = message.dump();
+        book.receive(id, crypto::as_bytes(text), now);
+        collect();
+    }
+    int count(u64 id, const std::string& op) const {
+        int n = 0;
+        for (const Json& message : heard[id])
+            if (message.value("op", "") == op) ++n;
+        return n;
     }
     Json last(u64 id, const std::string& op) const {
         for (auto it = heard[id].rbegin(); it != heard[id].rend(); ++it)
@@ -217,6 +230,112 @@ TEST_CASE("net lobby: what comes from the network is bounded and refused, never 
     CHECK_FALSE(lobby::join_problem(Json::object({{"address", "a"}, {"relay", "b"}, {"room", "ABCDEF"}})).empty());
     CHECK_FALSE(lobby::join_problem(Json::object({{"address", "a"}, {"serverKey", "zz"}})).empty());
     CHECK_FALSE(lobby::join_problem(Json::object({{"address", 4}})).empty());
+}
+
+TEST_CASE("net lobby: going in and out of lobbies is limited per connection and per address") {
+    Rig rig;
+    const u64 a = rig.open(), b = rig.open();
+    REQUIRE(rig.ask(a, op("create", {{"maxPlayers", 16}})).value("op", "") == "ok");
+    // Each entering or leaving is a message to every member.
+    for (int i = 0; i < 15; ++i) {
+        rig.at_once(b, op("quick"));
+        rig.at_once(b, op("leave"));
+    }
+    CHECK(rig.count(a, "lobby") == 10);
+    CHECK(rig.last(b, "error")["code"] == "tooMany");
+
+    // New connections of one host do not start over.
+    rig.now += 60'000'000;
+    std::vector<u64> crowd;
+    for (int i = 0; i < 8; ++i) crowd.push_back(rig.open("com.example.game", "1", "one host"));
+    const int before = rig.count(a, "lobby");
+    for (const u64 c : crowd)
+        for (int i = 0; i < 10; ++i) {
+            rig.at_once(c, op("quick"));
+            rig.at_once(c, op("leave"));
+        }
+    CHECK(rig.count(a, "lobby") - before <= 40);
+}
+
+TEST_CASE("net lobby: a quick match for who is already where it would put them tells nobody") {
+    Rig rig;
+    const u64 a = rig.open(), b = rig.open();
+    const Json first = rig.ask(a, op("quick", {{"players", 4}}));
+    REQUIRE(rig.ask(b, op("quick", {{"players", 4}})).value("op", "") == "ok");
+    const int told = rig.count(a, "lobby");
+    const Json again = rig.ask(b, op("quick", {{"players", 4}}));
+    CHECK(again["created"] == false);
+    CHECK(again["lobby"]["id"] == first["lobby"]["id"]);
+    CHECK(again["you"] == 2);
+    CHECK(rig.count(a, "lobby") == told);
+}
+
+TEST_CASE("net lobby: a create or a quick match that is refused leaves the player where it was") {
+    lobby::Config config;
+    config.token = "secret";
+    config.maxLobbies = 1;
+    Rig rig(config);
+    const u64 a = rig.open(), b = rig.open();
+    const std::string proofA = lobby::token_proof("secret", rig.nonces[0]);
+    const std::string proofB = lobby::token_proof("secret", rig.nonces[1]);
+    REQUIRE(rig.ask(a, op("create", {{"proof", proofA}})).value("op", "") == "ok");
+    REQUIRE(rig.ask(b, op("quick")).value("op", "") == "ok");
+
+    const Json other = Json::object({{"mode", "other"}});
+    CHECK(code_of(rig.ask(b, op("quick", {{"data", other}}))) == "badToken");
+    CHECK(code_of(rig.ask(b, op("create", {{"proof", proofB}}))) == "busy");
+    CHECK(code_of(rig.ask(b, op("quick", {{"data", other}, {"proof", proofB}}))) == "busy");
+    CHECK(rig.ask(b, op("chat", {{"text", "still here"}})).value("op", "") == "ok");
+    CHECK(rig.last(a, "lobby")["lobby"]["members"].size() == 2);
+
+    // Alone in the only lobby there is room for, its player may trade it for another.
+    REQUIRE(rig.ask(a, op("leave")).value("op", "") == "ok");
+    CHECK(rig.ask(b, op("create", {{"proof", proofB}})).value("op", "") == "ok");
+    CHECK(rig.book.lobbies() == 1);
+}
+
+TEST_CASE("net lobby: lists are limited, and a connection in no lobby is not kept for ever") {
+    Rig rig;
+    const u64 a = rig.open();
+    for (int i = 0; i < 10; ++i) rig.at_once(a, op("list"));
+    CHECK(rig.count(a, "error") == 5);
+    CHECK(rig.last(a, "error")["code"] == "tooMany");
+
+    Rig idle;
+    const u64 start = idle.now;
+    idle.book.connect(100, "silent", start);
+    const u64 browsing = idle.open(), playing = idle.open();
+    REQUIRE(idle.ask(playing, op("create")).value("op", "") == "ok");
+    CHECK(idle.book.overdue(start + 9'000'000).empty());
+    CHECK(idle.book.overdue(start + 11'000'000) == std::vector<u64>{100});
+    idle.book.disconnect(100, start + 11'000'000);
+    CHECK(idle.book.overdue(start + 119'000'000).empty());
+    CHECK(idle.book.overdue(start + 121'000'000) == std::vector<u64>{browsing});
+    // Who leaves a lobby has its time again.
+    REQUIRE(idle.ask(playing, op("leave")).value("op", "") == "ok");
+    idle.book.disconnect(browsing, start + 121'000'000);
+    CHECK(idle.book.overdue(start + 200'000'000).empty());
+    CHECK(idle.book.overdue(start + 300'000'000) == std::vector<u64>{playing});
+}
+
+TEST_CASE("net lobby: who is put out of a lobby stays out of it for a minute") {
+    Rig rig;
+    const u64 a = rig.open(), b = rig.open();
+    const Json made = rig.ask(a, op("create"));
+    const std::string code = made["lobby"]["code"];
+    const u64 id = made["lobby"]["id"].get<u64>();
+    REQUIRE(rig.ask(b, op("join", {{"code", code}})).value("op", "") == "ok");
+    REQUIRE(rig.ask(a, op("kick", {{"member", 2}})).value("op", "") == "ok");
+    CHECK(code_of(rig.ask(b, op("join", {{"code", code}}))) == "kicked");
+    CHECK(code_of(rig.ask(b, op("join", {{"id", id}}))) == "kicked");
+    // The address is what the server can tell: another connection from it is the same player.
+    const u64 again = rig.open("com.example.game", "1", "host 2");
+    CHECK(code_of(rig.ask(again, op("join", {{"code", code}}))) == "kicked");
+    const Json quick = rig.ask(b, op("quick"));
+    CHECK(quick["created"] == true);
+    CHECK(quick["lobby"]["id"] != made["lobby"]["id"]);
+    rig.now += 61'000'000;
+    CHECK(rig.ask(b, op("join", {{"code", code}})).value("op", "") == "ok");
 }
 
 TEST_CASE("net lobby: the fake platform keeps lobbies, two that share a hub see each other") {

@@ -66,7 +66,8 @@ using CallHandler = std::function<void(const RemoteCall&)>;
 
 struct NetEvent {
     enum class Type : std::uint8_t {
-        Joined,        // server: `peer` has the world. client: this machine has it
+        Joined,        // server: `peer` has the world (again, before Reconnected, if the scene changed while it was
+                       // away). client: this machine has it
         Left,          // server: `peer` is gone
         Reconnecting,  // the connection was lost. server: `peer`'s place is kept. client: it is connecting again
         Reconnected,   // server: `peer` is back and has the world. client: this machine is
@@ -141,7 +142,8 @@ public:
     // For calls no register_call named (a script host's).
     void set_call_fallback(const CallSpec& spec, CallHandler handler);
     // `peer` for CallTarget::Peer; `entity` for Owner (whose owner) and for calls with CallPermission::Owner. A server
-    // calling Server runs its own handler. Reliable calls arrive once and in order, the others may be lost.
+    // calling Server runs its own handler. Reliable calls arrive once and in order, the others may be lost. Those made to
+    // a client that lost its connection are kept for it (256 calls and 256 KB at most) until it is back or given up.
     Result<void> call(std::string_view name, const Json& args, CallTarget target, std::uint32_t peer = 0,
                       Entity entity = kNullEntity, bool reliable = true);
     void add_listener(NetListener listener);

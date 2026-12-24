@@ -38,6 +38,10 @@ void ways_update(Replication::State& s) {
         }
     }
     if (s.role != SessionRole::Server) return;
+    // The last client left after the last way in failed (link_failed).
+    const bool closed = !s.links.empty() &&
+                        std::all_of(s.links.begin(), s.links.end(), [](const Link& l) { return !l.failure.empty(); });
+    if (closed && s.server->peers.empty() && !s.leaving) return s.lost(s.links.back().failure);
     for (Link& link : s.links) {
         if (!link.relay || !link.failure.empty()) continue;
         std::string code = link.relay->room_code();

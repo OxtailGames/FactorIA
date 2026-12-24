@@ -458,6 +458,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
             for (;;) {
                 const u64 now = net::clock_us();
                 browser->update(now);
+                // An open session is served meanwhile: its peers would take a silent engine for a lost one.
+                if (engine.runtime_impl().netSession) engine.runtime_impl().netSession->receive();
                 if (now - start >= lasts) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(20));
             }

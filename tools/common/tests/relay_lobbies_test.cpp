@@ -114,6 +114,19 @@ TEST_CASE("relay lobbies: players meet on the relay's entrance, and whoever goes
     CHECK(rig.relay->counts().lobbyPlayers == 0);
 }
 
+TEST_CASE("relay lobbies: a connection that never says hello is closed, whoever is in a lobby stays") {
+    RelayConfig config;
+    config.lobbies = true;
+    LobbyRig rig(config);
+    auto &member = rig.add(), &silent = rig.add();
+    REQUIRE(rig.ask(member, Json::object({{"op", "hello"}, {"game", "com.example.game"}}))["op"] == "ok");
+    REQUIRE(rig.ask(member, Json::object({{"op", "create"}}))["op"] == "ok");
+    for (int i = 0; i < 900 && !silent.gone; ++i) rig.step();  // 15 s
+    CHECK(silent.gone);
+    CHECK_FALSE(member.gone);
+    CHECK(rig.relay->counts().lobbyPlayers == 1);
+}
+
 TEST_CASE("relay lobbies: a relay without them answers nobody who asks for one") {
     LobbyRig rig(RelayConfig{});
     UdpConfig config;

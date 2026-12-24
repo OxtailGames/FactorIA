@@ -3,7 +3,9 @@
 // for ServerOptions::reconnectSeconds; the client connects again by itself and shows the secret. A client that left on
 // purpose, was refused or broke the protocol is not waited for.
 #include <algorithm>
+#include <deque>
 #include <span>
+#include <utility>
 
 #include "fa/core/crypto.h"
 #include "net_internal.h"
@@ -76,12 +78,79 @@ bool server_hold(State& s, std::uint32_t id) {
     Away away{std::move(it->second), std::uint64_t{peer.resume.seconds} * 1'000'000u};
     server.peers.erase(it);
     FA_INFO("net", "peer {} lost its connection: its place is kept for {} s", id, away.peer.resume.seconds);
+    const bool wasReturning = away.peer.resume.returning;
     server.away.insert_or_assign(id, std::move(away));
-    s.emit({NetEvent::Type::Reconnecting, id, kNullEntity, 0, {}});
+    if (!wasReturning) s.emit({NetEvent::Type::Reconnecting, id, kNullEntity, 0, {}});
     return true;
 }
 
-Peer* server_resume(State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token) {
+namespace {
+
+std::size_t call_bytes(const PendingCall& call) { return call.name.size() + call.args.size(); }
+
+std::size_t log_bytes(const Peer& peer) {
+    std::size_t total = 0;
+    for (const SentCall& sent : peer.log.sent) total += call_bytes(sent.call);
+    return total;
+}
+
+bool about_entity(const PendingCall& call) { return call.e != kNullEntity || !call.about.null(); }
+
+void warn_dropped(ServerState& server, const Peer& peer, const std::string& name) {
+    const std::string message = "calls to peer " + std::to_string(peer.id) + " that lost its connection were dropped" +
+                                ", from '" + name + "' on: more than " + std::to_string(kMaxKeptCalls) + " calls or " +
+                                std::to_string(kMaxKeptCallBytes / 1024) + " KB were waiting for it";
+    if (server.warned.size() < 256 && server.warned.insert(message).second) FA_WARN("net", "{}", message);
+}
+
+// What was sent and not confirmed goes back to the front of the queue, to be sent again.
+void requeue_calls(State& s, Peer& peer, std::uint32_t callsSeen) {
+    server_calls_seen(peer, callsSeen);
+    if (peer.log.lost > peer.log.seen) warn_dropped(*s.server, peer, peer.log.lostName);
+    peer.log.lost = 0;
+    peer.log.full = false;
+    std::erase_if(peer.calls, [](const PendingCall& call) { return !call.reliable; });  // may be lost, and are
+    for (auto it = peer.log.sent.rbegin(); it != peer.log.sent.rend(); ++it) peer.calls.push_front(std::move(it->call));
+    peer.log.sent.clear();
+    for (PendingCall& call : peer.calls) call.tick = s.tick;  // the wait for its entity starts now
+}
+
+}  // namespace
+
+void server_record_call(Peer& peer, std::uint32_t seq, const PendingCall& call) {
+    CallLog& log = peer.log;
+    if (log.sent.size() < kMaxKeptCalls && log_bytes(peer) + call_bytes(call) <= kMaxKeptCallBytes) {
+        log.sent.push_back({seq, call});
+        return;
+    }
+    if (log.lost <= log.seen) log.lostName = call.name;
+    log.lost = seq;
+}
+
+void server_calls_seen(Peer& peer, std::uint32_t seq) {
+    CallLog& log = peer.log;
+    log.seen = std::max(log.seen, std::min(seq, log.seq));  // a client cannot have what was not sent
+    while (!log.sent.empty() && log.sent.front().seq <= log.seen) log.sent.pop_front();
+}
+
+void server_keep_call(ServerState& server, Peer& peer, const PendingCall& call) {
+    std::size_t bytes = log_bytes(peer) + call_bytes(call);
+    for (const PendingCall& queued : peer.calls) bytes += call_bytes(queued);
+    if (!peer.log.full && peer.log.sent.size() + peer.calls.size() < kMaxKeptCalls && bytes <= kMaxKeptCallBytes) {
+        peer.calls.push_back(call);
+        return;
+    }
+    peer.log.full = true;
+    warn_dropped(server, peer, call.name);
+}
+
+void server_drop_entity_calls(Peer& peer, bool queued) {
+    std::erase_if(peer.log.sent, [](const SentCall& sent) { return about_entity(sent.call); });
+    if (queued) std::erase_if(peer.calls, about_entity);
+}
+
+Peer* server_resume(State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token,
+                    std::uint32_t callsSeen) {
     ServerState& server = *s.server;
     const auto held = server.away.find(id);
     Peer* old = nullptr;
@@ -99,7 +168,8 @@ Peer* server_resume(State& s, std::uint32_t fresh, std::uint32_t id, const Resum
     // Until the client shows it has the new secret, the one it used still serves: the answer may be lost on the way.
     if (current) old->resume.previous = old->resume.token;
     old->resume.token = next;
-    old->resume.returning = true;
+    // One that had not finished coming back was said to be reconnecting already.
+    const bool wasReturning = std::exchange(old->resume.returning, true);
 
     const std::size_t link = server.peers.at(fresh).link;
     const PeerId remote = server.peers.at(fresh).remote;
@@ -115,16 +185,21 @@ Peer* server_resume(State& s, std::uint32_t fresh, std::uint32_t id, const Resum
     back.stuck = false;
     back.hasView = false;
     Peer& peer = server.peers.insert_or_assign(id, std::move(back)).first->second;
+    requeue_calls(s, peer, callsSeen);
     FA_INFO("net", "peer {} is back", id);
-    if (!noticed) s.emit({NetEvent::Type::Reconnecting, id, kNullEntity, 0, {}});
+    if (!noticed && !wasReturning) s.emit({NetEvent::Type::Reconnecting, id, kNullEntity, 0, {}});
     return &peer;
 }
 
-NetEvent::Type server_joined(Peer& peer) {
+void server_joined(Peer& peer, std::vector<std::pair<std::uint32_t, NetEvent::Type>>& out) {
     const bool back = peer.resume.returning;
+    const bool newScene = peer.resume.joinedGeneration != peer.generation;
     peer.resume.returning = false;
     peer.resume.joinedOnce = true;
-    return back ? NetEvent::Type::Reconnected : NetEvent::Type::Joined;
+    peer.resume.joinedGeneration = peer.generation;
+    // The scripts of a scene loaded while it was away did not find it among the peers: they hear that it joined.
+    if (!back || newScene) out.emplace_back(peer.id, NetEvent::Type::Joined);
+    if (back) out.emplace_back(peer.id, NetEvent::Type::Reconnected);
 }
 
 void server_resume_update(State& s) {
@@ -150,6 +225,7 @@ void client_write_secret(const ClientState& c, BitWriter& out) {
     if (!c.resume.reconnecting) return;
     out.varuint(c.localPeer);
     write_token(out, c.resume.token);
+    out.varuint(c.resume.callsSeen);
 }
 
 NetEvent::Type client_joined(ClientState& c) {
@@ -168,10 +244,11 @@ bool client_dropped(State& s, const Event& event) {
     const bool trying = r.reconnecting && !c.welcomed &&
                         (event.reason == DisconnectReason::Failed || event.reason == DisconnectReason::ServerFull);
     if (!r.joinedOnce || !(lostLink || trying)) return false;
-    const bool first = !r.reconnecting || c.welcomed;
+    const bool first = !r.reconnecting;  // no Reconnecting again before there has been a Reconnected
+    const bool afresh = first || c.welcomed;
     r.why = event.text.empty() ? std::string(reason_name(event.reason)) : event.text;
     r.dropped = true;
-    if (first) {
+    if (afresh) {
         FA_WARN("net", "the connection was lost ({}): connecting again for {} s", r.why, r.seconds);
         r.reconnecting = true;
         r.leftUs = std::uint64_t{r.seconds} * 1'000'000u;

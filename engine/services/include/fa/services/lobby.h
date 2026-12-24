@@ -14,6 +14,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -43,6 +44,7 @@ struct Config {
     int maxLobbies = 1000;
     std::string token;          // what a player has to know to make a lobby ("" = anyone may)
     double idleSeconds = 3600;  // a lobby nobody sends anything about for this long is closed
+    double aloneSeconds = 120;  // overdue(): a connection that has been in no lobby for this long
 };
 
 // "" when `data` is a flat object (strings, numbers, booleans) within the limits; else what is wrong with it.
@@ -74,6 +76,9 @@ public:
     void receive(u64 connection, std::span<const u8> bytes, u64 nowUs);
     void disconnect(u64 connection, u64 nowUs);
     void update(u64 nowUs);  // closes idle lobbies
+    // The connections that keep a place for nothing: no hello after 10 s, or in no lobby for Config::aloneSeconds. A
+    // server with a limit of connections closes them; whoever still wants the lobbies connects again.
+    std::vector<u64> overdue(u64 nowUs);
     // What to send, in order.
     std::vector<Outgoing> take();
     std::size_t lobbies() const { return lobbies_.size(); }
@@ -90,7 +95,11 @@ private:
         std::string address, game, version, nonce;
         u64 lobby = 0;
         u32 member = 0;
-        Bucket messages, chat;
+        u64 seenUs = 0;  // when it connected, or was last seen in a lobby
+        Bucket messages, chat, moves, lists;
+    };
+    struct Host {  // what counts per address, whatever the connections it uses
+        Bucket tries, moves, lists;
     };
     struct Member {
         u64 connection = 0;
@@ -107,6 +116,7 @@ private:
         std::map<u32, Member> members;
         u64 heardUs = 0;
         Bucket changes;  // every change is sent to every member: the lobby as a whole has so many
+        std::vector<std::pair<std::string, u64>> barred;  // addresses put out, and until when
     };
     struct Refusal {
         const char* code;
@@ -119,7 +129,10 @@ private:
     void deny(u64 connection, const Json& rid, const Refusal& refusal);
     Json snapshot(u64 id, const Lobby& lobby) const;
     void changed(u64 id, const Lobby& lobby, u64 except);
-    bool may_try(const Peer& peer, u64 nowUs);
+    Host& host_of(const Peer& peer);
+    bool may_try(const Peer& peer, u64 nowUs);  // guesses a code or an id
+    bool may_move(Peer& peer, u64 nowUs);       // enters or leaves a lobby: two messages to every member
+    bool may_list(Peer& peer, u64 nowUs);       // one list is tens of kilobytes
     bool token_given(const Peer& peer, const Json& message) const;
     u64 make(const Peer& peer, std::string name, bool listed, int maxPlayers, Json data, u64 nowUs);
     void enter(u64 id, u64 connection, Peer& peer, std::string name, Json data, u64 nowUs);
@@ -129,7 +142,8 @@ private:
     std::map<u64, Peer> peers_;
     std::map<u64, Lobby> lobbies_;
     std::map<std::string, u64, std::less<>> codes_;
-    std::array<Bucket, 256> tries_{};
+    std::array<Host, 256> hosts_{};
+    std::array<u8, 16> secret_{};  // which address shares a slot of hosts_ is not to be chosen from outside
     u64 nextLobby_ = 1;
     std::vector<Outgoing> out_;
 };

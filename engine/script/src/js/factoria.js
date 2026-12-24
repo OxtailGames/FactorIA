@@ -3075,7 +3075,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token", "code", "lan"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");

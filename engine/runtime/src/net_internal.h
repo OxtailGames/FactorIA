@@ -30,6 +30,7 @@ enum class Msg : std::uint8_t {
     Ack = 3,
     View = 4,
     Call = 5,
+    CallsSeen = 8,  // how many reliable calls of the server's it has had; 6 and 7 are free
     Welcome = 16,
     Reject = 17,
     World = 18,  // structure, reliable: layouts, spawns, updates, despawns
@@ -59,6 +60,9 @@ inline constexpr int kMaxViolations = 8;
 inline constexpr std::uint8_t kWorldChannel = 0;
 inline constexpr std::uint8_t kStateChannel = 1;
 inline constexpr int kMaxReconnectSeconds = 600;
+// Reliable calls of the server's kept for a client until it says it has them, or while it is away.
+inline constexpr std::size_t kMaxKeptCalls = 256;
+inline constexpr std::size_t kMaxKeptCallBytes = 256u * 1024;
 
 // Reconnection (net_resume.cpp).
 
@@ -71,6 +75,7 @@ struct PeerResume {             // the server's, per peer
     std::optional<ResumeToken> previous;  // until the client shows it has the new one
     bool joinedOnce = false;              // only a client that had the world is waited for
     bool returning = false;               // it came back and does not have the world yet
+    std::uint32_t joinedGeneration = 0;   // of the scene of its last Joined
 };
 
 struct ClientResume {
@@ -78,9 +83,11 @@ struct ClientResume {
     ResumeToken token{};
     bool joinedOnce = false;
     bool reconnecting = false;
-    bool dropped = false;      // the link has ended: it goes once it has been read
-    std::uint64_t leftUs = 0;  // to give up
-    std::uint64_t waitUs = 0;  // to try again
+    bool dropped = false;         // the link has ended: it goes once it has been read
+    std::uint32_t callsSeen = 0;  // the number of the newest reliable call of the server's
+    bool callsSeenDue = false;    // to be told to it
+    std::uint64_t leftUs = 0;     // to give up
+    std::uint64_t waitUs = 0;     // to try again
     std::uint64_t clockUs = 0;
     std::string why;
 };
@@ -177,6 +184,20 @@ struct PendingCall {
     std::uint64_t tick = 0;
 };
 
+// A reliable call that was sent and that the client has not said it has: a client that comes back is sent it again.
+struct SentCall {
+    std::uint32_t seq = 0;
+    PendingCall call;
+};
+struct CallLog {
+    std::uint32_t seq = 0;      // of the newest reliable call sent
+    std::uint32_t seen = 0;     // by the client
+    std::deque<SentCall> sent;  // oldest first
+    std::uint32_t lost = 0;     // the newest sent that did not fit: gone if the client does not say it has it
+    std::string lostName;
+    bool full = false;  // while the client is away: a call did not fit, and the later ones go too
+};
+
 struct Peer {
     std::uint32_t id = 0;
     std::size_t link = 0;
@@ -211,6 +232,7 @@ struct Peer {
     std::uint64_t worldBytes = 0;
     std::uint64_t resentFields = 0;
     PeerResume resume;
+    CallLog log;
 };
 
 // A client whose connection was lost, while its place is kept.
@@ -429,9 +451,16 @@ void server_write_secret(const Peer& peer, BitWriter& out);
 bool server_hold(Replication::State& s, std::uint32_t id);  // true: the peer's connection was lost and it is waited for
 // The hello of the new connection `fresh` shows the secret of peer `id`: that peer, moved to the new connection (and
 // `fresh` gone), or null when it is not to be taken.
-Peer* server_resume(Replication::State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token);
+Peer* server_resume(Replication::State& s, std::uint32_t fresh, std::uint32_t id, const ResumeToken& token,
+                    std::uint32_t callsSeen);
 void server_resume_update(Replication::State& s);
-NetEvent::Type server_joined(Peer& peer);  // Joined, or Reconnected for one that came back
+// Joined, or Reconnected for one that came back, with Joined before it when the scene changed meanwhile.
+void server_joined(Peer& peer, std::vector<std::pair<std::uint32_t, NetEvent::Type>>& out);
+void server_record_call(Peer& peer, std::uint32_t seq, const PendingCall& call);  // sent, not confirmed
+void server_calls_seen(Peer& peer, std::uint32_t seq);
+// Keeps a reliable call for a client that cannot be sent it yet (away, or coming back).
+void server_keep_call(ServerState& server, Peer& peer, const PendingCall& call);
+void server_drop_entity_calls(Peer& peer, bool queued);  // their entities are of a scene that is gone
 void client_write_secret(const ClientState& c, BitWriter& out);
 NetEvent::Type client_joined(ClientState& c);
 bool client_dropped(Replication::State& s, const Event& event);  // true: it will try to connect again

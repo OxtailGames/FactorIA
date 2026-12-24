@@ -633,6 +633,12 @@ bool on_server_call(State& s, BitReader& in) {
     std::string name, text;
     NetRef about;
     if (!read_call(in, name, text, about)) return false;
+    const std::uint32_t seq = static_cast<std::uint32_t>(in.count(0xffffffffu));
+    if (!in.ok()) return false;
+    if (seq > s.client->resume.callsSeen) {
+        s.client->resume.callsSeen = seq;
+        s.client->resume.callsSeenDue = true;
+    }
     Entity e = kNullEntity;
     // An unreliable call may overtake the spawn of its entity, and the game may have destroyed it here.
     if (!find_ref(s, about, e) && !about.null()) {
@@ -705,6 +711,13 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
 
 void client_flush(State& s) {
     ClientState& c = *s.client;
+    if (c.resume.callsSeenDue && c.welcomed) {
+        c.resume.callsSeenDue = false;
+        BitWriter out;
+        out.u8(static_cast<std::uint8_t>(Msg::CallsSeen));
+        out.varuint(c.resume.callsSeen);
+        send_to_server(s, out, Delivery::Unreliable, kStateChannel);
+    }
     if (c.ackDue) {
         c.ackDue = false;
         BitWriter out;

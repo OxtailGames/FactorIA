@@ -6,9 +6,11 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/platform/net/transport.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
@@ -41,6 +43,8 @@ export default class Rules extends Behaviour {
   }
 }
 )JS");
+        put("scenes/other.scene.json", R"({"format": "factoria.scene/1", "entities": [
+              {"id": "rules", "components": {"Script": {"path": "scripts/rules.js"}}}]})");
         put("prefabs/coin.prefab.json", R"({"format": "factoria.prefab/1", "entity": {"id": "coin", "components": {
               "Transform": {}, "Networked": {"relevance": "always"}}}})");
     }
@@ -58,6 +62,8 @@ export default class Rules extends Behaviour {
 // as a UDP one that hears nothing is.
 struct Cable {
     bool cut = false;
+    bool cutAfterWelcome = false;     // cut once the next Welcome (type 16) has been read
+    bool failWay = false;             // this end says once that nobody can arrive through it any more
     std::unique_ptr<Transport> kept;  // what a cut end let go of: destroying it would say goodbye
 };
 class Cuttable final : public Transport {
@@ -72,7 +78,22 @@ public:
         if (!cable_->cut) inner_->update(nowUs);
     }
     bool poll(Event& out) override {
-        if (!cable_->cut) return inner_->poll(out);
+        if (cable_->failWay) {
+            cable_->failWay = false;
+            out = {};
+            out.type = Event::Type::Disconnected;
+            out.text = "the relay went away";
+            return true;
+        }
+        if (!cable_->cut) {
+            if (!inner_->poll(out)) return false;
+            if (cable_->cutAfterWelcome && out.type == Event::Type::Message && !out.data.empty() &&
+                out.data.front() == 16) {
+                cable_->cutAfterWelcome = false;
+                cable_->cut = true;
+            }
+            return true;
+        }
         if (told_) return false;
         told_ = true;
         out = {};
@@ -112,6 +133,8 @@ struct Node {
     std::vector<std::pair<std::shared_ptr<Cable>, std::shared_ptr<Cable>>> cables;
     std::vector<std::vector<u8>> sent;  // what the client put on them
     bool reachable = true;
+    bool cutNextWelcome = false;  // of the next cable
+    std::vector<int> news;        // what the server's "news" calls carried, in the order they came
 
     Json eval(const std::string& code) {
         auto r = engine.commands().call("script.eval", Json::object({{"code", code}}));
@@ -175,6 +198,7 @@ struct Rig {
         auto [a, b] = make_memory_pair();
         auto serverEnd = std::make_shared<Cable>();
         auto clientEnd = std::make_shared<Cable>();
+        clientEnd->cutAfterWelcome = std::exchange(client.cutNextWelcome, false);
         client.cables.emplace_back(serverEnd, clientEnd);
         REQUIRE(server->net->host(std::make_unique<Cuttable>(std::move(a), serverEnd, nullptr), options));
         return std::make_unique<Cuttable>(std::move(b), clientEnd, &client.sent);
@@ -359,4 +383,130 @@ TEST_CASE("net resume: a server that closes is not connected to again") {
     rig.step(5);
     CHECK(client.net->role() == SessionRole::Off);
     CHECK(client.count("reconnecting " + std::to_string(1)) == 0);
+}
+
+TEST_CASE("net resume: one that was away while the scene changed joins the new scene again") {
+    Rig rig;
+    Node& client = rig.connect();
+    const std::string peer = std::to_string(client.net->local_peer());
+    client.reachable = false;
+    rig.cut(client);
+    rig.step(5);
+    rig.server->engine.request_scene_change("scenes/other.scene.json");
+    rig.step(5);
+    client.reachable = true;
+    REQUIRE(rig.until([&] { return rig.server->count("reconnected " + peer) == 1; }));
+    rig.step(10);
+    CHECK(rig.server->count("joined " + peer) == 2);
+    // The new scene's script did not find it among the peers: netJoined is how it hears of it.
+    CHECK(rig.server->seen() == "netJoined " + peer + ", netReconnected " + peer);
+    CHECK(client.count("joined " + peer) == 1);  // a client does not hear it again
+    CHECK(client.count("reconnected " + peer) == 1);
+}
+
+TEST_CASE("net resume: a link that drops while the scene loads, or again before it is back, is one reconnection") {
+    Rig rig;
+    Node& client = rig.connect();
+    const std::string peer = std::to_string(client.net->local_peer());
+
+    SUBCASE("while the new scene loads") {
+        client.cables.back().second->cutAfterWelcome = true;  // the Welcome of the scene change
+        rig.server->engine.request_scene_change("scenes/other.scene.json");
+        REQUIRE(rig.until([&] { return client.count("reconnecting " + peer) == 1; }));
+        REQUIRE(rig.until([&] { return client.net->joined(); }));
+        rig.step(10);
+        CHECK(client.engine.world().find_by_id("car") == kNullEntity);  // the new scene, not the old one
+        CHECK(rig.server->count("reconnected " + peer) == 1);
+        CHECK(rig.server->count("joined " + peer) == 2);
+        CHECK(client.count("reconnected " + peer) == 1);
+    }
+    SUBCASE("again, after the server took it back") {
+        client.cutNextWelcome = true;
+        rig.cut(client, false);
+        REQUIRE(rig.until([&] { return client.cables.size() == 3 && client.net->joined(); }));
+        rig.step(10);
+        CHECK(client.count("reconnecting " + peer) == 1);
+        CHECK(client.count("reconnected " + peer) == 1);
+        CHECK(rig.server->count("reconnecting " + peer) == 1);
+        CHECK(rig.server->count("reconnected " + peer) == 1);
+        CHECK(rig.server->count("left " + peer) == 0);
+    }
+}
+
+TEST_CASE("net resume: reliable calls made while a client is away reach it in order when it is back") {
+    Rig rig;
+    Node& client = rig.connect();
+    const std::uint32_t peer = client.net->local_peer();
+    client.net->register_call("news", {},
+                              [&client](const RemoteCall& call) { client.news.push_back(call.args.value("n", -1)); });
+    int next = 0;
+    const auto tell = [&](CallTarget to, bool reliable = true) {
+        const auto sent = rig.server->net->call("news", Json{{"n", ++next}}, to, peer, kNullEntity, reliable);
+        INFO((sent.ok() ? std::string() : sent.error().to_string()));
+        CHECK(sent.ok());
+    };
+    tell(CallTarget::All);  // 1: arrives before the link is lost
+    rig.step(3);
+    tell(CallTarget::All);  // 2: on its way when both ends stop hearing
+    tell(CallTarget::Peer);
+    client.reachable = false;
+    rig.cut(client);
+    rig.step(5);
+    REQUIRE(rig.server->net->peers().empty());
+    tell(CallTarget::All);          // 4
+    tell(CallTarget::Peer);         // 5
+    tell(CallTarget::All, false);   // 6: unreliable, lost
+    tell(CallTarget::Peer, false);  // 7: the same
+    rig.server->engine.request_scene_change("scenes/other.scene.json");
+    rig.step(5);
+    tell(CallTarget::All);  // 8: after the scene changed
+    client.reachable = true;
+    REQUIRE(rig.until([&] { return rig.server->net->peers().size() == 1; }));
+    tell(CallTarget::All);  // 9: back, and without the world yet
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    tell(CallTarget::Peer);  // 10
+    rig.step(30);
+    CHECK(client.news == std::vector<int>{1, 2, 3, 4, 5, 8, 9, 10});
+
+    // Once it has said it has them, another lost link sends none of them twice.
+    client.news.clear();
+    rig.cut(client, false);
+    REQUIRE(rig.until([&] { return client.cables.size() >= 3 && client.net->joined(); }));
+    rig.step(30);
+    CHECK(client.news.empty());
+}
+
+TEST_CASE("net resume: what waits for a client that is away is bounded, and the log says it once") {
+    Rig rig;
+    Node& client = rig.connect();
+    client.net->register_call("news", {},
+                              [&client](const RemoteCall& call) { client.news.push_back(call.args.value("n", -1)); });
+    client.reachable = false;
+    rig.cut(client);
+    rig.step(5);
+    const std::uint64_t before = log_last_seq();
+    for (int i = 1; i <= 300; ++i)
+        REQUIRE(static_cast<bool>(rig.server->net->call("news", Json{{"n", i}}, CallTarget::All)));
+    int told = 0;
+    for (const LogEntry& entry : recent_logs(1000, LogLevel::Warn, before))
+        if (entry.message.find("'news'") != std::string::npos) ++told;
+    CHECK(told == 1);
+    client.reachable = true;
+    REQUIRE(rig.until([&] { return client.net->joined(); }));
+    rig.step(30);
+    REQUIRE(client.news.size() == 256);
+    CHECK(client.news.front() == 1);
+    CHECK(client.news.back() == 256);
+}
+
+TEST_CASE("net resume: once the last way in has failed, the session ends when the last client leaves") {
+    Rig rig;
+    Node& client = rig.connect();
+    client.cables.back().first->failWay = true;
+    rig.step(5);
+    CHECK(rig.server->net->role() == SessionRole::Server);  // the client is still there
+    client.net->leave();
+    rig.step(5);
+    CHECK(rig.server->net->role() == SessionRole::Off);
+    CHECK(rig.server->count("disconnected 0") == 1);
 }

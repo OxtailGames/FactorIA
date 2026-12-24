@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <functional>
 #include <utility>
 
 #include "fa/core/crypto.h"
@@ -16,6 +15,13 @@ constexpr double kMessagesPerSecond = 20, kMessageBurst = 40;
 constexpr double kChatPerSecond = 5, kChatBurst = 10;
 constexpr double kTriesPerMinute = 30;                        // joins tried per host
 constexpr double kChangesPerSecond = 10, kChangeBurst = 100;  // of one lobby, by all its members
+constexpr double kMovesPerSecond = 1, kMoveBurst = 10;        // into or out of a lobby, per connection
+constexpr double kHostMovesPerSecond = 4, kHostMoveBurst = 40;
+constexpr double kListsPerSecond = 1, kListBurst = 5;  // per connection
+constexpr double kHostListsPerSecond = 4, kHostListBurst = 20;
+constexpr u64 kHelloUs = 10'000'000;  // a connection that has not said hello
+constexpr u64 kBarUs = 60'000'000;    // whoever was put out of a lobby stays out
+constexpr std::size_t kMaxBarred = 64;
 
 // The idle time of a lobby is the server's, not the game's: a monotonic clock.
 u64 now_us() {
@@ -140,11 +146,15 @@ bool Book::Bucket::take(u64 nowUs, double perSecond, double burst) {
     return true;
 }
 
-Book::Book(Config config) : config_(std::move(config)) {}
+Book::Book(Config config) : config_(std::move(config)) {
+    (void)crypto::random_bytes(secret_);  // without it the slots are only guessable
+}
 
 void Book::connect(u64 connection, std::string_view address, u64 nowUs) {
     disconnect(connection, nowUs);
-    peers_[connection].address = std::string(address);
+    Peer& peer = peers_[connection];
+    peer.address = std::string(address);
+    peer.seenUs = nowUs;
 }
 
 void Book::disconnect(u64 connection, u64 nowUs) {
@@ -208,9 +218,23 @@ void Book::changed(u64 id, const Lobby& lobby, u64 except) {
             out_.push_back({member.connection, head + ",\"you\":" + std::to_string(number) + "}"});
 }
 
+Book::Host& Book::host_of(const Peer& peer) {
+    static_assert(std::tuple_size_v<decltype(hosts_)> == 256, "one byte of the digest picks the slot");
+    return hosts_[crypto::hmac_sha256(secret_, crypto::as_bytes(peer.address))[0]];
+}
+
 bool Book::may_try(const Peer& peer, u64 nowUs) {
-    const std::size_t slot = std::hash<std::string>{}(peer.address) % tries_.size();
-    return tries_[slot].take(nowUs, kTriesPerMinute / 60.0, kTriesPerMinute);
+    return host_of(peer).tries.take(nowUs, kTriesPerMinute / 60.0, kTriesPerMinute);
+}
+
+bool Book::may_move(Peer& peer, u64 nowUs) {
+    return peer.moves.take(nowUs, kMovesPerSecond, kMoveBurst) &&
+           host_of(peer).moves.take(nowUs, kHostMovesPerSecond, kHostMoveBurst);
+}
+
+bool Book::may_list(Peer& peer, u64 nowUs) {
+    return peer.lists.take(nowUs, kListsPerSecond, kListBurst) &&
+           host_of(peer).lists.take(nowUs, kHostListsPerSecond, kHostListBurst);
 }
 
 bool Book::token_given(const Peer& peer, const Json& message) const {
@@ -280,6 +304,8 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         const std::string game = text_of(message, "game"), version = text_of(message, "version");
         if (!good_text(game, kMaxNameBytes) || (!version.empty() && !good_text(version, kMaxNameBytes)))
             return bad("hello names a game (1 to 64 bytes) and its version");
+        if (peer.lobby != 0 && !may_move(peer, nowUs))
+            return deny(connection, rid, {"tooMany", "in and out of lobbies too often", "Wait a moment."});
         leave(connection, peer, nowUs);
         peer.game = game;
         peer.version = version;
@@ -288,7 +314,7 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         peer.nonce = crypto::hex_encode(random);
         return ok(connection, rid, Json::object({{"nonce", peer.nonce}}));
     }
-    if (peer.game.empty()) return bad("the first message is hello");
+    if (peer.game.empty()) return deny(connection, rid, {"noHello", "the first message is hello", ""});
 
     const auto of_text = [&](const char* key, const char* fallback, std::string& out) {
         out = message.contains(key) ? text_of(message, key) : std::string(fallback);
@@ -313,6 +339,17 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
     const Refusal badToken{"badToken", "this server asks for its token to make a lobby",
                            "Pass {token}, the one the server was started with."};
     const Refusal tooMany{"tooMany", "too many joins tried from this address", "Wait a minute."};
+    const Refusal tooOften{"tooMany", "in and out of lobbies too often", "Wait a moment."};
+    const auto barred = [&](const Lobby& lobby) {
+        return std::any_of(lobby.barred.begin(), lobby.barred.end(),
+                           [&](const auto& b) { return b.first == peer.address && nowUs < b.second; });
+    };
+    // Whether there is room for a lobby once this player left its own, which closes if nobody else is in it.
+    const auto room_for_another = [&] {
+        const auto mine = lobbies_.find(peer.lobby);
+        const std::size_t closing = mine != lobbies_.end() && mine->second.members.size() == 1 ? 1 : 0;
+        return lobbies_.size() - closing < std::size_t(std::max(config_.maxLobbies, 0));
+    };
     const auto entered = [&](u64 id, Json extra) {
         extra["lobby"] = snapshot(id, lobbies_.at(id));
         extra["you"] = peer.member;
@@ -328,7 +365,10 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         const long maxPlayers = players_of("maxPlayers", kDefaultPlayers);
         if (maxPlayers < 0) return;
         if (message.contains("public") && !message["public"].is_boolean()) return bad("public is true or false");
+        // All that can refuse it comes before the player is taken out of the lobby it is in.
         if (!token_given(peer, message)) return deny(connection, rid, badToken);
+        if (!room_for_another()) return deny(connection, rid, busy);
+        if (!may_move(peer, nowUs)) return deny(connection, rid, tooOften);
         leave(connection, peer, nowUs);
         const u64 id = make(peer, std::move(name), message.value("public", true), static_cast<int>(maxPlayers),
                             std::move(data), nowUs);
@@ -341,6 +381,8 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         if (!of_data("filter", kMaxDataBytes, filter)) return;
         const long limit = whole_of(message, "limit", long(kMaxListed), 1, long(kMaxListed));
         if (limit < 0) return bad("limit is a whole number from 1 to 50");
+        if (!may_list(peer, nowUs))
+            return deny(connection, rid, {"tooMany", "the list was asked for too often", "Wait a second."});
         Json list = Json::array();
         for (const auto& [id, lobby] : lobbies_) {
             if (list.size() >= std::size_t(limit)) break;
@@ -378,8 +420,12 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             return deny(connection, rid,
                         {"notFound", "there is no such lobby", "Check the code; a lobby closes when it starts."});
         if (peer.lobby == id) return entered(id, Json::object());
+        if (barred(lobby->second))
+            return deny(connection, rid,
+                        {"kicked", "you were put out of this lobby", "Wait a minute before you come back."});
         if (lobby->second.members.size() >= std::size_t(lobby->second.maxPlayers))
             return deny(connection, rid, {"full", "the lobby is full", ""});
+        if (!may_move(peer, nowUs)) return deny(connection, rid, tooOften);
         leave(connection, peer, nowUs);
         enter(id, connection, peer, std::move(player), std::move(memberData), nowUs);
         return entered(id, Json::object());
@@ -393,17 +439,26 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             return;
         const long players = players_of("players", 0);
         if (players < 0) return;
-        leave(connection, peer, nowUs);
+        const auto fits = [&](const Lobby& lobby) {
+            return lobby.listed && matches(lobby.data, data) && (players == 0 || lobby.maxPlayers == players);
+        };
+        // Already where a quick match would put it: leaving and coming back would only be noise to the others.
+        if (const auto mine = lobbies_.find(peer.lobby); mine != lobbies_.end() && fits(mine->second))
+            return entered(mine->first, Json::object({{"created", false}}));
         for (auto& [id, lobby] : lobbies_) {
-            if (!lobby.listed || lobby.game != peer.game || lobby.version != peer.version ||
-                lobby.members.size() >= std::size_t(lobby.maxPlayers) || !matches(lobby.data, data) ||
-                (players != 0 && lobby.maxPlayers != players))
+            if (lobby.game != peer.game || lobby.version != peer.version ||
+                lobby.members.size() >= std::size_t(lobby.maxPlayers) || !fits(lobby) || barred(lobby))
                 continue;
             const u64 found = id;
+            if (!may_move(peer, nowUs)) return deny(connection, rid, tooOften);
+            leave(connection, peer, nowUs);
             enter(found, connection, peer, std::move(player), std::move(memberData), nowUs);
             return entered(found, Json::object({{"created", false}}));
         }
         if (!token_given(peer, message)) return deny(connection, rid, badToken);
+        if (!room_for_another()) return deny(connection, rid, busy);
+        if (!may_move(peer, nowUs)) return deny(connection, rid, tooOften);
+        leave(connection, peer, nowUs);
         const u64 id = make(peer, "Quick match", true, players != 0 ? static_cast<int>(players) : kDefaultPlayers,
                             std::move(data), nowUs);
         if (id == 0) return deny(connection, rid, busy);
@@ -411,6 +466,7 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
         return entered(id, Json::object({{"created", true}}));
     }
     if (op == "leave") {
+        if (peer.lobby != 0 && !may_move(peer, nowUs)) return deny(connection, rid, tooOften);
         leave(connection, peer, nowUs);
         return ok(connection, rid);
     }
@@ -460,7 +516,12 @@ void Book::handle(u64 connection, Peer& peer, const Json& message, const Json& r
             return deny(connection, rid, {"notFound", "there is no such member to remove", ""});
         const u64 gone = member->second.connection;
         lobby.members.erase(member);
-        if (const auto other = peers_.find(gone); other != peers_.end()) other->second.lobby = 0;
+        if (const auto other = peers_.find(gone); other != peers_.end()) {
+            other->second.lobby = 0;
+            std::erase_if(lobby.barred, [&](const auto& b) { return nowUs >= b.second; });
+            if (lobby.barred.size() >= kMaxBarred) lobby.barred.erase(lobby.barred.begin());
+            lobby.barred.emplace_back(other->second.address, nowUs + kBarUs);
+        }
         say(gone, Json::object({{"op", "left"}, {"reason", "kicked"}}));
         ok(connection, rid);
         return changed(id, lobby, 0);
@@ -508,6 +569,18 @@ void Book::update(u64 nowUs) {
         codes_.erase(it->second.code);
         it = lobbies_.erase(it);
     }
+}
+
+std::vector<u64> Book::overdue(u64 nowUs) {
+    const u64 alone = u64(std::clamp(config_.aloneSeconds, 1.0, 1e7) * 1e6);
+    std::vector<u64> out;
+    for (auto& [connection, peer] : peers_) {
+        if (peer.lobby != 0)
+            peer.seenUs = nowUs;
+        else if (nowUs - std::min(nowUs, peer.seenUs) >= (peer.game.empty() ? kHelloUs : alone))
+            out.push_back(connection);
+    }
+    return out;
 }
 
 std::vector<Outgoing> Book::take() { return std::exchange(out_, {}); }

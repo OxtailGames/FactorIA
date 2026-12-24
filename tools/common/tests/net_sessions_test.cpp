@@ -97,7 +97,7 @@ struct RelayRig {
     void step(int frames = 1) {
         for (int i = 0; i < frames; ++i) {
             now += 16'667;
-            relay->update(now);
+            if (relay) relay->update(now);
             for (auto& engine : engines) engine->step(1);
         }
     }
@@ -297,10 +297,92 @@ TEST_CASE("net lobby sessions: the platform's lobbies by command, and a platform
     CHECK(heard(b, "left kicked"));
     CHECK(call(b, "net.lobby.info")["lobby"].is_null());
 
+    // Whoever was put out does not come back to that lobby.
+    CHECK(b.commands().call("net.lobby.join", Json{{"code", code}}).error.dump().find("put out") != std::string::npos);
     // The game starts on a relay, told through the platform's lobby.
-    call(b, "net.lobby.join", Json{{"code", code}});
+    call(a, "net.lobby.leave");
+    const Json next = call(a, "net.lobby.create")["lobby"];
+    call(b, "net.lobby.join", Json{{"code", next.value("code", std::string())}});
     const Json started = answered(rig, a, "net.lobby.start({relay: 'relay.test:7778'})");
     CHECK_MESSAGE(!started.contains("error"), started.dump());
     REQUIRE(rig.until([&] { return joined(b); }));
     CHECK(call(b, "net.info").value("role", std::string()) == "client");
+}
+
+TEST_CASE("net lobby sessions: a relay that goes while a game is being started answers the start, and leaves") {
+    RelayRig rig(with_lobbies());
+    Engine& a = rig.add();
+    CHECK_FALSE(answered(rig, a, std::string("net.lobby.create({") + kAt + "})").contains("error"));
+    eval(a, "globalThis.answer = null; net.lobby.start({relay: 'relay.test:7778'})"
+            ".then(() => { answer = {}; }, (e) => { answer = { error: e.message }; })");
+    rig.relay.reset();  // before the room of the game
+    REQUIRE(rig.until([&] { return !eval(a, "globalThis.answer").is_null(); }, 1800));
+    CHECK(error_of(eval(a, "globalThis.answer")).find("gone") != std::string::npos);
+    CHECK(call(a, "net.info")["role"] == "off");
+    // The next request is not told that a game is still being started.
+    const Json again = answered(rig, a, std::string("net.lobby.create({") + kAt + "})");
+    CHECK(error_of(again).find("being started") == std::string::npos);
+}
+
+TEST_CASE("net lobby sessions: a start the server refuses leaves the session it opened, not one that was there") {
+    RelayRig rig(with_lobbies());
+    Engine& a = rig.add();
+    CHECK_FALSE(answered(rig, a, std::string("net.lobby.create({") + kAt + "})").contains("error"));
+    // A way in longer than the server takes.
+    const std::string refused = "net.lobby.start({port: 0, address: '127.0.0.1', advertise: 'x'.repeat(300) + ':1'})";
+    CHECK(error_of(answered(rig, a, refused)).find("address") != std::string::npos);
+    CHECK(call(a, "net.info")["role"] == "off");
+
+    call(a, "net.host", Json{{"relay", "relay.test:7778"}});
+    REQUIRE(rig.until([&] { return !room_of(a).empty(); }));
+    CHECK(error_of(answered(rig, a, refused)).find("address") != std::string::npos);
+    CHECK(call(a, "net.info")["role"] == "server");
+}
+
+TEST_CASE("net lobby sessions: a platform that forgot the game is greeted again") {
+    RelayRig rig;
+    Engine& a = rig.add();
+    auto hub = std::make_shared<lobby::Hub>();
+    a.platform_services()->fake()->set_lobbies(hub);
+    call(a, "net.lobby.create");
+    a.platform_services()->fake()->reset();
+    a.platform_services()->fake()->set_lobbies(hub);
+    CHECK_FALSE(a.commands().call("net.lobby.chat", Json{{"text", "hi"}}).ok);
+    CHECK(call(a, "net.lobby.info")["lobby"].is_null());
+    CHECK(call(a, "net.lobby.create")["lobby"]["members"].size() == 1);
+}
+
+TEST_CASE("net lobby sessions: a command that waits for the lobby keeps the open session served") {
+    RelayRig rig;
+    Engine& server = rig.add();
+    Engine& client = rig.add();
+    server.platform_services()->fake()->set_lobbies(std::make_shared<lobby::Hub>());
+    call(server, "net.host", Json{{"relay", "relay.test:7778"}});
+    REQUIRE(rig.until([&] { return !room_of(server).empty(); }));
+    call(client, "net.join", Json{{"server", {{"relay", "relay.test:7778"}, {"room", room_of(server)}}}});
+    REQUIRE(rig.until([&] { return joined(client); }));
+
+    // The goodbye reaches the server's socket, and no frame of the server's runs before the command.
+    call(client, "net.leave");
+    for (int i = 0; i < 5; ++i) {
+        rig.now += 16'667;
+        rig.relay->update(rig.now);
+    }
+    REQUIRE(call(server, "net.info")["peers"].size() == 1);
+    call(server, "net.lobby.list");
+    CHECK(call(server, "net.info")["peers"].empty());
+}
+
+TEST_CASE("net lobby sessions: without {server} the open server stays, and an address of everywhere is no way in") {
+    RelayRig rig(with_lobbies());
+    rig.project.put("factoria.json", R"({"format": "factoria.project/1", "name": "Room", "id": "com.example.room",
+                                         "mainScene": "scenes/main.scene.json", "network": {"lobbies": "relay"}})");
+    Engine& a = rig.add();
+    CHECK_FALSE(answered(rig, a, std::string("net.lobby.create({") + kAt + "})").contains("error"));
+    CHECK_FALSE(answered(rig, a, "net.lobby.list()").contains("error"));
+    for (const char* everywhere : {"0.0.0.0", "::", "*"}) {
+        const Json refused = answered(rig, a, std::string("net.lobby.start({port: 0, address: '") + everywhere + "'})");
+        CHECK(error_of(refused).find("need the address") != std::string::npos);
+    }
+    CHECK(call(a, "net.info")["role"] == "off");
 }

@@ -168,3 +168,26 @@ TEST_CASE("net sessions: what the options of a way in get wrong is said before a
     CHECK(node.call("net.info", Json::object())["role"] == "off");
     CHECK(node.call("net.discover", Json{{"seconds", 0.05}})["games"].empty());
 }
+
+TEST_CASE("net sessions: a search by command keeps the open session served") {
+    LanProject project;
+    MemoryNetwork network;
+    std::uint64_t now = 1'000'000;
+    Node server(project, network, now);
+    Node client(project, network, now);
+    const Json hosted = server.call("net.host", Json{{"port", 0}, {"address", "127.0.0.1"}});
+    client.call("net.join", Json{{"server", hosted["addresses"][0]}});
+    const auto step = [&] {
+        now += 16'667;
+        server.engine.step(1);
+        client.engine.step(1);
+    };
+    for (int i = 0; i < 300 && !client.call("net.info", Json::object()).value("joined", false); ++i) step();
+    REQUIRE(client.call("net.info", Json::object()).value("joined", false));
+
+    // The goodbye waits in the server's socket: no frame of the server's runs before the command.
+    client.call("net.leave", Json::object());
+    REQUIRE(server.call("net.info", Json::object())["peers"].size() == 1);
+    server.call("net.discover", Json{{"seconds", 0.05}});
+    CHECK(server.call("net.info", Json::object())["peers"].empty());
+}

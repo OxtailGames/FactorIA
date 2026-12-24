@@ -3364,7 +3364,7 @@
       },
       {
         "sig": "on(event: \"netReconnected\", fn: (e: { readonly peer: number }) => void): () => void",
-        "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again (netJoined is not repeated). On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts."
+        "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept)."
       },
       {
        "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",
@@ -6419,7 +6419,7 @@
       },
       {
        "sig": "kick(member: number): Promise<object>",
-       "doc": "Puts a member out (owner only)."
+       "doc": "Puts a member out (owner only), who cannot come back to this lobby for a minute."
       },
       {
        "sig": "chat(text: string): Promise<object>",
@@ -6427,7 +6427,7 @@
       },
       {
        "sig": "start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>",
-       "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins."
+       "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
       },
       {
        "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null }",

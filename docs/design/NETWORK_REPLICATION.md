@@ -59,7 +59,7 @@ channel 1 the state.
 
 | Message | From | Delivery | Content |
 |---|---|---|---|
-| `Hello` | client | reliable | magic, protocol, game version, component hashes; when coming back, the peer number and its secret |
+| `Hello` | client | reliable | magic, protocol, game version, component hashes; when coming back, the peer number, its secret and the newest reliable call it has had |
 | `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON, seconds a lost place is kept and the secret to take it back |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
@@ -68,7 +68,8 @@ channel 1 the state.
 | `Ack` | client | unreliable | newest sequence and a mask of the 64 before it |
 | `View` | client | unreliable, sequenced | a point of interest |
 | `Joined` | server | reliable | the client has the whole world |
-| `Call`, `ServerCall` | either | either | name, arguments as JSON text, the entity it is about |
+| `Call`, `ServerCall` | either | either | name, arguments as JSON text, the entity it is about; `ServerCall` then the number of a reliable call (0 of an unreliable one) |
+| `CallsSeen` | client | unreliable | the number of the newest reliable call it has had |
 
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
@@ -95,19 +96,39 @@ number and secret in `Hello`, which the server compares in constant time and rep
 that notices first takes over its own connection. What follows is a late join: the scene is loaded again, so there is no
 state to reconcile. The secret is only as private as the link: without a pinned server key it goes to whoever answers.
 
+- **Events.** `Reconnecting` is not said again before there has been a `Reconnected`. The server says `Joined` again,
+  before `Reconnected`, when the scene generation of the Welcome differs from that of the peer's last `Joined`: a scene
+  loaded while it was away did not find it among the peers. The client does not repeat `Joined`.
+- **Calls.** A lost link loses what was on it, and the server notices only after the timeout, so it keeps each reliable
+  call until the client's `CallsSeen` covers it and sends the rest again when the client is back, before those that were
+  still queued and those made while it was away. The bound (256 calls, 256 KB a client) covers both; past it calls are
+  dropped with one log line. Calls about an entity go when the scene changes.
+- **Ways in.** A session whose ways in have all failed ends as soon as nobody is connected: a client that is away
+  cannot come back through them.
+
 **Lobbies** are messages of their own (`fa/services/lobby.h`), JSON, one server (`Book`) with two hosts: a relay, over the
 transport on the relay's ports (datagrams that do not start `'F' 'R'`), and the fake platform, in memory. A store backend
 would carry the same messages (`lobby.send` in, the event `lobby` out). Decisions:
 
 - Everything is bounded before it is read: message size and depth, names, data keys, members, lobbies, replies. Each
-  connection has a message rate, each address a join rate, each lobby a change rate, because a change is sent to all.
+  connection has a message rate and each lobby a change rate, because a change is sent to all. Entering or leaving a
+  lobby and listing them, which send the most, have a rate per connection and per address, apart from the join tries.
+  The address slots are picked with a secret, so nobody chooses whom to share one with.
+- A connection is a place out of 1024: the relay closes one with no `hello` after 10 s, or in no lobby for 120 s
+  (`Book::overdue`; the fake platform has no such limit).
+- A request that is refused changes nothing: token and room for a new lobby are checked before the player is taken out
+  of the one it is in, and a `quick` that already fits where it is does nothing.
+- `kick` bars the address for 60 s. It is all the server can check: names are free and there are no accounts.
 - A code is 6 of 32 letters. Lobbies are kept apart by game id and version, which the client says: they separate games,
   they do not protect them.
 - `quick` is one step of the server, so two who ask at once meet.
 - The lobby connection does not pin a server key (there is none to ship yet): over UDP it can be impersonated; `wss` is
   checked by the system.
 - `start` hands the members what `net.join` takes plus the host's key; they validate its shape and join. The lobby ends
-  there: the session has its own membership.
+  there: the session has its own membership. A start that fails ends the session it opened; losing the lobby server
+  answers it like any pending request.
+- A server that answers `noHello` has forgotten the client (the fake platform after a reset): the client takes the
+  connection as lost. Commands that wait (`net.lobby.*`, `net.discover`) keep serving the open session.
 
 **Host migration is not done**: the session ends with its server. It needs a succession order the server gives, the relay
 to hand the room over to that successor only, and a client's replication state turned into a server's (spawn sources
