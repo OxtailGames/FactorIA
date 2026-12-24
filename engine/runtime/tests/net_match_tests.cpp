@@ -398,6 +398,37 @@ TEST_CASE("net sync test: a state kept outside the game is found and named") {
     CHECK(node.eval("storage.get(\"n\", 0)") == 0);
 }
 
+TEST_CASE("net sync test: a run that ends in another scene does not move the start of the next one") {
+    Rig rig(SessionMode::Rollback);
+    rig.project.write("scenes/after.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
+    rig.project.write("scripts/fighter.js",
+                      "import { Behaviour, scene } from \"factoria\";\n"
+                      "export default class Leaver extends Behaviour {\n"
+                      "  onFixedUpdate() { if ((this.n = (this.n || 0) + 1) === 10) scene.load(\"scenes/after.scene.json\"); }\n"
+                      "}\n");
+    Node& node = *rig.server;
+    const Json out = sync_test(node, {{"steps", 40}});
+    INFO(out.dump());
+    CHECK(out["rollback"]["ok"].get<bool>());
+    CHECK(out["twoRuns"]["ok"].get<bool>());
+    CHECK(node.world().find_by_id("p1") != kNullEntity);
+}
+
+TEST_CASE("net sync test: the pointer in the world is the same when a step is run again after the camera moved") {
+    Rig rig(SessionMode::Rollback);
+    rig.project.write("scripts/fighter.js",
+                      "import { Behaviour, camera } from \"factoria\";\n"
+                      "export default class Aim extends Behaviour {\n"
+                      "  onFixedUpdate() {\n"
+                      "    this.entity.transform.position.y = camera.screenToWorld([0, 0])[0];\n"
+                      "    if (this.entity.id === \"p0\") camera.main.transform.position.x += 3;\n"
+                      "  }\n"
+                      "}\n");
+    const Json out = sync_test(*rig.server, {{"steps", 30}});
+    INFO(out.dump());
+    CHECK(out["ok"].get<bool>());
+}
+
 TEST_CASE("net sync test: reading the machine's clock inside a step is an error that says what to use") {
     Rig rig(SessionMode::Rollback);
     rig.project.write("scripts/fighter.js", planted("this.entity.transform.position.y = Date.now() % 7;"));

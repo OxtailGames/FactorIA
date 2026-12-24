@@ -501,6 +501,9 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Example: net.sync_test {\"steps\": 600, \"seed\": 7}" FA_COMMAND_DETAILS
          "The scene that was loaded is loaded again afterwards. Without inputs the players press the game's actions at "
          "random. finalHash is the same on every machine and platform for the same project, scene, seed and inputs. "
+         "The player's saves are neither read nor written: the first run starts with an empty storage kept in memory, "
+         "the second with what the first one saved, and what was only in memory before is gone. ok is false too when a "
+         "script threw. "
          "See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{
                "scene":{"type":"string","description":"The scene file to run; default the current one."},

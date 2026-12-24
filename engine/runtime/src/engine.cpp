@@ -1282,12 +1282,21 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
 // that nothing of the game depends on how many frames a machine draws or how long they take.
 void Engine::Impl::match_step() {
     if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
+    // What the step asks of a camera (the pointer in the world) is answered by the cameras as they are now, at the design
+    // size: not by the last picture this machine drew, at the size of its window.
+    CameraTarget view = camera_target();
+    view.width = view.designWidth;
+    view.height = view.designHeight;
+    view.expand = false;
+    cpuCameras.refresh(world, view);
+    inMatchStep = true;
     // The reduce motion of one player's system would shorten a hit-stop on that machine only.
     feel_begin_frame(world, fixedDt, false);
     simulate_step();
     interp_update(world, 1.0f, true);
     frame_game(fixedDt);
     world.flush();
+    inMatchStep = false;
 }
 
 // The part of a frame that changes the game.
@@ -1525,7 +1534,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // Where a world-space Interactable is on the screen: the renderer's camera for the pointer (perspective and viewports included),
     // the scene's orthographic cameras when there is no renderer.
     I.ui.set_world_projection([&I](Vec3 p, const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.inMatchStep ? nullptr : I.renderer.get();
         if (r && r->initialized() && !r->cameras().empty()) {
             const Entity cam = pointer ? r->camera_at(*pointer) : kNullEntity;
             return r->world_to_screen(p, cam != kNullEntity && I.world.alive(cam) ? cam : kNullEntity);
@@ -1541,7 +1550,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // The culling mask (Camera.showTags / hideTags) of the camera that draws at the pointer: a world-space Interactable it does not draw
     // takes no pointer through it.
     I.ui.set_world_mask([&I](const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.inMatchStep ? nullptr : I.renderer.get();
         Entity cam;
         if (r && r->initialized() && !r->cameras().empty()) {
             cam = pointer ? r->camera_at(*pointer) : r->cameras().front();
@@ -1559,7 +1568,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // Over a bar of the low-resolution picture (hud "native") nothing of the world is under the pointer (the projection itself stays the
     // plain extrapolated one: a drag that began on the picture keeps following the pointer).
     I.ui.set_world_blocked([&I](const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.inMatchStep ? nullptr : I.renderer.get();
         return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
     });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh

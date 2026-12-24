@@ -107,7 +107,7 @@
   // In a step of a match that runs on every machine (and in net.sync_test) the machine's own clock is not the game's.
   const RealDate = globalThis.Date;
   const ownClock = (what) => {
-    if (N.strictClock())
+    if (N.inMatchStep())
       throw new Error(`${what} reads this machine's clock, and every machine of a match that runs on all of them must compute the same: ` +
         "count time with time.elapsed or the dt of onFixedUpdate (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")");
   };

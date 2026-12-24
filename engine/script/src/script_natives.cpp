@@ -5080,8 +5080,12 @@ NATIVE(cameraAll) {
     return entities_array(ctx, rendering_cameras(W));
 }
 
+// The renderer whose cameras answer the conversions. None in a step of a match: the renderer's are those of the last
+// picture this machine drew, at its window's size, and every machine must get the same answer.
+Renderer* view_renderer(Impl* I) { return I->inMatchStep ? nullptr : I->host->renderer(); }
+
 Vec2 design_size(Impl* I) {
-    if (Renderer* r = I->host->renderer(); r && r->initialized())
+    if (Renderer* r = view_renderer(I); r && r->initialized())
         return {static_cast<float>(r->target_width()), static_cast<float>(r->target_height())};
     return I->host->design_size();
 }
@@ -5104,7 +5108,7 @@ NATIVE(worldToScreen) {
     Vec3 p{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec2 s = r->world_to_screen(p, camera);
         return array_of(ctx, {s.x, s.y});
     }
@@ -5123,7 +5127,7 @@ NATIVE(screenToWorld) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     float depth = static_cast<float>(arg_num(ctx, argc, argv, 2));
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec3 w = r->screen_to_world(sp, depth, camera);
         return array_of(ctx, {w.x, w.y, w.z});
     }
@@ -5141,7 +5145,7 @@ NATIVE(screenRay) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     const Entity camera = arg_camera(ctx, argc, argv, 2);
     Vec3 o, d;
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         r->screen_ray(sp, o, d, camera);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->all().empty()) {
         cs->screen_ray(sp, o, d, camera);
@@ -5156,7 +5160,7 @@ NATIVE(screenRay) {
 NATIVE(cameraAt) {
     SETUP;
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
-    if (Renderer* r = I->host->renderer(); r && r->initialized() && !r->cameras().empty()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized() && !r->cameras().empty()) {
         const Entity e = r->camera_at(sp);  // null over a bar of the low-resolution picture (hud "native")
         return ent_val(ctx, !e.is_null() && W.alive(e) ? e : kNullEntity);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->cameras().empty()) {
@@ -6079,9 +6083,9 @@ NATIVE(netRole) {  // 0 off, 1 server, 2 client
     return JS_NewInt32(ctx, static_cast<int>(I->host->net_role()));
 }
 
-NATIVE(strictClock) {
+NATIVE(inMatchStep) {
     SETUP;
-    return JS_NewBool(ctx, I->strictClock);
+    return JS_NewBool(ctx, I->inMatchStep);
 }
 
 NATIVE(netStatus) {
@@ -7153,7 +7157,7 @@ const Reg kRegs[] = {
     R(testAppReset, 0),
     R(netRole, 0),
     R(netStatus, 0),
-    R(strictClock, 0),
+    R(inMatchStep, 0),
     R(netOwns, 1),
     R(netOwner, 1),
     R(netRequest, 3),

@@ -130,6 +130,7 @@ NetMatch::~NetMatch() {
     if (phase_ == Phase::Waiting) return;
     I_.scripts.set_net_live(false);
     I_.world.set_canonical_slots(false);
+    I_.audio.forget_steps();
 }
 
 NetMatch::Remote* NetMatch::remote_of(std::uint32_t peer) {
@@ -446,17 +447,18 @@ void NetMatch::run_step(bool replay) {
     std::swap(I_.input, *framed_);  // from here to the swap back the engine's devices are the match's
     if (capture_due()) capture();
     if (step_ % kMatchHashEvery == 0) checkpoint(step_);
+    if (options_.mode == SessionMode::Rollback) I_.audio.mark_step(step_);
     std::array<MatchFrame, kMaxPlayers>& used = used_[step_];
     for (int p = 0; p < kMaxPlayers; ++p) used[static_cast<std::size_t>(p)] = used_frame(p, step_);
     I_.input.write_state(merged_input(used));
     for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, used[static_cast<std::size_t>(p)].input);
     current_ = &used;
     inStep_ = true;
-    I_.scripts.set_strict_clock(true);
+    I_.scripts.set_in_match_step(true);
     I_.match_step();
     // What the step queued for itself (a net.call, which runs on every machine) is delivered inside it, with its input.
     flush_scripts(s_);
-    I_.scripts.set_strict_clock(false);
+    I_.scripts.set_in_match_step(false);
     inStep_ = false;
     current_ = nullptr;
     I_.input.end_framed_frame();
@@ -507,6 +509,7 @@ bool NetMatch::roll_back() {
         holdStep_ = 0;
     }
     const Clock::time_point start = Clock::now();
+    I_.audio.redo_from(shot.step);
     I_.audio.set_replaying(true);  // the restore then keeps the loops it would stop, for the replay to take up
     std::swap(I_.input, *framed_);
     RestoreOptions restore;

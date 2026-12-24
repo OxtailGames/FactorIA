@@ -537,6 +537,14 @@ public:
     // the play history, and a looping sound that was playing before restore() is taken up again instead of starting over.
     void set_replaying(bool on);
     bool replaying() const;
+    // For a game whose steps are taken back and run again while it is heard (a rollback match). mark_step(n) before step n
+    // from then on keeps which one-shots each step started. redo_from(n), before set_replaying(true): the one-shots of
+    // the steps from n on are about to be asked for again. One asked for again is the one that sounds (its id comes
+    // back, nothing starts); one not asked for before is heard; one not asked for again is faded out when
+    // set_replaying(false). forget_steps() ends it.
+    void mark_step(std::uint64_t step);
+    void redo_from(std::uint64_t step);
+    void forget_steps();
     // A played-again step was told the first time that its sound was voice `asked`; it is `now` this time. Calls with
     // `asked` reach `now`, unless `asked` still sounds (then they keep reaching the one that is heard).
     void alias_voice(VoiceId asked, VoiceId now);

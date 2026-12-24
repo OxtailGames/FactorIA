@@ -124,3 +124,44 @@ TEST_CASE("voice stealing: music outranks every sound a game can play") {
     CHECK(music_plays());
     CHECK(stat(fx.audio, "activeVoices") == kPool);
 }
+
+TEST_CASE("steps run again: a sound is not started twice, an undone one is faded out, a new one is heard") {
+    Fixture fx;
+    PlayParams once;
+    fx.audio.mark_step(4);
+    const VoiceId before = fx.audio.play("sounds/sine.wav", once);  // of a step that stays
+    fx.audio.mark_step(5);
+    const VoiceId kept = fx.audio.play("sounds/sine.wav", once);
+    fx.audio.mark_step(6);
+    const VoiceId undone = fx.audio.play("sounds/sine.wav", once);
+    REQUIRE(before != 0);
+    REQUIRE(kept != 0);
+    REQUIRE(undone != 0);
+    fx.run(0.05);
+
+    fx.audio.redo_from(5);
+    fx.audio.set_replaying(true);
+    fx.audio.mark_step(5);
+    CHECK(fx.audio.play("sounds/sine.wav", once) == kept);  // asked for again: the one that sounds
+    fx.audio.mark_step(6);  // this time step 6 plays nothing...
+    fx.audio.mark_step(7);
+    fx.audio.set_replaying(false);
+    CHECK(stat(fx.audio, "activeVoices") <= 3);
+    fx.run(0.1);
+    CHECK_FALSE(fx.audio.is_playing(undone));
+    CHECK(fx.audio.is_playing(kept));
+    CHECK(fx.audio.is_playing(before));
+
+    // Rolled back again, with a sound that no run of these steps had asked for.
+    fx.audio.redo_from(7);
+    fx.audio.set_replaying(true);
+    fx.audio.mark_step(7);
+    const VoiceId fresh = fx.audio.play("sounds/sine.wav", once);
+    fx.audio.set_replaying(false);
+    CHECK(fresh != 0);
+    CHECK(fresh != kept);
+    CHECK(fresh != before);
+    fx.run(0.05);
+    CHECK(fx.audio.is_playing(fresh));
+    fx.audio.forget_steps();
+}

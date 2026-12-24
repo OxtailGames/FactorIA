@@ -691,9 +691,9 @@ public:
     void set_net_live(bool on);
     // Every script module starts again from its first version, as a machine that has just started would have it.
     void reset_modules();
-    // While on, a script that reads the machine's clock (Date.now, performance.now, new Date()) gets an error: every
-    // machine of a match that runs on all of them must compute the same from the same input.
-    void set_strict_clock(bool on);
+    // While on, the game runs a step every machine of a match runs: reading the real clock throws, and the camera
+    // conversions answer from the cameras as they were before the step, at the design size.
+    void set_in_match_step(bool on);
     // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
     Json net_call_spec(std::string_view name, Entity e);
     // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.

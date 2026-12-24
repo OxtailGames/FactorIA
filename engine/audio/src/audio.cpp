@@ -518,6 +518,19 @@ struct Audio::Impl {
     bool replaying = false;
     std::map<VoiceId, VoiceId> alias;  // the id a restored script holds -> the voice that plays it now
     std::vector<VoiceId> parked;  // loops started after the restored capture: stopped unless the replay starts them
+    // The one-shots the last steps started (mark_step), and those of them a replay has yet to ask for again.
+    struct StepShot {
+        std::uint64_t step = 0;
+        std::string path, source;
+        VoiceId voice = 0;
+    };
+    static constexpr std::uint64_t kStepShotsKept = 64;  // steps; more than any rollback takes back
+    static constexpr std::size_t kMaxStepShots = 512;
+    static constexpr float kUndoneFadeSeconds = 0.05f;
+    bool stepMarked = false;
+    std::uint64_t step = 0;
+    std::deque<StepShot> stepShots;
+    std::vector<StepShot> redo;
 
     MusicRt* music_find(const World& world, Entity e);
     MusicRt& music_get(World& world, Entity e);
@@ -1465,6 +1478,22 @@ struct Audio::Impl {
                 return id;
             }
         }
+        if (replaying && !params.loop && stepMarked) {
+            // The same sound this step, or a step near it, started the first time: it goes on, it is not started twice.
+            auto best = redo.end();
+            std::uint64_t apart = 0;
+            for (auto s = redo.begin(); s != redo.end(); ++s) {
+                if (s->path != clip->path || s->source != source) continue;
+                const std::uint64_t d = s->step > step ? s->step - step : step - s->step;
+                if (best == redo.end() || d < apart) best = s, apart = d;
+            }
+            if (best != redo.end()) {
+                const VoiceId id = best->voice;
+                redo.erase(best);
+                keep_shot(clip->path, source, id);
+                return id;
+            }
+        }
         GameVoice gv;
         gv.path = clip->path;
         gv.source = std::string(source);
@@ -1478,13 +1507,21 @@ struct Audio::Impl {
                 return 0;
             }
         }
+        const std::string gvPath = gv.path;
         gv.clip = std::move(clip);
         MixVoice mv;
         const VoiceId id = new_voice(std::move(gv), params, mv, rejected);
-        if (replaying && !params.loop) mv.heard = 0.0f;  // heard when the step ran the first time
+        // Heard when the step ran the first time; with marked steps a sound that reaches here never was.
+        if (replaying && !params.loop && !stepMarked) mv.heard = 0.0f;
         if (id) send_play(id, mv, 0.0f, CmdKind::Droppable);
+        if (id && !params.loop && stepMarked) keep_shot(gvPath, source, id);
         log_play(clipPath, params, false, source, true, {}, id);
         return id;
+    }
+
+    void keep_shot(const std::string& path, std::string_view source, VoiceId id) {
+        if (stepShots.size() >= kMaxStepShots) stepShots.pop_front();
+        stepShots.push_back({step, path, std::string(source), id});
     }
 
     // ------------------------------------------------------------ decode
@@ -1795,6 +1832,9 @@ void Audio::shutdown() {
     im.layers.clear();
     im.alias.clear();
     im.parked.clear();
+    im.stepMarked = false;
+    im.stepShots.clear();
+    im.redo.clear();
     im.replaying = false;
     im.recording = false;
     im.rec.clear();
@@ -2175,6 +2215,33 @@ void Audio::set_replaying(bool on) {
     if (on) return;
     for (const VoiceId id : im.parked) im.hard_stop(id, false);
     im.parked.clear();
+    for (const Impl::StepShot& s : im.redo) im.fade_stop(im.resolve(s.voice), Impl::kUndoneFadeSeconds);
+    im.redo.clear();
+}
+
+void Audio::mark_step(std::uint64_t step) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.stepMarked = true;
+    im.step = step;
+    while (!im.stepShots.empty() && im.stepShots.front().step + Impl::kStepShotsKept < step) im.stepShots.pop_front();
+}
+
+void Audio::redo_from(std::uint64_t step) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    const auto from = std::stable_partition(im.stepShots.begin(), im.stepShots.end(),
+                                            [step](const Impl::StepShot& s) { return s.step < step; });
+    im.redo.assign(from, im.stepShots.end());
+    im.stepShots.erase(from, im.stepShots.end());
+}
+
+void Audio::forget_steps() {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    im.stepMarked = false;
+    im.stepShots.clear();
+    im.redo.clear();
 }
 
 void Audio::on_scene_load() {
@@ -2183,6 +2250,8 @@ void Audio::on_scene_load() {
     im.ended.clear();  // the scene that asked to be told is gone
     im.alias.clear();
     im.parked.clear();
+    im.stepShots.clear();
+    im.redo.clear();
     std::vector<VoiceId> keep;
     if (im.musicPersist) {
         // The persisted track (or layers) plays on; everything else stops.

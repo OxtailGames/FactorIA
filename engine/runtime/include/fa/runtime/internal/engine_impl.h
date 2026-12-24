@@ -458,6 +458,7 @@ struct Engine::Impl {
     EntityInputs entity_inputs();                                // what the C++ components of each entity read
     void frame_end(double dt, int fixedSteps, bool profiled);
     void match_step();             // one step of a match on every machine (net_match.h)
+    bool inMatchStep = false;      // in it: the renderer's cameras, which are this machine's, answer nothing
     void frame_game(double dt);    // the part of frame_end that changes the game
     void frame_present(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")

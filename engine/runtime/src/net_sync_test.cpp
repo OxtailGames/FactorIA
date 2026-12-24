@@ -3,7 +3,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <memory>
+#include <string>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 #include "fa/core/strings.h"
 #include "fa/scene/particle_store.h"
@@ -72,7 +76,8 @@ private:
 // Drives a match with every player local, outside any session.
 class SyncDriver {
 public:
-    SyncDriver(Replication::State& s, const SyncTestOptions& options) : s_(s), I_(s.game), options_(options) {}
+    SyncDriver(Replication::State& s, const SyncTestOptions& options, std::string scene)
+        : s_(s), I_(s.game), options_(options), scene_(std::move(scene)) {}
     ~SyncDriver() { end(); }
     SyncDriver(const SyncDriver&) = delete;
     SyncDriver& operator=(const SyncDriver&) = delete;
@@ -80,6 +85,9 @@ public:
     // A run from the start of the scene. "" or why it cannot start.
     std::string start() {
         end();
+        // A run that asked for another scene left that one current.
+        I_.currentScene = scene_;
+        I_.sceneFromJson = false;
         MatchOptions match;
         match.mode = SessionMode::Rollback;
         match.players = options_.players;
@@ -96,6 +104,8 @@ public:
     }
 
     std::uint64_t step() const { return s_.match->step_; }
+    // The step asked for another scene: it is made after it, and such a step is never taken back.
+    bool changing_scene() const { return I_.hasPendingScene; }
 
     // The next step, run once. A change of scene it asked for is made after `after_step`.
     void run() {
@@ -111,10 +121,6 @@ public:
     // The step just run again, from `before`, as a rollback does it. "" or why it cannot be taken back.
     std::string again(const EngineSnapshot& before) {
         NetMatch& m = *s_.match;
-        if (m.holdStep_ != 0) {  // asked for by the step that is undone
-            I_.hasPendingScene = false;
-            m.holdStep_ = 0;
-        }
         if (const std::string why = restore(before); !why.empty()) return why;
         --m.step_;
         const Resimulation quiet(I_);
@@ -191,6 +197,7 @@ private:
     Replication::State& s_;
     Engine::Impl& I_;
     const SyncTestOptions& options_;
+    const std::string scene_;
     std::unique_ptr<InputScript> inputs_;
 };
 
@@ -272,14 +279,15 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
         }
     };
 
-    SyncDriver driver(s, options);
-    I.currentScene = scene;
-    const bool fromJson = std::exchange(I.sceneFromJson, false);
-    // The test's runs must not write the player's saves.
+    SyncDriver driver(s, options, scene);
+    const bool fromJson = I.sceneFromJson;
+    // The test's runs must not write the player's saves, and the first one starts with nothing saved: two calls give the
+    // same hashes on every machine.
     const StorageMode storage = I.scripts.storage_mode();
-    if (storage == StorageMode::Persistent) I.scripts.set_storage_mode(StorageMode::Memory);
+    const auto empty_storage = [&] { I.scripts.set_storage_mode(StorageMode::Memory); };
+    empty_storage();
     const auto put_back = [&] {
-        if (storage == StorageMode::Persistent) I.scripts.set_storage_mode(storage);
+        I.scripts.set_storage_mode(storage);
         if (back.empty() || fromJson) return;
         std::string error;
         if (!I.load_scene_impl(back, &error, false, 0))
@@ -297,12 +305,15 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     std::uint64_t finalHash = 0;
     if (const std::string why = driver.start(); !why.empty()) {
         s.match.reset();
-        if (storage == StorageMode::Persistent) I.scripts.set_storage_mode(storage);
+        I.scripts.set_storage_mode(storage);
         I.currentScene = back;
         I.sceneFromJson = fromJson;
         return Error{why, ""};
     }
     EngineSnapshot before, after;
+    // The first step of the first run, whole: what a game has left behind from earlier shows there.
+    StateHash opening;
+    decltype(driver.dump(opening)) openingDump{};
     for (int i = 0; i < options.steps; ++i) {
         const std::uint64_t step = driver.step();
         if (checking) {
@@ -314,7 +325,11 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
         }
         driver.run();
         StateHash state = driver.hash();
-        if (checking) {
+        if (i == 0) {
+            opening = state;
+            openingDump = driver.dump(opening);
+        }
+        if (checking && !driver.changing_scene()) {
             if (const std::string why = driver.capture(after); !why.empty()) return fail(why);
             if (const std::string why = driver.again(before); !why.empty()) return fail(why);
             const StateHash repeated = driver.hash();
@@ -338,7 +353,8 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     }
     rollback["ok"] = !rollback.contains("difference");
 
-    // Run 2: from the start again. What differs here is kept between runs, or read from outside the game.
+    // Run 2: from the start again, with what the first one left in storage, as a machine that has played before would
+    // have it. What differs here is kept between runs, or read from outside the game.
     Json runs = Json::object({{"ok", true}});
     if (const std::string why = driver.start(); !why.empty()) return fail(why);
     for (int i = 0; i < options.steps; ++i) {
@@ -347,7 +363,8 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
         const StateHash second = driver.hash();
         if (second.hash != hashes[static_cast<std::size_t>(i)]) {
             const auto dumpSecond = driver.dump(second);
-            // Run 3, up to the same step, for the values to hold the second run's against.
+            // Run 3, the first one again up to the same step, for the values to hold the second run's against.
+            empty_storage();
             if (const std::string why = driver.start(); !why.empty()) return fail(why);
             for (int k = 0; k < i; ++k) {
                 driver.run();
@@ -355,10 +372,21 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
             }
             driver.run();
             const StateHash third = driver.hash();
-            const std::string what = third.hash == second.hash
-                                         ? ": the second and third runs agree, and the first one differs from both"
-                                         : difference(third, driver.dump(third), second, dumpSecond, "one run",
-                                                      "another");
+            std::string what;
+            if (third.hash != second.hash)
+                what = difference(third, driver.dump(third), second, dumpSecond, "one run", "another");
+            else {
+                // The first run cannot be had again: something it found when it started, and no later run finds.
+                if (i == 0) what = difference(opening, openingDump, second, dumpSecond, "the first run", "a later one");
+                what += " (the two runs made after the first agree with each other and not with it: something the "
+                        "game keeps from one run to the next)";
+                for (const Json& error : scriptErrors)
+                    if (error["step"] == step) {
+                        what += ". A script threw in this step of the first run: " +
+                                error["message"].get<std::string>();
+                        break;
+                    }
+            }
             runs = Json::object({{"ok", false}, {"step", step}, {"difference", "step " + std::to_string(step) + what}});
             break;
         }
