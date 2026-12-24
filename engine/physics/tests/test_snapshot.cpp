@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <optional>
 #include <vector>
@@ -18,6 +20,9 @@
 using namespace fa;
 using fa::detail::B2Restore;
 using fa::detail::B2WorldImage;
+
+// test_physics3d_alloc.cpp replaces operator new for this executable and counts.
+std::size_t fa_test_allocations();
 
 namespace {
 
@@ -742,6 +747,29 @@ TEST_CASE("snapshot physics2d: a restored engine physics steps the same, and cap
     world.load(s);
     REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
     CHECK(first_difference(original, run(s, 300)) == -1);
+
+    // once warm, the two calls reuse what they took before
+    {
+        PhysicsImage warm;
+        std::size_t allocations = 0;
+        for (int round = 0; round < 12; ++round) {
+            world.load(s);
+            std::size_t before = fa_test_allocations();
+            REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+            const std::size_t restored = fa_test_allocations() - before;
+            before = fa_test_allocations();
+            PhysicsSnapshotAccess::capture(s.physics, warm);
+            const std::size_t captured = fa_test_allocations() - before;
+            if (round >= 2) allocations += restored + captured;
+            run(s, 4);
+        }
+        std::printf("[alloc] snapshot 2d: %zu allocations in 10 restores and 10 captures\n", allocations);
+#if defined(_LIBCPP_VERSION)
+        CHECK(allocations == 0);
+#elif defined(__GLIBCXX__)
+        CHECK(allocations <= 10 * 4);  // (a hash map with another bucket count than its copy takes new buckets)
+#endif  // MSVC's containers allocate on their own (test_physics3d_alloc.cpp): printed, not compared
+    }
 
     // a capture half way through a restored run, and a restore back to it
     world.load(s);

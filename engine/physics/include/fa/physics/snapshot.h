@@ -24,8 +24,10 @@ class Physics3D;
 struct PhysicsImageData;
 }
 
-// One captured state. Its buffers are kept for the next capture: once they have grown to the size of the scene, capturing
-// and restoring a 3D world allocate nothing.
+// One captured state. Its buffers are kept for the next capture: in a scene that has stopped growing, capturing and
+// restoring reuse them. A restore takes new memory for what was removed since the capture (a broken joint's entry, the
+// entry of a destroyed body); with libc++ there is nothing else, other standard libraries may also allocate inside a
+// container copy.
 class PhysicsImage {
 public:
     PhysicsImage();

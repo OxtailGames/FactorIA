@@ -128,7 +128,7 @@ void hash_set(IO& io, b2HashSet& s, const b2HashSet& live) {
 template <class IO, class A, class Each, class Drop>
 void owners(IO& io, A& a, const A& live, Each each, Drop drop) {
     using T = std::remove_reference_t<decltype(*a.data)>;
-    std::vector<T> was;
+    thread_local std::vector<T> was;  // (kept: a warm restore allocates nothing)
     if constexpr (IO::loading) was.assign(live.data, live.data + live.count);  // before the image overwrites them
     array(io, a, live);
     for (int i = 0; i < a.count; ++i) {

@@ -4,7 +4,9 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -19,6 +21,10 @@
 #include "fa/scene/voxel_volume.h"
 
 using namespace fa;
+
+// test_physics3d_alloc.cpp replaces operator new for this executable and counts.
+std::size_t fa_test_allocations();
+std::size_t fa_test_live_blocks();
 
 namespace {
 
@@ -418,4 +424,41 @@ TEST_CASE("snapshot physics3d: a restored world steps the same for 300 steps") {
 
 TEST_CASE("snapshot physics3d: steps recorded without threads replay the same on them") {
     rewind_and_replay(-1, 3, kPileSize, 1);
+}
+
+TEST_CASE("snapshot physics3d: once warm, capture and restore allocate nothing and memory stays level") {
+    Scene s;
+    s.build();
+    for (int i = 0; i < kWarmUp; ++i) s.tick();
+    PhysicsImage image;
+    PhysicsSnapshotAccess::capture(s.physics, image);
+    const Saved saved = s.save();
+    std::size_t level = 0, inCapture = 0, inRestore = 0;
+    for (int round = 0; round < 1000; ++round) {
+        for (int i = 0; i < 4; ++i) s.tick();
+        s.load(saved);
+        std::size_t before = fa_test_allocations();
+        REQUIRE(PhysicsSnapshotAccess::restore(s.physics, s.world, image).ok());
+        const std::size_t restored = fa_test_allocations() - before;
+        before = fa_test_allocations();
+        PhysicsSnapshotAccess::capture(s.physics, image);
+        if (round >= 10) {
+            inRestore += restored;
+            inCapture += fa_test_allocations() - before;
+        }
+        if (round == 299) level = fa_test_live_blocks();  // (every buffer, the World's too, has met its size by now)
+        if (round > 299 && round % 100 == 99) {
+            CAPTURE(round);
+            CHECK(fa_test_live_blocks() == level);
+        }
+    }
+    std::printf("[alloc] snapshot 3d: %zu allocations in 990 restores, %zu in 990 captures\n", inRestore, inCapture);
+#if defined(_LIBCPP_VERSION)
+    CHECK(inRestore == 0);
+    CHECK(inCapture == 0);
+#elif defined(__GLIBCXX__)
+    // (libstdc++ takes a new bucket array when a hash map's copy has another bucket count than the map it goes into)
+    CHECK(inRestore <= 2 * 990);
+    CHECK(inCapture <= 2 * 990);
+#endif  // MSVC's containers allocate on their own (test_physics3d_alloc.cpp): printed, not compared
 }
