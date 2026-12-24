@@ -11,7 +11,9 @@
 // events received between two frames mean. Each frame's dt and fixed-step count go to "timing", so the replay runs the same
 // frames (exact even when the window ran slower or faster than the fixed rate). An entry holds the LAST value of a key,
 // button or action in that frame: a press and release between two frames record only the release (no edge in the replay).
-// "xr" is what the game knows of a headset (fa/platform/xr_types.h) whenever it changes.
+// "xr" is what the game knows of a headset (fa/platform/xr_types.h) whenever it changes. Its "hands" {left, right}
+// names only the hands that changed: {source, buttons, trigger, grip, stick, pad, gripPose, aimPose, joints, radii},
+// the joints packed (xr::encode_joints) and the radii only when they change. Where the eyes look is never written.
 //
 // The Engine owns one (Engine::start_input_recording / stop_input_recording, the `input.record` command) and installs it as
 // the Input observer: every key, mouse, touch, gamepad and Back event the game receives, from a window, a test, a script
@@ -32,8 +34,10 @@
 
 namespace fa {
 
-// The "xr" field of a replay entry. Reading it takes any file: false with `error` for anything that is not one.
-Json xr_tracking_to_json(const xr::Tracking& tracking);
+// The "xr" field of a replay entry, of which "hands" holds those that differ from `before` (by default: any there is)
+// and the gaze is never written. Reading it takes any file: false with `error` for anything that is not one; `out`
+// holds what the game knew before the entry, whose hands stay where the entry says nothing of them.
+Json xr_tracking_to_json(const xr::Tracking& tracking, const xr::Tracking& before = {});
 bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error);
 // Whether the "frames" object of a replay has any "xr" entry (Engine::set_replay_headset).
 bool replay_has_xr(const Json& frames);
@@ -109,6 +113,7 @@ public:
     void clipboard_read(const std::string& text);
 
 private:
+    xr::Tracking xrLast_;  // the last one recorded
     struct Pad {
         bool connected = false;
         std::bitset<std::size_t(GamepadButton::Count)> buttons;

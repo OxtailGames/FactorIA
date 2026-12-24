@@ -186,9 +186,12 @@ void complete_hand(HandState& hand, bool asControllers) {
 
 Pose quantised(const Pose& pose) {
     Pose out = pose;
-    out.position = {round_to(pose.position.x, 1e5), round_to(pose.position.y, 1e5), round_to(pose.position.z, 1e5)};
-    out.orientation = {round_to(pose.orientation.x, 1e5), round_to(pose.orientation.y, 1e5),
-                       round_to(pose.orientation.z, 1e5), round_to(pose.orientation.w, 1e5)};
+    // What is not valid says nothing: zero, so that a recording has no need to keep it.
+    if (!pose.positionValid) out.position = {};
+    if (!pose.orientationValid) out.orientation = {};
+    out.position = {round_to(out.position.x, 1e5), round_to(out.position.y, 1e5), round_to(out.position.z, 1e5)};
+    out.orientation = {round_to(out.orientation.x, 1e5), round_to(out.orientation.y, 1e5),
+                       round_to(out.orientation.z, 1e5), round_to(out.orientation.w, 1e5)};
     return out;
 }
 
@@ -200,6 +203,8 @@ void quantise_hand(HandState& hand) {
     c.pad = {round_to(c.pad.x, 1e4), round_to(c.pad.y, 1e4)};
     for (MovingPose* moving : {&hand.grip, &hand.aim}) {
         moving->pose = quantised(moving->pose);
+        if (!moving->velocityValid) moving->velocity = {};
+        if (!moving->angularValid) moving->angularVelocity = {};
         for (Vec3* v : {&moving->velocity, &moving->angularVelocity})
             *v = {round_to(v->x, 1e4), round_to(v->y, 1e4), round_to(v->z, 1e4)};
     }

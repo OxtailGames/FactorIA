@@ -866,3 +866,77 @@ TEST_CASE("xr hands: xr.simulate says what a hand cannot be, and changes nothing
     CHECK(refused(e, "xr.simulate", hands({{"right", {{"trigger", 2}}}})).find("trigger") != std::string::npos);
     CHECK(e.runtime_impl().xrPlay == nullptr);
 }
+
+TEST_CASE("xr replay: hands, gestures and buttons play the same for 300 steps, and the gaze is not in the file") {
+    XrGame game(kHanded, kHandedProject);
+    EngineConfig c = game.config();
+    Json played;
+    int count = 0;
+    {
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+        const std::uint64_t first = e.frame_index();
+        e.start_input_recording();
+        call(e, "xr.simulate", hands({{"right", {{"trigger", 1}, {"buttons", {"primary"}}}},
+                                      {"left", {{"gesture", "open"}}}}));
+        call(e, "xr.simulate", Json::parse(R"({"path": [
+            {"step": 80, "hands": {"right": {"position": [1, 1, 0], "trigger": 0.25}}},
+            {"step": 150, "hands": {"left": {"gesture": "pinch"}, "right": false}},
+            {"step": 250, "hands": {"left": {"gesture": "fist", "position": [-1, 1.4, -0.5]}}}]})"));
+        for (int i = 0; e.fixed_step_index() < 300; ++i) {
+            e.frame(i % 3 == 0 ? 0.004 : 0.02);
+            REQUIRE(i < 2000);
+        }
+        count = static_cast<int>(e.frame_index() - first);
+        played = call(e, "game.state_hash", {{"perEntity", true}});
+        const Json recorded = e.stop_input_recording();
+        e.shutdown();
+        game.put("input.json", recorded.dump());
+        MESSAGE("a recording of two hands: " << recorded.dump().size() / static_cast<std::size_t>(count)
+                                             << " bytes a frame over " << count << " frames");
+        CHECK(recorded.dump().find("gaze") == std::string::npos);
+    }
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    auto recorded = load_json_file((game.dir / "input.json").generic_string());
+    REQUIRE(recorded.ok());
+    const Json& entries = recorded.value().at("frames");
+    std::vector<std::string> problems;
+    for (int i = 0; i < count; ++i) {
+        const std::string key = std::to_string(i);
+        if (entries.contains(key)) e.apply_input_entry(entries.at(key), problems, i);
+        e.frame(recorded.value().at("timing").at(static_cast<std::size_t>(i)).at(0).get<double>());
+    }
+    CHECK(problems.empty());
+    CHECK(call(e, "game.state_hash", {{"perEntity", true}}).dump() == played.dump());
+}
+
+TEST_CASE("xr replay: the hands of a recorded frame read back as they were") {
+    XrGame game(kHanded, kHandedProject);
+    XR_INIT(e, game);
+    call(e, "xr.simulate", hands({{"right", {{"trigger", 0.5}, {"stick", {0.25, -1}}}}, {"left", {{"gesture", "point"}}}}));
+    frames(e, 2);
+    const xr::Tracking live = e.input().xr_tracking();
+    const Json first = xr_tracking_to_json(live);
+    xr::Tracking read;
+    std::string why;
+    REQUIRE_MESSAGE(xr_tracking_from_json(first, read, why), why);
+    CHECK(read.hands[0] == live.hands[0]);
+    CHECK(read.hands[1] == live.hands[1]);
+    // Nothing moved: the next entry names no hand, and reading it keeps them.
+    CHECK_FALSE(xr_tracking_to_json(live, live).contains("hands"));
+    xr::Tracking again = read;
+    REQUIRE(xr_tracking_from_json(xr_tracking_to_json(live, live), again, why));
+    CHECK(again.hands[0] == live.hands[0]);
+    for (const char* wrong : {R"({"state":"focused","hands":{"left":{"source":"paw"}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"controller","trigger":2}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"hand","joints":"AAAA"}}})",
+                              R"({"state":"focused","hands":{"left":{"source":"controller","buttons":[7]}}})",
+                              R"({"state":"focused","hands":[]})"}) {
+        CAPTURE(wrong);
+        CHECK_FALSE(xr_tracking_from_json(Json::parse(wrong), read, why));
+        CHECK(why.find("xr.hands") != std::string::npos);
+    }
+}

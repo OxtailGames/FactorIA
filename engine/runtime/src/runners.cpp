@@ -516,7 +516,7 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
     }
     if (entry.contains("xr")) {
         // What the game knew of a headset from this frame on: the replay needs none (docs/XR.md).
-        xr::Tracking tracking;
+        xr::Tracking tracking = I.input.xr_tracking();
         std::string why;
         if (xr_tracking_from_json(entry["xr"], tracking, why)) {
             I.xrPlay.reset();  // the recording is the headset from here on: a live or simulated one stops
