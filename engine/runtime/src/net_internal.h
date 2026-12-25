@@ -49,6 +49,11 @@ enum class Msg : std::uint8_t {
     MatchData = 24,
     Heirs = 25,        // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
     GrabRefused = 26,  // the answer to a Grab that is no; a yes is the entity's new owner
+    // A player's headset and hands (net_rig.h): where its owner has its rig, where each rig's parts are and where the
+    // server placed the one of the peer it is sent to.
+    Rig = 10,
+    RigPose = 27,
+    RigPlace = 28,
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
@@ -556,6 +561,7 @@ struct Replication::State {
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
     std::unique_ptr<class NetMatch> match;               // of a rollback or lockstep session, on both ends
     std::unique_ptr<class NetGrab> grab;                 // who has what in an XR hand (net_grab.h), of both ends
+    std::unique_ptr<class NetRig> rig;                   // where the players' heads and hands are (net_rig.h)
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
     Input& no_input(const Input& local);                 // that, made when first asked for
     bool saidAwait = false;                              // input after an await was warned about
@@ -595,7 +601,8 @@ struct Replication::State {
     // else the fallback; null when there is none.
     const CallEntry* find_call(std::string_view name, Entity e, CallEntry& scratch);
     void run_call(const CallEntry& entry, const std::string& name, const Json& args, std::uint32_t from, Entity e);
-    void join_hands();  // makes `grab` and gives it to the engine, unless the game has its own XrOwnership
+    // Makes `rig`, and `grab`, which the engine gets unless the game has its own XrOwnership.
+    void join_hands();
     bool allow(Bucket& bucket, double perSecond);
 };
 

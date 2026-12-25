@@ -126,6 +126,11 @@ struct ServerOptions {
     // How far, in metres, a grabbable may be from something a client owns for that client to take it in an XR hand.
     // 0: no limit.
     float grabReach = 6.0f;
+    // What a client may say of its rig (XROrigin with Networked), checked by the server. The origin's speed in metres
+    // a second, with a second and a half of it saved up for a teleport; and how far from the origin, in the player's
+    // room, the head and the hands may be, in metres. 0: no limit.
+    float rigMaxSpeed = 20.0f;
+    float rigMaxReach = 5.0f;
 };
 
 // Makes a connecting transport to the same server again (Replication::join).

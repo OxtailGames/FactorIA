@@ -83,6 +83,8 @@ const std::vector<Operation>& operations() {
           {"advertise", 's'},
           {"radius", 'n'},
           {"grabReach", 'n'},
+          {"rigMaxSpeed", 'n'},
+          {"rigMaxReach", 'n'},
           {"maxPeers", 'n'},
           {"kilobytesPerSecond", 'n'},
           {"sendRate", 'n'},
@@ -356,7 +358,8 @@ Result<void> Client::start(const Json& a, Done done) {
         return Error{what + ": this engine is a client of a session", "Call net.leave first."};
     const bool direct = a.contains("port") || a.contains("address") || a.contains("advertise");
     Json hostArgs = Json::object();
-    for (const char* key : {"radius", "grabReach", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"})
+    for (const char* key : {"radius", "grabReach", "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond",
+                            "sendRate", "reconnectSeconds"})
         if (a.contains(key)) hostArgs[key] = a[key];
     if (!hostArgs.contains("maxPeers")) {
         const int self = impl().cfg.dedicatedServer ? 0 : 1;
@@ -774,6 +777,8 @@ void register_lobby_commands(Engine& engine, Engine::Impl& I) {
             "advertise":{"type":"string","description":"Reached directly: the \"host:port\" the members join, when address does not say it."},
             "radius":{"type":"number","minimum":0,"maximum":1000000,"description":"As in net.host."},
             "grabReach":{"type":"number","minimum":0,"maximum":1000000,"description":"As in net.host."},
+            "rigMaxSpeed":{"type":"number","minimum":0,"maximum":1000000,"description":"As in net.host."},
+            "rigMaxReach":{"type":"number","minimum":0,"maximum":1000000,"description":"As in net.host."},
             "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"As in net.host; default the lobby's players."},
             "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"As in net.host."},
             "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"As in net.host."},

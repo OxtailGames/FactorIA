@@ -121,6 +121,22 @@ void xr_apply_head(World& world, const xr::Tracking& tracking);
 
 // The same for every XRTracked entity below the active XROrigin, and hides or shows the ones that ask for it.
 void xr_apply_tracked(World& world, const xr::Tracking& tracking);
+// A player's rig as a session says it (net_rig.h): the head and everything below an origin that follows a hand or the
+// gaze, each where it is in the origin's space. One place per thing that can be followed, so two machines need no
+// names to agree: 0 the head, 1..12 a XRTracked (by `track` and `pose`), 13 and 14 a XRHand (by side).
+inline constexpr int kXrRigRoles = 15;
+struct XrRigPose {
+    std::uint16_t present = 0;  // the rig has something of that role
+    std::uint16_t known = 0;    // and its pose is known
+    std::array<Vec3, kXrRigRoles> position{};
+    std::array<Quat, kXrRigRoles> rotation{};
+};
+XrRigPose xr_read_rig(const World& world, Entity origin);
+// Puts them there, showing and hiding what asks to be hidden while its pose is not known.
+void xr_write_rig(World& world, Entity origin, const XrRigPose& pose);
+// Whether `e` is one of the things those roles stand for.
+bool xr_rig_part(const World& world, Entity origin, Entity e);
+
 // Switches back on an entity that is off only because its pose was lost: it is about to lose its XRTracked or XRHand, or
 // is no longer below the origin.
 void xr_give_back(World& world, Entity entity);

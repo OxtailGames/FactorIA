@@ -1,5 +1,6 @@
 // A replication session: its links, its events and its remote calls (fa/runtime/replication.h).
 #include "net_grab.h"
+#include "net_rig.h"
 #include "net_internal.h"
 #include "net_match.h"
 #include "net_predict.h"
@@ -99,6 +100,7 @@ void Replication::State::teardown() {
     match.reset();
     noInput.reset();
     if (role == SessionRole::Client) client_release(*this);
+    rig.reset();
     if (grab) {
         grab->reset();
         if (game.xrOwnership == grab.get()) engine.set_xr_ownership(nullptr);  // a game's own stays
@@ -137,6 +139,7 @@ const CallEntry* Replication::State::find_call(std::string_view name, Entity e, 
 }
 
 void Replication::State::join_hands() {
+    rig = std::make_unique<NetRig>(*this);
     grab = std::make_unique<NetGrab>(*this);
     if (!game.xrOwnership) engine.set_xr_ownership(grab.get());
 }
@@ -578,6 +581,7 @@ void Replication::receive() {
 void Replication::before_step() {
     if (s_->match && s_->match->running()) return s_->match->before_step();
     if (s_->role == SessionRole::Server) {
+        if (s_->rig) s_->rig->before_step();
         if (s_->grab) s_->grab->before_step();
         return server_input_step(*s_);
     }
@@ -594,6 +598,7 @@ void Replication::before_step() {
 void Replication::after_step() {
     if (s_->match && s_->match->running()) return;
     if (s_->role == SessionRole::Client) {
+        if (s_->rig) s_->rig->after_step();
         if (s_->grab) s_->grab->after_step();
         if (s_->prediction) s_->prediction->after_step();
         return;

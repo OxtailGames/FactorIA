@@ -140,6 +140,8 @@ void write_list(BitWriter& out, const ServerState& server, const Estate* estate)
     out.varuint(estate->nextNetId);
     out.f32(estate->options.radius);
     out.f32(estate->options.grabReach);
+    out.f32(estate->options.rigMaxSpeed);
+    out.f32(estate->options.rigMaxReach);
     out.varuint(estate->options.maxBytesPerSecond);
     out.varuint(static_cast<std::uint64_t>(std::max(estate->options.maxPeers, 0)));
     out.varuint(static_cast<std::uint64_t>(std::max(estate->options.sendRate, 0)));
@@ -397,6 +399,8 @@ void client_heirs(State& s, BitReader& in, bool& ok) {
         estate.nextNetId = static_cast<std::uint32_t>(bounded(0x3fffffffu));
         estate.options.radius = std::clamp(in.f32(), 0.0f, 1.0e6f);
         estate.options.grabReach = std::clamp(in.f32(), 0.0f, 1.0e6f);
+        estate.options.rigMaxSpeed = std::clamp(in.f32(), 0.0f, 1.0e6f);
+        estate.options.rigMaxReach = std::clamp(in.f32(), 0.0f, 1.0e6f);
         estate.options.maxBytesPerSecond = static_cast<std::size_t>(std::max<std::uint64_t>(bounded(1u << 30), 1024u));
         estate.options.maxPeers = static_cast<int>(std::max<std::uint64_t>(bounded(256), 1));
         estate.options.sendRate = static_cast<int>(std::max<std::uint64_t>(bounded(120), 1));

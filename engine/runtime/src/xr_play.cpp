@@ -22,6 +22,7 @@
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_hand_look.h"
+#include "xr_interaction_common.h"
 #include "xr_performance_info.h"
 
 namespace fa {
@@ -848,8 +849,9 @@ void head_local(const World& world, Entity origin, Entity head, const xr::Tracki
     rotation = normalize(orientation).to_euler_deg();
 }
 
-// The XRTracked and XRHand entities below `origin`, the ones higher in the tree first.
-std::vector<Entity> tracked_below(const World& world, Entity origin) {
+// The XRTracked and XRHand entities below `origin`, the ones higher in the tree first. `anyones`: also those another
+// machine of a session drives.
+std::vector<Entity> tracked_below(const World& world, Entity origin, bool anyones = false) {
     std::vector<std::pair<int, Entity>> found;
     std::vector<Entity> with = world.entities_with<XRTracked>();
     for (Entity e : world.entities_with<XRHand>())
@@ -858,7 +860,7 @@ std::vector<Entity> tracked_below(const World& world, Entity origin) {
         int depth = 0;
         bool under = false;
         for (Entity p = world.parent(e); p != kNullEntity; p = world.parent(p), ++depth) under = under || p == origin;
-        if (under && !network_elsewhere(world, e)) found.emplace_back(depth, e);
+        if (under && (anyones || !network_elsewhere(world, e))) found.emplace_back(depth, e);
     }
     std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) {
         return a.first != b.first ? a.first < b.first : a.second.bits() < b.second.bits();
@@ -889,8 +891,39 @@ void give_back_strays(World& world, Entity origin) {
     const World& read = world;
     std::vector<Entity> with = read.entities_with<XRTracked>();
     for (Entity e : read.entities_with<XRHand>()) with.push_back(e);
-    for (Entity e : with)
-        if (xr_hid(read, e) && (origin == kNullEntity || !below(read, e, origin))) xr_give_back(world, e);
+    for (Entity e : with)  // another player's rig says for itself what is lost (xr_write_rig)
+        if (xr_hid(read, e) && !network_elsewhere(read, e) && (origin == kNullEntity || !below(read, e, origin)))
+            xr_give_back(world, e);
+}
+
+// Shows, hides and notes what an entity that follows something is, now that its pose is `known` or not. True: it was
+// switched.
+void show_followed(World& world, Entity e, bool known, XrWhenLost whenLost) {
+    const World& read = world;
+    const XRTracked* followed = read.get<XRTracked>(e);
+    const XRHand* drawn = read.get<XRHand>(e);
+    const bool placed = (followed && followed->placed) || (drawn && drawn->placed);
+    const bool hidden = xr_hid(read, e);
+    const auto note = [&world, e](bool placedNow, bool hiddenNow) {
+        if (XRTracked* t = world.get<XRTracked>(e)) t->placed = placedNow, t->hiddenByXr = hiddenNow;
+        if (XRHand* h = world.get<XRHand>(e)) h->placed = placedNow, h->hiddenByXr = hiddenNow;
+    };
+    // Only what this switched off comes back: an entity the game switched off stays off (World::set_active).
+    if (known && hidden) {
+        world.unedited([&] { world.set_active(e, true); });
+        note(true, false);
+    } else if (!known && whenLost == XrWhenLost::Hide && read.info(e).active) {
+        world.unedited([&] { world.set_active(e, false); });
+        note(false, true);
+    } else if (placed != known) {
+        note(known, hidden);
+    }
+}
+
+int rig_role(const World& world, Entity e) {
+    if (const XRHand* hand = world.get<XRHand>(e)) return 13 + (hand->hand == XrSide::Left ? 0 : 1);
+    const XRTracked& tracked = *world.get<XRTracked>(e);
+    return 1 + std::clamp(static_cast<int>(tracked.track), 0, 2) * 4 + std::clamp(static_cast<int>(tracked.pose), 0, 3);
 }
 
 bool same(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
@@ -967,25 +1000,11 @@ void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
         const bool placed = (followed && followed->placed) || (drawn && drawn->placed);
         // A session that ended takes every pose with it, once. A game that never had a headset loses nothing.
         if (off && !placed) continue;
-        const bool hidden = xr_hid(read, e);
         xr::Pose pose;
         XrWhenLost whenLost = XrWhenLost::Hold;
         xr::HandJoints joints;
         const bool known = followed_pose(read, e, tracking, pose, whenLost, joints);
-        const auto note = [&world, e](bool placedNow, bool hiddenNow) {
-            if (XRTracked* t = world.get<XRTracked>(e)) t->placed = placedNow, t->hiddenByXr = hiddenNow;
-            if (XRHand* h = world.get<XRHand>(e)) h->placed = placedNow, h->hiddenByXr = hiddenNow;
-        };
-        // Only what this switched off comes back: an entity the game switched off stays off (World::set_active).
-        if (known && hidden) {
-            world.unedited([&] { world.set_active(e, true); });
-            note(true, false);
-        } else if (!known && whenLost == XrWhenLost::Hide && read.info(e).active) {
-            world.unedited([&] { world.set_active(e, false); });
-            note(false, true);
-        } else if (placed != known) {
-            note(known, hidden);
-        }
+        show_followed(world, e, known, whenLost);
         if (!known) continue;
         Vec3 position = pose.position + Vec3{0, up, 0};
         Quat orientation = pose.orientation;
@@ -993,6 +1012,61 @@ void xr_apply_tracked(World& world, const xr::Tracking& tracking) {
         write_pose(world, e, position, normalize(orientation).to_euler_deg());
         if (read.get<XRHand>(e) && !read.get<Animator>(e)) xr_shape_hand(world, e, joints);
     }
+}
+
+XrRigPose xr_read_rig(const World& world, Entity origin) {
+    XrRigPose out;
+    const Mat4 into = world.world_matrix(origin).inverse();
+    const Quat turn = xrkit::world_rotation(world, origin).conjugate();
+    const auto put = [&](int role, Entity e, bool known) {
+        const std::size_t i = static_cast<std::size_t>(role);
+        const auto bit = static_cast<std::uint16_t>(1u << role);
+        out.present |= bit;
+        if (!known) return;
+        out.known |= bit;
+        out.position[i] = into.transform_point(world.world_position(e));
+        out.rotation[i] = normalize(turn * xrkit::world_rotation(world, e));
+    };
+    const Entity head = xr_head_camera(world, origin);
+    if (head != kNullEntity) put(0, head, true);
+    for (const Entity e : tracked_below(world, origin, true)) {
+        const XRTracked* followed = world.get<XRTracked>(e);
+        const XRHand* drawn = world.get<XRHand>(e);
+        put(rig_role(world, e), e, drawn ? drawn->placed : followed && followed->placed);
+    }
+    return out;
+}
+
+void xr_write_rig(World& world, Entity origin, const XrRigPose& pose) {
+    const World& read = world;
+    const auto put = [&](int role, Entity e) {
+        const std::size_t i = static_cast<std::size_t>(role);
+        Vec3 position = pose.position[i];
+        Quat orientation = pose.rotation[i];
+        local_pose(read, origin, e, position, orientation, false);
+        write_pose(world, e, position, normalize(orientation).to_euler_deg());
+    };
+    const Entity head = xr_head_camera(read, origin);
+    if (head != kNullEntity && (pose.known & 1u) != 0) put(0, head);
+    for (const Entity e : tracked_below(read, origin, true)) {
+        const int role = rig_role(read, e);
+        if ((pose.present & (1u << role)) == 0) continue;
+        const bool known = (pose.known & (1u << role)) != 0;
+        const XRHand* drawn = read.get<XRHand>(e);
+        show_followed(world, e, known, drawn ? drawn->whenLost : read.get<XRTracked>(e)->whenLost);
+        if (!known) continue;
+        put(role, e);
+        // The fingers of another player are not sent: a hand of capsules is shown open.
+        if (drawn && !read.get<Animator>(e) && drawn->laid.empty()) {
+            const xr::Hand side = drawn->hand == XrSide::Left ? xr::Hand::Left : xr::Hand::Right;
+            xr_shape_hand(world, e, xr::make_hand(side, {{}, {}, true, true, true}, xr::Gesture::Open, 0));
+        }
+    }
+}
+
+bool xr_rig_part(const World& world, Entity origin, Entity e) {
+    if (!world.alive(e) || !below(world, e, origin)) return false;
+    return world.get<XRTracked>(e) || world.get<XRHand>(e) || xr_head_camera(world, origin) == e;
 }
 
 void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameData* frame) {
