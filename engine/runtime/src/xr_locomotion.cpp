@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "fa/core/det_math.h"
+#include "fa/core/log.h"
 #include "fa/physics/nav.h"
 #include "fa/physics/physics.h"
 #include "fa/platform/input.h"
@@ -32,6 +33,12 @@ Vec2 stick_of(const Frame& frame, XrSide side) {
     return hand.source == xr::HandSource::Controller ? hand.controls.stick : Vec2{0, 0};
 }
 
+// Divides the movement of the world into the units a child of `scale` is written in.
+Vec3 unscaled(Vec3 v, Vec3 scale) {
+    const auto by = [](float a, float b) { return b > 1e-6f ? a / b : a; };
+    return {by(v.x, scale.x), by(v.y, scale.y), by(v.z, scale.z)};
+}
+
 Vec3 head_position(const World& world, Entity origin) {
     const Entity head = xr_head_camera(world, origin);
     return world.world_position(head == kNullEntity ? origin : head);
@@ -46,7 +53,26 @@ void turn_about_head(World& world, Entity origin, float yawDegrees) {
     set_world_pose(world, origin, {head.x + arm.x, at.y, head.z + arm.z}, turn * world_rotation(world, origin));
 }
 
-bool may_land(Frame& frame, const XRLocomotion& l, Entity origin, const RaycastHit& hit) {
+// Whether `e` goes along with the player: it hangs from the origin, a hand of theirs holds it, or it sits in a
+// socket of something that does.
+bool carried(const Frame& frame, Entity e, Entity origin) {
+    const World& world = frame.ctx.world;
+    for (int depth = 0; depth < 8 && e != kNullEntity; ++depth) {
+        if (is_below(world, e, origin)) return true;
+        Entity socket = kNullEntity;
+        for (Entity a = e; a != kNullEntity; a = world.parent(a)) {
+            for (const auto& [grabber, hand] : frame.hands)
+                if (holds(*world.get<XRGrabber>(grabber), a) && is_below(world, grabber, origin)) return true;
+            if (socket != kNullEntity) continue;
+            for (Entity s : world.entities_with<XRSocket>())
+                if (world.get<XRSocket>(s)->holds == a) socket = s;
+        }
+        e = socket;
+    }
+    return false;
+}
+
+bool may_land(Frame& frame, XRLocomotion& l, Entity origin, const RaycastHit& hit) {
     World& world = frame.ctx.world;
     const World& read = world;
     if (hit.normal.y < det::cos(radians(clamp(l.maxSlope, 0.0f, 90.0f))) - 1e-4f) return false;
@@ -55,7 +81,8 @@ bool may_land(Frame& frame, const XRLocomotion& l, Entity origin, const RaycastH
         const int layer = c ? c->layer : 0;
         if (layer < 0 || layer > 31 || (static_cast<std::uint32_t>(l.teleportMask) & (1u << layer)) == 0u) return false;
     }
-    if (l.teleportTags.is_array() && !l.teleportTags.empty()) {
+    if (!l.teleportTags.is_null() && !(l.teleportTags.is_array() && l.teleportTags.empty())) {
+        if (!l.teleportTags.is_array()) return false;
         bool tagged = false;
         for (Entity p = hit.entity; p != kNullEntity && !tagged; p = read.parent(p))
             for (const Json& tag : l.teleportTags)
@@ -63,19 +90,35 @@ bool may_land(Frame& frame, const XRLocomotion& l, Entity origin, const RaycastH
         if (!tagged) return false;
     }
     if (l.navMesh) {
-        const Result<NavPath> path = frame.ctx.physics.nav_find_path(world, read.world_position(origin), hit.point);
-        if (!path || !path->found) return false;
+        // From the floor under the head: the origin itself may be anywhere in the room, or off the mesh.
+        const Vec3 head = head_position(read, origin);
+        const Result<NavPath> path =
+            frame.ctx.physics.nav_find_path(world, {head.x, read.world_position(origin).y, head.z}, hit.point);
+        if (!path) {
+            if (!l.navWarned) FA_WARN("xr", "XRLocomotion.navMesh: {}", path.error().to_string());
+            l.navWarned = true;
+            return false;
+        }
+        if (!path->found) return false;
     }
-    // Room to stand: a small sphere above the point, clear of everything solid.
+    // Room to stand: the whole capsule above the point, at the height it has now, clear of everything solid.
     const CharacterController3D* body = read.get<CharacterController3D>(origin);
-    const float radius = body ? body->radius : 0.2f;
+    const Vec3 scale = world_scale(read, origin);
+    const float radius = body ? body->radius * std::max(scale.x, scale.z) : 0.2f;
+    const float height = body ? std::max(body->height * scale.y, 2.0f * radius) : 2.0f * radius;
     const std::int32_t mask = body ? body->mask : -1;
-    for (Entity e : frame.ctx.physics.overlap_sphere3d(world, hit.point + Vec3{0, radius + 0.08f, 0}, radius, mask)) {
-        const Collider3D* c = read.get<Collider3D>(e);
-        if (!c || c->isTrigger || is_below(read, e, origin)) continue;
-        bool held = false;
-        for (const auto& [grabber, hand] : frame.hands) held = held || read.get<XRGrabber>(grabber)->held == e;
-        if (!held) return false;
+    const float bottom = radius + 0.08f * scale.y;
+    const float top = std::max(height - radius, bottom);
+    const int spheres =
+        1 + static_cast<int>(std::min(std::ceil((top - bottom) / std::max(radius * 0.5f, 0.01f)), 32.0f));
+    for (int i = 0; i < spheres; ++i) {
+        const float up = bottom + (top - bottom) * static_cast<float>(i) / static_cast<float>(std::max(spheres - 1, 1));
+        for (Entity e : frame.ctx.physics.overlap_sphere3d(world, hit.point + Vec3{0, up, 0}, radius, mask)) {
+            const Collider3D* c = read.get<Collider3D>(e);
+            if ((!c && !read.get<CharacterController3D>(e)) || (c && c->isTrigger) || carried(frame, e, origin))
+                continue;
+            return false;
+        }
     }
     return true;
 }
@@ -94,10 +137,12 @@ void aim_arc(Frame& frame, XRLocomotion& l, Entity origin, Vec3 from, Vec3 direc
         const Vec3 segment = next - point;
         const float d = length(segment);
         if (d > 1e-5f) {
-            const auto hit = frame.ctx.physics.raycast3d(frame.ctx.world, point, segment * (1.0f / d), d, options);
-            if (hit) {
-                l.aimPoint = hit->point;
-                l.aimValid = may_land(frame, l, origin, *hit);
+            const auto hits =
+                frame.ctx.physics.raycast3d_all(frame.ctx.world, point, segment * (1.0f / d), d, options);
+            for (const RaycastHit& hit : hits) {
+                if (carried(frame, hit.entity, origin)) continue;  // what the player takes along is not in the way
+                l.aimPoint = hit.point;
+                l.aimValid = may_land(frame, l, origin, hit);
                 return;
             }
         }
@@ -121,6 +166,15 @@ void screen_fade(World& world, Entity camera, float seconds, bool in) {
     (void)screen_fx_start(world, camera, options);
 }
 
+// Takes away the black a wall left, whichever way the player comes out of it.
+void clear_black(World& world, XRLocomotion& l, float seconds) {
+    if (!l.blocked) return;
+    l.blocked = false;
+    if (world.alive(l.darkened) && std::as_const(world).get<Camera>(l.darkened))
+        screen_fade(world, l.darkened, seconds, true);
+    l.darkened = kNullEntity;
+}
+
 void teleport(Frame& frame, XRLocomotion& l, Entity origin, Vec3 point, bool turned, float yaw) {
     World& world = frame.ctx.world;
     if (turned) {
@@ -132,13 +186,16 @@ void teleport(Frame& frame, XRLocomotion& l, Entity origin, Vec3 point, bool tur
     world.set_world_position(origin, point - offset);
     if (std::as_const(world).get<CharacterController3D>(origin)) {
         CharacterController3D& body = *world.get<CharacterController3D>(origin);
-        const Vec3 local = world_rotation(world, origin).conjugate().rotate(offset);
+        const Vec3 local = unscaled(world_rotation(world, origin).conjugate().rotate(offset), world_scale(world, origin));
         body.center = {local.x, body.center.y, local.z};
         body.velocity = {};
     }
     l.fallSpeed = 0.0f;
-    l.blocked = false;
-    if (l.fade > 0.0f) screen_fade(world, xr_head_camera(world, origin), l.fade, true);
+    const Entity camera = xr_head_camera(world, origin);
+    if (l.blocked)
+        clear_black(world, l, l.fade);
+    else if (l.fade > 0.0f && camera != kNullEntity)
+        screen_fade(world, camera, l.fade, true);
     notify(world, "onTeleport", "teleport", origin, kNullEntity,
            Json::array({round_to(point.x, 0.001f), round_to(point.y, 0.001f), round_to(point.z, 0.001f)}));
 }
@@ -148,10 +205,15 @@ void follow_head(Frame& frame, XRLocomotion& l, Entity origin) {
     World& world = frame.ctx.world;
     const World& read = world;
     const Entity camera = xr_head_camera(read, origin);
-    if (camera == kNullEntity) return;
+    if (camera == kNullEntity) {
+        clear_black(world, l, 0.15f);
+        return;
+    }
     const Vec3 at = read.world_position(origin);
     const Quat turn = world_rotation(read, origin);
-    const Vec3 head = turn.conjugate().rotate(read.world_position(camera) - at);
+    // The capsule's numbers are in the origin's units: a scaled origin is a giant or an ant.
+    const Vec3 scale = world_scale(read, origin);
+    const Vec3 head = unscaled(turn.conjugate().rotate(read.world_position(camera) - at), scale);
     {
         const CharacterController3D& body = *read.get<CharacterController3D>(origin);
         const float height = clamp(head.y + 0.1f, body.radius * 2.0f, 3.0f);
@@ -162,7 +224,7 @@ void follow_head(Frame& frame, XRLocomotion& l, Entity origin) {
         }
     }
     const Vec3 before = read.get<CharacterController3D>(origin)->center;
-    const Vec3 follow = turn.rotate(Vec3{head.x - before.x, 0.0f, head.z - before.z});
+    const Vec3 follow = turn.rotate(Vec3{head.x - before.x, 0.0f, head.z - before.z} * scale);
     if (length(follow) < 1e-4f && !l.blocked) return;
     const auto result = frame.ctx.physics.move_character(world, origin, follow);
     if (!result) return;
@@ -171,17 +233,20 @@ void follow_head(Frame& frame, XRLocomotion& l, Entity origin) {
     const Vec3 rest = follow - moved;
     CharacterController3D& body = *world.get<CharacterController3D>(origin);
     bool blocked = false;
-    if (length(rest) > 0.01f && l.wall == XrWall::Push) {
+    if (length(rest) > 0.01f * scale.y && l.wall == XrWall::Push) {
         body.center = {head.x, body.center.y, head.z};
         world.set_world_position(origin, at - rest);
     } else {
-        const Vec3 local = turn.conjugate().rotate(moved);
+        const Vec3 local = unscaled(turn.conjugate().rotate(moved), scale);
         body.center = {before.x + local.x, body.center.y, before.z + local.z};
-        blocked = l.wall == XrWall::Fade && length(rest) > 0.1f;
+        blocked = l.wall == XrWall::Fade && length(rest) > 0.1f * scale.y;
     }
-    if (blocked != l.blocked) {
-        l.blocked = blocked;
-        screen_fade(world, camera, 0.15f, !blocked);
+    if (blocked && !l.blocked) {
+        l.blocked = true;
+        l.darkened = camera;
+        screen_fade(world, camera, 0.15f, false);
+    } else if (!blocked) {
+        clear_black(world, l, 0.15f);
     }
 }
 
@@ -191,6 +256,20 @@ void step_locomotion(Frame& frame) {
     World& world = frame.ctx.world;
     const World& read = world;
     const Entity origin = xr_active_origin(read);
+    // What no longer moves the player lets go of what it was doing to them.
+    for (Entity e : read.entities_with<XRLocomotion>()) {
+        const XRLocomotion& other = *read.get<XRLocomotion>(e);
+        if (e == origin && other.enabled && read.active_in_hierarchy(e)) continue;
+        if (!other.blocked && !other.aiming && !other.aimValid && other.vignetteNow == 0.0f &&
+            other.fallSpeed == 0.0f && other.climbing == kNullEntity)
+            continue;
+        XRLocomotion& stopped = *world.get<XRLocomotion>(e);
+        clear_black(world, stopped, 0.15f);
+        stopped.aiming = false, stopped.aimValid = false;
+        stopped.vignetteNow = 0.0f, stopped.fallSpeed = 0.0f;
+        stopped.climbing = kNullEntity;
+        place_marker(world, stopped);
+    }
     if (origin == kNullEntity || !read.get<XRLocomotion>(origin) || !read.active_in_hierarchy(origin)) return;
     if (!read.get<XRLocomotion>(origin)->enabled) return;
     XRLocomotion& l = *world.get<XRLocomotion>(origin);
@@ -216,7 +295,9 @@ void step_locomotion(Frame& frame) {
     const Vec2 turnStick = stick_of(frame, l.turnHand);
     if (l.turn == XrTurn::Snap) {
         const bool pushed = std::fabs(turnStick.x) > 0.7f && std::fabs(turnStick.y) < 0.5f;
-        if (pushed && !l.turnLatched) {
+        if (l.aiming) {
+            l.turnLatched = true;  // the same stick aims: no turn until it is let go afterwards
+        } else if (pushed && !l.turnLatched) {
             turn_about_head(world, origin, turnStick.x > 0.0f ? -l.snapAngle : l.snapAngle);
             l.turnLatched = true;
         } else if (l.turnLatched && std::fabs(turnStick.x) < 0.3f) {
@@ -243,26 +324,43 @@ void step_locomotion(Frame& frame) {
         aim_arc(frame, l, origin, from, direction);
     } else if (l.aiming) {
         l.aiming = false;
-        if (pointing && pushed < 0.3f && l.aimValid) teleport(frame, l, origin, l.aimPoint, true, l.aimYaw);
+        if (l.teleport && pointing && pushed < 0.3f && l.aimValid) teleport(frame, l, origin, l.aimPoint, true, l.aimYaw);
         l.aimValid = false;
     }
     place_marker(world, l);
 
     // The newest hand on a climbable thing pulls the player.
     const Hand* climbing = nullptr;
-    Vec3 grip{};
+    Entity climber = kNullEntity;
     float newest = 1e30f;
     if (l.climb) {
         for (const auto& [grabber, hand] : frame.hands) {
             const XRGrabber& g = *read.get<XRGrabber>(grabber);
-            if (!hand.present || g.held == kNullEntity || !read.alive(g.held) || g.memory.size() <= memory::kCount)
+            if (!hand.present || !holds(g, g.held) || !read.alive(g.held) || g.memory.size() <= memory::kCount)
                 continue;
             const XRGrabbable* what = read.get<XRGrabbable>(g.held);
             if (!what || what->mode != XrGrabMode::Climb || !is_below(read, grabber, origin)) continue;
-            if (g.memory[memory::kCount] < newest)
-                newest = g.memory[memory::kCount], climbing = &hand, grip = g.heldPosition;
+            if (memory_value(g, memory::kCount) < newest)
+                newest = memory_value(g, memory::kCount), climbing = &hand, climber = grabber;
         }
     }
+    // A turn or a teleport took the hands along (their poses were read before it), and the points they hold with them.
+    const Vec3 nowAt = read.world_position(origin);
+    const Quat nowTurn = world_rotation(read, origin);
+    const bool moved = length(nowAt - startAt) > 1e-6f || !same_turn(nowTurn, startTurn);
+    const auto taken = [&](Vec3 p) {
+        return moved ? nowAt + (nowTurn * startTurn.conjugate()).rotate(p - startAt) : p;
+    };
+    Vec3 handAt{}, grip{};
+    if (climbing) {
+        handAt = taken(climbing->position);
+        const XRGrabber& g = *read.get<XRGrabber>(climber);
+        grip = taken(g.heldPosition);
+        // A hand that only now becomes the one that climbs starts from where it is, not from where it took hold.
+        if (climber != l.climbing && memory_value(g, memory::kCount) > 1.5f) grip = handAt;
+        if (length(grip - g.heldPosition) > 0.0f) world.get<XRGrabber>(climber)->heldPosition = grip;
+    }
+    if (l.climbing != climber) l.climbing = climber;
 
     const bool hasBody = read.get<CharacterController3D>(origin) != nullptr;
     if (hasBody) follow_head(frame, l, origin);
@@ -271,8 +369,8 @@ void step_locomotion(Frame& frame) {
     l.moveBy = {};
     Vec3 walked{};
     if (climbing) {
-        delta += grip - climbing->position;
-        walked = grip - climbing->position;
+        delta += grip - handAt;
+        walked = grip - handAt;
         l.fallSpeed = 0.0f;
     } else if (l.move == XrMove::Smooth) {
         const Vec2 stick = stick_of(frame, l.moveHand);
@@ -311,7 +409,7 @@ void step_locomotion(Frame& frame) {
     frame.carried = walked * (1.0f / dt);
 
     if (length(read.world_position(origin) - startAt) > 1e-6f ||
-        std::fabs(dot(world_rotation(read, origin), startTurn)) < 1.0f - 1e-7f) {
+        !same_turn(world_rotation(read, origin), startTurn)) {
         if (frame.ctx.replaceTracked) frame.ctx.replaceTracked();
         read_hands(frame);
     }

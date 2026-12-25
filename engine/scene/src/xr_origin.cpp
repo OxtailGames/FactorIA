@@ -6,6 +6,7 @@
 #include "fa/scene/follow_camera.h"
 #include "fa/scene/mesh_store.h"
 #include "fa/scene/world.h"
+#include "fa/scene/xr_interaction.h"
 
 namespace fa {
 
@@ -109,6 +110,17 @@ std::vector<XrOriginProblem> xr_origin_problems(const World& world) {
                          ? "Add an entity with an XROrigin and make this one its child."
                          : "Make it a child of '" + world.id_of(origin) + "', the scene's XROrigin."});
         }
+    }
+    // Lists written as something else: the kit reads them as "nothing matches", never as "anything does".
+    for (Entity e : world.entities()) {
+        const XRSocket* socket = world.get<XRSocket>(e);
+        if (socket && !socket->tags.is_null() && !socket->tags.is_array())
+            out.push_back({world.id_of(e), "XRSocket.tags is not a list, so the socket takes nothing",
+                           "Write the tags as a list, e.g. [\"ammo\"]; [] takes any grabbable."});
+        const XRLocomotion* mover = world.get<XRLocomotion>(e);
+        if (mover && !mover->teleportTags.is_null() && !mover->teleportTags.is_array())
+            out.push_back({world.id_of(e), "XRLocomotion.teleportTags is not a list, so nothing can be landed on",
+                           "Write the tags as a list, e.g. [\"ground\"]; [] allows every surface."});
     }
     if (!world.any<XROrigin>()) return out;
     const Entity active = xr_active_origin(world);

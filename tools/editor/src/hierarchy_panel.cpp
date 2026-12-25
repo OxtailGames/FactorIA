@@ -204,7 +204,8 @@ void Editor::hierarchy_interaction_menu(const std::string& parentId) {
     };
     static constexpr Ready kReady[] = {
         {"XR player", "player",
-         R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{}},"children":[
+         R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
+             "CharacterController3D":{"radius":0.25,"height":1.7,"center":[0,0.85,0]}},"children":[
              {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
              {"name":"Right hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
              {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},

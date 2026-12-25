@@ -18,6 +18,25 @@ Quat world_rotation(const World& world, Entity e) {
     return normalize(q);
 }
 
+Vec3 world_scale(const World& world, Entity e) {
+    const Mat4 m = world.world_matrix(e);
+    return {length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})), length(m.transform_dir({0, 0, 1}))};
+}
+
+bool same_turn(Quat a, Quat b) {
+    const float sign = dot(a, b) < 0.0f ? -1.0f : 1.0f;
+    return std::fabs(a.x - sign * b.x) <= 2e-6f && std::fabs(a.y - sign * b.y) <= 2e-6f &&
+           std::fabs(a.z - sign * b.z) <= 2e-6f && std::fabs(a.w - sign * b.w) <= 2e-6f;
+}
+
+Entity body_of(const World& world, Entity e) {
+    for (Entity p = e; p != kNullEntity; p = world.parent(p))
+        if (world.get<CharacterController3D>(p)) return p;
+    for (Entity p = e; p != kNullEntity; p = world.parent(p))
+        if (world.get<XROrigin>(p)) return p;
+    return e;
+}
+
 void set_world_rotation(World& world, Entity e, Quat rotation) {
     Transform* t = world.get<Transform>(e);
     if (!t) return;
@@ -28,7 +47,7 @@ void set_world_rotation(World& world, Entity e, Quat rotation) {
 
 void set_world_pose(World& world, Entity e, Vec3 position, Quat rotation) {
     if (length(world.world_position(e) - position) > 1e-6f) world.set_world_position(e, position);
-    if (std::fabs(dot(world_rotation(world, e), rotation)) < 1.0f - 1e-7f) set_world_rotation(world, e, rotation);
+    if (!same_turn(world_rotation(world, e), rotation)) set_world_rotation(world, e, rotation);
 }
 
 namespace {
@@ -37,9 +56,7 @@ namespace {
 bool shape_of(const World& world, Entity e, Vec3& centre, Vec3& half, Quat& turn, float& round) {
     const Collider3D* c = world.get<Collider3D>(e);
     if (!c) return false;
-    const Mat4 m = world.world_matrix(e);
-    const Vec3 scale{length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})),
-                     length(m.transform_dir({0, 0, 1}))};
+    const Vec3 scale = world_scale(world, e);
     turn = world_rotation(world, e);
     centre = world.world_position(e) + turn.rotate(c->offset * scale);
     round = 0.0f;

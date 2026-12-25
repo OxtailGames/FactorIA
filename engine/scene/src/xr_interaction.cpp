@@ -36,7 +36,7 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field(
             "strength", &XRGrabber::strength,
             "Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, "
-            "one too heavy is not lifted.")
+            "one too heavy is not lifted and barely changes its motion when thrown.")
         .range(0, 100000)
         .field("torque", &XRGrabber::torque, "Torque of the hand on a body it holds, newton metres.")
         .range(0, 100000)
@@ -55,6 +55,10 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("heldRotation", &XRGrabber::heldRotation, "How the held thing is turned in the hand's frame, degrees.")
         .read_only()
         .field("memory", &XRGrabber::memory, "Working numbers of the hold, kept for snapshots and saves.")
+        .read_only()
+        .field("released", &XRGrabber::released,
+               "A thing just let go that still overlaps the player's body: the two pass through each other until "
+               "they part.")
         .read_only()
         .field("give", &XRGrabber::give, "Write an entity here to put it in this grabber at the next step.")
         .field("drop", &XRGrabber::drop, "Write true to let go at the next step (no throw).")
@@ -88,13 +92,18 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .enum_field("secondHand", &XRGrabbable::secondHand, {"handOver", "steer", "scale", "none"},
                     "What a second hand does: takes it over, steers it (rifle, bat, wheel: the first hand holds, the "
                     "line between the hands turns it), scales it by the distance of the hands, or nothing.")
-        .field("minScale", &XRGrabbable::minScale, "Smallest scale two hands can give, times the scale it had.")
+        .field("minScale", &XRGrabbable::minScale,
+               "Smallest scale two hands can give, times the scale it had before they first scaled it.")
         .range(0.01f, 1000)
-        .field("maxScale", &XRGrabbable::maxScale, "Largest scale two hands can give, times the scale it had.")
+        .field("maxScale", &XRGrabbable::maxScale,
+               "Largest scale two hands can give, times the scale it had before they first scaled it.")
         .range(0.01f, 1000)
         .field("throwScale", &XRGrabbable::throwScale, "Speed of a throw of this thing, times the grabber's.")
         .range(0, 10)
-        .field("highlight", &XRGrabbable::highlight, "Draw it lighter while a hand could take it.");
+        .field("highlight", &XRGrabbable::highlight, "Draw it lighter while a hand could take it.")
+        .field("originalScale", &XRGrabbable::originalScale,
+               "Transform.scale.x before two hands first scaled it, which minScale and maxScale are times (0 = never).")
+        .read_only();
 
     r.add<XRSocket>(
          "XRSocket",
@@ -104,7 +113,7 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("enabled", &XRSocket::enabled, "False = takes nothing and lets go of what it has.")
         .field("radius", &XRSocket::radius, "How close the thing's origin has to come, metres.")
         .range(0, 100)
-        .field("tags", &XRSocket::tags, "Takes only things with one of these tags, e.g. [\"ammo\"]. [] = any.")
+        .field("tags", &XRSocket::tags, "Takes only things with one of these tags, e.g. [\"ammo\"]. [] = any; not a list = none.")
         .field("layer", &XRSocket::layer, "Takes only things whose Collider3D.layer is this number. -1 = any.")
         .range(-1, 31)
         .field("only", &XRSocket::only, "Takes only this thing (the one key of this lock). Empty = any.")
@@ -119,6 +128,9 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("fromPosition", &XRSocket::fromPosition, "Where the thing entered, for the move into place.")
         .read_only()
         .field("fromRotation", &XRSocket::fromRotation, "How it was turned when it entered, degrees.")
+        .read_only()
+        .field("captured", &XRSocket::captured,
+               "The thing fromPosition was taken from: a `holds` written by a script moves in from where it is.")
         .read_only();
 
     r.add<XRMechanism>(
@@ -133,7 +145,8 @@ void register_xr_interaction_components(TypeRegistry& r) {
                     "settles on a step when let go.")
         .field("value", &XRMechanism::value,
                "0 at the joint's lowerLimit, 1 at its upperLimit (without limits: turns for a hinge, metres for a "
-               "slider). Write it to move the mechanism there.")
+               "slider). Write it to move the mechanism there; -1 before the first step = it starts where the joint "
+               "is.")
         .field("steps", &XRMechanism::steps, "Number of positions (2 or more) for `step`; 0 = continuous.")
         .range(0, 10000)
         .field("returns", &XRMechanism::returns, "True = goes back to `rest` when nothing holds it (a button does).")
@@ -148,7 +161,8 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .range(0, 1000)
         .field("pressAt", &XRMechanism::pressAt, "value at which `pressed` becomes true.")
         .range(0, 1)
-        .field("releaseAt", &XRMechanism::releaseAt, "value at which `pressed` becomes false again (below pressAt).")
+        .field("releaseAt", &XRMechanism::releaseAt,
+               "value at which `pressed` becomes false again (below pressAt; above it, it counts as pressAt).")
         .range(0, 1)
         .field("tick", &XRMechanism::tick, "A buzz in the hand every this much value, when steps is 0 (0 = none).")
         .range(0, 100)
@@ -163,6 +177,8 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("target", &XRMechanism::target, "Where a written value drives it.")
         .read_only()
         .field("driving", &XRMechanism::driving, "True while a written value is moving it.")
+        .read_only()
+        .field("motorOn", &XRMechanism::motorOn, "The engine drives the joint's motor.")
         .read_only();
 
     r.add<XRLocomotion>(
@@ -187,7 +203,7 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .range(0, 90)
         .field("teleportMask", &XRLocomotion::teleportMask,
                "Land only on colliders of these layers (a bit mask, like Collider3D.mask). -1 = any.")
-        .field("teleportTags", &XRLocomotion::teleportTags, "Land only on entities with one of these tags. [] = any.")
+        .field("teleportTags", &XRLocomotion::teleportTags, "Land only on entities with one of these tags. [] = any; not a list = nowhere.")
         .field("navMesh", &XRLocomotion::navMesh, "Land only where the navigation mesh has a path to.")
         .field("fade", &XRLocomotion::fade, "Seconds of fade from black after a teleport (0 = none).")
         .range(0, 5)
@@ -228,6 +244,13 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("blocked", &XRLocomotion::blocked, "The head is past a wall the body cannot cross.")
         .read_only()
         .field("vignetteNow", &XRLocomotion::vignetteNow, "The vignette drawn now, 0..1.")
+        .read_only()
+        .field("darkened", &XRLocomotion::darkened, "The camera faded to black while blocked.")
+        .read_only()
+        .field("climbing", &XRLocomotion::climbing, "The grabber that climbs now.")
+        .read_only()
+        .field("navWarned", &XRLocomotion::navWarned, "The missing navigation mesh was reported.")
+        .runtime_only()
         .read_only();
 }
 

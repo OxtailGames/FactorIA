@@ -1508,8 +1508,11 @@
   const HOOK_ARGS = { onStart: 0, onEnable: 0, onDisable: 0, onUpdate: 1, onFixedUpdate: 1, onLateUpdate: 1, onDestroy: 0,
     onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3,
     onHover: 2, onGrab: 1, onRelease: 1, onSocket: 1, onUnsocket: 1, onValue: 2, onPress: 2, onTeleport: 2 };
+  // The hooks of the XR interaction kit: without their `on` they are everyday method names (press(), value(), grab()).
+  const XR_HOOKS = ["onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress", "onTeleport"];
   // Methods that were meant to be hooks but are never called: a hook without its `on` (update, fixedUpdate, Start) or a
-  // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook.
+  // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook,
+  // and the XR hooks are only looked for among names that start with `on`.
   // `factoria validate`: the same, plus the fields that shadow a Behaviour member (needs a throw-away instance).
   function checkHooks(Cls) {
     if (!isBehaviourClass(Cls)) return [];
@@ -1526,7 +1529,7 @@
     for (const m of Object.getOwnPropertyNames(Cls.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(Cls.prototype, m).value;
       if (HOOKS.includes(m) || typeof fn !== "function") continue;
-      const bare = HOOKS.find((h) => h.toLowerCase() === "on" + m.toLowerCase());
+      const bare = HOOKS.find((h) => !XR_HOOKS.includes(h) && h.toLowerCase() === "on" + m.toLowerCase());
       const hook = bare || (/^on/i.test(m) ? closest(m, HOOKS) : "");
       // A hook-without-`on` is only a lookalike when it takes no more arguments than the hook: start(seconds) is a method of
       // the game (onStart takes none), update(dt) is a misspelt onUpdate(dt).
@@ -2992,7 +2995,10 @@
       const e = xrMover("calibrate(eyeHeight)");
       const origin = e.get("XROrigin"), head = N.xrPose(0);
       if (origin === null || head === null) return false;
-      const offset = origin.heightOffset + eyeHeight - (head.position.y - e.worldPosition.y);
+      // heightOffset is in the player's own metres: a scaled origin (a giant, an ant) measures them differently.
+      let scale = 1;
+      for (let p = e; p !== null; p = p.parent) scale *= Math.abs(p.get("Transform")?.scale.y ?? 1);
+      const offset = origin.heightOffset + eyeHeight - (head.position.y - e.worldPosition.y) / (scale || 1);
       origin.heightOffset = Math.round(Math.min(3, Math.max(-3, offset)) * 1000) / 1000;
       return true;
     },

@@ -461,8 +461,9 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     const bool anyFlash = world.feel().any_flash();
     // What a free hand points at or touches (XRGrabber.hovered, XRGrabbable.highlight) is drawn a little lighter.
     std::vector<Entity> hovered;
-    world.each<XRGrabber>([&](Entity, const XRGrabber& g) {
+    world.each<XRGrabber>([&](Entity e, const XRGrabber& g) {
         if (g.hovered == kNullEntity || g.held != kNullEntity || !world.alive(g.hovered)) return;
+        if (!g.enabled || !world.active_in_hierarchy(e)) return;
         if (const XRGrabbable* what = std::as_const(world).get<XRGrabbable>(g.hovered); what && what->highlight)
             hovered.push_back(g.hovered);
     });

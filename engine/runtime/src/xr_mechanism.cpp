@@ -10,18 +10,16 @@
 namespace fa::xrkit {
 namespace {
 
-float wrapped(float degreesDelta) {
-    while (degreesDelta > 180.0f) degreesDelta -= 360.0f;
-    while (degreesDelta < -180.0f) degreesDelta += 360.0f;
-    return degreesDelta;
-}
+float wrapped(float degreesDelta) { return std::remainder(degreesDelta, 360.0f); }
 
 // Where the hand is along the joint: an angle about a hinge's axis, a distance along a slider's.
 float along(const Physics::JointFrame3D& joint, Vec3 hand) {
     const Vec3 p = hand - joint.connectedAnchor;  // the point that stays where it is
     const Vec3 axis = joint.referenceAxis;
     if (joint.type == JointType3D::Slider) return dot(p, axis);
-    const Vec3 u = normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
+    // Angle 0 of the joint turns with the body it hangs from, so a hinge on a vehicle reads the same as it turns.
+    const Vec3 u = length(joint.zero) > 0.5f ? joint.zero : normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0}
+                                                                                            : Vec3{1, 0, 0}));
     const Vec3 v = cross(axis, u);
     return degrees(det::atan2(dot(p, v), dot(p, u)));
 }
@@ -37,7 +35,17 @@ void step_mechanisms(Frame& frame) {
     std::sort(all.begin(), all.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
     for (Entity e : all) {
         const XRMechanism& now = *read.get<XRMechanism>(e);
-        if (!now.enabled || !read.active_in_hierarchy(e)) continue;
+        if (!now.enabled || !read.active_in_hierarchy(e)) {
+            if (!now.motorOn) continue;  // switched off: the motor stops once, friction stays
+            if (read.get<Joint3D>(e)) {
+                const float friction = now.friction;
+                Joint3D& motor = *world.get<Joint3D>(e);
+                motor.motorSpeed = 0.0f;
+                motor.maxMotorTorque = friction;
+            }
+            world.get<XRMechanism>(e)->motorOn = false;
+            continue;
+        }
         const std::optional<Physics::JointFrame3D> joint = frame.ctx.physics.joint_frame3d(read, e);
         const bool hinge = joint && joint->type == JointType3D::Hinge;
         if (!joint || (!hinge && joint->type != JointType3D::Slider) || !read.get<Joint3D>(e)) continue;
@@ -50,7 +58,7 @@ void step_mechanisms(Frame& frame) {
 
         // Someone else wrote `value` (a script, a command, the scene file at the first step): go there.
         const bool first = m.shown == -1000.0f;
-        if (first ? m.value != 0.0f : m.value != m.shown) {
+        if (first ? m.value != -1.0f : m.value != m.shown) {
             m.target = joint->useLimits ? clamp(m.value, 0.0f, 1.0f) : m.value;
             m.driving = true;
         }
@@ -61,7 +69,7 @@ void step_mechanisms(Frame& frame) {
         bool pressed = false;
         for (const auto& [grabber, hand] : frame.hands) {
             const XRGrabber& g = *read.get<XRGrabber>(grabber);
-            if (g.held == e && hand.present) {
+            if (holds(g, e) && hand.present) {
                 touching.emplace_back(grabber, hand.side);
                 if (button) {  // taken by the ray: used
                     pressed = true;
@@ -71,15 +79,16 @@ void step_mechanisms(Frame& frame) {
                     if (mine.memory.size() > memory::kJointOffset) {
                         const float at = along(*joint, hand.position);
                         float turned = at;
-                        if (static_cast<int>(mine.memory[memory::kFlags]) & memory::kFresh) {
+                        const int flags = grabber_flags(g);
+                        if (flags & memory::kFresh) {
                             mine.memory[memory::kJointOffset] = x - at;
-                            mine.memory[memory::kFlags] =
-                                static_cast<float>(static_cast<int>(mine.memory[memory::kFlags]) & ~memory::kFresh);
+                            mine.memory[memory::kFlags] = static_cast<float>(flags & ~memory::kFresh);
                         } else if (hinge) {
-                            turned = mine.memory[memory::kScale] + wrapped(at - mine.memory[memory::kScale]);
+                            const float before = memory_value(g, memory::kScale);
+                            turned = before + wrapped(at - before);
                         }
                         mine.memory[memory::kScale] = turned;
-                        wanted += turned + mine.memory[memory::kJointOffset];
+                        wanted += turned + memory_value(g, memory::kJointOffset);
                         ++holding;
                     }
                 }
@@ -139,6 +148,7 @@ void step_mechanisms(Frame& frame) {
                 motor.motorSpeed = speed;
                 motor.maxMotorTorque = force;
             }
+            if (!m.motorOn) m.motorOn = true;
         }
 
         // The value moves in steps of its own: a joint at rest trembles below what is shown.
@@ -162,7 +172,8 @@ void step_mechanisms(Frame& frame) {
             notify(world, "onValue", "value", e, kNullEntity, static_cast<double>(value));
             if (ticked) feel(m.haptics);
         }
-        const bool isPressed = m.pressed ? value > m.releaseAt : value >= m.pressAt;
+        // (a releaseAt above pressAt counts as pressAt: it must not press and release in turns)
+        const bool isPressed = value >= m.pressAt || (m.pressed && value > m.releaseAt);
         if (isPressed != m.pressed) {
             m.pressed = isPressed;
             notify(world, "onPress", "press", e, touching.empty() ? kNullEntity : touching.front().first, isPressed);

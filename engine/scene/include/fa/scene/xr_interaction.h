@@ -40,6 +40,7 @@ struct XRGrabber {
     Vec3 heldPosition{0, 0, 0};
     Vec3 heldRotation{0, 0, 0};
     ArrayF32 memory;  // the engine's working numbers for the hold (two hands, the throw, the button's edge)
+    Entity released = kNullEntity;  // just let go and still inside the holder's body: they pass until they part
     // Requests of scripts, taken at the next step.
     Entity give = kNullEntity;
     bool drop = false;
@@ -66,6 +67,7 @@ struct XRGrabbable {
     float maxScale = 4.0f;
     float throwScale = 1.0f;
     bool highlight = true;
+    float originalScale = 0.0f;  // the engine's: Transform.scale.x before two hands first scaled it (0 = never)
 };
 
 struct XRSocket {
@@ -81,6 +83,7 @@ struct XRSocket {
     float progress = 0.0f;  // 0..1: how far the snap is
     Vec3 fromPosition{0, 0, 0};
     Vec3 fromRotation{0, 0, 0};
+    Entity captured = kNullEntity;  // the thing `from*` were taken from; another one in `holds` was written
 };
 
 enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, Dial };
@@ -88,7 +91,7 @@ enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, 
 struct XRMechanism {
     bool enabled = true;
     XrMechanismKind kind = XrMechanismKind::Lever;
-    float value = 0.0f;
+    float value = -1.0f;  // -1 before the first step = where the joint is
     std::int32_t steps = 0;
     bool returns = false;
     float rest = 0.0f;
@@ -105,6 +108,7 @@ struct XRMechanism {
     float shown = -1000.0f;
     float target = 0.0f;
     bool driving = false;
+    bool motorOn = false;  // the engine drives the joint's motor, which it stops when the mechanism is switched off
 };
 
 enum class XrMove : std::int32_t { None, Smooth };
@@ -151,7 +155,13 @@ struct XRLocomotion {
     float fallSpeed = 0.0f;
     bool blocked = false;  // the head is past a wall the body could not follow through
     float vignetteNow = 0.0f;
+    Entity darkened = kNullEntity;  // the camera faded to black while blocked
+    Entity climbing = kNullEntity;  // the grabber that climbs now
+    bool navWarned = false;
 };
+
+// Where XRGrabber.memory keeps the world point the hand asked for last (3 floats): the floating origin moves it.
+inline constexpr std::size_t kXrGrabberWorldPoint = 6;
 
 // The headset hand of a grabber (0 left, 1 right): said, or the one of the XRHand or XRTracked on it or above it; -1 none.
 int xr_grabber_side(const World& world, Entity entity, const XRGrabber& grabber);

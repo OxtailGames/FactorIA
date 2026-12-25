@@ -20,7 +20,8 @@ bool fits(const World& world, const XRSocket& s, Entity socket, Entity thing) {
         const Collider3D* c = world.get<Collider3D>(thing);
         if (!c || c->layer != s.layer) return false;
     }
-    if (!s.tags.is_array() || s.tags.empty()) return true;
+    if (s.tags.is_null() || (s.tags.is_array() && s.tags.empty())) return true;
+    if (!s.tags.is_array()) return false;  // factoria validate says so
     for (const Json& tag : s.tags)
         if (tag.is_string() && world.has_tag(thing, tag.get<std::string>())) return true;
     return false;
@@ -28,13 +29,14 @@ bool fits(const World& world, const XRSocket& s, Entity socket, Entity thing) {
 
 bool held_by_any(const World& world, Entity thing) {
     for (Entity e : world.entities_with<XRGrabber>())
-        if (world.get<XRGrabber>(e)->held == thing) return true;
+        if (holds(*world.get<XRGrabber>(e), thing)) return true;
     return false;
 }
 
 void empty_socket(World& world, Entity socket, XRSocket& s) {
     const Entity thing = s.holds;
     s.holds = kNullEntity;
+    s.captured = kNullEntity;
     s.progress = 0.0f;
     if (!world.alive(thing)) return;
     notify(world, "onUnsocket", "unsocket", socket, thing);
@@ -46,7 +48,32 @@ void show_preview(World& world, Entity preview, bool on) {
     if (std::as_const(world).info(preview).active != on) world.unedited([&] { world.set_active(preview, on); });
 }
 
+// What is in a socket passes through whatever carries the socket (a gun's magazine and the gun, a belt's knife and
+// the player) and through who holds that: they would push each other apart for ever.
+void pass_carriers(Frame& frame, Entity socket, Entity thing) {
+    const World& world = frame.ctx.world;
+    int budget = 32;
+    for (Entity p = socket; p != kNullEntity && budget > 0; --budget) {
+        if (p != thing && (world.get<RigidBody3D>(p) || world.get<Collider3D>(p) || world.get<CharacterController3D>(p)))
+            frame.ignored.emplace_back(p, thing);
+        for (Entity g : world.entities_with<XRGrabber>())
+            if (holds(*world.get<XRGrabber>(g), p)) frame.ignored.emplace_back(body_of(world, g), thing);
+        Entity next = world.parent(p);
+        for (Entity other : world.entities_with<XRSocket>())  // p may itself sit in a socket (a gun in a holster)
+            if (other != socket && world.get<XRSocket>(other)->holds == p) next = other;
+        p = next;
+    }
+}
+
 }  // namespace
+
+bool kept_by_socket(const World& world, Entity thing) {
+    for (Entity e : world.entities_with<XRSocket>()) {
+        const XRSocket& s = *world.get<XRSocket>(e);
+        if (thing != kNullEntity && s.holds == thing && s.locked && s.enabled) return true;
+    }
+    return false;
+}
 
 bool take_from_socket(World& world, Entity thing) {
     for (Entity e : sockets_of(world)) {
@@ -71,6 +98,7 @@ void step_sockets(Frame& frame) {
         const XRSocket& s = *read.get<XRSocket>(socket);
         const bool usable = s.enabled && read.active_in_hierarchy(socket);
         const Vec3 place = read.world_position(socket);
+        if (s.holds == kNullEntity && s.captured != kNullEntity) world.get<XRSocket>(socket)->captured = kNullEntity;
         if (s.holds != kNullEntity) {
             const Entity thing = s.holds;
             if (!read.alive(thing) || !usable || held_by_any(read, thing)) {
@@ -78,6 +106,12 @@ void step_sockets(Frame& frame) {
                 continue;
             }
             XRSocket& mine = *world.get<XRSocket>(socket);
+            if (mine.captured != thing) {  // `holds` was written: it comes from where it is now
+                mine.captured = thing;
+                mine.progress = 0.0f;
+                mine.fromPosition = read.world_position(thing);
+                mine.fromRotation = world_rotation(read, thing).to_euler_deg();
+            }
             const float next = mine.snapTime > 0.0f ? std::min(mine.progress + dt / mine.snapTime, 1.0f) : 1.0f;
             if (next != mine.progress) mine.progress = next;
             const Vec3 at = lerp(mine.fromPosition, place, next);
@@ -89,8 +123,7 @@ void step_sockets(Frame& frame) {
                 moved.velocity = still;
                 moved.angularVelocity = {};
             }
-            for (Entity p = socket; p != kNullEntity; p = read.parent(p))
-                if (read.get<CharacterController3D>(p)) frame.ignored.emplace_back(p, thing);
+            pass_carriers(frame, socket, thing);
             show_preview(world, mine.preview, false);
             continue;
         }
@@ -116,6 +149,7 @@ void step_sockets(Frame& frame) {
         if (nearest == kNullEntity) continue;
         XRSocket& mine = *world.get<XRSocket>(socket);
         mine.holds = nearest;
+        mine.captured = nearest;
         mine.progress = 0.0f;
         mine.fromPosition = read.world_position(nearest);
         mine.fromRotation = world_rotation(read, nearest).to_euler_deg();
