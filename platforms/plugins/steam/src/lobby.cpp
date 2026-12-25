@@ -26,8 +26,12 @@ constexpr std::size_t kNameBytes = 64, kDataBytes = 2048, kMemberDataBytes = 512
 constexpr std::size_t kInviteBytes = 128, kJoinBytes = 1024;
 constexpr int kMaxPlayers = 64, kDefaultPlayers = 8, kMaxListed = 50;
 constexpr std::size_t kMaxWaiting = 64, kMaxKicked = 64, kMaxHandles = 4096;
-constexpr auto kSteamWait = std::chrono::seconds(15);  // a call result Steam never gives
-constexpr auto kKickTime = std::chrono::seconds(60);
+#ifndef FA_STEAM_KICK_SECONDS
+#define FA_STEAM_KICK_SECONDS 60  // the tests build the plugin with a shorter one
+#endif
+// A call result Steam never gives: under the 10 s the engine waits for an answer, so that the game hears the plugin's.
+constexpr auto kSteamWait = std::chrono::seconds(8);
+constexpr auto kKickTime = std::chrono::seconds(FA_STEAM_KICK_SECONDS);
 constexpr const char* kCodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 constexpr const char* kConnectPrefix = "+connect_lobby ";
 
@@ -278,6 +282,25 @@ void left(const char* reason) {
 
 void remember(const Json& lobby) { state().sent = lobby.dump(); }
 
+// Only the owner can let a player who was put out come in again: who becomes it takes over the ids it has no time for.
+void adopt_kicks() {
+    Lobbies& st = state();
+    if (owner_of(st.lobby) != backend().selfId) return;
+    const std::string ids = lobby_data(st.lobby, "fa_kicked");
+    u64 id = 0;
+    for (std::size_t i = 0; i <= ids.size() && i <= kMaxKicked * 11; ++i) {
+        if (i < ids.size() && ids[i] >= '0' && ids[i] <= '9') {
+            if (id <= 0xFFFFFFFFull) id = id * 10 + static_cast<u64>(ids[i] - '0');
+            continue;
+        }
+        const bool known =
+            std::any_of(st.kicks.begin(), st.kicks.end(), [id](const Kick& k) { return k.member == id; });
+        if (id != 0 && id <= 0xFFFFFFFFull && !known && st.kicks.size() < kMaxKicked)
+            st.kicks.push_back({static_cast<u32>(id), Clock::now() + kKickTime});
+        id = 0;
+    }
+}
+
 // The lobby's data or members changed: the game is told, or taken into the game, or out.
 void changed() {
     Lobbies& st = state();
@@ -294,6 +317,7 @@ void changed() {
         return;
     }
     if (is_kicked(st.lobby, backend().selfId)) return left("kicked");
+    adopt_kicks();
     const Json lobby = snapshot(st.lobby);
     if (lobby.dump() == st.sent) return;
     remember(lobby);
@@ -320,14 +344,29 @@ void set_data(u64 lobby, const Json& data) {
     for (const auto& m : data.members()) set_lobby_data(lobby, "fa_d_" + m.first, m.second.dump());
 }
 
-// "" when the player and memberData of `message` can be used; they become this player's.
-bool take_player(const Json& message, Json& name, Json& data) {
+// The object `key` of `message` ({} without one) as the lobby's or a member's data: false, and nothing is to change, when
+// it does not fit in `most` bytes or is not flat.
+bool take_data(const Json& message, const char* key, std::size_t most, Json& out) {
+    const Json* v = message.find(key);
+    out = Json::object();
+    if (!v || !v->is_object() || v->members().empty()) return true;
+    out = flat_data(v->dump(), most);
+    return !out.members().empty();
+}
+
+std::string data_refusal(const char* key, std::size_t most) {
+    return std::string(key) + ": it is an object of up to " + std::to_string(kDataKeys) +
+           " strings, numbers and booleans, at most " + std::to_string(most) + " bytes as JSON";
+}
+
+// "" when the player and memberData of `message` can be used (they become this player's), or what is wrong.
+std::string take_player(const Json& message, Json& name, Json& data) {
     const Json* player = message.find("player");
-    if (player && (!player->is_string() || !good_text(player->str(), kNameBytes))) return false;
+    if (player && (!player->is_string() || !good_text(player->str(), kNameBytes)))
+        return "player has 1 to 64 bytes, without control characters";
     name = player ? *player : Json("Player");
-    const Json* own = message.find("memberData");
-    data = own && own->is_object() ? flat_data(own->dump(), kMemberDataBytes) : Json::object();
-    return true;
+    return take_data(message, "memberData", kMemberDataBytes, data) ? std::string()
+                                                                    : data_refusal("memberData", kMemberDataBytes);
 }
 
 // This player is in `lobby` now (the one before is left).
@@ -504,11 +543,6 @@ std::vector<std::pair<std::string, std::string>> filters_of(const Json& data) {
     return out;
 }
 
-Json object_of(const Json& message, const char* key) {
-    const Json* v = message.find(key);
-    return v && v->is_object() ? flat_data(v->dump(), kDataBytes) : Json::object();
-}
-
 // The next of a quick match's candidates, and a lobby of its own when none lets the player in.
 void quick_next(std::vector<u64> candidates, std::size_t at, const Json& player, const Json& own, const Json& data,
                 int players) {
@@ -533,9 +567,8 @@ void quick_next(std::vector<u64> candidates, std::size_t at, const Json& player,
         });
 }
 
-void quick(const Json& message, const Json& player, const Json& own) {
+void quick(const Json& message, const Json& data, const Json& player, const Json& own) {
     Lobbies& st = state();
-    const Json data = object_of(message, "data");
     const int players = number_of(message, "players", 0, 0, kMaxPlayers);
     // Already where a quick match would put it.
     if (st.lobby != 0 && lobby_data(st.lobby, "fa_public") != "0" && (players == 0 || limit_of(st.lobby) == players)) {
@@ -560,17 +593,19 @@ void quick(const Json& message, const Json& player, const Json& own) {
 
 void enter_op(const std::string& op, const Json& message) {
     Lobbies& st = state();
-    Json player, own;
-    if (!take_player(message, player, own)) return bad("player has 1 to 64 bytes, without control characters");
+    Json player, own, data;
+    if (const std::string wrong = take_player(message, player, own); !wrong.empty()) return bad(wrong);
+    if ((op == "create" || op == "quick") && !take_data(message, "data", kDataBytes, data))
+        return bad(data_refusal("data", kDataBytes));
     if (op == "create") {
         const Json* name = message.find("name");
         if (name && (!name->is_string() || !good_text(name->str(), kNameBytes)))
             return bad("name has 1 to 64 bytes, without control characters");
         const Json* listed = message.find("public");
         return create(name ? *name : Json("Lobby"), number_of(message, "maxPlayers", kDefaultPlayers, 1, kMaxPlayers),
-                      !listed || listed->boolean(), object_of(message, "data"), player, own, Json::object());
+                      !listed || listed->boolean(), data, player, own, Json::object());
     }
-    if (op == "quick") return quick(message, player, own);
+    if (op == "quick") return quick(message, data, player, own);
     // join: by invitation, by the id of a list, or by code.
     if (message.find("invite")) {
         const u64 lobby = lobby_of_invite(message.string_or("invite"));
@@ -600,7 +635,9 @@ void enter_op(const std::string& op, const Json& message) {
 }
 
 void list(const Json& message) {
-    auto filters = filters_of(object_of(message, "filter"));
+    Json filter;
+    if (!take_data(message, "filter", kDataBytes, filter)) return bad(data_refusal("filter", kDataBytes));
+    auto filters = filters_of(filter);
     search(std::move(filters), number_of(message, "limit", kMaxListed, 1, kMaxListed),
            [](const std::vector<u64>& found) {
                Json lobbies = Json::array();
@@ -667,8 +704,10 @@ void in_lobby_op(const std::string& op, const Json& message) {
         const Json* name = message.find("name");
         if (name && (!name->is_string() || !good_text(name->str(), kNameBytes)))
             return bad("name has 1 to 64 bytes, without control characters");
+        Json data;
+        if (!take_data(message, "data", kDataBytes, data)) return bad(data_refusal("data", kDataBytes));
         if (name) set_lobby_data(st.lobby, "fa_name", name->str());
-        if (message.find("data")) set_data(st.lobby, object_of(message, "data"));
+        if (message.find("data")) set_data(st.lobby, data);
         if (const Json* listed = message.find("public")) {
             set_lobby_data(st.lobby, "fa_public", listed->boolean() ? "1" : "0");
             steam().SteamAPI_ISteamMatchmaking_SetLobbyType(matchmaking(), st.lobby, listed->boolean() ? 2 : 3);
@@ -680,9 +719,10 @@ void in_lobby_op(const std::string& op, const Json& message) {
         const Json* name = message.find("name");
         if (name && (!name->is_string() || !good_text(name->str(), kNameBytes)))
             return bad("name has 1 to 64 bytes, without control characters");
+        Json data;
+        if (!take_data(message, "data", kMemberDataBytes, data)) return bad(data_refusal("data", kMemberDataBytes));
         if (name) st.name = name->str();
-        if (const Json* data = message.find("data"))
-            st.data = data->is_object() ? flat_data(data->dump(), kMemberDataBytes) : Json::object();
+        if (message.find("data")) st.data = data;
         if (const Json* ready = message.find("ready")) st.ready = ready->boolean();
         send_member();
         answer(st.rid, Json::object());

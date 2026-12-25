@@ -12,7 +12,8 @@ file(GLOB steam_sources CONFIGURE_DEPENDS ${steam_dir}/src/*.cpp)
 # The plugin, built like the template builds it (CMakeLists.txt there), but not copied into the source tree.
 add_library(fa_steam_plugin SHARED ${steam_sources})
 target_include_directories(fa_steam_plugin PRIVATE ${FA_ROOT}/engine/runtime/include/fa/runtime)
-target_compile_definitions(fa_steam_plugin PRIVATE FA_PLUGIN_NAME=steam)
+# FA_STEAM_KICK_SECONDS: a shorter kick than a game's 60 s, so that a test sees it end.
+target_compile_definitions(fa_steam_plugin PRIVATE FA_PLUGIN_NAME=steam FA_STEAM_KICK_SECONDS=5)
 target_compile_features(fa_steam_plugin PRIVATE cxx_std_17)
 target_link_libraries(fa_steam_plugin PRIVATE ${CMAKE_DL_LIBS} fa_warnings)
 set_target_properties(fa_steam_plugin PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON

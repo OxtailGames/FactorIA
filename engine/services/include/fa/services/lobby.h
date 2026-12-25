@@ -62,6 +62,10 @@ std::string normal_code(std::string_view code);
 bool good_text(std::string_view text, std::size_t maxBytes);
 // The JSON object a message is, or null: too long, not JSON, not an object or nested deeper than a message is.
 Json parse_message(std::span<const u8> bytes, std::size_t maxBytes);
+// The invitation in a game's launch arguments, at argv[at]: "+connect_lobby <id>" (what Steam passes: the invitation is
+// both) or "+net_invite <text>". False when argv[at] is neither flag; else `at` is left on the last argument taken, and
+// `invite` is set when a value follows. The lobby client checks what it says.
+bool launch_invite(int argc, const char* const* argv, int& at, std::string& invite);
 // "" when `join` says one way into a game: {"address": "host:port"} or {"relay": "...", "room": "ABCDEF"}, each with an
 // optional "serverKey" (64 hex digits); else what is wrong with it.
 std::string join_problem(const Json& join);

@@ -10,6 +10,8 @@
 // (a Steam client that hands out no ISteamRemotePlay), "steam exit".
 #include <doctest.h>
 
+#include "../src/json_mini.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -1652,6 +1654,126 @@ TEST_CASE("steam services: invitations arrive, and the ways a lobby ends") {
     CHECK(run(s.engine, "last.netLobby.lobby.owner") == low32(kMe));
     ok(s, "net.lobby.setData({name: 'Mine now'})");
     ok(s, "net.lobby.leave()");
+    expect_clean(s, mock);
+}
+
+TEST_CASE(
+    "steam services: lobby data arrives as the engine measured it, and what does not fit is refused, not emptied") {
+    // The plugin writes JSON as long as the engine does (the short escapes), with numbers that read back as they were.
+    using Written = steam_plugin::Json;
+    CHECK(Written("\n\t\r\b\f\x01").dump() == R"("\n\t\r\b\f\u0001")");
+    CHECK(Written(0.1).dump() == "0.1");
+    for (const double number : {1.0 / 3, 1234567.8912345678, 2.5e-7, 1.7976931348623157e308})
+        CHECK(std::strtod(Written(number).dump().c_str(), nullptr) == number);
+
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    listen(s);
+    ok(s, "net.lobby.create({data: {mode: 'duel'}})");
+    // Near the limits: a line break is 2 bytes of JSON, under the 2048 of a lobby's data and the 512 of a member's.
+    ok(s, "net.lobby.setData({data: {mode: 'duel', motd: '\\n'.repeat(1000)}})");
+    ok(s, "net.lobby.setMember({data: {note: '\\n'.repeat(250)}})");
+    heard(s);
+    CHECK(run(s.engine, "last.netLobby.lobby.data.motd.length") == 1000);
+    CHECK(run(s.engine, "last.netLobby.lobby.data.mode") == "duel");
+    CHECK(run(s.engine, "last.netLobby.lobby.members[0].data.note.length") == 250);
+    CHECK(has(refusal_of(s, "(async () => net.lobby.setData({data: {motd: '\\n'.repeat(1100)}}))()"),
+              "longer than 2048"));
+
+    // The plugin checks for itself (the engine is not asked here): it says so, and nothing of the request changes.
+    PlatformServices& platform = *s.engine.platform_services();
+    const Json before = my_lobby(mock);
+    REQUIRE(platform
+                .lobby_send(Json{
+                    {"op", "setData"}, {"rid", 900}, {"name", "Never"}, {"data", {{"motd", std::string(3000, 'x')}}}})
+                .ok());
+    REQUIRE(
+        platform.lobby_send(Json{{"op", "setMember"}, {"rid", 901}, {"data", {{"note", std::string(600, 'x')}}}}).ok());
+    int refused = 0;
+    for (const Json& answer : platform.take_lobby_messages())
+        if ((answer.value("rid", 0) == 900 || answer.value("rid", 0) == 901) &&
+            answer.value("code", "") == "badRequest")
+            ++refused;
+    CHECK(refused == 2);
+    CHECK(my_lobby(mock)["data"] == before["data"]);
+    CHECK(my_lobby(mock)["memberData"] == before["memberData"]);
+    ok(s, "net.lobby.leave()");
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: who becomes a lobby's owner keeps out who was put out, and lets them in again in time") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    listen(s);
+    const std::string bob = lobby_of_bob(s, mock, "KCK234");
+    ok(s, "net.lobby.join('KCK234')");
+    const std::string alice = std::to_string(low32(kAlice));
+    other(mock, bob, Json{{"data", {{"fa_kicked", alice}}}});
+    other(mock, bob, Json{{"member", {{"steamId", kBob}, {"leaves", true}}}});
+    heard(s);
+    REQUIRE(run(s.engine, "net.lobby.info().lobby.owner") == low32(kMe));
+    CHECK(my_lobby(mock)["data"]["fa_kicked"] == alice);
+    // The tests' plugin keeps a player out for 5 s (FA_STEAM_KICK_SECONDS): then the new owner takes them off the list.
+    const auto kicked = [&mock] { return my_lobby(mock)["data"].value("fa_kicked", std::string()); };
+    for (int i = 0; i < 600 && !kicked().empty(); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        pump(s.engine, 1);
+    }
+    CHECK(kicked().empty());
+    ok(s, "net.lobby.leave()");
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: a call result that comes late leaves no lobby behind") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    const std::string create = "globalThis.made = ''; net.lobby.create().catch((e) => { made = e.message; }); 0";
+    {
+        Session s(game);
+        listen(s);
+        lobby_of_bob(s, mock, "LAT234");
+        ok(s, "net.lobby.create()");
+        // The game leaves while Steam is still letting it into another lobby.
+        mock.set(Json{{"hold", true}});
+        run(s.engine, "net.lobby.join('LAT234').catch(() => {}); 0");
+        pump(s.engine, 4);
+        run(s.engine, "net.lobby.leave().catch(() => {}); 0");
+        pump(s.engine, 4);
+        mock.call(Json{{"op", "release"}});
+        pump(s.engine, 8);
+        CHECK(my_lobby(mock).is_null());
+        CHECK(run(s.engine, "net.lobby.info().lobby") == Json(nullptr));
+        // Steam does not answer: the plugin says so before the engine stops waiting, and leaves what arrives afterwards.
+        // (The game's own lobby is made this time: there is none to stay in.)
+        mock.set(Json{{"hold", true}});
+        run(s.engine, create);
+        for (int i = 0; i < 600 && run(s.engine, "made") == ""; ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            pump(s.engine, 1);
+        }
+        CHECK(has(run(s.engine, "made").get<std::string>(), "Steam could not complete"));
+        mock.call(Json{{"op", "release"}});
+        pump(s.engine, 8);
+        CHECK(my_lobby(mock).is_null());
+        CHECK(run(s.engine, "net.lobby.info().lobby") == Json(nullptr));
+        expect_clean(s, mock);
+    }
+    {
+        Session gone(game);
+        ok(gone, "net.lobby.list()");
+        mock.set(Json{{"hold", true}});
+        run(gone.engine, create);
+        pump(gone.engine, 4);
+    }  // the engine ends while Steam is still making the lobby
+    mock.call(Json{{"op", "release"}});
+    Session s(game);
+    pump(s.engine, 8);
+    CHECK(my_lobby(mock).is_null());
     expect_clean(s, mock);
 }
 

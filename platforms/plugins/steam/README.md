@@ -95,7 +95,8 @@ guest joined or left; the guest's controller reaches the game as one more gamepa
 platform's (no `network.relay`, or `"lobbies": "platform"`): create, list, join by code, id or invitation, quick match,
 data, chat, kick, the overlay's invite dialog, `netInvite` and the rich presence of "Join Game". Steam holds the lobby
 only; the game's traffic goes through `network.relay` or a direct address. Steam has no kick, so the kicked player's own
-copy of the game leaves. Tried against the mock only, never against real Steam (`factoria docs read platform`).
+copy of the game leaves, and who becomes the owner keeps out, for a minute from then, those on the list. Tried against
+the mock only, never against real Steam (`factoria docs read platform`).
 
 Every engine that loads this plugin starts Steam, because a plugin cannot know which backend the engine will pick: `factoria run`,
 but also `factoria test`, `factoria call` and the MCP server on this game start Steam when it is running (your friends see you in

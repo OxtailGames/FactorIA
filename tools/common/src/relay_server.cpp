@@ -375,8 +375,7 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     for (const auto& [id, s] : sessions_)
         sameHost += id != replaced && id != starting && s.address.same_host(from) ? 1u : 0u;
     // A room that waits for an heir holds no place of its host: its maker answers for it (but not when it asks for it).
-    for (const auto& [name, r] : rooms_)
-        sameHost += r.host == 0 && name != code && r.maker.same_host(from) ? 1u : 0u;
+    for (const auto& [name, r] : rooms_) sameHost += r.host == 0 && name != code && r.maker.same_host(from) ? 1u : 0u;
     if (sameHost >= std::size_t(std::max(config_.maxConnectionsPerAddress, 0))) return refuse(relay::Denial::Busy);
     const std::size_t closing = starting != 0 && sessions_.at(starting).host ? 1u : 0u;
     if (host && replaced == 0 && !taking && rooms_.size() - closing >= std::size_t(std::max(config_.maxRooms, 0)))

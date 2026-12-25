@@ -46,6 +46,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/gpu_backend_choice.h"
 #include "fa/runtime/project.h"
+#include "fa/services/lobby.h"
 #if defined(FA_PLAYER_LIVE)
 #include "live/dev_link.h"  // factoria_player_dev only
 #endif
@@ -749,10 +750,8 @@ int main(int argc, char** argv) {
                 return 2;
             }
             (name == "--input" ? inputArg : name == "--dump-state" ? dumpStateArg : screenshotArg) = value;
-        } else if (a == "+connect_lobby" || a == "+net_invite") {
-            // An invitation accepted with the game closed: Steam starts it with the first. The lobby client checks it.
-            const std::string value = i + 1 < argc ? argv[++i] : "";
-            if (!value.empty()) invite = a == "+connect_lobby" ? a + " " + value : value;
+        } else if (fa::lobby::launch_invite(argc, argv, i, invite)) {
+            // An invitation accepted with the game closed (Steam starts it with "+connect_lobby <id>"): taken.
         } else if (!a.empty() && a[0] == '-') {
             std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str());
             print_usage();

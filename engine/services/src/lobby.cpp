@@ -112,6 +112,15 @@ Json parse_message(std::span<const u8> bytes, std::size_t maxBytes) {
     return message.is_object() ? message : Json();
 }
 
+bool launch_invite(int argc, const char* const* argv, int& at, std::string& invite) {
+    const std::string_view flag = argv[at];
+    const bool steam = flag == "+connect_lobby";
+    if (!steam && flag != "+net_invite") return false;
+    const std::string value = at + 1 < argc ? argv[++at] : "";
+    if (!value.empty()) invite = steam ? std::string(kSteamInvitePrefix) + value : value;
+    return true;
+}
+
 std::string join_problem(const Json& join) {
     if (!join.is_object()) return "it is an object {\"address\"} or {\"relay\", \"room\"}";
     for (auto it = join.begin(); it != join.end(); ++it) {

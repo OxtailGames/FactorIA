@@ -423,6 +423,19 @@ TEST_CASE("net lobby sessions: without {server} the open server stays, and an ad
     CHECK(call(a, "net.info")["role"] == "off");
 }
 
+TEST_CASE("net lobby sessions: a platform's invitation does not change where the project's lobbies are") {
+    RelayRig rig(with_lobbies());
+    rig.project.put("factoria.json", R"({"format": "factoria.project/1", "name": "Room", "id": "com.example.room",
+                                         "mainScene": "scenes/main.scene.json",
+                                         "network": {"lobbies": "relay", "relay": "relay.test:7778"}})");
+    Engine& a = rig.add();
+    a.platform_services()->fake()->set_lobbies(std::make_shared<lobby::Hub>());
+    // An invitation of Steam's is of the platform's lobbies; this one leads nowhere.
+    CHECK(answered(rig, a, "net.lobby.join({invite: '+connect_lobby 123'})").contains("error"));
+    CHECK_FALSE(answered(rig, a, "net.lobby.create()").contains("error"));
+    CHECK(call(a, "net.lobby.info")["provider"] == "relay");
+}
+
 namespace {
 
 // A room that hands itself over (net.host {migration}): a server and two players on a relay, the list of heirs told.

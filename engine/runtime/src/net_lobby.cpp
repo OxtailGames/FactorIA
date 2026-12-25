@@ -142,7 +142,8 @@ public:
     ~Client() override {
         if (transport_) transport_->close("done");  // the server frees the place at once
         // The platform outlives the game's session (a reload): its lobby is left, or the others would keep waiting.
-        if (open_ && !transport_ && !lobby_.is_null())
+        // One it is still being let into too (`pending_`): the leave waits behind that request.
+        if (open_ && !transport_ && (!lobby_.is_null() || !pending_.empty()))
             (void)impl().platform.lobby_send(Json{{"op", "leave"}, {"rid", 0}});
     }
 
@@ -190,6 +191,7 @@ private:
     Engine& engine_;
     std::string provider_, server_, token_;  // of the open connection
     bool open_ = false, greeted_ = false;
+    bool byInvite_ = false;                 // open because of an invitation, not because the project or a call chose it
     std::unique_ptr<Transport> transport_;  // of the relay provider
     PeerId peer_ = 0;
     std::string nonce_;
@@ -222,7 +224,9 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
     // A platform's invitation is of its own lobbies, whatever the project uses for the others.
     const bool platformInvite = string_of(args, "invite").rfind(lobby::kSteamInvitePrefix, 0) == 0;
     if (platformInvite) server.clear();
-    if (open_ && server.empty() && (!platformInvite || provider_ == "platform"))
+    // What an invitation opened lasts while it is used: with no lobby and nothing pending, the project decides again.
+    const bool again = byInvite_ && !platformInvite && lobby_.is_null() && pending_.empty() && !starting_;
+    if (open_ && !again && server.empty() && (!platformInvite || provider_ == "platform"))
         return {};  // without `server`, what is open stays
     std::string provider = "relay";
     if (server.empty()) {
@@ -235,7 +239,10 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
                          "Set \"network\": {\"relay\": \"host:port\"} in factoria.json, or pass {server}."};
     }
     if (open_) {
-        if (provider == provider_ && server == server_) return {};
+        if (provider == provider_ && server == server_) {
+            byInvite_ = byInvite_ && !again;
+            return {};
+        }
         if (!lobby_.is_null() || !pending_.empty())
             return Error{what + ": this game is in a lobby of " + (server_.empty() ? provider_ : server_),
                          "Call net.lobby.leave first."};
@@ -271,6 +278,7 @@ Result<void> Client::connect(const std::string& op, const Json& args) {
         transport_ = std::move(made);
     }
     open_ = true;
+    byInvite_ = platformInvite;
     greeted_ = false;
     provider_ = provider;
     server_ = provider == "relay" ? server : std::string();

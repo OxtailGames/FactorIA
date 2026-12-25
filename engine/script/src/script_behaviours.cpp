@@ -209,7 +209,8 @@ void Impl::restore_fields(Behaviour& b, const Json& fields) {
     }
     if (count == 0 || b.dead) return;
     const std::string id = host->world().alive(b.entity) ? host->world().id_of(b.entity) : std::string();
-    JSValue r = call_method(b.path + "#onReplicated", id, b.instance.get(), "onReplicated", {changed.get()}, nullptr, &b);
+    JSValue r =
+        call_method(b.path + "#onReplicated", id, b.instance.get(), "onReplicated", {changed.get()}, nullptr, &b);
     JS_FreeValue(ctx, r);
 }
 

@@ -424,7 +424,7 @@ const match = await net.quickMatch({ players: 2, data: { mode: "duel" } });
 | `net.lobby.leave()`; `net.lobby.leave` | a member | the lobby passes to its next member when its owner leaves |
 | `net.lobby.setMember({name, data, ready})`, `setReady()`; `set_member`, `set_ready` | a member | |
 | `net.lobby.setData({data, name, public})`; `set_data` | the owner | `data` is replaced whole |
-| `net.lobby.kick(id)`; `net.lobby.kick` | the owner | who is kicked cannot come back to that lobby for a minute |
+| `net.lobby.kick(id)`; `net.lobby.kick` | the owner | who is kicked cannot come back to that lobby for a minute (with Steam, one who becomes its owner counts that minute again from then) |
 | `net.lobby.chat(text)`; `net.lobby.chat` | a member | at most 512 bytes; everybody gets it, the sender too |
 | `net.lobby.start(opts)`; `net.lobby.start` | the owner | hosts and tells the members how to join |
 | `net.lobby.info()`; `net.lobby.info` | anybody | `{provider, server?, lobby, you, invite?}` |
