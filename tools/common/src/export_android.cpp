@@ -479,7 +479,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         const auto on = [&game](const char* pointer) {
             return game.is_object() && game.value(Json::json_pointer(pointer), Json()) == Json(true);
         };
-        uses = {on("/xr/eyeGaze"), on("/xr/room"), on("/xr/anchors")};
+        uses = {on("/xr/eyeGaze"), on("/xr/room"), on("/xr/anchors"), on("/xr/depth")};
     }
     const HeadsetManifest headset = headset_manifest(a.headset, uses);
     for (const std::string& perm : headset.permissions)

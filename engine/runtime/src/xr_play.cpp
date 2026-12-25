@@ -364,6 +364,8 @@ struct XrPlay::Simulated {
     u64 pathStart = 0;
     real_room::RoomPtr room;  // null: nothing is said of the room
     anchors::Simulated anchors;
+    SimulatedDepth depth;
+    real_light::Estimate light;  // valid: xr.simulate gave one
 };
 
 XrPlay::XrPlay() = default;
@@ -400,7 +402,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
 void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     known_keys(a,
                {"position", "rotation", "lookAt", "room", "floor", "eyeDistance", "fov", "size", "refreshRate", "state",
-                "path", "controls", "hands", "gaze", "realWorld", "anchors", "permissions"},
+                "path", "controls", "hands", "gaze", "realWorld", "anchors", "permissions", "depth", "light"},
                "xr.simulate");
     Simulated next;
     if (simulated_) {
@@ -435,6 +437,8 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         next.room = xr_simulated_room(*it, next.room);
     }
     if (auto it = a.find("anchors"); it != a.end()) simulate_anchors(*it, next.anchors);
+    if (auto it = a.find("depth"); it != a.end()) next.depth = xr_simulated_depth(*it);
+    if (auto it = a.find("light"); it != a.end()) next.light = xr_simulated_light(*it);
     if (auto it = a.find("permissions"); it != a.end()) {
         const char* example = "{\"permissions\": {\"room\": \"refused\"}}; each is granted (the start), refused, "
                               "asking or unavailable.";
@@ -562,6 +566,29 @@ std::string XrPlay::simulated_real_world() const { return simulated_ ? simulated
 void XrPlay::set_see_through(bool on) {
     seeingThrough_ = on;
     if (session_) session_->set_passthrough(on);
+}
+
+void XrPlay::set_real_wanted(bool depth, bool hands, bool light) {
+    depthWanted_ = depth;
+    handsInDepth_ = hands;
+    lightWanted_ = light;
+    if (!session_) return;
+    session_->set_depth_wanted(depth, hands);
+    session_->set_light_wanted(light);
+}
+
+// Like a headset that needs the permission of its room for them, and tells them only to a game that asks.
+void XrPlay::sample_real() {
+    const bool allowed = simulated_->access[static_cast<std::size_t>(xr::Need::Room)] == xr::Access::Granted &&
+                         data_.head.orientationValid;
+    data_.depth = depthWanted_ && allowed ? xr_simulated_depth_frame(simulated_->depth, data_) : real_depth::Frame{};
+    data_.light = lightWanted_ && data_.head.orientationValid ? simulated_->light : real_light::Estimate{};
+}
+
+void XrPlay::real_sense(double dt) {
+    // A headset that cannot leave the hands out of its own picture still can with one in memory.
+    if (!handsInDepth_) data_.depth = xr_without_hands(data_.depth, data_.hands);
+    realLight_.update(data_.light, lightWanted_, dt);
 }
 
 void XrPlay::set_room_wanted(bool on) {
@@ -751,6 +778,8 @@ void XrPlay::apply_recentre(xr::Tracking& t) {
     move(t.head);
     move(data_.head);
     for (xr::Eye& eye : data_.eyes) move(eye.pose);
+    for (real_depth::View& view : data_.depth.views) move(view.pose);
+    data_.light.toMain = back.rotate(data_.light.toMain);
     const auto move_hand = [&](xr::HandState& hand) {
         for (xr::MovingPose* moving : {&hand.grip, &hand.aim}) {
             if (moving->pose.positionValid || moving->pose.orientationValid) move(moving->pose);
@@ -782,6 +811,7 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
         if (waiting()) return;  // no click yet: the game has heard of no headset
     }
     xr::Tracking t = simulated_ ? sample_simulated(input, step, dt) : sample_session();
+    if (simulated_) sample_real();  // before the recentre, which moves what it says as it moves the eyes
     apply_recentre(t);
     // Hands and gaze of this frame: what a tracked hand lacks is made from its joints, and everything the step reads is
     // rounded to what a recording keeps.
@@ -805,6 +835,7 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     if (t.state != xr::SessionState::Off && t.state != xr::SessionState::Lost && t.state != xr::SessionState::Error)
         for (std::size_t n = 0; n < t.access.size(); ++n) t.access[n] = access(static_cast<xr::Need>(n));
     tracking_ = t;
+    real_sense(dt);  // after the hands have their joints
     input.on_xr_tracking(t);
     pass_anchors();
     feed_room(input, t.state);
@@ -936,6 +967,7 @@ void XrPlay::idle(const std::vector<HapticRequest>& requests) {
     xr::Tracking seen;
     seen.head = data_.head;
     apply_recentre(seen);
+    real_sense(0.0);
     // What xr.info answers; the game hears of it when it runs again.
     tracking_.state = session_->state();
     tracking_.closedByRuntime = closedByRuntime_;
@@ -978,6 +1010,22 @@ Json XrPlay::describe() const {
         real["method"] = session_->info().passthrough;
     }
     out["passthrough"] = real;
+    const bool depthHere =
+        simulated_ ? simulated_->depth.picture != nullptr : session_ && session_->info().environmentDepth;
+    Json depth = Json::object({{"available", depthHere}, {"on", data_.depth.picture != nullptr}});
+    if (data_.depth.picture) depth["size"] = Json::array({data_.depth.picture->width, data_.depth.picture->height});
+    out["environmentDepth"] = depth;
+    const bool lightHere = simulated_ ? simulated_->light.valid : session_ && session_->info().lightEstimation;
+    Json light = Json::object({{"available", lightHere}, {"on", realLight_.weight > 0.0f}});
+    if (realLight_.weight > 0.0f) {
+        light["weight"] = rounded(realLight_.weight);
+        light["ambient"] = vec_json(realLight_.light.ambient);
+        if (realLight_.light.hasMain) {
+            light["direction"] = vec_json(realLight_.light.toMain);
+            light["color"] = vec_json(realLight_.light.mainColor);
+        }
+    }
+    out["lightEstimation"] = light;
     Json hands = Json::object();
     for (std::size_t h = 0; h < tracking_.hands.size(); ++h) {
         const xr::HandState& hand = tracking_.hands[h];
@@ -1293,6 +1341,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
     options.eyeGaze = project.xr.eyeGaze;
     options.room = project.xr.room;
     options.anchors = project.xr.anchors;
+    options.depth = project.xr.depth;
     options.refreshRate = static_cast<float>(project.xr.refreshRate);
     options.cpuLevel = project.xr.cpuLevel;
     options.gpuLevel = project.xr.gpuLevel;

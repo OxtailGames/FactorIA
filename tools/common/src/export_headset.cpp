@@ -191,7 +191,8 @@ HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& 
         m.features.push_back(feature("com.oculus.feature.PASSTHROUGH", false));
         m.permissions.push_back("com.oculus.permission.HAND_TRACKING");
         // Asked for while the game runs (game.xr.permission): the room's, and the anchors' granted at install.
-        if (uses.room) m.permissions.push_back("com.oculus.permission.USE_SCENE");
+        // The depth of the surroundings is behind the same permission as the room.
+        if (uses.room || uses.depth) m.permissions.push_back("com.oculus.permission.USE_SCENE");
         if (uses.anchors) m.permissions.push_back("com.oculus.permission.USE_ANCHOR_API");
         if (uses.eyeGaze) {
             m.features.push_back(feature("oculus.software.eye_tracking", false));

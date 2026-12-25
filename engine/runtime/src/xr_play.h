@@ -20,6 +20,8 @@
 #include "fa/platform/xr_hands.h"
 #include "fa/scene/xr_origin.h"
 
+#include "xr_real_sense.h"
+
 namespace fa {
 
 class Input;
@@ -47,6 +49,10 @@ public:
     void set_see_through(bool on);
     // Whether the game uses the player's room now (an enabled RealRoom, game.xr.room()): a headset is asked only then.
     void set_room_wanted(bool on);
+    // What the active XROrigin asks of the real world (xr_real_sense.h): its depth, with the player's hands in it or
+    // not, and its light. frame().depth holds the first; real_light() what the second has become.
+    void set_real_wanted(bool depth, bool hands, bool light);
+    const RealLightShown& real_light() const { return realLight_; }
     void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
@@ -103,6 +109,8 @@ private:
     // Vsync is off only while the headset's frames pace the loop: a session with no frame would spin it unbounded.
     void pace(bool headsetFrame);
     void apply_recentre(xr::Tracking& tracking);
+    void sample_real();          // the simulated headset's depth and light of the frame just sampled
+    void real_sense(double dt);  // the hands left out of frame().depth, and real_light()
 
     std::unique_ptr<xr::Session> session_;
     std::unique_ptr<Simulated> simulated_;
@@ -136,6 +144,8 @@ private:
     std::vector<anchors::Request> heldAnchors_;
     bool wantedRoom_ = false, wantedAnchors_ = false;  // the game has used it in this session
     bool roomOn_ = false;                              // the game uses the room now
+    bool depthWanted_ = false, handsInDepth_ = true, lightWanted_ = false;
+    RealLightShown realLight_;
 };
 
 // What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the

@@ -7182,10 +7182,15 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 see_through_surfaces(ctx.world, ctx.blended, sun, mp.format, eye);
             };
             if (shared) {
-                per_eye([&](const CameraInfo& eye, const Px&) { surfaces(eye); });
+                for (int e = 0; e < 2; ++e) {
+                    apply_view(cl, halfPx[e]);
+                    surfaces(stereoFrame->eyes[std::size_t(e)]);
+                    if (seeBehind) see_through_depth(mp.format, e, stereoFrame->eyes[std::size_t(e)]);
+                }
                 apply_view(cl, widePx);
             } else {
                 surfaces(fr.cam);
+                if (seeBehind) see_through_depth(mp.format, plan.eye, fr.cam);
             }
         }
 

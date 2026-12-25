@@ -219,6 +219,7 @@ struct ProjectSettings {
         bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
         bool room = false;            // the game uses the player's room: what it needs for that is asked and declared
         bool anchors = false;         // the game keeps anchors (game.xr.anchors): asked and declared like the room
+        bool depth = false;           // real things hide virtual ones: their depth is asked and declared likewise
         std::string stereo = "auto";  // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
         int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
         double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends

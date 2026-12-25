@@ -155,7 +155,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). "
          "`passthrough` (with a headset on): {available (it can show the real world), on (the eyes' pictures are "
          "see-through now), method: \"alphaBlend\"|\"additive\"|\"layer\"|\"simulated\", realWorld (the "
-         "simulated one)}. See docs/XR.md and docs/XR_MIXED_REALITY.md.",
+         "simulated one)}. `environmentDepth` {available (it measures the surroundings), on (real things hide virtual "
+         "ones now), size [width, height] of what it measures}. `lightEstimation` {available, on; while on: weight "
+         "(0 to 1, how much of the estimate is shown), ambient [r, g, b], direction (to the main light), color}. "
+         "See docs/XR.md and docs/XR_MIXED_REALITY.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");
@@ -246,7 +249,12 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "rotation, "
          "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". anchors: the headset "
          "corrects the game's anchors: {move: {name: {position, rotation}}, lose: [names], find: [names], "
-         "missing: [names it cannot load]} (game.xr.anchors). permissions {room, anchors}: what the player "
+         "missing: [names it cannot load]} (game.xr.anchors). depth: how far the real things are, for "
+         "XROrigin.realOcclusion: {meters (all of the picture, 0: not measured), boxes: [{at: [left, top, right, "
+         "bottom] in 0..1 of the picture, meters}], size [width, height] (128), offset [x, y, z] of its cameras from "
+         "the eyes}; false: none. light: what the room is lit with, for XROrigin.lightEstimation: {ambient [r, g, b] "
+         "(linear, 0.2), direction [x, y, z] to the main light (none without it), color [r, g, b], intensity}; false: "
+         "none. permissions {room, anchors}: what the player "
          "answers: granted (the start), refused, asking or unavailable. The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
@@ -267,6 +275,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "path":{"type":"array","items":{"type":"object"},"description":"[{step, position?, rotation?, hands?}]"},
             "hands":{"type":"object","description":"{left, right} controllers or bare hands."},
             "gaze":{"description":"{rotation} or {lookAt} of the eyes; false: none."},
+            "depth":{"description":"{meters, boxes: [{at, meters}], size, offset} of the measured surroundings; false: none."},
+            "light":{"description":"{ambient, direction, color, intensity} of the room's light; false: none."},
             "controls":{"type":"boolean","description":"The keyboard and mouse move the head."}}})"),
          false, "xr"},
         [&I](const Json& a) {

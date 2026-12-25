@@ -30,6 +30,9 @@ struct XROrigin {
     float uiDistance = 0.0f;
     bool screenEffects = false;
     XrBackground background = XrBackground::Scene;
+    bool realOcclusion = true;
+    bool realOcclusionHands = true;
+    bool lightEstimation = false;
 };
 
 enum class XrTrack : std::int32_t { LeftHand, RightHand, Gaze };

@@ -97,6 +97,83 @@ void main() {
 }
 @end
 
+// Real things in front of virtual ones (renderer_real_depth.cpp): a full-screen draw over an eye's opaque picture that
+// lowers its colour and coverage where the measured depth of the surroundings is nearer, and writes the real depth there,
+// so that what is drawn later (particles, glass) is rejected behind it. The depth was measured from its own place: each
+// pixel's ray is followed to it in three steps. Where the four depth texels around a point are of two distances, two
+// draws tell them apart: the first at the farthest (all that is measured there), the second at the nearest.
+@fs fs_depth
+layout(binding=0) uniform texture2D tex_depth;
+layout(binding=0) uniform sampler smp_depth;
+@image_sample_type tex_depth unfilterable_float
+@sampler_type smp_depth nonfiltering
+
+layout(binding=1) uniform depth_params {
+    mat4 depth_from_eye;
+    mat4 eye_from_depth;
+    vec4 eye_rays;     // the tangents of the eye's angles: left, right, up, down
+    vec4 depth_rays;   // the same of the depth camera
+    vec4 proj;         // x, y = the depth terms of the eye's projection; z = 1: clip depth is 0..1; w = units per metre
+    vec4 margin;       // x = how much nearer a real thing must be (units), y = plus this share of the distance;
+                       // z = 0: the farthest of the texels, 1: the nearest, only where they differ
+};
+in vec2 uv;
+in vec2 uv_top;
+out vec4 frag_color;
+
+// The distance measured at a texel, in world units; 0 where nothing was measured.
+float measured(ivec2 p, ivec2 size) {
+    float m = texelFetch(sampler2D(tex_depth, smp_depth), clamp(p, ivec2(0), size - 1), 0).r;
+    return (m > 0.0 && m < 10000.0) ? m * proj.w : 0.0;
+}
+
+void main() {
+    ivec2 size = textureSize(sampler2D(tex_depth, smp_depth), 0);
+    vec3 ray = vec3(mix(eye_rays.x, eye_rays.y, uv_top.x), mix(eye_rays.z, eye_rays.w, uv_top.y), -1.0);
+    // From near by: where two surfaces answer for a pixel (one seen past the edge of another) the nearer one is found.
+    float t = 0.6 * proj.w;
+    vec2 at = vec2(0.0);
+    for (int i = 0; i < 4; ++i) {
+        vec3 q = (depth_from_eye * vec4(ray * t, 1.0)).xyz;
+        if (q.z > -0.0001) { discard; }
+        at = vec2((q.x / -q.z - depth_rays.x) / (depth_rays.y - depth_rays.x),
+                  (depth_rays.z - q.y / -q.z) / (depth_rays.z - depth_rays.w));
+        float m = measured(ivec2(clamp(at, 0.0, 1.0) * vec2(size)), size);
+        if (i < 3 && m > 0.0) {
+            vec3 s = vec3(mix(depth_rays.x, depth_rays.y, at.x), mix(depth_rays.z, depth_rays.w, at.y), -1.0) * m;
+            t = -(eye_from_depth * vec4(s, 1.0)).z;
+            if (t <= 0.0) { discard; }
+        }
+    }
+    if (at.x < 0.0 || at.x > 1.0 || at.y < 0.0 || at.y > 1.0) { discard; }
+    vec2 p = at * vec2(size) - 0.5;
+    ivec2 i0 = ivec2(floor(p));
+    vec2 f = p - vec2(i0);
+    vec4 d = vec4(measured(i0, size), measured(i0 + ivec2(1, 0), size), measured(i0 + ivec2(0, 1), size),
+                  measured(i0 + ivec2(1, 1), size));
+    vec4 w = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
+    vec4 valid = step(vec4(0.000001), d);
+    if (dot(valid, w) <= 0.0) { discard; }
+    vec4 away = mix(vec4(1000000.0), d, valid);
+    float near_d = min(min(away.x, away.y), min(away.z, away.w));
+    float far_d = max(max(d.x, d.y), max(d.z, d.w));
+    float cover = dot(valid, w);
+    float dist = far_d;
+    if (margin.z > 0.5) {
+        if (far_d <= near_d * 1.05 + 0.05 * proj.w) { discard; }
+        cover = dot(valid * step(d, vec4(near_d * 1.05 + 0.05 * proj.w)), w);
+        dist = near_d;
+    }
+    vec3 s = vec3(mix(depth_rays.x, depth_rays.y, at.x), mix(depth_rays.z, depth_rays.w, at.y), -1.0) * dist;
+    float z = -(eye_from_depth * vec4(s, 1.0)).z;
+    z += margin.x + margin.y * z;
+    if (cover <= 0.0 || z <= 0.0) { discard; }
+    float ndc = -proj.x + proj.y / z;
+    gl_FragDepth = clamp(proj.z > 0.5 ? ndc : 0.5 * ndc + 0.5, 0.0, 0.99999);
+    frag_color = vec4(0.0, 0.0, 0.0, clamp(cover, 0.0, 1.0));
+}
+@end
+
 @block premultiplied
 // A colour premultiplied by `a` from linear light to sRGB display values, and back. What `a` covers is encoded as its
 // straight colour; light added without coverage (a glow: more than `a`) is encoded as the light it is, on top, so over
@@ -172,3 +249,4 @@ void main() {
 @program surface vs_surface fs_surface
 @program compose vs fs_compose
 @program real vs fs_real
+@program depth vs fs_depth

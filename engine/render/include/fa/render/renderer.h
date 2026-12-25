@@ -42,6 +42,7 @@
 #include "fa/core/math.h"
 #include "fa/platform/app.h"
 #include "fa/platform/hdr_output.h"
+#include "fa/platform/real_sense.h"
 #include "fa/render/gpu_info.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/ui_painter.h"
@@ -475,6 +476,14 @@ struct SeeThrough {
     RealWorld realWorld = RealWorld::None;
     Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
     std::string picture;     // RealWorld::Picture, a project texture
+    // What the headset, browser or phone measures of the surroundings (fa/platform/real_sense.h). With a picture in
+    // `depth`, real things hide what the scene draws behind them; its views' poses are from the head, in the head's
+    // axes and in world units.
+    real_depth::Frame depth;
+    float depthScale = 1.0f;  // world units per measured metre (the player's size)
+    // The room's light in place of the scene's own, by lightWeight (0: the scene's). light.toMain is in the world.
+    real_light::Estimate light;
+    float lightWeight = 0.0f;
 };
 
 struct StereoView {

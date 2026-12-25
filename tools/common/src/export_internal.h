@@ -504,6 +504,7 @@ struct HeadsetUses {
     bool eyeGaze = false;  // xr.eyeGaze
     bool room = false;     // xr.room: the player's room is read
     bool anchors = false;  // xr.anchors: anchors are kept
+    bool depth = false;    // xr.depth: the depth of the surroundings is measured
 };
 // `headset` is "quest", "pico" or "androidxr". "" answers nothing.
 HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& uses);

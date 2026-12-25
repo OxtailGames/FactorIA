@@ -41,6 +41,9 @@ bool SeeThroughFx::ready(gpu::Device& device, Prog prog) {
         case Prog::Compose:
             s = make_shader(device, gpu::generated_shader_desc(device, pt_compose_shader_desc), "see_through_compose");
             break;
+        case Prog::Depth:
+            s = make_shader(device, gpu::generated_shader_desc(device, pt_depth_shader_desc), "see_through_depth");
+            break;
         case Prog::Real:
         default: s = make_shader(device, gpu::generated_shader_desc(device, pt_real_shader_desc), "see_through_real");
     }
@@ -90,6 +93,16 @@ gpu::Pipeline SeeThroughFx::pipeline(gpu::Device& device, Prog prog, const Targe
             d.label = "see-through-surface";
             break;
         case Prog::Compose: d.label = "see-through-compose"; break;
+        case Prog::Depth: {
+            d.depth.compare = gpu::CompareFunc::Less;
+            d.depth.writeEnabled = true;
+            gpu::BlendState& blend = d.colors[0].blend;
+            blend.enabled = true;
+            blend.srcFactorRgb = blend.srcFactorAlpha = gpu::BlendFactor::Zero;
+            blend.dstFactorRgb = blend.dstFactorAlpha = gpu::BlendFactor::OneMinusSrcAlpha;
+            d.label = "see-through-depth";
+            break;
+        }
         case Prog::Real:
         default: d.label = "see-through-real"; break;
     }
@@ -139,6 +152,84 @@ void SeeThroughFx::surface(Gpu& gpu, const TargetFormat& format, const SubMesh& 
     cl.set_uniforms(UB_pt_surf_fs_params, gpu::Range{&fu, sizeof(fu)});
     cl.set_uniforms(UB_pt_fa_shadows, gpu::Range{shadowBlock, shadowBytes});
     cl.draw(0, part.indexCount, 1);
+}
+
+gpu::View SeeThroughFx::depth_image(Gpu& gpu, const real_depth::Picture& picture, int view) {
+    const int w = picture.width, h = picture.height;
+    if (view < 0 || view > 1 || w <= 0 || h <= 0 || w > real_depth::kMaxSide || h > real_depth::kMaxSide) return {};
+    const std::size_t side = std::size_t(w) * std::size_t(h);
+    if (picture.meters.size() < 2 * side) return {};
+    DepthImage& d = depthImages_[std::size_t(view)];
+    gpu::Device& device = gpu.device();
+    if (!d.image.id || d.width != w || d.height != h) {
+        if (d.view.id) device.destroy_view(d.view);
+        if (d.image.id) device.destroy_image(d.image);
+        d = {};
+        gpu::ImageDesc id{};
+        id.usage.writeTransient = true;
+        id.width = w;
+        id.height = h;
+        id.pixelFormat = gpu::PixelFormat::R32F;
+        id.label = "see-through-depth";
+        d.image = device.make_image(id);
+        if (device.state(d.image) != gpu::ResourceState::Valid) return {};
+        gpu::ViewDesc vd{};
+        vd.texture.image = d.image;
+        vd.label = "see-through-depth";
+        d.view = device.make_view(vd);
+        d.width = w;
+        d.height = h;
+    }
+    // Once in every frame that draws it, before it is bound (a second draw before the commit shows what the first
+    // wrote).
+    if (d.writtenFrame != gpu.frame() + 1) {
+        gpu.begin_transient_writes();
+        gpu::ImageWrite write{};
+        write.data = {picture.meters.data() + std::size_t(view) * side, side * sizeof(float)};
+        write.dst.image = d.image;
+        write.size.width = w;
+        write.size.height = h;
+        gpu.commands().write_image(write);
+        d.writtenFrame = gpu.frame() + 1;
+    }
+    return d.view;
+}
+
+int SeeThroughFx::depth(Gpu& gpu, const TargetFormat& format, const SeeThroughDepth& d) {
+    if (!d.picture || format.depth == gpu::PixelFormat::None) return 0;
+    const gpu::View image = depth_image(gpu, *d.picture, d.view);
+    if (!image.id) return 0;
+    const gpu::Pipeline p = pipeline(gpu.device(), Prog::Depth, format, 0);
+    if (!p.id) return 0;
+    gpu::CommandList& cl = gpu.commands();
+    cl.set_pipeline(p);
+    gpu::Bindings b = fullscreen(gpu);
+    b.views[VIEW_pt_tex_depth] = image;
+    b.samplers[SMP_pt_smp_depth] = gpu.sampler(SamplerKind::Nearest);
+    cl.set_bindings(b);
+    pt_full_vs_params_t vu{};
+    vu.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;
+    cl.set_uniforms(UB_pt_full_vs_params, gpu::Range{&vu, sizeof(vu)});
+    pt_depth_params_t fu{};
+    const Mat4 eyeFromDepth = d.depthFromEye.inverse();
+    std::memcpy(fu.depth_from_eye, d.depthFromEye.m, sizeof(fu.depth_from_eye));
+    std::memcpy(fu.eye_from_depth, eyeFromDepth.m, sizeof(fu.eye_from_depth));
+    const auto four = [](float (&to)[4], const Vec4& v) {
+        to[0] = v.x;
+        to[1] = v.y;
+        to[2] = v.z;
+        to[3] = v.w;
+    };
+    four(fu.eye_rays, d.eyeRays);
+    four(fu.depth_rays, d.depthRays);
+    four(fu.proj, {d.projZ, d.projW, d.zeroToOne ? 1.0f : 0.0f, d.scale});
+    // 3 cm and 1.5 %: what stands on a real floor or table is not eaten by the noise of its measure.
+    for (int pick = 0; pick < 2; ++pick) {
+        four(fu.margin, {0.03f * d.scale, 0.015f, float(pick), 0.0f});
+        cl.set_uniforms(UB_pt_depth_params, gpu::Range{&fu, sizeof(fu)});
+        cl.draw(0, 3, 1);
+    }
+    return 2;
 }
 
 Target* SeeThroughFx::coverage(gpu::Device& device, int eye, int width, int height) {
@@ -229,6 +320,11 @@ void SeeThroughFx::real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture,
 
 void SeeThroughFx::free_targets(gpu::Device& device) {
     for (Target& t : coverage_) destroy_target(device, t);
+    for (DepthImage& d : depthImages_) {
+        if (d.view.id) device.destroy_view(d.view);
+        if (d.image.id) device.destroy_image(d.image);
+        d = {};
+    }
 }
 
 // ---- the renderer's side ------------------------------------------------------------------------------------------
@@ -259,6 +355,26 @@ void Renderer::Impl::see_through_surfaces(World& world, const std::vector<MeshIt
             ++stats.drawCalls;
         }
     }
+}
+
+void Renderer::Impl::see_through_depth(const TargetFormat& format, int eye, const CameraInfo& cam) {
+    const SeeThrough& see = stereoView->seeThrough;
+    if (!see.depth.picture || eye < 0 || eye > 1) return;
+    const StereoEye& of = stereoView->eyes[std::size_t(eye)];
+    const real_depth::View& measured = see.depth.views[std::size_t(eye)];
+    SeeThroughDepth d;
+    d.picture = see.depth.picture;
+    d.view = eye;
+    const Mat4 eyeToHead = Mat4::translate(of.offset) * Mat4::from_quat(of.turn);
+    const Mat4 depthToHead = Mat4::translate(measured.pose.position) * Mat4::from_quat(measured.pose.orientation);
+    d.depthFromEye = depthToHead.inverse() * eyeToHead;
+    d.eyeRays = {std::tan(of.left), std::tan(of.right), std::tan(of.up), std::tan(of.down)};
+    d.depthRays = {std::tan(measured.left), std::tan(measured.right), std::tan(measured.up), std::tan(measured.down)};
+    d.projZ = cam.drawProj.at(2, 2);
+    d.projW = cam.drawProj.at(3, 2);
+    d.zeroToOne = gpu.depth_zero_to_one();
+    d.scale = see.depthScale > 0.0f ? see.depthScale : 1.0f;
+    stats.drawCalls += seeThroughFx.depth(gpu, format, d);
 }
 
 void Renderer::Impl::see_through_cover(int eye) {

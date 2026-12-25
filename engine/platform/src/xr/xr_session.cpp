@@ -822,6 +822,14 @@ void Session::set_passthrough(bool on) {
 
 Access Session::access(Need need) { return backend_ ? backend_->access(need) : Access::Unavailable; }
 
+void Session::set_depth_wanted(bool on, bool hands) {
+    if (backend_) backend_->set_depth_wanted(on, hands);
+}
+
+void Session::set_light_wanted(bool on) {
+    if (backend_) backend_->set_light_wanted(on);
+}
+
 void Session::set_room_wanted(bool on) {
     if (backend_) backend_->set_room_wanted(on);
 }

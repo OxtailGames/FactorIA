@@ -216,7 +216,20 @@ void register_xr_origin_components(TypeRegistry& r) {
             "background", &XROrigin::background, {"scene", "passthrough"},
             "What is behind the things of the scene for the player of a headset: scene (the sky or the camera's "
             "clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, "
-            "and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.");
+            "and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.")
+        .field("realOcclusion", &XROrigin::realOcclusion,
+               "In mixed reality (background \"passthrough\"), real things nearer than a virtual one hide it, where "
+               "the headset or browser measures "
+               "how far they are (factoria.json \"xr\": {\"depth\": true}; xr.simulate \"depth\"). Elsewhere only "
+               "the RealSurfaces of the scene hide things, the RealRoom's among them.")
+        .field("realOcclusionHands", &XROrigin::realOcclusionHands,
+               "With realOcclusion, the player's own hands hide virtual things too. false cuts them out of the "
+               "measured depth, for a game that draws hands or tools in their place.")
+        .field("lightEstimation", &XROrigin::lightEstimation,
+               "In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its "
+               "ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the "
+               "scene's directional light. Drawing only: nothing of the scene changes, and its own light is back when "
+               "the estimate is lost.");
     r.add<XRTracked>(
          "XRTracked",
          "Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and "

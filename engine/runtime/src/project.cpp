@@ -735,8 +735,8 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
         const std::vector<std::string> keys = {
-            "start",   "pauseUnfocused", "handsAsControllers", "eyeGaze",     "stereo",   "room",
-            "anchors", "msaa",           "renderScale",        "refreshRate", "cpuLevel", "gpuLevel"};
+            "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",     "stereo",   "room",    "anchors",
+            "depth", "msaa",           "renderScale",        "refreshRate", "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(
@@ -759,6 +759,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
         FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
         FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
+        FA_TRY(read_bool(*it, "depth", "/xr", s.xr.depth));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1290,6 +1291,10 @@ constexpr const char* kSchemaText =
         "anchors": {
           "type": "boolean",
           "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
         },
         "stereo": {
           "type": "string",

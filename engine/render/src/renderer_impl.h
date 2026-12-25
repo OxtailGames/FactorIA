@@ -1172,6 +1172,8 @@ struct Renderer::Impl {
                               const TargetFormat& format, const CameraInfo& cam);
     // Keeps the alpha of eye `eye`'s scene, which the effects after the main pass do not.
     void see_through_cover(int eye);
+    // Real things nearer than what an eye drew hide it, where their depth is measured (SeeThrough::depth).
+    void see_through_depth(const TargetFormat& format, int eye, const CameraInfo& cam);
     void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false);
     // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
     // the panel's own plane), which has no clip rectangles.

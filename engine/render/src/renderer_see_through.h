@@ -30,9 +30,20 @@ struct SeeThroughShadows {
     bool sun = false;
 };
 
+// The values of one eye's test against the measured depth of the surroundings (real_depth::Picture).
+struct SeeThroughDepth {
+    std::shared_ptr<const real_depth::Picture> picture;
+    int view = 0;                // which of the picture's two views, the eye's own
+    Mat4 depthFromEye;           // from the eye's space to the depth camera's, both in world units
+    Vec4 eyeRays, depthRays;     // the tangents of left, right, up, down
+    float projZ = 0, projW = 0;  // the eye's projection: clip z = projZ * z + projW
+    bool zeroToOne = false;
+    float scale = 1.0f;  // world units per measured metre
+};
+
 class SeeThroughFx {
 public:
-    enum class Prog { Alpha, Surface, Compose, Real, Count };
+    enum class Prog { Alpha, Surface, Compose, Real, Depth, Count };
 
     // False when the program does not compile on this graphics backend (said once).
     bool ready(gpu::Device& device, Prog prog);
@@ -42,6 +53,9 @@ public:
     void surface(Gpu& gpu, const TargetFormat& format, const SubMesh& part, bool mirrored, const SeeThroughSurface& s,
                  const void* shadowBlock, std::size_t shadowBytes, gpu::View shadowAtlas);
 
+    // Lowers the colour and coverage of what the pass drew where the surroundings are nearer, and writes their depth.
+    // The draws it made (0: nothing to draw with).
+    int depth(Gpu& gpu, const TargetFormat& format, const SeeThroughDepth& d);
     // The image that keeps the scene's alpha of an eye, before the effects. Invalid when it cannot be made.
     Target* coverage(gpu::Device& device, int eye, int width, int height);
     Target* coverage(int eye) { return &coverage_[std::size_t(eye)]; }
@@ -68,6 +82,15 @@ private:
     std::array<int, int(Prog::Count)> state_{};  // 0 not tried, 1 ready, -1 failed
     std::vector<Entry> pipelines_;
     std::array<Target, 2> coverage_{};
+    // Each view's picture as an image, written in every frame that draws it.
+    struct DepthImage {
+        gpu::Image image;
+        gpu::View view;
+        int width = 0, height = 0;
+        std::uint64_t writtenFrame = 0;
+    };
+    std::array<DepthImage, 2> depthImages_{};
+    gpu::View depth_image(Gpu& gpu, const real_depth::Picture& picture, int view);
 };
 
 }  // namespace fa::render

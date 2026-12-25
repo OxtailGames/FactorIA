@@ -236,6 +236,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &ocean_fft_rows_shader_desc,
     &pt_alpha_shader_desc,
     &pt_compose_shader_desc,
+    &pt_depth_shader_desc,
     &pt_real_shader_desc,
     &pt_surface_shader_desc,
     &post_post_shader_desc,

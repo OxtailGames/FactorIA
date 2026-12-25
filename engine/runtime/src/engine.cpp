@@ -885,6 +885,19 @@ void Engine::Impl::sync_stereo() {
             see.picture = real;
         }
     }
+    if (see.background && data->depth.picture) {
+        see.depth = data->depth;
+        for (real_depth::View& measured : see.depth.views) {
+            measured.pose.position = toHead.rotate(measured.pose.position - data->head.position) * scale;
+            measured.pose.orientation = toHead * measured.pose.orientation;
+        }
+        see.depthScale = scale;
+    }
+    if (const RealLightShown& shown = xrPlay->real_light(); see.background && shown.weight > 0.0f) {
+        see.light = shown.light;
+        see.lightWeight = shown.weight;
+        if (see.light.hasMain) see.light.toMain = normalize(place.transform_dir(see.light.toMain));
+    }
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;
@@ -1122,6 +1135,12 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
             for (Entity e : world.entities_with<RealRoom>())
                 roomWanted = roomWanted || std::as_const(world).get<RealRoom>(e)->enabled;
             xrPlay->set_room_wanted(roomWanted);
+            const Entity origin = xr_active_origin(world);
+            const XROrigin* o = origin != kNullEntity ? std::as_const(world).get<XROrigin>(origin) : nullptr;
+            // Mixed reality only: in a world of its own a real thing cutting through it would be a fault.
+            const bool mixed = o && o->background == XrBackground::Passthrough;
+            xrPlay->set_real_wanted(mixed && o->realOcclusion, !o || o->realOcclusionHands,
+                                    mixed && o->lightEstimation);
         };
         want_room();  // before the headset's frame, so a simulated room comes with it
         if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
