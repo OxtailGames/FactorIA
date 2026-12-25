@@ -147,7 +147,7 @@ GlyphInfo Fonts::glyph(FontFace* ff, int px, std::uint32_t gid, bool synthBold) 
     const int w0 = x1 - x0, h = y1 - y0;
     // An emboldened glyph is smeared to the right by `extra` pixels (a whole part and a fraction), so it is wider.
     const float extra = synthBold ? synthetic_bold_extra(px) : 0.0f;
-    const int extraWhole = int(extra), extraCols = int(std::ceil(extra));
+    const int extraCols = int(std::ceil(extra));
     const int w = w0 + extraCols;
     if (w0 <= 0 || h <= 0 || gid == 0) {  // whitespace, or the .notdef box of a missing character: nothing to draw
         im.glyphs[key] = g;
@@ -174,21 +174,8 @@ GlyphInfo Fonts::glyph(FontFace* ff, int px, std::uint32_t gid, bool synthBold) 
         if (!im.pack(w, h, ax, ay)) return g;
     }
     ff->draw_glyph(&im.pixels[std::size_t(ay) * im.atlasSize + ax], w0, h, im.atlasSize, s, 0.0f, stbGid);
-    if (extraCols >
-        0) {  // out[x] = max of in[x - k] for k = 0..whole, and the fraction of in[x - whole - 1]; right to left, in place
-        const float frac = extra - float(extraWhole);
-        for (int yy = 0; yy < h; ++yy) {
-            unsigned char* row = &im.pixels[std::size_t(ay + yy) * im.atlasSize + ax];
-            for (int xx = w - 1; xx >= 0; --xx) {
-                float v = 0;
-                for (int k = 0; k <= extraWhole; ++k)
-                    if (xx - k >= 0 && xx - k < w0) v = std::max(v, float(row[xx - k]));
-                if (frac > 0 && xx - extraWhole - 1 >= 0 && xx - extraWhole - 1 < w0)
-                    v = std::max(v, frac * float(row[xx - extraWhole - 1]));
-                row[xx] = static_cast<unsigned char>(std::min(255.0f, v + 0.5f));
-            }
-        }
-    }
+    if (extraCols > 0)
+        embolden_bitmap(&im.pixels[std::size_t(ay) * im.atlasSize + ax], im.atlasSize, w0, w, h, extra);
     im.dirty = true;
     const float inv = 1.0f / float(im.atlasSize);
     g.empty = false;

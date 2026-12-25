@@ -23,10 +23,21 @@ struct ShapedGlyph {
     bool synth = false;  // draw it emboldened by the engine (no bold face has this character)
 };
 
+// Code points that move together (a letter, a ligature, a base with its marks) as they stand on a line.
+struct ShapedCluster {
+    std::uint32_t first = 0, end = 0;       // code points [first, end) of the decoded text
+    std::uint32_t glyph = 0, glyphCount = 0;  // of ShapedLine::glyphs
+    float x = 0, advance = 0;               // pixels from the left end of the line
+    std::uint8_t level = 0;                 // bidirectional embedding level: odd = right to left
+};
+
 struct ShapedLine {
     std::vector<ShapedGlyph> glyphs;  // left to right on screen, whatever the direction of the text
     std::u32string text;              // the line's code points in logical order (a wrapped line has no trailing spaces)
     float width = 0;                  // pixels
+    std::uint32_t first = 0, end = 0;  // the code points of `text` in the decoded text
+    bool rtl = false;                  // its paragraph reads right to left
+    std::vector<ShapedCluster> clusters;  // left to right; only with ShapeExtras::clusters
 };
 
 struct ShapedText {
@@ -40,7 +51,7 @@ struct ShapedText {
 // asked for only when a character needs them, so a fallback font nobody needs is never loaded. `wordBreak`: where a line
 // may end between letters that have no space (Text.wordBreak). `direction`: the base direction of every paragraph (Text.direction):
 // auto = the first strong character's, ltr / rtl = that way whatever the text starts with.
-ShapedText shape_text(std::string_view text, int px, float maxWidth, std::size_t chainSize,
+ShapedText shape_text(std::string_view text, float px, float maxWidth, std::size_t chainSize,
                       const std::function<FontFace*(std::size_t)>& chain, WordBreak wordBreak = WordBreak::Auto,
                       TextDirection direction = TextDirection::Auto);
 
@@ -55,10 +66,22 @@ struct RichShaping {
     float syntheticExtra = 0.0f;  // pixels a character emboldened by the engine is wider
 };
 
-// The same on code points already decoded (decode_text) and read as markup; `rich` may be null.
-ShapedText shape_text(std::u32string_view text, int px, float maxWidth, std::size_t chainSize,
+// What the text of a tool's interface (fa/render/text_layout.h) asks beyond a game's Text. Without it, or with the
+// defaults, shape_text does what a game's text does.
+struct ShapeExtras {
+    std::vector<hb_feature_t> features;            // OpenType features of every run
+    float letterSpacing = 0.0f;                    // pixels after each cluster, except in joined (cursive) scripts
+    std::function<float(FontFace*)> digitAdvance;  // pixels an ASCII digit of this face takes at least (0 = its own)
+    bool breakWords = false;                       // a word wider than the line is broken between clusters
+    bool keepIndent = false;                       // the spaces a paragraph starts with stay when it wraps
+    bool clusters = false;                         // fill ShapedLine::clusters
+};
+
+// The same on code points already decoded (decode_text) and read as markup; `rich` and `extras` may be null.
+ShapedText shape_text(std::u32string_view text, float px, float maxWidth, std::size_t chainSize,
                       const std::function<FontFace*(std::size_t)>& chain, const RichShaping* rich,
-                      WordBreak wordBreak = WordBreak::Auto, TextDirection direction = TextDirection::Auto);
+                      WordBreak wordBreak = WordBreak::Auto, TextDirection direction = TextDirection::Auto,
+                      const ShapeExtras* extras = nullptr);
 
 // The grapheme cluster each code point of `text` belongs to, counted from 0: a base character with its combining marks,
 // joiners, variation selectors and Hangul jamo, an emoji sequence, a flag and CR LF are one. What Text.visibleCharacters counts.

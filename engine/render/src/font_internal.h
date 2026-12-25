@@ -69,7 +69,8 @@ std::unique_ptr<FontFace> load_font_face(const std::string& key);
 
 // The same on font bytes already in memory (`key` names them in the errors); the file loaders above end in the same code, so
 // what loads from a file loads from memory and the reverse. What the fuzz target `font` and rasterize_text(bytes) use.
-std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> bytes, const std::string& key);
+std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> bytes, const std::string& key,
+                                                     int face = 0);  // of a .ttc collection
 
 // Walks the tables stb_truetype will follow (directory, head, hhea, hmtx, maxp, loca, glyf, cmap) with the file's length in hand.
 // `problem` is "" when every table and offset lies inside the file; else what is wrong, as a sentence (font_check.cpp). A glyph
@@ -87,9 +88,14 @@ struct CffCheck {
 // `table` and `length` are the 'CFF ' table inside the file, `glyphs` the glyph count of 'maxp'.
 CffCheck check_cff_table(const unsigned char* table, std::uint64_t length, std::uint64_t glyphs);
 
+// Bold without a bold face: each pixel of a glyph drawn `w0` wide becomes the largest of the `extra` pixels to its left
+// (a whole part and a fraction), in a bitmap `w` >= w0 + ceil(extra) wide. In place.
+void embolden_bitmap(unsigned char* pixels, int stride, int w0, int w, int h, float extra);
+
 // Text as it is laid out: UTF-8 to code points (malformed bytes become U+FFFD); '\n', U+0085, U+2028 and U+2029 are line
-// breaks (all become '\n'), a tab is four spaces, and '\r' and the other control characters are dropped.
-std::u32string decode_text(std::string_view utf8);
+// breaks (all become '\n'), a tab is four spaces, and '\r' and the other control characters are dropped. `offsets`, when
+// given, receives the byte of `utf8` each code point came from (the four spaces of a tab: the tab's).
+std::u32string decode_text(std::string_view utf8, std::vector<std::uint32_t>* offsets = nullptr);
 
 // A character that should draw something: not a control, a zero-width or direction mark, a variation selector or a BOM.
 bool is_visible(char32_t cp);

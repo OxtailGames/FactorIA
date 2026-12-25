@@ -66,6 +66,22 @@ void FontFace::draw_glyph(unsigned char* out, int w, int h, int stride, float sc
     if (vertices) stbtt_FreeShape(&info, vertices);
 }
 
+void embolden_bitmap(unsigned char* pixels, int stride, int w0, int w, int h, float extra) {
+    const int extraWhole = int(extra);
+    const float frac = extra - float(extraWhole);
+    for (int y = 0; y < h; ++y) {
+        unsigned char* row = pixels + std::size_t(y) * std::size_t(stride);
+        for (int x = w - 1; x >= 0; --x) {  // right to left: what is read has not been written yet
+            float v = 0;
+            for (int k = 0; k <= extraWhole; ++k)
+                if (x - k >= 0 && x - k < w0) v = std::max(v, float(row[x - k]));
+            if (frac > 0 && x - extraWhole - 1 >= 0 && x - extraWhole - 1 < w0)
+                v = std::max(v, frac * float(row[x - extraWhole - 1]));
+            row[x] = static_cast<unsigned char>(std::min(255.0f, v + 0.5f));
+        }
+    }
+}
+
 bool FontFace::has_glyph(std::uint32_t cp) const {
     hb_codepoint_t glyph = 0;
     return hbFont && hb_font_get_nominal_glyph(hbFont, cp, &glyph) && glyph != 0;
@@ -74,9 +90,11 @@ bool FontFace::has_glyph(std::uint32_t cp) const {
 // Parses the bytes of `f` (data and size are set) with stb_truetype and HarfBuzz; `ok` is set when both accept them. The one place
 // that reads a font file's content, whether the file came from the project, from the built-in set or from memory.
 namespace {
-std::unique_ptr<FontFace> finish_font_face(std::unique_ptr<FontFace> f) {
-    const int offset = f->data && f->size >= 16 ? stbtt_GetFontOffsetForIndex(f->data, 0)
-                                                : -1;  // -1: not a font file at all (and stb would read before it)
+std::unique_ptr<FontFace> finish_font_face(std::unique_ptr<FontFace> f, int face = 0) {
+    // A collection lists one offset per face after its 12-byte header: stb_truetype reads that list without a length.
+    const bool listed = face >= 0 && face < 4096 && std::uint64_t(f->size) >= 16 + 4 * std::uint64_t(face);
+    const int offset = f->data && listed ? stbtt_GetFontOffsetForIndex(f->data, face)
+                                         : -1;  // -1: not a font file at all (and stb would read before it)
     if (offset >= 0) {
         FontCheck check = check_font_bytes(f->data, f->size, offset);
         f->unsafeGlyphs = std::move(check.unsafeGlyphs);
@@ -94,7 +112,7 @@ std::unique_ptr<FontFace> finish_font_face(std::unique_ptr<FontFace> f) {
     }
     f->blob = hb_blob_create(reinterpret_cast<const char*>(f->data), static_cast<unsigned>(f->size),
                              HB_MEMORY_MODE_READONLY, nullptr, nullptr);
-    f->hbFace = hb_face_create(f->blob, 0);
+    f->hbFace = hb_face_create(f->blob, unsigned(face));
     if (hb_face_get_glyph_count(f->hbFace) == 0) {
         f->error = std::format("'{}' is not a usable font (HarfBuzz finds no glyphs in it)", f->key);
         f->hint = "Only .ttf (and TrueType-flavoured .otf) files are supported; convert other formats.";
@@ -188,20 +206,22 @@ std::unique_ptr<FontFace> load_font_face(const std::string& keyIn) {
     return finish_font_face(std::move(f));
 }
 
-std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> bytes, const std::string& key) {
+std::unique_ptr<FontFace> load_font_face_from_memory(std::vector<unsigned char> bytes, const std::string& key,
+                                                     int face) {
     auto f = std::make_unique<FontFace>();
     f->key = key.empty() ? "memory" : key;
     f->ownedData = std::move(bytes);
     f->data = f->ownedData.empty() ? nullptr : f->ownedData.data();
     f->size = f->ownedData.size();
-    return finish_font_face(std::move(f));
+    return finish_font_face(std::move(f), face);
 }
 
 // ---- text ------------------------------------------------------------------------------------------------------------
 
-std::u32string decode_text(std::string_view utf8) {
+std::u32string decode_text(std::string_view utf8, std::vector<std::uint32_t>* offsets) {
     std::u32string out;
     for (std::size_t i = 0; i < utf8.size();) {
+        const auto at = std::uint32_t(i);
         const char32_t cp = utf8_next(utf8, i);
         if (cp == '\n' || cp == 0x85 || cp == 0x2028 || cp == 0x2029)
             out.push_back('\n');
@@ -211,6 +231,7 @@ std::u32string decode_text(std::string_view utf8) {
             continue;  // '\r' and the other controls draw nothing
         else
             out.push_back(cp);
+        if (offsets) offsets->resize(out.size(), at);
     }
     return out;
 }

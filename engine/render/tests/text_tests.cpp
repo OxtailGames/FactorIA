@@ -63,7 +63,8 @@ struct Faces {
     }
     fr::ShapedText shape(std::string_view text, int px = 20, float maxW = 0, WordBreak wb = WordBreak::Auto,
                          TextDirection dir = TextDirection::Auto) {
-        return fr::shape_text(text, px, maxW, faces.size(), [&](std::size_t i) { return faces[i].get(); }, wb, dir);
+        return fr::shape_text(
+            text, float(px), maxW, faces.size(), [&](std::size_t i) { return faces[i].get(); }, wb, dir);
     }
     // The advance of a code point drawn on its own, without shaping, in pixels.
     float nominal_advance(std::size_t font, char32_t cp, int px) const {

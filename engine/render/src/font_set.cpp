@@ -216,8 +216,8 @@ TextPrep FontSet::prepare(const Text& t, float fontSize, float pixelsPerUnit) {
             if (rich_color(style_, mk.colors[i], out.palette[i])) out.colorSlot[i + 1] = int(i) + 1;
     }
 
-    out.shaped =
-        shape_text(out.text, px, out.maxW, chainSize, chain, out.rich ? &shaping : nullptr, t.wordBreak, t.direction);
+    out.shaped = shape_text(out.text, float(px), out.maxW, chainSize, chain, out.rich ? &shaping : nullptr, t.wordBreak,
+                            t.direction);
     float boxW = 0;
     for (const ShapedLine& l : out.shaped.lines) boxW = std::max(boxW, l.width);
     const float boxH = out.lineH * float(out.shaped.lines.size());
