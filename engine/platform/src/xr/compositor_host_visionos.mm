@@ -14,19 +14,13 @@
 #include "fa/core/log.h"
 #include "xr/compositor_host_visionos.h"
 #include "xr/eye_copy.h"
+#include "xr/senses_visionos.h"
 
 namespace fa::xr::compositor {
 namespace {
 
 // The nearest near plane said to the compositor (its default smallest one).
 constexpr float kCompositorNear = 0.1f;
-
-Mat4 matrix(simd_float4x4 from) {
-    Mat4 out;
-    static_assert(sizeof(out.m) == sizeof(from));
-    std::memcpy(out.m, &from, sizeof(out.m));  // both are four columns of four floats
-    return out;
-}
 
 i64 nanoseconds(CFTimeInterval seconds) { return static_cast<i64>(seconds * 1e9); }
 i64 nanoseconds(cp_time_t time) { return nanoseconds(cp_time_to_cf_time_interval(time)); }
@@ -35,7 +29,7 @@ class HostImpl final : public VisionHost {
 public:
     HostImpl(cp_layer_renderer_t layer, bool mixed)
         : layer_(layer), device_(cp_layer_renderer_get_device(layer)), mixed_(mixed),
-          copier_((__bridge void*)device_) {}
+          copier_((__bridge void*)device_), senses_(device_) {}
 
     std::string system_name() const override { return "Apple Vision Pro"; }
     std::string gpu_name() const override { return device_.name.UTF8String; }
@@ -59,6 +53,7 @@ public:
         tracking_ = ar_world_tracking_provider_create(configuration);
         ar_data_providers_t providers = ar_data_providers_create();
         ar_data_providers_add_data_provider(providers, tracking_);
+        senses_.attach(tracking_);  // before it runs, so that no anchor's news is missed
         session_ = ar_session_create();
         ar_session_run(session_, providers);
         query_ = ar_device_anchor_create();
@@ -67,11 +62,33 @@ public:
     }
 
     void stop_tracking() override {
+        senses_.stop();
         if (session_) ar_session_stop(session_);
         session_ = nil;
         tracking_ = nil;
         query_ = nil;  // the last pose found stays: the idle frames are presented with it
     }
+
+    Access access(Sense sense) override { return senses_.access(sense); }
+    void start(Sense sense) override { senses_.start(sense); }
+    void sample(i64 time, std::array<vision::RawHand, 2>& hands,
+                std::array<vision::RawController, 2>& controllers) override {
+        senses_.sample(time, hands, controllers);
+    }
+    std::vector<vision::PinchEvent> take_pinches() override { return vision::pinch_queue().take(); }
+    real_room::RoomPtr room(Vec3 centre) override { return senses_.room(centre); }
+    real_light::Estimate light() override { return senses_.light(); }
+    vision::AnchorPlatform* anchor_platform() override { return tracking_ ? &senses_ : nullptr; }
+    bool anchors_ready() override {
+        if (!tracking_) return false;
+        const ar_data_provider_state_t state = ar_data_provider_get_state(tracking_);
+        return state == ar_data_provider_state_running || state == ar_data_provider_state_stopped;  // stopped: it says why
+    }
+    std::vector<vision::AnchorEvent> take_anchor_events() override { return senses_.take_anchor_events(); }
+    void haptic(Hand hand, float amplitude, float seconds, float frequency) override {
+        senses_.haptic(hand, amplitude, seconds, frequency);
+    }
+    void stop_haptics(Hand hand) override { senses_.stop_haptics(hand); }
 
     bool next_frame(Timing& timing) override {
         ++frames_;
@@ -83,6 +100,7 @@ public:
         optimalInput_ = cp_frame_timing_get_optimal_input_time(predicted);
         timing.presentation = nanoseconds(cp_frame_timing_get_presentation_time(predicted));
         timing.optimalInput = nanoseconds(optimalInput_);
+        timing.trackable = nanoseconds(cp_frame_timing_get_trackable_anchor_time(predicted));
         return true;
     }
 
@@ -227,6 +245,7 @@ private:
     id<MTLDevice> device_;
     bool mixed_;
     eye_copy::Copier copier_;
+    Senses senses_;
     id<MTLCommandQueue> ownQueue_ = nil;
     ar_session_t session_ = nil;
     ar_world_tracking_provider_t tracking_ = nil;

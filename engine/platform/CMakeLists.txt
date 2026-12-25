@@ -25,8 +25,8 @@ else()
 endif()
 if(APPLE)
     set_source_files_properties(src/sokol_impl_apple.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-w")
-    set_source_files_properties(src/xr/eye_copy_apple.mm src/xr/compositor_host_visionos.mm src/app_visionos.mm
-        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(src/xr/eye_copy_apple.mm src/xr/compositor_host_visionos.mm src/xr/senses_visionos.mm
+        src/app_visionos.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_source_files_properties(src/headless_apple.mm src/gamepad_apple.mm src/mobile_apple.mm src/speech_apple.mm src/http_apple.mm src/websocket_apple.mm src/ime_apple.mm src/display_watchdog_apple.mm src/integrity_apple.mm src/secret_store_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 

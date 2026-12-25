@@ -237,6 +237,7 @@ darken) when it shrinks the image, and is bilinear when it enlarges it.
 | Android | `permissions` | none | Extra `<uses-permission>` names such as `android.permission.INTERNET`. `android.permission.VIBRATE` (for `input.vibrate`) is always in the manifest. |
 | Android | `signing.keystore` / `signing.alias` | none | Release signing key: the keystore file (project-relative or absolute; keystores are better kept outside the repository) and the key's alias. The passwords are never in the project (below). |
 | visionOS | `immersion` | `full` | `full` or `mixed`: whether the immersive space of a headset game shows the room. Everything else of the app comes from `export.ios` ([Apple Vision Pro](../EXPORTING.md#apple-vision-pro)). |
+| visionOS | `handsPurpose`, `roomPurpose`, `controllersPurpose` | a sentence in English | what the system's sheets tell the player when a headset game asks for their hands, their room (the project's `"xr": {"room", "anchors", "light"}`) or their spatial controllers |
 | iOS | `iconBackground` | `#FFFFFF` | The App Store icon cannot be transparent: transparent pixels take this colour, and the PNG is written without an alpha channel. |
 | iOS | `teamId` | none | 10-character Apple Team ID for device builds. It is the default of `FA_IOS_DEVELOPMENT_TEAM`: that environment variable, when set, wins. |
 | iOS | `buildNumber` | the project's `version` | `CFBundleVersion` (`version` stays `CFBundleShortVersionString`): up to three whole numbers separated by dots. App Store Connect wants it to grow with every upload. |

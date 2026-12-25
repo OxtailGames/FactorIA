@@ -56,6 +56,7 @@ additive display of clear glasses).
 | Android headsets (OpenXR) | the same | simulated runtime only |
 | Web | an `immersive-ar` session: `"export": {"web": {"xr": {"mode": "ar"}}}` | fake browser only |
 | macOS | no headset runtime; `xr.simulate` | |
+| Apple Vision Pro | a mixed immersive space (`export.visionos.immersion` `"mixed"`): the system composites the picture over the room by what it covers. In `"full"` there is none | compiled, never run |
 
 A Quest export declares Meta's passthrough feature as not required, so the headset lets the game ask for it.
 
@@ -101,6 +102,7 @@ mixed reality (`XROrigin.realOcclusion`; `false` turns it off) and does nothing 
 | The same on Direct3D 11 or 12 | not read: the room's surfaces hide instead |
 | OpenXR headset without that extension (Android XR's own depth included) | not read |
 | Headset browser with WebXR depth sensing, where it gives the depth to the CPU | the browser's; one that gives it only to the GPU is not read |
+| Apple Vision Pro | none: how the player's own hands show over the picture is the system's, and the room's surfaces hide |
 | No headset (`xr.simulate`) | what you say |
 
 All of this is tested only with the simulated runtime, a fake browser and images the tests make themselves: no headset's
@@ -134,6 +136,7 @@ ambient light, not light from each side.
 |---|---|
 | Headset browser with WebXR light estimation (`factoria.json "xr": {"light": true}`) | the browser's |
 | OpenXR headset | none: the scene's own light |
+| Apple Vision Pro (`"xr": {"light": true}`) | ARKit's environment light, read from the cube map it gives; never run |
 | No headset (`xr.simulate`) | what you say |
 
 Tested only with the simulated runtime and a fake browser. `xr.info` says `lightEstimation` `{available, on}`, with the
@@ -163,6 +166,7 @@ A headset is asked when the game first uses the room, not at the start of the ga
 |---|---|
 | OpenXR headset with `XR_EXT_plane_detection` | floor, ceiling, walls and table tops (a "platform" is a `table`), with their outlines; asked again about once a second |
 | Headset browser with WebXR plane or mesh detection | planes and scanned meshes, with the labels the browser gives |
+| Apple Vision Pro (`"xr": {"room": true}`) | ARKit's planes, with its classification as labels, and scanned meshes; never run |
 | `XR_FB_scene`, `XR_EXT_spatial_*` only, or no detection at all | nothing: `game.xr.room()` stays empty |
 | No headset (`xr.simulate`) | what you say, below |
 
@@ -280,6 +284,7 @@ What keeps them:
 |---|---|
 | A browser (WebXR) | with its anchors module; keeping them for later runs needs its persistent anchors, which headset browsers have. Without either, the request fails with `anchorFailed` |
 | A headset with OpenXR's `XR_FB_spatial_entity`, its storage and its query (Quest) | kept by the headset, also for later runs. Elsewhere the request fails with `anchorFailed` |
+| Apple Vision Pro | ARKit's world anchors, kept by the system also for later runs; one not saved is removed when the session ends (if the app is killed first, it stays in the headset and no game can reach it). ARKit does not say that an anchor belongs to another room: one it has not placed 10 s after `load` is `anchorNotFound`, and `anchorFound` follows if it places it later. Never run |
 | Simulated headset | all of the above |
 
 Only the simulated headset, a browser made in a test and an OpenXR runtime made for the tests have run this: no real
@@ -337,6 +342,7 @@ system's settings, turns the feature on. `xr.info` lists the states under `permi
 | Android XR | a dialog (`android.permission.SCENE_UNDERSTANDING_COARSE`) for both |
 | A headset browser | when the session starts, for what the `xr` settings of `factoria.json` turn on; a "no" is `"unavailable"` |
 | Desktop OpenXR | the runtime asks by itself, if it asks at all |
+| Apple Vision Pro | the system's dialog for surroundings, at first use. The export writes its text only for `"xr": {"room"}`, `{"anchors"}` or `{"light"}`: without the setting the answer is `"unavailable"` |
 | Simulated headset | `xr.simulate {"permissions": {"room": "refused", "anchors": "asking"}}`; `"granted"` at the start |
 
 An Android headset gives no answer to the engine when its dialog closes: `"refused"` is reported when the system says it

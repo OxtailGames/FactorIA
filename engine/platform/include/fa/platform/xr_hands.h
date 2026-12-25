@@ -11,6 +11,8 @@ namespace fa::xr {
 
 // The first joint of each finger's chain (its metacarpal) and its length: 0 thumb, 1 index, 2 middle, 3 ring, 4 little.
 inline constexpr int kFingers = 5;
+// The joints code outside names (the others: finger_first_joint).
+inline constexpr int kPalm = 0, kWrist = 1, kThumbTip = 5, kIndexProximal = 7, kIndexTip = 10;
 int finger_first_joint(int finger);
 int finger_joint_count(int finger);        // 4 for the thumb, 5 for the others
 std::string_view finger_name(int finger);  // "thumb", "index", "middle", "ring", "little"

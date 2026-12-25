@@ -212,8 +212,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
          "tracked}, hands: {left, right: {source: \"none\"|\"controller\"|\"hand\", profile, position, tracked}}, "
          "eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a "
-         "real session {handTracking, eyeGazeProblem, inputProblem, refreshRate and refreshRates (Hz, when the "
-         "runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and gpuLevel the "
+         "real session {handTracking, hover (false: a bare hand points only while it pinches, as on visionOS), "
+         "eyeGazeProblem, inputProblem, refreshRate and refreshRates "
+         "(Hz, when the runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and "
+         "gpuLevel the "
          "headset did not take)}, and permissions {room, anchors} once the game uses them. Example: xr.info "
          "{}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "

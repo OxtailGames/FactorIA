@@ -150,10 +150,66 @@ TEST_CASE("export visionos: a headset game opens an immersive space in the immer
     CHECK(contains(script, "-DFA_GAME_IMMERSION='mixed'"));
     CHECK(contains(script, "-DFA_GAME_INFO_PLIST_EXTRA=\"$HERE/InfoPlistExtra.xml\""));
     CHECK(contains(script, "-DFA_GAME_ENTITLEMENTS=\"$HERE/factoria_player.entitlements\""));
-    CHECK(contains(testing::read_all(root / "InfoPlistExtra.xml"), "NSLocalNetworkUsageDescription"));
-    CHECK(any_contains(r->warnings, "#/xr/depthLayer is \"off\""));
-    CHECK(any_contains(r->warnings, "game controller"));
+    const std::string plist = testing::read_all(root / "InfoPlistExtra.xml");
+    CHECK(contains(plist, "NSLocalNetworkUsageDescription"));
+    CHECK(contains(plist, "NSHandsTrackingUsageDescription"));  // hands as controllers is the default
+    CHECK(contains(plist, "NSAccessoryTrackingUsageDescription"));
+    CHECK(contains(plist, "SpatialGamepad"));
+    CHECK_FALSE(contains(plist, "NSWorldSensingUsageDescription"));  // nothing of the room is used
+    CHECK_FALSE(any_contains(r->warnings, "#/xr/"));  // the room shows by what the picture covers: no depth layer
     CHECK(any_contains(r->nextSteps, "immersive space (mixed, xr.start auto)"));
+}
+
+TEST_CASE("export visionos: the permission texts follow what the game uses of the headset") {
+    testing::TempDir tmp;
+    const std::string proj =
+        make_game(tmp, Json::object({{"xr", Json::object({{"start", "auto"}, {"handsAsControllers", false}})}}));
+    const auto plist_of = [&]() {
+        auto r = export_project(visionos_options(proj, tmp));
+        REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+        CHECK_FALSE(any_contains(r->warnings, "#/xr/"));
+        return testing::read_all(stdfs::path(r->outputDir) / "InfoPlistExtra.xml");
+    };
+    const std::string none = plist_of();
+    CHECK_FALSE(contains(none, "NSHandsTrackingUsageDescription"));
+    CHECK_FALSE(contains(none, "NSWorldSensingUsageDescription"));
+
+    testing::write_all(stdfs::path(proj) / "scenes" / "hands.scene.json",
+                       R"({"entities": [{"name": "left", "XRHand": {}}]})");
+    CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+    stdfs::remove(stdfs::path(proj) / "scenes" / "hands.scene.json");
+    CHECK_FALSE(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+    testing::write_all(stdfs::path(proj) / "scripts" / "joints.js", "export const off = 'xr.handsAsControllers';\n");
+    CHECK_FALSE(contains(plist_of(), "NSHandsTrackingUsageDescription"));  // it reads no joints
+    testing::write_all(stdfs::path(proj) / "scripts" / "joints.js",
+                       "export const palm = () => game.xr.hand('left');\n");
+    CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+
+    const stdfs::path file = stdfs::path(proj) / "factoria.json";
+    for (const char* uses : {"room", "anchors", "light"}) {
+        CAPTURE(uses);
+        auto project = parse_json(testing::read_all(file), "factoria.json");
+        REQUIRE(project.ok());
+        (*project)["xr"] = Json::object({{"start", "auto"}, {uses, true}});
+        testing::write_all(file, project->dump(2));
+        CHECK(contains(plist_of(), "NSWorldSensingUsageDescription"));
+    }
+
+    auto project = parse_json(testing::read_all(file), "factoria.json");
+    REQUIRE(project.ok());
+    (*project)["export"]["visionos"] = Json::object(
+        {{"handsPurpose", "Tus manos."}, {"roomPurpose", "Tu sala."}, {"controllersPurpose", "Tus mandos."}});
+    testing::write_all(file, project->dump(2));
+    const std::string own = plist_of();
+    for (const char* text : {"Tus manos.", "Tu sala.", "Tus mandos."}) CHECK(contains(own, text));
+    CHECK_FALSE(contains(own, "Shows your hands"));
+
+    (*project)["xr"] = Json::object({{"start", "auto"}, {"eyeGaze", true}, {"depth", true}});
+    testing::write_all(file, project->dump(2));
+    auto r = export_project(visionos_options(proj, tmp));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    CHECK(any_contains(r->warnings, "#/xr/eyeGaze"));
+    CHECK(any_contains(r->warnings, "#/xr/depth:"));
 }
 
 TEST_CASE("export visionos: the pictures are compressed as on iOS") {

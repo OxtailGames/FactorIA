@@ -1101,6 +1101,7 @@ Json XrPlay::describe() const {
     if (session_) {
         const xr::Info info = session_->info();
         out["handTracking"] = info.handTracking;
+        if (!info.hover) out["hover"] = false;
         out["eyeGaze"] = info.eyeGaze;
         if (!info.eyeGazeProblem.empty()) out["eyeGazeProblem"] = info.eyeGazeProblem;
         if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;
@@ -1286,7 +1287,12 @@ bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point,
                     out = hand.grip.pose;
                 }
                 break;
-            case XrPoint::Poke: out = joints ? xr::hand_poke(hand.joints) : hand.aim.pose; break;
+            case XrPoint::Poke:
+                // A system's pinch aims from the eyes: without joints the fingers are where the grip is.
+                out = joints                                 ? xr::hand_poke(hand.joints)
+                      : (hand.pinch & xr::kPinchSystem) != 0 ? hand.grip.pose
+                                                             : hand.aim.pose;
+                break;
         }
     }
     return out.positionValid && out.orientationValid;

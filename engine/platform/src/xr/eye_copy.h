@@ -1,7 +1,7 @@
 // The engine's two eye pictures copied into textures a system compositor owns (Apple's Compositor Services on visionOS):
 // one Metal pass a view, which turns the pictures' sRGB values linear for an sRGB target, the engine's depth into the
-// compositor's reverse-Z depth and, in a mixed immersion, the pixels nothing was drawn into into the room. Metal, so
-// Apple only (eye_copy_apple.mm); the tests run it on macOS.
+// compositor's reverse-Z depth and, in a mixed immersion, a covered picture's alpha into the room's. Metal, so Apple
+// only (eye_copy_apple.mm); the tests run it on macOS.
 #pragma once
 
 #include <array>
@@ -28,7 +28,7 @@ struct Targets {
     std::array<View, 2> views{};
     u32 viewCount = 2;
     float nearZ = 0.1f, farZ = 100.0f;  // the depth range the compositor was told (metres)
-    bool mixed = false;                 // pixels nothing was drawn into are left transparent
+    bool mixed = false;                 // the room is behind: EyeImages::covered and frames with no picture show it
 };
 
 // How far in front of the eyes a picture without depth is said to be (metres).

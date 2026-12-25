@@ -1084,7 +1084,11 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                 error(base + "/immersion", "'" + immersion + "' is not an immersion style",
                       "Use \"full\" (the game is all the player sees) or \"mixed\" (the room shows behind).");
         }
-        unknown_keys(o, base, names_of({"immersion"}));
+        const std::string hint = "Say in one sentence, to the player, what the game does with it.";
+        take_nonempty(o, base, "handsPurpose", s.handsPurpose, hint);
+        take_nonempty(o, base, "roomPurpose", s.roomPurpose, hint);
+        take_nonempty(o, base, "controllersPurpose", s.controllersPurpose, hint);
+        unknown_keys(o, base, names_of({"immersion", "handsPurpose", "roomPurpose", "controllersPurpose"}));
     }
     void ios(const Json& o, const std::string& base, IosExportSettings& s) {
         take_path(o, base, "icon", s.icon);

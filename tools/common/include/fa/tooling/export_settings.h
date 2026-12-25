@@ -157,6 +157,10 @@ struct IosExportSettings {
 // save_export_settings leaves it as it is.
 struct VisionosExportSettings {
     std::string immersion = "full";  // "full" | "mixed": the immersive space of a game for the headset
+    // The sentences of the system's permission sheets, for a game that uses each thing; "" = the engine's, in English.
+    std::string handsPurpose;        // NSHandsTrackingUsageDescription
+    std::string roomPurpose;         // NSWorldSensingUsageDescription: the room, anchors and the light
+    std::string controllersPurpose;  // NSAccessoryTrackingUsageDescription
     bool operator==(const VisionosExportSettings&) const = default;
 };
 

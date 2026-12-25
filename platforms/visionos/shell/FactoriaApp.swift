@@ -24,6 +24,34 @@ struct FactoriaGameView: UIViewRepresentable {
     func updateUIView(_ view: UIView, context: Context) {}
 }
 
+// The pinches: where the eyes looked when the fingers met (the selection ray, known only then) and where the fingers are
+// since. Touches and a trackpad's pointer are not pinches.
+private func forwardPinch(_ event: SpatialEventCollection.Event) {
+    guard event.kind == .directPinch || event.kind == .indirectPinch else { return }
+    let phase: Int32 = event.phase == .active ? 0 : event.phase == .ended ? 1 : 2
+    let chirality: Int32 = event.chirality == .left ? 1 : event.chirality == .right ? 2 : 0
+    let ray: [Float]? = event.selectionRay.map {
+        [Float($0.origin.x), Float($0.origin.y), Float($0.origin.z),
+         Float($0.direction.x), Float($0.direction.y), Float($0.direction.z)]
+    }
+    let pose: [Float]? = event.inputDevicePose.map {
+        let position = $0.pose3D.position
+        let turn = $0.pose3D.rotation.quaternion.vector
+        return [Float(position.x), Float(position.y), Float(position.z),
+                Float(turn.x), Float(turn.y), Float(turn.z), Float(turn.w)]
+    }
+    let id = UInt64(bitPattern: Int64(event.id.hashValue))
+    withOptionalFloats(ray) { r in withOptionalFloats(pose) { p in fa_visionos_pinch(id, phase, chirality, r, p) } }
+}
+
+private func withOptionalFloats(_ values: [Float]?, _ body: (UnsafePointer<Float>?) -> Void) {
+    if let values {
+        values.withUnsafeBufferPointer { body($0.baseAddress) }
+    } else {
+        body(nil)
+    }
+}
+
 @main
 struct FactoriaApp: App {
     @Environment(\.scenePhase) private var scenePhase
@@ -48,6 +76,9 @@ struct FactoriaApp: App {
 
         ImmersiveSpace(id: "game") {
             CompositorLayer(configuration: FactoriaLayerConfiguration()) { renderer in
+                renderer.onSpatialEvent = { events in
+                    for event in events { forwardPinch(event) }
+                }
                 fa_visionos_render(renderer)
             }
         }

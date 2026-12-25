@@ -106,8 +106,15 @@ enum class HandSource : u8 {
 std::string_view to_string(HandSource source);  // "none", "controller", "hand"
 bool hand_source_from_string(std::string_view text, HandSource& out);
 
+// A system with its own pinch gesture (visionOS's look and pinch) says when a bare hand presses, in HandState::pinch:
+// the joints then press nothing, so one pinch is never taken twice. kPinchSystem: it does (0: the joints say, as with
+// every other provider). kPinchHeld: it is pinched now. kPinchRay: `aim` is the ray of that pinch, moved by the hand
+// since it began; without it there is no far ray, and so no hover before a pinch. It stays on the frame the pinch ends.
+inline constexpr u8 kPinchSystem = 1, kPinchHeld = 2, kPinchRay = 4;
+
 struct HandState {
     HandSource source = HandSource::None;
+    u8 pinch = 0;  // kPinch* bits
     ControllerState controls;
     MovingPose grip;    // where the hand holds: the pose of an object in the fist
     MovingPose aim;     // where the hand points: -Z of the pose is the ray

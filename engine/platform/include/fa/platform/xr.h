@@ -88,6 +88,9 @@ struct EyeImages {
     // R32F: window depth 0 (at nearZ) to 1 (at farZ), 1 where nothing opaque was drawn. Null: the depth was not kept.
     std::array<const void*, 2> depth{};
     float nearZ = 0, farZ = 0;  // metres
+    // The colour's alpha is how much the picture covers of the room, the colour premultiplied by it (a frame that sees
+    // through; the session says it, not the renderer). Otherwise the picture covers everything and its alpha is not read.
+    bool covered = false;
 };
 
 // The room the player marked, centred on the stage origin, in metres.
@@ -130,6 +133,7 @@ struct Info {
     // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
     std::array<std::string, kHandCount> profiles;
     bool handTracking = false;      // the runtime and the headset track bare hands
+    bool hover = true;              // false: a bare hand points from afar only while it pinches (visionOS)
     bool environmentDepth = false;  // how far the real surroundings are can be measured (SessionOptions::depth)
     bool environmentDepthWithoutHands = false;  // ... and the player's hands can be left out of it
     bool lightEstimation = false;               // the light of the real surroundings can be estimated

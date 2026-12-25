@@ -97,6 +97,8 @@ bool moving_from_json(const Json& json, const char* key, xr::MovingPose& out, st
 // One hand whole, but for the radii of its joints when they are those of `before`: a hand does not change its size.
 Json hand_json(const xr::HandState& hand, const xr::HandState& before) {
     Json out = Json::object({{"source", std::string(xr::to_string(hand.source))}});
+    if ((hand.pinch & xr::kPinchSystem) != 0)
+        out["systemPinch"] = {{"held", (hand.pinch & xr::kPinchHeld) != 0}, {"ray", (hand.pinch & xr::kPinchRay) != 0}};
     const xr::ControllerState& c = hand.controls;
     if (c.buttons != 0) {
         Json names = Json::array();
@@ -131,6 +133,16 @@ bool hand_from_json(const Json& json, xr::HandState& out, std::string& error) {
         !xr::hand_source_from_string(source->get<std::string>(), hand.source)) {
         error = "'xr.hands.source' must be none, controller or hand";
         return false;
+    }
+    if (auto it = json.find("systemPinch"); it != json.end()) {
+        const auto held = it->is_object() ? it->find("held") : it->end();
+        const auto ray = it->is_object() ? it->find("ray") : it->end();
+        if (!it->is_object() || held == it->end() || !held->is_boolean() || ray == it->end() || !ray->is_boolean()) {
+            error = "'xr.hands.systemPinch' must be {\"held\": bool, \"ray\": bool} (absent: the joints say)";
+            return false;
+        }
+        hand.pinch = static_cast<u8>(xr::kPinchSystem | (held->get<bool>() ? xr::kPinchHeld : 0) |
+                                     (ray->get<bool>() ? xr::kPinchRay : 0));
     }
     if (auto it = json.find("buttons"); it != json.end()) {
         bool ok = it->is_array() && it->size() <= static_cast<std::size_t>(xr::Button::Count);
