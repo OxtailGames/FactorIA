@@ -37,6 +37,10 @@ std::optional<std::filesystem::path> environment_path(const char* name) {
     return std::filesystem::path(value);
 }
 
+std::optional<AndroidHost> android_host() { return std::nullopt; }
+
+std::uint32_t thread_id() { return 0; }
+
 std::optional<std::filesystem::path> registry_active_runtime() {
     const wchar_t* key = L"SOFTWARE\\Khronos\\OpenXR\\1";
     DWORD bytes = 0;

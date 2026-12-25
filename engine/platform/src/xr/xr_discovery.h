@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "fa/core/types.h"
+#include "xr/xr_broker.h"
 
 namespace fa::xr {
 
@@ -26,12 +27,22 @@ struct Manifest {
     bool bareName = false;          // the system searches for it
     std::string name;               // runtime.name, optional
     std::string negotiateFunction;  // the export to negotiate with (runtime.functions may rename it)
+    // Android: the export xrInitializeLoaderKHR when the runtime names it here; "" asks its xrGetInstanceProcAddr.
+    std::string initFunction;
+    std::vector<Manifest> others;  // Android: further libraries the broker names, tried when this one does not load
 };
 
 // Reads the text of a manifest; `file` is where it is (a relative library_path starts at its folder). The manifest is
 // input from another program: sizes are capped and every member is checked.
 Result<Manifest> parse_manifest(std::string_view text, const std::filesystem::path& file);
 Result<Manifest> read_manifest(const std::filesystem::path& file);
+
+// The name of an exported C function: what a manifest or a broker may rename a function to.
+bool exported_name(std::string_view name);
+
+// The runtime one broker's answer names; no value when it names none. An error when it could not be asked, or when
+// none of what it named can be used.
+Result<std::optional<Manifest>> broker_manifest(const BrokerReply& reply);
 
 enum class Os { Linux, Windows, Android, MacOs, Other };
 
@@ -42,9 +53,8 @@ struct Environment {
     std::function<std::optional<std::filesystem::path>(const char*)> variable;
     std::filesystem::path root = "/";  // /etc, /product... are under it (a test's own folder)
     std::function<std::optional<std::filesystem::path>()> registry;  // Windows
-    // Android: the manifest that the system's OpenXR broker (a content provider) names, asked before the folders.
-    // Empty until the Android loop sets it.
-    std::function<std::optional<std::filesystem::path>()> broker;
+    // Android: what the OpenXR brokers (content providers) answer, in the order they are asked, before the folders.
+    std::function<std::vector<BrokerReply>()> broker;
 
     static Environment system();
 };

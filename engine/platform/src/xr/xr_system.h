@@ -5,6 +5,7 @@
 #include <optional>
 
 #include "fa/core/types.h"
+#include "fa/platform/xr_runtime.h"
 
 namespace fa::xr::sys {
 
@@ -19,6 +20,12 @@ std::optional<std::filesystem::path> environment_path(const char* name);
 // HKEY_LOCAL_MACHINE\SOFTWARE\Khronos\OpenXR\1, value ActiveRuntime (a 32-bit process reads its own view). Nothing
 // on other systems.
 std::optional<std::filesystem::path> registry_active_runtime();
+
+// Android: the VM and the activity of this program. Nothing on other systems.
+std::optional<AndroidHost> android_host();
+
+// The system's id of this thread, as XR_KHR_android_thread_settings takes it (0 where the system has none to give).
+std::uint32_t thread_id();
 
 // A loaded dynamic library, unloaded by the destructor.
 class Library {

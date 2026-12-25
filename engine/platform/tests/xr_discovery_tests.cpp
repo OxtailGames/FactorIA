@@ -5,6 +5,7 @@
 #include <chrono>
 #include <map>
 #include <string>
+#include <vector>
 
 #include "fa/core/fs.h"
 #include "xr/xr_discovery.h"
@@ -66,6 +67,11 @@ struct Machine {
         return d.manifest ? d.manifest->name + " from " + d.source : "nothing";
     }
 };
+
+BrokerRow row(const std::string& package, const std::string& dir = "/data/app/runtime/lib/arm64",
+              const std::string& so = "libopenxr_maker.so") {
+    return {package, dir, so, {}};
+}
 
 }  // namespace
 
@@ -230,13 +236,101 @@ TEST_CASE("xr discovery: Windows asks the registry, Android the broker and then 
     }
     android.install("root/product/etc/openxr/1/active_runtime.aarch64.json", "product 64");
     CHECK(android.found() == "product 64 from active_runtime");
-    const stdfs::path brokered = android.install("broker.json", "Broker");
-    android.env.broker = [brokered]() -> std::optional<stdfs::path> { return brokered; };
-    CHECK(android.found() == "Broker from broker");
+    android.env.broker = [] {
+        return std::vector<BrokerReply>{{broker_uri(kBrokerAuthorities[0], "arm64-v8a"), {row("maker.runtime")}, {}}};
+    };
+    CHECK(android.found() == "maker.runtime from broker");
 
     Machine mac(Os::MacOs);
     mac.install("root/etc/openxr/1/active_runtime.json", "a Linux file");
     CHECK(mac.found() == "nothing");
+}
+
+TEST_CASE("xr broker: a good answer is a manifest") {
+    CHECK(broker_uri(kBrokerAuthorities[0], "arm64-v8a") ==
+          "content://org.khronos.openxr.runtime_broker/openxr/1/abi/arm64-v8a/runtimes/active");
+    CHECK(broker_uri(kBrokerAuthorities[1], "x86_64", "maker.runtime") ==
+          "content://org.khronos.openxr.system_runtime_broker/openxr/1/abi/x86_64/runtimes/maker.runtime/functions");
+
+    BrokerReply reply{"content://a.broker/active", {row("maker.runtime"), row("maker.other", "/system/lib64", "libb.so")}, {}};
+    reply.rows[0].functions = {{"xrNegotiateLoaderRuntimeInterface", "maker_negotiate"},
+                               {"xrInitializeLoaderKHR", "maker_initialize"},
+                               {"xrSomethingElse", "not a name, and not read"}};
+    Result<std::optional<Manifest>> answer = broker_manifest(reply);
+    REQUIRE(answer.ok());
+    REQUIRE(answer->has_value());
+    const Manifest& manifest = **answer;
+    CHECK(manifest.library == stdfs::path("/data/app/runtime/lib/arm64/libopenxr_maker.so"));
+    CHECK_FALSE(manifest.bareName);
+    CHECK(manifest.name == "maker.runtime");
+    CHECK(manifest.negotiateFunction == "maker_negotiate");
+    CHECK(manifest.initFunction == "maker_initialize");
+    REQUIRE(manifest.others.size() == 1);
+    CHECK(manifest.others[0].library == stdfs::path("/system/lib64/libb.so"));
+    CHECK(manifest.others[0].negotiateFunction == "xrNegotiateLoaderRuntimeInterface");
+    CHECK(manifest.others[0].initFunction.empty());
+
+    Result<std::optional<Manifest>> none = broker_manifest({"content://a.broker/active", {}, {}});
+    REQUIRE(none.ok());
+    CHECK_FALSE(none->has_value());
+}
+
+TEST_CASE("xr broker: hostile answers are refused, and say which broker") {
+    const std::string uri = "content://a.broker/active";
+    const auto refusal = [&](const BrokerRow& bad) {
+        const Result<std::optional<Manifest>> answer = broker_manifest({uri, {bad}, {}});
+        if (answer.ok()) return std::string("accepted");
+        CHECK(answer.error().message.find(uri) != std::string::npos);
+        return answer.error().message;
+    };
+    const auto says = [](const std::string& message, const char* column) {
+        return message.find(column) != std::string::npos;
+    };
+    CHECK(says(refusal(row("")), "package_name"));
+    CHECK(says(refusal(row("../other")), "package_name"));
+    CHECK(says(refusal(row("a/b")), "package_name"));
+    CHECK(says(refusal(row(std::string(256, 'a'))), "package_name"));
+    CHECK(says(refusal(row("p", "relative/lib")), "native_lib_dir"));
+    CHECK(says(refusal(row("p", "")), "native_lib_dir"));
+    CHECK(says(refusal(row("p", "/data/app/../../sdcard")), "native_lib_dir"));
+    CHECK(says(refusal(row("p", "/" + std::string(5000, 'a'))), "native_lib_dir"));
+    CHECK(says(refusal(row("p", std::string("/a\0b", 4))), "native_lib_dir"));
+    CHECK(says(refusal(row("p", "/a\xff")), "native_lib_dir"));
+    CHECK(says(refusal(row("p", "/lib", "")), "so_filename"));
+    CHECK(says(refusal(row("p", "/lib", ".so")), "so_filename"));
+    CHECK(says(refusal(row("p", "/lib", "../libx.so")), "so_filename"));
+    CHECK(says(refusal(row("p", "/lib", "libx.dll")), "so_filename"));
+    CHECK(says(refusal(row("p", "/lib", std::string(300, 'a') + ".so")), "so_filename"));
+    BrokerRow renamed = row("p");
+    renamed.functions = {{"xrNegotiateLoaderRuntimeInterface", "system(\"rm\")"}};
+    CHECK(says(refusal(renamed), "xrNegotiateLoaderRuntimeInterface"));
+
+    // A broker that threw, with bytes that are not text.
+    const Result<std::optional<Manifest>> thrown = broker_manifest({uri, {}, "java.lang.SecurityException: \xfe"});
+    REQUIRE_FALSE(thrown.ok());
+    CHECK(says(thrown.error().message, "java.lang.SecurityException: ?"));
+
+    // A row that is wrong does not hide a good one after it; rows past the cap are not read.
+    BrokerReply mixed{uri, {row("../bad"), row("good.one")}, {}};
+    REQUIRE(broker_manifest(mixed).ok());
+    CHECK((*broker_manifest(mixed))->name == "good.one");
+    BrokerReply many{uri, std::vector<BrokerRow>(kMaxBrokerRows, row("../bad")), {}};
+    many.rows.push_back(row("good.one"));
+    CHECK_FALSE(broker_manifest(many).ok());
+}
+
+TEST_CASE("xr discovery: a broker that cannot be used leaves the next one and the folders") {
+    Machine android(Os::Android);
+    std::vector<BrokerReply> replies{{"content://installable", {row("../bad")}, {}},
+                                     {"content://system", {row("system.runtime")}, {}}};
+    android.env.broker = [&replies] { return replies; };
+    CHECK(android.found() == "system.runtime from broker");
+    replies.pop_back();
+    CHECK(android.found().rfind("problem: the OpenXR runtime broker content://installable", 0) == 0);
+    android.install("root/vendor/etc/openxr/1/active_runtime.json", "vendor");
+    CHECK(android.found() == "vendor from active_runtime");
+    replies.clear();
+    CHECK(android.found() == "vendor from active_runtime");
 }
 
 TEST_CASE("xr discovery: the machine's own environment can be read") {

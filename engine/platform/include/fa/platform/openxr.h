@@ -149,6 +149,8 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO = 55,
     XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO = 56,
     XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO = 57,
+    XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR = 1000008000,
+    XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR = 1000089000,
     // The graphics APIs (their structures are in openxr_graphics.h).
     XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR = 1000023000,
     XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR = 1000023001,
@@ -552,6 +554,37 @@ using PFN_xrNegotiateLoaderRuntimeInterface = XrResult(FA_XRAPI_PTR*)(const XrNe
 inline constexpr const char* XR_NEGOTIATE_FUNCTION_NAME = "xrNegotiateLoaderRuntimeInterface";
 
 // ---------------------------------------------------------------------------
+// Android: XR_KHR_loader_init(_android), XR_KHR_android_create_instance, XR_KHR_android_thread_settings
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_INITIALIZE_LOADER_FUNCTION_NAME = "xrInitializeLoaderKHR";
+inline constexpr const char* XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME = "XR_KHR_android_create_instance";
+inline constexpr const char* XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME = "XR_KHR_android_thread_settings";
+
+struct XrLoaderInitInfoAndroidKHR {
+    XrStructureType type;
+    const void* next;
+    void* applicationVM;       // JavaVM*
+    void* applicationContext;  // an android.content.Context (the activity)
+};
+struct XrInstanceCreateInfoAndroidKHR {
+    XrStructureType type;
+    const void* next;
+    void* applicationVM;        // JavaVM*
+    void* applicationActivity;  // the android.app.Activity
+};
+// The specification passes the base of XrLoaderInitInfoAndroidKHR; on Android that is the only one.
+using PFN_xrInitializeLoaderKHR = XrResult(FA_XRAPI_PTR*)(const XrLoaderInitInfoAndroidKHR*);
+
+enum XrAndroidThreadTypeKHR : std::int32_t {
+    XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR = 1,
+    XR_ANDROID_THREAD_TYPE_APPLICATION_WORKER_KHR = 2,
+    XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR = 3,
+    XR_ANDROID_THREAD_TYPE_RENDERER_WORKER_KHR = 4,
+    XR_ANDROID_THREAD_TYPE_MAX_ENUM_KHR = 0x7FFFFFFF,
+};
+using PFN_xrSetAndroidApplicationThreadKHR = XrResult(FA_XRAPI_PTR*)(XrSession, XrAndroidThreadTypeKHR, std::uint32_t);
+
+// ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
 namespace layout {
@@ -598,6 +631,8 @@ FA_XR_AT(XrSystemProperties, systemName, 28, 20);
 FA_XR_AT(XrSystemProperties, graphicsProperties, 284, 276);
 FA_XR_SIZE(XrViewConfigurationView, 40, 32);
 FA_XR_SIZE(XrSessionCreateInfo, 32, 24);
+FA_XR_SIZE(XrLoaderInitInfoAndroidKHR, 32, 16);
+FA_XR_SIZE(XrInstanceCreateInfoAndroidKHR, 32, 16);
 FA_XR_AT(XrSessionCreateInfo, systemId, 24, 16);
 FA_XR_SIZE(XrSessionBeginInfo, 24, 12);
 FA_XR_SIZE(XrReferenceSpaceCreateInfo, 48, 40);

@@ -316,6 +316,21 @@ XrResult FA_XRAPI_CALL fakeEnumerateInstanceExtensionProperties(const char* laye
     return XR_SUCCESS;
 }
 
+// XR_KHR_loader_init of an Android runtime (the option "loaderInit" offers it through xrGetInstanceProcAddr).
+XrResult FA_XRAPI_CALL fakeInitializeLoader(const XrLoaderInitInfoAndroidKHR* info) {
+    FA_XR_ENTER("xrInitializeLoaderKHR");
+    if (!info || !info->applicationVM || !info->applicationContext) return XR_ERROR_VALIDATION_FAILURE;
+    typed(info->type, XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR, "XrLoaderInitInfoAndroidKHR");
+    return XR_SUCCESS;
+}
+
+XrResult FA_XRAPI_CALL fakeSetAndroidApplicationThread(XrSession session, XrAndroidThreadTypeKHR type, std::uint32_t) {
+    FA_XR_ENTER("xrSetAndroidApplicationThreadKHR");
+    if (!find(to_id(session), Kind::Session, "xrSetAndroidApplicationThreadKHR")) return XR_ERROR_HANDLE_INVALID;
+    if (type != XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR) violation("thread_type_unexpected");
+    return XR_SUCCESS;
+}
+
 XrResult FA_XRAPI_CALL fakeCreateInstance(const XrInstanceCreateInfo* info, XrInstance* out) {
     FA_XR_ENTER("xrCreateInstance");
     if (!info || !out) return XR_ERROR_VALIDATION_FAILURE;
@@ -333,6 +348,14 @@ XrResult FA_XRAPI_CALL fakeCreateInstance(const XrInstanceCreateInfo* info, XrIn
     for (std::uint32_t i = 0; i < info->enabledExtensionCount; ++i) {
         if (g.extensions.count(info->enabledExtensionNames[i]) == 0) return XR_ERROR_EXTENSION_NOT_PRESENT;
         g.enabled.insert(info->enabledExtensionNames[i]);
+    }
+    if (g.enabled.count(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME) != 0) {
+        const auto* android = static_cast<const XrInstanceCreateInfoAndroidKHR*>(info->next);
+        if (!android || android->type != XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR || !android->applicationVM ||
+            !android->applicationActivity) {
+            violation("android_instance_info_missing");
+            return XR_ERROR_VALIDATION_FAILURE;
+        }
     }
     g.apiVersion = app.apiVersion;
     g.requestedApiVersion = static_cast<std::int64_t>(app.apiVersion);
@@ -1087,6 +1110,10 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     if (const auto it = g.failures.find("missing:" + wanted); it != g.failures.end() && it->second.count > 0)
         return XR_ERROR_FUNCTION_UNSUPPORTED;
     const bool global = wanted == "xrEnumerateInstanceExtensionProperties" || wanted == "xrCreateInstance";
+    if (wanted == XR_INITIALIZE_LOADER_FUNCTION_NAME && option("loaderInit", 0) != 0) {
+        *out = reinterpret_cast<PFN_xrVoidFunction>(&fakeInitializeLoader);
+        return XR_SUCCESS;
+    }
     if (instance == XrInstance{} && !global) {
         violation("proc_addr_without_instance:" + wanted);
         return XR_ERROR_HANDLE_INVALID;
@@ -1175,6 +1202,9 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
         give(vulkan2, "xrCreateVulkanInstanceKHR", &fakeCreateVulkanInstance) ||
         give(vulkan2, "xrCreateVulkanDeviceKHR", &fakeCreateVulkanDevice) ||
         give(vulkan2, "xrGetVulkanGraphicsDevice2KHR", &fakeGetVulkanGraphicsDevice2))
+        return XR_SUCCESS;
+    if (give(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME, "xrSetAndroidApplicationThreadKHR",
+             &fakeSetAndroidApplicationThread))
         return XR_SUCCESS;
     if (wanted == fa_xr_fake::kRequirementsFunction && g.enabled.count(fa_xr_fake::kGraphicsExtension) != 0) {
         *out = reinterpret_cast<PFN_xrVoidFunction>(&fakeGetFakeGraphicsRequirements);
@@ -1315,6 +1345,11 @@ FA_XR_FAKE_EXPORT XrResult FA_XRAPI_CALL xrNegotiateLoaderRuntimeInterface(const
                                               static_cast<std::uint32_t>(option("apiMinor", 1)), 0);
     request->getInstanceProcAddr = &fakeGetInstanceProcAddr;
     return XR_SUCCESS;
+}
+
+// The function under another name, as a manifest or a broker renames it.
+FA_XR_FAKE_EXPORT XrResult FA_XRAPI_CALL fa_fake_initialize_loader(const XrLoaderInitInfoAndroidKHR* info) {
+    return fakeInitializeLoader(info);
 }
 
 FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
