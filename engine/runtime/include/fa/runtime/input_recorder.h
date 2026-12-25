@@ -41,6 +41,8 @@ Json xr_tracking_to_json(const xr::Tracking& tracking, const xr::Tracking& befor
 bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error);
 // Whether the "frames" object of a replay has any "xr" entry (Engine::set_replay_headset).
 bool replay_has_xr(const Json& frames);
+// Some frame holds what the player's real room looks like: such a recording stays on the machine that made it.
+bool replay_has_room(const Json& frames);
 
 class InputRecorder final : public InputObserver {
 public:
@@ -84,6 +86,8 @@ public:
     void load_units(std::uint64_t frame, int units);
     // What the game knows of a headset from `frame` on ("xr" of the replay entry).
     void xr_tracking(std::uint64_t frame, const xr::Tracking& tracking);
+    // The frame's "room" entry: what changes the player's room from what it was before the frame (room::delta_to_json).
+    void xr_room(std::uint64_t frame, const room::RoomPtr& previous, const room::RoomPtr& next);
     // Everything held is let go (focus lost, Pause, Input::release_all): keys, mouse buttons, fingers, pads.
     void release_all(std::uint64_t frame);
     // After the engine ran up to frame `frameEnd` (exclusive): the last frame took `dt` and ran `steps` fixed steps.
@@ -104,6 +108,7 @@ public:
     void observe_touch_end(std::uint64_t id) override;
     void observe_gamepad_connected(int index, bool connected) override;
     void observe_xr(const xr::Tracking& tracking) override;
+    void observe_xr_room(const room::RoomPtr& previous, const room::RoomPtr& next) override;
     void observe_gamepad_button(int index, GamepadButton b, bool down) override;
     void observe_gamepad_axis(int index, GamepadAxis a, float value) override;
     void observe_back() override;
@@ -113,6 +118,8 @@ public:
     void clipboard_read(const std::string& text);
 
 private:
+    room::RoomPtr roomBase_;  // the room before the frame of roomFrame_
+    std::uint64_t roomFrame_ = ~std::uint64_t{0};
     xr::Tracking xrLast_;  // the last one recorded
     struct Pad {
         bool connected = false;

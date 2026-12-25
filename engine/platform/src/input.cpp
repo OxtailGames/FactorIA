@@ -1034,7 +1034,22 @@ void Input::on_xr_tracking(const xr::Tracking& tracking) {
     if (used) lastDevice_ = InputDevice::Xr;
     xr_ = tracking;
     if (released) forget_fixed_consumption();
+    const xr::SessionState state = tracking.state;
+    if (state == xr::SessionState::Off || state == xr::SessionState::Lost || state == xr::SessionState::Error)
+        on_xr_room(nullptr);  // the room of a session that is over is of nobody
 }
+
+void Input::on_xr_room(room::RoomPtr room) {
+    if (room == room_) return;
+    if (InputObserver* o = tap()) o->observe_xr_room(room_, room);
+    for (room::Change& change : room::changes(room_, room)) {
+        if (roomEvents_.size() >= 512) roomEvents_.erase(roomEvents_.begin());
+        roomEvents_.push_back(std::move(change));
+    }
+    room_ = std::move(room);
+}
+
+std::vector<room::Change> Input::take_room_events() { return std::exchange(roomEvents_, {}); }
 
 std::vector<XrEvent> Input::take_xr_events() { return std::exchange(xrEvents_, {}); }
 
@@ -1112,6 +1127,8 @@ void Input::reset_options() {
     xr_ = {};
     xrEdges_ = {};
     xrEvents_.clear();
+    room_.reset();
+    roomEvents_.clear();
     endedTouches_.clear();
     for (Touch& t : touches_)
         t.pressedThisFrame = t.pressedThisStep = t.pressedLate = false;  // a tap of the last test is not new

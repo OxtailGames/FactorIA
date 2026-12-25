@@ -15,6 +15,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 #include "fa/platform/input.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr.h"
 #include "fa/platform/xr_hands.h"
 #include "fa/scene/xr_origin.h"
@@ -84,6 +85,9 @@ public:
 
 private:
     void haptics(const std::vector<HapticRequest>& requests);
+    // The room of this frame, recentred, into `input` (xr_room.cpp).
+    void feed_room(Input& input, xr::SessionState state);
+    room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
     struct Simulated;
     xr::Tracking sample_simulated(const Input& input, u64 step, double dt);
     xr::Tracking sample_session();
@@ -115,7 +119,13 @@ private:
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
     bool restoreVsync_ = false;
     bool paced_ = false;
+    room::RoomPtr roomSource_, roomShown_;  // source_room() as last seen, and recentred
+    u32 roomRecentred_ = 0;
 };
+
+// What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the
+// project, {"pieces"} or {"set", "remove"}. CommandError when it is wrong.
+room::RoomPtr xr_simulated_room(const Json& value, const room::RoomPtr& current);
 
 // Where the head is in the space of an XROrigin with these settings (metres, before the origin's own transform):
 // the height of a standing game is added where the runtime has no floor or no position.

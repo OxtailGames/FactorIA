@@ -184,7 +184,14 @@ bool hand_from_json(const Json& json, xr::HandState& out, std::string& error) {
 bool replay_has_xr(const Json& frames) {
     if (!frames.is_object()) return false;
     for (const Json& entry : frames)
-        if (entry.is_object() && entry.contains("xr")) return true;
+        if (entry.is_object() && (entry.contains("xr") || entry.contains("room"))) return true;
+    return false;
+}
+
+bool replay_has_room(const Json& frames) {
+    if (!frames.is_object()) return false;
+    for (const Json& entry : frames)
+        if (entry.is_object() && entry.contains("room")) return true;
     return false;
 }
 
@@ -285,6 +292,8 @@ void InputRecorder::start(std::uint64_t startFrame) {
     actions_.clear();
     pads_ = {};
     xrLast_ = {};
+    roomBase_.reset();
+    roomFrame_ = ~std::uint64_t{0};
 }
 
 const char* InputRecorder::button_name(MouseButton b) {
@@ -423,6 +432,18 @@ void InputRecorder::xr_tracking(std::uint64_t frame, const xr::Tracking& trackin
     xrLast_ = tracking;
 }
 
+void InputRecorder::xr_room(std::uint64_t frame, const room::RoomPtr& previous, const room::RoomPtr& next) {
+    if (roomFrame_ != frame) {
+        roomFrame_ = frame;
+        roomBase_ = previous;
+    }
+    Json delta = room::delta_to_json(roomBase_, next);
+    if (delta.empty())
+        entry(frame).erase("room");
+    else
+        entry(frame)["room"] = std::move(delta);
+}
+
 void InputRecorder::release_all(std::uint64_t frame) {
     for (Key k : std::set<Key>(keys_)) key(frame, k, false);
     for (MouseButton b : std::set<MouseButton>(buttons_)) mouse_button(frame, b, false);
@@ -476,6 +497,9 @@ void InputRecorder::observe_gamepad_connected(int index, bool connected) {
 }
 void InputRecorder::observe_xr(const xr::Tracking& tracking) {
     if (active_) xr_tracking(now(), tracking);
+}
+void InputRecorder::observe_xr_room(const room::RoomPtr& previous, const room::RoomPtr& next) {
+    if (active_) xr_room(now(), previous, next);
 }
 void InputRecorder::observe_gamepad_button(int index, GamepadButton b, bool down) {
     if (active_) gamepad_button(now(), index, b, down);

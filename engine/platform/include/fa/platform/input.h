@@ -49,6 +49,7 @@
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"
 
 namespace fa {
@@ -310,6 +311,8 @@ public:
     virtual void observe_release_all() {}
     // What the game knows of the headset changed (on_xr_tracking).
     virtual void observe_xr(const xr::Tracking&) {}
+    // What the game knows of the real room changed (on_xr_room).
+    virtual void observe_xr_room(const room::RoomPtr& /*previous*/, const room::RoomPtr& /*next*/) {}
 };
 
 class Input {
@@ -447,6 +450,12 @@ public:
     void on_xr_tracking(const xr::Tracking& tracking);
     const xr::Tracking& xr_tracking() const { return xr_; }
     std::vector<XrEvent> take_xr_events();
+    // The player's real room, in the tracking origin's space (fa/platform/room.h); null while nothing is known of it,
+    // which a session that ends or is lost goes back to. Game input like the tracking: the simulation reads it here,
+    // so a recording replays it. Each piece that comes, changes or goes is kept for take_room_events (at most 512).
+    void on_xr_room(room::RoomPtr room);
+    const room::RoomPtr& xr_room() const { return room_; }
+    std::vector<room::Change> take_room_events();
     // Test isolation (and nothing else): bindings back to the project's, the mouse back at (0, 0) with no delta or wheel
     // (as in a fresh process), cursor visible and unlocked, on-screen keyboard
     // hidden, last device the keyboard, every pad generic, no pending Back press, no recorded vibration, and no tap that
@@ -963,6 +972,8 @@ private:
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
+    room::RoomPtr room_;
+    std::vector<room::Change> roomEvents_;
     std::array<XrEdges, 3> xrEdges_;  // per layer
     std::vector<XrEvent> xrEvents_;
     std::vector<std::pair<std::string, int>> padSlotMemory_;  // id -> the slot it last held, newest last

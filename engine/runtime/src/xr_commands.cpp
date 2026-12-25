@@ -240,14 +240,16 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "{\"eyeGaze\": true}). realWorld: what the simulated headset has behind the scene in the window "
          "(XROrigin.background \"passthrough\" and RealSurface; game.screenshot {\"eye\"} keeps the alpha): "
          "\"pattern\" (default), a colour (\"#406080\"), the project path of a picture, or \"none\": a headset "
-         "that cannot show the real world. The pose takes effect "
+         "that cannot show the real world. room: what the headset knows of the real room (docs/XR_MIXED_REALITY.md, "
+         "\"The room\"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, rotation, "
+         "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
             "position":{"type":"array","items":{"type":"number"},"description":"[x, y, z] metres from the origin."},
             "rotation":{"type":"array","items":{"type":"number"},"description":"[pitch, yaw, roll] degrees."},
             "lookAt":{"type":"array","items":{"type":"number"},"description":"A point to look at, from the origin."},
-            "room":{"type":"object","description":"{width, depth} metres of the play area; 0: none."},
+            "room":{"description":"The real room: \"livingRoom\", \"office\", \"hall\", a .json file, \"none\", {pieces}, {set, remove}; {width, depth} is the play area."},
             "floor":{"type":"boolean","description":"false: the runtime has no floor."},
             "eyeDistance":{"type":"number","description":"Metres between the eyes."},
             "realWorld":{"type":"string","description":"pattern, a colour, the path of a picture or none."},

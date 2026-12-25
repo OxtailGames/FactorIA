@@ -308,6 +308,7 @@ struct XrPlay::Simulated {
     bool controls = true;
     std::vector<Key> path;  // the first key is where the path started
     u64 pathStart = 0;
+    room::RoomPtr room;  // null: nothing is said of the room
 };
 
 XrPlay::XrPlay() = default;
@@ -365,10 +366,18 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     if (auto it = a.find("lookAt"); it != a.end())
         next.rotation = look_at_rotation(next.position, vector(*it, "lookAt", 1.0e6));
     if (auto it = a.find("room"); it != a.end()) {
-        if (!it->is_object()) refuse("'room' must be {\"width\": m, \"depth\": m}", "0 by 0 is a runtime with none.");
-        known_keys(*it, {"width", "depth"}, "'room'");
-        next.roomWidth = it->contains("width") ? number((*it)["width"], "room.width", 0, 100) : 0.0f;
-        next.roomDepth = it->contains("depth") ? number((*it)["depth"], "room.depth", 0, 100) : 0.0f;
+        if (it->is_object()) {
+            known_keys(*it, {"width", "depth", "pieces", "set", "remove"}, "'room'");
+            const bool area = it->contains("width") || it->contains("depth");
+            if (area || (!it->contains("pieces") && !it->contains("set") && !it->contains("remove"))) {
+                next.roomWidth = it->contains("width") ? number((*it)["width"], "room.width", 0, 100) : 0.0f;
+                next.roomDepth = it->contains("depth") ? number((*it)["depth"], "room.depth", 0, 100) : 0.0f;
+            }
+        } else if (!it->is_string() && !it->is_null()) {
+            refuse("'room' must be {\"width\", \"depth\"}, {\"pieces\"}, {\"set\", \"remove\"}, a preset or a file",
+                   "{\"room\": \"livingRoom\"}; \"none\" takes the room away.");
+        }
+        next.room = xr_simulated_room(*it, next.room);
     }
     if (auto it = a.find("eyeDistance"); it != a.end()) next.eyeDistance = number(*it, "eyeDistance", 0, 1);
     if (auto it = a.find("fov"); it != a.end()) {
@@ -713,6 +722,7 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
     }
     tracking_ = t;
     input.on_xr_tracking(t);
+    feed_room(input, t.state);
     // A lost or broken session never comes back: it ends, now that the game has heard of it.
     if (t.state == xr::SessionState::Lost || t.state == xr::SessionState::Error) stopping_ = true;
 }
@@ -740,6 +750,8 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
         }
     }
 }
+
+room::RoomPtr XrPlay::source_room() const { return simulated_ ? simulated_->room : nullptr; }
 
 std::optional<xr::Tracking> XrPlay::frame_tracking() const {
     if (simulated_ || data_.eyeCount == 0 || !data_.head.orientationValid) return std::nullopt;
@@ -792,6 +804,8 @@ Json XrPlay::describe() const {
                                       {"width", info.imageWidth},
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
+    if (const room::RoomPtr room = source_room())
+        out["room"] = Json::object({{"pieces", room->pieces.size()}});
     Json real = Json::object({{"available", can_see_through()}, {"on", seeingThrough_}});
     if (simulated_) {
         real["method"] = can_see_through() ? "simulated" : "";

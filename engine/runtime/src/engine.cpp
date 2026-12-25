@@ -2036,6 +2036,13 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     return ev;
                 }
                 ev.recording = impl->recorder.input();
+                if (ev.recording.contains("frames") && replay_has_room(ev.recording["frames"])) {
+                    ev.recording = Json::object();
+                    ev.error =
+                        "the run's recording holds the shape of the player's real room, which is not sent anywhere; "
+                        "submit with { proof: \"limits\" }";
+                    return ev;
+                }
                 ev.frames = impl->recorder.frame_count();
                 ev.ok = true;
                 return ev;
@@ -2915,6 +2922,7 @@ void start_recording(Engine::Impl& I, bool withHttp) {
     for (const std::string& name : in.action_overrides())
         I.recorder.action(f, name, true);  // game.input actions held now
     if (in.xr_tracking().state != xr::SessionState::Off) I.recorder.xr_tracking(f, in.xr_tracking());
+    if (in.xr_room()) I.recorder.xr_room(f, nullptr, in.xr_room());
 }
 }  // namespace
 
