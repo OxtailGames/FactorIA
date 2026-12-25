@@ -402,9 +402,8 @@ struct Engine::Impl {
     bool warnedFlatHead = false;                     // the headset is on and the head camera is orthographic: said once
     void sync_stereo();                              // before a picture: the two eyes of the headset, or one view
     int xr_foveation_level() const;                  // factoria.json xr.foveation as 0 (off) to 3 (high), now
-    bool xrGpuTimed = false;
-    double xrTargetMs =
-        0.0;  // the dynamic resolution's target while a headset sets it; 0: the window's                         // the headset turned the renderer's GPU timing on
+    bool xrGpuTimed = false;  // the headset turned the renderer's GPU timing on
+    double xrTargetMs = 0.0;  // the dynamic resolution's GPU target while a headset sets it; 0: the window's
     bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
