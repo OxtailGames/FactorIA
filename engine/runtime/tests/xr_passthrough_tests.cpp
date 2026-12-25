@@ -191,6 +191,39 @@ TEST_CASE("xr passthrough: glass, fog, bloom, grading and antialiasing keep the 
     CHECK(brighter_than_cover(shot.right) == 0);
 }
 
+TEST_CASE("xr passthrough: a half transparent surface is half its colour, and a glow adds its own light") {
+    // An unlit red quad on the left, the same at half alpha in the middle, and a glow (additive, no coverage) on the
+    // right.
+    const auto quad = [](const char* id, const char* position, const char* color, const char* size = "[0.5,0.5,1]") {
+        return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position +
+               R"(,"scale":)" + size + R"(},"MeshRenderer":{"mesh":"quad","unlit":true,"color":")" + color + R"("}}})";
+    };
+    const std::string things = quad("solid", "[-0.7,1.6,-2]", "#c04020") + "," + quad("half", "[0,1.6,-2]", "#c0402080") +
+                               R"(,{"id":"glow","components":{"Transform":{"position":[0.7,1.6,-2]},"ParticleEmitter":
+        {"is3D":true,"rate":0,"burst":1,"lifetime":100,"speed":0,"gravity":[0,0,0],"startSize":0.5,"endSize":0.5,
+         "startColor":"#306090","endColor":"#306090","blend":"additive"}}})";
+    for (const char* space : {R"({"colorSpace":"gamma"})", R"({"colorSpace":"linear"})"}) {
+        CAPTURE(space);
+        const Room room("passthrough", things, space);
+        // The same things before a black wall, to compare the glow with.
+        const Room wall("scene", things + "," + quad("wall", "[0,1.6,-3]", "#000000", "[12,12,1]"), space);
+        Shot shot, black;
+        if (!shoot(room, shot, {{"realWorld", "#000000"}}, 6)) return;
+        REQUIRE(shoot(wall, black, Json::object(), 6));
+        for (const bool right : {false, true}) {
+            const Image& eye = right ? shot.right : shot.left;
+            const Image& flat = right ? black.right : black.left;
+            const Px solid = at(eye, 65, 100), half = at(eye, 100, 100), glow = at(eye, 135, 100);
+            const Px lit = at(flat, 135, 100);
+            CHECK(lit.b > 100);  // the glow is there to compare with
+            CHECK_PX(solid, 0xc0, 0x40, 0x20, 255, 3);
+            CHECK_PX(half, 0x60, 0x20, 0x10, 128, 3);
+            // Light without coverage: over a black room, what a black sky shows.
+            CHECK_PX(glow, lit.r, lit.g, lit.b, 0, 3);
+        }
+    }
+}
+
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
     // A portal in front of a red card, over the sky of an opaque background.
     const std::string things =

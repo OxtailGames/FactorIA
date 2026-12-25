@@ -98,15 +98,18 @@ void main() {
 @end
 
 @block premultiplied
-// A colour premultiplied by `a` from linear light to sRGB display values: the straight colour is encoded. Light added
-// without coverage (a glow: a = 0) counts as its own coverage.
+// A colour premultiplied by `a` from linear light to sRGB display values, and back. What `a` covers is encoded as its
+// straight colour; light added without coverage (a glow: more than `a`) is encoded as the light it is, on top, so over
+// a black room it looks as it does over a black sky.
 vec3 encode_premultiplied(vec3 lin, float a) {
-    float k = clamp(max(a, max(lin.r, max(lin.g, lin.b))), 0.0001, 1.0);
-    return fa_linear_to_srgb(clamp(lin / k, 0.0, 1.0)) * k;
+    vec3 covered = min(lin, vec3(a));
+    vec3 own = fa_linear_to_srgb(clamp(covered / max(a, 0.0001), 0.0, 1.0)) * a;
+    return clamp(own + fa_linear_to_srgb(clamp(lin - covered, 0.0, 1.0)), 0.0, 1.0);
 }
 vec3 decode_premultiplied(vec3 disp, float a) {
-    float k = clamp(max(a, max(disp.r, max(disp.g, disp.b))), 0.0001, 1.0);
-    return fa_srgb_to_linear(clamp(disp / k, 0.0, 1.0)) * k;
+    vec3 covered = min(disp, vec3(a));
+    vec3 own = fa_srgb_to_linear(clamp(covered / max(a, 0.0001), 0.0, 1.0)) * a;
+    return clamp(own + fa_srgb_to_linear(clamp(disp - covered, 0.0, 1.0)), 0.0, 1.0);
 }
 @end
 
@@ -128,9 +131,11 @@ void main() {
     float a = texture(sampler2D(tex_cover, smp), uv).a;
     if (mode.y > 0.5) {
         frag_color = vec4(decode_premultiplied(c.rgb, c.a), c.a);
+    } else if (mode.x > 0.5) {
+        frag_color = vec4(encode_premultiplied(max(c.rgb, vec3(0.0)), a), a);
     } else {
-        vec3 lin = mode.x > 0.5 ? max(c.rgb, vec3(0.0)) : fa_srgb_to_linear(clamp(c.rgb, 0.0, 1.0));
-        frag_color = vec4(encode_premultiplied(lin, a), a);
+        // Display values that the blending of the scene premultiplied already.
+        frag_color = vec4(clamp(c.rgb, 0.0, 1.0), a);
     }
 }
 @end
