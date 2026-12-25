@@ -127,6 +127,7 @@ void immersive_loop(cp_layer_renderer_t layer) {
 @implementation FAGameView
 
 - (void)drawInMTKView:(MTKView*)view {
+    if (shell().immersive) return;  // the immersive space's own thread runs the frames
     @autoreleasepool {
         run_frame();
     }

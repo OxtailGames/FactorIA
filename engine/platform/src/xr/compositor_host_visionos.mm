@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstring>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <sokol_gfx.h>
 
@@ -59,7 +61,8 @@ public:
         ar_data_providers_add_data_provider(providers, tracking_);
         session_ = ar_session_create();
         ar_session_run(session_, providers);
-        anchor_ = ar_device_anchor_create();
+        query_ = ar_device_anchor_create();
+        if (!anchor_) anchor_ = ar_device_anchor_create();
         return {};
     }
 
@@ -67,13 +70,12 @@ public:
         if (session_) ar_session_stop(session_);
         session_ = nil;
         tracking_ = nil;
-        anchor_ = nil;
-        anchored_ = false;
+        query_ = nil;  // the last pose found stays: the idle frames are presented with it
     }
 
     bool next_frame(Timing& timing) override {
         ++frames_;
-        drawable_ = nullptr;
+        drawables_.clear();
         frame_ = cp_layer_renderer_query_next_frame(layer_);
         if (!frame_) return false;
         const cp_frame_timing_t predicted = cp_frame_predict_timing(frame_);
@@ -96,91 +98,52 @@ public:
     bool start_submission(Drawable& drawable) override {
         if (!frame_) return false;
         cp_frame_start_submission(frame_);
-        drawable_ = cp_frame_query_drawable(frame_);
-        if (!drawable_) {
+        query_drawables();
+        if (drawables_.empty()) {
             cp_frame_end_submission(frame_);
             return false;
         }
-        anchored_ = false;
-        const std::size_t views = std::min<std::size_t>(cp_drawable_get_view_count(drawable_), 2);
+        const cp_drawable_t primary = drawables_.front();  // the eyes are drawn for the display's views
+        const std::size_t views = std::min<std::size_t>(cp_drawable_get_view_count(primary), 2);
         if (views == 0) return true;
         drawable.viewCount = static_cast<u32>(views);
         for (std::size_t i = 0; i < views; ++i) {
-            const cp_view_t view = cp_drawable_get_view(drawable_, i);
+            const cp_view_t view = cp_drawable_get_view(primary, i);
             drawable.views[i].deviceFromView = matrix(cp_view_get_transform(view));
             drawable.views[i].projection = matrix(
-                cp_drawable_compute_projection(drawable_, cp_axis_direction_convention_right_up_back, i));
+                cp_drawable_compute_projection(primary, cp_axis_direction_convention_right_up_back, i));
         }
         const MTLViewport first =
-            cp_view_texture_map_get_viewport(cp_view_get_view_texture_map(cp_drawable_get_view(drawable_, 0)));
+            cp_view_texture_map_get_viewport(cp_view_get_view_texture_map(cp_drawable_get_view(primary, 0)));
         drawable.width = static_cast<u32>(first.width);
         drawable.height = static_cast<u32>(first.height);
         // The device anchor is predicted for when the picture is seen (the trackable anchor time is the room's).
         drawable.presentation =
-            nanoseconds(cp_frame_timing_get_presentation_time(cp_drawable_get_frame_timing(drawable_)));
+            nanoseconds(cp_frame_timing_get_presentation_time(cp_drawable_get_frame_timing(primary)));
         return true;
     }
 
     std::optional<Mat4> device_anchor(i64 time) override {
         if (!tracking_) return std::nullopt;
         const auto status = ar_world_tracking_provider_query_device_anchor_at_timestamp(
-            tracking_, static_cast<double>(time) * 1e-9, anchor_);
+            tracking_, static_cast<double>(time) * 1e-9, query_);
         if (status != ar_device_anchor_query_status_success) return std::nullopt;
-        anchored_ = true;  // the drawable is presented with the pose it was drawn for
+        std::swap(query_, anchor_);  // the drawables are presented with the last pose found, the one drawn for
+        anchored_ = true;
         return matrix(ar_device_anchor_get_origin_from_anchor_transform(anchor_));
     }
 
     void present(const EyeImages& images) override {
-        if (!frame_ || !drawable_) return;
-        const bool hasRange = images.depth[0] && images.nearZ > 0.0f && images.farZ > images.nearZ;
-        const float nearZ = hasRange ? std::max(images.nearZ, kCompositorNear) : kCompositorNear;
-        const float farZ = hasRange ? std::max(images.farZ, nearZ + 1.0f) : 100.0f;
-        cp_drawable_set_depth_range(drawable_, simd_make_float2(farZ, nearZ));  // reverse-Z: far first
-        if (anchored_) cp_drawable_set_device_anchor(drawable_, anchor_);
-
-        eye_copy::Targets targets;
-        targets.nearZ = nearZ;
-        targets.farZ = farZ;
-        targets.mixed = mixed_;
-        const std::size_t textures = std::min<std::size_t>(cp_drawable_get_texture_count(drawable_), 2);
-        for (std::size_t i = 0; i < textures; ++i) {
-            targets.color[i] = (__bridge void*)cp_drawable_get_color_texture(drawable_, i);
-            targets.depth[i] = (__bridge void*)cp_drawable_get_depth_texture(drawable_, i);
-        }
-        const std::size_t maps = std::min<std::size_t>(cp_drawable_get_rasterization_rate_map_count(drawable_), 2);
-        for (std::size_t i = 0; i < maps; ++i)
-            targets.rateMap[i] = (__bridge void*)cp_drawable_get_rasterization_rate_map(drawable_, i);
-        const std::size_t views = std::min<std::size_t>(cp_drawable_get_view_count(drawable_), 2);
-        targets.viewCount = static_cast<u32>(views);
-        for (std::size_t i = 0; i < views; ++i) {
-            const cp_view_texture_map_t map = cp_view_get_view_texture_map(cp_drawable_get_view(drawable_, i));
-            const MTLViewport viewport = cp_view_texture_map_get_viewport(map);
-            eye_copy::View& out = targets.views[i];
-            out.texture = static_cast<u32>(cp_view_texture_map_get_texture_index(map));
-            out.slice = static_cast<u32>(cp_view_texture_map_get_slice_index(map));
-            out.x = viewport.originX;
-            out.y = viewport.originY;
-            out.width = viewport.width;
-            out.height = viewport.height;
-        }
-
+        if (!frame_ || drawables_.empty()) return;
         // sokol_gfx's queue once it runs: the passes then start after the command buffer that drew the eyes.
         id<MTLCommandQueue> queue = sg_isvalid() ? (__bridge id<MTLCommandQueue>)sg_mtl_command_queue() : nil;
         if (!queue) {
             if (!ownQueue_) ownQueue_ = [device_ newCommandQueue];
             queue = ownQueue_;
         }
-        id<MTLCommandBuffer> commands = [queue commandBuffer];
-        commands.label = @"fa-present-eyes";
-        std::string error;
-        if (!copier_.encode((__bridge void*)commands, targets, images, error) && !complained_) {
-            complained_ = true;
-            FA_ERROR("xr", "the eyes cannot be copied into the headset's textures: {}", error);
-        }
-        cp_drawable_encode_present(drawable_, commands);
-        [commands commit];
+        for (const cp_drawable_t drawable : drawables_) present_drawable(drawable, queue, images);
         cp_frame_end_submission(frame_);
-        drawable_ = nullptr;
+        drawables_.clear();
         frame_ = nullptr;
     }
 
@@ -200,6 +163,66 @@ public:
     }
 
 private:
+    // The drawables of the frame: from visionOS 26 there is a second one while the picture is recorded or mirrored.
+    void query_drawables() {
+        drawables_.clear();
+        if (@available(visionOS 26.0, *)) {
+            const cp_drawable_array_t all = cp_frame_query_drawables(frame_);
+            const std::size_t count = cp_drawable_array_get_count(all);
+            for (std::size_t i = 0; i < count; ++i) {
+                const cp_drawable_t one = cp_drawable_array_get_drawable(all, i);
+                const bool shown = cp_drawable_get_target(one) == cp_drawable_target_built_in;
+                drawables_.insert(shown ? drawables_.begin() : drawables_.end(), one);
+            }
+        } else if (const cp_drawable_t one = cp_frame_query_drawable(frame_)) {
+            drawables_.push_back(one);
+        }
+    }
+
+    void present_drawable(cp_drawable_t drawable, id<MTLCommandQueue> queue, const EyeImages& images) {
+        const bool hasRange = images.depth[0] && images.nearZ > 0.0f && images.farZ > images.nearZ;
+        const float nearZ = hasRange ? std::max(images.nearZ, kCompositorNear) : kCompositorNear;
+        const float farZ = hasRange ? std::max(images.farZ, nearZ + 1.0f) : 100.0f;
+        cp_drawable_set_depth_range(drawable, simd_make_float2(farZ, nearZ));  // reverse-Z: far first
+        if (anchored_) cp_drawable_set_device_anchor(drawable, anchor_);
+
+        eye_copy::Targets targets;
+        targets.nearZ = nearZ;
+        targets.farZ = farZ;
+        targets.mixed = mixed_;
+        const std::size_t textures = std::min<std::size_t>(cp_drawable_get_texture_count(drawable), 2);
+        for (std::size_t i = 0; i < textures; ++i) {
+            targets.color[i] = (__bridge void*)cp_drawable_get_color_texture(drawable, i);
+            targets.depth[i] = (__bridge void*)cp_drawable_get_depth_texture(drawable, i);
+        }
+        const std::size_t maps = std::min<std::size_t>(cp_drawable_get_rasterization_rate_map_count(drawable), 2);
+        for (std::size_t i = 0; i < maps; ++i)
+            targets.rateMap[i] = (__bridge void*)cp_drawable_get_rasterization_rate_map(drawable, i);
+        const std::size_t views = std::min<std::size_t>(cp_drawable_get_view_count(drawable), 2);
+        targets.viewCount = static_cast<u32>(views);
+        for (std::size_t i = 0; i < views; ++i) {
+            const cp_view_texture_map_t map = cp_view_get_view_texture_map(cp_drawable_get_view(drawable, i));
+            const MTLViewport viewport = cp_view_texture_map_get_viewport(map);
+            eye_copy::View& out = targets.views[i];
+            out.texture = static_cast<u32>(cp_view_texture_map_get_texture_index(map));
+            out.slice = static_cast<u32>(cp_view_texture_map_get_slice_index(map));
+            out.x = viewport.originX;
+            out.y = viewport.originY;
+            out.width = viewport.width;
+            out.height = viewport.height;
+        }
+
+        id<MTLCommandBuffer> commands = [queue commandBuffer];
+        commands.label = @"fa-present-eyes";
+        std::string error;
+        if (!copier_.encode((__bridge void*)commands, targets, images, error) && !complained_) {
+            complained_ = true;
+            FA_ERROR("xr", "the eyes cannot be copied into the headset's textures: {}", error);
+        }
+        cp_drawable_encode_present(drawable, commands);
+        [commands commit];
+    }
+
     cp_layer_renderer_t layer_;
     id<MTLDevice> device_;
     bool mixed_;
@@ -207,11 +230,12 @@ private:
     id<MTLCommandQueue> ownQueue_ = nil;
     ar_session_t session_ = nil;
     ar_world_tracking_provider_t tracking_ = nil;
-    ar_device_anchor_t anchor_ = nil;
+    ar_device_anchor_t anchor_ = nil;  // the last pose found, if anchored_
+    ar_device_anchor_t query_ = nil;   // what the next query writes into
     bool anchored_ = false;
     bool complained_ = false;
     cp_frame_t frame_ = nullptr;
-    cp_drawable_t drawable_ = nullptr;
+    std::vector<cp_drawable_t> drawables_;  // of the frame in submission, the display's first
     cp_time_t optimalInput_{};
     u64 frames_ = 0;
 };
