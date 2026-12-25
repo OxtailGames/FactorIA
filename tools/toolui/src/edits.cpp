@@ -112,6 +112,14 @@ void Ui::note_submit(std::string_view id, const Json& value) {
     io_->again = true;
 }
 
+void Ui::note_choice(std::string_view id, const Json& value) {
+    const auto entry = retained_.find(id);
+    if (entry == retained_.end() || !entry->second.fromData) return;
+    if (io_->events.size() >= kMaxQueued) io_->events.erase(io_->events.begin());
+    io_->events.push_back({std::string(id), "choose", clean_value(value), false});
+    io_->again = true;
+}
+
 void Ui::edit_set(std::string_view id, const Json& before, const Json& value) {
     edit_begin(id, before);
     edit_commit(id, value);

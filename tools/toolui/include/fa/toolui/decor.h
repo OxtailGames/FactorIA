@@ -31,6 +31,9 @@ enum class Skin : std::uint8_t {
     Grip,       // a line that shows only while it is under the pointer, held or focused
     Quiet,      // a button with no box until it is under the pointer
     Ghost,      // takes its room and is not drawn (nor what it holds)
+    Popup,      // the panel of what opens over the window (a menu, a list, a tooltip): its shadow and a line
+    Choice,     // a row of a menu or of a list that opened: filled while the pointer or the keyboard is on it
+    Dialog,     // a Popup with the window dimmed behind it
 };
 
 // The states a preview shows (Ui::set_preview).
@@ -45,6 +48,7 @@ struct Decor {
     bool ring = false;     // draws the focus ring of the widget it belongs to
     bool located = false;  // the next build can ask where the text was (Ui::last_text)
     bool error = false;    // a field whose value is refused
+    bool lit = false;      // a Choice the keyboard is on while the focus is elsewhere, or whose submenu is open
     bool tip = false;      // the pointer can rest on it, for its tooltip, when its text was cut
     // Of a text, in bytes of it: the caret (-1: none), the selection and what an input method is composing.
     std::int32_t caret = -1, selectFrom = 0, selectTo = 0, composeFrom = 0, composeTo = 0;

@@ -145,6 +145,23 @@ struct Painter {
             list.rect(centred(node.rect, node.rect.w, width), ink);
     }
 
+    void popup(const Node& node) {
+        const Radii r = radii(Radius::Medium);
+        list.shadow(node.rect, r, pixels(theme.shadowBlur), {0.0f, pixels(4.0f)}, color(ColorRole::Shadow));
+        list.rounded_rect(node.rect, r, color(ColorRole::Raised));
+        list.border(node.rect, r, color(ColorRole::Line), line());
+    }
+
+    // The row of a menu: filled harder under the keyboard than under the pointer, so that it is seen.
+    void choice(const Node& node, const Node& own) {
+        const bool keys = own.focused && own.focusVisible;
+        const bool on = node.decor.lit || own.hot || own.focused;
+        if (!own.enabled && !keys) return;
+        if (on)
+            list.rounded_rect(node.rect, radii(Radius::Small),
+                              color(keys || own.pressed ? ColorRole::Pressed : ColorRole::Hover));
+    }
+
     void shape(const Node& node, const Node& own) {
         switch (node.decor.skin) {
             case Skin::Panel: list.rect(node.rect, color(ColorRole::Surface)); break;
@@ -177,6 +194,12 @@ struct Painter {
                     list.rounded_rect(node.rect, radii(Radius::Small),
                                       color(own.pressed ? ColorRole::Pressed : ColorRole::Hover));
                 break;
+            case Skin::Dialog:
+                list.rect(node.clip, color(ColorRole::Shadow));
+                popup(node);
+                break;
+            case Skin::Popup: popup(node); break;
+            case Skin::Choice: choice(node, own); break;
             case Skin::Plain:
             case Skin::Link:
             case Skin::Ghost: break;

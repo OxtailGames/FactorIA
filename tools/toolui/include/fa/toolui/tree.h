@@ -369,6 +369,8 @@ public:
     void note_submit(std::string_view id, const Json& value);
     // For a widget that reports edits before it declares its node: NodeDesc::secret, ahead of it.
     void set_secret(std::string_view id, bool secret) { touch(id).secret = secret; }
+    // Something was chosen in a list or a menu that a node from data opened: its event "choose".
+    void note_choice(std::string_view id, const Json& value);
     std::vector<Edit> take_edits();
     // What the nodes of a tree from data did, in the order it happened.
     std::vector<UiEvent> take_events();
