@@ -118,9 +118,8 @@ the colour filter (all of `PostProcess`) run once, on the finished target, with 
 over the cameras. `world_to_screen`, `screen_to_world` and `screen_ray` take an optional camera; without one they use
 `camera_at(point)` (the camera whose viewport contains the point, else the first drawn), and `cameras()` lists those drawn. The
 audio listener without an `AudioListener` is the first camera drawn. Known limit: a screen-space visual with `lit: true` is lit
-by the scene's ambient light only when the frame has several cameras (the screen job gathers no `Light2D`). The editor viewport
-shows the whole frame: its picking uses the camera under the pointer, but its outlines and gizmos project through the first
-camera drawn, so in a split frame they line up with the first view only.
+by the scene's ambient light only when the frame has several cameras (the screen job gathers no `Light2D`). The editor on the game's camera
+picks with the camera under the pointer; outlines and gizmos use the first. Its own: [view cameras](ARCHITECTURE_RENDERING_VIEW.md).
 
 **One 2D gather for every camera.** `Renderer::render` makes one `Scene2D` (`scene2d.h`) per gather round and every camera, render
 target and CameraView of the frame gathers through it. The first camera that draws a Sprite, a Shape2D or a world-space

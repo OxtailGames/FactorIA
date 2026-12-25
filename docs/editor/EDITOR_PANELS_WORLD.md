@@ -173,7 +173,8 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
 - **Load around the view** loads the cells within N cells of the camera (the drag box, 0 to 8; 0 is the cell under the
   camera), nearest first. One click loads at most 64 cells and says how many more were in range; at most 256 cells are
   loaded at once. **Unload clean** unloads every loaded cell without unsaved changes. **Read the index again** reads the
-  index file again (a tool changed it); the loaded cells stay loaded.
+  index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
+  camera" is the middle of its view, and **Follow the view** (off by default) does this each time the view stops moving.
 - **Save cells** writes each unsaved cell to its own file, and the index only when a cell was added or a saved cell's
   height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; the toolbar's Save and Ctrl+S do
   the same, together with the open scene. Deleting the root of a cell with unsaved changes keeps it unsaved and empty
@@ -441,16 +442,14 @@ every step. The model (`graph_model.*`) has its own unit tests (`graph_tests.cpp
 
 ## Billboards in the viewport
 
-In a perspective view a `Sprite` with a `Billboard` ([sprites in 3D](../rendering/RENDERING_BILLBOARDS.md)) is the quad
-the renderer draws for the game's camera: a click, a marquee and the selection outline use that quad (turned toward the
-camera as its `mode` says, sized by `Sprite.size` or by the picture and `pixelsPerUnit`, from its pivot), not the 2D box
-of the sprite. Click the picture's rectangle; the quad's alpha is not tested, so the transparent corners are clickable
-too. The outline is the quad's four corners with a dot at the entity's origin. An entity that has a `MeshRenderer` as
-well is picked by either (the nearer hit wins), outlined by both and a marquee must cover both. The outline and the
-marquee need every corner in front of the camera: a billboard with a corner behind it is neither outlined nor
-marquee-selected (the click still hits it). With a 2D (orthographic) camera nothing changes: the sprite is picked,
-outlined and boxed by its 2D footprint (`Sprite.size`, or the picture's pixels), which is not the quad in metres the
-renderer draws when `Sprite.size` is not set (pixels divided by `pixelsPerUnit`).
+A `Sprite` with a `Billboard` ([sprites in 3D](../rendering/RENDERING_BILLBOARDS.md)) is the quad the renderer draws for
+the camera of the view, perspective or orthographic: a click, a marquee and the selection outline use that quad (turned
+toward the camera as its `mode` says, sized by `Sprite.size` or by the picture and `pixelsPerUnit`, from its pivot), not
+the 2D box of the sprite. Click the picture's rectangle; the quad's alpha is not tested, so the transparent corners are
+clickable too. The outline is the quad's four corners with a dot at the entity's origin. An entity that has a
+`MeshRenderer` as well is picked by either (the nearer hit wins), outlined by both and a marquee must cover both. In a
+perspective view the outline and the marquee need every corner in front of the camera: a billboard with a corner behind it
+is neither outlined nor marquee-selected (the click still hits it).
 
 ## Vehicle window
 
@@ -475,6 +474,6 @@ scene (n)** writes those values into the scene as one undo step, and **Discard..
 changes of another scene wait until it is open again, and closing the project asks about them like any unsaved work.
 Values of entities a script spawned are not remembered.
 
-**Viewport.** With View > Show colliders on, a perspective view also draws each active vehicle's suspension rays,
+**Viewport.** With View > Show colliders on, the viewport also draws each active vehicle's suspension rays,
 centre of mass and, when steered, the circle its steering asks for (the tyres slip, so it runs a little wide of it).
 While the game runs it adds the contact points, the load on each and the force the tyre pushes with.

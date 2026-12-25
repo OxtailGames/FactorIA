@@ -79,7 +79,7 @@ bool terrain_under_mouse(const World& w, Entity e, const ViewMap& map, ImVec2 mo
     const std::shared_ptr<TerrainHeights> h = w.terrain().heights(w, e, &problem);
     if (!h || !h->valid()) return false;
     Vec3 origin, dir;
-    map.r->screen_ray(map.design(mouse), origin, dir);
+    map.r->view_screen_ray(map.design(mouse), origin, dir);
     if (!std::isfinite(origin.x + origin.y + origin.z + dir.x + dir.y + dir.z)) return false;
     // The box of the terrain in the world: its local box through the entity's matrix.
     const Mat4 m = w.world_matrix(e);

@@ -51,6 +51,8 @@
 #include "fa/render/raytracing.h"
 #include "fa/render/screen.h"
 #include "fa/render/upscaler.h"
+#include "fa/render/view_camera.h"
+#include "fa/scene/camera_geometry.h"
 #include "fa/scene/rich_text.h"
 #include "fa/scene/text_fit.h"
 #include "fa/scene/world.h"
@@ -916,6 +918,26 @@ public:
     // The camera a screen point belongs to (see above); null when the world has no camera entity, and when the point is over a bar of the
     // low-resolution picture (design_to_view says no view there).
     Entity camera_at(Vec2 screenPos) const;
+    // Another point of view than the game's (view_camera.h; renderer_view.cpp). set_view: what every frame draws from now on in
+    // place of the game's screen cameras (one view over the whole picture; render targets keep their own), or nullopt. The queries
+    // above, and everything the game asks, keep answering for the game's cameras; a headset session (set_stereo) ignores it.
+    void set_view(const std::optional<ViewCamera>& view);
+    bool has_view() const;  // set_view holds one
+    // For a picture asked for between two frames: until end_capture_view() the frames draw `view` (nullopt: the game's cameras)
+    // instead of the one set_view holds, which keeps answering the view_* queries.
+    void begin_capture_view(const std::optional<ViewCamera>& view);
+    void end_capture_view();
+    bool capturing_view() const;  // between the two, with a view of its own
+    // What the editor asks of the picture it shows: like the queries above for the view of set_view, and exactly those queries
+    // when there is none (`camera` is theirs: a view held by set_view is one camera over the whole picture and ignores it).
+    // view_geometry: the camera they use (for a screen point, the one that owns it).
+    CameraGeometry view_geometry(const Vec2* screenPoint = nullptr, Entity camera = kNullEntity) const;
+    Vec2 view_world_to_screen(Vec3 worldPos, Entity camera = kNullEntity) const;
+    bool view_in_front(Vec3 worldPos, Entity camera = kNullEntity) const;
+    Vec3 view_screen_to_world(Vec2 screenPos, float depth = 0.0f, Entity camera = kNullEntity) const;
+    void view_screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;
+    Entity
+    view_camera_at(Vec2 screenPos) const;  // the Camera entity whose settings the picture at the point is drawn with
     // The spaces. DESIGN pixels are the window of the game at its design size: where the pointer, the UI and the HUD live. The VIEW is the
     // picture the cameras draw, also counted in design pixels (0..design width/height, top-left origin: what the queries above take and give
     // once they have mapped the pointer). They are the same space unless render.lowRes with hud "native" shows the low-resolution picture

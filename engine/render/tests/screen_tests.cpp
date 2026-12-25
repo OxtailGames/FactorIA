@@ -379,6 +379,28 @@ TEST_CASE("screen: persistence keeps the last frame and two runs of the same fra
     CHECK(RendererTestAccess::output_passes(own.r) == std::vector<std::string>{"screen-history", "screen"});
 }
 
+TEST_CASE("screen: persistence leaves no ghost of the other point of view after a cut (M164.1)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    Own own(g);
+    REQUIRE_MESSAGE(own.ok, own.error);
+    World w;
+    flat_scene(w, 0.9f);
+    Camera& cam = *w.get<Camera>(w.find("cam"));
+    render::ScreenSettings crt = plain_crt(0.0f);
+    crt.crt.persistence = 0.5f;
+    own.r.set_screen(crt);
+    own.draw(w);
+    cam.clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f};
+    own.r.set_view(ViewCamera{});
+    CHECK(lum(own.draw(w), 160, 90) < 0.02f);  // the game's bright frame is not in it
+    cam.clearColor = Color{0.9f, 0.9f, 0.9f, 1.0f};
+    own.draw(w);  // bright in the view's own history
+    cam.clearColor = Color{0.0f, 0.0f, 0.0f, 1.0f};
+    own.r.set_view(std::nullopt);
+    CHECK(lum(own.draw(w), 160, 90) < 0.02f);  // nor the view's in the game's
+}
+
 TEST_CASE("screen: the pointer maps onto the low-resolution picture the screen placed") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

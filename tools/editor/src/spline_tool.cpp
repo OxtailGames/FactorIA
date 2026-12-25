@@ -39,19 +39,19 @@ struct View {
 
     Vec2 to_panel(Vec2 d) const { return {imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y}; }
     Vec2 design_of(Vec2 m) const { return {(m.x - imgMin.x) / size.x * tw, (m.y - imgMin.y) / size.y * th}; }
-    Vec2 project(Vec3 world) const { return to_panel(r->world_to_screen(world)); }
-    bool visible(Vec3 world) const { return !perspective || r->in_front_of_camera(world); }
+    Vec2 project(Vec3 world) const { return to_panel(r->view_world_to_screen(world)); }
+    bool visible(Vec3 world) const { return !perspective || r->view_in_front(world); }
     // The mouse on the plane through `pivot` that faces the camera (3D) or z = pivot.z (2D).
     std::optional<Vec3> on_plane(Vec2 mouse, Vec3 pivot) const {
         const Vec2 d = design_of(mouse);
         if (!threeD) {
-            Vec3 p = r->screen_to_world(d, pivot.z);
+            Vec3 p = r->view_screen_to_world(d, pivot.z);
             p.z = pivot.z;
             return p;
         }
         Vec3 o, dir, o2, forward;
-        r->screen_ray(d, o, dir);
-        r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, o2, forward);
+        r->view_screen_ray(d, o, dir);
+        r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, o2, forward);
         Vec3 hit;
         if (!ray_plane(o, dir, pivot, forward, hit)) return std::nullopt;
         return hit;
@@ -206,7 +206,7 @@ bool Editor::spline_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         return false;
     }
     const bool twoD = sp->space == SplineSpace::Space2D;
-    const View view = make_view(r, imgMin, size, !twoD && !primary_is_ortho(), !primary_is_ortho());
+    const View view = make_view(r, imgMin, size, !twoD && !view_is_flat(), view_is_perspective());
     SplineUi::Cached* cached = spline_cached(e);
     const SplineCurve& curve = cached->curve;
     const std::size_t n = curve.pointCount;
@@ -401,7 +401,7 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
         const bool isPrimary = e == primary;
         const bool isChosen = isPrimary || chosen.count(w.id_of(e)) != 0;
         const bool twoD = sp->space == SplineSpace::Space2D;
-        const View view = make_view(r, imgMin, size, !twoD && !primary_is_ortho(), !primary_is_ortho());
+        const View view = make_view(r, imgMin, size, !twoD && !view_is_flat(), view_is_perspective());
         SplineUi::Cached* c = spline_cached(e);
         const Mat4 wm = w.world_matrix(e);
         const ProjectFn project = [&view](Vec3 p) { return view.project(p); };
@@ -531,9 +531,9 @@ void Editor::spline_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2
 Entity Editor::spline_pick(Renderer& r, Vec2 design, bool threeD, float* depth) {
     World& w = world();
     const float tol = kHitPx * float(r.target_width()) / std::max(vpImageSize_.x, 1.0f);
-    const CameraMask mask = CameraMask::of(w, r.camera_at(design));
+    const CameraMask mask = CameraMask::of(w, r.view_camera_at(design));
     Vec3 o{}, dir{0, 0, -1};
-    if (threeD) r.screen_ray(design, o, dir);
+    if (threeD) r.view_screen_ray(design, o, dir);
     Entity best = kNullEntity;
     float bestPx = tol + 1.0f;
     int budget = 256;
@@ -548,8 +548,8 @@ Entity Editor::spline_pick(Renderer& r, Vec2 design, bool threeD, float* depth) 
         std::vector<Vec3> world(pts.size());
         for (std::size_t i = 0; i < pts.size(); ++i) {
             world[i] = wm.transform_point(c->poly.pos[i]);
-            ok[i] = (!threeD || r.in_front_of_camera(world[i])) ? 1 : 0;
-            pts[i] = r.world_to_screen(world[i]);
+            ok[i] = (!threeD || r.view_in_front(world[i])) ? 1 : 0;
+            pts[i] = r.view_world_to_screen(world[i]);
         }
         const SplineHit h = spline_curve_hit(pts, ok, c->poly.distance, c->poly.closed, c->poly.length, design, tol);
         if (!h || h.distancePx >= bestPx) return;

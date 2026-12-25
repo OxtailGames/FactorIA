@@ -587,12 +587,12 @@ void Editor::viewport_accept_drop(Renderer& r, Vec2 design) {
         } else if (const ImGuiPayload* got = ImGui::AcceptDragDropPayload(kAssetPayload)) {
             (void)got;
             Json pos;
-            if (primary_is_ortho()) {
-                const Vec3 wp = r.screen_to_world(design, 0.0f);
+            if (view_is_flat()) {
+                const Vec3 wp = r.view_screen_to_world(design, 0.0f);
                 pos = Json::array({wp.x, wp.y});
             } else {
                 Vec3 o, d;
-                r.screen_ray(design, o, d);
+                r.view_screen_ray(design, o, d);
                 const Vec3 wp = drop_point_3d(o, d);
                 pos = Json::array({wp.x, wp.y, wp.z});
             }

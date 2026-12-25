@@ -492,6 +492,9 @@ public:
     void step_frames(int n) override;
     // Forces the touch interface on or off (Input::set_force_touch) and shows the touch-only controls at once, without a step.
     void set_force_touch(bool on);
+    // The point of view the next captures (capture_scaled, capture_linear, capture_region, capture_eyes) are taken from instead
+    // of the game's camera (fa/render/view_camera.h); nullopt: the game's camera again. game.screenshot's `view`.
+    void set_capture_view(const std::optional<ViewCamera>& view);
     void set_text_scale(float scale) override;    // also the renderer's
     void set_ui_scale(float scale) override;      // also the renderer's (text measuring)
     bool default_ui_mirror_rtl() const override;  // the ui.mirrorRtl of factoria.json
