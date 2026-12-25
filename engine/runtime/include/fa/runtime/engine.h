@@ -58,6 +58,7 @@ struct ImageF;
 namespace net {
 class NetHub;
 }
+class XrOwnership;
 
 // When Engine::step/frame draws the world.
 //   Always:   every frame is drawn (windowed play, the editor).
@@ -352,6 +353,8 @@ public:
     // xr.start, xr.stop, xr.recenter and xr.simulate touch none. `xrEntries`: the file has "xr" entries
     // (replay_has_xr, fa/runtime/input_recorder.h).
     void set_replay_headset(std::optional<bool> xrEntries);
+    // Asked before a hand takes a thing (fa/runtime/xr_interaction.h); null = every thing may be taken. Not owned.
+    void set_xr_ownership(XrOwnership* ownership);
 
     // Draws the current state now when it has not been drawn yet (RenderMode::OnDemand); no-op otherwise.
     void render_now();

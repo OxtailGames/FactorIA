@@ -455,6 +455,9 @@ public:
     // The wheels of the next step(), as constraints on their chassis bodies (fa/physics/wheels.h, 3D only). Hand them
     // over before every step: a step with no call before it has none. wheel_states() is what that step did with them.
     void set_wheels(std::span<const WheelConstraint> wheels);
+    // Pairs of 3D bodies that pass through each other from the next sync on, until the next call (what a hand holds and
+    // the holder's own capsule). Not state of the simulation: give it again after a restore.
+    void set_ignored_pairs3d(std::vector<std::pair<Entity, Entity>> pairs);
     const std::vector<WheelState>& wheel_states() const;
     // Puts the awake dynamic 3D bodies among `entities` to sleep at once, with no velocity and as one group: what wakes a
     // body that fell asleep by itself wakes them too. (The ragdoll budget, SceneSettings.ragdollBudget.)

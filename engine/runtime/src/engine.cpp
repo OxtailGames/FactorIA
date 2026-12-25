@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "fa/runtime/xr_interaction.h"
 #include "xr_hand_look.h"
 #include "xr_play.h"
 #include "fa/audio/snapshots.h"
@@ -1168,6 +1169,25 @@ void Engine::Impl::simulate_step() {
             {
                 ProfSystemScope prof(ProfSystem::Physics);
                 const std::size_t vehicleEvents = world.events().game.size();  // gear changes and landings from here
+                // Hands on things (XRGrabber, XRSocket, XRMechanism, XRLocomotion), before the bodies move.
+                {
+                    XrInteractionContext hands{world, input, physics, float(fixedDt * scale), xrOwnership, {}, {}};
+                    hands.mouseRay = [this](Vec3& origin, Vec3& dir) {
+                        const Vec2 at = input.mouse_position();
+                        if (renderer && renderer->initialized())
+                            renderer->screen_ray(at, origin, dir);
+                        else if (!cpuCameras.all().empty())
+                            cpuCameras.screen_ray(at, origin, dir);
+                        else
+                            return false;
+                        return true;
+                    };
+                    hands.replaceTracked = [this] {
+                        if (input.xr_tracking().state != xr::SessionState::Off) xr_apply_head(world, input.xr_tracking());
+                        xr_apply_tracked(world, input.xr_tracking());
+                    };
+                    xr_interaction_step(hands);
+                }
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
                 if (feature_on(player_features(), Feature::Physics3D)) {
                     ragdoll_apply(world, physics, float(fixedDt * scale));
@@ -3593,6 +3613,7 @@ Json Engine::profile_frame_generation() {
 void Engine::step_frames(int n) { step(n); }
 const TextMeasurer* Engine::text_measurer() const { return &impl_->cpuText; }
 const CameraSet* Engine::camera_set() const { return &impl_->cpuCameras; }
+void Engine::set_xr_ownership(XrOwnership* ownership) { impl_->xrOwnership = ownership; }
 void Engine::set_text_scale(float scale) {  // the callers (ui.textScale, ui.set_text_scale) check the range
     ScriptHost::set_text_scale(scale);
     if (impl_->renderer)

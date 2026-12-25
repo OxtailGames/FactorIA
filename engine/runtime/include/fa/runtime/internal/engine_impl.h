@@ -66,6 +66,7 @@ constexpr double kMaxFrameDt = 0.25;  // Engine::frame clamps dt to this (a repl
 // The game window as scripts see it (`window.*`): fa/platform/app.h plus the frame cap. Engine::window() hands it out only
 // for a game that owns a window (not headless, not the editor's game view); window_control.cpp.
 class XrPlay;
+class XrOwnership;
 
 class AppWindowControl final : public WindowControl {
 public:
@@ -373,6 +374,7 @@ struct Engine::Impl {
     std::uint64_t frame = 0;
     std::uint64_t sceneSerial = 0;       // counts scene loads: a snapshot of another scene cannot be restored
     std::unique_ptr<PlayRewind> rewind;  // play.snapshot, play.restore and the ring of runtime.rewind
+    XrOwnership* xrOwnership = nullptr;  // who may take a networked thing in the hand (Engine::set_xr_ownership)
     // The headset (xr_play.h): null unless the game asked for one, so a flat game has none of it. A device, not state:
     // what the simulation knows of it is Input::xr_tracking, which snapshots and replays keep.
     std::unique_ptr<XrPlay> xrPlay;

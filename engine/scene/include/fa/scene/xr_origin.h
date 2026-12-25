@@ -23,6 +23,7 @@ struct XROrigin {
     Entity camera;
     XrSpace space = XrSpace::Floor;
     float heightWithoutFloor = 1.6f;
+    float heightOffset = 0.0f;  // added to every pose: seated play and height calibration
     float nearClip = 0.0f;
     float farClip = 0.0f;
     float uiDistance = 0.0f;

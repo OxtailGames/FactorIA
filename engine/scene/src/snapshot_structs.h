@@ -123,7 +123,8 @@ struct Custom<VideoRuntime> {
 // ------------------------------------------------------------------------------------------------ the World's own --
 FA_SNAPSHOT_STRUCT(CollisionEvent, phase, a, b, trigger, point, normal, impulse)
 FA_SNAPSHOT_STRUCT(GameEvent, name, data, source)
-FA_SNAPSHOT_STRUCT(WorldEvents, collisions, game)
+FA_SNAPSHOT_STRUCT(EntityCall, method, self, other, value)
+FA_SNAPSHOT_STRUCT(WorldEvents, collisions, game, calls)
 FA_SNAPSHOT_STRUCT(World::BoneFrame, target, bone, offset, rotation, scale, inheritScale)
 FA_SNAPSHOT_STRUCT(World::UiMotionPose, offset, scale, alpha)
 FA_SNAPSHOT_STRUCT(UiTooltipLine, text, color, pos, fontSize, title)

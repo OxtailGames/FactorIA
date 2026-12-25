@@ -407,7 +407,9 @@ void ScriptSystem::dispatch_events() {
         auto games = std::move(W.events().game);
         W.events().collisions.clear();
         W.events().game.clear();
-        if (cols.empty() && games.empty()) break;
+        auto calls = std::move(W.events().calls);
+        W.events().calls.clear();
+        if (cols.empty() && games.empty() && calls.empty()) break;
         JSContext* ctx = I.ctx;
 
         for (const CollisionEvent& ev : cols) {
@@ -445,6 +447,15 @@ void ScriptSystem::dispatch_events() {
             }
         }
 
+        for (const EntityCall& call : calls) {
+            if (!W.alive(call.self)) continue;
+            Behaviour* b = I.find_behaviour(call.self);
+            if (!b || b->dead) continue;
+            JSValue other = W.alive(call.other) ? I.entity_object(call.other) : JS_NULL;
+            JSValue value = call.value.is_null() ? JS_UNDEFINED : I.from_json(call.value);
+            I.dispatch(call.method.c_str(), call.self, {other, value});
+        }
+
         for (const GameEvent& ge : games) {
             JSValue data = ge.data.is_null() ? JS_UNDEFINED : I.from_json(ge.data);
             JSValue src = (!ge.source.is_null() && W.alive(ge.source)) ? I.entity_object(ge.source) : JS_NULL;
@@ -469,7 +480,7 @@ void ScriptSystem::dispatch_events() {
             JS_FreeValue(ctx, src);
         }
     }
-    if (!W.events().game.empty() || !W.events().collisions.empty()) {
+    if (!W.events().game.empty() || !W.events().collisions.empty() || !W.events().calls.empty()) {
         log(LogLevel::Warn, "script",
             "world events keep re-emitting events; dropping the remainder (check for an emit loop)");
     }

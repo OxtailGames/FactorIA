@@ -59,12 +59,22 @@ struct GameEvent {
     Entity source;
 };
 
+// A callback of one entity's behaviour (onGrab, onValue ...): method(other, value) on `self`.
+struct EntityCall {
+    std::string method;
+    Entity self;
+    Entity other;
+    Json value;
+};
+
 struct WorldEvents {
     std::vector<CollisionEvent> collisions;
     std::vector<GameEvent> game;
+    std::vector<EntityCall> calls;
     void clear() {
         collisions.clear();
         game.clear();
+        calls.clear();
     }
 };
 

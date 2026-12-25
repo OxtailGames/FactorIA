@@ -783,6 +783,7 @@ xr::Pose xr_origin_pose(const XROrigin& settings, const xr::Tracking& tracking) 
     // A runtime without a floor (or a headset that only turns) still shows a standing game from standing height.
     if (!seated && (!tracking.floorOrigin || !tracking.head.positionValid))
         out.position.y += settings.heightWithoutFloor;
+    out.position.y += settings.heightOffset;
     return out;
 }
 
@@ -808,7 +809,8 @@ void local_pose(const World& world, Entity origin, Entity entity, Vec3& position
 
 // Metres added to every pose's height: a runtime without a floor still shows a standing game from standing height.
 float missing_floor(const XROrigin& origin, const xr::Tracking& tracking) {
-    return origin.space != XrSpace::Local && !tracking.floorOrigin ? origin.heightWithoutFloor : 0.0f;
+    return (origin.space != XrSpace::Local && !tracking.floorOrigin ? origin.heightWithoutFloor : 0.0f) +
+           origin.heightOffset;
 }
 
 bool below(const World& world, Entity e, Entity ancestor) {

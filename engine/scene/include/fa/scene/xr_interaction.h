@@ -1,0 +1,159 @@
+// The interaction kit (docs/XR_INTERACTION.md): grabbing, sockets, mechanisms and moving around, in a headset or in a
+// flat game. Plain data; the engine works it in the fixed step (engine/runtime, xr_interaction.h). Everything that a
+// snapshot, a rewind or a save must bring back is in the fields: entity references and offsets, never pointers.
+#pragma once
+
+#include <cstdint>
+#include <string>
+
+#include "fa/core/typed_array.h"
+#include "fa/scene/xr_origin.h"
+
+#include "fa/core/json.h"
+#include "fa/core/math.h"
+#include "fa/core/reflect.h"
+#include "fa/core/types.h"
+
+namespace fa {
+
+enum class XrGrabHand : std::int32_t { Auto, Left, Right, None };
+enum class XrPointer : std::int32_t { Auto, Aim, Mouse, Forward };
+enum class XrFarGrab : std::int32_t { Pull, Hold };
+
+struct XRGrabber {
+    bool enabled = true;
+    XrGrabHand hand = XrGrabHand::Auto;
+    std::string action;
+    XrPointer pointer = XrPointer::Auto;
+    bool toggle = false;
+    float radius = 0.12f;
+    float distance = 3.0f;
+    float angle = 6.0f;
+    XrFarGrab farGrab = XrFarGrab::Pull;
+    float strength = 800.0f;
+    float torque = 60.0f;
+    float throwScale = 1.0f;
+    float breakDistance = 0.8f;
+    float haptics = 0.3f;
+    // What it holds: a reference and the object's place in the hand's frame.
+    Entity held = kNullEntity;
+    Vec3 heldPosition{0, 0, 0};
+    Vec3 heldRotation{0, 0, 0};
+    ArrayF32 memory;  // the engine's working numbers for the hold (two hands, the throw, the button's edge)
+    // Requests of scripts, taken at the next step.
+    Entity give = kNullEntity;
+    bool drop = false;
+    // This step.
+    Entity hovered = kNullEntity;
+};
+
+enum class XrGrabMode : std::int32_t { Auto, Physics, Kinematic, Climb };
+enum class XrSecondHand : std::int32_t { HandOver, Steer, Scale, None };
+
+struct XRGrabbable {
+    bool enabled = true;
+    XrGrabMode mode = XrGrabMode::Auto;
+    bool nearGrab = true;
+    bool farGrab = true;
+    bool attach = false;
+    Vec3 attachPosition{0, 0, 0};
+    Vec3 attachRotation{0, 0, 0};
+    bool leftAttach = false;
+    Vec3 leftAttachPosition{0, 0, 0};
+    Vec3 leftAttachRotation{0, 0, 0};
+    XrSecondHand secondHand = XrSecondHand::HandOver;
+    float minScale = 0.25f;
+    float maxScale = 4.0f;
+    float throwScale = 1.0f;
+    bool highlight = true;
+};
+
+struct XRSocket {
+    bool enabled = true;
+    float radius = 0.1f;
+    Json tags = Json::array();
+    std::int32_t layer = -1;
+    Entity only = kNullEntity;
+    float snapTime = 0.15f;
+    bool locked = false;
+    Entity preview = kNullEntity;
+    Entity holds = kNullEntity;
+    float progress = 0.0f;  // 0..1: how far the snap is
+    Vec3 fromPosition{0, 0, 0};
+    Vec3 fromRotation{0, 0, 0};
+};
+
+enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, Dial };
+
+struct XRMechanism {
+    bool enabled = true;
+    XrMechanismKind kind = XrMechanismKind::Lever;
+    float value = 0.0f;
+    std::int32_t steps = 0;
+    bool returns = false;
+    float rest = 0.0f;
+    float friction = 5.0f;
+    float strength = 50.0f;
+    float speed = 3.0f;
+    float pressAt = 0.7f;
+    float releaseAt = 0.3f;
+    float tick = 0.1f;
+    float haptics = 0.2f;
+    std::int32_t step = 0;
+    bool pressed = false;
+    // The engine's: the value it last wrote (a different `value` was written by someone else) and where it drives to.
+    float shown = -1000.0f;
+    float target = 0.0f;
+    bool driving = false;
+};
+
+enum class XrMove : std::int32_t { None, Smooth };
+enum class XrMoveDirection : std::int32_t { Head, Hand };
+enum class XrTurn : std::int32_t { None, Snap, Smooth };
+enum class XrWall : std::int32_t { Push, Fade };
+
+struct XRLocomotion {
+    bool enabled = true;
+    XrMove move = XrMove::None;
+    XrMoveDirection direction = XrMoveDirection::Head;
+    XrSide moveHand = XrSide::Left;
+    float speed = 2.0f;
+    bool teleport = true;
+    XrSide teleportHand = XrSide::Right;
+    float arcSpeed = 7.0f;
+    float maxSlope = 30.0f;
+    std::int32_t teleportMask = -1;
+    Json teleportTags = Json::array();
+    bool navMesh = false;
+    float fade = 0.2f;
+    Entity marker = kNullEntity;
+    XrTurn turn = XrTurn::Snap;
+    XrSide turnHand = XrSide::Right;
+    float snapAngle = 45.0f;
+    float turnSpeed = 90.0f;
+    XrWall wall = XrWall::Push;
+    bool climb = true;
+    float vignette = 0.6f;
+    // Requests of scripts, taken at the next step.
+    bool teleportRequest = false;
+    Vec3 teleportTo{0, 0, 0};
+    float teleportYaw = 0.0f;
+    bool teleportTurn = false;
+    float turnBy = 0.0f;
+    Vec3 moveBy{0, 0, 0};
+    bool recentre = false;
+    // The engine's.
+    bool aiming = false;
+    bool aimValid = false;
+    Vec3 aimPoint{0, 0, 0};
+    float aimYaw = 0.0f;
+    bool turnLatched = false;
+    float fallSpeed = 0.0f;
+    bool blocked = false;  // the head is past a wall the body could not follow through
+    float vignetteNow = 0.0f;
+};
+
+// Adds XRGrabber, XRGrabbable, XRSocket, XRMechanism and XRLocomotion to the registry.
+void register_xr_interaction_components(TypeRegistry& registry);
+
+}  // namespace fa

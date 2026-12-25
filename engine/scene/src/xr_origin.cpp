@@ -49,7 +49,8 @@ Entity xr_active_origin(const World& world) {
 
 Mat4 xr_tracking_to_world(const World& world, Entity origin, bool floorOrigin) {
     const XROrigin* o = world.get<XROrigin>(origin);
-    const float up = o && o->space != XrSpace::Local && !floorOrigin ? o->heightWithoutFloor : 0.0f;
+    const float up = (o && o->space != XrSpace::Local && !floorOrigin ? o->heightWithoutFloor : 0.0f) +
+                     (o ? o->heightOffset : 0.0f);
     return world.world_matrix(origin) * Mat4::translate(Vec3{0, up, 0});
 }
 
@@ -178,6 +179,10 @@ void register_xr_origin_components(TypeRegistry& r) {
                "Metres added to the head's height when the runtime has no floor (space floor or stage), so a standing "
                "game still stands.")
         .range(0, 3)
+        .field("heightOffset", &XROrigin::heightOffset,
+               "Metres added to the height of the head and hands: seated play of a standing game, or a calibration "
+               "(game.xr.calibrate).")
+        .range(-3, 3)
         .field("nearClip", &XROrigin::nearClip,
                "Near clip of the two eyes, metres (times the origin's scale), when a headset's views need another than "
                "the head camera's; 0 = the camera's.")

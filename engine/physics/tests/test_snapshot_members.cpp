@@ -77,7 +77,7 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
                   "joint referenceAngle restLength seen shape tuning type");
     check_members("Physics3D", three,
                   "awakeStale_ bodies_ bpDirty_ bp_ bruteQueries_ chainsMarked_ frozenDirty_ frozenLayout_ frozen_ "
-                  "impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ layoutGen_ navOrder_ navs_ "
+                  "ignored_ impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ layoutGen_ navOrder_ navs_ "
                   "nextSeq_ rows_ sc_ settings_ shapesLimitsGen_ shapes_ skipped_ stepCounter_ syncCounter_ "
                   "touchingNext_ touching_ voxelRevision_ voxelShapes_ voxelTerrainWarned_ warm_ wheelByEntity_ "
                   "wheelInput_ wheelNear_ wheelSeen_ wheelStates_ wheeledBodies_ wheelsHanded_ wheels_");
