@@ -214,6 +214,11 @@ interpolate them like any networked `Transform`. A player who joins late is told
   an origin no faster than `rigMaxSpeed` (20 m/s), with up to a second and a half of it saved up for a teleport (30 m).
   Both are options of `net.host` and of the project's `net.server`; 0 is no limit. A refused pose puts the rig back
   where the server has it, and the log says it once for each player.
+- Only time gives back what was saved up: it is whole when the server first hears of a rig and when its game places it.
+  What a player's machine says of its rig past three times its rate (60 messages a second at least) is dropped and
+  counted in `refusedCalls` of `net.info`.
+- The server does not check the rig against walls or anything else solid: a modified client walks through them. A game
+  that minds has its own server script check where the players are.
 - A server script still places a rig (a respawn, a door): moving or turning the origin there wins over what the player
   said before. A script that moves it in every step carries the player, whose head and hands go on being heard. On a
   rig with `predict`, only a jump of more than a metre in one step counts, since the server's smaller moves are the twin
@@ -251,6 +256,9 @@ until the answer is yes, and a refusal lets go.
   that still has it asks the new server for it.
 - A socket takes only what its own machine places: what a player lets go inside another player's socket is taken by the
   server's once the thing is the server's again, and a socket forgets what another player draws from it.
+- A socket on the player's own rig (a holster, a belt) goes on placing what is in it while no other player has it, so it
+  keeps up with the player. The server's copy of that socket takes the thing only if it was let go within its `radius`;
+  otherwise the others see it where it was let go.
 - A game with its own `Engine::set_xr_ownership` keeps it, and the session does not touch it.
 
 Limits: only a grabbable that is carried is shared. A lever, a door, a wheel or anything climbed stays as each machine

@@ -196,10 +196,15 @@ point, each wrist: 15), with bits for which exist and which are tracked, positio
   than the server has the rig in gives only its parts; a client does not take a placement from another than its own and
   asks again.
 - **Placement.** The server notes the origin's `Transform` as it left it. Another one at the next step is the game's: it
-  takes a new *epoch* and sends `RigPlace`, and a pose of an older epoch gives only its parts. So is another space. On a predicted rig only a
-  step of more than 1 m is one. An owner asks for its epoch with epoch 0.
+  takes a new *epoch* and sends `RigPlace`, and a pose of an older epoch gives only its parts. A change of space is one
+  too; a shift of the floating origin is not. On a predicted rig only a step of more than 1 m is one. An owner asks for
+  its epoch with epoch 0.
 - **Checks.** Finite and in range, a part within `rigMaxReach` of the origin, the origin within a budget that refills at
-  `rigMaxSpeed` and holds 1.5 s of it. A refused pose is a placement, warned about once per peer.
+  `rigMaxSpeed` and holds 1.5 s of it. Only time refills it: it is whole when the server makes the rig's record and when
+  the game places the rig (with the headset off too), never for epoch 0 or a refused pose. A refused pose is a
+  placement, warned about once per peer. No wall or collision is checked.
+- **Rate.** `Rig` messages from a peer past three times the rig's rate (at least 60 a second) are dropped and counted
+  in its `refusedCalls`.
 - A migration needs nothing of its own: the new server has no rigs, and each owner asks again.
 
 ## Baselines and loss
