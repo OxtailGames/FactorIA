@@ -60,7 +60,9 @@ The tree is rebuilt, so what has to last is kept by id:
 - `ui.state<T>(id)` is a value of type `T`, made with `T{}` the first time. Different types of one id are different
   values.
 - An id that is not declared (nor asked for) in 8 builds is forgotten (`set_forget_after`), unless `keep(id)` says to
-  keep it.
+  keep it. It holds at most 10,000 ids (`kMaxKept`): past that the ones longest ago declared or asked for are
+  forgotten, never one of the last build.
+- `ui.state_while_declared<T>(id)` is dropped by the first build that does not declare the id.
 - `set_scroll(id, offset)` / `scroll_offset(id)` are a scroll area's offset in logical units; `end()` keeps it inside
   the content.
 - The focused, hovered and pressed nodes are kept by id too. The input handling sets them; `set_focus` moves the
@@ -88,6 +90,7 @@ first 100 are listed, and `error_count()` counts them all.
 | bytes of names, texts, values and reasons of a build (`kMaxTextBytes`) | 1 MiB |
 | bytes of a key / of an id | 128 / 1024 |
 | ids with kept state | 100,000 |
+| of them, held by `keep` | 10,000 |
 
 Past the node or text limit, one error says so and the rest is dropped.
 
@@ -223,8 +226,11 @@ tree, over what is shown and on, and scroll it into view. A node with a `group` 
 move inside it (a text field keeps Left, Right, Home and End), and Tab comes back to where it was. A node that is
 turned off keeps the keyboard if it had it; a widget that is off gets no keys and no text.
 
-A `modal` node keeps the pointer and the keyboard in: it takes the focus when it appears (on the selected node, else the
-first), and when it goes the focus returns. The same happens when the focused node is no longer declared. `focus_visible()`
+A `modal` node keeps the pointer and the keyboard in: it takes the focus when it appears, and when it goes the focus
+returns. It takes it on the node the build marked with `set_initial_focus(id)`, or the first inside that node that can
+have it; without a mark, on the first of the dialog. When that first one is of a group that is entered at its selection
+(`groupAtSelected`: radios, segments, tabs, list items), on the selected one. So a box that is checked never takes the
+keyboard from the field before it. The same happens when the focused node is no longer declared. `focus_visible()`
 and `Node::focusVisible` are true when the keyboard put it there: that is when the ring is drawn. Under a modal with nothing
 focusable the focused node behind it stays where it is, for later, and gets nothing: no keys, no text, no caret, and it
 does not own the keyboard. `set_focus` to a node behind a modal is ignored, and during a build so is one to a node that
@@ -239,8 +245,9 @@ focused node.
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
 while the focus is inside; the deepest scope wins. A text field keeps every key except F1 to F12 and the chords with
-`Mod` that do not edit: A, C, V, X, Y, Z, the arrows, Home, End, the page keys, Backspace and Delete stay with it, as
-does every chord with Alt.
+`Mod` that do not edit: A, C, V, X, Y, Z, the arrows, Home, End, the page keys, Backspace, Insert and Delete stay with
+it, as does every chord with Alt. A text node with nothing to undo or redo (`passUndo`, `passRedo`) gives those chords
+to the shortcuts, and `used` is false when none takes them.
 
 ### Text and the input method
 
@@ -291,13 +298,16 @@ there at once. Time comes only from `next_frame` and the events.
 Undo is the host's. A widget reports the steps of an edit so that a drag, or the typing in a field, is one step of it:
 `edit_begin(id, before)`, `edit_change(id, value)`, then `edit_commit(id, value)` or `edit_cancel(id)`; `edit_set` is
 one whole step (a checkbox). The host reads them with `take_edits()` as `{id, phase, value}`; a cancel carries the value
-of before. A change replaces the one not yet read, and an edit whose node is no longer declared is committed.
+of before. A change replaces the one not yet read, and an edit whose node is no longer declared is committed: that commit
+is only in the queue. An edit of a `secret` node (`NodeDesc::secret`, a password) has its value for the host and is marked
+`secret`: it is never written out.
 
 ### Events
 
 For the nodes of a tree from data, `take_events()` gives `{id, event, value}` in the order it happened: `press`,
-`doubleClick`, `middle`, `context`, `dismiss`, `set` (with the value) and the steps of an edit (`begin`, `change`,
-`commit`, `cancel`, with theirs). `events_json` writes them. A queue nobody reads keeps the last 4,096.
+`doubleClick`, `middle`, `context`, `dismiss`, `set` (with the value), `submit` (Enter in a field, with what it holds) and
+the steps of an edit (`begin`, `change`, `commit`, `cancel`, with theirs). `events_json` writes them, with
+`"secret": true` in the place of a password's value. A queue nobody reads keeps the last 4,096.
 
 ## The registry
 

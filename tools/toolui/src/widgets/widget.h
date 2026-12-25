@@ -11,6 +11,12 @@ namespace fa::toolui::widget {
 
 // The members of a widget's props that every widget has, put on its outer node. `outer` keeps its own direction, gap,
 // padding and alignment.
+// Whether a widget has something to say when it is pointed at (Ui::tooltip_of).
+template <class Props>
+bool says_something(const Props& props) {
+    return !props.tooltip.empty() || (!props.enabled && !props.reason.empty());
+}
+
 template <class Props>
 void apply_common(NodeDesc& outer, const Props& props) {
     outer.enabled = props.enabled;

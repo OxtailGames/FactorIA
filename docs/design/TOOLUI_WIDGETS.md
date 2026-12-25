@@ -39,14 +39,42 @@ if (visible.changed) entity.visible = visible.checked;
 - **Off has a reason.** `enabled = false` with `reason`: the tooltip says it and so does the registry. A widget that is
   off takes no pointer press, key or text.
 - **The tooltip is text**, not a drawing: `ui.tooltip_of(node)` gives the reason when off, else `tooltip`, else the
-  whole of a text that was cut.
-- **Only theme roles.** Colours, sizes, radii and spacing are roles and steps of the theme; no widget names a number of
-  its own for how it looks.
+  whole of a text that was cut. It is on the part a pointer finds: every option of a radio group or segmented control
+  (an option's own `tooltip` or `reason` goes first), a section's header and not its content, a form row's name, cut or
+  not, a splitter's handle, and a heading or separator that has one. A cut row name with a tooltip says both, the whole
+  name first.
+- **The theme gives the look.** Colours, radii, spacing and the sizes of the controls are roles and steps of the theme.
+  The proportions inside a mark, the dot of a changed row, the inset of a scroll bar, the step of the arrow keys and
+  the limits of the name column are fixed numbers in `paint.cpp` and `layout.cpp`.
 - **The keyboard alone** reaches and works every widget that does something, and shows where it is.
 - **The registry** lists each node of it that has a role, with a name, a value when it has one and its `actions`
   (`press`, `type`, `set`).
 - **Nothing moves by itself**: a window of widgets at rest asks for no build and no frame (only the caret of a field
   being typed in blinks, with a draw and no build).
+
+### An id names what is edited
+
+A widget's edit, its text while it is typed in, its undo steps and whether a section is open all belong to its id. So an
+id carries the identity of what is edited: the entity, the component, the file. `ui.keyed(key)` is a container that only
+adds to the ids of what it holds, closed with `close()`:
+
+```cpp
+// An inspector: the field of another entity is another field.
+ui.keyed(entity.id);
+ui.keyed("transform");
+form_row(ui, "name", {.name = "entity.name"_k}, [&] {
+    const TextFieldResult name = text_field(ui, "value", {.name = "entity.name"_k, .value = entity.name});
+    if (name.committed) entity.name = name.value;
+});
+ui.close();
+ui.close();
+```
+
+Picking another entity while the name is being typed commits the edit to the id of the first one, and nothing typed for
+one is ever applied to the other. Put it around whole rows; what should stay as it is across them (a section that stays
+open) goes outside it, with the `keyed` inside. It is as large as what it holds, so it goes inside a part that fills
+its room (a scroll area), not around it. In a tree from data a container's `id` does the same. An edit is not
+given up because the `value` given changes: a live value may change under a field on purpose, and what is typed stays.
 
 ### Edits and Undo
 
@@ -55,12 +83,16 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | Widget | Edit |
 |--------|------|
 | toggle button, checkbox, switch, radio group, segmented | one whole step (`begin`, `commit`) |
-| text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape) |
+| text field | `begin` at the first character, `change`, then `commit` (Enter, leaving, the registry) or `cancel` (Escape, or its own undo back to the text it began with) |
 | text field, its clear button | one whole step to `""` |
 | section, scroll area, splitter, width of the name column | none: that is how a window is arranged, not what it edits |
 
 A change replaces the change before it while the host has not read it (`take_edits()`). What a password field
-holds is in its edits, since the host needs it: a host that logs edits leaves them out.
+holds is in its edits and events, since the host needs it, and they are marked `secret`: whatever writes them out leaves
+the value out, as `events_json` and the registry do.
+
+A field that stops being declared while it is edited (its panel closed, another tab) has no result to say so: its commit
+is only in `take_edits()` (and, from data, `take_events()`). Declared again, it shows the `value` it is given.
 
 A splitter still says `changed`, `committed` and `cancelled` in its result, so that a host can save the size.
 
@@ -72,7 +104,7 @@ a widget is the node's `name`; the common properties (`enabled`, `reason`, `tool
 others (TOOLUI.md, "A tree from data"). A wrong one is an error node with the JSON pointer and the word that was meant.
 
 A tree from data has no caller to keep a value: the widget keeps what the user chose (`on`, `value`) until the data says
-another one. What the user did comes out of `take_events()`.
+another one. What the user did comes out of `take_events()`, with `submit` for Enter in a field.
 
 ## Basic
 
@@ -89,8 +121,10 @@ another one. What the user did comes out of `take_events()`.
 - **checkbox**: `Off`, `On` or `Mixed`; a press turns a mixed one on. In the registry and in edits its value is `true`,
   `false` or `"mixed"`.
 - **switch** (`toggle_switch`): on or off.
+- With `hideName` a checkbox or switch draws only its mark, for a form row that names it already; the name stays in the
+  registry.
 - **radio group** and **segmented**: one of several `Choice`s (`key` is the value, `name` what shows; each may be off
-  with its reason), one under the other or side by side. The group is one stop of Tab, on the chosen one; the arrows,
+  with its reason, and have its own `tooltip`), one under the other or side by side. The group is one stop of Tab, on the chosen one; the arrows,
   Home and End move and choose, over the ones that are off. `set` in the registry takes a key, on the group.
 
 ## Fields
@@ -98,12 +132,20 @@ another one. What the user did comes out of `take_events()`.
 `fa/toolui/widgets/fields.h`. **text_field** is a box of one line over `fa::text_edit`.
 
 - While it is being typed in it keeps its own text; else it shows `value`.
-- Enter and leaving it commit; Escape brings back the text it had (`changed` and `cancelled`). Focus by the keyboard
-  selects all. Arrows, Home, End, by word (Alt on a Mac, Ctrl elsewhere), with Shift to select; `Mod+A`, `C`, `X`, `V`.
+- Enter and leaving it commit; Escape brings back the text it had (`changed` and `cancelled`). Enter is also
+  `submitted`, whether or not the text changed. Focus by the keyboard selects all. Arrows, Home, End, by word (Alt on a
+  Mac, Ctrl elsewhere), with Shift to select; `Mod+A`, `C`, `X`, `V`. On a Mac `Cmd+Backspace` deletes to the start of
+  the line; elsewhere `Ctrl+Insert` copies, `Shift+Insert` pastes and `Shift+Delete` cuts the selection.
+- A shortcut takes exactly its modifiers (Shift aside), so AltGr, which is Ctrl+Alt, only types.
+- `Mod+Z` undoes and `Shift+Mod+Z` redoes what was typed, deleted, pasted or cut in the field (`Ctrl+Y` also redoes,
+  off a Mac). A run of typing is a step up to the next word. With nothing left to undo or redo the chord goes to the
+  window's shortcuts and the host, whose Undo then runs. The steps go when the field stops being declared, and a
+  password field's when the keyboard leaves it. `TextHistory` (`fa/toolui/text_history.h`) is the stack, at most 100
+  steps and 64 KiB, for another editor to use.
 - `placeholder` shows while it is empty; `error` is under it, with its border marked, and in the registry as an `alert`.
 - `search` adds a magnifier and, when there is text, a button that clears it.
-- `password` shows dots, is neither copied nor cut, and the registry never gives its value.
-- `maxLength` in code points; 0 is 4,096.
+- `password` shows dots, is neither copied nor cut, and the registry never gives its value (`secret` says so).
+- `maxLength` in code points; 0 is 4,096. What does not fit is cut between whole characters, never inside an emoji.
 
 ## Layout widgets
 
@@ -115,7 +157,7 @@ another one. What the user did comes out of `take_events()`.
   double click puts it back. The keyboard is on the edge of the first row only.
 - **section**: a header that folds its content, which is only declared while open. It remembers by id (`defaultOpen`
   the first time), or follows `open` when the caller gives it at every build. Enter or Space toggle, Left closes, Right
-  opens; `set` takes `true` or `false` on the node `<id>/header`.
+  opens; `set` takes `true` or `false` on the node `<id>/header`. Its content's ids are under the section's.
 - **scroll_area**: takes what is left of its parent unless it is given a height. With `focusable` the arrows, Page Up
   and Down, Home and End scroll it.
 - **splitter**: two panes and a handle. `size` is the first pane's until the user drags; when the caller gives another
@@ -198,6 +240,7 @@ A box that is on or off, called by its "name".
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `value` | enum: `off`, `on`, `mixed` | `"off"` | mixed: some of what it stands for are on. |
+| `hideName` | bool | `false` | Its name is not drawn. |
 
 ### `switch`
 
@@ -206,6 +249,7 @@ A switch, called by its "name".
 | Property | Type | Default | What it is |
 |---|---|---|---|
 | `value` | bool | `false` | On. |
+| `hideName` | bool | `false` | Its name is not drawn. |
 
 ### `radioGroup`
 
@@ -213,7 +257,7 @@ One of several, one under the other.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
-| `choices` | choices | none | The options: an id each, or {"id", "name", "icon", "enabled", "reason"}. |
+| `choices` | choices | none | The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. |
 | `value` | string | none | The id of the chosen option. |
 
 ### `segmented`
@@ -222,7 +266,7 @@ One of several, side by side.
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
-| `choices` | choices | none | The options: an id each, or {"id", "name", "icon", "enabled", "reason"}. |
+| `choices` | choices | none | The options: an id each, or {"id", "name", "icon", "tooltip", "enabled", "reason"}. |
 | `value` | string | none | The id of the chosen option. |
 
 ### `textField`
@@ -235,7 +279,7 @@ A field of one line, called by its "name".
 | `placeholder` | text | none | Shown while it is empty. |
 | `error` | text | none | Why the value is refused: shown under the field. |
 | `search` | bool | `false` | A magnifier and a button that clears it. |
-| `password` | bool | `false` | Dots; neither copied nor listed. |
+| `password` | bool | `false` | Dots; neither copied nor listed or written out. |
 | `maxLength` | integer | `0` | The most characters; 0 is 4096. |
 
 ### `formRow`

@@ -28,10 +28,12 @@ struct TextFieldProps {
     Layout layout;
 };
 struct TextFieldResult : WidgetResult {
-    std::string value;  // what it holds after this build's input
+    std::string value;       // what it holds after this build's input
+    bool submitted = false;  // Enter was pressed in it, whether or not the text is another one
 };
 // `changed`: at every change of the text. `committed`: Enter, or the keyboard left it, with another text than the one it
-// had. `cancelled`: Escape brought the old text back (`changed` too: put `value` back).
+// had. `cancelled`: Escape brought the old text back (`changed` too: put `value` back). Undo and redo (Mod+Z,
+// Shift+Mod+Z, Ctrl+Y outside macOS) are the field's while it has steps of its own, and the host's when it has none.
 TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& props);
 
 }  // namespace fa::toolui

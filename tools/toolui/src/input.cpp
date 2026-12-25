@@ -41,7 +41,16 @@ bool passes_text(UiKey key, std::uint8_t held, bool mac) {
     if (held & mods::kAlt) return false;
     if (!(held & (mac ? mods::kSuper : mods::kCtrl))) return false;
     return !(navigation_key(key) || key == UiKey::A || key == UiKey::C || key == UiKey::V || key == UiKey::X ||
-             key == UiKey::Y || key == UiKey::Z || key == UiKey::Backspace || key == UiKey::Delete);
+             key == UiKey::Y || key == UiKey::Z || key == UiKey::Backspace || key == UiKey::Insert ||
+             key == UiKey::Delete);
+}
+
+// The undo and redo chords of a node that is typed in, when it has nothing to undo or redo.
+bool passes_history(const Interaction& input, UiKey key, std::uint8_t held, bool mac) {
+    const std::uint8_t primary = mac ? mods::kSuper : mods::kCtrl;
+    if (key == UiKey::Z && held == primary) return input.passUndo;
+    if (key == UiKey::Z && held == std::uint8_t(primary | mods::kShift)) return input.passRedo;
+    return !mac && key == UiKey::Y && held == mods::kCtrl && input.passRedo;
 }
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? std::clamp(v, -1.0e6f, 1.0e6f) : fallback; }
@@ -142,7 +151,7 @@ void Ui::note(const Node& node, const char* event, const Json& value) {
     if (!node.fromData) return;
     std::vector<UiEvent>& events = io_->events;
     if (events.size() >= kMaxQueued) events.erase(events.begin());
-    events.push_back({std::string(node.id), event, value});
+    events.push_back({std::string(node.id), event, value, node.secret});
 }
 
 void Ui::end_composition() {
@@ -295,16 +304,8 @@ void Ui::end_input() {
     if (modal != kNoNode) {
         const Node* n = focus_.empty() ? nullptr : find(focus_);
         if (!n || !allowed(NodeIndex(n - nodes_.data()), modal)) {
-            NodeIndex first = kNoNode;
-            for (NodeIndex i = modal; i < nodes_[modal].metrics.end; ++i) {
-                if (!can_focus(i, modal)) continue;
-                if (first == kNoNode) first = i;
-                if (nodes_[i].selected) {
-                    first = i;
-                    break;
-                }
-            }
-            if (first != kNoNode) move_focus(std::string(nodes_[first].id), io.focusVisible);
+            const NodeIndex to = dialog_focus(modal);
+            if (to != kNoNode) move_focus(std::string(nodes_[to].id), io.focusVisible);
         }
     }
     if (const Node* n = focus_.empty() ? nullptr : find(focus_)) {
@@ -328,6 +329,34 @@ void Ui::end_input() {
     for (const NodeIndex i : paint_)
         if (nodes_[i].input.live) io.hasLive = true;
     io.caretDrawn = caret_visible();
+}
+
+NodeIndex Ui::dialog_focus(NodeIndex modal) const {
+    const auto first_in = [&](NodeIndex from) {
+        for (NodeIndex i = from; i < nodes_[from].metrics.end; ++i)
+            if (can_focus(i, modal)) return i;
+        return kNoNode;
+    };
+    NodeIndex marked = kNoNode, to = kNoNode;
+    for (const std::string& id : initialFocus_) {
+        const Node* n = find(id);
+        if (!n) continue;
+        const NodeIndex i = NodeIndex(n - nodes_.data());
+        if (i < modal || i >= nodes_[modal].metrics.end) continue;
+        to = first_in(i);
+        if (to != kNoNode) {
+            marked = i;
+            break;
+        }
+    }
+    if (to == kNoNode) to = first_in(modal);
+    if (to == kNoNode || to == marked) return to;
+    // A group that is entered at its selection (radios, segments, tabs, list items): the selected one.
+    const NodeIndex group = group_of(to);
+    if (group == kNoNode || !nodes_[group].input.groupAtSelected) return to;
+    for (NodeIndex i = group; i < nodes_[group].metrics.end; ++i)
+        if (nodes_[i].selected && group_of(i) == group && can_focus(i, modal)) return i;
+    return to;
 }
 
 // ---- Events -------------------------------------------------------------------------------------------------------------
@@ -1035,6 +1064,14 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         if (held == 0 && !(typing && caretKey) && group_key(f, key)) {
             out.used = true;
             return;
+        }
+        // With nothing of its own to undo the chord is the host's; not while the field has keys it has yet to apply.
+        if (typing && passes_history(n->input, key, held, mac)) {
+            const auto waiting = io.pending.find(focus_);
+            if (waiting == io.pending.end() || waiting->second.input.empty()) {
+                out.used = run_shortcut(event, f);
+                return;
+            }
         }
         if (typing && !passes_text(key, held, mac)) {
             deliver(event, FieldInput::Kind::Key);

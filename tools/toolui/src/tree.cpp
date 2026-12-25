@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "clip.h"
 #include "clean_value.h"
@@ -105,6 +106,7 @@ void Ui::begin(const DrawSize& frame, const Theme& theme) {
     nodesFull_ = textFull_ = false;
     scopes_.clear();
     previews_.clear();
+    initialFocus_.clear();
     declaringData_ = false;
     begin_input();
 
@@ -149,13 +151,19 @@ void Ui::end() {
         n.pressed = n.id == pressed_ || (shown & preview::kPressed) != 0;
     }
 
+    std::size_t kept = 0;
     for (auto it = retained_.begin(); it != retained_.end();) {
         const Entry& entry = it->second;
-        if (!entry.keep && build_ - entry.touched >= std::uint64_t(forgetAfter_))
+        if (!entry.keep && build_ - entry.touched >= std::uint64_t(forgetAfter_)) {
             it = retained_.erase(it);
-        else
+        } else {
+            if (entry.declared != build_)
+                std::erase_if(it->second.slots, [](const Slot& slot) { return slot.whileDeclared; });
+            kept += entry.keep ? 1 : 0;
             ++it;
+        }
     }
+    if (kept > kMaxKept) forget_kept(kept - kMaxKept);
     // A tree that makes new ids at every build would otherwise grow without end.
     for (auto it = retained_.begin(); it != retained_.end() && retained_.size() > kMaxRetained;) {
         if (!it->second.keep && it->second.touched != build_)
@@ -163,6 +171,16 @@ void Ui::end() {
         else
             ++it;
     }
+}
+
+// The `count` kept ids that were longest ago declared or asked for, never one of this build; by id when as old.
+void Ui::forget_kept(std::size_t count) {
+    std::vector<std::pair<std::uint64_t, std::string_view>> old;
+    for (const auto& [id, entry] : retained_)
+        if (entry.keep && entry.touched != build_) old.emplace_back(entry.touched, id);
+    count = std::min(count, old.size());
+    if (count < old.size()) std::nth_element(old.begin(), old.begin() + static_cast<std::ptrdiff_t>(count), old.end());
+    for (std::size_t i = 0; i < count; ++i) retained_.erase(retained_.find(old[i].second));
 }
 
 // A buffer kept for the next build, unless it is a big one: a long text that moves from node to node (a log under a list
@@ -194,6 +212,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     strings_.resolve_into(desc.text, n.text);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
+    n.secret = desc.secret;
     n.look = desc.look;
     n.layout = desc.layout;
     n.overlay = desc.overlay;
@@ -227,6 +246,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     entry.node = index;
     entry.fromData = n.fromData;
     entry.foreign = desc.input.foreign;
+    entry.secret = desc.secret;
     entries_.push_back(&entry);
     return index;
 }
@@ -350,6 +370,24 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
     textFull_ = true;
     return fail(key, path_, "the window holds more than " + std::to_string(kMaxTextBytes) + " bytes of text",
                 "Show the text a part at a time.");
+}
+
+NodeIndex Ui::keyed(std::string_view key) {
+    NodeDesc d;
+    d.kind = "keyed";
+    if (building_ && !stack_.empty() && stack_.back().node != kNoNode) {
+        const Layout& around = nodes_[stack_.back().node].layout;
+        d.layout.direction = around.direction;
+        d.layout.gap = around.gap;
+        d.layout.align = around.align;
+    }
+    d.layout.shrink = 0.0f;
+    return open(key, d);
+}
+
+void Ui::set_initial_focus(std::string_view id) {
+    constexpr std::size_t kMost = 64;  // a window has a few dialogs
+    if (building_ && initialFocus_.size() < kMost) initialFocus_.emplace_back(id);
 }
 
 Direction Ui::direction() const {
@@ -494,8 +532,12 @@ std::uint8_t Ui::preview_of(std::string_view id) const {
 std::string Ui::tooltip_of(NodeIndex index) const {
     if (building_ || index >= count_) return {};
     const Node& n = nodes_[index];
-    if (!n.enabled && !n.reason.empty()) return n.reason;
-    if (!n.tooltip.empty()) return n.tooltip;
+    const std::string& said = !n.enabled && !n.reason.empty() ? n.reason : n.tooltip;
+    if (!said.empty()) {
+        // A node that is told whole when cut (a row's name) is, before what else there is to say about it.
+        if (n.decor.tip && n.textLayout && n.textLayout->elided()) return n.text + "\n" + said;
+        return said;
+    }
     for (NodeIndex i = index; i < n.metrics.end; ++i)
         if (nodes_[i].textLayout && nodes_[i].textLayout->elided()) return nodes_[i].text;
     return {};

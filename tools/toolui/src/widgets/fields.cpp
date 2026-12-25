@@ -6,6 +6,7 @@
 
 #include "fa/core/text_edit.h"
 #include "fa/platform/clipboard.h"
+#include "fa/toolui/text_history.h"
 #include "widgets/widget.h"
 
 namespace fa::toolui {
@@ -94,11 +95,17 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
 
     text_edit::Options options;
     options.maxLength = std::int32_t(std::min(props.maxLength ? props.maxLength : kMaxFieldText, kMaxTextBytes / 8));
+    ui.set_secret(id, props.password);
     FieldState& state = ui.state<FieldState>(id);
+    TextHistory& history = ui.state_while_declared<TextHistory>(id);  // the undo steps go when the field does
     text_edit::State& edit = state.edit;
     edit.oneWord = props.password;
+    // The Ui ended the edit while the field was away: what it held then is the caller's to say now.
+    if (state.editing && !ui.editing(id)) state.editing = state.active = false;
     if (!state.active || (!state.editing && props.value != state.seen)) {
-        edit.text = text_edit::sanitize(props.value, true);
+        std::string fresh = text_edit::sanitize(props.value, true);
+        if (fresh != edit.text) history.clear();
+        edit.text = std::move(fresh);
         text_edit::normalize(edit);
     }
     state.seen = props.value;
@@ -130,77 +137,148 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
         state.before = edit.text;
     };
 
-    if (state.active) pointer_input(ui, id, textId, response, props.password, state);
+    if (state.active) {
+        const std::int32_t caret = edit.caret, anchor = edit.anchor;
+        pointer_input(ui, id, textId, response, props.password, state);
+        if (edit.caret != caret || edit.anchor != anchor) history.end_run();
+    }
 
     const bool mac = ui.input_settings().mac;
     const std::uint8_t primary = mac ? mods::kSuper : mods::kCtrl;
     const std::uint8_t byWord = mac ? mods::kAlt : mods::kCtrl;
     for (const FieldInput& input : response.input) {
         state.keepSelection = false;
-        const std::string was = edit.text;
+        const text_edit::State was = edit;
         if (input.kind != FieldInput::Kind::Key) {
             text_edit::insert(edit, input.text, options);
-            note_change(was);
+            history.record(was, edit, TextHistory::Kind::Typing);
+            note_change(was.text);
             continue;
         }
+        // A chord of the field has exactly its modifiers, with Shift or without: AltGr is Ctrl+Alt and types characters.
         const bool shift = (input.modifiers & mods::kShift) != 0;
-        const bool word = (input.modifiers & byWord) != 0;
-        const bool command = (input.modifiers & primary) != 0;
+        const std::uint8_t held = std::uint8_t(input.modifiers & ~mods::kShift);
+        const bool word = held == byWord;
+        const bool command = held == primary;
+        const bool insertKey = !mac && input.key == UiKey::Insert;  // Ctrl+Insert, Shift+Insert, Shift+Delete
+        const auto copy = [&] {
+            if (!props.password && text_edit::has_selection(edit)) ui.clipboard().set(text_edit::selected_text(edit));
+        };
+        const auto cut = [&] {
+            if (!props.password && text_edit::has_selection(edit)) ui.clipboard().set(text_edit::cut(edit));
+        };
+        const auto paste = [&] { text_edit::insert(edit, ui.clipboard().get(), options); };
+        TextHistory::Kind kind = TextHistory::Kind::Replace;
         switch (input.key) {
-            case UiKey::Backspace: text_edit::backspace(edit, word); break;
-            case UiKey::Delete: text_edit::del(edit, word); break;
+            case UiKey::Backspace:
+                if (mac && command) {  // to the start of the line
+                    if (!text_edit::has_selection(edit)) edit.anchor = 0;
+                    text_edit::backspace(edit, false);
+                } else {
+                    text_edit::backspace(edit, word);
+                    kind = TextHistory::Kind::Deleting;
+                }
+                break;
+            case UiKey::Delete:
+                if (!mac && input.modifiers == mods::kShift && text_edit::has_selection(edit)) {
+                    cut();
+                } else {
+                    text_edit::del(edit, word);
+                    kind = TextHistory::Kind::Deleting;
+                }
+                break;
+            case UiKey::Insert:
+                if (insertKey && command && !shift) copy();
+                if (insertKey && input.modifiers == mods::kShift) paste();
+                break;
             case UiKey::Left:
                 if (mac && command)
                     text_edit::move_home(edit, shift);
                 else
                     text_edit::move_left(edit, word, shift);
+                history.end_run();
                 break;
             case UiKey::Right:
                 if (mac && command)
                     text_edit::move_end(edit, shift);
                 else
                     text_edit::move_right(edit, word, shift);
+                history.end_run();
                 break;
             case UiKey::Up:
-            case UiKey::Home: text_edit::move_home(edit, shift); break;
+            case UiKey::Home:
+                text_edit::move_home(edit, shift);
+                history.end_run();
+                break;
             case UiKey::Down:
-            case UiKey::End: text_edit::move_end(edit, shift); break;
+            case UiKey::End:
+                text_edit::move_end(edit, shift);
+                history.end_run();
+                break;
             case UiKey::A:
-                if (command) text_edit::select_all(edit);
+                if (command) {
+                    text_edit::select_all(edit);
+                    history.end_run();
+                }
                 break;
             case UiKey::C:
-                if (command && !props.password && text_edit::has_selection(edit))
-                    ui.clipboard().set(text_edit::selected_text(edit));
+                if (command) copy();
                 break;
             case UiKey::X:
-                if (command && !props.password && text_edit::has_selection(edit))
-                    ui.clipboard().set(text_edit::cut(edit));
+                if (command) cut();
                 break;
             case UiKey::V:
-                if (command) text_edit::insert(edit, ui.clipboard().get(), options);
+                if (command) paste();
                 break;
-            case UiKey::Enter: commit(); break;
+            case UiKey::Z:
+            case UiKey::Y: {
+                if (!command || (input.key == UiKey::Y && (mac || shift))) break;
+                const bool redo = input.key == UiKey::Y || shift;
+                if (redo ? !history.redo(edit) : !history.undo(edit)) break;
+                note_change(was.text);
+                // Back to where the typing began, with nothing more to undo: there is no step for the host.
+                if (state.editing && edit.text == state.before && !history.can_undo()) {
+                    state.editing = false;
+                    ui.edit_cancel(id);
+                    out.cancelled = true;
+                }
+                continue;
+            }
+            case UiKey::Enter:
+                commit();
+                history.end_run();
+                if ((input.modifiers & ~mods::kShift) == 0 && !input.repeat) {
+                    out.submitted = true;
+                    ui.note_submit(id, edit.text);
+                }
+                break;
             case UiKey::Escape:
                 if (state.editing) {
                     state.editing = false;
                     edit.text = state.before;
                     text_edit::select_all(edit);
+                    history.record(was, edit, TextHistory::Kind::Replace);
+                    history.end_run();
                     ui.edit_cancel(id);
                     out.changed = out.cancelled = true;
                 }
                 continue;
             default: break;
         }
-        note_change(was);
+        history.record(was, edit, kind);
+        note_change(was.text);
     }
 
     if (response.setValue && response.setValue->is_string()) {
-        const std::string was = edit.text;
+        const text_edit::State was = edit;
         edit.text = text_edit::sanitize(response.setValue->get_ref<const std::string&>(), true);
-        if (text_edit::length(edit) > options.maxLength) edit.text.resize(byte_of(edit.text, options.maxLength));
+        if (text_edit::length(edit) > options.maxLength)  // never inside an emoji sequence
+            edit.text.resize(byte_of(edit.text, text_edit::snap_to_boundary(edit.text, options.maxLength)));
         edit.caret = edit.anchor = text_edit::length(edit);
         text_edit::normalize(edit);
-        note_change(was);
+        history.record(was, edit, TextHistory::Kind::Replace);
+        history.end_run();
+        note_change(was.text);
         commit();
     }
 
@@ -212,12 +290,16 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     if (clear.clicked() && !edit.text.empty()) {
         commit();
         ui.edit_set(id, edit.text, "");
+        const text_edit::State was = edit;
         edit.text.clear();
         edit.caret = edit.anchor = 0;
+        history.record(was, edit, TextHistory::Kind::Replace);
+        history.end_run();
         state.before.clear();
         out.changed = out.committed = true;
         ui.set_focus(id);
     }
+    if (props.password && !response.focused) history.clear();
     out.value = edit.text;
     if (edit.text != atStart) ui.invalidate();
 
@@ -255,7 +337,10 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.kind = "textField";
     root.role = Role::TextField;
     root.name = props.name;
+    root.secret = props.password;
     if (!props.password) root.value = edit.text;
+    root.input.passUndo = !history.can_undo();
+    root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;
     root.layout.gap = Space::X2;
@@ -358,7 +443,7 @@ void register_fields_kinds(KindTable& table) {
          {"placeholder", PropType::Text, 0, 0, "", "", "Shown while it is empty."},
          {"error", PropType::Text, 0, 0, "", "", "Why the value is refused: shown under the field."},
          {"search", PropType::Bool, 0, 0, "", "false", "A magnifier and a button that clears it."},
-         {"password", PropType::Bool, 0, 0, "", "false", "Dots; neither copied nor listed."},
+         {"password", PropType::Bool, 0, 0, "", "false", "Dots; neither copied nor listed or written out."},
          {"maxLength", PropType::Integer, 0, 100000, "", "0", "The most characters; 0 is 4096."}},
         "A field of one line, called by its \"name\".", declare_text_field));
 }

@@ -101,6 +101,12 @@ void mark_leaf(Ui& ui, Skin skin, float width) {
     ui.leaf("box", desc);
 }
 
+// Without its name a control is not pressed by a click beside its mark, where a column would stretch it.
+void only_as_wide_as_its_mark(const Ui& ui, NodeDesc& desc) {
+    if (desc.layout.alignSelf == Align::Auto && ui.direction() == Direction::Column)
+        desc.layout.alignSelf = Align::Start;
+}
+
 std::string escaped(std::string_view key) {
     std::string out;
     for (const char c : key) {
@@ -204,7 +210,8 @@ ChoiceResult choice_group(Ui& ui, std::string_view key, const ChoiceProps& props
         item.input.arrows = true;
         item.selected = i == chosen;
         item.enabled = choice.enabled;
-        item.reason = choice.reason;
+        item.reason = choice.reason.empty() ? props.reason : choice.reason;
+        item.tooltip = choice.tooltip.empty() ? props.tooltip : choice.tooltip;
         if (segments) {
             item.layout.gap = Space::X4;
             item.layout.paddingX = Space::X8;
@@ -251,7 +258,7 @@ WidgetResult label(Ui& ui, std::string_view key, const LabelProps& props) {
     // A column stretches its children: a link stays as wide as its text, so a click beside it does nothing.
     if (props.link && desc.layout.alignSelf == Align::Auto && ui.direction() == Direction::Column)
         desc.layout.alignSelf = Align::Start;
-    if (!props.tooltip.empty()) desc.input.hover = true;
+    if (widget::says_something(props)) desc.input.hover = true;
     if (props.selectable) {
         const std::string text = ui.strings().resolve(props.text);
         LabelSelection& selection = ui.state<LabelSelection>(id);
@@ -276,6 +283,7 @@ WidgetResult heading(Ui& ui, std::string_view key, const HeadingProps& props) {
     desc.look.font = FontStep::Title;
     desc.look.bold = true;
     desc.decor.tip = true;
+    desc.input.hover = widget::says_something(props);
     widget::apply_common(desc, props);
     out.node = ui.leaf(key, desc);
     return out;
@@ -291,6 +299,7 @@ WidgetResult separator(Ui& ui, std::string_view key, const SeparatorProps& props
     (props.vertical ? desc.layout.width : desc.layout.height) = line;
     desc.layout.shrink = 0.0f;
     desc.layout.alignSelf = Align::Stretch;
+    desc.input.hover = widget::says_something(props);
     widget::apply_common(desc, props);
     out.node = ui.leaf(key, desc);
     return out;
@@ -361,9 +370,10 @@ CheckResult checkbox(Ui& ui, std::string_view key, const CheckboxProps& props) {
     desc.layout.height = ui.theme().size(Size::Control);
     desc.selected = state == CheckState::On;
     widget::apply_common(desc, props);
+    if (props.hideName) only_as_wide_as_its_mark(ui, desc);
     out.node = ui.open(key, desc);
     mark_leaf(ui, Skin::Check, ui.theme().size(Size::Box));
-    text_leaf(ui, props.name);
+    if (!props.hideName) text_leaf(ui, props.name);
     ui.close();
     return out;
 }
@@ -386,9 +396,10 @@ ToggleResult toggle_switch(Ui& ui, std::string_view key, const SwitchProps& prop
     desc.layout.height = ui.theme().size(Size::Control);
     desc.selected = on;
     widget::apply_common(desc, props);
+    if (props.hideName) only_as_wide_as_its_mark(ui, desc);
     out.node = ui.open(key, desc);
     mark_leaf(ui, Skin::Switch, ui.theme().size(Size::Switch));
-    text_leaf(ui, props.name);
+    if (!props.hideName) text_leaf(ui, props.name);
     ui.close();
     return out;
 }
@@ -419,6 +430,7 @@ std::vector<Choice> choices_from(const Props& props) {
             choice.name = item.contains("name") ? widget::text_value(item, "name") : literal_text(choice.key);
             choice.enabled = widget::bool_prop(item, "enabled", true);
             choice.reason = widget::text_value(item, "reason");
+            choice.tooltip = widget::text_value(item, "tooltip");
             choice.icon = icon_from_name(widget::text_prop(item, "icon"));
         }
         out.push_back(std::move(choice));
@@ -471,6 +483,7 @@ void declare_button(DataNode& node) {
 void declare_checkbox(DataNode& node) {
     CheckboxProps props;
     props.name = node.name;
+    props.hideName = widget::bool_prop(node.props, "hideName", false);
     widget::common_from_data(props, node);
     const auto given = CheckState(widget::choice_prop(node.props, "value", "off|on|mixed", 0));
     CheckState& value = widget::data_value(node.ui, node.ui.child_id(node.key), given);
@@ -482,6 +495,7 @@ void declare_checkbox(DataNode& node) {
 void declare_switch(DataNode& node) {
     SwitchProps props;
     props.name = node.name;
+    props.hideName = widget::bool_prop(node.props, "hideName", false);
     widget::common_from_data(props, node);
     bool& value =
         widget::data_value(node.ui, node.ui.child_id(node.key), widget::bool_prop(node.props, "value", false));
@@ -512,7 +526,9 @@ void register_basic_kinds(KindTable& table) {
                            0,
                            "",
                            "",
-                           "The options: an id each, or {\"id\", \"name\", \"icon\", \"enabled\", \"reason\"}."};
+                           "The options: an id each, or {\"id\", \"name\", \"icon\", \"tooltip\", \"enabled\", "
+                           "\"reason\"}."};
+    const PropSpec hideName{"hideName", PropType::Bool, 0, 0, "", "false", "Its name is not drawn."};
     const PropSpec chosen{"value", PropType::String, 0, 0, "", "", "The id of the chosen option."};
     table.add(widget::widget_kind(
         "label", Role::Text, false,
@@ -542,9 +558,11 @@ void register_basic_kinds(KindTable& table) {
         "A button, called by its \"name\".", declare_button));
     table.add(widget::widget_kind(
         "checkbox", Role::Checkbox, false,
-        {{"value", PropType::Enum, 0, 0, "off|on|mixed", "\"off\"", "mixed: some of what it stands for are on."}},
+        {{"value", PropType::Enum, 0, 0, "off|on|mixed", "\"off\"", "mixed: some of what it stands for are on."},
+         hideName},
         "A box that is on or off, called by its \"name\".", declare_checkbox));
-    table.add(widget::widget_kind("switch", Role::Toggle, false, {{"value", PropType::Bool, 0, 0, "", "false", "On."}},
+    table.add(widget::widget_kind("switch", Role::Toggle, false,
+                                  {{"value", PropType::Bool, 0, 0, "", "false", "On."}, hideName},
                                   "A switch, called by its \"name\".", declare_switch));
     table.add(widget::widget_kind("radioGroup", Role::Group, false, {choices, chosen},
                                   "One of several, one under the other.", declare_radio_group));

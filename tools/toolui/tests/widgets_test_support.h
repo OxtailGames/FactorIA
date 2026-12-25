@@ -64,6 +64,16 @@ inline std::string edits(fa::toolui::Ui& ui) {
     return out;
 }
 
+// What a person is told on pointing at the middle of "test/<id>": the node the pointer finds and its tooltip.
+inline std::string told(Stage& s, const std::string& id) {
+    const fa::Vec2 at = middle(s, id);
+    s.ui.feed(fa::toolui::InputEvent::move(at.x, at.y));
+    s.frame();
+    const fa::toolui::Node* hot = s.ui.find(s.ui.hot());
+    if (!hot) return "";
+    return s.ui.hot() + ": " + s.ui.tooltip_of(fa::toolui::NodeIndex(hot - &s.ui.node(0)));
+}
+
 // A widget declared in code and the same one from data make the same nodes.
 inline void check_same_as_data(const std::function<void(fa::toolui::Ui&)>& code, const char* data) {
     Window a;

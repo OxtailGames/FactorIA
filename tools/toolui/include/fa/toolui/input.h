@@ -205,6 +205,8 @@ struct Interaction {
     bool drag = false;           // a press that moves past the threshold drags
     bool focus = false;          // the keyboard can be on it, in the order of the tree
     bool text = false;           // takes typed text and the input method (and the focus)
+    bool passUndo = false;       // of a text node with nothing to undo: Mod+Z goes on to the shortcuts and the host
+    bool passRedo = false;       // the same for Shift+Mod+Z (and Ctrl+Y outside macOS)
     bool arrows = false;         // takes the arrows, Home, End and the page keys itself (a slider)
     bool tabs = false;           // takes Tab itself (an editor of several lines)
     bool set = false;            // takes a value from the registry
@@ -279,16 +281,18 @@ struct Edit {
     std::string id;
     EditPhase phase = EditPhase::Begin;
     Json value;  // Begin: before the edit; Change and Commit: the value; Cancel: the value of Begin, to put back
+    bool secret = false;  // a password: `value` is for the host and is never to be written out
 };
 
 // What a node of a tree that came from data did (docs/design/TOOLUI.md, "A tree from data").
 struct UiEvent {
     std::string id;
-    // "press", "doubleClick", "middle", "context", "dismiss", "set", "begin", "change", "commit" or "cancel"
+    // "press", "doubleClick", "middle", "context", "dismiss", "set", "submit", "begin", "change", "commit" or "cancel"
     std::string event;
-    Json value;  // of "set" and of the steps of an edit, else null
+    Json value;           // of "set", "submit" and the steps of an edit, else null
+    bool secret = false;  // of a password: `value` is for the host and is never to be written out
 };
-// [{"id", "event", "value" (when it has one)}]
+// [{"id", "event", "value" (when it has one)}]; of a secret node "secret": true in the place of "value"
 Json events_json(const std::vector<UiEvent>& events);
 
 // ---- Settings and the frame loop ----------------------------------------------------------------------------------------

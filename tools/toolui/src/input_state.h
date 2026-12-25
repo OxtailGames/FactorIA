@@ -25,6 +25,7 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 
 struct OpenEdit {
     Json before, last;
+    bool secret = false;  // kept here too: the node may be gone when the edit ends
 };
 
 struct InputState {

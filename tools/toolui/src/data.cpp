@@ -241,7 +241,7 @@ std::optional<Problem> check_choices(const Json& value, const std::string& name)
     const std::string hint = "Write [\"low\", {\"id\": \"high\", \"name\": \"High\"}].";
     if (!value.is_array() || value.empty() || value.size() > kMaxChoices)
         return Problem{"'" + name + "' must be a list of 1 to " + std::to_string(kMaxChoices) + " options", hint};
-    static const std::vector<std::string> kKeys{"id", "name", "icon", "enabled", "reason"};
+    static const std::vector<std::string> kKeys{"id", "name", "icon", "tooltip", "enabled", "reason"};
     std::vector<std::string> seen;
     for (const Json& item : value) {
         const Json* id = item.is_string() ? &item : item.is_object() ? member(item, "id") : nullptr;
@@ -262,7 +262,7 @@ std::optional<Problem> check_choices(const Json& value, const std::string& name)
                 return Problem{"an option of '" + name + "' has no key '" + clipped(k, 64) + "'. " +
                                    did_you_mean(clipped(k, 64), kKeys),
                                hint};
-            if (k == "name" || k == "reason") {
+            if (k == "name" || k == "reason" || k == "tooltip") {
                 if (auto problem = check_text(field.value(), k)) return problem;
             } else if (k == "enabled" && !field.value().is_boolean()) {
                 return Problem{"'enabled' of an option of '" + name + "' must be true or false", hint};

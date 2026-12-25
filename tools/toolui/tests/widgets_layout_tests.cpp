@@ -7,6 +7,7 @@ using namespace fa::toolui;
 using fa::Json;
 using toolui_test::middle;
 using toolui_test::Stage;
+using toolui_test::told;
 
 TEST_CASE("toolui widgets: a form row has its name, its control, the mark of a change and the way back") {
     bool changed = true, refused = false;
@@ -338,4 +339,51 @@ TEST_CASE("toolui widgets: long names in a form and a section at a narrow width 
         const fa::Rect r = s.at(id).rect;
         CHECK(r.x + r.w <= 260.0f);
     }
+}
+
+TEST_CASE("toolui widgets: the tooltip of a section, a row and a splitter is on the part that is pointed at") {
+    const std::string longName = "A name that is far too long for the column it is in, whatever the font";
+    bool enabled = true;
+    Stage s([&](Ui& ui) {
+        const Text tip = literal_text("Tip"), why = literal_text("Locked");
+        section(ui, "s", {.name = literal_text("Physics"), .tooltip = tip, .enabled = enabled, .reason = why},
+                [&] { ui.leaf("content", toolui_test::button()); });
+        form_row(ui, "short", {.name = literal_text("Mass"), .tooltip = tip, .enabled = enabled, .reason = why},
+                 [&] { ui.leaf("control", toolui_test::button()); });
+        form_row(ui, "long", {.name = literal_text(longName), .tooltip = tip},
+                 [&] { ui.leaf("control", toolui_test::button()); });
+        splitter(
+            ui, "sp", {.tooltip = tip, .enabled = enabled, .reason = why, .layout = {.height = 60}},
+            [&] { ui.leaf("a", toolui_test::button()); }, [&] { ui.leaf("b", toolui_test::button()); });
+    });
+    CHECK(told(s, "s/header") == "test/s/header: Tip");
+    CHECK(told(s, "s/body/content") == "test/s/body/content: ");
+    CHECK(told(s, "short/name") == "test/short/name: Tip");
+    CHECK(told(s, "long/name") == "test/long/name: " + longName + "\nTip");
+    CHECK(told(s, "sp/handle") == "test/sp/handle: Tip");
+    enabled = false;
+    s.frame();
+    CHECK(told(s, "s/header") == "test/s/header: Locked");
+    CHECK(told(s, "short/name") == "test/short/name: Locked");
+    CHECK(told(s, "sp/handle") == "test/sp/handle: Locked");
+}
+
+TEST_CASE("toolui: the state that is kept is bounded, and never loses what the last build asked for") {
+    toolui_test::Window w;
+    const auto keep = [&](const std::string& prefix, std::size_t count) {
+        w.build([&](Ui& ui) {
+            for (std::size_t i = 0; i < count; ++i) ui.keep(prefix + std::to_string(i));
+        });
+    };
+    keep("old", 3);
+    keep("many", kMaxKept + 5);
+    CHECK_FALSE(w.ui.has_state("old0"));
+    CHECK(w.ui.has_state("many0"));
+    CHECK(w.ui.has_state("many" + std::to_string(kMaxKept + 4)));
+    keep("new", 2);
+    CHECK(w.ui.has_state("new0"));
+    CHECK(w.ui.has_state("new1"));
+    std::size_t left = 0;
+    for (std::size_t i = 0; i < kMaxKept + 5; ++i) left += w.ui.has_state("many" + std::to_string(i)) ? 1 : 0;
+    CHECK(left == kMaxKept - 2);
 }

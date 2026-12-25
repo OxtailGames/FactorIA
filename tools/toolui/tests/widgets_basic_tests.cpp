@@ -7,6 +7,7 @@ using namespace fa::toolui;
 using fa::Json;
 using toolui_test::edits;
 using toolui_test::Stage;
+using toolui_test::told;
 
 namespace {
 
@@ -309,4 +310,69 @@ TEST_CASE("toolui widgets: a button from data has its keys, and a wrong icon or 
     CHECK(s.ui.errors()[0].pointer == "/children/0/props/icon");
     CHECK(s.ui.errors()[0].message.find("delete") != std::string::npos);
     CHECK(s.ui.errors()[1].pointer == "/children/1/props/shortcut");
+}
+
+TEST_CASE("toolui widgets: an option says its own tooltip and reason, or the group's") {
+    bool enabled = true;
+    Stage s([&](Ui& ui) {
+        const ChoiceProps props{.name = literal_text("Tool"),
+                                .choices = {{"a", literal_text("A")},
+                                            {"b", literal_text("B"), {}, true, {}, literal_text("Own")},
+                                            {"c", literal_text("C"), {}, false, literal_text("Not here")}},
+                                .tooltip = literal_text("Group"),
+                                .enabled = enabled,
+                                .reason = literal_text("Locked")};
+        radio_group(ui, "r", props);
+        segmented(ui, "g", props);
+    });
+    for (const std::string g : {"r", "g"}) {
+        CAPTURE(g);
+        CHECK(told(s, g + "/a") == "test/" + g + "/a: Group");
+        CHECK(told(s, g + "/b") == "test/" + g + "/b: Own");
+        CHECK(told(s, g + "/c") == "test/" + g + "/c: Not here");
+    }
+    enabled = false;
+    s.frame();
+    CHECK(told(s, "r/a") == "test/r/a: Locked");
+    CHECK(told(s, "g/b") == "test/g/b: Locked");
+}
+
+TEST_CASE("toolui widgets: a heading and a separator are pointed at when they have something to say") {
+    bool says = true;
+    Stage s([&](Ui& ui) {
+        heading(ui, "h", {.text = literal_text("Title"), .tooltip = says ? literal_text("About") : Text()});
+        separator(ui, "line", {.tooltip = says ? literal_text("Below") : Text()});
+        heading(ui, "off", {.text = literal_text("Off"), .enabled = false, .reason = literal_text("No body")});
+    });
+    CHECK(told(s, "h") == "test/h: About");
+    CHECK(told(s, "line") == "test/line: Below");
+    CHECK(told(s, "off") == "test/off: No body");
+    says = false;
+    s.frame();
+    CHECK(told(s, "h").empty());
+    CHECK(told(s, "line").empty());
+}
+
+TEST_CASE("toolui widgets: a checkbox and a switch can leave their name to what is beside them") {
+    CheckState value = CheckState::Off;
+    bool on = false;
+    Stage s([&](Ui& ui) {
+        if (checkbox(ui, "c", {.name = literal_text("Visible"), .value = value, .hideName = true}).changed)
+            value = value == CheckState::On ? CheckState::Off : CheckState::On;
+        on = toggle_switch(ui, "w", {.name = literal_text("Shadows"), .value = on, .hideName = true}).on;
+    });
+    CHECK_FALSE(s.has("c/text"));
+    CHECK_FALSE(s.has("w/text"));
+    CHECK(s.at("c").rect.w < s.width * 0.5f);  // a click beside the mark does nothing
+    CHECK_FALSE(registry_find(s.ui, "checkbox", "Visible").is_null());
+    CHECK_FALSE(registry_find(s.ui, "toggle", "Shadows").is_null());
+    s.click_on("c");
+    CHECK(value == CheckState::On);
+    s.click_on("w");
+    CHECK(on);
+    toolui_test::check_same_as_data([](Ui& ui) { checkbox(ui, "c", {.name = literal_text("V"), .hideName = true}); },
+                                    R"({"id": "c", "kind": "checkbox", "name": "V", "props": {"hideName": true}})");
+    toolui_test::check_same_as_data(
+        [](Ui& ui) { toggle_switch(ui, "w", {.name = literal_text("S"), .hideName = true}); },
+        R"({"id": "w", "kind": "switch", "name": "S", "props": {"hideName": true}})");
 }

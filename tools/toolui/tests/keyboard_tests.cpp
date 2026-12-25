@@ -58,6 +58,7 @@ struct Panel {
             yes.selected = true;
             yes.input.shortcut = parse_shortcut("Mod+Enter").value();
             ui.leaf("yes", yes);
+            ui.set_initial_focus(ui.child_id("yes"));
             ui.close();
         }
         if (popupOverDialog) {
@@ -140,7 +141,7 @@ TEST_CASE("toolui keyboard: a dialog keeps the keyboard and gives it back") {
     w.build(panel);
     panel.dialog = true;
     w.build(panel);
-    CHECK(w.ui.focus() == "test/dialog/yes");  // the selected one
+    CHECK(w.ui.focus() == "test/dialog/yes");  // the one the dialog marks
     CHECK(tab_order(w, panel, 3) == std::vector<std::string>{"dialog/no", "dialog/yes", "dialog/no"});
     CHECK_FALSE(w.ui.response("test/panel/a").focusGained);
     // A click outside goes nowhere.

@@ -96,6 +96,8 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     name.text = props.name;
     name.decor.ink = ColorRole::TextDim;
     name.decor.tip = true;
+    name.tooltip = props.tooltip;
+    name.input.hover = widget::says_something(props);
     name.layout.width = column.width;
     name.layout.height = ui.theme().size(Size::Control);
     name.layout.shrink = 1.0f;
@@ -211,6 +213,7 @@ SectionResult section_begin(Ui& ui, std::string_view key, const SectionProps& pr
     header.layout.shrink = 0.0f;
     header.decor.skin = Skin::Header;
     header.decor.ring = true;
+    header.tooltip = props.tooltip;
     ui.open("header", header);
     NodeDesc chevron;
     chevron.kind = "icon";
@@ -390,6 +393,7 @@ void splitter_middle(Ui& ui, std::string_view key, const SplitterProps& props, c
     handle.input.hover = handle.input.set = true;
     handle.decor.skin = Skin::Splitter;
     handle.decor.ring = true;
+    handle.tooltip = props.tooltip;
     ui.leaf("handle", handle);
 
     NodeDesc second;

@@ -173,7 +173,7 @@ void grid(Ui& ui) {
 
 void rows(Ui& ui) {
     ui.open("rows", column_of(440));
-    caption(ui, "title", "Form rows: rest, changed, under the pointer, keyboard on the edge, off, refused, long");
+    caption(ui, "title", "Form rows: rest, changed, hover, keyboard on the edge, off, refused, long, boxes");
     const char* keys[] = {"rest", "changed", "hover", "edge", "off", "error", "long"};
     for (int i = 0; i < 7; ++i) {
         const std::string key = keys[i];
@@ -193,6 +193,11 @@ void rows(Ui& ui) {
                                  .error = key == "error" ? literal_text("Above the limit of 10") : Text()});
                  });
     }
+    // A form names them, so their own names are not drawn twice.
+    form_row(ui, "check", {.name = literal_text("Visible")},
+             [&] { checkbox(ui, "v", {.name = literal_text("Visible"), .value = CheckState::On, .hideName = true}); });
+    form_row(ui, "switch", {.name = literal_text("Cast shadows")},
+             [&] { toggle_switch(ui, "v", {.name = literal_text("Cast shadows"), .value = true, .hideName = true}); });
     ui.close();
 }
 

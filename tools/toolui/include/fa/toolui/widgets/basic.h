@@ -81,6 +81,7 @@ enum class CheckState : std::uint8_t {
 struct CheckboxProps {
     Text name;
     CheckState value = CheckState::Off;
+    bool hideName = false;  // not drawn (a form row already shows it); the registry still has it
     Text tooltip;
     bool enabled = true;
     Text reason;
@@ -95,6 +96,7 @@ CheckResult checkbox(Ui& ui, std::string_view key, const CheckboxProps& props);
 struct SwitchProps {
     Text name;
     bool value = false;
+    bool hideName = false;  // as CheckboxProps::hideName
     Text tooltip;
     bool enabled = true;
     Text reason;
@@ -110,6 +112,7 @@ struct Choice {
     std::optional<Icon> icon;
     bool enabled = true;
     Text reason;
+    Text tooltip{};  // of this option; empty: the group's
 };
 
 struct ChoiceProps {
