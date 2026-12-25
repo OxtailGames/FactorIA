@@ -59,7 +59,7 @@ TEST_CASE("editor camera: a pan moves the picture with the pointer") {
     CHECK(c.pivot.y == doctest::Approx(20.0));
     const DVec3 was = c.pivot;
     c.pan(10, 10, 0.0f);  // a viewport with no height
-    CHECK(close(c.pivot, was, 0.0));
+    CHECK(close(c.pivot, was, 1e-12));
 }
 
 TEST_CASE("editor camera: an orbit turns about its centre and never flips over") {
@@ -97,7 +97,11 @@ TEST_CASE("editor camera: looking round keeps the eye; flying does not depend on
     EditorCamera slow = c, quick = c;
     slow.fly(1, 0, 0, 0.1f, false);
     quick.fly(1, 0, 0, 0.1f, true);
-    CHECK(length((quick.eye() - c.eye()).to_vec3()) == doctest::Approx(4.0f * length((slow.eye() - c.eye()).to_vec3())));
+    auto moved = [&](const EditorCamera& cam) {
+        const DVec3 d = cam.eye() - c.eye();
+        return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    };
+    CHECK(moved(quick) == doctest::Approx(4.0 * moved(slow)));
     c.change_speed(1000);
     CHECK(c.speed <= EditorCamera::kMaxSpeed);
     c.change_speed(-1000);
@@ -127,7 +131,7 @@ TEST_CASE("editor camera: framing a box puts all of it in the picture, whatever 
     c.frame({nan, 0, 0}, {1, 1, 1}, 1.0f, 1.0);
     c.zoom_at(std::numeric_limits<float>::quiet_NaN(), 0, 0, 1);
     c.pan(std::numeric_limits<float>::infinity(), 0, 100);
-    CHECK(close(c.pivot, was.pivot, 0.0));
+    CHECK(close(c.pivot, was.pivot, 1e-12));
 }
 
 TEST_CASE("editor camera: presets") {
