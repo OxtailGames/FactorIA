@@ -434,15 +434,21 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                 if (!I.renderer)  // the same message as before: no renderer, no picture
                     throw CommandError("unavailable", "No renderer: the engine runs with graphics=false.",
                                        "Screenshots need graphics (headless needs Mesa/EGL).");
-                // For every capture of this call (a filmstrip steps the game between them, and a step is not a capture).
+                // Set around each capture only: a filmstrip steps the game between its tiles, and a script that asks for a
+                // picture in that step gets one.
                 struct CaptureViewScope {
                     Engine& engine;
                     bool set;
+                    CaptureViewScope(Engine& e, const std::optional<ViewCamera>& view)
+                        : engine(e), set(view.has_value()) {
+                        if (set) engine.set_capture_view(view);
+                    }
                     ~CaptureViewScope() {
                         if (set) engine.set_capture_view(std::nullopt);
                     }
-                } viewScope{engine, from.has_value()};
-                if (from) engine.set_capture_view(from);
+                    CaptureViewScope(const CaptureViewScope&) = delete;
+                    CaptureViewScope& operator=(const CaptureViewScope&) = delete;
+                };
                 // Applied only now that every argument is valid, and put back when the call ends (this command is read-only).
                 struct ForceTouchScope {
                     Engine& engine;
@@ -470,6 +476,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                         std::clamp(std::min(zoom, 8192.0 / std::max(view.x, view.y)), double(Renderer::kMinRenderScale),
                                    double(Renderer::kMaxRenderScale));
                     ImageF linear;
+                    const CaptureViewScope viewScope(engine, from);
                     if (!engine.capture_linear(linear, native, &err))
                         throw CommandError("unavailable", err, "A .png screenshot needs neither.");
                     if (region.w > 0 || a.contains("zoom"))
@@ -480,6 +487,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     return j;
                 }
                 if (!filmstrip) {
+                    const CaptureViewScope viewScope(engine, from);
                     const double zoom = a.contains("zoom") ? a.value("zoom", 1.0) : scale;
                     const auto plan = Engine::plan_region(view, region, zoom);
                     if (!plan.error.empty())
@@ -561,6 +569,7 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     for (int i = 0; i < count; ++i) {
                         if (i > 0) engine.step(every);
                         Image tile;
+                        const CaptureViewScope viewScope(engine, from);
                         if (!engine.capture_region(tile, region, zoom, &err))
                             throw CommandError("unavailable", err,
                                                "Screenshots need graphics (headless needs Mesa/EGL).");
@@ -1896,6 +1905,14 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
                     I.renderStale = true;
                 }
             } restore{engine, I, previous, previousScale, previousPlayer};
+            // The game's camera, never the view the editor's viewport has (Renderer::set_view), which comes back after.
+            struct GameViewScope {
+                Renderer* r;
+                ~GameViewScope() {
+                    if (r) r->end_capture_view();
+                }
+            } gameView{I.renderer->has_view() ? I.renderer.get() : nullptr};
+            if (gameView.r) gameView.r->begin_capture_view(std::nullopt);
             std::string err;
             if (!engine.hold_render_scale(scale, &err))
                 throw CommandError("invalid_argument", err, "Use a smaller scale.");

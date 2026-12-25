@@ -358,3 +358,50 @@ TEST_CASE("game.screenshot view: a 3D scene from another side, and the errors na
     refused(Json{{"forceTouch", true}, {"view", Json{{"from", from}, {"to", to}}}}, "/forceTouch");
     refused(Json{{"eye", "both"}, {"view", Json{{"from", from}, {"to", to}}}}, "/view");
 }
+
+TEST_CASE("game.screenshot view: a script that captures the frame between the tiles of a filmstrip gets one") {
+    Rig r;
+    stdfs::create_directories(r.dir / "scripts");
+    std::ofstream(r.dir / "scripts/shooter.js", std::ios::binary) << R"(import { Behaviour, render } from 'factoria';
+export default class Shooter extends Behaviour {
+  onUpdate() {
+    let at = 1;
+    try { render.captureTexture({ width: 32, height: 18 }).destroy(); } catch (e) { at = 2; }
+    this.entity.get('Transform').position = [at, 0, 0];
+  }
+})";
+    const Entity shooter = r.e.world().create("shooter");
+    for (const auto& [component, fields] :
+         {std::pair<const char*, Json>{"Transform", Json::object()},
+          std::pair<const char*, Json>{"Script", Json{{"path", "scripts/shooter.js"}}}}) {
+        const CommandResult added = r.e.commands().call(
+            "scene.set_component", Json{{"id", "shooter"}, {"component", component}, {"fields", fields}});
+        REQUIRE_MESSAGE(added.ok, added.error.dump());
+    }
+    call(r.e, Json{{"frames", 2}, {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
+    CHECK(r.e.world().get<Transform>(shooter)->position.x == 1.0f);
+}
+
+TEST_CASE("render.pathtrace: draws the game's camera while the editor's view is set, where a device traces rays") {
+    Rig r(kScene3D);
+    if (!r.e.ray_tracing_status().value("supported", false)) {
+        MESSAGE("skipped: this machine's device cannot trace rays");
+        return;
+    }
+    auto picture = [&](const char* name) {
+        const std::string file = (r.dir / name).generic_string();
+        const CommandResult out = r.e.commands().call("render.pathtrace", Json{{"samples", 4}, {"path", file}});
+        REQUIRE_MESSAGE(out.ok, out.error.dump());
+        const auto img = load_image(file);
+        REQUIRE(img.ok());
+        return img->rgba;
+    };
+    const auto game = picture("game.png");
+    ViewCamera v;  // from the side of the cube, far enough to leave it small
+    v.position = DVec3{0.0, 0.0, 500.0};
+    v.halfHeight = 90.0f;
+    v.farPlane = 2000.0f;
+    r.r().set_view(v);
+    CHECK(picture("held.png") == game);
+    CHECK(r.r().has_view());  // and the editor's view is still there
+}
