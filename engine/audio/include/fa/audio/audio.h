@@ -448,8 +448,12 @@ public:
                                     std::optional<MusicQuantize> quantize = {});
     // Jumps to a section on the boundary (empty: the component's quantize) with a crossfade of `fadeSeconds` (negative: transitionFade).
     // Before the song is loaded it only sets where the song will start. Returns the frame the jump lands on.
+    // `inMatchStep`: the call is part of a step every machine of a match runs, and the song may have started on one and
+    // not on another. The world is left the same on both (`startSection` is not written), and a section the song does not
+    // have is logged and ignored.
     Result<MusicChange> music_go_to_section(World& world, Entity e, std::string_view section,
-                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f);
+                                            std::optional<MusicQuantize> quantize = {}, float fadeSeconds = -1.0f,
+                                            bool inMatchStep = false);
     Result<void> music_play_stinger(World& world, Entity e, const MusicStingerSpec& stinger);
     // Crosses over to another song on the boundary (empty: the component's quantize) over `bars` bars of the outgoing song
     // (negative: crossfadeBars). It starts at `section` ("" = the beginning of the song, never the component's startSection).

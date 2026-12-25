@@ -568,8 +568,10 @@ A step computes **only** from the scene, the entities' fields, what the scripts 
 - What the graphics preset lowers is only drawn: a `Crowd` has all its agents on every machine.
 - Nothing else of one machine may move the game: `storage`, `game.graphics.preset()`, `game.platform`, the window, what
   is loaded so far. Music and sound are each machine's own: `music.status()`, `isPlaying` and the events of a sound that
-  ended or a beat differ, so use them to draw and to play, and `music.playStinger` with nothing playing yet does
-  nothing.
+  ended or a beat differ, so use them to draw and to play. In a step, `music.playStinger` with nothing playing yet does
+  nothing, `music.goToSection` on a song that has not started leaves `startSection` as it is, and a section the song
+  does not have is logged, not thrown. A `LipSync` with a `source` follows the machine's sound and what it writes is
+  part of the match's state: use one without a `source` in a match.
 - No answer that arrives when it arrives: a promise or `await` on the network, `fetch`, WebSocket, an async scene load.
 - Do not order by entity handle, and do not keep game state outside the world and the scripts' own objects.
 

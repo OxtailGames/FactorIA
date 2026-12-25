@@ -1172,6 +1172,23 @@ TEST_CASE("music player: goToSection and setIntensity say the frame they land on
     CHECK(none.to_json()["time"].is_null());
 }
 
+TEST_CASE("music player: goToSection in a match's step leaves the world the same whether the song has loaded or not") {
+    PlayerFx idle;  // not started: a machine that has not loaded it yet
+    idle.mp().playOnStart = false;
+    idle.audio.update(idle.world, 1.0f / 60.0f);
+    REQUIRE(idle.audio.music_go_to_section(idle.world, idle.e, "main", {}, -1.0f, true).ok());
+    CHECK(idle.mp().startSection == "");
+    REQUIRE(idle.audio.music_go_to_section(idle.world, idle.e, "main").ok());
+    CHECK(idle.mp().startSection == "main");
+
+    PlayerFx playing;
+    playing.step(0.7);
+    CHECK_FALSE(playing.audio.music_go_to_section(playing.world, playing.e, "nowhere").ok());
+    auto ignored = playing.audio.music_go_to_section(playing.world, playing.e, "nowhere", {}, -1.0f, true);
+    REQUIRE(ignored.ok());  // a throw here would happen only on the machines that have the song
+    CHECK_FALSE(ignored->frame.has_value());
+}
+
 TEST_CASE("music player: crossfadeTo without a section starts the other song at its beginning, not at the component's "
           "startSection") {
     PlayerFx fx;

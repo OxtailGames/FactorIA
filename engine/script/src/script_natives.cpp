@@ -1991,7 +1991,7 @@ NATIVE(musicCall) {
     } else if (m == "setIntensity") {
         return I->from_json(audio.music_set_intensity(W, e, num("intensity", 0.0f), q).to_json());
     } else if (m == "goToSection") {
-        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f));
+        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f), I->inMatchStep);
         if (!c) return throw_err(ctx, c.error().to_string());
         return I->from_json(c->to_json());
     } else if (m == "playStinger") {

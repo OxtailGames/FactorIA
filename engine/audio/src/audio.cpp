@@ -3909,7 +3909,8 @@ MusicChange Audio::music_set_intensity(World& world, Entity e, float intensity, 
 }
 
 Result<MusicChange> Audio::music_go_to_section(World& world, Entity e, std::string_view section,
-                                               std::optional<MusicQuantize> quantize, float fadeSeconds) {
+                                               std::optional<MusicQuantize> quantize, float fadeSeconds,
+                                               bool inMatchStep) {
     Impl::Call call(*impl_);
     Impl& im = *impl_;
     MusicPlayer* mp = world.alive(e) ? world.get<MusicPlayer>(e) : nullptr;
@@ -3918,13 +3919,20 @@ Result<MusicChange> Audio::music_go_to_section(World& world, Entity e, std::stri
     const MusicSource* playing = im.view(rt).src;
     const MusicSource* known = playing ? playing : rt.src.get();
     if (known) {
-        if (known->map.section_index(section) < 0)
-            return make_error("music.goToSection: song '" + known->path + "' has no section '" + std::string(section) +
-                                  "'. " + did_you_mean(section, known->map.section_names()),
-                              "Pick one of the song's sections (MusicAPI.sections lists them).");
+        if (known->map.section_index(section) < 0) {
+            const std::string what = "music.goToSection: song '" + known->path + "' has no section '" +
+                                     std::string(section) + "'. " + did_you_mean(section, known->map.section_names());
+            if (!inMatchStep)
+                return make_error(what, "Pick one of the song's sections (MusicAPI.sections lists them).");
+            // A machine that has not loaded the song cannot know: the step goes on alike on both.
+            FA_ERROR("audio", "{}", what);
+            MusicChange ignored;
+            ignored.quantize = quantize.value_or(mp->quantize);
+            return ignored;
+        }
     }
     if (!playing || !rt.sent) {  // not started: only where it will start
-        mp->startSection = std::string(section);
+        if (!inMatchStep) mp->startSection = std::string(section);
         rt.entry.section = std::string(section);
         MusicChange unplaced;
         unplaced.quantize = quantize.value_or(mp->quantize);
