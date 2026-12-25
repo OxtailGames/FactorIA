@@ -2,7 +2,7 @@
 
 Five components give a game the usual ways of touching its world. They work with controllers, with bare hands and with
 one hand, and the grab also works in a flat game with a mouse or a gamepad. Nothing here needs a script; scripts add to
-it. The headset side (starting a session, poses, actions, `xr.simulate`) is in [XR.md](XR.md).
+it. The headset side (starting a session, poses, actions, `xr.simulate`) is in [docs/XR.md](XR.md).
 
 | Component | Goes on | What it does |
 |---|---|---|

@@ -54,7 +54,8 @@ TEST_CASE("component features: each feature lists the components of its block") 
                                 "NavMesh3D", "NavLink3D", "Buoyancy", "Ragdoll", "Vehicle", "Wheel", "VehicleEffects",
                                 "Propeller", "Sail", "Tracks", "HoverCushion", "AeroSurface", "Rotor", "Aircraft"});
     CHECK(names_of(Feature::Video) == std::set<std::string>{"Video"});
-    CHECK(names_of(Feature::XR) == std::set<std::string>{"XROrigin"});
+    CHECK(names_of(Feature::XR) ==
+          std::set<std::string>{"XROrigin", "XRGrabber", "XRGrabbable", "XRSocket", "XRMechanism", "XRLocomotion"});
     for (const ComponentFeature& c : component_features()) {
         const Feature f = c.feature;
         CHECK((f == Feature::Mesh3D || f == Feature::Lighting3D || f == Feature::Terrain || f == Feature::Physics3D ||

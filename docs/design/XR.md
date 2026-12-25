@@ -2,6 +2,10 @@
 
 What the engine does with a headset today and what the next pieces plug into. For users: [XR.md](../XR.md).
 
+## Pages
+
+- [docs/XR_INTERACTION.md](../XR_INTERACTION.md): the components for hands and moving (for users).
+
 ## Where it lives
 
 `fa_platform`, namespace `fa::xr`. No loader is shipped: the engine does the loader's work for one runtime.
@@ -381,3 +385,13 @@ Not built or not checked:
 - The design size (queries, input, the layout of screen items) stays the window's.
 - The engine has no planar mirror. A game's own, rendered from the head camera into a texture, is the same in both eyes.
 - Losing the graphics device while two eyes are drawn has no test. The two-eye tests have run on Metal only.
+
+## The interaction kit
+
+`engine/scene/src/xr_interaction.cpp` reflects the components; `engine/runtime/src/xr_interaction*.cpp`, `xr_grab.cpp`,
+`xr_socket.cpp`, `xr_mechanism.cpp` and `xr_locomotion.cpp` run them once per fixed step, right before 3D physics:
+locomotion (it moves the origin, then the hands are read again), grab, sockets, mechanisms. What a step needs next time
+is in component fields (`XRGrabber.memory` for a hold), so saves and snapshots carry it; the pairs a holder does not
+collide with are set on the physics each step and are part of its snapshot. Events go to `WorldEvents` (`calls` for the
+behaviour methods, `game` for `game.on`). `XrOwnership` (`fa/runtime/xr_interaction.h`) is where a network session says
+who may move a thing.
