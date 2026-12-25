@@ -514,6 +514,33 @@ TEST_CASE("net match: a script has the options of the commands") {
     CHECK(why("net.host({ dropSeconds: 3 })").find("dropSeconds is for a match") != std::string::npos);
 }
 
+// What the tools write into a project folder while the game is worked on leaves it the same game.
+TEST_CASE("net match: a replay saved inside the project plays back, whatever else the tools wrote there") {
+    Rig rig(SessionMode::Lockstep);
+    Node& client = rig.connect();
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    play(rig, client, 120);
+    const std::uint64_t before = project_folder_data_hash(rig.project.dir);
+    for (const char* path : {"replays/final.json", "match.json"}) {
+        const auto saved =
+            rig.server->engine.commands().call("net.replay_save", Json::object({{"path", path}}));
+        INFO(saved.error.dump());
+        REQUIRE(saved.ok);
+    }
+    rig.project.write("ENGINE_FEEDBACK.json", R"({"entries":[]})");
+    rig.project.write("perf.json", "{}");
+    rig.project.write("recordings/walk.json", R"({"frames":{},"timing":{}})");
+    CHECK(project_folder_data_hash(rig.project.dir) == before);
+    const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+    REQUIRE(saved.ok);
+    auto again = rig.start();
+    const auto played = again->net->play(saved.result["replay"]["match"]);
+    CHECK_MESSAGE(played.ok(), (played ? std::string() : played.error().message));
+    // An atlas with frames is data of the game, and so is a change to a scene.
+    rig.project.write("assets/atlas.json", R"({"frames":[],"meta":{}})");
+    CHECK(project_folder_data_hash(rig.project.dir) != before);
+}
+
 TEST_CASE("net match: a spectator that comes late runs the same match, and the saved replay plays to it") {
     for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
         CAPTURE(static_cast<int>(mode));

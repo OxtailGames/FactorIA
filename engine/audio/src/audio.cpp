@@ -3953,10 +3953,15 @@ Result<void> Audio::music_play_stinger(World& world, Entity e, const MusicStinge
             "For example playStinger({clip: 'sfx/hit.wav', quantize: 'beat'}) or playStinger({section: 'victory'}).");
     MusicRt& rt = im.music_get(world, e);
     const MusicSource* playing = im.view(rt).src;
-    if (!playing || !rt.sent || !rt.ch)
+    if (!playing || !rt.sent || !rt.ch) {
+        if (spec.quietIfSilent) {
+            FA_INFO("audio", "music.playStinger: nothing is playing yet on this machine, the stinger is left out");
+            return {};
+        }
         return make_error(
             "music.playStinger: nothing is playing, a stinger plays over the music",
             "Start the music first (music.play), and wait for the 'music.ready' event when the song loads.");
+    }
     const MusicQuantize q = spec.quantize.value_or(mp->quantize);
     const float volume = std::isfinite(spec.volume) ? clamp(spec.volume, 0.0f, 4.0f) : 1.0f;
     const float duck = spec.duck > 0.0f ? clamp(spec.duck, 0.0f, 1.0f) : 0.0f;

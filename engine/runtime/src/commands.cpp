@@ -773,6 +773,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
             if (I.watchSeeded) I.watched[path] = fs::modified_time(path);
             if (I.currentScene.empty()) I.currentScene = path;
+            if (path == I.currentScene) I.mark_world_saved();
             Json out = Json::object({{"saved", path}, {"entityCount", I.world.entity_count() - skip.count}});
             if (!expanded.empty()) {
                 Json list = Json::array();

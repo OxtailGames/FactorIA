@@ -58,6 +58,13 @@ std::uint64_t project_data_hash();
 std::string describe_difference(const std::string& id, const Json& mine, const Json& theirs,
                                 const std::string& mineName, const std::string& theirName);
 
+// The entity handles of a match start at a generation of its own, in [this, twice this): above the handles a machine gave
+// before it, and below 2^21, where a handle as a script holds it (generation * 2^32 + index in a number) stays exact. Each
+// match a process hosts starts higher than the one before; the sync test uses this one, for both of its runs to give the
+// same.
+inline constexpr std::uint32_t kSyncSlotBase = 1u << 19;
+inline bool valid_slot_base(std::uint64_t base) { return base >= kSyncSlotBase && base < 2 * kSyncSlotBase; }
+
 // What a machine has to take the place of a host that left (NetMatch::handover), for host migration to be written on.
 struct MatchHandover {
     MatchOptions options;       // as the match is played: the seed is in them
@@ -251,6 +258,8 @@ private:
     bool inStep_ = false;
     int cooldown_ = 0;
     std::uint64_t delayChangedUs_ = 0;
+    double scaleBefore_ = 1.0;     // time.scale as the game had it: a match's starts at 1
+    std::map<int, Entity> grabs_;  // Engine::Impl::to_match_space
     std::uint64_t stalledSinceUs_ = 0;
     // Desyncs.
     std::deque<Checkpoint> checkpoints_;
@@ -279,6 +288,7 @@ private:
     bool watching_ = false;
     bool fromFile_ = false;
     StorageMode storage_ = StorageMode::Persistent;  // watching: what it was, given back with the match
+    std::uint32_t slotBase_ = kSyncSlotBase;          // where the match's entity handles start
     std::uint64_t decoded_ = 0;                         // watching: steps of the log that are in the tracks
     std::map<std::uint64_t, std::uint64_t> fedHashes_;  // watching: the match's state before those steps
 };

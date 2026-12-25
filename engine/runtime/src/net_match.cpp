@@ -3,13 +3,17 @@
 #include "net_match.h"
 
 #include <algorithm>
+#include <atomic>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <random>
 
 #include "fa/core/build_info.h"
 #include "fa/core/fs.h"
+#include "fa/core/strings.h"
 #include "fa/runtime/internal/rewind.h"
 #include "fa/script/snapshot.h"
 #include "net_input.h"
@@ -76,15 +80,29 @@ void read_this_machine(const Input& input, const std::vector<std::string>& actio
     }
 }
 
-bool simulation_file(std::string_view path) {
+// What the tools write into a project folder is not data of the game: a replay or a recording saved there, the feedback
+// log, perf budgets, the files an export leaves out. A game cannot depend on them and still be the same everywhere.
+bool simulation_file(std::string_view path, const std::string& feedbackFile) {
     if (path.starts_with('.') || path.find("/.") != std::string_view::npos) return false;
-    for (const std::string_view folder : {"build/", "exports/", "node_modules/", "tests/"})
+    for (const std::string_view folder : {"build/", "exports/", "node_modules/", "tests/", "tools/", "replays/"})
         if (path.starts_with(folder)) return false;
     if (path.ends_with(".d.ts") || path == "tsconfig.json" || path == "jsconfig.json") return false;
+    if (path == "scripts/autoplay.js" || path == feedbackFile) return false;
+    const std::string name = to_lower(path.substr(path.rfind('/') + 1));  // npos + 1 is 0: the whole path
+    if (name == "engine_feedback.json" || name == "engine_feedback.archive.json" || name == "perf.json" ||
+        name.ends_with(".perf.json"))
+        return false;
     const std::string ext = fs::extension(path);
     for (const std::string_view wanted : {".js", ".ts", ".json", ".tmj", ".tsj", ".csv"})
         if (ext == wanted) return true;
     return false;
+}
+
+// An input recording (input.record) or a match replay (net.replay_save), wherever it was saved.
+bool is_recording(const std::string& text) {
+    if (text.find("\"frames\"") == std::string::npos) return false;
+    const Json j = Json::parse(text, nullptr, false);
+    return j.is_object() && j.contains("frames") && (j.contains("match") || j.contains("timing"));
 }
 
 void fold(std::uint64_t& hash, std::string_view bytes) {
@@ -93,16 +111,24 @@ void fold(std::uint64_t& hash, std::string_view bytes) {
     hash = (hash ^ 0xffu) * prime;  // where one ends
 }
 
-}  // namespace
-
-std::uint64_t project_data_hash() {
+// `files` are project paths; `read` gives the text of one.
+std::uint64_t hash_files(const std::vector<std::string>& files,
+                         const std::function<Result<std::string>(const std::string&)>& read) {
     std::uint64_t hash = 14695981039346656037ull;
-    for (const std::string& path : fs::list("", true)) {
-        if (!simulation_file(path)) continue;
-        auto read = fs::read_text(path);
-        if (!read) continue;
-        std::string text = std::move(read.value());
+    std::string feedbackFile;
+    if (auto text = read("factoria.json")) {
+        const Json settings = Json::parse(text.value(), nullptr, false);
+        if (settings.is_object())
+            if (const auto it = settings.find("feedbackFile"); it != settings.end() && it->is_string())
+                feedbackFile = it->get<std::string>();
+    }
+    for (const std::string& path : files) {
+        if (!simulation_file(path, feedbackFile)) continue;
+        auto found = read(path);
+        if (!found) continue;
+        std::string text = std::move(found.value());
         std::erase(text, '\r');  // the same file with the line ends of another system
+        if (fs::extension(path) == ".json" && is_recording(text)) continue;
         if (path == "factoria.json") {
             Json settings = Json::parse(text, nullptr, false);
             if (settings.is_object()) {
@@ -114,6 +140,28 @@ std::uint64_t project_data_hash() {
         fold(hash, text);
     }
     return hash;
+}
+
+}  // namespace
+
+std::uint64_t project_data_hash() {
+    // An exported game carries the hash of the project it was made from: its scripts are compiled in there, and a host
+    // that runs from the project folder has to take it for the same game.
+    if (fs::exists(kDataHashFile))
+        if (auto text = fs::read_text(kDataHashFile)) {
+            std::uint64_t hash = 0;
+            const char* end = text.value().data() + text.value().size();
+            if (const auto [at, error] = std::from_chars(text.value().data(), end, hash, 16);
+                error == std::errc() && at == end)
+                return hash;
+        }
+    return hash_files(fs::list("", true), [](const std::string& path) { return fs::read_text(path); });
+}
+
+std::uint64_t project_folder_data_hash(const std::filesystem::path& folder) {
+    return hash_files(fs::list_folder(folder, ""), [&folder](const std::string& path) {
+        return fs::read_text(fs::path_to_utf8(folder / fs::path_from_utf8(path)));
+    });
 }
 
 NetMatch::NetMatch(Replication::State& s, const MatchOptions& options, bool watching)
@@ -133,7 +181,9 @@ NetMatch::~NetMatch() {
         I_.scripts.set_outside_muted(false);
         I_.scripts.set_storage_mode(storage_);
     }
-    I_.world.set_canonical_slots(false);
+    I_.world.set_canonical_slots(0);
+    I_.matchRunning = false;
+    I_.scripts.set_user_time_scale(scaleBefore_);
     I_.audio.forget_steps();
 }
 
@@ -169,6 +219,10 @@ void NetMatch::host_wait() {
         options_.seed = (static_cast<std::uint64_t>(random()) << 32) | random();
         if (options_.seed == 0) options_.seed = 1;
     }
+    {
+        static std::atomic<std::uint32_t> matches{0};
+        slotBase_ = kSyncSlotBase + 1024u * (matches.fetch_add(1) % 512u);
+    }
     tracks_[0].playing = true;
     for (int slot = 1; slot < options_.players; ++slot) {
         const std::uint32_t id = ready[static_cast<std::size_t>(slot - 1)];
@@ -183,6 +237,7 @@ void NetMatch::host_wait() {
         out.u8(static_cast<std::uint8_t>(options_.inputDelay));
         out.u8(static_cast<std::uint8_t>(options_.maxRollback));
         out.u8(static_cast<std::uint8_t>(slot));
+        out.bits(slotBase_, 32);
         send_to(id, out, Delivery::ReliableOrdered);
     }
     phase_ = Phase::Starting;
@@ -194,10 +249,12 @@ void NetMatch::start_message(BitReader& in) {
     const int delay = in.u8();
     const int rollback = in.u8();
     const int me = in.u8();
-    if (!in.ok() || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
+    const auto slotBase = static_cast<std::uint32_t>(in.bits(32));
+    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
         rollback > kMaxMatchRollback || me < 1 || me >= players)
         return s_.lost("the host started a match this client cannot read");
     options_.seed = seed;
+    slotBase_ = slotBase;
     options_.players = players;
     options_.inputDelay = delay_ = delay;
     options_.maxRollback = rollback;
@@ -217,7 +274,7 @@ std::string NetMatch::begin() {
     }
     // Every module as new: what one machine played before the match does not come into it.
     I_.scripts.reset_modules();
-    I_.world.set_canonical_slots(true);
+    I_.world.set_canonical_slots(slotBase_);
     const InputState neutral = neutral_input(actions_.size());
     std::swap(I_.input, *framed_);
     I_.input.write_state(neutral);
@@ -225,11 +282,24 @@ std::string NetMatch::begin() {
     applying_ = true;
     std::string error;
     const std::string scene = I_.currentScene;
-    const bool ok = I_.load_scene_impl(scene, &error, false, 0);
+    I_.matchRunning = true;
+    I_.warnedOutsideStep = false;
+    I_.matchText.reset();
+    scaleBefore_ = I_.scripts.take_time_scale();
+    bool ok = false;
+    {
+        const Engine::Impl::MatchView view(I_);
+        ok = I_.load_scene_impl(scene, &error, false, 0);
+    }
     applying_ = false;
     I_.input.end_framed_frame();
     std::swap(I_.input, *framed_);
-    if (!ok) return "the match cannot start, the scene '" + scene + "' does not load: " + error;
+    if (!ok) {
+        I_.matchRunning = false;
+        I_.scripts.set_user_time_scale(scaleBefore_);
+        I_.world.set_canonical_slots(0);
+        return "the match cannot start, the scene '" + scene + "' does not load: " + error;
+    }
     phase_ = Phase::Running;
     scene_ = scene;
     roster_ = I_.netRoster.hash;
@@ -341,7 +411,10 @@ void NetMatch::change_scene() {
     holdStep_ = 0;
     std::swap(I_.input, *framed_);
     applying_ = true;
-    I_.apply_scene_change();
+    {
+        const Engine::Impl::MatchView view(I_);
+        I_.apply_scene_change();
+    }
     applying_ = false;
     std::swap(I_.input, *framed_);
 }
@@ -420,6 +493,7 @@ void NetMatch::sample() {
         I_.world.rng() = rng;
         read_this_machine(I_.input, actions_, frame.input);
     }
+    I_.to_match_space(frame.input, grabs_);
     I_.input.end_fixed_step();
     const std::size_t commands = std::min(queued_.size(), kMaxCommandsPerStep);
     frame.commands.assign(queued_.begin(), queued_.begin() + static_cast<std::ptrdiff_t>(commands));
@@ -474,7 +548,9 @@ void NetMatch::capture() {
 
 void NetMatch::run_step(bool replay) {
     const Clock::time_point start = Clock::now();
-    std::swap(I_.input, *framed_);  // from here to the swap back the engine's devices are the match's
+    framed_->keep_settings_of(I_.input);  // what this machine changed outside a step (a rebind, a pad, netSample)
+    std::swap(I_.input, *framed_);        // from here to the swap back the engine's devices are the match's
+    I_.enter_match_view();
     if (capture_due()) capture();
     if (step_ % kMatchHashEvery == 0) checkpoint(step_);
     if (options_.mode == SessionMode::Rollback && !watching_) I_.audio.mark_step(step_);
@@ -484,13 +560,12 @@ void NetMatch::run_step(bool replay) {
     for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, used[static_cast<std::size_t>(p)].input);
     current_ = &used;
     inStep_ = true;
-    I_.scripts.set_in_match_step(true);
     I_.match_step();
     // What the step queued for itself (a net.call, which runs on every machine) is delivered inside it, with its input.
     flush_scripts(s_);
-    I_.scripts.set_in_match_step(false);
     inStep_ = false;
     current_ = nullptr;
+    I_.leave_match_view();
     I_.input.end_framed_frame();
     std::swap(I_.input, *framed_);
     ++step_;

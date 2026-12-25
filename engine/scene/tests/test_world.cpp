@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 #include "fa/scene/serialize.h"
@@ -855,4 +856,37 @@ TEST_CASE("world: a component type the player did not register has no owners and
     // A scene with such a component in a document does not reach the world: the loader says "not in this player" (test_serialize).
     // add<NeverRegistered>() is the one call that stops (a component cannot be made without its type); it aborts the
     // process, so it has no test case here.
+}
+
+TEST_CASE("world: canonical slots give two worlds the same handles, whatever each held before") {
+    World a, b;
+    // Different histories: more entities, destroyed in another order, some still alive.
+    std::vector<Entity> old;
+    for (int i = 0; i < 40; ++i) old.push_back(a.create("a" + std::to_string(i)));
+    for (int i = 39; i >= 0; i -= 2) a.destroy(old[static_cast<std::size_t>(i)]);
+    a.flush();
+    b.destroy(b.create("b"));
+    b.flush();
+    const auto handles = [](World& w) {
+        std::vector<std::uint64_t> out;
+        for (int i = 0; i < 6; ++i) out.push_back(w.create("e").bits());
+        return out;
+    };
+    for (World* w : {&a, &b}) {
+        w->set_canonical_slots(0x50000000u);
+        w->clear();
+    }
+    const auto first = handles(a);
+    CHECK(first == handles(b));
+    // Destroys and creates, then the next scene: still the same, and none of them a handle from before.
+    for (World* w : {&a, &b}) {
+        w->destroy(Entity::from_bits(first[1]));
+        w->destroy(Entity::from_bits(first[3]));
+        w->flush();
+    }
+    CHECK(handles(a) == handles(b));
+    for (World* w : {&a, &b}) w->clear();
+    const auto second = handles(a);
+    CHECK(second == handles(b));
+    for (const std::uint64_t h : second) CHECK(std::find(first.begin(), first.end(), h) == first.end());
 }

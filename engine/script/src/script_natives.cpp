@@ -2006,6 +2006,7 @@ NATIVE(musicCall) {
         s.duckAttack = num("duckAttack", 0.05f);
         s.duckHold = num("duckHold", -1.0f);
         s.duckRelease = num("duckRelease", 0.5f);
+        s.quietIfSilent = I->inMatchStep;
         r = audio.music_play_stinger(W, e, s);
     } else if (m == "crossfadeTo") {
         auto c = audio.music_crossfade_to(W, e, str("song"), str("section"), q, num("bars", -1.0f));
@@ -2076,7 +2077,7 @@ VisualMeasure script_measure(Impl* I, const char* what) {
     VisualMeasure m;
     m.textScale = I->host->text_scale();
     m.textSize = [I, what](const Text& t) {
-        Renderer* r = I->host->renderer();
+        Renderer* r = I->inMatchStep ? nullptr : I->host->renderer();  // a match: the engine's own measurer
         if (r && r->initialized()) return r->measure_text(t);
         if (const TextMeasurer* measurer = I->host->text_measurer()) return measurer->measure_text(t);
         static bool warned = false;
@@ -5263,7 +5264,9 @@ NATIVE(platform) { return JS_NewString(ctx, FA_PLATFORM_NAME); }
 // tests and the editor give the defaults (or what game.setAccessibility set), so that output never depends on the machine.
 NATIVE(accessibility) {
     SETUP;
-    const AccessibilitySettings s = I->host->window() ? system_accessibility() : I->testAccessibility;
+    // In a step of a match the system's settings are not read: every machine must compute the same.
+    const AccessibilitySettings s =
+        I->host->window() && !I->inMatchStep ? system_accessibility() : I->testAccessibility;
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, JS_NewFloat64(ctx, s.textScale));
     JS_SetPropertyUint32(ctx, a, 1, JS_NewBool(ctx, s.reduceMotion));
@@ -5275,7 +5278,8 @@ NATIVE(accessibility) {
 // The device the game runs on: the host's values (fixed ones headless) with what game.setDevice set in a test on top.
 NATIVE(deviceInfo) {
     SETUP;
-    Json d = I->host->device_info();
+    // In a step of a match: the fixed values of a headless run, the same on every machine.
+    Json d = I->inMatchStep ? I->host->ScriptHost::device_info() : I->host->device_info();
     for (auto it = I->testDevice.begin(); it != I->testDevice.end(); ++it) d[it.key()] = it.value();
     return I->from_json(d);
 }
@@ -6428,10 +6432,12 @@ NATIVE(i18nInfo) {  // {enabled, language, defaultLanguage, languages, names, sy
             j["names"][code] = L->name(code);
         }
         // The player's languages only in a game with its own window: headless runs and tests must not depend on the machine.
-        if (I->host->window())
+        // None in a step of a match either: every machine must get the same answer.
+        if (!I->inMatchStep && I->host->window()) {
             for (const std::string& tag : system_languages()) j["systemLanguages"].push_back(tag);
-        else if (I->inTestRun)  // game.setSystemLanguages in a test
+        } else if (!I->inMatchStep && I->inTestRun) {  // game.setSystemLanguages in a test
             for (const std::string& tag : I->testSystemLanguages) j["systemLanguages"].push_back(tag);
+        }
     }
     return I->from_json(j);
 }

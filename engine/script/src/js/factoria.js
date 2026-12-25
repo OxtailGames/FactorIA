@@ -117,6 +117,7 @@
     apply(target, self, args) { ownClock("Date()"); return Reflect.apply(target, self, args); },
     get(target, key, receiver) { return key === "now" ? dateNow : Reflect.get(target, key, receiver); },
   });
+  RealDate.prototype.constructor = globalThis.Date;  // so new Date().constructor === Date still holds
   if (globalThis.performance && typeof globalThis.performance.now === "function") {
     const realPerformance = globalThis.performance, realNow = realPerformance.now.bind(realPerformance);
     globalThis.performance = Object.freeze({ now: () => { ownClock("performance.now()"); return realNow(); },
@@ -3295,6 +3296,7 @@
     // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
     // project's validator signed). clock.status says how far to trust it.
     today(options) {
+      ownClock("game.today()");
       let source = "device";
       if (options !== undefined) {
         if (!isObj(options) || Array.isArray(options)) throw new Error(`game.today(options) expects an object like { source: "guarded" }, but got ${inspect(options)}`);

@@ -341,7 +341,7 @@ TEST_CASE("snapshot: every member of World is one a snapshot knows about") {
                                            // whoever watches the World
                                            "observers", "removalObservers", "nextObserver", "flushing",
                                            // how new entities take slots, set by a rollback or lockstep match
-                                           "canonicalSlots"};
+                                           "slotFloor", "slotFloorFresh"};
     const auto check = [](const std::vector<std::string>& found, const std::vector<std::string>& known,
                           const char* of) {
         REQUIRE(found.size() > 10);

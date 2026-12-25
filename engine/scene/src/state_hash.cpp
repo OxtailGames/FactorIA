@@ -33,15 +33,17 @@ struct Fnv {
         u32(std::uint32_t(v));
         u32(std::uint32_t(v >> 32));
     }
+    // Every NaN alike: the one an x86 makes of 0/0 has the other sign bit than an ARM's.
+    bool oneNan = false;
     void f32(float v) {
         std::uint32_t u = 0;
         std::memcpy(&u, &v, sizeof u);
-        u32(u);
+        u32(oneNan && std::isnan(v) ? 0x7fc00000u : u);
     }
     void f64(double v) {
         std::uint64_t u = 0;
         std::memcpy(&u, &v, sizeof u);
-        u64(u);
+        u64(oneNan && std::isnan(v) ? 0x7ff8000000000000ULL : u);
     }
     void str(const std::string& s) {
         u64(std::uint64_t(s.size()));
@@ -157,6 +159,7 @@ std::uint64_t entity_state_hash(Entity entity, const std::string& id, const std:
         return a.type->name < b.type->name;
     });
     Fnv h;
+    h.oneNan = options.portable;
     if (!options.portable) h.u64(entity.bits());
     h.str(id);
     h.str(parentId);
@@ -178,6 +181,7 @@ std::uint64_t entity_state_hash(Entity entity, const std::string& id, const std:
 StateHash world_state_hash(const World& world, const StateHashOptions& options) {
     StateHash out;
     Fnv all;
+    all.oneNan = options.portable;
     const bool filtered = !options.onlyComponents.empty();
     if (!filtered) {
         all.u64(world.frame());
@@ -241,7 +245,7 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
         // when a body sleeps or is put right. `previous` follows from the step before.
         for (Entity e : world.entities()) {
             const SoftBody2D* soft = world.get<SoftBody2D>(e);
-            if (!soft || soft->rt.points.empty()) continue;
+            if (!soft || soft->rt.points.empty() || left_to_the_machine(world, e, options)) continue;
             const SoftBody2DRuntime& rt = soft->rt;
             if (options.portable)
                 all.str(world.id_of(e));
@@ -263,7 +267,7 @@ StateHash world_state_hash(const World& world, const StateHashOptions& options) 
         // it does, and prevPosition / prevFacing follow from the rest: left out.
         for (Entity e : world.entities()) {
             const Crowd* crowd = world.get<Crowd>(e);
-            if (!crowd || crowd->rt.position.empty()) continue;
+            if (!crowd || crowd->rt.position.empty() || left_to_the_machine(world, e, options)) continue;
             const CrowdRuntime& rt = crowd->rt;
             const std::size_t n = std::min({rt.position.size(), rt.velocity.size(), rt.facing.size(), rt.phase.size(),
                                             rt.clipIndex.size(), rt.tint.size(), rt.alive.size()});

@@ -196,6 +196,9 @@ struct MusicStingerSpec {
     float duckAttack = 0.05f;               // seconds to dip
     float duckHold = -1.0f;    // seconds the dip lasts before it recovers (negative: the length of the clip or section)
     float duckRelease = 0.5f;  // seconds to come back
+    // In a step of a match: whether the song has started is each machine's own (it may still be loading), so with nothing
+    // playing the call does nothing instead of failing, or one machine's script would stop where the others go on.
+    bool quietIfSilent = false;
 };
 
 // What a music call scheduled (Audio::music_go_to_section, music_set_intensity, music_crossfade_to; the script and command results).

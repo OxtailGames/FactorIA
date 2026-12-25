@@ -108,7 +108,8 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
           "self cfg startup firstGameFrameMarked loadTrace traceOwner logSeqAtInit project initialized jobsStarted "
           "jobThreadsSource gpuChoice gpuBackendAuto gpuStoreInMemory gpuStoredBackend gpuFallbackReason windowClaimed "
           "jobOwner windowed gpu appWindow clipboard playWorld startupProblems startupQuit pluginsHeldBackForTrust "
-          "pluginSteamDeck runtimeCommandNames commands shutdownHooks richStyle"},
+          "pluginSteamDeck runtimeCommandNames commands shutdownHooks richStyle matchRunning matchViewDepth matchText "
+          "localScreen warnedOutsideStep savedRevision savedEntities"},
          {"left: hooks filled at start, with no state of the game",
           "timelineHost dialogueHost dataFilesChanged dataProbe lipSyncHooks faceHooks removalObservers vfxHost "
           "designToWindow sceneChangeAllow sceneChangeDone"},

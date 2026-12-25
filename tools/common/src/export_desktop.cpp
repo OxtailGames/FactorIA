@@ -13,6 +13,8 @@
 #include "fa/core/integrity.h"
 #include "fa/live/protocol.h"
 #include "fa/runtime/engine.h"  // kServerMarkerFile
+#include "fa/runtime/replication.h"  // project_folder_data_hash
+#include "fa/scene/state_hash.h"
 #include "fa/core/pack.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/icons.h"
@@ -457,6 +459,12 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
         if (auto r = writer.add_bytes(kSigningCertFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
             return err("export: cannot add " + std::string(kSigningCertFile) + " to the pack: " + r.error().message);
     }
+    // What the machines of a match compare (net::project_folder_data_hash): the pack's own files are not the project's.
+    {
+        const std::string text = state_hash_hex(net::project_folder_data_hash(p.dir));
+        if (auto r = writer.add_bytes(net::kDataHashFile, std::vector<std::uint8_t>(text.begin(), text.end())); !r.ok())
+            return err("export: cannot add " + std::string(net::kDataHashFile) + " to the pack: " + r.error().message);
+    }
     const bool protectedPack = protection && protection->active();
     PackWriter plainWriter;
     if (protectedPack) {
@@ -479,6 +487,8 @@ Result<void> pack_game(const Project& p, const std::string& platform, const std:
                                   st.firstCompressError + "): the game reads them fine, the pack is only bigger");
     report.pack = generic(packFile.filename());
     report.packed = files;
+    report.packed.push_back(net::kDataHashFile);
+    std::sort(report.packed.begin(), report.packed.end());
     if (!scriptMap.modules.empty()) {  // the pack holds the build id too
         report.packed.push_back(kScriptBuildFile);
         std::sort(report.packed.begin(), report.packed.end());
@@ -725,6 +735,10 @@ Result<void> export_desktop(const ExportOptions& options, const Project& p, cons
             if (auto r = copy_directstorage(options, exeDest.parent_path(), report); !r.ok()) return r;
     } else if (auto r = copy_game(p, files, gameDest); !r.ok()) {
         return r;
+    } else if (auto w = write_text(gameDest / net::kDataHashFile,
+                                   state_hash_hex(net::project_folder_data_hash(p.dir)));
+               !w.ok()) {
+        return w;
     }
     // Native plugins: their build folder (the library and the ones it needs) next to the executable, where the player
     // looks for them; inside a macOS app that is Contents/Frameworks.

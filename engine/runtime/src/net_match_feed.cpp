@@ -136,6 +136,7 @@ void NetMatch::send_feed() {
             out.u8(static_cast<std::uint8_t>(options_.players));
             out.u8(static_cast<std::uint8_t>(options_.inputDelay));
             out.u8(static_cast<std::uint8_t>(options_.maxRollback));
+            out.bits(slotBase_, 32);
             send_to(id, out, Delivery::ReliableOrdered);
         }
         const std::uint64_t old = step_ - std::min(step_, w.delaySteps);  // what is as old as was asked for
@@ -169,10 +170,12 @@ void NetMatch::watch_message(BitReader& in) {
     const int players = in.u8();
     const int delay = in.u8();
     const int rollback = in.u8();
-    if (!in.ok() || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
+    const auto slotBase = static_cast<std::uint32_t>(in.bits(32));
+    if (!in.ok() || !valid_slot_base(slotBase) || players < 2 || players > kMaxPlayers || delay > kMaxInputDelay || rollback < 1 ||
         rollback > kMaxMatchRollback)
         return s_.lost("the host's match cannot be read");
     options_.seed = seed;
+    slotBase_ = slotBase;
     options_.players = players;
     options_.inputDelay = delay_ = delay;
     options_.maxRollback = rollback;
@@ -254,6 +257,7 @@ Result<Json> NetMatch::replay() const {
                                {"data", hex(dataHash_)},
                                {"scene", scene_},
                                {"seed", std::to_string(options_.seed)},
+                               {"slotBase", slotBase_},
                                {"mode", options_.mode == SessionMode::Rollback ? "rollback" : "lockstep"},
                                {"players", options_.players},
                                {"inputDelay", options_.inputDelay},
@@ -299,6 +303,8 @@ Result<void> NetMatch::load(const Json& match) {
     const auto parsed = std::from_chars(seed.data(), seed.data() + seed.size(), value);
     if (parsed.ec != std::errc{} || parsed.ptr != seed.data() + seed.size())
         return bad("has a seed that is not a number (/match/seed)");
+    const std::int64_t slotBase = whole("slotBase", kSyncSlotBase, 2 * kSyncSlotBase - 1);
+    if (slotBase < 0) return bad("has no handles to start from (/match/slotBase)");
     const std::string mode = text("mode");
     if (mode != "rollback" && mode != "lockstep") return bad("has no mode (/match/mode)");
     const std::int64_t players = whole("players", 2, kMaxPlayers);
@@ -318,6 +324,7 @@ Result<void> NetMatch::load(const Json& match) {
         return bad("has " + std::to_string(logEnds_.size()) + " steps of inputs, not what it says (/match/steps)");
     options_.mode = mode == "rollback" ? SessionMode::Rollback : SessionMode::Lockstep;
     options_.seed = value;
+    slotBase_ = static_cast<std::uint32_t>(slotBase);
     options_.players = static_cast<int>(players);
     options_.inputDelay = delay_ = static_cast<int>(delay);
     options_.stopOnDesync = true;

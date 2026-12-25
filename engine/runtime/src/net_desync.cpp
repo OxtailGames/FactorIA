@@ -2,6 +2,7 @@
 // the first field (docs/design/NETWORK_MATCH.md, "Desyncs").
 #include <algorithm>
 #include <unordered_map>
+#include <unordered_set>
 
 #include "fa/scene/particle_store.h"
 #include "fa/scene/serialize.h"
@@ -211,7 +212,16 @@ void NetMatch::desync_ask(BitReader& in) {
             differs = id;
             break;
         }
-        if (differs.empty() && c->entities.size() > theirs.size()) differs = c->entities[theirs.size()].id;
+        if (differs.empty()) {  // every one of the host's is the same here: the first this machine has and the host lacks
+            std::unordered_set<std::string> known;
+            for (const auto& [id, hash] : theirs) known.insert(id);
+            for (const EntityHash& e : c->entities) {
+                const std::string id = cut(e.id, kMaxNetEntityId);
+                if (known.contains(id)) continue;
+                differs = id;
+                break;
+            }
+        }
     }
     const Json dump = dump_entity(step, differs);
     std::string text = dump.dump(-1, ' ', false, Json::error_handler_t::replace);

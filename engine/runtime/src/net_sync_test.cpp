@@ -122,6 +122,7 @@ public:
         NetMatch& m = *s_.match;
         if (const std::string why = restore(before); !why.empty()) return why;
         --m.step_;
+        I_.audio.redo_from(m.step_);  // the step's one-shots go on, they do not start a second time
         const Resimulation quiet(I_);
         m.replaying_ = true;
         m.run_step(true);
@@ -136,7 +137,10 @@ public:
         m.holdStep_ = 0;
         std::swap(I_.input, *m.framed_);
         m.applying_ = true;
-        I_.apply_scene_change();
+        {
+            const Engine::Impl::MatchView view(I_);
+            I_.apply_scene_change();
+        }
         m.applying_ = false;
         std::swap(I_.input, *m.framed_);
     }
@@ -242,7 +246,8 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
         return Error{"net.sync_test runs a game of its own, and a session is running", "Call net.leave first."};
     if (ScriptSnapshotAccess::running(I.scripts))
         return Error{"net.sync_test cannot run from a script: it runs the game itself",
-                     "Call it from the CLI (factoria call net.sync_test) or from a tool."};
+                     "Call it from the CLI (factoria call net.sync_test), the editor or MCP, not from a test or a JS "
+                     "tool."};
     if (options.steps < 1 || options.steps > kMaxSyncSteps)
         return Error{"steps is 1 to " + std::to_string(kMaxSyncSteps), "600 is ten seconds of game."};
     if (options.players < 1 || options.players > kMaxPlayers)
@@ -263,8 +268,15 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     if (scene.empty() || (options.scene.empty() && I.sceneFromJson))
         return Error{"net.sync_test starts from a scene file, and this world did not come from one",
                      "Give 'scene', e.g. \"scenes/main.scene.json\"."};
+    // It loads scenes of its own and afterwards the one that was running, from its file: what the file lacks is gone.
+    const std::size_t entitiesBefore = I.world.entity_count();
+    if (entitiesBefore > 0 && (I.world.revision() != I.savedRevision || entitiesBefore != I.savedEntities))
+        return Error{"net.sync_test loads scenes, and this world has changes its scene file does not hold",
+                     "Save it first (scene.save) or load the scene again (scene.reload)."};
 
     const auto began = std::chrono::steady_clock::now();
+    I.scripts.forget_logged_errors();  // one logged before the test is one the test must see
+    const std::uint64_t eventsBefore = I.scripts.error_events();
     const std::vector<ScriptError>& errors = I.scripts.errors();
     std::uint64_t seenError = errors.empty() ? 0 : errors.back().serial;
     Json scriptErrors = Json::array();
@@ -280,6 +292,10 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
 
     SyncDriver driver(s, options, scene);
     const bool fromJson = I.sceneFromJson;
+    // What the steps may change outside the scene: given back with it.
+    const Input inputBefore = I.input;
+    const std::string languageBefore = I.i18n.language();
+    const float textScaleBefore = I.self->text_scale(), uiScaleBefore = I.self->ui_scale();
     // The test's runs must not write the player's saves, and the first one starts with nothing saved: two calls give the
     // same hashes on every machine.
     const StorageMode storage = I.scripts.storage_mode();
@@ -289,7 +305,14 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     const auto put_back = [&] {
         I.scripts.set_outside_muted(false);
         I.scripts.set_storage_mode(storage);
-        if (back.empty() || fromJson) return;
+        I.input.keep_settings_of(inputBefore);
+        if (I.i18n.language() != languageBefore) {
+            (void)I.i18n.set_language(languageBefore);
+            I.apply_localization();
+        }
+        if (I.self->text_scale() != textScaleBefore) I.self->set_text_scale(textScaleBefore);
+        if (I.self->ui_scale() != uiScaleBefore) I.self->set_ui_scale(uiScaleBefore);
+        if (back.empty() || (fromJson && entitiesBefore == 0)) return;
         std::string error;
         if (!I.load_scene_impl(back, &error, false, 0))
             FA_WARN("net", "net.sync_test: the scene '{}' could not be loaded again: {}", back, error);
@@ -397,6 +420,10 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     s.match.reset();
     put_back();
 
+    // Past the list of errors the engine keeps, only the count says that something threw.
+    if (scriptErrors.empty() && I.scripts.error_events() != eventsBefore)
+        scriptErrors.push_back(Json::object(
+            {{"step", 0}, {"file", ""}, {"line", 0}, {"message", "a script threw during the test: see the log"}}));
     const bool ok = rollback["ok"].get<bool>() && runs["ok"].get<bool>() && scriptErrors.empty();
     Json out = Json::object({{"ok", ok},
                              {"scene", scene},

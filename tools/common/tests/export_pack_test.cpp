@@ -9,6 +9,8 @@
 #include "fa/core/compress.h"
 #include "fa/core/fs.h"
 #include "fa/core/pack.h"
+#include "fa/runtime/replication.h"
+#include "fa/scene/state_hash.h"
 #include "fa/script/bytecode.h"
 #include "fa/tooling/export.h"
 #include "fa/tooling/load_order.h"
@@ -132,6 +134,10 @@ TEST_CASE("export --release: a desktop game is one game.pak, with no loose scrip
         CHECK(p.contains("factoria.json"));
         CHECK(p.contains("scenes/main.scene.json"));
         CHECK(p.contains("data/README.md"));
+        // The hash a match compares is the project's own, though the pack holds compiled scripts.
+        auto hash = p.read(net::kDataHashFile);
+        REQUIRE(hash.ok());
+        CHECK(std::string(hash->begin(), hash->end()) == state_hash_hex(net::project_folder_data_hash(stdfs::path(proj))));
         CHECK_FALSE(p.contains("README.md"));
         CHECK_FALSE(p.contains("AGENTS.md"));
         CHECK_FALSE(p.contains("ENGINE_FEEDBACK.json"));

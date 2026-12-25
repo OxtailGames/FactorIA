@@ -10,6 +10,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -56,6 +57,11 @@ struct MatchOptions {
     double dropSeconds = 10;    // a player nothing is heard from for this long is dropped
     double spectatorDelay = 0;  // host: seconds a spectator sees the match late, at least
 };
+// The hash of what a game can load from the project `folder`, which the machines of a match compare before it starts.
+// Replays, recordings, feedback and what an export leaves out are not part of it. A release export puts it into its pack
+// as kDataHashFile, so that the exported game and the project it came from are the same game.
+std::uint64_t project_folder_data_hash(const std::filesystem::path& folder);
+inline constexpr const char* kDataHashFile = ".factoria-data-hash";
 inline constexpr std::size_t kMaxSpectators = 8;  // of a match, besides its players
 inline constexpr std::uint32_t kMaxSpectatorDelayMs = 600'000;
 

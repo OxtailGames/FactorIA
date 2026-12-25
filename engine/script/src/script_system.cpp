@@ -1797,7 +1797,8 @@ void ScriptSystem::Impl::pause_for_suspend() {
     const Json settings = host->project_settings();
     const bool pauseOnSuspend = !settings.is_object() || !settings.contains("pauseOnSuspend") ||
                                 !settings["pauseOnSuspend"].is_boolean() || settings["pauseOnSuspend"].get<bool>();
-    if (!pauseOnSuspend || timeScale <= 0.0) return;
+    // A match's clock runs on every machine: this one being in the background does not stop it (netLive: in one).
+    if (!pauseOnSuspend || timeScale <= 0.0 || netLive) return;
     scaleBeforeSuspend = timeScale;
     timeScale = 0.0;
     pausedBySuspend = true;
@@ -2037,6 +2038,7 @@ TestReport ScriptSystem::run_tests(const std::vector<std::string>& files, std::s
     return impl_->run_tests(files, nameFilter);
 }
 const std::vector<ScriptError>& ScriptSystem::errors() const { return impl_->errors; }
+void ScriptSystem::forget_logged_errors() { impl_->loggedKeys.clear(); }
 void ScriptSystem::clear_errors() {
     impl_->errors.clear();
     impl_->loggedKeys.clear();
@@ -2127,6 +2129,11 @@ std::vector<std::string> ScriptSystem::script_api_keys() const { return impl_->s
 double ScriptSystem::time_scale() const { return impl_->timeScale * impl_->host->world().feel().hit_stop_factor(); }
 
 double ScriptSystem::user_time_scale() const { return impl_->timeScale; }
+double ScriptSystem::take_time_scale() {
+    impl_->end_suspend_pause();
+    return std::exchange(impl_->timeScale, 1.0);
+}
+void ScriptSystem::set_user_time_scale(double scale) { impl_->timeScale = scale; }
 
 bool ScriptSystem::system_reduce_motion() const {
     return impl_->host->window() ? system_accessibility().reduceMotion : impl_->testAccessibility.reduceMotion;

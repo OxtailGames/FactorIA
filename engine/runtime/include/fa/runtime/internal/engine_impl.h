@@ -61,6 +61,8 @@
 
 namespace fa {
 
+struct InputState;
+
 constexpr double kMaxFrameDt = 0.25;  // Engine::frame clamps dt to this (a replayed frame too)
 
 // The game window as scripts see it (`window.*`): fa/platform/app.h plus the frame cap. Engine::window() hands it out only
@@ -458,7 +460,40 @@ struct Engine::Impl {
     EntityInputs entity_inputs();                                // what the C++ components of each entity read
     void frame_end(double dt, int fixedSteps, bool profiled);
     void match_step();           // one step of a match on every machine (net_match.h)
-    bool inMatchStep = false;    // in it: the renderer's cameras, which are this machine's, answer nothing
+    // ---- a match on every machine (match_view.cpp, docs/design/NETWORK_MATCH.md "One screen for every machine")
+    bool matchRunning = false;  // one is on: what this machine draws with does not decide what exists in it
+    bool warnedOutsideStep = false;  // the warning about a local handler changing the world, once a match
+    // What sync_test looks at before it loads scenes of its own: the world as its file holds it (at the last load or save).
+    std::uint64_t savedRevision = 0;
+    std::size_t savedEntities = 0;
+    void mark_world_saved() {
+        savedRevision = world.revision();
+        savedEntities = world.entity_count();
+    }
+    // While a step of it runs, and what reads the game for it: one screen (the project's size, no safe area, text size 1,
+    // the default language) and no camera of the renderer, whose pictures are this machine's. Nests.
+    void enter_match_view();
+    void leave_match_view();
+    struct MatchView {
+        explicit MatchView(Impl& impl) : I(impl) { I.enter_match_view(); }
+        ~MatchView() { I.leave_match_view(); }
+        MatchView(const MatchView&) = delete;
+        MatchView& operator=(const MatchView&) = delete;
+        Impl& I;
+    };
+    int matchViewDepth = 0;
+    std::unique_ptr<TextMeasurer> matchText;  // the view's text sizes; made anew by each match
+    struct LocalScreen {                      // what the view puts back
+        EdgeInsets safe;
+        float textScale = 1.0f, uiScale = 1.0f;
+        std::string language;                // "" = the view did not change it
+        bool textSet = false, uiSet = false;  // a step chose a new one: it stays
+    } localScreen;
+    // The pointer of this machine's input, moved from the screen it draws to the one the steps see. `grabs`: what each
+    // pointer that is held down began on (0 the mouse, 1 + id a finger), kept between calls.
+    void to_match_space(InputState& state, std::map<int, Entity>& grabs);
+    // The limits of the Crowds: the graphics preset's, or in a match the engine's own (the preset only draws fewer).
+    CrowdLimits crowd_limits() const;
     void frame_game(double dt);  // the part of frame_end that changes the game
     void frame_present(double dt, int fixedSteps, bool profiled);
     // ---- floating origin (engine_origin.cpp, docs/BIG_WORLDS_STREAMING.md "Floating origin")
