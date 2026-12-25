@@ -172,13 +172,14 @@ Entity Editor::pick_at(Vec2 design) {
     // picture shows them. The transient HLOD proxies of a
     // streamed world (EntityInfo::streamedProxy) are neither listed nor picked: they are the streamer's and are never saved.
     const CameraMask mask = CameraMask::of(w, r->view_camera_at(design));
-    if (!view_is_flat()) {
+    const VisualMeasure measure = visual_measure();
+    // The 3D things (meshes, geometry caches, billboards) are under the view's ray, whatever its projection.
+    Entity best3d = kNullEntity;
+    float bestT = 1e30f;
+    {
         Vec3 o, d;
         r->view_screen_ray(design, o, d);
-        const VisualMeasure measure = visual_measure();
         const BillboardView view = billboard_view(r->view_geometry(&design));
-        Entity best = kNullEntity;
-        float bestT = 1e30f;
         for (Entity e : all) {
             if (!w.active_in_hierarchy(e) || !mask.draws(w, e) || w.info(e).streamedProxy) continue;
             // A Sprite with a Billboard is the quad the renderer draws for this camera (an entity with a MeshRenderer too is both).
@@ -187,7 +188,7 @@ Entity Editor::pick_at(Vec2 design) {
                 float tq;
                 if (billboard_quad(w, e, measure, view, quad) && ray_hits_quad(o, d, quad, tq) && tq < bestT) {
                     bestT = tq;
-                    best = e;
+                    best3d = e;
                 }
             }
             // A GeometryCache is picked by the box of the frame it shows.
@@ -198,7 +199,7 @@ Entity Editor::pick_at(Vec2 design) {
                 if (ray_box(toLocal.transform_point(o), toLocal.transform_dir(d), gmin - pad, gmax + pad, tg) &&
                     tg < bestT) {
                     bestT = tg;
-                    best = e;
+                    best3d = e;
                 }
             }
             if (!w.has<MeshRenderer>(e)) continue;
@@ -214,32 +215,39 @@ Entity Editor::pick_at(Vec2 design) {
                 const auto g = w.meshes().geometry(mr->mesh);
                 if (g && ray_hits_mesh(*g, lo_, ld, t) && t < bestT) {
                     bestT = t;
-                    best = e;
+                    best3d = e;
                 }
                 continue;
             }
             if (ray_box(lo_, ld, Vec3{-0.55f, -0.55f, -0.55f}, Vec3{0.55f, 0.55f, 0.55f}, t) && t < bestT) {
                 bestT = t;
-                best = e;
+                best3d = e;
             }
         }
-        // A Spline has no mesh: a click within a few pixels of its curve picks it, unless a mesh is nearer along the ray.
+    }
+    // A Spline has no mesh: a click within a few pixels of its curve picks it.
+    if (!view_is_flat()) {
+        // In a 3D view it wins unless a mesh is nearer along the ray.
         float splineDepth = 0.0f;
         const Entity sp = spline_pick(*r, design, true, &splineDepth);
-        if (!sp.is_null() && (best.is_null() || splineDepth < bestT)) best = sp;
-        return best;
+        return !sp.is_null() && (best3d.is_null() || splineDepth < bestT) ? sp : best3d;
     }
     const Vec3 wp = r->view_screen_to_world(design, 0.0f);
     const Vec2 designSize{float(r->target_width()), float(r->target_height())};
-    const VisualMeasure measure = visual_measure();
-    Entity best = kNullEntity;
+    const bool scene2d = scene_is_2d();
+    Entity best = kNullEntity, drawn = kNullEntity;   // the topmost of all, and the topmost that is not just a handle
     std::int64_t bestKey = -(std::int64_t(1) << 40);  // int64: `long` is 32-bit on Windows
+    std::int64_t drawnKey = bestKey;
     std::int64_t order = 0;
     for (Entity e : all) {
         ++order;
         if (!w.active_in_hierarchy(e) || w.info(e).streamedProxy) continue;
-        const PickBounds b = pick_bounds(w, e, measure);
+        bool handle = false;
+        const PickBounds b = flat_pick_bounds(w, e, measure, handle);
         if (!b.valid || (b.screenSpace ? !hud_shown() : !mask.draws(w, e))) continue;
+        // The square handle of an empty, light or camera is 24 units wide, sized for pixels: in a 3D scene it would be metres
+        // wide, so there it is not picked, as in the other views.
+        if (handle && !scene2d && !*b.parts.front().component) continue;
         int layer = 0;
         // World-space entities are tested at the world point under the cursor, screen-space ones at the design pixel.
         if (!pick_hit(w, e, b, b.screenSpace ? design : Vec2{wp.x, wp.y}, designSize, &layer)) continue;
@@ -250,10 +258,17 @@ Entity Editor::pick_at(Vec2 design) {
             bestKey = key;
             best = e;
         }
+        if (!handle && key > drawnKey) {
+            drawnKey = key;
+            drawn = e;
+        }
     }
     // A Spline's curve (a few pixels wide) wins over the sprites under it.
-    if (const Entity sp = spline_pick(*r, design, false, nullptr); !sp.is_null()) best = sp;
-    return best;
+    if (const Entity sp = spline_pick(*r, design, false, nullptr); !sp.is_null()) return sp;
+    // Where 2D and 3D things overlap, what is on top is decided here: what is drawn flat (the HUD, then the world's sprites,
+    // tiles, shapes and text, which the renderer paints over the meshes), then the nearest 3D thing, then the handles.
+    if (best3d.is_null()) return best;
+    return drawn.is_null() ? best3d : drawn;
 }
 
 // The entities a marquee from `a` to `b` (design pixels) selects: those whose whole picked outline lies inside it (the same boxes
@@ -273,7 +288,8 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
     const VisualMeasure measure = visual_measure();
     const Vec2 mid{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
     const CameraGeometry shown = r->view_geometry(&mid, cam);
-    const bool ortho = !shown.perspective;
+    // An orthographic view draws to both sides of its camera: nothing is behind it.
+    const bool perspective = shown.perspective;
     const Vec3 eye = shown.position, forward = shown.forward;
     for (Entity e : w.entities()) {
         if (!w.active_in_hierarchy(e) || w.info(e).streamedProxy)
@@ -281,13 +297,13 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         std::vector<Vec2> pts;
         std::array<Vec3, 4> bbQuad;
         // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
-        const bool quad = !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view(shown), bbQuad);
-        const bool box = !ortho && (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e));
+        const bool quad = w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view(shown), bbQuad);
+        const bool box = w.has<MeshRenderer>(e) || w.has<GeometryCache>(e);
         if (quad || box) {
             if (!mask.draws(w, e)) continue;
             bool behind = false;
             if (quad) {
-                if (!quad_in_front(bbQuad, eye, forward)) behind = true;
+                if (perspective && !quad_in_front(bbQuad, eye, forward)) behind = true;
                 for (const Vec3& corner : bbQuad)
                     if (!behind) pts.push_back(r->view_world_to_screen(corner, cam));
             }
@@ -300,7 +316,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
                         m.transform_point(Vec3{(i & 1) ? hi.x : lo.x, (i & 2) ? hi.y : lo.y, (i & 4) ? hi.z : lo.z});
                     // A corner at or behind the camera has no screen point (the projection divides by w <= 0): the box is not
                     // wholly inside any rectangle, so the entity is not picked.
-                    if (dot(corner - eye, forward) <= 1e-3f)
+                    if (perspective && dot(corner - eye, forward) <= 1e-3f)
                         behind = true;
                     else
                         pts.push_back(r->view_world_to_screen(corner, cam));
@@ -580,7 +596,7 @@ void Editor::draw_viewport() {
             });
         }
     }
-    if (showNav_ && !view_is_flat()) {
+    if (showNav_) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
         // the mesh rebakes by itself when the colliders move and that is not wanted on every mouse move.
         if (!(io.MouseDown[0] && play_ != PlayState::Playing)) {
@@ -617,18 +633,18 @@ void Editor::draw_viewport() {
             }
         }
     }
-    if (!view_is_flat() && showProbes_) {
+    if (showProbes_) {
         Vec3 eye,
             forward;  // the camera's position and forward axis: a probe behind it projects mirrored, so it is not drawn
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
         draw_probe_gizmos(dl, *r, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     }
-    if (!view_is_flat()) {
+    {
         Vec3 eye, forward;
         r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
         draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     }
-    if (showColliders_ && !view_is_flat()) draw_vehicle_debug(dl, *r, imgMin, sz);
+    if (showColliders_) draw_vehicle_debug(dl, *r, imgMin, sz);
     draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.
@@ -636,9 +652,10 @@ void Editor::draw_viewport() {
     const Entity bbCam = r->view_camera_at(Vec2{tw * 0.5f, th * 0.5f});
     const CameraGeometry bbShown = r->view_geometry(nullptr, bbCam);
     const Vec3 bbEye = bbShown.position, bbForward = bbShown.forward;
+    viewCam_.boxesOutlined = 0;
     auto draw_outline = [&](Entity sel, bool isPrimary) {
         const ImU32 col = isPrimary ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 135, 40, 235);
-        if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp && !view_is_flat()) {
+        if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp) {
             // The region a reflection probe lights (boxOffset +- boxSize / 2 in the entity's axes, scale included, as the renderer
             // reads it): a thin cyan box, so the user sees which meshes the probe reaches.
             const Vec3 half{rp->boxSize.x * 0.5f, rp->boxSize.y * 0.5f, rp->boxSize.z * 0.5f};
@@ -653,12 +670,12 @@ void Editor::draw_viewport() {
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : boxEdges) dl->AddLine(c8[ed[0]], c8[ed[1]], IM_COL32(80, 200, 255, 220), 1.5f);
         }
-        if (w.has<RealtimeGI>(sel) && !view_is_flat()) {
+        if (w.has<RealtimeGI>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
         }
-        if (showColliders_ && !view_is_flat() && w.has<SpringBones>(sel)) {
+        if (showColliders_ && w.has<SpringBones>(sel)) {
             Vec3 eye, forward;
             r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
@@ -668,8 +685,9 @@ void Editor::draw_viewport() {
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
         bool outlined = false;
-        if ((w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) && !view_is_flat()) {
+        if (w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) {
             outlined = true;
+            ++viewCam_.boxesOutlined;
             ImVec2 c8[8];
             Vec3 lo, hi;
             mesh_local_box(sel, lo, hi);
@@ -679,11 +697,12 @@ void Editor::draw_viewport() {
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : edges) dl->AddLine(c8[ed[0]], c8[ed[1]], col, 2.0f);
         }
-        if (std::array<Vec3, 4> bbQuad; !view_is_flat() && w.has<Billboard>(sel) &&
-                                        billboard_quad(w, sel, visual_measure(), billboard_view(bbShown), bbQuad)) {
+        if (std::array<Vec3, 4> bbQuad;
+            w.has<Billboard>(sel) && billboard_quad(w, sel, visual_measure(), billboard_view(bbShown), bbQuad)) {
             outlined = true;
+            ++viewCam_.boxesOutlined;
             // A billboard sprite is outlined by the quad the renderer draws for the camera, and its origin by a dot.
-            if (quad_in_front(bbQuad, bbEye, bbForward)) {
+            if (!bbShown.perspective || quad_in_front(bbQuad, bbEye, bbForward)) {
                 ImVec2 p[4];
                 for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->view_world_to_screen(bbQuad[i], bbCam));
                 dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
@@ -693,10 +712,14 @@ void Editor::draw_viewport() {
                 dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
             }
         }
-        if (!outlined) {
+        // A view head on to the XY plane also draws what is flat in an entity with a 3D side.
+        const bool flat = view_is_flat();
+        if (!outlined || flat) {
             // The engine's own footprint of the entity's visuals: one oriented box per visual (rotation and scale included),
             // and for a diamond also its tips. Screen-space (HUD) entities are outlined in design pixels.
-            const PickBounds b = bounds_of(sel);
+            bool handle = false;
+            const PickBounds b = flat ? flat_pick_bounds(w, sel, visual_measure(), handle) : bounds_of(sel);
+            if (!b.valid) return;
             const Vec2 designSize{tw, th};
             const float z = w.world_position(sel).z;
             for (const PickOutline& o : pick_outlines(w, sel, b, designSize)) {

@@ -358,11 +358,11 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const ImGuiIO& io = ImGui::GetIO();
     const bool typing = io.WantTextInput;
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-    const bool toolDrag = gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() ||
-                          foliage_.stroke.active() || tilemap_.stroke.active || voxel_.tool.active() ||
-                          worldMap_.stroke.active() || spline_.drag.active || softTool_.drag.active || marquee_.pending ||
-                          jointDrag_.active || bone_.painting || bone_.ikDragging >= 0 || modeler_.paintArmed ||
-                          (modeler_.paint && modeler_.paint->stroking());  // Scene Paint and the Modeler's brush
+    const bool toolDrag =
+        gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() || foliage_.stroke.active() ||
+        tilemap_.stroke.active || voxel_.tool.active() || worldMap_.stroke.active() || spline_.drag.active ||
+        softTool_.drag.active || marquee_.pending || jointDrag_.active || bone_.painting || bone_.ikDragging >= 0 ||
+        modeler_.paintArmed || (modeler_.paint && modeler_.paint->stroking());  // Scene Paint and the Modeler's brush
     const bool flat = scene_is_2d();
 
     // Every right click starts over, wherever it was: the menu of the viewport asks whether this one moved the camera.

@@ -30,6 +30,7 @@ struct ViewportCameraUi {
     bool unsaved = false;    // the place changed since it was written
     double changedAt = 0;
     std::uint64_t placeEdits = 0;  // "Put game camera here" presses, one Undo key each
+    int boxesOutlined = 0;         // mesh boxes and billboard quads outlined in the last frame (the autotest reads it)
 };
 
 }  // namespace fa::editor

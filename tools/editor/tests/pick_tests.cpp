@@ -335,3 +335,23 @@ TEST_CASE("pick billboard: a quad with a corner at or behind the camera is not i
     CHECK_FALSE(quad_in_front({Vec3{-1, 0, -5}, Vec3{1, 0, -5}, Vec3{1, 2, 1}, Vec3{-1, 2, -5}}, eye, fwd));
     CHECK_FALSE(quad_in_front({Vec3{-1, 0, 0}, Vec3{1, 0, -5}, Vec3{1, 2, -5}, Vec3{-1, 2, -5}}, eye, fwd));
 }
+
+TEST_CASE("pick bounds: a flat view leaves meshes and billboard sprites to its ray (M164.1)") {
+    World w;
+    bool handle = false;
+    const Entity mesh = make_entity(w, "mesh", {0, 0, 0});
+    w.add<MeshRenderer>(mesh);
+    CHECK_FALSE(flat_pick_bounds(w, mesh, {}, handle).valid);  // no handle of its own
+    // Something flat on the same entity keeps its box.
+    add_shape(w, mesh, ShapeType::Rectangle, {10, 10});
+    CHECK(flat_pick_bounds(w, mesh, {}, handle).valid);
+    CHECK_FALSE(handle);
+    const Entity hero = make_entity(w, "hero", {0, 0, 0});
+    w.add<Sprite>(hero).size = {2, 3};
+    CHECK(flat_pick_bounds(w, hero, {}, handle).valid);  // a plain sprite is flat
+    w.add<Billboard>(hero);
+    CHECK_FALSE(flat_pick_bounds(w, hero, {}, handle).valid);
+    const Entity lone = make_entity(w, "lone", {10, 10, 0});
+    CHECK(flat_pick_bounds(w, lone, {}, handle).valid);
+    CHECK(handle);
+}

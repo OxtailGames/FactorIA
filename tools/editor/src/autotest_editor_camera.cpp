@@ -127,6 +127,23 @@ void Editor::at_section_CM(AtScript& at) {
         at_check(fs::exists(camera_file_name(scenePath_)), "the place of the camera is kept under .factoria/");
     });
 
+    // ---- a camera drag takes the keyboard from a text field
+    click("tree:filter");
+    step(4, [this, m] {
+        at_check(ImGui::GetIO().WantTextInput, "the Hierarchy's search field has the keyboard");
+        m->kept = viewCam_.camera;
+        inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
+    });
+    step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, m->from, 1); });
+    step(3, [this] { inject_key(SAPP_EVENTTYPE_KEY_DOWN, SAPP_KEYCODE_W); });
+    step(12, [this] { inject_key(SAPP_EVENTTYPE_KEY_UP, SAPP_KEYCODE_W); });
+    step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->from, 1); });
+    step(3, [this, m] {
+        const DVec3 moved = viewCam_.camera.eye() - m->kept.eye();
+        at_check(std::hypot(moved.x, std::hypot(moved.y, moved.z)) > 0.05 && !ImGui::GetIO().WantTextInput,
+                 "a right drag started while a field is being typed in flies with W");
+    });
+
     // ---- from the top, an object the game's camera cannot see is clicked and framed
     click("viewport:camera-menu");
     step(3, [] {});
@@ -175,6 +192,9 @@ void Editor::at_section_CM(AtScript& at) {
                  "Stop gives the free camera back where it was");
         at_check(game_json() == m->camera, "...and the game's camera is where it was");
         select_id("");
+        // The lens changes after the free camera was made: the button must not bring the old one back.
+        if (Camera* c = world().get<Camera>(world().find_by_id("cm_camera"))) c->fov = 40.0f;
+        m->camera = game_json();
         dirty_ = false;
         m->undo0 = undo_depth();
     });
@@ -194,11 +214,54 @@ void Editor::at_section_CM(AtScript& at) {
         at_check(std::fabs(double(at_.x) - eye.x) < 0.01 && std::fabs(double(at_.y) - eye.y) < 0.01 &&
                      std::fabs(double(at_.z) - eye.z) < 0.01,
                  "...to where the view looks from");
+        const Camera* c = world().get<Camera>(world().find_by_id("cm_camera"));
+        at_check(c && c->fov == 40.0f && viewCam_.camera.fov == 40.0f, "...and leaves its field of view alone");
         undo();
     });
     step(4, [this, m, game_json] {
         at_check(game_json() == m->camera && undo_depth() == m->undo0, "one Undo takes it back");
     });
+
+    // ---- a 3D scene from the front and from the top: the meshes are clicked, marqueed and outlined
+    for (const char* view : {"viewport:camera-Front", "viewport:camera-Top"}) {
+        const bool top = std::string(view) == "viewport:camera-Top";
+        click("viewport:camera-menu");
+        step(3, [] {});
+        click(view);
+        step(3, [] {});
+        click("viewport:camera-menu");
+        step(3, [] {});
+        click("viewport:camera-frame-scene");
+        step(4, [this, m, panel_of] {
+            select_id("");
+            m->from = panel_of(Vec3{0, 0.5f, 0});
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
+        });
+        step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, m->from); });
+        step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, m->from); });
+        step(3, [this, top] {
+            at_check(selection_peek().ids() == std::vector<std::string>{"cm_front"},
+                     std::string("a click on a mesh picks it, seen from the ") + (top ? "top" : "front"));
+            at_check(viewCam_.boxesOutlined == 1, "...and its box is outlined");
+            select_id("");
+        });
+        // A rectangle around the front cube, started on empty space.
+        auto corner = [panel_of, top](float side) {
+            return panel_of(top ? Vec3{side, 0.5f, side} : Vec3{side, 0.5f + side, 0});
+        };
+        step(3, [this, m, corner] {
+            m->from = corner(-0.9f);
+            inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
+        });
+        step(3, [this, m] { inject_mouse(SAPP_EVENTTYPE_MOUSE_DOWN, m->from); });
+        step(3, [this, corner] { inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, corner(0.9f)); });
+        step(3, [this, corner] { inject_mouse(SAPP_EVENTTYPE_MOUSE_UP, corner(0.9f)); });
+        step(3, [this, top] {
+            at_check(selection_peek().ids() == std::vector<std::string>{"cm_front"},
+                     std::string("a marquee around a mesh selects it, seen from the ") + (top ? "top" : "front"));
+            select_id("");
+        });
+    }
 
     // ---- back to the game's camera, and to the fixture the other sections expect
     click("viewport:camera");
