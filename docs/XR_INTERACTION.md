@@ -160,6 +160,108 @@ runs on the fixed step from the recorded input, and snapshots and rewind restore
 
 ## Over the network
 
-A grab asks the session for the entity first (`Engine::set_xr_ownership`, an `XrOwnership`): `held` says it at once,
-nothing in the world changes until the answer is yes, and a refusal lets go. Without one set, as now in every game, the
-answer is always yes; the built-in network session does not set it yet.
+In a `replicate` session each player has a rig of its own: an entity with `XROrigin` and `Networked`, its camera and
+hands under it, given to that player. A machine's headset, actions and hands drive only its own rig; a rig of another
+player (one not given to anybody yet included, on a client) takes no head or hand pose and grabs, teleports and walks
+nothing there. Spawn one for each player who joins (`prefabs/vr_player.prefab.json`):
+
+```json
+{"format": "factoria.prefab/1", "entity": {"name": "VrPlayer", "components": {
+  "Transform": {}, "XROrigin": {}, "XRLocomotion": {"move": "smooth"},
+  "CharacterController3D": {"radius": 0.2, "height": 1.7, "center": [0, 0.85, 0]},
+  "Networked": {"relevance": "always"}},
+ "children": [
+  {"name": "Head", "components": {"Transform": {}, "Camera": {"projection": "perspective"}}},
+  {"name": "Right", "components": {"Transform": {}, "XRTracked": {"track": "rightHand"}, "XRGrabber": {}}},
+  {"name": "Left", "components": {"Transform": {}, "XRTracked": {"track": "leftHand"}, "XRGrabber": {}}}]}}
+```
+
+from a script on an entity of the scene (`scripts/rules.js`):
+
+```js
+import { Behaviour, game, net, world } from "factoria";
+
+export default class Rules extends Behaviour {
+  static runsOn = "server";
+  seated = new Set();
+  onStart() {
+    if (!net.dedicated) this.seat(0);
+    for (const peer of net.peers) this.seat(peer);
+    game.on("netJoined", ({ peer }) => this.seat(peer));
+    game.on("netLeft", ({ peer }) => this.seated.delete(peer));
+  }
+  seat(peer) {
+    if (this.seated.has(peer)) return;
+    this.seated.add(peer);
+    const rig = world.spawnPrefab("prefabs/vr_player.prefab.json", { position: [this.seated.size, 0, 0] });
+    if (peer !== 0) net.setOwner(rig, peer);
+  }
+}
+```
+
+Give the head and the hands something to be seen by (a `MeshRenderer`, or an `XRHand` on an entity of its own below the
+rig): what is under the rig is shown to the others where its player has it.
+
+### Who moves a rig
+
+The player who owns it. Its machine sends, at the rig's `Networked.rate` (20 times a second unless set) and without
+resending what is lost, the origin's pose, the poses the head camera, the `XRTracked` entities and the `XRHand` wrists
+have below the origin, and which of them are tracked. So `XRLocomotion`, or a script that moves the origin, works on the
+player's own machine with no delay. The server writes the poses in its copy and passes them on; the other players
+interpolate them like any networked `Transform`. A player who joins late is told within a second.
+
+- The server checks what it is told: finite numbers, the head and hands within `rigMaxReach` of the origin (5 m), and
+  an origin no faster than `rigMaxSpeed` (20 m/s), with up to a second and a half of it saved up for a teleport (30 m).
+  Both are options of `net.host` and of the project's `net.server`; 0 is no limit. A refused pose puts the rig back
+  where the server has it, and the log says it once for each player.
+- Only time gives back what was saved up: it is whole when the server first hears of a rig and when its game places it.
+  What a player's machine says of its rig past three times its rate (60 messages a second at least) is dropped and
+  counted in `refusedCalls` of `net.info`.
+- The server does not check the rig against walls or anything else solid: a modified client walks through them. A game
+  that minds has its own server script check where the players are.
+- A server script still places a rig (a respawn, a door): moving or turning the origin there wins over what the player
+  said before. A script that moves it in every step carries the player, whose head and hands go on being heard. On a
+  rig with `predict`, only a jump of more than a metre in one step counts, since the server's smaller moves are the twin
+  of the player's own; `predict` changes nothing else for a rig.
+- A rig under another entity (a seat in a vehicle, a lift) is told, checked and written from its nearest ancestor with
+  `Networked`, in that one's turn: the ride does not count against `rigMaxSpeed`, and the others see the player on it
+  wherever they have it. The server's game is what parents a rig (`setParent` in a server script); a pose from under
+  another parent than the server has it under is not taken, and not held against the player, until the two agree. An
+  ancestor without `Networked` cannot be named: a rig with no other is told in world coordinates, which is right while
+  its ancestors stand still. One that moves carries nobody there, so give it a `Networked`.
+- A headset taken off stops the hands being tracked (`XRTracked.whenLost`), and the rig stays where it is.
+- Not sent: buttons, sticks, triggers, fingers (a hand of capsules shows as open) and the gaze's direction, unless an
+  `XRTracked` follows the gaze. What the others should see of them goes in script fields.
+- Each rig costs about 70 bytes a message from its player and 45 to each other player: at 20 a second, 1.4 kB/s up and
+  0.9 kB/s down for each rig seen, before the transport's own headers.
+- A child of the rig with a `Networked` of its own stays its player's unless that child names another owner.
+
+### Passing things
+
+A thing to be handed around carries `XRGrabbable` and `Networked` (with `Transform.position` and `Transform.rotation`
+among its fields). In a `replicate` session a grab asks for it first: `held` says it at once, nothing in the world changes
+until the answer is yes, and a refusal lets go.
+
+- The server decides. It says yes when the thing is free, within reach of something the player owns (`grabReach` of
+  `net.host`, default 6 m, 0 for no limit) and not in a socket that is locked. A player may have 8 things at once.
+- While a player holds it, the thing is that player's (`Networked.owner`): the machine with the hand says where it is.
+  Thrown, it stays that player's until it comes to rest (5 s at most) and flies on without a jump; then it is again
+  whose it was. A hand catches it in the air only within `grabReach`, and the server does not believe a flight faster
+  than 50 m/s from where it was let go.
+- A second player takes it out of the first one's hand if `secondHand` is `handOver` (the default), and the first hand
+  lets go (`onRelease`). With any other `secondHand` a held thing is refused to another player: two-hand steering and
+  scaling are for the two hands of one player.
+- A player who leaves lets go. What was its own follows `Networked.onOwnerLeft`; what it only held goes back to whose it
+  was. A connection that is lost lets go too. On a host migration what was in a hand is its owner's again, and a hand
+  that still has it asks the new server for it.
+- A socket takes only what its own machine places: what a player lets go inside another player's socket is taken by the
+  server's once the thing is the server's again, and a socket forgets what another player draws from it.
+- A socket on the player's own rig (a holster, a belt) goes on placing what is in it while no other player has it, so it
+  keeps up with the player. The server's copy of that socket takes the thing only if it was let go within its `radius`;
+  otherwise the others see it where it was let go. Once the server shows it somewhere else for half a second (its own
+  script moved it, or the player walked off from where it was let go), the player's socket forgets it too.
+- A game with its own `Engine::set_xr_ownership` keeps it, and the session does not touch it.
+
+Limits: only a grabbable that is carried is shared. A lever, a door, a wheel or anything climbed stays as each machine
+leaves it, and so does a grabbable without `Networked`. A `rollback` or `lockstep` match has no headset (docs/XR.md,
+"Multiplayer").

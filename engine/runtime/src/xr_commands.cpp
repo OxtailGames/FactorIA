@@ -337,6 +337,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
                 scratch.simulate(a.is_object() ? a : Json::object(), I.fixedStep, false);
                 return session_json(I);
             }
+            if (I.netSession && I.netSession->in_match())
+                throw CommandError("invalid_state", "xr.simulate: a rollback or lockstep match has no headset",
+                                   "Call net.leave first, or play with mode \"replicate\".");
             if (I.xrPlay && !I.xrPlay->simulated())
                 throw CommandError("invalid_state", "xr.simulate: a session with a real headset is running",
                                    "Call xr.stop {} first.");

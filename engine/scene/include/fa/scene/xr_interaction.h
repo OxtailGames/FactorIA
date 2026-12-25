@@ -85,7 +85,10 @@ struct XRSocket {
     Vec3 fromRotation{0, 0, 0};
     Entity captured = kNullEntity;  // the thing `from*` were taken from; another one in `holds` was written
     Entity released =
-        kNullEntity;  // just taken out and still inside what carries the socket: they pass until they part
+        kNullEntity;      // just taken out and still inside what carries the socket: they pass until they part
+    float away = 0.0f;    // seconds what another machine places has been shown elsewhere (a session)
+    Vec3 wasAt{0, 0, 0};  // where the socket was a step ago, and the metres it has gone lately (the older, the less)
+    float went = 0.0f;
 };
 
 enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, Dial };

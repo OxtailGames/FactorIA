@@ -522,6 +522,12 @@ public:
     // have), so each is said once per scene. clear() forgets them.
     std::set<std::string>& warned_sprite_clips() { return warnedSpriteClips_; }
 
+    // ------------------------------------------------- whose machine this is (multiplayer)
+    // The peer this machine is in a network session (0: the server that started it), -1 without one. The session says it.
+    // A fact of the machine, not of the world: kept across clear(), never saved, hashed or put in a snapshot.
+    std::int32_t net_peer() const { return netPeer_; }
+    void set_net_peer(std::int32_t peer) { netPeer_ = peer; }
+
     // ------------------------------------------------- floating origin (M75.4, docs/BIG_WORLDS.md)
     // The world position, in double precision, of the engine's local (0, 0, 0): (0, 0, 0) unless a rebase moved it. Transform stays a
     // float, so the engine keeps what is near the camera near (0, 0, 0) by shifting every root entity by -offset and adding the offset
@@ -648,6 +654,7 @@ private:
     std::unique_ptr<TerrainStore> terrain_;
     std::set<std::string> warnedSpriteClips_;
     DVec3 origin_;
+    std::int32_t netPeer_ = -1;
     std::uint64_t rebaseCount_ = 0;
     std::vector<std::pair<int, OriginCallback>> originObservers_;
     int nextOriginObserver_ = 1;

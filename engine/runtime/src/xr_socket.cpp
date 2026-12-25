@@ -1,10 +1,28 @@
 // XRSocket: takes a thing that fits, moves it into place and keeps it until a hand does.
 #include <algorithm>
 
+#include "fa/scene/networked.h"
+#include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
 
 namespace fa::xrkit {
 namespace {
+
+// Of a thing another machine places (a session): how far beyond the radius, and for how long, it is shown before the
+// socket forgets it. What it is shown at trails what the socket is on by the round trip: on the rig of this machine's
+// player (below) that much more is let pass, up to a trip of kTrailSeconds.
+constexpr float kAwayReach = 1.0f;  // metres
+constexpr float kAwaySeconds = 0.5f;
+constexpr float kTrailSeconds = 1.0f;
+
+// A holster, a belt: it goes where this machine's player goes, before anything another machine says of it.
+bool on_own_rig(const World& world, Entity socket) {
+    if (network_elsewhere(world, socket)) return false;
+    int budget = 32;
+    for (Entity p = socket; p != kNullEntity && budget > 0; --budget, p = world.parent(p))
+        if (world.get<XROrigin>(p)) return true;
+    return false;
+}
 
 std::vector<Entity> sockets_of(const World& world) {
     std::vector<Entity> out = world.entities_with<XRSocket>();
@@ -108,6 +126,35 @@ void step_sockets(Frame& frame) {
                 continue;
             }
             XRSocket& mine = *world.get<XRSocket>(socket);
+            // Another machine says where it is (a session): it is not moved from here, and this socket forgets it
+            // once another player has it or it is shown somewhere else. On this player's own rig it is placed all the
+            // same until then: a belt does not trail its player.
+            const Networked* placer = read.get<Networked>(thing);
+            const bool theirs = placer && placer->remote && placer->owner > 0 && placer->owner != read.net_peer();
+            if (placer && placer->remote) {
+                const bool own = !theirs && on_own_rig(read, socket);
+                if (!own || mine.captured != thing) mine.went = 0.0f, mine.wasAt = place;
+                mine.went = mine.went * std::max(0.0f, 1.0f - dt / kTrailSeconds) + length(place - mine.wasAt);
+                mine.wasAt = place;
+                const float reach = mine.radius + kAwayReach + mine.went;
+                mine.away = length(read.world_position(thing) - place) > reach ? mine.away + dt : 0;
+                const bool gone = theirs || mine.away >= kAwaySeconds;
+                if (gone || !own) {
+                    mine.captured = kNullEntity;  // should it be this machine's again, it comes from where it is then
+                    if (gone) {
+                        empty_socket(world, socket, mine);
+                    } else {
+                        for (Entity carrier : carriers_of(read, socket, thing))
+                            frame.ignored.emplace_back(carrier, thing);
+                        show_preview(world, mine.preview, false);
+                    }
+                    continue;
+                }
+            } else {
+                mine.away = 0;
+                mine.went = 0.0f;
+                mine.wasAt = place;
+            }
             if (mine.captured != thing) {  // `holds` was written: it comes from where it is now
                 mine.captured = thing;
                 mine.progress = 0.0f;
@@ -139,6 +186,8 @@ void step_sockets(Frame& frame) {
         for (Entity thing : read.entities_with<XRGrabbable>()) {
             const float d = length(read.world_position(thing) - place);
             if (d > s.radius || !fits(read, s, socket, thing)) continue;
+            // Another machine says where it is (a session): that one's sockets take it.
+            if (const Networked* n = read.get<Networked>(thing); n && n->remote) continue;
             if (held_by_any(read, thing)) {
                 hovering = true;
                 continue;
@@ -152,6 +201,8 @@ void step_sockets(Frame& frame) {
         XRSocket& mine = *world.get<XRSocket>(socket);
         mine.holds = nearest;
         mine.captured = nearest;
+        mine.wasAt = place;
+        mine.went = 0.0f;
         mine.progress = 0.0f;
         mine.fromPosition = read.world_position(nearest);
         mine.fromRotation = world_rotation(read, nearest).to_euler_deg();

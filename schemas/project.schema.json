@@ -1148,6 +1148,24 @@
               "maximum": 1000000,
               "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."
             },
+            "grabReach": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "How far (m) a grabbable may be from something a client owns for it to take it in an XR hand (default 6, 0: no limit)."
+            },
+            "rigMaxSpeed": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "The speed (m/s) a client may move its XROrigin at, with 1.5 seconds of it saved up for a teleport (default 20, 0: no limit)."
+            },
+            "rigMaxReach": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1000000,
+              "description": "How far (m) from its XROrigin a client may say its head and hands are (default 5, 0: no limit)."
+            },
             "maxPeers": {
               "type": "integer",
               "minimum": 1,
