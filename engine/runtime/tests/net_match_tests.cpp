@@ -194,6 +194,7 @@ struct Rig {
         config.hotReload = false;
         config.jobThreads = "0";
         if (server && otherConfig) otherConfig(config);
+        if (!server && hostConfig) hostConfig(config);
         std::string error;
         REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
         if (server && otherMachine) otherMachine(*node);
@@ -202,7 +203,12 @@ struct Rig {
         return node;
     }
     // `setup` changes the project before any machine reads it.
-    explicit Rig(SessionMode mode, int players = 2, void (*setup)(const Project&) = nullptr) {
+    // What of the host's own configuration differs.
+    void (*hostConfig)(EngineConfig&) = nullptr;
+
+    explicit Rig(SessionMode mode, int players = 2, void (*setup)(const Project&) = nullptr,
+                 void (*host)(EngineConfig&) = nullptr)
+        : hostConfig(host) {
         match.mode = mode;
         match.players = players;
         match.seed = 42;
@@ -1199,7 +1205,8 @@ export default class Rules extends Behaviour {
     this.steps++;
     // What a step reads of the screen and the system, written where the state hash sees it.
     const a = game.accessibility;
-    world.find("seen").transform.position = [screen.width, screen.height, ui.textScale];
+    const size = screen.size;
+    world.find("seen").transform.position = [size.x, size.y, ui.textScale];
     world.find("system").transform.position =
       [a.textScale + (a.reduceMotion ? 8 : 0), i18n.language === "en" ? 1 : 2, game.device.memoryGB];
     world.find("said").transform.position = [this.clicks, this.steps, time.scale];
@@ -1215,7 +1222,7 @@ void differing_scene(const Project& project) {
     for (int i = 1; i < 40; ++i) tiles += i < 20 ? ",-1" : ",0";
     project.write("scenes/ring.scene.json", R"({"format":"factoria.scene/1","entities":[
       {"id":"cam","components":{"Camera":{}}},
-      {"id":"add","components":{"Button":{"text":"Add","size":[80,30],"anchor":[1,1],"pivot":[1,1]}}},
+      {"id":"add","components":{"Button":{"text":"Add","size":[80,30],"anchor":[1,1],"pivot":[1,0]}}},
       {"id":"rules","components":{"Script":{"path":"scripts/rules.js"}}},
       {"id":"song","components":{"MusicPlayer":{}}},
       {"id":"seen","components":{"Transform":{}}},
@@ -1252,29 +1259,38 @@ void click(Rig& rig, Node& node) {
 }  // namespace
 
 TEST_CASE("net match: machines that differ in all that is theirs run the same match") {
-    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
-        CAPTURE(static_cast<int>(mode));
-        Rig rig(mode, 2, differing_scene);
-        rig.otherConfig = other_window;
-        rig.otherMachine = other_machine;
-        Node& client = rig.connect(link_of(40, 0.0), 3);
-        REQUIRE(rig.until([&] { return rig.running(); }));
-        rig.step(90);
-        // Each presses the button where its own screen has it.
-        click(rig, client);
-        click(rig, *rig.server);
-        rig.step(90);
-        rig.check_same(*rig.server, client);
-        for (Node* n : {rig.server.get(), &client}) {
-            CHECK(n->eval("world.find('rules').behaviour.clicks").get<int>() == 2);
-            CHECK(n->eval("world.find('rules').behaviour.steps").get<int>() > 200);
-            CHECK(n->eval("world.find('crowd').get('Crowd').count").get<int>() == 800);
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep})
+        for (const bool hostDiffers : {false, true}) {
+            CAPTURE(static_cast<int>(mode));
+            CAPTURE(hostDiffers);
+            Rig rig(mode, 2, differing_scene, hostDiffers ? other_window : nullptr);
+            if (hostDiffers) {
+                other_machine(*rig.server);
+            } else {
+                rig.otherConfig = other_window;
+                rig.otherMachine = other_machine;
+            }
+            Node& client = rig.connect(link_of(40, 0.0), 3);
+            REQUIRE(rig.until([&] { return rig.running(); }));
+            rig.step(90);
+            const auto clicks = [](Node& node) { return node.eval("world.find('rules').behaviour.clicks").get<int>(); };
+            // The widgets answer to the host's pointer, where the host's own screen has them.
+            click(rig, client);
+            CHECK(clicks(*rig.server) == 0);
+            click(rig, *rig.server);
+            rig.step(90);
+            rig.check_same(*rig.server, client);
+            for (Node* n : {rig.server.get(), &client}) {
+                CHECK(clicks(*n) == 1);
+                CHECK(n->eval("world.find('rules').behaviour.steps").get<int>() > 200);
+                CHECK(n->eval("world.find('crowd').get('Crowd').count").get<int>() == 800);
+                CHECK(n->x("seen") == doctest::Approx(320.0f));
+            }
+            const auto box = [](Node& node) {
+                return node.world().get<Transform>(node.world().find_by_id("box"))->position.y;
+            };
+            CHECK(box(client) == doctest::Approx(box(*rig.server)));
         }
-        CHECK(rig.server->x("seen") == doctest::Approx(320.0f));
-        CHECK(client.x("seen") == doctest::Approx(320.0f));
-        CHECK(client.world().get<Transform>(client.world().find_by_id("box"))->position.y ==
-              doctest::Approx(rig.server->world().get<Transform>(rig.server->world().find_by_id("box"))->position.y));
-    }
 }
 
 TEST_CASE("net match: the push duel plays the same on two machines that differ") {

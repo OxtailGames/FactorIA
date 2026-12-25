@@ -54,9 +54,7 @@ InputState merged_input(const std::array<MatchFrame, kMaxPlayers>& used) {
         out.keys |= s.keys;
         out.keysPressed |= s.keysPressed;
         out.keysReleased |= s.keysReleased;
-        out.mouse |= s.mouse;
-        out.mousePressed |= s.mousePressed;
-        out.mouseReleased |= s.mouseReleased;
+        // Not its mouse buttons: the pointer is player 0's, and a press belongs to where it was made.
     }
     constexpr int down = static_cast<int>(Input::kActionDownThreshold * 255.0f);
     for (InputState::Action& a : out.actions)
