@@ -738,7 +738,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
          "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
          "entities, "
-         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path}], entities: [{netId, id, "
+         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path, transport, connection}], "
+         "entities: [{netId, id, "
          "owner, bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
          "rttMs, path, "
@@ -746,7 +747,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
          "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
          "shown yet. path is how that connection's datagrams travel now, as in net.stats: \"webrtc\" once a web "
-         "player's data channel carries it. See docs/MULTIPLAYER.md.",
+         "player's data channel carries it. transport and connection name that peer's row of net.stats (the transport "
+         "and the id of the connection in it). See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "net"},
         [&engine](const Json& a) {
             check_args_known(a, {}, "net.info");

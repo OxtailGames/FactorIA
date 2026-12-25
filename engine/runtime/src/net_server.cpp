@@ -1373,15 +1373,17 @@ Json server_info(State& s) {
         if (!p.hello) continue;
         std::size_t live = 0;
         for (const auto& [netId, pe] : p.entities) live += pe.relevant ? 1u : 0u;
-        if (p.watching) {
-            peers.push_back(Json::object({{"id", id}, {"spectator", true}}));
-            continue;
-        }
-        std::string path;  // how this peer's datagrams travel
+        std::string path, transport;  // how this peer's datagrams travel, and by which of net.stats' transports
         if (p.link < s.links.size()) {
             const Transport& t = *s.links[p.link].transport;
             const auto stats = t.stats(p.remote);
             path = stats && stats->dataChannel ? std::string("webrtc") : std::string(t.kind());
+            transport = s.links[p.link].name;
+        }
+        if (p.watching) {
+            peers.push_back(Json::object(
+                {{"id", id}, {"spectator", true}, {"transport", transport}, {"connection", p.remote}}));
+            continue;
         }
         peers.push_back(Json::object({{"id", id},
                                       {"joined", p.joined},
@@ -1396,7 +1398,9 @@ Json server_info(State& s) {
                                       {"inputSkipped", p.input ? p.input->skipped : 0},
                                       {"violations", p.violations},
                                       {"ackMs", std::round(p.rtt * 1000.0 / s.tick_rate())},
-                                      {"path", path}}));
+                                      {"path", path},
+                                      {"transport", transport},
+                                      {"connection", p.remote}}));
     }
     Json entities = Json::array();
     for (const auto& [netId, ent] : server.entities) {
