@@ -683,7 +683,6 @@ inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_CREATE_INFO_FB = static_cas
 inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB = static_cast<XrStructureType>(1000118002);
 inline constexpr XrStructureType XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB = static_cast<XrStructureType>(1000118003);
 inline constexpr XrFlags64 XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB = 1;
-inline constexpr XrFlags64 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT = 2;
 enum XrPassthroughLayerPurposeFB : std::int32_t {
     XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB = 0,
     XR_PASSTHROUGH_LAYER_PURPOSE_MAX_ENUM_FB = 0x7FFFFFFF,
