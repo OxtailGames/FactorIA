@@ -179,6 +179,9 @@ struct Rig {
     std::unique_ptr<Node> server;
     std::vector<std::unique_ptr<Node>> clients;
     MatchOptions match;
+    // The players' machines are not the host's twin: what of their configuration and of their engine differs.
+    void (*otherConfig)(EngineConfig&) = nullptr;
+    void (*otherMachine)(Node&) = nullptr;
 
     std::unique_ptr<Node> start() {
         auto node = std::make_unique<Node>();
@@ -188,8 +191,10 @@ struct Rig {
         config.graphics = false;
         config.hotReload = false;
         config.jobThreads = "0";
+        if (server && otherConfig) otherConfig(config);
         std::string error;
         REQUIRE_MESSAGE(node->engine.init(config, nullptr, &error), error);
+        if (server && otherMachine) otherMachine(*node);
         node->net = &Replication::of(node->engine);
         node->net->set_clock([this] { return now; });
         return node;
@@ -1094,4 +1099,133 @@ TEST_CASE("net match: a short match has the committed state hash on every platfo
         if (found != hashes.end()) at600 = found->second;
     }
     CHECK(state_hash_hex(at600) == "482d0ca35cfe1231");
+}
+
+namespace {
+
+// Another window, text size, safe area, language and quality preset, a game paused before the match and a world that
+// has made and destroyed entities the host's has not.
+void other_window(EngineConfig& config) {
+    config.width = 200;
+    config.height = 400;
+}
+
+void other_machine(Node& node) {
+    node.engine.set_text_scale(1.5f);
+    node.world().set_safe_insets({10.0f, 24.0f, 0.0f, 30.0f});
+    for (const auto& [command, args] : {std::pair{"i18n.set_language", Json::object({{"language", "es"}})},
+                                        std::pair{"graphics.preset", Json::object({{"name", "low"}})}}) {
+        auto r = node.engine.commands().call(command, args);
+        INFO(command << ": " << r.error.dump());
+        REQUIRE(r.ok);
+    }
+    node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn('old' + i); if (i % 2) e.destroy(); } time.scale = 0");
+}
+
+const char* kDifferRules = R"JS(
+import { Behaviour, game, i18n, music, screen, time, ui, world } from "factoria";
+export default class Rules extends Behaviour {
+  clicks = 0;
+  steps = 0;
+  onStart() { ui.on("click", (e) => { if (e.id === "add") this.clicks++; }); }
+  onFixedUpdate() {
+    // A song that is not playing (here: none at all) leaves the stinger out and the step goes on.
+    music.playStinger({ clip: "sfx/none.wav" });
+    this.steps++;
+    // What a step reads of the screen and the system, written where the state hash sees it.
+    const a = game.accessibility;
+    world.find("seen").transform.position = [screen.width, screen.height, ui.textScale];
+    world.find("system").transform.position =
+      [a.textScale + (a.reduceMotion ? 8 : 0), i18n.language === "en" ? 1 : 2, game.device.memoryGB];
+    world.find("said").transform.position = [this.clicks, this.steps, time.scale];
+  }
+}
+)JS";
+
+void differing_scene(const Project& project) {
+    project.write("factoria.json", R"({"format":"factoria.project/1","name":"Differ","id":"com.example.differ",
+      "mainScene":"scenes/ring.scene.json","display":{"width":320,"height":180,"scaleMode":"expand"},
+      "localization":{"defaultLanguage":"en","languages":["en","es"]}})");
+    std::string tiles = "0";
+    for (int i = 1; i < 40; ++i) tiles += i < 20 ? ",-1" : ",0";
+    project.write("scenes/ring.scene.json", R"({"format":"factoria.scene/1","entities":[
+      {"id":"cam","components":{"Camera":{}}},
+      {"id":"add","components":{"Button":{"text":"Add","size":[80,30],"anchor":[1,1],"pivot":[1,1]}}},
+      {"id":"rules","components":{"Script":{"path":"scripts/rules.js"}}},
+      {"id":"song","components":{"MusicPlayer":{}}},
+      {"id":"seen","components":{"Transform":{}}},
+      {"id":"system","components":{"Transform":{}}},
+      {"id":"said","components":{"Transform":{}}},
+      {"id":"floor","components":{"Transform":{"position":[-160,-90,0]},
+        "Tilemap":{"tileSize":[16,16],"width":20,"height":2,"solidTiles":[0],"tiles":[)" + tiles + R"(]}}},
+      {"id":"box","components":{"Transform":{"position":[3,40,0],"rotation":[0,0,20]},"RigidBody2D":{},
+        "Collider2D":{"size":[14,14]}}},
+      {"id":"crowd","components":{"Transform":{},"Crowd":{"count":800,
+        "spawnArea":{"min":[-20,0,-20],"max":[20,0,20]},"bounds":40,"goals":[[10,0,10]],"seed":2}}}]})");
+    project.write("scripts/rules.js", kDifferRules);
+}
+
+// A press and a release on the button where `node` draws it.
+void click(Rig& rig, Node& node) {
+    auto r = node.engine.commands().call("ui.state", Json::object());
+    REQUIRE(r.ok);
+    Vec2 at{-1, -1};
+    for (const Json& w : r.result["widgets"])
+        if (w.value("id", "") == "add")
+            at = {w["rect"][0].get<float>() + w["rect"][2].get<float>() * 0.5f,
+                  w["rect"][1].get<float>() + w["rect"][3].get<float>() * 0.5f};
+    REQUIRE(at.x >= 0);
+    node.engine.input().on_mouse_move(at);
+    node.engine.input().on_mouse_button(MouseButton::Left, true);
+    rig.step(4);
+    node.engine.input().on_mouse_button(MouseButton::Left, false);
+    rig.step(30);
+}
+
+}  // namespace
+
+TEST_CASE("net match: machines that differ in all that is theirs run the same match") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Rig rig(mode, 2, differing_scene);
+        rig.otherConfig = other_window;
+        rig.otherMachine = other_machine;
+        Node& client = rig.connect(link_of(40, 0.0), 3);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        rig.step(90);
+        // Each presses the button where its own screen has it.
+        click(rig, client);
+        click(rig, *rig.server);
+        rig.step(90);
+        rig.check_same(*rig.server, client);
+        for (Node* n : {rig.server.get(), &client}) {
+            CHECK(n->eval("world.find('rules').behaviour.clicks").get<int>() == 2);
+            CHECK(n->eval("world.find('rules').behaviour.steps").get<int>() > 200);
+            CHECK(n->eval("world.find('crowd').get('Crowd').count").get<int>() == 800);
+        }
+        CHECK(rig.server->x("seen") == doctest::Approx(320.0f));
+        CHECK(client.x("seen") == doctest::Approx(320.0f));
+        CHECK(client.world().get<Transform>(client.world().find_by_id("box"))->position.y ==
+              doctest::Approx(rig.server->world().get<Transform>(rig.server->world().find_by_id("box"))->position.y));
+    }
+}
+
+TEST_CASE("net match: the push duel plays the same on two machines that differ") {
+    for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
+        CAPTURE(static_cast<int>(mode));
+        Rig rig(mode, 2, push_duel);
+        rig.otherConfig = other_window;
+        rig.otherMachine = [](Node& node) {
+            node.engine.set_text_scale(1.5f);
+            node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn('old' + i); if (i % 2) e.destroy(); } "
+                      "time.scale = 0");
+        };
+        Node& client = rig.connect(link_of(60, 0.05), 5);
+        REQUIRE(rig.until([&] { return rig.running(); }));
+        for (int part = 0; part < 4; ++part) {
+            duel_frames(rig, client, 150);
+            rig.check_same(*rig.server, client);
+        }
+        CHECK(rig.server->stat("step") > 300);
+    }
 }

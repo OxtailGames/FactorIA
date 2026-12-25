@@ -514,8 +514,10 @@ net.join("203.0.113.7:7777");                                // as in any sessio
 
 `players` is 2 to 4, one each machine. The match starts when all of them are connected: every machine loads the host's
 scene from its beginning. `Networked` components do nothing in these modes. A client with another engine version, other
-scripts or data (every script, `.json`, `.tmj`, `.tsj` and `.csv` of the project but the tests; of `factoria.json`, all
-but its export, network and editor settings), other components or another fixed step is refused with the reason.
+scripts or data (every script, `.json`, `.tmj`, `.tsj` and `.csv` the game can load: not the tests, `tools/`,
+`replays/`, recorded inputs, `scripts/autoplay.js`, the feedback and performance budget files; of `factoria.json`, all
+but its export, network and editor settings), other components or another fixed step is refused with the reason. An
+exported build carries the hash of the folder it was made from, so it joins the project that is open in the editor.
 
 ### In the scripts
 
@@ -533,6 +535,12 @@ game.on("netCommand", ({ player, name, args }) => this.order(player, args));   /
 
   A command has a name (64 bytes) and JSON arguments (1024 bytes), four per step and machine. Check them: they come
   from another player. With no session a command is raised at once, so the same code plays alone.
+- **What runs outside the steps** runs on one machine: `netSample`, `netLagging`, `netDesync`, the handlers of
+  `suspend`, `blur`, `focus`, Back and gamepads, and the answers of stores and promises they wait for. There, change
+  settings (bindings, the cursor, sound) or entities tagged `local`, and send anything else with `net.command`; the log
+  warns once when such a handler adds or changes entities during a match (a value assigned to a field is not seen). A
+  rebind made by a button's handler happens on every machine, since every machine sees the press: there, do it only if
+  the player who pressed is this one.
 - **Events.** `netStart ({ player })` in the first step and `netLeft ({ peer })` when a player is gone (its input reads
   nothing from then on) happen on every machine in the same step. `netLagging ({ player })` (the match waits for one)
   and `netDesync ({ reason })` happen on this machine only, as `netSample` does: show them, do not change the world,
@@ -546,16 +554,29 @@ game.on("netCommand", ({ player, name, args }) => this.order(player, args));   /
 A step computes **only** from the scene, the entities' fields, what the scripts keep in memory, the input and
 `Math.random` (or `rng`). One machine computing something else is a desync.
 
-- No clock of the machine: `Date.now()`, `new Date()` and `performance.now()` throw inside a step. Count `time.elapsed`
-  or the `dt` of `onFixedUpdate`.
-- Nothing of one machine may move the game: `storage`, the language, the screen or window size, the safe area, the
-  graphics preset, accessibility settings. Use them to draw and to play sounds.
+- No clock of the machine: `Date.now()`, `new Date()`, `performance.now()` and `game.today()` throw inside a step.
+  Count `time.elapsed` or the `dt` of `onFixedUpdate`. `time.scale` is 1 when the match starts, what a step sets it to
+  is the same everywhere, and a machine that goes to the background does not stop the match's clock.
+- Inside a step every machine has **one screen**: `screen.size` is the project's `display` size, with no safe area, at
+  `ui.textScale` 1 and the project's `ui.scale`; the language is the project's default one (write visible text with
+  `textKey`, which each machine draws in its own, not with `i18n.t` kept in a field); `game.device` reads as in a
+  headless run, `game.accessibility` its defaults and `i18n.systemLanguages` is empty. Each machine still draws for its
+  own window, and a press on a button it draws is a press on that button in the step; a pointer anywhere else is where
+  it is relative to the middle of the screen. A setting a step changes (`ui.textScale = 2` in a button's handler) is
+  applied on every machine.
+- What the graphics preset lowers is only drawn: a `Crowd` has all its agents on every machine.
+- Nothing else of one machine may move the game: `storage`, `game.graphics.preset()`, `game.platform`, the window, what
+  is loaded so far. Music and sound are each machine's own: `music.status()`, `isPlaying` and the events of a sound that
+  ended or a beat differ, so use them to draw and to play, and `music.playStinger` with nothing playing yet does
+  nothing.
 - No answer that arrives when it arrives: a promise or `await` on the network, `fetch`, WebSocket, an async scene load.
 - Do not order by entity handle, and do not keep game state outside the world and the scripts' own objects.
 
 `factoria call net.sync_test '{"steps": 900}'` checks it on one machine: it runs the scene with random input, takes
 every step back and runs it again, and runs the whole thing twice. It names the first step, entity, component and field
-that differ. Run it in the project's tests after a change of the game's rules.
+that differ, and fails on any script error. Run it from the command line after a change of the game's rules (it runs
+the game itself, so a test or a JS tool cannot call it). It loads the scene that was running again when it ends, and
+is refused while the world has changes its scene file does not hold (`scene.save` or `scene.reload` first).
 
 ### Rollback
 
@@ -602,7 +623,8 @@ spectator at least that many seconds behind, so that a player cannot learn from 
 
 `factoria call net.replay_save` writes the match so far as an input replay, with every player, which
 `factoria run --headless --input <file>` plays to the same state. It is only inputs: it needs the engine version and the
-scripts and data that recorded it.
+scripts and data that recorded it (saving the replay inside the project changes neither). A machine that only watches, a
+spectator or a replay, writes no storage, achievements or scores of its player.
 
 ### Limits of these modes
 

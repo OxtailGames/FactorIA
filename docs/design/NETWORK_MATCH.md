@@ -22,14 +22,28 @@ read the accessibility settings of the machine.
 ## Start
 
 The session is an ordinary one (`Welcome` carries the mode). Before joining, a client's engine version, data hash
-(`project_data_hash`: every script and data file, CR removed, and `factoria.json` without `export`, `network` and
-`editor`), component schema and fixed step are compared with the host's. When `players - 1` clients are in, the host
+(`project_data_hash`: every script and data file the game can load, CR removed, and `factoria.json` without `export`,
+`network` and `editor`; tool files and replays are left out, the latter by content; a pack carries the hash of the folder
+it was made from in `.factoria-data-hash`), component schema and fixed step are compared with the host's. When `players - 1` clients are in, the host
 sends `Start` (seed, players, delay, window, the player's number) and every machine, the host included, resets the script
-modules, asks the world for canonical entity slots (the same handles everywhere), loads the current scene from its file
-and reseeds the random generator.
+modules, asks the world for canonical entity slots, loads the current scene from its file, with `time.scale` 1, and
+reseeds the random generator.
+
+Canonical slots: every slot, free or new, starts the match at the generation the `Start` message carries, a number from
+2^19 to 2^20 that a host moves on by 1024 for each match. Two machines with other histories give equal handles, a handle
+of before the match names nothing of it, and a handle stays exact as one JavaScript number.
 
 Inputs go through the host. A mesh would save one hop and need every pair to reach each other, which home routers and
 relays do not give; with 2 to 4 players the host's upload is small.
+
+## One screen for every machine
+
+A step, the scene load that starts the match and a change of scene run inside `Engine::Impl::MatchView`
+(`match_view.cpp`): design size = the project's, no safe area, text scale 1, the project's `ui.scale` and default
+language, the engine's own text measurer, no renderer behind the script API, and `set_in_match_step` for the guards. The
+window keeps drawing its own layout; `to_match_space` moves the sampled pointers from it to the view's (the same widget
+under them, else the same offset from the middle). What the machine's preset caps (crowd agents, animation rates) is
+lifted while a match runs. Stingers with nothing playing are left out.
 
 ## Inputs
 
@@ -77,10 +91,12 @@ different things:
    differs between two processes' worth of history: module caches, storage that moves the game, async loads.
 
 A third run is made only on a difference of the second, to have the values to compare. Storage is in memory for the
-test, and the scene that was loaded is loaded again afterwards.
+test, and the scene that was loaded is loaded again afterwards, with the input settings, the language and the UI
+scales as they were; a world with changes its file does not hold is refused before anything runs. The errors already
+logged are forgotten first, so that one seen before fails the test too.
 
-The clock guard (`factoria.js`) is the same in a match and in the test: inside a step `Date.now()`, `new Date()` and
-`performance.now()` throw, naming what to use.
+The clock guard (`factoria.js`) is the same in a match and in the test: inside a step `Date.now()`, `new Date()`,
+`performance.now()` and `game.today()` throw, naming what to use.
 
 ## Spectators and replays
 
@@ -97,7 +113,7 @@ as a difference from the previous. It holds confirmed steps only, up to 32 MiB. 
 
 ## Players that stop, leave and come back
 
-The host drops a player that held the match for `dropSeconds` (10) or fell 1200 steps behind: `Drop(player, step)` to
+The host drops a player that held the match for `dropSeconds` (10) or has not taken the others' inputs for 1200 steps: `Drop(player, step)` to
 the others, whose frames from that step are neutral, and `netLeft` at that step. A lost connection is kept like a
 replicating session's (`net_resume`): the match waits, and the client that returns goes on from its own state. A client
 that was restarted has none, and can only watch. A spectator does not reconnect by itself.
@@ -121,5 +137,6 @@ Every count and length is bounded before anything is allocated; a player that se
 ## Tests
 
 `engine/runtime/tests/net_match_tests.cpp`: both modes over links with up to 200 ms and 20 % loss with equal hashes, a
-planted difference named by field, late spectators, 200 units, the `push-duel` example, and the hash of a short match
+planted difference named by field, late spectators, 200 units, the `push-duel` example, machines that differ in window, text size,
+language, preset and history, and the hash of a short match
 committed so that the CI machines of every system compare it. Hostile messages are the fuzz target's.
