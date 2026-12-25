@@ -256,10 +256,11 @@ void NetRig::before_step() {
         const bool placed =
             predicted ? length(now.position - rig.written.position) > kRigPredictedJump
                       : !same_vec(now.position, rig.written.position) || !same_vec(now.rotation, rig.written.rotation);
-        if (!rig.off && placed) {
+        // With the headset off too: what its player says when it is back on is measured from there.
+        if (placed) {
             rebase(rig);
-            place_again(rig);
             refill(rig);
+            if (!rig.off) place_again(rig);
         }
         if (rig.fresh) {
             rig.fresh = false;

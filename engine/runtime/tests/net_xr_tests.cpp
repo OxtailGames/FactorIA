@@ -1013,3 +1013,22 @@ TEST_CASE("net xr: what a client says of its rig beyond a few times its rate is 
     CHECK(differ(client, server, "guestRight") < 0.02f);
     CHECK(refused() == dropped);
 }
+
+TEST_CASE("net xr: a rig the game moves while its headset is off is heard from there when it is back on") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    silence_rig(game);
+    server.world().get<Transform>(server.find("guest"))->position = {100, 0, 0};
+    game.step(30);
+    Pair::put_on_headset(client);
+    game.step(30);
+    CHECK(apart(client.where("guest"), {100, 0, 0}) < 0.02f);
+    // Its own game moves it from there, and its hand.
+    client.world().get<Transform>(client.find("guest"))->position.x += 2;
+    client.move("right", {0.3f, 1.2f, -0.4f}, 1, 0);
+    game.step(30);
+    CHECK(apart(server.where("guest"), {102, 0, 0}) < 0.02f);
+    CHECK(apart(client.where("guest"), {102, 0, 0}) < 0.02f);
+    CHECK(differ(client, server, "guestRight") < 0.02f);
+}
