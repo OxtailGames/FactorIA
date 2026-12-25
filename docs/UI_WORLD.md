@@ -50,6 +50,11 @@ In the world a canvas is a surface of the scene: it is hidden by what stands in 
 no part in baked lighting. An `onTop` canvas is drawn over the scene (before the post effects), always unlit. A camera
 with `renderTarget` sees a canvas's picture one frame after it changes.
 
+The world's `Sprite`s, world-space `Text`, `Shape2D`s and particles are drawn after the canvases that are not `onTop`.
+In a 3D scene one of them that stands behind such a panel therefore shows over it, and with an orthographic camera (a 2D
+game), which has no depth to order by, all of them do, whatever their layer: give a canvas of a 2D scene `onTop`. Among
+`onTop` canvases the farther one is drawn first, by depth along the view with an orthographic camera.
+
 ## Pointers
 
 Every pointer hovers, presses, drags and scrolls on its own, so two hands work at once. A press belongs to the canvas
@@ -133,10 +138,10 @@ A scene without fields or keyboards pays nothing for any of this.
 ## In the editor
 
 Right-click in the Hierarchy > **Create world panel** makes an entity with a `WorldCanvas` of 0.6 x 0.4 m and a Panel, a
-title and a button on it. A selected canvas is outlined in the Viewport (perspective view) and, in edit mode or paused,
-has a handle on its right edge (width) and one on its top edge (height). The canvas stays centred on its entity; Ctrl
-(Cmd) snaps to 5 cm, Esc cancels and the drag is one undo step. The other fields (curve, `pixelsPerMetre`, `onTop`...) are
-set in the Inspector.
+title and a button on it, and `onTop` in a 2D scene. A selected canvas is outlined in the Viewport (perspective view)
+and, in edit mode or paused, has a handle on its right edge (width) and one on its top edge (height). The canvas stays
+centred on its entity; Ctrl (Cmd) snaps to 5 cm, Esc cancels and the drag is one undo step. The other fields (curve,
+`pixelsPerMetre`, `onTop`...) are set in the Inspector.
 
 ## Layout checks
 
