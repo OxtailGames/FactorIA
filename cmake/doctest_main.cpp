@@ -105,6 +105,30 @@ bool names_option(int argc, char** argv, const char* option, std::set<std::strin
     return found;
 }
 
+// "--fa-part=2/4": 2 and 4. A value that is not a part of a whole stops the program: running every test instead would hide it.
+bool part_option(int argc, char** argv, std::size_t& part, std::size_t& parts) {
+    const char* prefix = "--fa-part=";
+    for (int i = 1; i < argc; ++i) {
+        if (std::strncmp(argv[i], prefix, std::strlen(prefix)) != 0) continue;
+        unsigned a = 0, b = 0;
+        char after = 0;
+        if (std::sscanf(argv[i] + std::strlen(prefix), "%u/%u%c", &a, &b, &after) != 2 || a < 1 || a > b) {
+            std::fprintf(stderr, "%s: a part is <number>/<how many>, from 1/<how many> on (for example --fa-part=2/4)\n", argv[i]);
+            std::exit(2);
+        }
+        part = a;
+        parts = b;
+        return true;
+    }
+    return false;
+}
+
+// The file name of a path the compiler saw, in lower case.
+std::string base_name_of(const std::string& path) {
+    const std::size_t slash = path.find_last_of("/\\");
+    return lower_ascii(slash == std::string::npos ? path : path.substr(slash + 1));
+}
+
 // A path as a doctest source-file filter that matches exactly that path: doctest splits a list at ',' and reads
 // "\\" as one '\'.
 std::string filter_of(const std::string& path) {
@@ -122,18 +146,31 @@ std::string filter_of(const std::string& path) {
 // doctest's own --source-file filters match the raw __FILE__ with only '*' and '?', so "*export_test.cpp" would also
 // match "web_export_test.cpp", and __FILE__ has backslashes under MSBuild and slashes under Ninja. Two files of one
 // executable with the same name are both taken.
+// --fa-part=2/4 keeps, of the files the other two leave, every fourth one in the order of their names, from the second
+// on: four entries with --fa-part=1/4 to 4/4 run them all, each file in one of them, and a new file needs no edit.
 void add_file_filters(doctest::Context& context, int argc, char** argv) {
     std::set<std::string> only, except;
     const bool hasOnly = names_option(argc, argv, "fa-files", only);
     names_option(argc, argv, "fa-files-exclude", except);
-    if (!hasOnly && except.empty()) return;
+    std::size_t part = 0, parts = 0;
+    const bool hasPart = part_option(argc, argv, part, parts);
+    if (!hasOnly && except.empty() && !hasPart) return;
     bool anyOnly = false;
     std::set<std::string> seen;
+    if (hasPart) {
+        std::set<std::string> left;
+        for (const auto& tc : doctest::detail::getRegisteredTests()) {
+            const std::string base = base_name_of(tc.m_file.c_str());
+            if ((!hasOnly || only.count(base)) && !except.count(base)) left.insert(base);
+        }
+        std::size_t i = 0;
+        for (const std::string& base : left)
+            if (i++ % parts != part - 1) except.insert(base);
+    }
     for (const auto& tc : doctest::detail::getRegisteredTests()) {
         const std::string file = tc.m_file.c_str();
         if (!seen.insert(file).second) continue;
-        const std::size_t slash = file.find_last_of("/\\");
-        const std::string base = lower_ascii(slash == std::string::npos ? file : file.substr(slash + 1));
+        const std::string base = base_name_of(file);
         if (only.count(base)) {
             context.addFilter("source-file", filter_of(file).c_str());
             anyOnly = true;
