@@ -159,3 +159,41 @@ TEST_CASE("world canvas render: a curved canvas brings its sides towards the vie
     CHECK(is_red(curved.pixel(100, 40)));
     CHECK_FALSE(is_red(curved.pixel(160, 40)));
 }
+
+TEST_CASE("world canvas render: from far away the stripes of a canvas blend through its mip levels") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w, {0, 0, 4});  // the 800 pixels of the canvas are 31 wide on screen: 25 texels a pixel
+    const Entity c = make(w, "canvas");
+    w.add<WorldCanvas>(c);
+    for (int i = 0; i < 100; ++i) {  // 4 red pixels, 4 black ones
+        const Entity p = make(w, ("stripe" + std::to_string(i)).c_str());
+        w.set_parent(p, c);
+        Panel& box = w.add<Panel>(p);
+        box.pivot = {0, 0.5f};
+        box.anchor = {float(i * 8) / 800.0f, 0.5f};
+        box.size = {4, 600};
+        box.color = kRed;
+    }
+    for (int i = 100; i < 200; ++i) {
+        const Entity p = make(w, ("gap" + std::to_string(i)).c_str());
+        w.set_parent(p, c);
+        Panel& box = w.add<Panel>(p);
+        box.pivot = {0, 0.5f};
+        box.anchor = {float((i - 100) * 8 + 4) / 800.0f, 0.5f};
+        box.size = {4, 600};
+        box.color = Color{0, 0, 0, 1};
+    }
+    const Image img = g.render(w);
+    // Without the levels the sampler would pick single texels, red or black, and they would crawl as the eyes move.
+    float low = 1.0f, high = 0.0f;
+    for (int x = 150; x <= 170; ++x) {
+        low = std::min(low, img.pixel(x, 90).r);
+        high = std::max(high, img.pixel(x, 90).r);
+    }
+    MESSAGE("red from " << low << " to " << high);
+    CHECK(low > 0.3f);
+    CHECK(high < 0.7f);
+    CHECK(high - low < 0.15f);
+}

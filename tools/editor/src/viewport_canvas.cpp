@@ -144,12 +144,12 @@ bool Editor::canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
             side = std::round(side * 1000.0f) / 1000.0f;
             if (next.x != d.last.x || next.y != d.last.y) {
                 std::string err;
-                const CommandResult res = edit_command(
-                    d.key, "scene.set_component",
-                    Json::object({{"id", d.id},
-                                  {"component", "WorldCanvas"},
-                                  {"fields", Json::object({{"size", Json::array({next.x, next.y})}})}}),
-                    &err);
+                const CommandResult res =
+                    edit_command(d.key, "scene.set_component",
+                                 Json::object({{"id", d.id},
+                                               {"component", "WorldCanvas"},
+                                               {"fields", Json::object({{"size", Json::array({next.x, next.y})}})}}),
+                                 &err);
                 if (!res.ok) {
                     notify("Could not resize the canvas: " + err, 2);
                     d.active = false;
