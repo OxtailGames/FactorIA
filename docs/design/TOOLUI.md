@@ -128,7 +128,8 @@ The rules that matter:
 ### Scroll areas
 
 `scroll` set to `Y`, `X` or `Both`: the content may be longer than the area, which clips it. A column of fixed rows in a
-scroll area declares every row; a list that only declares the rows on screen comes with the list widgets.
+scroll area declares every row; a list that only declares the rows on screen comes with the list widgets. An area with
+`ownScroll` is moved only by code: it has no bar and the wheel goes past it (the views of many rows).
 
 ### Overlays
 
@@ -215,7 +216,10 @@ the id before the node is declared. After an action the window is built once mor
   whatever is closed meanwhile. A gesture that began on nothing is all the host's; one the interface took never is.
 - A second press within 0.5 s and 4 units of a click on the same node is a double click.
 - A `drag` node drags once the pointer is 4 units from the press; it is not clicked then. Escape, a lost pointer or a
-  window that loses the keyboard cancel the drag (`dragCancelled`).
+  window that loses the keyboard cancel the drag (`dragCancelled`). With `dragUp` the drag that starts on a node is
+  that of the nearest node above it with `drag` (a row's is its list's, which stays when the row scrolls out).
+  `Response::modifiers` says which were held at the click. Dragging data to another part of the window is in
+  [TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md), "Drag and drop".
 - The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
 - The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
   to the next, up to an overlay. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
