@@ -40,6 +40,7 @@ private:
     int width_ = 0, height_ = 0;
     std::vector<real_depth::NativeImage> images_;
     u64 serial_ = 0;
+    bool warnedUnsound_ = false;  // an image that cannot be used is told once
 };
 
 }  // namespace fa::xr

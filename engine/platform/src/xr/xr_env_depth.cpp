@@ -150,9 +150,15 @@ void SessionDepth::update(Runtime& rt, XrSession session, XrSpace origin, XrTime
         give_up(rt, binding, rt.failure("xrAcquireEnvironmentDepthImageMETA", r).message);
         return;
     }
-    if (image.swapchainIndex >= images_.size() || !std::isfinite(image.nearZ) || !(image.nearZ > 0.0f)) return;
-    for (const XrEnvironmentDepthImageViewMETA& view : image.views)
-        if (!usable(view.fov)) return;
+    const bool sound = image.swapchainIndex < images_.size() && std::isfinite(image.nearZ) && image.nearZ > 0.0f &&
+                       usable(image.views[0].fov) && usable(image.views[1].fov);
+    if (!sound) {
+        if (!warnedUnsound_)
+            FA_WARN("xr", "the headset gave a depth image of the surroundings with an impossible index, near distance "
+                          "or field of view: images like it are left out, and the room's surfaces hide instead");
+        warnedUnsound_ = true;
+        return;
+    }
     auto picture = std::make_shared<real_depth::Picture>();
     picture->width = width_;
     picture->height = height_;
