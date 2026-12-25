@@ -143,7 +143,7 @@ struct SessionOptions {
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // From prepare(): start() takes its runtime instead of opening another one.
     std::shared_ptr<PreparedRuntime> prepared;
-    // Of a browser's headset (docs/XR.md, "In the browser"); a native session reads none of it.
+    // Of a browser's headset (docs/XR.md, "On the web"); a native session reads none of it.
     struct Page {
         bool augmented = false;                      // "immersive-ar" instead of "immersive-vr"
         std::string buttonText = "Enter VR";         // of the page's button, already translated

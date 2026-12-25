@@ -3042,7 +3042,7 @@ constexpr const char* kSchemaText =
             "xr": {
               "type": "object",
               "additionalProperties": false,
-              "description": "The headset session of the web player (docs/XR.md, \"In the browser\"). A browser enters it only from a click: the page shows a button for it when the game asks for a headset (xr.start, or the xr.start command) and the browser has one.",
+              "description": "The headset session of the web player (docs/XR.md, \"On the web\"). A browser enters it only from a click: the page shows a button for it when the game asks for a headset (xr.start, or the xr.start command) and the browser has one.",
               "properties": {
                 "mode": {
                   "type": "string",

@@ -2416,6 +2416,64 @@
                 "description": "An origin: \"https://itch.io\", or with a wildcard \"https://*.itch.zone\". No path."
               },
               "description": "Origins that may show the game in an iframe; written as the frame-ancestors of the host headers the export generates (Netlify and Cloudflare Pages _headers, vercel.json). Default: empty, only the page's own origin."
+            },
+            "xr": {
+              "type": "object",
+              "additionalProperties": false,
+              "description": "The headset session of the web player (docs/XR.md, \"On the web\"). A browser enters it only from a click: the page shows a button for it when the game asks for a headset (xr.start, or the xr.start command) and the browser has one.",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "vr",
+                    "ar"
+                  ],
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": immersive-ar, the game drawn over what the headset or phone sees."
+                },
+                "button": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "The page's button.",
+                  "properties": {
+                    "text": {
+                      "type": "string",
+                      "description": "Its words. Default: \"Enter VR\", or \"Enter AR\"."
+                    },
+                    "key": {
+                      "type": "string",
+                      "description": "A key of the project's translations for its words; it wins over text when it is translated."
+                    },
+                    "color": {
+                      "type": "string",
+                      "description": "CSS colour of its words. Default \"#ffffff\"."
+                    },
+                    "background": {
+                      "type": "string",
+                      "description": "CSS colour behind them. Default \"#000000c0\"."
+                    },
+                    "position": {
+                      "type": "string",
+                      "enum": [
+                        "bottom",
+                        "center"
+                      ],
+                      "description": "Where on the page it is. Default \"bottom\"."
+                    }
+                  }
+                },
+                "framebufferScale": {
+                  "type": "number",
+                  "minimum": 0.25,
+                  "maximum": 2,
+                  "description": "Times the image size the browser recommends; less is faster. Default 1."
+                },
+                "foveation": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1,
+                  "description": "Fixed foveation: how much resolution the edges of each eye lose, where the browser can. Default: the browser's own."
+                }
+              }
             }
           }
         },
