@@ -71,11 +71,11 @@ struct PermissionGame {
     }
 };
 
-#define PERMISSION_INIT(engine, game)                                    \
-    Engine engine;                                                       \
-    do {                                                                 \
-        std::string err;                                                 \
-        REQUIRE_MESSAGE(engine.init(game.config(), nullptr, &err), err); \
+#define PERMISSION_INIT(engine, game)                                                                                  \
+    Engine engine;                                                                                                     \
+    do {                                                                                                               \
+        std::string err;                                                                                               \
+        REQUIRE_MESSAGE(engine.init(game.config(), nullptr, &err), err);                                               \
     } while (false)
 
 Json call(Engine& e, const char* command, const Json& args = Json::object()) {
@@ -94,9 +94,7 @@ Json js(Engine& e, const std::string& code) {
     return r.value();
 }
 
-std::string heard(Engine& e) {
-    return js(e, "globalThis.heard.splice(0).sort().join(', ')").get<std::string>();
-}
+std::string heard(Engine& e) { return js(e, "globalThis.heard.splice(0).sort().join(', ')").get<std::string>(); }
 
 std::string permission(Engine& e, const char* feature) {
     return js(e, std::string("game.xr.permission('") + feature + "')").get<std::string>();
@@ -196,8 +194,8 @@ TEST_CASE("xr permissions: a recording keeps what the player answered") {
         e.start_input_recording();
         for (int i = 0; i < 40; ++i) {
             if (i == 5)
-                call(e, "xr.simulate", {{"position", {0, 1.6, 0}}, {"room", "livingRoom"},
-                                        {"permissions", {{"room", "refused"}}}});
+                call(e, "xr.simulate",
+                     {{"position", {0, 1.6, 0}}, {"room", "livingRoom"}, {"permissions", {{"room", "refused"}}}});
             if (i == 20) call(e, "xr.simulate", {{"permissions", {{"room", "granted"}}}});
             e.frame(kDt);
         }

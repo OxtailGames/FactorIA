@@ -2,6 +2,8 @@
 // entities that stand on them, the save data a later run loads them from, and recordings.
 #include <doctest.h>
 
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -34,10 +36,11 @@ export default class Listener extends Behaviour {
 struct AnchorGame {
     stdfs::path dir = fs::make_temp_dir("fa_xr_anchor_test").value();
 
-    AnchorGame() {
-        put("factoria.json", R"({"format":"factoria.project/1","name":"Anchor","id":"com.example.anchor",
+    explicit AnchorGame(bool rewind = false) {
+        put("factoria.json", std::string(R"({"format":"factoria.project/1","name":"Anchor","id":"com.example.anchor",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"physics":{"fixedHz":60},
-              "xr":{"stereo":"auto","anchors":true}})");
+              "xr":{"stereo":"auto","anchors":true})") +
+                                 (rewind ? R"(,"runtime":{"rewind":{"seconds":10}})" : "") + "}");
         put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
             {"id":"player","components":{"Transform":{"position":[10,0,0],"rotation":[0,90,0]},"XROrigin":{}},
              "children":[{"id":"head","components":{"Transform":{"position":[0,1.6,0]},
@@ -248,4 +251,25 @@ TEST_CASE("xr anchors: a recording plays them again with no headset") {
     CHECK(problems.empty());
     CHECK(state_of(e) == "tracked");
     CHECK(call(e, "game.state_hash", {{"perEntity", true}}).dump() == played.dump());
+}
+
+TEST_CASE("xr anchors: a rewind puts back the anchors of that moment") {
+    AnchorGame game(true);
+    ANCHOR_INIT(e, game);
+    headset(e);
+    js(e, "game.xr.anchors.create('poster', {position: [9, 1.5, -2]})");
+    frames(e, 3);
+    for (int i = 0; i < 50; ++i) e.step(1);
+    const std::uint64_t step = e.fixed_step_index();
+    const std::string before = call(e, "game.state_hash").at("hash").get<std::string>();
+    call(e, "xr.simulate", {{"anchors", {{"move", {{"poster", {{"position", {1, 1, -1}}}}}}}}});
+    for (int i = 0; i < 30; ++i) e.step(1);
+    const Vec3 moved = poster(e);
+    CHECK(std::abs(moved.z + 2.0f) > 0.5f);
+    call(e, "play.restore", {{"step", step}});
+    CHECK(call(e, "game.state_hash").at("hash").get<std::string>() == before);
+    CHECK_AT(poster(e), 9, 1.5, -2);
+    CHECK(js(e, "game.xr.anchors.get('poster').position.x").get<double>() == doctest::Approx(9).epsilon(0.001));
+    e.step(1);  // live again: the headset's anchors of now
+    CHECK_AT(poster(e), moved.x, moved.y, moved.z);
 }
