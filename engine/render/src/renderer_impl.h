@@ -194,6 +194,7 @@ struct Renderer::Impl {
     gpu::SwapchainDesc windowDesc;
     bool windowManaged = false;       // init made the device's own swapchain on a native window (D3D12, Vulkan)
     bool windowRemakeFailed = false;  // create_swapchain on the window's new surface failed (logged once per window)
+    bool windowHeld = false;          // set_window_held: present() shows nothing
     std::unique_ptr<Assets> assets;
     Compute* compute =
         nullptr;  // the renderer's Compute (set at init): the buffers a mesh material with "buffers" reads

@@ -112,7 +112,9 @@ static EGLBoolean fa_egl_make_current(EGLDisplay display, EGLSurface draw, EGLSu
     return fa_egl_handover_make_current(&fa_egl, (void*)display, (void*)draw, (void*)read, (void*)context) ? EGL_TRUE
                                                                                                            : EGL_FALSE;
 }
+static bool fa_egl_swap_held = false;  // a headset paces the frames: fa_sapp_android_hold_swap
 static EGLBoolean fa_egl_swap_buffers(EGLDisplay display, EGLSurface surface) {
+    if (fa_egl_swap_held) return EGL_TRUE;  // a swap could wait for the flat window's display
     return fa_egl_handover_swap_buffers(&fa_egl, (void*)display, (void*)surface) ? EGL_TRUE : EGL_FALSE;
 }
 static EGLBoolean fa_egl_query_surface(EGLDisplay display, EGLSurface surface, EGLint attribute, EGLint* value) {
@@ -882,6 +884,29 @@ void fa_sapp_gl_surface_discard(void) {
 int fa_sapp_gl_surface_state(void) { return fa_egl.state; }
 void fa_sapp_gl_surface_set_window_listener(void (*listener)(void* window, void* user), void* user) {
     fa_egl_handover_set_listener(&fa_egl, listener, user);
+}
+bool fa_sapp_android_window_state(bool* resumed, bool* focused, bool* surface) {
+    if (!_sapp.valid || _sapp.android.is_thread_stopping || _sapp.android.context == EGL_NO_CONTEXT) return false;
+    *resumed = _sapp.android.has_resumed;
+    *focused = _sapp.android.has_focus;
+    *surface = _sapp.android.surface != EGL_NO_SURFACE;
+    return true;
+}
+void fa_sapp_android_hold_swap(bool held) { fa_egl_swap_held = held; }
+bool fa_sapp_android_make_current(void) {
+    // sokol_app unbinds the context when the window goes; it binds it again itself on the next window.
+    if (eglGetCurrentContext() == _sapp.android.context) return true;
+    EGLSurface surface = _sapp.android.surface;
+    if (surface == EGL_NO_SURFACE) {
+        static EGLSurface pixel = EGL_NO_SURFACE;  // goes with the display, at sokol_app's shutdown
+        if (pixel == EGL_NO_SURFACE) {
+            void* made = fa_egl_op_create_pbuffer(NULL, (void*)_sapp.android.display, (void*)_sapp.android.config);
+            pixel = made ? (EGLSurface)made : EGL_NO_SURFACE;
+        }
+        surface = pixel;
+        if (surface == EGL_NO_SURFACE && !fa_egl_op_surfaceless(NULL, (void*)_sapp.android.display)) return false;
+    }
+    return eglMakeCurrent(_sapp.android.display, surface, surface, _sapp.android.context) == EGL_TRUE;
 }
 #else
 bool fa_sapp_gl_surface_release(char* err, size_t errLen) {

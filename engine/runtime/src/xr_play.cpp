@@ -1083,6 +1083,11 @@ void Engine::Impl::xr_after_runtime() {
     app_set_minimised_wait(!paced);
     // A D3D12 or Vulkan window has a swapchain of its own, out of app_set_vsync's reach.
     if (windowClaimed && renderer) renderer->set_window_vsync(!paced && app_vsync());
+    // Android: the loop and the flat window are sokol_app's, and a session needs other things of them.
+    const bool held = app_set_headset_frames(!xrPlay || xrPlay->simulated() ? HeadsetFrames::Off
+                                             : paced                        ? HeadsetFrames::Pacing
+                                                                            : HeadsetFrames::Waiting);
+    if (renderer) renderer->set_window_held(held);
 }
 
 void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
