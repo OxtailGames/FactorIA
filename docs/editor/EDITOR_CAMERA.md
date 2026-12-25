@@ -24,7 +24,10 @@ free camera on, starting from what is on screen.
 | F | Frame the selection, with its children (nothing selected: the whole scene) |
 
 The voxel, tilemap, terrain, spline and level tools use Alt themselves, so with one of them on Alt + drag does not orbit.
-Text being typed, an open popup and a drag of a gizmo or a tool come before the camera.
+An open popup and a drag of a gizmo or a tool come before the camera. A drag of the camera takes the keyboard from a text
+field being typed in (Space + left drag does not start then: the space is text).
+
+A perspective free view has the game camera's `fov`, as it changes, and reaches at least as far as its `farPlane`.
 
 **Trackpad.** The editor cannot tell a trackpad from a wheel, so **View > Two-finger scroll pans (trackpad)** says which
 you have: with it on, two fingers pan and Ctrl (or Cmd) + scroll zooms. A pinch gesture does nothing. This setting is
@@ -43,14 +46,22 @@ Selection, the marquee, the gizmos, the overlays and the tools work through whic
 on a flat picture (tilemap, bones) need it head on: the game's 2D camera, or an orthographic view looking along -Z
 (Front). With split screen the free view is one view over the whole picture.
 
+Meshes and billboard sprites are clicked, marqueed and outlined through any view, orthographic ones included. Where a
+view head on (Front, or the game's 2D camera) has 2D and 3D things under the pointer, a click takes what is drawn flat
+first (the HUD, then sprites, tiles, shapes and text, which are painted over the meshes), then the nearest mesh or
+billboard, then what draws nothing. In a 3D scene an empty, a light or a camera is not clicked in the viewport: pick it
+in the Hierarchy.
+
 **Play, paused too, always shows the game's camera.** Stop gives the free camera back where it was. Screenshots
-(the toolbar's button, `game.screenshot`, thumbnails, play marks) use the game's camera too. With a headset the free
-camera does not apply.
+(the toolbar's button, `game.screenshot`, thumbnails, play marks) use the game's camera too; one taken while the free
+camera is on, or with `view`, starts over in the next frame what is kept from frame to frame (automatic exposure,
+temporal antialiasing, LOD fades). With a headset the free camera does not apply.
 
 ## Put game camera here
 
 Moves the game's camera (the first one the scene draws with) to where you are looking, as **one Undo step**: its position
-and rotation, and its `orthoSize` or `fov` when the view shows another one. A camera under a parent ends up at the same
+and rotation, and an orthographic camera's `orthoSize` when the view shows another one (`fov` is never written: the free
+view uses the game camera's). A camera under a parent ends up at the same
 place in the scene. The view must be of the camera's kind: Front, Side or Top (or any orthographic view) for an
 orthographic camera, Perspective for a perspective one; otherwise a message says which to choose. A camera with a
 `FollowCamera` goes back to its target when the game plays, and the editor says so. A scene with no camera gets a message

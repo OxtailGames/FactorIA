@@ -16,7 +16,15 @@ frame.
   game's first camera.
 - `Renderer::begin_capture_view` / `end_capture_view` (`Engine::set_capture_view`) is for a picture asked between two
   frames; the view held by `set_view` is not drawn in it. An engine capture never draws the editor's view.
-- A headset session ignores both.
+- A headset session ignores the view held by `set_view`: the headset is the point of view. A capture with a view is
+  drawn flat, without the two eyes, from that view.
+
+## A change of point of view is a cut
+
+What a frame keeps for the next one belongs to one point of view, so the renderer starts it over when the point of view
+changes (or `ViewCamera::cut` does): automatic exposure, temporal antialiasing, LOD fades, the persistence of
+`render.screen`. That includes the game's own: the frame after a capture with a view, or after any capture while
+`set_view` holds one, starts them over. This is accepted: a history per point of view would double that memory.
 
 ## Two sets of questions
 
