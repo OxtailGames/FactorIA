@@ -523,7 +523,8 @@ exported build carries the hash of the folder it was made from, so it joins the 
 
 - **Who presses.** `input.player(n)` reads player `n` on every machine (the host is 0; `net.localPeer` is yours).
   Every key, pad and finger of a machine is its player's, whatever device or scheme `use` gave it. `input.down(...)`
-  without a player is true when anybody presses; the pointer is player 0's.
+  without a player is true when anybody presses; the pointer, its position and its mouse buttons, is player 0's, so
+  the widgets of a match answer to the host's clicks and touches (another player's reach the game as a command).
 - **What only this machine knows** (a click on a menu, a drag) becomes the game's as a command:
 
 ```js fragment
@@ -539,8 +540,8 @@ game.on("netCommand", ({ player, name, args }) => this.order(player, args));   /
   `suspend`, `blur`, `focus`, Back and gamepads, and the answers of stores and promises they wait for. There, change
   settings (bindings, the cursor, sound) or entities tagged `local`, and send anything else with `net.command`; the log
   warns once when such a handler adds or changes entities during a match (a value assigned to a field is not seen). A
-  rebind made by a button's handler happens on every machine, since every machine sees the press: there, do it only if
-  the player who pressed is this one.
+  rebind made by a button's handler happens on every machine, since every machine sees the host's press: there, do it
+  only if `net.localPeer` is the player it is for.
 - **Events.** `netStart ({ player })` in the first step and `netLeft ({ peer })` when a player is gone (its input reads
   nothing from then on) happen on every machine in the same step. `netLagging ({ player })` (the match waits for one)
   and `netDesync ({ reason })` happen on this machine only, as `netSample` does: show them, do not change the world,
@@ -560,10 +561,10 @@ A step computes **only** from the scene, the entities' fields, what the scripts 
 - Inside a step every machine has **one screen**: `screen.size` is the project's `display` size, with no safe area, at
   `ui.textScale` 1 and the project's `ui.scale`; the language is the project's default one (write visible text with
   `textKey`, which each machine draws in its own, not with `i18n.t` kept in a field); `game.device` reads as in a
-  headless run, `game.accessibility` its defaults and `i18n.systemLanguages` is empty. Each machine still draws for its
-  own window, and a press on a button it draws is a press on that button in the step; a pointer anywhere else is where
-  it is relative to the middle of the screen. A setting a step changes (`ui.textScale = 2` in a button's handler) is
-  applied on every machine.
+  headless run, `game.accessibility` its defaults and `i18n.systemLanguages` is empty. The host still draws for its
+  own window, and its press on a button it draws is a press on that button in the step; a pointer anywhere else is
+  where it is relative to the middle of the screen. A setting a step changes (`ui.textScale = 2` in a button's handler)
+  is applied on every machine.
 - What the graphics preset lowers is only drawn: a `Crowd` has all its agents on every machine.
 - Nothing else of one machine may move the game: `storage`, `game.graphics.preset()`, `game.platform`, the window, what
   is loaded so far. Music and sound are each machine's own: `music.status()`, `isPlaying` and the events of a sound that
