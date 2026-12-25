@@ -18,7 +18,7 @@ using namespace metal;
 struct Params {
     float engineNear, engineFar, nearZ, farZ;
     float flatDistance;
-    uint decode, mixed, hasDepth, slice;
+    uint decode, mixed, covered, hasDepth, slice;
 };
 struct VertexOut {
     float4 position [[position]];
@@ -48,19 +48,29 @@ fragment FragmentOut fa_eye_fs(VertexOut in [[stage_in]], constant Params& p [[b
     constexpr sampler smooth(filter::linear, address::clamp_to_edge);
     constexpr sampler exact(filter::nearest, address::clamp_to_edge);
     FragmentOut out;
-    float3 c = color.sample(smooth, in.uv).rgb;
-    if (p.decode != 0) c = fa_linear(c);
+    const float4 from = color.sample(smooth, in.uv);
+    // Only a picture that says so is read for its alpha: an opaque one may hold anything there.
+    const float a = p.covered != 0 ? from.a : 1.0;
+    float3 c = from.rgb;
+    if (p.covered != 0 && a <= 0.0 && all(c <= float3(0.0))) {
+        out.color = float4(0.0);
+        out.depth = 0.0;
+        return out;
+    }
+    // The colour is premultiplied by the coverage, the sRGB curve applies to what is under it.
+    if (p.decode != 0) c = a > 0.0 && a < 1.0 ? fa_linear(saturate(c / a)) * a : fa_linear(c);
     float distance = p.flatDistance;
     if (p.hasDepth != 0) {
         const float d = depth.sample(exact, in.uv).r;  // R32Float, the engine's window depth
         if (d >= 1.0) {
-            out.color = p.mixed != 0 ? float4(0.0) : float4(c, 1.0);
-            out.depth = 0.0;
+            out.color = float4(c, a);
+            // Over the room, the compositor is told of a point very far rather than of none.
+            out.depth = p.mixed != 0 ? 1e-5 : 0.0;
             return out;
         }
         distance = p.engineNear * p.engineFar / (p.engineFar - d * (p.engineFar - p.engineNear));
     }
-    out.color = float4(c, 1.0);
+    out.color = float4(c, a);
     out.depth = saturate(p.nearZ * (p.farZ - distance) / (distance * (p.farZ - p.nearZ)));
     return out;
 }
@@ -69,7 +79,7 @@ fragment FragmentOut fa_eye_fs(VertexOut in [[stage_in]], constant Params& p [[b
 struct Params {
     float engineNear, engineFar, nearZ, farZ;
     float flatDistance;
-    u32 decode, mixed, hasDepth, slice;
+    u32 decode, mixed, covered, hasDepth, slice;
 };
 
 bool srgb_format(MTLPixelFormat format) {
@@ -169,6 +179,7 @@ bool Copier::encode(void* commandBuffer, const Targets& targets, const EyeImages
             params.flatDistance = kFlatDistance;
             params.decode = srgb_format(picture.pixelFormat) ? 0u : 1u;
             params.mixed = targets.mixed ? 1u : 0u;
+            params.covered = targets.mixed && images.covered ? 1u : 0u;
             params.hasDepth = sceneDepth != nil && images.farZ > images.nearZ && images.nearZ > 0.0f ? 1u : 0u;
             params.slice = layered ? view.slice : 0u;
             [encoder setRenderPipelineState:impl_->pipeline];

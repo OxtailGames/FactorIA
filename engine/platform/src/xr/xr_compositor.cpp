@@ -189,6 +189,7 @@ public:
             FrameData unused;
             (void)latch(serial, unused);
         }
+        images_.covered = seeThrough_;
         if (drawable_) host_->present(images_);
         frameOpen_ = drawable_ = false;
         images_ = {};
@@ -200,6 +201,8 @@ public:
     }
     void stop_haptics(Hand hand) override { host_->stop_haptics(hand); }
 
+    // In a mixed space the room shows through the picture's coverage, so it is read only while the game sees through.
+    void set_passthrough(bool on) override { seeThrough_ = on && host_->mixed(); }
     void set_room_wanted(bool on) override {
         roomWanted_ = on;
         if (on && open_) host_->start(Sense::Room);
@@ -304,7 +307,7 @@ private:
         forget_input();
         if (vision::AnchorPlatform* platform = host_->anchor_platform()) anchors_.end(*platform);
         anchorAsks_.clear();
-        roomWanted_ = lightWanted_ = false;
+        roomWanted_ = lightWanted_ = seeThrough_ = false;
         host_->stop_tracking();
     }
 
@@ -327,6 +330,7 @@ private:
     vision::Anchors anchors_;
     std::vector<anchors::Request> anchorAsks_;  // until the player has answered
     bool roomWanted_ = false, lightWanted_ = false;
+    bool seeThrough_ = false;
 };
 
 }  // namespace

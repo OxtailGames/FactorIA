@@ -738,3 +738,5 @@ file: xr_permission_tests.cpp
 # xr_real_depth_tests.cpp, xr_compositor_play_tests.cpp: the measured depth of the room and the Apple headset's frames, Feature::XR
 file: xr_real_depth_tests.cpp
 file: xr_compositor_play_tests.cpp
+# xr_vision_play_tests.cpp: the Apple headset's pinch over the interaction kit, Feature::XR
+file: xr_vision_play_tests.cpp

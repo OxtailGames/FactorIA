@@ -88,6 +88,9 @@ struct EyeImages {
     // R32F: window depth 0 (at nearZ) to 1 (at farZ), 1 where nothing opaque was drawn. Null: the depth was not kept.
     std::array<const void*, 2> depth{};
     float nearZ = 0, farZ = 0;  // metres
+    // The colour's alpha is how much the picture covers of the room, the colour premultiplied by it (a frame that sees
+    // through; the session says it, not the renderer). Otherwise the picture covers everything and its alpha is not read.
+    bool covered = false;
 };
 
 // The room the player marked, centred on the stage origin, in metres.

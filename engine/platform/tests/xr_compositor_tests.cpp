@@ -360,6 +360,18 @@ TEST_CASE("compositor: the room, the light and the anchors wait for the player's
     s.session.poll();
     CHECK(s.session.info().passthrough == "alphaBlend");
     CHECK(s.session.info().blendMode == "alphaBlend");
+    // The room is behind a picture only while the game sees through: then its alpha is its coverage.
+    for (const bool on : {true, false}) {
+        s.session.set_passthrough(on);
+        xr::Frame frame = s.session.begin_frame();
+        REQUIRE(frame);
+        REQUIRE(s.session.latch(frame));
+        xr::EyeImages images;
+        images.color = {&frame, &frame};
+        s.session.submit(frame, images);
+        REQUIRE(frame.end());
+        CHECK(s.host->shown.covered == on);
+    }
 
     CHECK(s.session.access(xr::Need::Room) == xr::Access::NotAsked);
     CHECK_FALSE(s.session.room());

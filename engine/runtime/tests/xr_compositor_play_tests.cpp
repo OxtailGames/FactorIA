@@ -144,7 +144,7 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
         {"mixed", "", true, true},
         {"full: auto keeps no depth that nothing draws", "", false, false},
         {"mixed without depth", R"(,"depthLayer":"off")", true, false},
-        // The room shows by depth here: a rig that asks to see it by the eyes' coverage is drawn as any other.
+        // The one that shows the room: its rig asks for it behind the scene.
         {"mixed, a passthrough rig", "", true, true, R"(,"background":"passthrough")"},
     };
     for (const Case& c : cases) {
@@ -164,8 +164,11 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
 
         const auto info = e.commands().call("xr.info", Json::object());
         REQUIRE_MESSAGE(info.ok, info.error.dump());
-        CHECK(info.result["passthrough"]["available"] == false);
-        CHECK(info.result["passthrough"]["on"] == false);
+        // A mixed space shows the room by the picture's coverage, so it can only for a game that asks for it.
+        const bool through = c.room && *c.origin != '\0';
+        CHECK(info.result["passthrough"]["available"] == c.room);
+        CHECK(info.result["passthrough"]["on"] == through);
+        CHECK(host.shown.covered == through);
         CHECK(host.presents >= 6);
         REQUIRE(host.shown.color[0] != nullptr);
         REQUIRE(host.shown.color[1] != nullptr);
@@ -198,10 +201,13 @@ TEST_CASE("xr compositor: the host is given both eyes and their depth, drawn fro
             CHECK(seen.green > 50);
             std::size_t covered = 0;
             for (std::size_t i = 0; i < std::size_t(kEye) * kEye; ++i) covered += picture.rgba[i * 4 + 3] == 255;
-            CHECK(covered == std::size_t(kEye) * kEye);  // no coverage cut out as well
+            if (through)
+                CHECK(covered + 1000 < std::size_t(kEye) * kEye);  // the room shows where nothing was drawn
+            else
+                CHECK(covered == std::size_t(kEye) * kEye);
             if (!c.depth) continue;
             CHECK(seen.greenNear * 20 > seen.green * 19);  // the screen UI is not left to the room
-            CHECK(seen.empty > 1000);                      // which shows where nothing was drawn
+            CHECK(seen.empty > 1000);                      // where nothing opaque was drawn
         }
     }
 }

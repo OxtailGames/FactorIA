@@ -62,6 +62,7 @@ struct Read {
 
 struct Case {
     bool layered = false, mixed = false, depth = true, picture = true;
+    bool covered = false;  // the alpha is the coverage: 255 in the top left, 128 under it, 0 where nothing is drawn
 };
 
 std::array<Read, 2> run(id<MTLDevice> device, id<MTLCommandQueue> queue, eye_copy::Copier& copier, const Case& c) {
@@ -71,7 +72,12 @@ std::array<Read, 2> run(id<MTLDevice> device, id<MTLCommandQueue> queue, eye_cop
         std::vector<float> d;
         for (int y = 0; y < kSide; ++y)
             for (int x = 0; x < kSide; ++x) {
-                const std::array<u8, 4> p = pixel_of(eye, y);
+                std::array<u8, 4> p = pixel_of(eye, y);
+                if (c.covered) {
+                    const int a = x >= kSide / 2 ? 0 : y < kSide / 2 ? 255 : 128;
+                    for (int i = 0; i < 3; ++i) p[static_cast<std::size_t>(i)] = static_cast<u8>(p[i] * a / 255);
+                    p[3] = static_cast<u8>(a);
+                }
                 rgba.insert(rgba.end(), p.begin(), p.end());
                 d.push_back(x < kSide / 2 ? kDrawn : 1.0f);  // the right half: nothing drawn
             }
@@ -98,6 +104,7 @@ std::array<Read, 2> run(id<MTLDevice> device, id<MTLCommandQueue> queue, eye_cop
         if (c.picture) images.color[i] = (__bridge const void*)pictures[i];
         if (c.picture && c.depth) images.depth[i] = (__bridge const void*)depths[i];
     }
+    images.covered = c.covered;
     images.nearZ = kEngineNear;
     images.farZ = kEngineFar;
 
@@ -174,7 +181,7 @@ TEST_CASE("eye copy: colour, the room's alpha and the compositor's depth, in sli
                         const u8* bgra = &eyes[static_cast<std::size_t>(eye)].color[at * 4];
                         const float z = eyes[static_cast<std::size_t>(eye)].depth[at];
                         const bool nothing = x >= kSide / 2;  // where the engine drew nothing
-                        const bool room = c.mixed && (!c.picture || (c.depth && nothing));
+                        const bool room = c.mixed && !c.picture;
                         const bool black = room || !c.picture;
                         const std::array<u8, 4> p = pixel_of(eye, y);
                         // The picture's display values come back the same through linear light and the sRGB target.
@@ -182,10 +189,45 @@ TEST_CASE("eye copy: colour, the room's alpha and the compositor's depth, in sli
                         CHECK(std::abs(int(bgra[1]) - (black ? 0 : int(p[1]))) <= 1);
                         CHECK(std::abs(int(bgra[0]) - (black ? 0 : int(p[2]))) <= 1);
                         CHECK(int(bgra[3]) == (room ? 0 : 255));
-                        const float expected = !c.picture ? 0.0f : !c.depth ? flat : nothing ? 0.0f : drawn;
+                        const float far = c.mixed ? 1e-5f : 0.0f;
+                        const float expected = !c.picture ? 0.0f : !c.depth ? flat : nothing ? far : drawn;
                         CHECK(z == doctest::Approx(expected).epsilon(0.001));
                     }
             }
         }
+    }
+}
+
+TEST_CASE("eye copy: in a mixed immersion a covered picture's alpha is what it covers of the room") {
+    @autoreleasepool {
+        id<MTLDevice> device = MTLCreateSystemDefaultDevice();
+        if (!device) return;
+        id<MTLCommandQueue> queue = [device newCommandQueue];
+        eye_copy::Copier copier((__bridge void*)device);
+        for (const bool depth : {true, false}) {
+            CAPTURE(depth);
+            Case c;
+            c.mixed = c.covered = true;
+            c.depth = depth;
+            const std::array<Read, 2> eyes = run(device, queue, copier, c);
+            const Read& left = eyes[0];
+            const std::size_t solid = 1 * kSide + 1, half = (kSide - 2) * kSide + 1, none = 1 * kSide + kSide - 2;
+            CHECK(int(left.color[solid * 4 + 3]) == 255);
+            CHECK(std::abs(int(left.color[solid * 4 + 2]) - 188) <= 1);
+            // Half covered: the display value under the coverage is made linear, then covered again.
+            CHECK(std::abs(int(left.color[half * 4 + 3]) - 128) <= 1);
+            const double under = (50.0 * 255.0 / 128.0) / 255.0;
+            const double covered = std::pow((under + 0.055) / 1.055, 2.4) * 128.0 / 255.0;
+            const double stored = 1.055 * std::pow(covered, 1.0 / 2.4) - 0.055;  // the sRGB target
+            CHECK(std::abs(int(left.color[half * 4 + 2]) - int(std::lround(stored * 255.0))) <= 2);
+            for (int i = 0; i < 4; ++i) CHECK(int(left.color[none * 4 + static_cast<std::size_t>(i)]) == 0);
+            CHECK(left.depth[none] == 0.0f);
+            CHECK(left.depth[solid] > 0.0f);
+        }
+        // A space that is not mixed has no room to show: the alpha is not read.
+        Case c;
+        c.covered = true;
+        const std::array<Read, 2> eyes = run(device, queue, copier, c);
+        CHECK(int(eyes[0].color[(kSide - 2) * kSide * 4 + 4 + 3]) == 255);
     }
 }
