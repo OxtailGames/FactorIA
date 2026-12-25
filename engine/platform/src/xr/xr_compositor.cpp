@@ -163,7 +163,7 @@ public:
         data.displayPeriod = period_;
         data.posesReadTime = host_->now();
         data.shouldRender = true;
-        locate(data, timing.trackable);
+        locate(data, timing.presentation);
         frameOpen_ = true;
         latched_ = drawable_ = false;
         images_ = {};
@@ -187,7 +187,7 @@ public:
         width_ = drawable.width;
         height_ = drawable.height;
         data.posesReadTime = host_->now();
-        locate(data, drawable.trackable != 0 ? drawable.trackable : timing_.trackable);
+        locate(data, drawable.presentation != 0 ? drawable.presentation : timing_.presentation);
         return true;
     }
 

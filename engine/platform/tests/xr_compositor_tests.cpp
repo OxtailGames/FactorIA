@@ -60,7 +60,6 @@ public:
         ++frames;
         timing.presentation = frames * 10'000'000;
         timing.optimalInput = timing.presentation - 5'000'000;
-        timing.trackable = timing.presentation - 1;
         return true;
     }
     void start_update() override { calls.push_back("update"); }
@@ -77,7 +76,7 @@ public:
         }
         drawable.width = 1920;
         drawable.height = 1824;
-        drawable.trackable = frames * 10'000'000 + 7;
+        drawable.presentation = frames * 10'000'000 + 7;
         return true;
     }
     std::optional<Mat4> device_anchor(i64 time) override {
@@ -115,7 +114,7 @@ TEST_CASE("compositor: a session goes to focused, reads the eyes late and shows 
 
     xr::Frame frame = session.begin_frame();
     REQUIRE(frame);
-    CHECK(host.calls == Calls{"next", "update", "anchor 9999999"});
+    CHECK(host.calls == Calls{"next", "update", "anchor 10000000"});
     CHECK(frame.data().shouldRender);
     CHECK(frame.data().head.tracked);
     CHECK(frame.data().eyeCount == 0);  // the views come with the first drawable
@@ -166,7 +165,7 @@ TEST_CASE("compositor: a session goes to focused, reads the eyes late and shows 
     CHECK(frame.data().eyeCount == 2);
     CHECK(frame.data().displayPeriod == 10'000'000);
     REQUIRE(frame.end());
-    CHECK(host.calls == Calls{"next", "update", "anchor 19999999", "updated", "wait 15000000", "submit",
+    CHECK(host.calls == Calls{"next", "update", "anchor 20000000", "updated", "wait 15000000", "submit",
                               "anchor 20000007", "present"});
     CHECK(host.shown.color[0] == nullptr);
 }

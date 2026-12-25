@@ -81,7 +81,6 @@ public:
         optimalInput_ = cp_frame_timing_get_optimal_input_time(predicted);
         timing.presentation = nanoseconds(cp_frame_timing_get_presentation_time(predicted));
         timing.optimalInput = nanoseconds(optimalInput_);
-        timing.trackable = nanoseconds(cp_frame_timing_get_trackable_anchor_time(predicted));
         return true;
     }
 
@@ -116,8 +115,9 @@ public:
             cp_view_texture_map_get_viewport(cp_view_get_view_texture_map(cp_drawable_get_view(drawable_, 0)));
         drawable.width = static_cast<u32>(first.width);
         drawable.height = static_cast<u32>(first.height);
-        drawable.trackable =
-            nanoseconds(cp_frame_timing_get_trackable_anchor_time(cp_drawable_get_frame_timing(drawable_)));
+        // The device anchor is predicted for when the picture is seen (the trackable anchor time is the room's).
+        drawable.presentation =
+            nanoseconds(cp_frame_timing_get_presentation_time(cp_drawable_get_frame_timing(drawable_)));
         return true;
     }
 
@@ -195,7 +195,7 @@ public:
         Drawable drawable;
         if (!start_submission(drawable)) return;
         // Tracking runs only for a session; without one the frame has no pose of its own.
-        if (tracking_) (void)device_anchor(drawable.trackable);
+        if (tracking_) (void)device_anchor(drawable.presentation);
         present(EyeImages{});
     }
 

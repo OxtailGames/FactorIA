@@ -19,9 +19,8 @@ namespace fa::xr::compositor {
 
 // One frame's times, in nanoseconds of the host's clock (Host::now).
 struct Timing {
-    i64 presentation = 0;  // when the frame will be seen
+    i64 presentation = 0;  // when the frame will be seen: the time the device's pose is predicted for
     i64 optimalInput = 0;  // when the newest input is wanted: latch() waits until then
-    i64 trackable = 0;     // the time to predict the device's pose for
 };
 
 struct View {
@@ -34,7 +33,7 @@ struct Drawable {
     u32 viewCount = 0;  // 1 (a simulator: the engine's second eye is the first) or 2
     std::array<View, 2> views{};
     u32 width = 0, height = 0;  // of one view's texture, in pixels
-    i64 trackable = 0;          // 0: Timing::trackable
+    i64 presentation = 0;       // the drawable's own; 0: Timing::presentation
 };
 
 enum class LayerState : u8 {
