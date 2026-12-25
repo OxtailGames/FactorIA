@@ -50,7 +50,7 @@ struct Room {
     Engine engine;
 
     explicit Room(const std::string& entities, const std::string& player = kPlayer,
-                  const std::vector<std::pair<std::string, std::string>>& scripts = {}) {
+                  const std::vector<std::pair<std::string, std::string>>& scripts = {}, bool headset = true) {
         stdfs::create_directories(dir / "scripts");
         for (const auto& [name, text] : scripts) put("scripts/" + name, text);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.hands",
@@ -65,7 +65,7 @@ struct Room {
         c.memoryStorage = true;
         std::string err;
         REQUIRE_MESSAGE(engine.init(c, nullptr, &err), err);
-        hands(R"({"right":{"position":[0.2,1,-0.3]},"left":{"position":[-0.2,1,-0.3]}})");
+        if (headset) hands(R"({"right":{"position":[0.2,1,-0.3]},"left":{"position":[-0.2,1,-0.3]}})");
         frames(2);
     }
     ~Room() {
@@ -607,4 +607,29 @@ TEST_CASE("xr interaction: a wheel is turned, a dial stops on a step, and a scri
     const XRMechanism& dial = room.get<XRMechanism>("dial");
     CHECK(dial.step != 2);
     CHECK(dial.value == doctest::Approx(static_cast<float>(dial.step) / 4.0f).epsilon(0.02));
+}
+
+TEST_CASE("xr interaction: in a flat game the mouse takes a thing with the camera, without any session") {
+    const char* camera = R"({"id":"eye","components":{"Transform":{"position":[0,1,0]},"XRGrabber":{"farGrab":"hold"},
+        "Camera":{"projection":"perspective"}}})";
+    Room room(box("crate", "[0,1,-2]", "[0.3,0.3,0.3]", 1.0f, "{}", R"(,"RigidBody3D":{"mass":1,"gravityScale":0})"),
+              camera, {}, false);
+    const auto mouse = [&](bool left) {
+        room.call("game.input", Json{{"mouse", Json{{"position", Json::array({32, 32})}, {"left", left}}}});
+        room.frames(2);
+    };
+    mouse(false);
+    CHECK(room.get<XRGrabber>("eye").hovered == room.find("crate"));
+    mouse(true);
+    REQUIRE(room.held("eye") == room.find("crate"));
+    // It stays at its distance and follows the camera.
+    for (int i = 1; i <= 60; ++i) {
+        room.world().get<Transform>(room.find("eye"))->position.x = static_cast<float>(i) / 60.0f;
+        room.frames(1);
+    }
+    room.frames(30);
+    CHECK(room.held("eye") == room.find("crate"));
+    CHECK(length(room.where("crate") - Vec3{1.0f, 1.0f, -2.0f}) < 0.1f);
+    mouse(false);
+    CHECK(room.held("eye") == kNullEntity);
 }

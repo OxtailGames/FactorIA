@@ -38,9 +38,9 @@ entity, so do not put the two on one).
 ## Grab
 
 The grip button, a pinch or a fist takes what is within `radius` of the hand, else what the ray points at within
-`distance` and `angle` with nothing in front (a far thing comes to the hand, or with `farGrab: "hold"` is moved from
-where it is). `action` names an input action to use instead; `toggle` takes with one press and lets go with the next,
-for a player who cannot hold a button down. A hand whose pose is lost keeps what it holds.
+`distance` and `angle` with nothing in front (a far thing comes to the hand, or with the grabber's `farGrab: "hold"` is
+moved from where it is). `action` names an input action to use instead; `toggle` takes with one press and lets go with
+the next, for a player who cannot hold a button down. A hand whose pose is lost keeps what it holds.
 
 - A thing with a dynamic `RigidBody3D` is pulled by a limited force and torque (`strength`, `torque`): it stops at
   walls, does not push its holder, a heavy one lags, and one that stays `breakDistance` away from the hand is let go.
@@ -129,7 +129,7 @@ keeps it in the player's storage (`xr.comfort`). Call `game.xr.restoreComfort()`
 
 Put an `XRGrabber` on the camera (or the player): without a headset the left mouse button (or `action`, so a gamepad
 button) takes what the mouse points at; `pointer: "forward"` aims along the entity's -Z, for a gamepad or a first-person
-crosshair. A far thing with `farGrab: "hold"` stays at its distance and follows the camera.
+crosshair. With the grabber's `farGrab: "hold"` a far thing stays at its distance and follows the camera.
 
 ## Testing
 
