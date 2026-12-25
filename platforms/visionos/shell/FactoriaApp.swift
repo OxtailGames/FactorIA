@@ -2,6 +2,7 @@
 // headset an immersive space; Info.plist says which one opens (UIApplicationPreferredDefaultSceneSessionRole). The game
 // itself is the engine's (engine/platform/src/app_visionos.mm, through fa/platform/visionos_shell.h).
 import CompositorServices
+import GameController
 import SwiftUI
 
 struct FactoriaLayerConfiguration: CompositorLayerConfiguration {
@@ -35,7 +36,9 @@ struct FactoriaApp: App {
 
     var body: some Scene {
         WindowGroup {
-            FactoriaGameView().ignoresSafeArea()
+            // Without this the system turns a controller's presses into pinches at whatever the player looks at. Only a
+            // view can declare it; an immersive space's CompositorLayer is not one.
+            FactoriaGameView().ignoresSafeArea().handlesGameControllerEvents(matching: .gamepad)
         }
         .defaultSize(width: CGFloat(fa_visionos_window_width()), height: CGFloat(fa_visionos_window_height()))
         .onChange(of: scenePhase) { _, phase in
