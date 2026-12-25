@@ -740,6 +740,13 @@ void apply_use_params(gpu::CommandList& list, const MaterialProgram& prog, const
 }
 bool declares(const MaterialProgram* prog, int ub) { return !prog || prog->has_ub(ub); }
 
+// Whether a light is a sun that shines, and the direction toward it.
+bool sun_of(const LightData& l, Vec3& toward) {
+    if (l.color.w != 0.0f || l.pos.w != 0.0f || !(l.color.x + l.color.y + l.color.z > 0.0f)) return false;
+    toward = Vec3{l.pos.x, l.pos.y, l.pos.z};  // of a directional light, pos = the direction toward it
+    return true;
+}
+
 // Morph targets in a pass (M108.1): the texel of the header part `part` of `mi` blends by (DrawContext::morph_base), or -1 for its base shape:
 // a lightmapped item (render_scene drops the lightmap of a morphed entity, so only a frame's leftovers). The caller still needs the program
 // of the pass: the engine's morph variant (Gpu::*_morph_ready) or the material's (material_morph_program).
@@ -1308,13 +1315,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     if (draws && fr.cam.postStack) {
         Vec3 sun;
         bool haveSun = false;
-        if (!fr.cam.studio && !ctx.lights.empty()) {
-            const LightData& l = ctx.lights[0];
-            if (l.color.w == 0.0f && l.pos.w == 0.0f && l.color.x + l.color.y + l.color.z > 0.0f) {
-                sun = Vec3{l.pos.x, l.pos.y, l.pos.z};  // pos = the direction toward the light
-                haveSun = true;
-            }
-        }
+        if (!fr.cam.studio && !ctx.lights.empty()) haveSun = sun_of(ctx.lights[0], sun);
         PostPlan& pp = ctx.postPlan;
         pp.fogFx = make_fog_plan(fr.cam, *fr.cam.postStack, fr.linear, haveSun ? &sun : nullptr);
         // fogHeightBase is an absolute height (the +-1e6 cap of make_fog_plan is on that authored value, before this): in local
@@ -3604,7 +3605,8 @@ void Renderer::Impl::upload_instances(DrawContext& ctx) {
 std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& world) {
     if (stereoView->passes == render::StereoPasses::Two) return "xr.stereo is \"twoPass\"";
     if (!gpu.device().features().clipDistance)
-        return "this graphics backend has no one-pass path (OpenGL, GLES3 and WebGL2 draw two passes)";
+        return "this graphics backend has no one-pass path (OpenGL, GLES3, WebGL2 and a Vulkan GPU "
+               "without shaderClipDistance draw two passes)";
     if (!ctx.fr.wantWorld || !ctx.doMainPass) return "the camera draws no world";
     if (ctx.partial || !ctx.clearByLoad) return "the camera does not clear the whole picture";
     if (ctx.doPrepass) return "an effect reads the depth of the scene (a depth prepass is drawn)";
@@ -3613,6 +3615,13 @@ std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& 
         make_underwater_plan(world, stereoFrame->eyes[1], ctx.fr.cam.postStack.get(), ctx.fr.linear, true, &waterCache)
             .any())
         return "an eye is under water (the underwater view reads the depth of the scene)";
+    // The sun can be in the margin of the right eye alone (each eye sees further to its own side), and the job of that eye
+    // gathers no lights in one pass.
+    if (const auto& stack = ctx.fr.cam.postStack; stack && !ctx.fr.cam.studio && !ctx.lights.empty()) {
+        Vec3 sun;
+        if (sun_of(ctx.lights[0], sun) && make_fog_plan(stereoFrame->eyes[1], *stack, ctx.fr.linear, &sun).shafts)
+            return "the sun shafts of an eye read the depth of the scene";
+    }
     if (ctx.xmit.want) return "a glass or water material reads the picture behind it";
     if (count_scene_readers(ctx.gWorld.batches) > 0) return "2D draws read the picture drawn so far (fa_scene_color)";
     if (ctx.doCoverage) return "a sprite outline needs a coverage pass";

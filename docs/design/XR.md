@@ -321,7 +321,7 @@ back to the eye's size, so no effect can read across the seam.
 
 A picture is drawn in two passes, and says why in `renderStats.stereoWhy` and `xr.info`, when `xr.stereo` is
 `twoPass`, the backend has no clip distances, the camera draws no world or does not clear all of the picture, a depth
-prepass is drawn, an eye is under water, a material or a 2D shader reads the picture behind it, a sprite outline needs
+prepass is drawn, an eye is under water or sees the sun of `sunShaftsEnabled`, a material or a 2D shader reads the picture behind it, a sprite outline needs
 a coverage pass, a debug view is on, or the wide image is above the largest texture or cannot be made
 (`Impl::one_pass_block`).
 
