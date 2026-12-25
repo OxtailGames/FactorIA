@@ -823,6 +823,7 @@ bool Session::latch(Frame& frame) {
 }
 
 bool Session::takes_eye_images() const { return backend_ && backend_->takes_eye_images(); }
+bool Session::blends_by_depth() const { return backend_ && backend_->blends_by_depth(); }
 
 void Session::submit(Frame& frame, const EyeImages& images) {
     if (backend_ && frame.serial_ != 0 && frame.backend_.lock() == backend_)

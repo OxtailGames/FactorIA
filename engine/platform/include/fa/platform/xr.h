@@ -247,6 +247,9 @@ public:
     bool latch(Frame& frame);
     // True when the session shows the eyes' pictures the engine hands it (submit) instead of swapchains or a window.
     bool takes_eye_images() const;
+    // True when what the player sees of the pictures handed over is said by their depth: where EyeImages::depth has 1
+    // (nothing drawn) the room shows. Without a depth the pictures cover the whole view.
+    bool blends_by_depth() const;
     // The pictures of the open frame's eyes, before it is ended.
     void submit(Frame& frame, const EyeImages& images);
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in

@@ -192,6 +192,7 @@ public:
     }
 
     bool takes_eye_images() const override { return true; }
+    bool blends_by_depth() const override { return host_->mixed(); }
 
     void submit_eyes(u64 serial, const EyeImages& images) override {
         if (frameOpen_ && serial == serial_) images_ = images;

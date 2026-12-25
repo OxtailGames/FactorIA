@@ -3622,7 +3622,7 @@ constexpr const char* kSchemaText =
               "type": "string",
               "enum": ["full", "mixed"],
               "default": "full",
-              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws nothing that writes depth; it needs xr.depthLayer other than \"off\"."
+              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws no opaque surface and no screen UI; with xr.depthLayer \"off\" the picture covers the whole view and the room is never seen."
             }
           }
         }

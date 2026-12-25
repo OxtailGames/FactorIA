@@ -73,6 +73,7 @@ public:
     void latch();
     // The session shows the eyes the engine hands it instead of swapchains or a window (Session::takes_eye_images).
     bool takes_eye_images() const { return session_ && session_->takes_eye_images(); }
+    bool blends_by_depth() const { return session_ && session_->blends_by_depth(); }  // Session::blends_by_depth
     void submit_eyes(const xr::EyeImages& images);
     bool eye_depth_sent() const { return eyeDepthSent_; }  // the last eyes handed over had their depth
 

@@ -224,8 +224,8 @@ Result<void> export_visionos(const ExportOptions& o, const Project& p, const Mob
         if (immersion == "mixed" && xr.depthLayer == "off")
             report.warnings.push_back(
                 "factoria.json#/export/visionos/immersion is \"mixed\" and #/xr/depthLayer is \"off\": the room is "
-                "shown where nothing wrote depth, so without it the game is hidden behind the room. Set depthLayer to "
-                "\"auto\" or immersion to \"full\"");
+                "shown where the picture's depth says nothing was drawn, so without a depth the game covers the whole "
+                "view and the room is never seen. Set depthLayer to \"auto\" or immersion to \"full\"");
     } else if (immersion == "mixed") {
         report.warnings.push_back(
             "factoria.json#/export/visionos/immersion applies to a game for the headset: xr.start "

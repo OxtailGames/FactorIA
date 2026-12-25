@@ -913,11 +913,13 @@ void Engine::Impl::sync_stereo() {
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
     view.unitsPerMetre = scale;
-    // An operating system's compositor wants the depth too, to move the picture to where the head went.
+    // An operating system's compositor wants the depth too, to move the picture to where the head went; one that puts
+    // the room behind the picture by that depth cannot do with the frames that happen to draw one.
     const bool keepsDepth =
         xrPlay->takes_eye_images() || (xrGraphics && !xrPlay->simulated() && xrGraphics->depth_block().empty());
     if (keepsDepth && project.xr.depthLayer != "off")
-        view.depth = project.xr.depthLayer == "prepass" ? render::EyeDepth::Prepass : render::EyeDepth::IfThere;
+        view.depth = project.xr.depthLayer == "prepass" || xrPlay->blends_by_depth() ? render::EyeDepth::Prepass
+                                                                                     : render::EyeDepth::IfThere;
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;

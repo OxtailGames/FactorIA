@@ -560,4 +560,6 @@ paused (with the engine's suspend and resume events) and ends the process when t
 thread belongs to SwiftUI. A game without a headset opens a window with an `MTKView`.
 
 **What is missing.** Hands and spatial events (look-and-pinch), and the room's planes, meshes and anchors: they plug into
-the backend (`Backend`'s controls and hands) and the host. A mixed space shows the room where nothing wrote depth.
+the backend (`Backend`'s controls and hands) and the host. A mixed space shows the room where the eyes' depth says nothing
+was drawn (`Session::blends_by_depth`, so `Engine::sync_stereo` asks `EyeDepth::Prepass` with `xr.depthLayer` "auto");
+with "off" there is no depth and the picture covers the whole view.

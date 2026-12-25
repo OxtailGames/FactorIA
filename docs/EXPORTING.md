@@ -102,7 +102,8 @@ What it does not have yet, each said by the export when the game asks for it:
 - In an immersive space the hands, look-and-pinch and the room's surfaces and anchors do not reach the game: it is played
   with a game controller. The gaze itself is never readable by an app.
 - In `"mixed"`, what writes no depth (a sky, the screen-space UI, particles, transparent surfaces over nothing) is not
-  seen over the room; with `"depthLayer": "off"` nothing is.
+  seen over the room. With `"xr": {"depthLayer": "off"}` there is no depth at all: the picture covers the whole view and
+  the room is never seen.
 - No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
   on-screen keyboard.
 

@@ -122,6 +122,10 @@ runtime has `XR_KHR_composition_layer_depth`:
   drawn once more, and the eyes take two passes.
 - `"off"` sends none.
 
+In a mixed immersive space of Apple Vision Pro the room is shown where the depth says nothing was drawn, so there
+`"auto"` draws the depth as `"prepass"` does, and `"off"` leaves the room hidden behind a picture that covers the whole
+view ([EXPORTING.md](EXPORTING.md#apple-vision-pro)).
+
 What that depth does not hold (translucent materials, sprites, particles, text, the sky, the panel, a custom material
 that keeps out of the depth prepass) writes none: those pixels carry the depth of the opaque mesh behind them, or of the
 far clip plane where there is none. `xr.info` `depthLayer` says `sent` and, when no depth
