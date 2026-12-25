@@ -5,12 +5,14 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <utility>
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
 #endif
 
 #include "fa/platform/app.h"
+#include "fa/platform/appearance.h"
 #include "fa/platform/webxr.h"
 #include "fa/platform/clipboard.h"
 #include "fa/platform/gamepad.h"
@@ -39,6 +41,8 @@
 #include "ime_android.h"
 #endif
 #include "d3d11_present.h"
+#include "appearance_impl.h"
+#include "frame_loop.h"
 #include "sokol_window.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
@@ -80,6 +84,10 @@ struct AppState {
     int fbW = 0, fbH = 0;
     EdgeInsets insets;  // app_safe_insets(): asked of the platform at start, on resize and every few frames
     int framesToInsets = 0;
+    // AppDesc::watch_appearance: what was seen last.
+    std::chrono::steady_clock::time_point lookedAt{};
+    std::optional<bool> lookDark;
+    float lookScale = 0.0f;
     bool quitFromApp = false;  // app_request_quit() was called and its QuitRequested event has not arrived yet
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     std::unique_ptr<display_watchdog::Watchdog> watchdog;  // macOS test runs: skips when every display sleeps
@@ -250,6 +258,8 @@ void on_init() {
     android_end_attach();  // from here on a destroyed activity runs the game's end on this thread (activity_end_android.cpp)
 #endif
     if (g.desc.init) g.desc.init();
+    if (g.desc.watch_appearance) fa_sapp_watch_appearance([] { app_note_event(); });
+    frame_loop::start(g.desc.needs_frame, g.desc.pacing);
 }
 
 #if defined(__ANDROID__)
@@ -285,6 +295,27 @@ void run_frame(double dt) {
 #endif
 }
 
+// AppDesc::watch_appearance, looked at in the frames that run: the scale in each, the system's appearance once a second.
+void watch_appearance() {
+    const auto now = std::chrono::steady_clock::now();
+    const bool due = now - g.lookedAt >= std::chrono::seconds(1);
+#if defined(__linux__) && !defined(__ANDROID__)
+    if (due) appearance_refresh_x11_scale();
+#endif
+    const float scale = app_dpi_scale();
+    bool changed = g.lookScale > 0.0f && scale != g.lookScale;
+    g.lookScale = scale;
+    if (due) {
+        const std::optional<bool> dark = app_system_dark_mode();
+        if (g.lookedAt != std::chrono::steady_clock::time_point{} && dark != g.lookDark) changed = true;
+        g.lookDark = dark;
+        g.lookedAt = now;
+    }
+    if (!changed) return;
+    app_note_event();
+    emit(AppEvent::Type::AppearanceChanged);
+}
+
 void on_frame() {
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     if (g.watchdog) g.watchdog->frame();
@@ -303,7 +334,10 @@ void on_frame() {
     g.lastWasXr = false;
     g.lastFrameMs = now;
 #endif
+    if (!frame_loop::begin_turn(dt)) return;  // draw on demand: nothing wanted a frame
+    if (g.desc.watch_appearance) watch_appearance();
     run_frame(dt);
+    frame_loop::end_frame();
 }
 
 #if defined(FA_WEB_XR)
@@ -342,6 +376,7 @@ std::string restore_gl_surface() {
 #endif
 
 void on_cleanup() {
+    frame_loop::stop();
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     g.watchdog.reset();
 #endif
@@ -382,6 +417,7 @@ void on_cleanup() {
 }
 
 void on_event(const sapp_event* e) {
+    app_note_event();  // draw on demand: frames run again
     Input* in = g.desc.input;
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
@@ -786,6 +822,7 @@ void app_request_quit() {
 #else
     g.quitFromApp = true;
     sapp_request_quit();
+    app_note_event();  // a sleeping loop (draw on demand) closes the window on its next frame
 #endif
 }
 void app_cancel_quit() {

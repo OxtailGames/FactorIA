@@ -248,6 +248,7 @@ void Editor::draw_examples_tab() {
         const double fraction = examples_.fraction();
         char overlay[16] = {};
         if (fraction >= 0.0) std::snprintf(overlay, sizeof overlay, "%d%%", int(fraction * 100.0 + 0.5));
+        keep_animating();
         ImGui::ProgressBar(fraction >= 0.0 ? float(fraction) : float(-1.0 * ImGui::GetTime()), ImVec2(kWidth, 0),
                            fraction >= 0.0 ? overlay : "working...");
         at_track("examples:progress");

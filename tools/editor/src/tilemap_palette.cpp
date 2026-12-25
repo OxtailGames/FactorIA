@@ -263,6 +263,7 @@ void Editor::draw_tilemap_palette(const Tilemap& tm) {
                 }
             // The animated tiles show the frame the clock says (the palette plays them).
             const double ms = ImGui::GetTime() * 1000.0;
+            if (!marks.animations.empty()) wake_in(1.0 / 30.0);
             for (const TileAnimation& an : marks.animations) {
                 if (an.tile < 0 || an.tile >= cut.count) continue;
                 const int c = an.tile % cut.columns, r = an.tile / cut.columns;

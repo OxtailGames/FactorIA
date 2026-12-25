@@ -156,6 +156,9 @@ the **Viewport** in the middle, **AI Assistant** on the right, and Console / Pro
 under the view. You can also edit by hand with the Hierarchy and the Inspector, by dragging gizmos in the Viewport (below) and by
 dragging files from the Project panel ([Project panel](editor/EDITOR_PANELS.md#project-panel)). Use Undo to take back what it or you did. View > Reset layout restores this layout.
 
+The editor draws a frame only when something changes, and sleeps the rest of the time; View > Draw only when needed turns
+that off.
+
 The editor keeps your layout in `~/.factoria/editor_layout2.ini`: where panels sit, their sizes, floating panels, tabs moved to
 another dock, and which panels are open (a panel closed with its X, or one opened from the View menu, stays that way). It is
 written a few seconds after a change and again when the editor closes or another project opens, and read when the editor starts,

@@ -196,6 +196,7 @@ void Editor::draw_sound_panel() {
     // One tick per frame: collects a finished render, starts the next one, tops the player's queue up.
     if (m.is_open()) m.tick();
     u.player->update(double(ImGui::GetIO().DeltaTime));
+    if (u.player->playing() || (m.is_open() && m.busy())) keep_animating();
     if (!u.player->playing() && u.heard != 0) u.heard = 0;
 
     first_floating_window(ImVec2(200, 90), ImVec2(1080, 760));

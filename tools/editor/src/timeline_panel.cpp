@@ -698,6 +698,7 @@ void Editor::draw_timeline_panel() {
     // The preview plays by moving the playhead; nothing runs in the engine (the sounds and music go through the mixer).
     bool endedNow = false;  // the timeline reached its end this frame: the sounds it started finish, the music stops
     if (u.playing && u.doc) {
+        keep_animating();
         const double before = u.playhead;
         const double dt = double(ImGui::GetIO().DeltaTime);
         endedNow = false;

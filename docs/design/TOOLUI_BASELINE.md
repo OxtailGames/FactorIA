@@ -1,0 +1,38 @@
+# The editor's window: baseline numbers
+
+What the editor's window costs, measured with `scripts/editor-baseline.sh` (Windows: `editor-baseline.ps1`). The script
+writes one JSON file with the time to the first frame, the processor time of an idle editor over 30 s with an empty
+scene and with an example game open, frames a second and milliseconds a frame in that time, resident memory after a
+minute and the size of the program. It opens real windows, so it needs a display that draws; without one the window
+numbers are null.
+
+```bash
+scripts/editor-baseline.sh --factoria build/release/tools/cli/factoria --out baseline.json
+```
+
+The numbers compare changes to the editor on one machine. They say nothing about another machine or backend, and no
+test fails on them.
+
+## macOS, Apple silicon
+
+10 CPUs, Metal, Release build, window of 2880x1720 pixels (scale 2), example `sky-hopper`, 2026-12-25. Other builds ran
+on the machine during the measurements (load average between 6 and 14), so read the milliseconds with that in mind.
+
+| | empty, every frame | empty, on demand | example, every frame | example, on demand |
+|---|---|---|---|---|
+| Processor, idle (% of one CPU) | 6.0 | 1.3 | 7.6 | 1.5 |
+| Frames a second | 59.9 | 3.4 | 59.6 | 4.6 |
+| Milliseconds a frame | 0.43 | 0.69 | 0.68 | 2.5 |
+| Resident memory after a minute | 124 MB | 148 MB | 171 MB | 171 MB |
+
+"Every frame" is the editor before it drew on demand. A settled editor draws 2 frames a second (its polls); the frames
+of the table include what was still going on 30 s after the start. A frame after a sleep costs more than one of a
+running loop.
+
+Start to first frame: 440 ms before, 609 ms after (medians of 3, taken an hour apart). The difference is the machine's:
+two builds of the same day's sources, one with draw on demand, the input method and the appearance watch turned off,
+started in turns, both took 570 to 620 ms, and both held 166 MB after 40 s. Program: 156 MB (128 MB stripped).
+
+## Windows and Linux
+
+Not measured yet: run the script there and add a table like the one above.

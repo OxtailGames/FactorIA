@@ -467,6 +467,8 @@ void ime_linux_attach(Input* input) {
     apply_caret();
 }
 
+void ime_backend_attach(Input* input) { ime_linux_attach(input); }
+
 void ime_backend_set_enabled(bool enabled) {
     if (!g_display) return;  // not attached (tests, the editor's Play mode): nothing to tell the OS
     if (!enabled) {

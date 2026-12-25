@@ -9,6 +9,7 @@
 // What a click does is not run inside the Cocoa event: the action is queued and drain() runs it at the start of the next
 // editor frame, on the main thread, where it can touch the editor and ImGui like any other frame code.
 #include "native_menu.h"
+#include "fa/platform/app.h"
 
 #import <AppKit/AppKit.h>
 
@@ -194,6 +195,7 @@ public:
 
     // ---- called by the Cocoa side ----
     void enqueue(const std::shared_ptr<Node>& node) {
+        app_note_event();  // a click in the system's menu bar is no window event: the next frame runs it
         std::lock_guard<std::mutex> lock(mu_);
         queue_.push_back(node);
     }

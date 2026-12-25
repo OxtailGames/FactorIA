@@ -87,6 +87,7 @@ void Editor::image_update_textures(ImageModel& m) {
         // the light: the mouse while it is over the picture (the last place it was kept), or a circle round the middle
         const float w = float(m.width()), h = float(m.height());
         if (u.litOrbit) {
+            wake_in(1.0 / 30.0);
             // 30 steps a second at most: the lamp stays put between steps, so the picture is lit and uploaded 30 times a second, not every frame
             const double a = std::floor(ImGui::GetTime() * 30.0) / 30.0 * 0.8;
             const float radius = std::max(w, h) * 0.45f;
@@ -158,6 +159,7 @@ void Editor::image_draw_selection(ImageModel& m, ImDrawList* dl) {
     const std::vector<ImageEdge>& edges = m.selection_edges();
     const ImVec2 lo(u.canvasX - 4, u.canvasY - 4), hi(u.canvasX + u.canvasW + 4, u.canvasY + u.canvasH + 4);
     const bool crawl = edges.size() <= 3000;
+    if (crawl) wake_in(1.0 / 30.0);  // the marching ants
     const float phase = float(std::fmod(u.antsPhase, 12.0));
     for (const ImageEdge& e : edges) {
         const ImVec2 a = image_to_screen(e.x0, e.y0), b = image_to_screen(e.x1, e.y1);

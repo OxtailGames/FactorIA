@@ -17,6 +17,7 @@
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/frame_pacer.h"
 #include "fa/platform/input.h"
 
 // Forward-declare the sokol structs we hand to the renderer so this header
@@ -37,10 +38,22 @@ struct GfxSwapchain {
 };
 
 struct AppEvent {
+    // AppearanceChanged: the system's light/dark appearance or the window's scale factor changed while it runs (only with
+    // AppDesc::watch_appearance): ask app_system_dark_mode() (fa/platform/appearance.h) and app_dpi_scale().
     // Ending (Android only): the system destroyed the activity (Back that no handler consumed, game.quit(), the system
     // relaunching or closing the app). Sent once, on the engine's thread, while Android's main thread waits for it (about
     // 1.5 s at most). The surface is already gone: no GPU work. The process ends right after, without AppDesc::cleanup.
-    enum class Type { Resized, FocusLost, FocusGained, Suspended, Resumed, QuitRequested, FilesDropped, Ending };
+    enum class Type {
+        Resized,
+        FocusLost,
+        FocusGained,
+        Suspended,
+        Resumed,
+        QuitRequested,
+        FilesDropped,
+        Ending,
+        AppearanceChanged
+    };
     Type type;
     int width = 0, height = 0;  // Resized: framebuffer pixels
     // QuitRequested: true when the app itself asked (app_request_quit(): game.quit(), a failed start, --frames): the window
@@ -88,7 +101,53 @@ struct AppDesc {
     std::function<void()> cleanup;
     // Process exit code once the window closed (after cleanup); unset = 0. run_app returns it.
     std::function<int()> exit_code;
+    // Draw on demand, for tools (the editor). Empty (a game): a frame once per display frame, whatever happens. Set: the
+    // platform asks it on each turn of the window's loop, on the main thread, and when nothing is wanted it presents
+    // nothing and sleeps until an input or window event, the deadline of the answer, or app_wake(). `frame`'s dt is then
+    // the time since the last frame that ran (still clamped to 0.25). Desktop only, not on macOS with OpenGL nor on a
+    // Linux EGL window (app_draws_on_demand()); everywhere else it is not called.
+    std::function<FrameRequest()> needs_frame;
+    FramePacerSettings pacing;  // how long frames go on after an event, and the pace of a hidden window
+    // For tools: watch the system's appearance and the window's scale (AppEvent::Type::AppearanceChanged). macOS also takes a
+    // change of the display's scale that moves no window; Linux reads Xft.dpi again. Off (a game): as sokol_app does it.
+    bool watch_appearance = false;
 };
+
+// ---- Cursors of tools ----------------------------------------------------------------------------------------------
+// The shapes of sokol_app's list, no cursor at all, and the two it lacks: the open and the closed hand of something that
+// can be dragged and is being dragged (drawn by the engine).
+enum class AppCursor {
+    Default,
+    Arrow,
+    Text,
+    Crosshair,
+    Pointer,  // the pointing hand of a link
+    ColumnResize,
+    RowResize,
+    ResizeNWSE,
+    ResizeNESW,
+    Move,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    Hidden
+};
+// Main thread. The window's cursor until the next call; without a window it does nothing.
+void app_set_cursor(AppCursor cursor);
+
+// ---- Draw on demand (AppDesc::needs_frame) --------------------------------------------------------------------------
+// Any thread: something is waiting for a frame. A sleeping loop runs one at once; wakes that come before it are folded
+// into one. Without a window, or with a game's AppDesc, it does nothing that matters.
+void app_wake();
+// Main thread, for a host that replaces sokol_app's event callback (the editor): an input or window event arrived, so
+// frames run again. The platform's own callback calls it.
+void app_note_event();
+// The window's loop sleeps when nothing is wanted: needs_frame is set and the platform can skip a frame.
+bool app_draws_on_demand();
+// Turns of the loop that ran no frame since the app started (it slept, or waited for a hidden window's next frame).
+std::uint64_t app_skipped_turns();
+// The window is minimised, or (macOS) wholly covered. false without a window, on mobile and on the web.
+bool app_window_hidden();
 
 // Desktop: blocks until the window closes, returns desc.exit_code(). On macOS sapp_run() never returns (Cocoa ends the
 // process after cleanup), so run_app exits the process with that code there: code after run_app does not run.

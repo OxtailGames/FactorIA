@@ -148,6 +148,7 @@ void Editor::draw_music_panel() {
     // One tick per frame: collects a finished render, starts the next one, tops the preview's queue up.
     if (m.is_open()) m.tick();
     u.preview->update(double(ImGui::GetIO().DeltaTime));
+    if (u.preview->playing() || (m.is_open() && m.busy())) keep_animating();
     if (m.is_open() && m.source() && u.preview->playing() && u.preview->source() != m.source().get() &&
         m.source_is_fresh())
         u.preview->replace_source(m.source());  // an edit was rendered again: cross over at the next bar line

@@ -283,6 +283,7 @@ void Editor::draw_modeler_toolbar(ModelerModel& m) {
     at_track("mod:reload");
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Reads the file again; the undo steps stay.");
     if (m.busy()) {
+        keep_animating();  // a waiting evaluation starts on a later frame
         ImGui::SameLine();
         ImGui::TextDisabled("evaluating...");
     }

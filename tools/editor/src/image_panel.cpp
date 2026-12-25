@@ -1018,6 +1018,7 @@ void Editor::draw_image_frames(ImageModel& m) {
         if (count < 2 || m.stroking() || m.moving() || m.transforming()) {
             u.playing = false;
         } else {
+            keep_animating();
             u.playClock += double(ImGui::GetIO().DeltaTime) * 1000.0;
             for (int guard = 0; guard < count && u.playClock >= double(std::max(1, m.frame_duration(m.frame())));
                  ++guard) {

@@ -307,6 +307,9 @@ public:
     virtual void observe_gamepad_button(int, GamepadButton, bool) {}
     virtual void observe_gamepad_axis(int, GamepadAxis, float) {}
     virtual void observe_back() {}
+    // Typed text (a code point of text_input()), and a change of the composition (composing() and what goes with it).
+    virtual void observe_text(std::uint32_t /*codepoint*/) {}
+    virtual void observe_composition() {}
     // An action forced down or released with set_action_override (game.input by action name); only real changes.
     virtual void observe_action(const std::string& /*action*/, bool /*down*/) {}
     virtual void observe_release_all() {}
