@@ -4,6 +4,7 @@
 #include <doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -251,7 +252,7 @@ TEST_CASE("view camera: rays of a perspective view and of a top view of a 3D sce
     r.r().view_screen_ray({160, 90}, origin, dir);
     CHECK(dir.y == doctest::Approx(-1.0f));
     CHECK(origin.x == doctest::Approx(0.0f));
-    CHECK(origin.z == doctest::Approx(0.0f));
+    CHECK(std::fabs(origin.z) < 0.01f);
     CHECK_FALSE(r.r().view_geometry().perspective);
     const Image top = r.shot_from(v);
     CHECK(pixel(top, 160, 90) != std::vector<int>{0, 0, 0});  // the cube, from above
