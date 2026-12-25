@@ -1,6 +1,8 @@
 {
   "$name": "English",
   "toolui": {
+    "ok": "OK",
+    "cancel": "Cancel",
     "close": "Close",
     "clear": "Clear",
     "reset": "Reset",

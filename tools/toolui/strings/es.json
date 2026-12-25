@@ -1,6 +1,8 @@
 {
   "$name": "Español",
   "toolui": {
+    "ok": "Aceptar",
+    "cancel": "Cancelar",
     "close": "Cerrar",
     "clear": "Borrar",
     "reset": "Restablecer",

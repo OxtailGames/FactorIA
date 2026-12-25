@@ -80,3 +80,32 @@ tooltip_layer(ui);  // once, last
 - It never covers what it explains (`Overlay::avoidAnchor`): it takes another side, and in a window with no room for it
   anywhere it is cut.
 - The pointer goes through it.
+
+## Dialogs
+
+A dialog is a panel in the middle of the window that holds the pointer and the keyboard in until it is answered. A host
+asks through one `Dialogs` object per window, declared after everything else and before `tooltip_layer`:
+
+```cpp
+dialogs.confirm("delete", "level.delete"_k, "level.deleteText"_k, "level.deleteAction"_k,
+                [&](bool yes) { if (yes) remove_level(); }, true);  // from a menu item, a button, anywhere
+// ... the whole window ...
+dialogs.declare(ui);
+tooltip_layer(ui);
+```
+
+- `message`, `confirm` and `prompt` cover the usual ones; `push` takes any buttons, and a `body` that declares more.
+  `dialog` (and `dialog_begin`/`dialog_end`) is the panel alone, for a caller that opens and closes it itself.
+- The answer comes by callback inside `declare`. Nothing waits in a loop: the rest of the program runs while a dialog is
+  open, commands from agents included. What an agent then tries on the window behind fails with "the dialog '...' is
+  open", and `registry_dialog` says which one waits and what its buttons are.
+- One at a time. What is asked meanwhile waits its turn, what an answer asks comes next, and only what the dialog itself
+  asked (from its `body`) opens over it. A second `push` with the id of one that is open or waiting is ignored.
+- Enter presses the main button (in a field of a `body`, the body says so with `DialogResult::submit`), Escape the way
+  out; a dialog with no way out ignores Escape. A destructive main button (`danger`) is not pressed by Enter, and the
+  keyboard starts on the way out.
+- The main button is last on macOS and first elsewhere.
+- The keyboard starts on the first field, else on the main button, cannot leave the dialog, and goes back where it was
+  when it closes. From a menu item, that is where it was before the menu.
+- In a window too small for it, what is between the title and the buttons scrolls.
+- What a dialog was about can go away: `close(id)` takes it away without an answer.

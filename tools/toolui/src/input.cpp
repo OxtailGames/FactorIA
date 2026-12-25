@@ -259,7 +259,12 @@ void Ui::end_input() {
         const Node* n = find(to.empty() ? focus_ : to);
         const bool inReach = n && n->shown && allowed(NodeIndex(n - nodes_.data()), over);
         // A dialog keeps the keyboard it has: taking it away would only have it taken again.
-        if (to.empty() ? over == kNoNode || !inReach : inReach) move_focus(to, io.focusVisible);
+        if (to.empty() ? over == kNoNode || !inReach : inReach) {
+            move_focus(to, io.focusVisible);
+        } else if (!to.empty() && n && n->shown) {  // behind a dialog: where the keyboard goes back to when it closes
+            std::erase(io.history, to);
+            io.history.push_back(to);
+        }
     }
 
     // An edit whose node is gone would leave the host's Undo step open.
@@ -290,10 +295,12 @@ void Ui::end_input() {
         if (!n || !n->shown) {
             end_composition();
             focus_.clear();
-            while (!io.history.empty() && focus_.empty()) {
-                const Node* back = find(io.history.back());
-                if (back && can_focus(NodeIndex(back - nodes_.data()), modal)) focus_ = io.history.back();
-                io.history.pop_back();
+            for (std::size_t k = io.history.size(); k-- > 0 && focus_.empty();) {
+                const Node* back = find(io.history[k]);
+                // What is behind a dialog is kept: the keyboard goes back to it when the dialog closes.
+                if (back && !allowed(NodeIndex(back - nodes_.data()), modal)) continue;
+                if (back && can_focus(NodeIndex(back - nodes_.data()), modal)) focus_ = io.history[k];
+                io.history.erase(io.history.begin() + std::ptrdiff_t(k));
             }
             if (!focus_.empty()) io.pending[focus_].focusGained = true;
             io.caretRect = {};
@@ -936,6 +943,8 @@ bool Ui::run_shortcut(const InputEvent& event, NodeIndex focused) {
         }
     }
     if (best == kNoNode) return false;
+    // Enter held down does not answer one dialog after another, as it does not press a button again and again.
+    if (event.repeat && event.key == UiKey::Enter && event.modifiers == 0) return true;
     ++io_->pending[std::string(nodes_[best].id)].clicks;
     note(nodes_[best], "press");
     io_->again = true;

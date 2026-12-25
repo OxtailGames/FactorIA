@@ -2,10 +2,13 @@
 // model, the drop-down and the search box. What is open is declared above everything else of the window.
 #pragma once
 
+#include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/toolui/menu_model.h"
@@ -142,6 +145,93 @@ struct SearchBoxResult : WidgetResult {
 // A search field with the results under it as you type. The keyboard stays in the field: Up and Down move through the
 // results, Enter chooses one.
 SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& props);
+
+// ---- Dialogs -----------------------------------------------------------------------------------------------------------
+
+struct DialogButton {
+    std::string key;  // stable: "ok", "cancel", "delete"
+    Text name;
+    bool primary = false;  // the main one: Enter presses it, and the platform says where it goes
+    bool cancel = false;   // the way out: Escape presses it
+    bool danger = false;   // destroys something: Enter does not press it, and the keyboard starts on the way out
+    bool enabled = true;
+    Text reason;
+};
+
+// A window over the window that holds the pointer and the keyboard in until it is answered. Its buttons are placed the
+// way the platform does it (InputSettings::mac): the main one last on macOS, first elsewhere.
+struct DialogProps {
+    Text title;
+    Text message;  // under the title, wrapped; none: empty
+    std::vector<DialogButton> buttons;
+    Layout layout;  // of the panel: its width, mostly
+};
+struct DialogResult : WidgetResult {
+    std::string chosen;   // the key of the button pressed (Escape: of the way out) in this build, "": none
+    bool submit = false;  // set by the caller between begin and end: a field was submitted, press the main button
+};
+
+// Declared while the dialog is open, last of the window, and not any more once `chosen` says how it was answered.
+// Between the two goes what it holds besides the message; it scrolls when the window has no room for it.
+DialogResult dialog_begin(Ui& ui, std::string_view key, const DialogProps& props);
+void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result);
+
+// `body` is called with the result, to set `submit`.
+template <class Body>
+DialogResult dialog(Ui& ui, std::string_view key, const DialogProps& props, Body&& body) {
+    DialogResult result = dialog_begin(ui, key, props);
+    std::forward<Body>(body)(result);
+    dialog_end(ui, props, result);
+    return result;
+}
+inline DialogResult dialog(Ui& ui, std::string_view key, const DialogProps& props) {
+    return dialog(ui, key, props, [](DialogResult&) {});
+}
+
+// The dialogs of a window, in order: one at a time, and one over another only when the one below opened it (from its
+// body). The host keeps one, declares it once per build after everything else and before tooltip_layer(), and builds
+// again after a push() from outside a build (Ui::invalidate). Answers come by callback, inside declare(): never a loop
+// that waits.
+class Dialogs {
+public:
+    using Answer = std::function<void(const std::string& button, const std::string& typed)>;
+    struct Request {
+        std::string id;  // stable: "<window>/dialogs/<id>"
+        DialogProps props;
+        std::function<void(Ui&, DialogResult&)> body;  // more than the message
+        std::optional<std::string> typed;              // a field with this text in it
+        Text typedName;                                // and what the field is
+        Answer answer;
+    };
+
+    // False when a dialog with that id is already open or waiting. From an answer, the new one comes next, before those
+    // that were waiting; from a body, it opens over that dialog.
+    bool push(Request request);
+    void message(std::string id, Text title, Text message, std::function<void()> done = {});
+    void confirm(std::string id, Text title, Text message, Text action, std::function<void(bool yes)> answer,
+                 bool danger = false);
+    void prompt(std::string id, Text title, Text name, std::string value,
+                std::function<void(std::optional<std::string> typed)> answer);
+
+    // Takes one away without an answer (what it was about is gone), and whatever it had opened over itself.
+    void close(std::string_view id);
+    bool open() const { return !stack_.empty(); }
+    std::size_t waiting() const { return queue_.size(); }
+
+    void declare(Ui& ui, std::string_view key = "dialogs");
+
+private:
+    struct Shown {
+        Request request;
+        bool closed = false;
+    };
+    bool has(std::string_view id) const;
+
+    std::vector<std::shared_ptr<Shown>> stack_;  // open, the top one last
+    std::vector<Request> queue_, children_;      // waiting; opened by the body being declared
+    bool inBody_ = false, answering_ = false;
+    std::size_t next_ = 0;  // where in the queue the next one pushed by an answer goes
+};
 
 // ---- Tooltips ----------------------------------------------------------------------------------------------------------
 

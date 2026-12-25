@@ -193,6 +193,30 @@ Json registry_json(const Ui& ui) {
     return out;
 }
 
+Json registry_dialog(const Ui& ui) {
+    const Node* top = nullptr;
+    for (const Node& node : ui.nodes())
+        if (node.role == Role::Dialog && node.input.modal && node.shown && node.order != kNotPainted &&
+            (!top || node.order > top->order))
+            top = &node;
+    if (!top) return Json(nullptr);
+    Json buttons = Json::array();
+    const std::string bar = std::string(top->id) + "/buttons/";
+    for (const Node& node : ui.nodes())
+        if (node.role == Role::Button && node.id.starts_with(bar)) {
+            Json button = Json::object();
+            button["id"] = std::string(node.id);
+            button["name"] = node.name;
+            button["enabled"] = node.enabled;
+            buttons.push_back(std::move(button));
+        }
+    Json out = Json::object();
+    out["id"] = std::string(top->id);
+    out["name"] = top->name;
+    out["buttons"] = std::move(buttons);
+    return out;
+}
+
 Json registry_find(const Ui& ui, std::string_view id) {
     const Node* node = ui.find(id);
     return node ? registry_node(*node) : Json(nullptr);
