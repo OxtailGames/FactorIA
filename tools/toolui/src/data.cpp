@@ -16,7 +16,7 @@ namespace {
 constexpr double kMaxSize = 100000.0;  // logical units
 constexpr std::size_t kMaxLanguages = 32;
 
-constexpr std::array<PropSpec, 12> kCommonProps{{
+constexpr std::array<PropSpec, 13> kCommonProps{{
     {"width", PropType::Number, 0, kMaxSize, "", "", "Width in logical units; the content's when not given."},
     {"height", PropType::Number, 0, kMaxSize, "", "", "Height in logical units; the content's when not given."},
     {"minWidth", PropType::Number, 0, kMaxSize, "", "", "The smallest width; as small as the content allows."},
@@ -30,9 +30,8 @@ constexpr std::array<PropSpec, 12> kCommonProps{{
     {"enabled", PropType::Bool, 0, 0, "", "true", "false shows it off and what is inside it."},
     {"reason", PropType::Text, 0, 0, "", "", "Why it is off: what its tooltip says."},
     {"shown", PropType::Bool, 0, 0, "", "true", "false leaves it out of the layout."},
+    {"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."},
 }};
-
-constexpr PropSpec kSelected{"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."};
 
 constexpr std::array<PropSpec, 7> kContainerProps{{
     {"gap", PropType::Space, 0, 0, "", "0", "Space between the children."},
@@ -55,6 +54,9 @@ constexpr std::array<PropSpec, 8> kTextProps{{
     {"maxLines", PropType::Integer, 0, 1000, "", "0", "With wrap, the most lines; 0 is every line."},
     {"textAlign", PropType::Enum, 0, 0, "start|center|end", "\"start\"", "Where the lines stand."},
 }};
+
+// A spacer takes free space unless told otherwise.
+constexpr PropSpec kSpacerGrow{"grow", PropType::Number, 0, 1000, "", "1", "Its share of the free space."};
 
 constexpr PropSpec kScrollAxis{
     "axis", PropType::Enum, 0, 0, "y|x|both", "\"y\"", "The direction the content may be longer than the area."};
@@ -306,9 +308,9 @@ struct Builder {
     const KindTable& kinds;
 
     void build(const Json& node, const std::string& pointer, std::size_t ordinal) {
-        const std::string number = "#" + std::to_string(ordinal);
+        const std::string byPlace = "#" + std::to_string(ordinal);
         if (!node.is_object()) {
-            ui.error(number, std::string("a node must be an object, got ") + node.type_name(),
+            ui.error(byPlace, std::string("a node must be an object, got ") + node.type_name(),
                      "Write {\"kind\": \"text\", \"id\": \"title\", \"props\": {\"text\": \"Hello\"}}.", pointer);
             return;
         }
@@ -316,7 +318,7 @@ struct Builder {
         const Json* id = member(node, "id");
         const bool hasId = id && id->is_string() && !id->get_ref<const std::string&>().empty() &&
                            id->get_ref<const std::string&>().size() <= kMaxKeyBytes;
-        const std::string key = hasId ? id->get<std::string>() : number;
+        const std::string key = hasId ? id->get<std::string>() : byPlace;
         const auto fail = [&](const std::string& message, const std::string& hint, const std::string& at) {
             ui.error(key, message, hint, pointer + at);
         };
@@ -393,13 +395,14 @@ struct Builder {
             if (p.name == name) return &p;
         for (const PropSpec& p : KindTable::common_props())
             if (p.name == name) return &p;
-        return name == kSelected.name ? &kSelected : nullptr;
+        return nullptr;
     }
 
     static std::vector<std::string> prop_names(const KindSpec& spec) {
         std::vector<std::string> out;
         for (const PropSpec& p : spec.props) out.emplace_back(p.name);
-        for (const PropSpec& p : KindTable::common_props()) out.emplace_back(p.name);
+        for (const PropSpec& p : KindTable::common_props())
+            if (std::find(out.begin(), out.end(), p.name) == out.end()) out.emplace_back(p.name);
         return out;
     }
 
@@ -429,14 +432,7 @@ std::string_view prop_type_name(PropType type) {
     return kNames[std::size_t(type)];
 }
 
-std::span<const PropSpec> KindTable::common_props() {
-    static const std::vector<PropSpec> kAll = [] {
-        std::vector<PropSpec> out(kCommonProps.begin(), kCommonProps.end());
-        out.push_back(kSelected);
-        return out;
-    }();
-    return kAll;
-}
+std::span<const PropSpec> KindTable::common_props() { return kCommonProps; }
 
 const KindTable& KindTable::core() {
     static const KindTable kCore = [] {
@@ -453,7 +449,7 @@ const KindTable& KindTable::core() {
                          apply_overlay));
         }
         out.add(kind("text", Role::Text, false, {kTextProps.begin(), kTextProps.end()}, "A text.", apply_text));
-        out.add(kind("spacer", Role::None, false, {}, "Takes free space (grow 1 unless given).", apply_spacer));
+        out.add(kind("spacer", Role::None, false, {kSpacerGrow}, "Takes free space.", apply_spacer));
         return out;
     }();
     return kCore;
@@ -496,7 +492,11 @@ Json KindTable::describe() const {
     for (const KindSpec& spec : kinds_) {
         Json props = Json::array();
         for (const PropSpec& p : spec.props) props.push_back(prop(p));
-        for (const PropSpec& p : common_props()) props.push_back(prop(p));
+        // A kind that has its own version of a common property says it once.
+        for (const PropSpec& p : common_props())
+            if (std::none_of(spec.props.begin(), spec.props.end(),
+                             [&](const PropSpec& own) { return own.name == p.name; }))
+                props.push_back(prop(p));
         out.push_back({{"kind", spec.name},
                        {"role", node_role_name(spec.role)},
                        {"container", spec.container},

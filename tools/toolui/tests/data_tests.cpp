@@ -1,4 +1,5 @@
 // The tree from data: the same nodes as from code, the property tables and what is said about a wrong tree.
+#include <set>
 #include <string>
 
 #include "toolui_test_support.h"
@@ -9,10 +10,7 @@ using namespace toolui_test;
 
 namespace {
 
-Json tree(const char* text) {
-    auto parsed = parse_json_lenient(text);
-    return parsed;
-}
+Json tree(const char* text) { return parse_json_lenient(text); }
 
 }  // namespace
 
@@ -132,8 +130,10 @@ TEST_CASE("toolui data: every kind and property is described, and the table is w
     for (const Json& kind : described) {
         CAPTURE(kind.value("kind", ""));
         CHECK_FALSE(kind.value("doc", "").empty());
+        std::set<std::string> names;
         for (const Json& prop : kind["props"]) {
             CAPTURE(prop.value("name", ""));
+            CHECK(names.insert(prop.value("name", "")).second);
             CHECK_FALSE(prop.value("doc", "").empty());
             CHECK_FALSE(prop.value("type", "").empty());
         }

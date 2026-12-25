@@ -160,11 +160,9 @@ TEST_CASE("toolui: random trees never crash and every rectangle follows the clip
                 check(n.scroll.y <= n.contentSize.y - n.rect.h + 0.5f || n.scroll.y == 0, n, "scrolled past the end");
             }
         }
-        std::uint8_t layer = 0;
         for (const NodeIndex i : w.ui.paint_order()) {
             const Node& n = w.ui.node(i);
             check(n.visible(), n, "painted but not visible");
-            layer = std::max(layer, n.layer);
         }
         CHECK_MESSAGE(bad == 0, first << " (" << bad << " in all)");
         CHECK_NOTHROW(registry_json(w.ui).dump());

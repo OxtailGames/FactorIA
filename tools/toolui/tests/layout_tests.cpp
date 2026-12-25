@@ -1,6 +1,7 @@
 // The layout: rows and columns, sharing of the space, texts, scroll areas and overlays, in whole pixels.
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <string>
 #include <vector>
 

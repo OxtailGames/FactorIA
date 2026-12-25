@@ -30,7 +30,7 @@ public:
 
 private:
     friend consteval TextKey operator""_k(const char* text, std::size_t size);
-    constexpr explicit TextKey(std::string_view key) : key_(key) {}
+    constexpr explicit TextKey(std::string_view text) : key_(text) {}
     std::string_view key_;
 };
 
@@ -72,24 +72,24 @@ class Strings {
 public:
     Strings();  // the toolkit's own tables, language "en"
 
-    // Adds the entries of a table (the format of fa::I18n: nested objects become dotted keys) to those of `language`
+    // Adds the entries of a table (the format of fa::I18n: nested objects become dotted keys) to those of the language
     // ("en" or "es"). A key that exists already, or an error of the table, changes nothing.
-    Result<void> add(std::string_view language, const Json& table, std::string_view file);
+    Result<void> add(std::string_view code, const Json& table, std::string_view file);
 
     static const std::vector<std::string>& languages();  // "en", "es", "pseudo"
     // "pseudo" shows the English texts half as long again, in [ ]: a layout that breaks with it will break with a
     // long translation. An unknown language is an error and changes nothing.
-    Result<void> set_language(std::string_view language);
+    Result<void> set_language(std::string_view code);
     const std::string& language() const { return language_; }
     // Grows with every change that needs a redraw.
     std::uint64_t generation() const { return generation_; }
 
     // The text to show: valid UTF-8. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
     std::string resolve(const Text& text) const;
-    bool has(std::string_view key) const;                            // the English table has it
-    std::vector<std::string> keys(std::string_view language) const;  // sorted
-    // The English keys `language` has no text for.
-    std::vector<std::string> missing_keys(std::string_view language) const;
+    bool has(std::string_view key) const;                        // the English table has it
+    std::vector<std::string> keys(std::string_view code) const;  // sorted
+    // The English keys the language `code` has no text for.
+    std::vector<std::string> missing_keys(std::string_view code) const;
     // Keys that were asked for and that no table has, sorted.
     std::vector<std::string> unknown_keys() const { return {unknown_.begin(), unknown_.end()}; }
     void set_mark_missing(bool on) { markMissing_ = on; }

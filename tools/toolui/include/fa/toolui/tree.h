@@ -148,8 +148,8 @@ struct Node {
 // The tree of one window. One thread.
 class Ui {
 public:
-    // `window` is the root's id and names the errors; `strings` must outlive the Ui.
-    Ui(std::string window, const Strings& strings);
+    // `windowName` is the root's id and names the errors; `strings` must outlive the Ui.
+    Ui(std::string windowName, const Strings& strings);
     Ui(const Ui&) = delete;
     Ui& operator=(const Ui&) = delete;
 
@@ -177,7 +177,7 @@ public:
     NodeIndex row(std::string_view key, Layout layout = {}, const Text& name = {});
     NodeIndex scroll(std::string_view key, Layout layout = {}, const Text& name = {});  // scrolls down when unset
     NodeIndex overlay(std::string_view key, Overlay where, Layout layout = {}, const Text& name = {});
-    NodeIndex text(std::string_view key, const Text& text, const TextLook& look = {}, const Layout& layout = {});
+    NodeIndex text(std::string_view key, const Text& content, const TextLook& look = {}, const Layout& layout = {});
     NodeIndex spacer(std::string_view key, float grow = 1.0f);
 
     // ---- The result ---------------------------------------------------------------------------------------------------
@@ -209,7 +209,7 @@ public:
     }
     void keep(std::string_view id, bool on = true) { touch(id).keep = on; }
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
-    void set_forget_after(int builds) { forgetAfter_ = builds < 1 ? 1 : builds; }
+    void set_forget_after(int after) { forgetAfter_ = after < 1 ? 1 : after; }
     std::size_t retained() const { return retained_.size(); }
     // Where `id` was in the last build that declared it; empty when unknown.
     Rect last_rect(std::string_view id) const;
@@ -261,7 +261,7 @@ private:
     void add_error(std::string path, std::string pointer, std::string message, std::string hint);
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
-    void layout();  // layout.cpp
+    void lay_out();  // layout.cpp
 
     std::string window_;
     const Strings& strings_;

@@ -97,8 +97,8 @@ std::string UiError::to_string() const {
     return out;
 }
 
-Ui::Ui(std::string window, const Strings& strings)
-    : window_(window.empty() ? std::string("window") : valid_utf8(std::move(window))), strings_(strings),
+Ui::Ui(std::string windowName, const Strings& strings)
+    : window_(windowName.empty() ? std::string("window") : valid_utf8(std::move(windowName))), strings_(strings),
       cache_(2 * kMaxNodes, std::size_t(64) << 20), theme_(Theme::graphite()) {}
 
 Ui::Entry& Ui::touch(std::string_view id) {
@@ -144,7 +144,7 @@ void Ui::end() {
                   "Call close() once for every open().");
         stack_.resize(1);
     }
-    layout();
+    lay_out();
     building_ = false;
 
     for (std::size_t i = 0; i < count_; ++i) {
@@ -192,9 +192,9 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.shown = desc.shown;
     if (!desc.enabled) n.reason = strings_.resolve(desc.reason);
     if (!stack_.empty()) {
-        Open& open = stack_.back();
-        Node& parent = nodes_[open.node];
-        n.parent = open.node;
+        Open& top = stack_.back();
+        Node& parent = nodes_[top.node];
+        n.parent = top.node;
         n.depth = parent.depth + 1;
         n.layer = desc.overlay ? std::uint8_t(std::min(int(parent.layer) + 1, 255)) : parent.layer;
         if (!parent.enabled) {
@@ -202,11 +202,11 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
             if (n.reason.empty()) n.reason = parent.reason;
         }
         n.shown = n.shown && parent.shown;
-        if (open.lastChild == kNoNode)
+        if (top.lastChild == kNoNode)
             parent.firstChild = index;
         else
-            nodes_[open.lastChild].nextSibling = index;
-        open.lastChild = index;
+            nodes_[top.lastChild].nextSibling = index;
+        top.lastChild = index;
     }
     entry.declared = entry.touched = build_;
     entry.node = index;
@@ -217,11 +217,13 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
 void Ui::add_error(std::string path, std::string pointer, std::string message, std::string hint) {
     ++errorCount_;
     if (errors_.size() >= kMaxErrors) return;
-    errors_.push_back({window_, std::move(path), std::move(pointer), std::move(message), std::move(hint)});
+    errors_.push_back({window_, std::move(path), std::move(pointer), clipped(std::move(message), 4 * kMaxErrorName),
+                       clipped(std::move(hint), 4 * kMaxErrorName)});
 }
 
 void Ui::place_error(std::string_view key, const std::string& message) {
-    if (count_ >= kMaxNodes || stack_.empty() || stack_.back().node == kNoNode) return;
+    // Only the errors that are listed are shown: thousands of them would cost more than the tree.
+    if (errorCount_ > kMaxErrors || count_ >= kMaxNodes || stack_.empty() || stack_.back().node == kNoNode) return;
     const Node& parent = nodes_[stack_.back().node];
     std::string base(parent.id);
     base += '/';
@@ -314,19 +316,19 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
             return index;
         }
         // Too much once translated: take the node out again.
-        Open& open = stack_.back();
+        Open& top = stack_.back();
         --count_;
         entries_.pop_back();
         Entry& entry = retained_.find(path_)->second;
         entry.declared = 0;
         if (nodes_[parent].firstChild == index) {
             nodes_[parent].firstChild = kNoNode;
-            open.lastChild = kNoNode;
+            top.lastChild = kNoNode;
         } else {
             NodeIndex before = nodes_[parent].firstChild;
             while (nodes_[before].nextSibling != index) before = nodes_[before].nextSibling;
             nodes_[before].nextSibling = kNoNode;
-            open.lastChild = before;
+            top.lastChild = before;
         }
     }
     if (textFull_) return kNoNode;
@@ -404,11 +406,11 @@ NodeIndex Ui::overlay(std::string_view key, Overlay where, Layout layout, const 
     return open(key, d);
 }
 
-NodeIndex Ui::text(std::string_view key, const Text& text, const TextLook& look, const Layout& layout) {
+NodeIndex Ui::text(std::string_view key, const Text& content, const TextLook& look, const Layout& layout) {
     NodeDesc d;
     d.kind = "text";
     d.role = Role::Text;
-    d.text = text;
+    d.text = content;
     d.look = look;
     d.layout = layout;
     return leaf(key, d);

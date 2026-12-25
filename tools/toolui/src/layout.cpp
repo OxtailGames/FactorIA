@@ -4,7 +4,6 @@
 // rounding, so no row or column drifts by a pixel.
 #include <algorithm>
 #include <cmath>
-#include <limits>
 
 #include "fa/toolui/tree.h"
 
@@ -61,6 +60,7 @@ void share(std::vector<Item>& items, long long avail) {
     struct Claim {
         std::size_t index;
         double cap, weight;
+        double reach;  // how soon it gets to its limit
     };
     std::vector<Claim> claims;
     double weights = 0.0;
@@ -69,14 +69,13 @@ void share(std::vector<Item>& items, long long avail) {
         const double cap = growing ? double(item.max - item.base) : double(item.base - item.min);
         const double weight = growing ? double(item.grow) : double(item.shrink) * double(item.base);
         if (cap <= 0.0 || weight <= 0.0) continue;
-        claims.push_back({i, cap, weight});
+        claims.push_back({i, cap, weight, cap / weight});
         weights += weight;
     }
     if (claims.empty()) return;
     double left = double(growing ? free : -free);
     // The items that reach their limit first are given it; the others share what is left.
-    std::stable_sort(claims.begin(), claims.end(),
-                     [](const Claim& a, const Claim& b) { return a.cap * b.weight < b.cap * a.weight; });
+    std::stable_sort(claims.begin(), claims.end(), [](const Claim& a, const Claim& b) { return a.reach < b.reach; });
     std::size_t first = 0;
     for (; first < claims.size(); ++first) {
         const Claim& c = claims[first];
@@ -453,14 +452,14 @@ bool Node::visible() const {
     return shown && rect.w > 0 && rect.h > 0 && clip.w > 0 && clip.h > 0 && rect.overlaps(clip);
 }
 
-void Ui::layout() {
+void Ui::lay_out() {
     Pass pass{nodes_.data(), count_, theme_, scale_, cache_, font_};
     pass.measure();
 
     const float windowWidth = float(frame_.width), windowHeight = float(frame_.height);
-    const Rect window{0.0f, 0.0f, windowWidth, windowHeight};
-    nodes_[0].rect = window;
-    nodes_[0].clip = window;
+    const Rect all{0.0f, 0.0f, windowWidth, windowHeight};
+    nodes_[0].rect = all;
+    nodes_[0].clip = all;
 
     std::vector<NodeIndex> overlays;
     std::uint32_t order = 0;
@@ -561,7 +560,7 @@ void Ui::layout() {
         x = std::clamp(x, 0, std::max(0, screenWidth - width));
         y = std::clamp(y, 0, std::max(0, screenHeight - height));
         n.rect = {float(x), float(y), float(width), float(height)};
-        n.clip = window;
+        n.clip = all;
         place(i);
     }
 }

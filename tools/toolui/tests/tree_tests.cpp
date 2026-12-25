@@ -158,6 +158,17 @@ TEST_CASE("toolui tree: what is not closed, closed twice or keyed wrong is an er
     w.ui.end();
 }
 
+TEST_CASE("toolui tree: thousands of errors are counted, the first hundred shown") {
+    Window w;
+    w.build([](Ui& ui) {
+        for (int i = 0; i < 15000; ++i) ui.leaf("same", box(1, 1));
+        ui.leaf("other", box(1, 1));
+    });
+    CHECK(w.ui.error_count() == 14999);
+    CHECK(w.ui.errors().size() == kMaxErrors);
+    CHECK(w.ui.nodes().size() == kMaxErrors + 3);  // the window, the first "same", "other" and the errors
+}
+
 TEST_CASE("toolui tree: past the depth limit there is one error where it was reached") {
     Window w;
     w.build([](Ui& ui) {

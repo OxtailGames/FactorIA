@@ -79,20 +79,19 @@ const std::vector<std::string>& Strings::languages() {
     return kLanguages;
 }
 
-Result<void> Strings::add(std::string_view language, const Json& table, std::string_view file) {
-    if (language != "en" && language != "es")
-        return make_error("No string table for the language '" + std::string(language) + "' (" + std::string(file) +
-                              ").",
+Result<void> Strings::add(std::string_view code, const Json& table, std::string_view file) {
+    if (code != "en" && code != "es")
+        return make_error("No string table for the language '" + std::string(code) + "' (" + std::string(file) + ").",
                           "The tools' own tables are \"en\" and \"es\".");
-    Result<StringTable> parsed = parse_string_table(table, language, file);
+    Result<StringTable> parsed = parse_string_table(table, code, file);
     if (!parsed) return parsed.error();
     StringTable merged;
-    if (const auto found = tables_.find(language); found != tables_.end()) merged = found->second;
-    merged.language = std::string(language);
+    if (const auto found = tables_.find(code); found != tables_.end()) merged = found->second;
+    merged.language = std::string(code);
     merged.file = std::string(file);
     for (auto& [key, entry] : parsed->entries) {
         if (!merged.entries.emplace(key, std::move(entry)).second)
-            return make_error(std::string(file) + ": the key '" + key + "' is already in the " + std::string(language) +
+            return make_error(std::string(file) + ": the key '" + key + "' is already in the " + std::string(code) +
                                   " table.",
                               "Give the entry a key of its own.");
     }
@@ -102,13 +101,12 @@ Result<void> Strings::add(std::string_view language, const Json& table, std::str
     return {};
 }
 
-Result<void> Strings::set_language(std::string_view language) {
-    if (std::find(languages().begin(), languages().end(), language) == languages().end())
-        return make_error("The tools have no language '" + std::string(language) + "'. " +
-                              did_you_mean(language, languages()),
+Result<void> Strings::set_language(std::string_view code) {
+    if (std::find(languages().begin(), languages().end(), code) == languages().end())
+        return make_error("The tools have no language '" + std::string(code) + "'. " + did_you_mean(code, languages()),
                           "Use \"en\", \"es\" or \"pseudo\".");
-    if (language == language_) return {};
-    language_ = std::string(language);
+    if (code == language_) return {};
+    language_ = std::string(code);
     if (const Result<std::string> set = i18n_.set_language(language_ == "es" ? "es" : "en"); !set) return set.error();
     ++generation_;
     return {};
@@ -147,16 +145,16 @@ bool Strings::has(std::string_view key) const {
     return en != tables_.end() && en->second.entries.count(std::string(key)) != 0;
 }
 
-std::vector<std::string> Strings::keys(std::string_view language) const {
+std::vector<std::string> Strings::keys(std::string_view code) const {
     std::vector<std::string> out;
-    if (const auto table = tables_.find(language); table != tables_.end())
+    if (const auto table = tables_.find(code); table != tables_.end())
         for (const auto& entry : table->second.entries) out.push_back(entry.first);
     return out;
 }
 
-std::vector<std::string> Strings::missing_keys(std::string_view language) const {
+std::vector<std::string> Strings::missing_keys(std::string_view code) const {
     std::vector<std::string> out;
-    const std::vector<std::string> own = keys(language);
+    const std::vector<std::string> own = keys(code);
     for (const std::string& key : keys("en"))
         if (!std::binary_search(own.begin(), own.end(), key)) out.push_back(key);
     return out;

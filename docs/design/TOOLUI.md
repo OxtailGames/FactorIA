@@ -76,8 +76,8 @@ text at the width it got; and the links to parent, first child and next sibling.
 ### Errors
 
 A wrong tree never asserts. Each problem is in `ui.errors()` as `{window, path, pointer, message, hint}` and is shown
-where it happened, as a node with role `alert`; `ui.error(key, message, hint)` puts one there by hand. At most 100 are
-listed; `error_count()` counts them all.
+where it happened, as a node with role `alert`; `ui.error(key, message, hint)` puts one there by hand. The first 100
+are listed and shown; `error_count()` counts them all.
 
 | Limit | Value |
 |-------|-------|
