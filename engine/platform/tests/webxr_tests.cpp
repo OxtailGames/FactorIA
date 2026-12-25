@@ -63,6 +63,12 @@ struct FakePage final : web::Page {
         ++roomAsked;
         return std::exchange(roomSays, "");  // told once, as the page does
     }
+    std::string anchorsSay;
+    std::vector<std::string> anchorAsks;  // what each frame asked, "" too
+    std::string anchors(const std::string& asks) override {
+        anchorAsks.push_back(asks);
+        return std::exchange(anchorsSay, "");
+    }
     std::size_t frame(double* out, std::size_t capacity) override {
         if (silent || capacity < numbers.size()) return 0;
         std::copy(numbers.begin(), numbers.end(), out);
@@ -406,4 +412,52 @@ TEST_CASE("webxr: the planes and meshes of the page are the room, when the game 
     session.set_room_wanted(false);
     CHECK(!session.room());
     session.close();
+}
+
+TEST_CASE("webxr: anchors go to the page inside a frame and come back checked") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    anchors::Request make;
+    make.name = "poster";
+    make.position = {0, 1, -2};
+    SessionOptions options;
+    REQUIRE(session.start(options).ok());
+    CHECK_FALSE(session.anchor_request(make));  // a game without the setting asks the browser for none
+    session.close();
+
+    options.anchors = true;
+    REQUIRE(session.start(options).ok());
+    const Json& optional = page.asked.at("optional");
+    CHECK(std::find(optional.begin(), optional.end(), Json("anchors")) != optional.end());
+    REQUIRE(session.anchor_request(make));  // before the player entered: kept for the first frame
+    page.said["phase"] = "running";
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        REQUIRE(f.end().ok());
+    };
+    page.anchorsSay = R"({"anchors": [{"name": "poster", "state": "tracked", "position": [0, 1, -2],
+                                      "rotation": [0, 0, 0, 1], "saved": "uuid-1"}]})";
+    frame();
+    const Json asked = Json::parse(page.anchorAsks.back());
+    REQUIRE(asked.size() == 1);
+    CHECK(asked[0]["do"] == "create");
+    CHECK(asked[0]["name"] == "poster");
+    CHECK(asked[0]["position"] == Json::array({0.0, 1.0, -2.0}));
+    const anchors::SetPtr first = session.anchors();
+    REQUIRE(first);
+    REQUIRE(first->find("poster"));
+    CHECK(first->find("poster")->state == anchors::State::Tracked);
+    CHECK(first->find("poster")->saved == "uuid-1");
+    for (const char* wrong : {"", "not JSON", R"({"anchors": [{"name": "x", "state": "asleep"}]})",
+                              R"({"anchors": [{"name": "x", "state": "tracked", "position": [0, 1e9, 0]}]})"}) {
+        page.anchorsSay = wrong;
+        frame();
+        CHECK(session.anchors() == first);
+    }
+    CHECK(page.anchorAsks.back().empty());  // nothing asked since
+    session.close();
+    CHECK(!session.anchors());
 }

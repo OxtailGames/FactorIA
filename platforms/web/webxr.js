@@ -13,7 +13,7 @@ var FA_XR_JOINTS = (() => {
     return names;
 })();
 
-// Returns the page object {prepare, request, end, status, frame, haptic, relabel}. `env` is everything it touches:
+// Returns the page object {prepare, request, end, status, frame, room, anchors, haptic, relabel}. `env` is everything it touches:
 // {nav, win, doc, canvas(), gl(), addFramebuffer(fb) -> name, removeFramebuffer(name), frame(release)}.
 function faWebXr(env) {
     const nav = env['nav'];
@@ -24,6 +24,7 @@ function faWebXr(env) {
     const SOURCE = 4 + 2 * BUTTONS + 1 + 4 + 2 * POSE + FA_XR_JOINTS.length * (POSE + 1);
     const HEAD_AT = 11, VIEWS_AT = HEAD_AT + POSE, SOURCES_AT = VIEWS_AT + 2 * VIEW;
     const SIZE = SOURCES_AT + SOURCES * SOURCE;
+    const MAX_ANCHORS = 64;
     const MAX_PIECES = 256, MAX_OUTLINE = 256, MAX_VERTICES = 65535, MAX_INDICES = 3 * 131072;
 
     const support = {'immersive-vr': 'unknown', 'immersive-ar': 'unknown'};
@@ -457,6 +458,112 @@ function faWebXr(env) {
         return JSON.stringify({'pieces': pieces});
     }
 
+    // Whether the session was given a feature the game asked for. A browser that does not list them is tried.
+    const granted = (session, feature) => !session.enabledFeatures || session.enabledFeatures.includes(feature);
+
+    // What a browser forgets when an anchor of the engine goes: the one of this session and the one it kept.
+    function forget(mine, entry, kept) {
+        if (entry && entry.handle && entry.handle.delete) entry.handle.delete();
+        if (kept && mine.session.deletePersistentAnchor) mine.session.deletePersistentAnchor(kept).catch(() => {});
+    }
+
+    // One thing the game asked. An answer that comes late, for an anchor that was replaced since, is dropped.
+    function askAnchor(mine, f, r) {
+        const name = r['name'], old = mine.anchors.get(name), kept = r['id'] || (old && old.saved) || '';
+        const verb = r['do'];
+        if (verb === 'remove') {
+            forget(mine, old, kept);
+            mine.anchors.delete(name);
+            return;
+        }
+        if (verb === 'save') {
+            const entry = old || {state: 'failed', p: [0, 0, 0], q: [0, 0, 0, 1], saved: '', error: ''};
+            if (!old) mine.anchors.set(name, entry);
+            if (entry.state !== 'tracked' || !entry.handle || !entry.handle.requestPersistentHandle) {
+                entry.error = entry.state === 'tracked' ? 'this browser cannot keep anchors for later'
+                                                        : 'only a tracked anchor can be saved';
+                return;
+            }
+            entry.handle.requestPersistentHandle().then(
+                (uuid) => {
+                    if (mine.anchors.get(name) !== entry) {
+                        forget(mine, null, String(uuid));
+                        return;
+                    }
+                    entry.saved = String(uuid);
+                    entry.error = '';
+                    if (kept && kept !== entry.saved) forget(mine, null, kept);
+                },
+                (e) => { entry.error = 'the browser did not keep the anchor: ' + text(e); });
+            return;
+        }
+        if (!old && mine.anchors.size >= MAX_ANCHORS) return;
+        if (old) forget(mine, old, '');
+        const entry = {state: 'pending', p: r['position'], q: r['rotation'], saved: verb === 'load' ? r['id'] : '', error: ''};
+        mine.anchors.set(name, entry);
+        const fail = (state, why) => { entry.state = state; entry.error = why; entry.saved = ''; };
+        const can = verb === 'load' ? !!mine.session.restorePersistentAnchor : !!f.createAnchor;
+        if (!can || !granted(mine.session, 'anchors')) {
+            fail('failed', verb === 'load' ? 'this browser cannot load anchors' : 'this browser cannot make anchors');
+            return;
+        }
+        let promise;
+        try {
+            if (verb === 'load') {
+                promise = mine.session.restorePersistentAnchor(r['id']);
+            } else {
+                const p = r['position'], q = r['rotation'];
+                promise = f.createAnchor(new win.XRRigidTransform(
+                    {'x': p[0], 'y': p[1], 'z': p[2]}, {'x': q[0], 'y': q[1], 'z': q[2], 'w': q[3]}), mine.refSpace);
+            }
+        } catch (e) {
+            promise = Promise.reject(e);
+        }
+        promise.then(
+            (handle) => {
+                if (mine.anchors.get(name) === entry) entry.handle = handle;
+                else if (handle && handle.delete) handle.delete();
+            },
+            (e) => {
+                if (verb === 'load') fail('notFound', '');
+                else fail('failed', 'the browser did not make the anchor: ' + text(e));
+            });
+    }
+
+    // Inside a frame: does what `asks` (JSON, "" for nothing) says, and tells the anchors when they are not as last
+    // told: {"anchors": [...]}, else "".
+    function anchors(asks) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running') return '';
+        mine.anchors = mine.anchors || new Map();
+        if (asks) for (const r of JSON.parse(asks)) askAnchor(mine, f, r);
+        const round = (n) => Math.round(n * 10000) / 10000;
+        const list = [];
+        for (const [name, a] of mine.anchors) {
+            if (a.handle) {
+                const seen = f.trackedAnchors && f.trackedAnchors.has(a.handle);
+                const at = seen ? f.getPose(a.handle.anchorSpace, mine.refSpace) : null;
+                if (at) {
+                    const p = at.transform.position, q = at.transform.orientation;
+                    a.p = [round(p.x), round(p.y), round(p.z)];
+                    a.q = [round(q.x), round(q.y), round(q.z), round(q.w)];
+                    a.state = 'tracked';
+                } else if (a.state === 'tracked') {
+                    a.state = 'lost';
+                }
+            }
+            const told = {'name': name, 'state': a.state, 'position': a.p, 'rotation': a.q};
+            if (a.saved && a.state !== 'pending') told['saved'] = a.saved;
+            if (a.error) told['error'] = a.error;
+            list.push(told);
+        }
+        const json = JSON.stringify({'anchors': list});
+        if (json === (mine.anchorsSaid || '{"anchors":[]}')) return '';
+        mine.anchorsSaid = json;
+        return json;
+    }
+
     function haptic(hand, amplitude, ms) {
         const session = now.session;
         if (!session) return;
@@ -498,6 +605,6 @@ function faWebXr(env) {
     ask();
     return {
         'prepare': prepare, 'request': request, 'end': stop, 'status': status, 'frame': frame, 'haptic': haptic,
-        'relabel': relabel, 'room': room
+        'relabel': relabel, 'room': room, 'anchors': anchors
     };
 }

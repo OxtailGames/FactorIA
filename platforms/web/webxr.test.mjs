@@ -427,3 +427,61 @@ test('the planes and meshes of a frame are told as the engine\'s room, once per 
     assert.deepEqual(JSON.parse(run(4000, new Set(), new Set())), {pieces: []});
     assert.equal(run(5000, undefined, undefined), '');  // a browser that was not granted either
 });
+
+test('anchors are made, followed, kept and loaded through the browser', async () => {
+    const world = makeWorld();
+    world.env.win.XRRigidTransform = class { constructor(position, orientation) { Object.assign(this, {position, orientation}); } };
+    await world.enter({optional: ['anchors']});
+    const kept = new Map(), deleted = [];
+    const handle = (at) => ({
+        anchorSpace: {pose: at}, deleted: false, delete() { this.deleted = true; },
+        requestPersistentHandle() { kept.set('uuid-' + (kept.size + 1), at); return Promise.resolve('uuid-' + kept.size); },
+    });
+    Object.assign(world.session, {
+        enabledFeatures: ['anchors'],
+        restorePersistentAnchor: (id) => (kept.has(id) ? Promise.resolve(handle(kept.get(id))) : Promise.reject(new Error('unknown'))),
+        deletePersistentAnchor: (id) => { deleted.push(id); kept.delete(id); return Promise.resolve(); },
+    });
+    const tracked = new Set();
+    let asks = '', said = '';
+    world.env['frame'] = (release) => { if (!release) said = world.page.anchors(asks); asks = ''; };
+    const run = async (ask) => {
+        asks = ask ? JSON.stringify(ask) : '';
+        world.session.run({
+            ...xrFrame(), trackedAnchors: tracked, getPose: (space) => (space.pose ? {transform: space.pose} : null),
+            createAnchor: (at) => {
+                const made = handle(transform(at.position.x, at.position.y, at.position.z));
+                tracked.add(made);
+                return Promise.resolve(made);
+            },
+        });
+        await tick();
+        return said ? JSON.parse(said).anchors : null;
+    };
+    const ask = (verb, name, more) => ({do: verb, name, position: [0, 1, -2], rotation: [0, 0, 0, 1], id: '', ...more});
+    assert.equal(await run(), null);  // nothing to tell
+    assert.deepEqual((await run([ask('create', 'poster')])).map((a) => [a.name, a.state]), [['poster', 'pending']]);
+    let now = await run();
+    assert.deepEqual([now[0].state, now[0].position], ['tracked', [0, 1, -2]]);
+    assert.equal(await run(), null);  // as before
+    assert.equal(await run([ask('save', 'poster')]), null);  // told with the frame after the browser answered
+    now = await run();
+    assert.equal(now[0].saved, 'uuid-1');
+    assert.equal(kept.size, 1);
+    tracked.clear();
+    now = await run();
+    assert.deepEqual([now[0].state, now[0].position], ['lost', [0, 1, -2]]);
+
+    // Loading: one it kept is found, one it did not is not, and removing forgets what it kept.
+    await run([ask('load', 'poster', {id: 'uuid-1'}), ask('load', 'lamp', {id: 'uuid-9'})]);
+    now = await run();
+    assert.deepEqual(now.map((a) => [a.name, a.state]), [['poster', 'pending'], ['lamp', 'notFound']]);
+    await run([ask('remove', 'poster', {id: 'uuid-1'}), ask('remove', 'lamp')]);
+    assert.deepEqual(deleted, ['uuid-1']);
+    assert.deepEqual(JSON.parse(said).anchors, []);
+
+    // A session without the feature says why.
+    world.session.enabledFeatures = [];
+    now = await run([ask('create', 'other')]);
+    assert.deepEqual([now[0].state, now[0].error], ['failed', 'this browser cannot make anchors']);
+});

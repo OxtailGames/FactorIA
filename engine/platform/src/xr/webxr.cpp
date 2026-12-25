@@ -371,6 +371,10 @@ public:
             optional.push_back("plane-detection");
             optional.push_back("mesh-detection");
         }
+        if (options.anchors) optional.push_back("anchors");
+        keepsAnchors_ = options.anchors;
+        asks_.clear();
+        anchors_.reset();
         room_.reset();
         const Json request = Json::object(
             {{"id", id_},
@@ -468,6 +472,7 @@ public:
         seenFrame_ = true;
         serial = ++serial_;
         if (roomWanted_) read_room(page_->room());
+        if (keepsAnchors_) read_anchors(page_->anchors(asks_json()));
         return true;
     }
 
@@ -478,6 +483,15 @@ public:
         if (!on) room_.reset();
     }
     room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
+
+    // Kept until the next frame: a browser makes an anchor only inside one.
+    bool anchor_request(const anchors::Request& request) override {
+        constexpr std::size_t kMaxAsks = 256;
+        if (!open_ || !keepsAnchors_ || asks_.size() >= kMaxAsks) return false;
+        asks_.push_back(request);
+        return true;
+    }
+    anchors::SetPtr anchors() const override { return open_ && running() ? anchors_ : nullptr; }
 
     void haptic(Hand hand, float amplitude, float seconds, float) override {
         if (!open_ || state_ != SessionState::Focused || !(amplitude > 0)) return;
@@ -528,6 +542,37 @@ private:
     std::vector<double> numbers_;
     bool roomWanted_ = false;
     room::RoomPtr room_;
+    bool keepsAnchors_ = false;
+    std::vector<anchors::Request> asks_;
+    anchors::SetPtr anchors_;
+
+    std::string asks_json() {
+        if (asks_.empty()) return "";
+        static constexpr const char* kDo[] = {"create", "load", "save", "remove"};
+        Json out = Json::array();
+        for (const anchors::Request& r : asks_) {
+            const Quat q = r.orientation;
+            out.push_back(Json::object({{"do", kDo[static_cast<std::size_t>(r.kind)]},
+                                        {"name", r.name},
+                                        {"position", Json::array({r.position.x, r.position.y, r.position.z})},
+                                        {"rotation", Json::array({q.x, q.y, q.z, q.w})},
+                                        {"id", r.id}}));
+        }
+        asks_.clear();
+        return out.dump(-1, ' ', false, Json::error_handler_t::replace);
+    }
+
+    // What the page says of the anchors. A list that is wrong anywhere is left as the last good one.
+    void read_anchors(const std::string& text) {
+        constexpr std::size_t kMaxText = 256u * 1024u;
+        if (text.empty() || text.size() > kMaxText) return;
+        const Json said = Json::parse(text, nullptr, false);
+        if (!said.is_object()) return;
+        const auto list = said.find("anchors");
+        if (list == said.end()) return;
+        const Result<anchors::SetPtr> read = anchors::from_json(*list, "/anchors");
+        if (read.ok()) anchors_ = read.value();
+    }
 
     // What the page says of the room. Each piece is checked on its own: one that is wrong does not lose the others.
     void read_room(const std::string& text) {

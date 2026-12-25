@@ -185,6 +185,15 @@ The save data holds, under the storage key `xr.anchors`, each saved name and wha
 session starts with no anchors: the game loads the ones it wants. Calling `create`, `save` or `load` with no headset
 session is an error.
 
+What keeps them:
+
+| Where | Anchors |
+|---|---|
+| A browser (WebXR) | with its anchors module; keeping them for later runs needs its persistent anchors, which headset browsers have. Without either, the request fails with `anchorFailed` |
+| Simulated headset | all of the above |
+
+Only the simulated headset and a browser made in a test have run this: no real headset or browser has.
+
 In a test the simulated headset keeps them: it places what it saved at the same spot of its own space, and
 `xr.simulate {"anchors": ...}` plays what a real one does later:
 

@@ -56,6 +56,13 @@ public:
     // The room of the frame being given, as JSON ({"pieces": [...]}, fa/platform/room.h), when it changed since the
     // last call; "" otherwise, and where the browser finds no planes or meshes.
     virtual std::string room() { return ""; }
+    // Anchors (fa/platform/anchors.h), inside a frame: `asks` is "" or what the game asked since the last call, [{"do":
+    // "create"|"load"|"save"|"remove", "name", "position", "rotation", "id"}] ("id": what the browser called a saved
+    // one). Returns {"anchors": [...]} as anchors::to_json writes it when that changed since the last call, else "".
+    virtual std::string anchors(const std::string& asks) {
+        (void)asks;
+        return "";
+    }
     virtual void haptic(int hand, double amplitude, double milliseconds) = 0;  // amplitude 0: stops
     virtual void relabel(const std::string& buttonText) = 0;
 };

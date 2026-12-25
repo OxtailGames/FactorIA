@@ -47,6 +47,9 @@ EM_JS(int, fa_webxr_frame, (double* out, int capacity), {
     return Module['faXr']['frame'](HEAPF64.subarray(out >> 3, (out >> 3) + capacity));
 });
 EM_JS(char*, fa_webxr_room, (), { return stringToNewUTF8(Module['faXr']['room']()); });
+EM_JS(char*, fa_webxr_anchors, (const char* asks), {
+    return stringToNewUTF8(Module['faXr']['anchors'](UTF8ToString(asks)));
+});
 EM_JS(void, fa_webxr_haptic, (int hand, double amplitude, double ms), {
     Module['faXr']['haptic'](hand, amplitude, ms);
 });
@@ -68,6 +71,12 @@ public:
     }
     std::string room() override {
         char* text = fa_webxr_room();
+        std::string out = text ? text : "";
+        std::free(text);
+        return out;
+    }
+    std::string anchors(const std::string& asks) override {
+        char* text = fa_webxr_anchors(asks.c_str());
         std::string out = text ? text : "";
         std::free(text);
         return out;

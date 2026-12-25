@@ -4069,7 +4069,7 @@ NATIVE(xrAnchorRequest) {
         r.position = space.place.inverse().transform_point(Vec3{n(2), n(3), n(4)});
         r.orientation = normalize(space.turn.conjugate() * Quat::from_euler_deg({n(5), n(6), n(7)}));
     }
-    if (r.kind == anchors::Request::Kind::Load) r.id = arg_str(ctx, argc, argv, 8);
+    if (r.kind != anchors::Request::Kind::Create) r.id = arg_str(ctx, argc, argv, 8);
     I->host->input().anchor_request(std::move(r));
     return JS_TRUE;
 }

@@ -53,7 +53,7 @@ struct Request {
     std::string name;
     Vec3 position{};  // Create: in the tracking origin's space
     Quat orientation{};
-    std::string id;  // Load: what the save data says the device calls it
+    std::string id;  // Load, Save, Remove: what the save data says the device calls it ("" when it was never saved)
 };
 
 struct Change {

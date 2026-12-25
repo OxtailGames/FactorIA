@@ -2985,7 +2985,8 @@
     },
     save(name) {
       anchorName(name, "save(name)");
-      anchorAsk("save(name)", 2, name, ZERO, ZERO, "");
+      const before = anchorRecord()[name];  // the headset forgets what this name was saved as
+      anchorAsk("save(name)", 2, name, ZERO, ZERO, typeof before === "string" ? before : "");
     },
     load(name) {
       anchorName(name, "load(name)");
@@ -2997,11 +2998,12 @@
     remove(name) {
       anchorName(name, "remove(name)");
       const record = anchorRecord();
+      const before = record[name];
       if (Object.prototype.hasOwnProperty.call(record, name)) {
         delete record[name];
         storage.set(ANCHOR_KEY, record);
       }
-      N.xrAnchorRequest(3, name, 0, 0, 0, 0, 0, 0, "");
+      N.xrAnchorRequest(3, name, 0, 0, 0, 0, 0, 0, typeof before === "string" ? before : "");
     },
     get(name) {
       anchorName(name, "get(name)");
