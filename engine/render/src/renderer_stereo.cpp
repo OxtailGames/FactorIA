@@ -97,6 +97,26 @@ bool Renderer::capture_eye(int eye, Image& out, std::string* error) {
     return true;
 }
 
+bool Renderer::eye_images(xr::EyeImages& out) {
+    out = {};
+    if (!initialized()) return false;
+    Impl& im = *impl_;
+    if (!im.gpu.committed()) {  // as capture_eye(): the compositor's command buffer goes behind the eyes' one
+        im.gpu.commit_frame();
+        im.gpu.note_commit();
+    }
+    im.inFrame = false;
+    if (!im.eyesDrawn) return false;
+    const gpu::Device& device = im.gpu.device();
+    for (std::size_t i = 0; i < out.color.size(); ++i) {
+        out.color[i] = device.native_image(im.eyeImage[i].texture_image()).texture;
+        if (im.eyeDepthDrawn) out.depth[i] = device.native_image(im.eyeDepth[i].texture_image()).texture;
+    }
+    out.nearZ = im.eyeDepthNear;
+    out.farZ = im.eyeDepthFar;
+    return out.color[0] != nullptr && out.color[1] != nullptr;
+}
+
 bool Renderer::Impl::stereo_prepare(World& world) {
     stereoFrame.reset();
     mirrorActive = false;

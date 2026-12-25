@@ -57,6 +57,7 @@
 
 namespace fa::xr {
 struct PageLayer;  // fa/platform/xr.h
+struct EyeImages;
 }
 
 namespace fa::gpu {
@@ -625,6 +626,10 @@ public:
     // A browser's headset (WebGL only): the two eyes of the last frame into the parts of the page layer's framebuffer
     // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
     void present_layer(const xr::PageLayer& layer);
+    // A headset whose compositor takes the eyes from the engine (xr::Session::takes_eye_images; Metal): ends the frame,
+    // which is not presented to a window, and hands out the textures of the last stereo frame's eyes and, when kept,
+    // their depth. After end_frame(), instead of present(). False without two eyes drawn (the frame still ends).
+    bool eye_images(xr::EyeImages& out);
     bool stereo() const;
     // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
     // else why not.

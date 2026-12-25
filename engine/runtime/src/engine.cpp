@@ -913,7 +913,10 @@ void Engine::Impl::sync_stereo() {
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
     view.unitsPerMetre = scale;
-    if (xrGraphics && !xrPlay->simulated() && project.xr.depthLayer != "off" && xrGraphics->depth_block().empty())
+    // An operating system's compositor wants the depth too, to move the picture to where the head went.
+    const bool keepsDepth = xrPlay->takes_eye_images() ||
+                            (xrGraphics && !xrPlay->simulated() && xrGraphics->depth_block().empty());
+    if (keepsDepth && project.xr.depthLayer != "off")
         view.depth = project.xr.depthLayer == "prepass" ? render::EyeDepth::Prepass : render::EyeDepth::IfThere;
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
@@ -937,6 +940,7 @@ void Engine::Impl::sync_stereo() {
 std::string Engine::Impl::ui_layer_block(const XROrigin& origin) const {
     if (origin.uiLayer == XrUiLayer::Off) return "XROrigin.uiLayer is off";
     if (!xrPlay || xrPlay->simulated()) return "a simulated headset has no compositor to give a layer to";
+    if (xrPlay->takes_eye_images()) return "the system's compositor takes the two eyes and no layer of its own";
     if (!xrGraphics) return "the session takes no images from the engine (xr.info \"images\"), so no layer either";
     return xrGraphics->panel_block();
 }
@@ -957,6 +961,7 @@ void Engine::Impl::draw(double dt, bool settled) {
         if (ScrollList* s = world.get<ScrollList>(e)) s->scroll = scroll;
     if (input.force_touch() || matchRunning)
         ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
+    if (xrPlay && !xrReplay && !cfg.editorMode) xrPlay->latch();  // the newest poses a compositor has
     sync_stereo();
     renderer->begin_frame();
     ++drawCount;
@@ -966,15 +971,21 @@ void Engine::Impl::draw(double dt, bool settled) {
         if (const xr::PageLayer* layer = xrPlay->page_layer()) renderer->present_layer(*layer);
     // HDR output (docs/RENDERING.md, "HDR output"): the window's swapchain follows SceneSettings.hdrOutput and the display the
     // window is on, before the swapchain of this frame is taken. The editor's window shows its own UI: it never switches.
-    if (windowed && !gpu) {
+    const bool toCompositor = xrPlay && xrPlay->takes_eye_images();  // no window: the eyes are all there is
+    if (windowed && !gpu && !toCompositor) {
         static const std::string kEditorBlocked = "the editor shows the game in its own view, in the standard range";
         static const std::string kNotBlocked;  // no string is built or copied per frame
         renderer->update_output(world.settings(), cfg.editorMode ? kEditorBlocked : kNotBlocked);
     }
-    if (gpu)
+    if (gpu) {
         gpu->end_frame();
-    else if (windowed && !cfg.editorMode)
+    } else if (toCompositor) {
+        xr::EyeImages eyes;
+        (void)renderer->eye_images(eyes);  // without two eyes the frame still ends, and nothing is shown
+        xrPlay->submit_eyes(eyes);
+    } else if (windowed && !cfg.editorMode) {
         renderer->present(app_gfx_swapchain(), app_framebuffer_width(), app_framebuffer_height(), project.scaleMode);
+    }
     renderStale = false;
     lastRenderDt = dt;
     renderedFrame = inFrame || frame == 0 ? frame : frame - 1;  // index of the frame this picture shows

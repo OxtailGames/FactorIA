@@ -624,10 +624,7 @@ void XrPlay::apply_recentre(xr::Tracking& t) {
     }
     if (heading_ == 0 && centre_.x == 0 && centre_.z == 0) return;
     const Quat back = Quat::from_euler_deg({0, -heading_, 0});
-    auto move = [&](xr::Pose& pose) {
-        pose.position = back.rotate(pose.position - centre_);
-        pose.orientation = normalize(back * pose.orientation);
-    };
+    auto move = [&](xr::Pose& pose) { move_to_centre(pose); };
     move(t.head);
     move(data_.head);
     for (xr::Eye& eye : data_.eyes) move(eye.pose);
@@ -645,6 +642,32 @@ void XrPlay::apply_recentre(xr::Tracking& t) {
     };
     for (xr::HandState& hand : data_.hands) move_hand(hand);
     if (data_.gaze.orientationValid) move(data_.gaze);
+}
+
+void XrPlay::move_to_centre(xr::Pose& pose) const {
+    if (heading_ == 0 && centre_.x == 0 && centre_.z == 0) return;
+    const Quat back = Quat::from_euler_deg({0, -heading_, 0});
+    pose.position = back.rotate(pose.position - centre_);
+    pose.orientation = normalize(back * pose.orientation);
+}
+
+void XrPlay::latch() {
+    if (simulated_ || !session_ || !session_->latch(openFrame_)) return;
+    // Only what is drawn: the step has read its head already (tracking_).
+    const xr::FrameData& fresh = openFrame_.data();
+    data_.head = fresh.head;
+    data_.eyes = fresh.eyes;
+    data_.eyeCount = fresh.eyeCount;
+    data_.posesReadTime = fresh.posesReadTime;
+    data_.shouldRender = fresh.shouldRender;
+    move_to_centre(data_.head);
+    for (xr::Eye& eye : data_.eyes) move_to_centre(eye.pose);
+}
+
+void XrPlay::submit_eyes(const xr::EyeImages& images) {
+    if (!session_ || !openFrame_) return;
+    session_->submit(openFrame_, images);
+    eyeDepthSent_ = images.depth[0] != nullptr;
 }
 
 void XrPlay::frame_begin(Input& input, u64 step, double dt) {

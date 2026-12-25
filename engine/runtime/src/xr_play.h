@@ -69,6 +69,13 @@ public:
         return openFrame_ && data_.layer.framebuffer != 0 ? &data_.layer : nullptr;
     }
 
+    // Just before the frame is drawn: an operating system's compositor gives the newest poses (Session::latch).
+    void latch();
+    // The session shows the eyes the engine hands it instead of swapchains or a window (Session::takes_eye_images).
+    bool takes_eye_images() const { return session_ && session_->takes_eye_images(); }
+    void submit_eyes(const xr::EyeImages& images);
+    bool eye_depth_sent() const { return eyeDepthSent_; }  // the last eyes handed over had their depth
+
     xr::SessionState state() const { return waiting() ? xr::SessionState::Off : tracking_.state; }
     const xr::FrameData& frame() const { return data_; }  // of this frame, for drawing
     // The head of this frame's headset frame, recentred, for drawing. Nothing for the simulated headset (the camera's
@@ -94,6 +101,7 @@ private:
     // Vsync is off only while the headset's frames pace the loop: a session with no frame would spin it unbounded.
     void pace(bool headsetFrame);
     void apply_recentre(xr::Tracking& tracking);
+    void move_to_centre(xr::Pose& pose) const;  // of the last recentre
 
     std::unique_ptr<xr::Session> session_;
     std::unique_ptr<Simulated> simulated_;
@@ -117,6 +125,7 @@ private:
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
     bool restoreVsync_ = false;
     bool paced_ = false;
+    bool eyeDepthSent_ = false;
     XrTiming timing_;
     // Of the headset frame that is open: when its wait ended, and how long that wait was (a real session only).
     std::chrono::steady_clock::time_point begun_{};

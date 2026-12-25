@@ -19,6 +19,10 @@ public:
     // True when a frame was begun; `serial` names it for end_frame.
     virtual bool begin_frame(FrameData& data, u64& serial) = 0;
     virtual Result<void> end_frame(u64 serial) = 0;
+    // Session::latch, takes_eye_images and submit_eyes: only a backend over a compositor that takes pictures needs them.
+    virtual bool latch(u64 /*serial*/, FrameData& /*data*/) { return false; }
+    virtual bool takes_eye_images() const { return false; }
+    virtual void submit_eyes(u64 /*serial*/, const EyeImages& /*images*/) {}
     virtual void haptic(Hand hand, float amplitude, float seconds, float frequency) = 0;
     virtual void stop_haptics(Hand hand) = 0;
     virtual SessionState state() const = 0;

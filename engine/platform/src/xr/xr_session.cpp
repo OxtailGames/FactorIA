@@ -13,6 +13,7 @@
 #include "fa/platform/openxr.h"
 #include "fa/platform/webxr.h"
 #include "xr/xr_backend.h"
+#include "xr/xr_compositor.h"
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
 #include "xr/xr_input.h"
@@ -768,6 +769,8 @@ Result<void> Session::start(const SessionOptions& options) {
     }
     if (std::shared_ptr<web::Page> page = web::page()) {
         backend_ = detail::make_web_backend(std::move(page));
+    } else if (std::shared_ptr<compositor::Host> host = compositor::host()) {
+        backend_ = compositor::make_backend(std::move(host));
     } else {
 #if defined(__EMSCRIPTEN__)
         return Error{"this web player has no headset support", "export with the full web player (platform web)"};
@@ -814,6 +817,17 @@ Frame Session::begin_frame() {
     return frame;
 }
 
+bool Session::latch(Frame& frame) {
+    if (!backend_ || frame.serial_ == 0 || frame.backend_.lock() != backend_) return false;
+    return backend_->latch(frame.serial_, frame.data_);
+}
+
+bool Session::takes_eye_images() const { return backend_ && backend_->takes_eye_images(); }
+
+void Session::submit(Frame& frame, const EyeImages& images) {
+    if (backend_ && frame.serial_ != 0 && frame.backend_.lock() == backend_) backend_->submit_eyes(frame.serial_, images);
+}
+
 SessionState Session::state() const { return backend_ ? backend_->state() : SessionState::Off; }
 bool Session::running() const { return backend_ && backend_->running(); }
 Error Session::error() const { return backend_ ? backend_->error() : Error{}; }
@@ -829,6 +843,7 @@ void set_default_runtime_manifest(const std::filesystem::path& manifest) {
 
 Info probe(const std::filesystem::path& runtimeManifest) {
     if (std::shared_ptr<web::Page> page = web::page()) return web::probe(*page);
+    if (std::shared_ptr<compositor::Host> host = compositor::host()) return compositor::probe(*host);
 #if defined(__EMSCRIPTEN__)
     (void)runtimeManifest;
     return {};

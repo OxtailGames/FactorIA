@@ -75,6 +75,16 @@ struct FrameData {
     PageLayer layer;                            // of a browser's session (fa/platform/webxr.h)
 };
 
+// The pictures of the two eyes and their depth, for a session whose compositor takes them from the engine (visionOS's
+// Compositor Services, Session::takes_eye_images): textures of the graphics layer the engine draws with (an
+// id<MTLTexture> on Metal), valid until the frame is ended.
+struct EyeImages {
+    std::array<const void*, 2> color{};  // display values (sRGB encoded); color[0] null: there is no picture
+    // R32F: window depth 0 (at nearZ) to 1 (at farZ), 1 where nothing opaque was drawn. Null: the depth was not kept.
+    std::array<const void*, 2> depth{};
+    float nearZ = 0, farZ = 0;  // metres
+};
+
 // The room the player marked, centred on the stage origin, in metres.
 struct StageBounds {
     float width = 0;  // along X
@@ -231,6 +241,14 @@ public:
     void close();  // ends everything now, without waiting for the runtime
     // Waits for the runtime's next frame and begins it. Empty when the session is not running or a frame is open.
     Frame begin_frame();
+    // A session over an operating system's compositor reads the newest poses just before the picture is drawn: waits
+    // until the system wants them and reads them again into `frame.data()`. True when it changed (once per frame);
+    // nothing happens elsewhere, where begin_frame() already gave the poses to draw with.
+    bool latch(Frame& frame);
+    // True when the session shows the eyes' pictures the engine hands it (submit) instead of swapchains or a window.
+    bool takes_eye_images() const;
+    // The pictures of the open frame's eyes, before it is ended.
+    void submit(Frame& frame, const EyeImages& images);
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
     void haptic(Hand hand, float amplitude, float seconds, float frequency = 0.0f);

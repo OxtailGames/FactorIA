@@ -28,8 +28,9 @@ Json info_json(const xr::Info& info) {
         {{"installed", info.installed},
          {"headset", info.headset},
          {"state", std::string(xr::to_string(info.state))},
-         {"tested", info.source == "browser" ? "only with a fake browser: not yet verified on a headset"
-                                             : "only with the simulated runtime: not yet verified on a headset"}});
+         {"tested", info.source == "browser"    ? "only with a fake browser: not yet verified on a headset"
+                    : info.source == "visionos" ? "built only: never run on an Apple Vision Pro or its simulator"
+                                                : "only with the simulated runtime: not yet verified on a headset"}});
     if (!info.source.empty()) out["source"] = info.source;
     if (!info.manifest.empty()) out["manifest"] = info.manifest;
     if (!info.library.empty()) out["library"] = info.library;
@@ -101,6 +102,9 @@ Json foveation_json(Engine::Impl& I, const XrPlay& play) {
         why = "factoria.json \"xr\": {\"foveation\"} is off";
     else if (!I.renderer || !I.renderer->stereo())
         why = "no picture is drawn in two eyes";
+    else if (play.takes_eye_images())
+        why = "the scene is drawn at the full rate: the system's rasterization rate map is used only to copy the two "
+              "eyes into its textures, which makes no shading cheaper";
     else if (const std::string block = I.renderer->foveation_block(); !block.empty())
         why = block +
               "; a runtime's foveated images (XR_FB_foveation) are not used: the eyes are drawn into the engine's own "
@@ -137,7 +141,9 @@ Json ui_layer_json(Engine::Impl& I) {
 // xr.depthLayer and whether the last picture went to the runtime with its depth (docs/XR.md, "Depth").
 Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
     const std::string& setting = I.project.xr.depthLayer;
-    const bool sent = I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
+    const bool compositor = play.takes_eye_images();
+    const bool sent = compositor ? play.eye_depth_sent()
+                                 : I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
     Json out = Json::object({{"setting", setting}, {"sent", sent}});
     if (sent) return out;
     std::string why;
@@ -145,9 +151,9 @@ Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
         why = "factoria.json \"xr\": {\"depthLayer\"} is off";
     else if (play.simulated())
         why = "a simulated headset has no compositor to give a depth to";
-    else if (!I.xrGraphics)
+    else if (!I.xrGraphics && !compositor)
         why = "the session takes no images from the engine (xr.info \"images\"), so no depth either";
-    else if (why = I.xrGraphics->depth_block(); why.empty()) {
+    else if (why = compositor ? std::string() : I.xrGraphics->depth_block(); why.empty()) {
         why = I.renderer && I.renderer->stereo() ? I.renderer->depth_why() : "no picture is drawn in two eyes";
         if (why.empty()) why = "no picture with its depth has reached the headset yet";
     }

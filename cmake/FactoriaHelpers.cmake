@@ -5,6 +5,7 @@
 #   *_linux.cpp  *_win32.cpp  *_android.cpp  *_apple.mm / *_apple.m  *_web.cpp
 #   *_posix.cpp  (linux, macos, ios, android)
 #   *_egl.cpp    (linux, android)
+#   *_visionos.cpp / .mm  (visionOS, which is also "ios")
 
 add_library(fa_warnings INTERFACE)
 if(MSVC)
@@ -33,6 +34,8 @@ function(_fa_filter_platform_sources out_var)
         elseif(stem MATCHES "_android$" AND NOT FA_PLATFORM STREQUAL "android")
             set(keep OFF)
         elseif(stem MATCHES "_apple$" AND NOT APPLE)
+            set(keep OFF)
+        elseif(stem MATCHES "_visionos$" AND NOT FA_VISIONOS)
             set(keep OFF)
         elseif(stem MATCHES "_web$" AND NOT FA_PLATFORM STREQUAL "web")
             set(keep OFF)
