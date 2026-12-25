@@ -287,6 +287,9 @@ Result<void> Client::request(const std::string& op, const Json& args, Done done)
     if (auto checked = check_args(op, args); !checked) return checked.error();
     const Json a = args.is_object() ? args : Json::object();
     const std::string what = named(op);
+    if (Replication::of(engine_).harnessed())  // play.auto {clients} and net.testSession open no socket
+        return Error{what + ": the test session connects its players itself: there is no lobby to go through",
+                     "Try the lobbies outside play.auto {clients} and net.testSession."};
     const bool enters = op == "create" || op == "join" || op == "quick_match";
     if (enters || op == "list") {
         if (op == "join" && a.contains("id") == a.contains("code"))

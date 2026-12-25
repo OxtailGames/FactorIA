@@ -1997,6 +1997,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.scripts.set_snapshots(I.project.rewind.present || I.platform.network().prediction.value_or(false));
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
+    I.scripts.set_error_label(config.scriptErrorLabel);
     I.scripts.set_exported_player(config.exportedPlayer);
     // Tests and tools that ask for more than {read, state} run only when the host says the project is trusted (empty: not).
     I.scripts.set_project_trusted(config.projectTrusted);

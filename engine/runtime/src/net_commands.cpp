@@ -290,6 +290,9 @@ double search_seconds(const Json& a) {
 }
 
 std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
+    if (net::Replication::of(engine).harnessed())
+        failed("net.discover", {"the test session connects its players itself: there is nothing to search for",
+                                "Search only while net.role is \"off\"."});
     const Engine::Impl& I = engine.runtime_impl();
     check_lan_allowed(I, "net.discover");
     auto browser =
@@ -470,9 +473,6 @@ Json net::host_session(Engine& engine, const Json& a) {
 
 Json net::discover_session(Engine& engine, const Json& a) {
     const double seconds = search_seconds(a);
-    if (net::Replication::of(engine).harnessed())
-        failed("net.discover", {"the test session connects its players itself: there is nothing to search for",
-                                "Search only while net.role is \"off\"."});
     const auto started = net::Replication::of(engine).discover(open_browser(engine), seconds);
     if (!started) failed("net.discover", started.error());
     return Json(nullptr);

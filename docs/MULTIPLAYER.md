@@ -791,6 +791,7 @@ It answers `findings`, each with `kind`, `severity`, where (`file`, `line`, `ent
 | --- | --- | --- |
 | `desync` | Rollback or lockstep machines computed different states | yes |
 | `foreignWrite` | A hook writes a replicated value on every machine; or a client ended with a value the server never had | the second |
+| `entityMismatch` | A client ended without an entity the server sends to it, or with one the server no longer has | yes |
 | `openCall` | Any client may make a call whose handler writes a score, money, health or the like | no |
 | `unseenSpawn` | The server spawns something drawn without `Networked`: no client sees it | no |
 | `overBudget` | One entity costs more than `budget` bytes a second for each client (2048) | yes |
@@ -799,6 +800,9 @@ It answers `findings`, each with `kind`, `severity`, where (`file`, `line`, `ent
 | `unusedCall` | A declared call no script makes by name | no |
 | `idleField` (info) | A field that never changed on any entity that has it | yes |
 | `unsentField` (info) | A field that was never sent to a client | yes |
+
+A file it cannot read (broken JSON, or past its size and count caps) is named in `notes` and not counted in
+`checked`.
 
 The files are read, not run. A call or a prefab named at run time is not followed, and a script that asks `isServer`,
 `isMine`, `owns` or `role` anywhere is trusted, so an empty answer is not a proof. A rollback or lockstep session has no

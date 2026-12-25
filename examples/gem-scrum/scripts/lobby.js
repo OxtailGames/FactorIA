@@ -22,11 +22,7 @@ export default class Lobby extends Behaviour {
       this.looking = false; // the game has started: there is no lobby to show
     } else if (!this.looking && input.pressed("lobby")) {
       this.looking = true;
-      this.message = "";
-      net.quickMatch({ players: 4 }).catch((error) => {
-        this.looking = false;
-        this.message = error.message;
-      });
+      this.find();
     } else if (this.looking) {
       const { provider, lobby, you } = net.lobby.info();
       if (lobby) this.choose(provider, lobby, you);
@@ -39,18 +35,33 @@ export default class Lobby extends Behaviour {
 
   choose(provider, lobby, you) {
     const me = lobby.members.find((member) => member.id === you);
-    if (me && input.pressed("ready")) this.ask(net.lobby.setReady(!me.ready));
-    if (input.pressed("leave")) this.ask(net.lobby.leave().then(() => (this.looking = false)));
+    if (me && input.pressed("ready")) this.ask(() => net.lobby.setReady(!me.ready));
+    if (input.pressed("leave")) this.ask(() => net.lobby.leave().then(() => (this.looking = false)));
     if (lobby.owner === you && input.pressed("start") && lobby.members.every((member) => member.ready)) {
       // With a relay the game goes through it; without, the others connect to the owner.
       const port = Number(this.advertise.split(":").pop());
-      this.ask(net.lobby.start(provider === "relay" ? {} : { address: "*", port, advertise: this.advertise }));
+      this.ask(() => net.lobby.start(provider === "relay" ? {} : { address: "*", port, advertise: this.advertise }));
     }
   }
 
-  ask(request) {
+  // A refusal is thrown at once or rejects later: `await` takes both.
+  async ask(request) {
     this.message = "";
-    request.catch((error) => (this.message = error.message));
+    try {
+      await request();
+    } catch (error) {
+      this.message = error.message;
+    }
+  }
+
+  async find() {
+    this.message = "";
+    try {
+      await net.quickMatch({ players: 4 });
+    } catch (error) {
+      this.looking = false;
+      this.message = error.message;
+    }
   }
 
   screen(lobby, you) {

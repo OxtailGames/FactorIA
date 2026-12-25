@@ -191,7 +191,11 @@ Result<std::unique_ptr<NetPlaySession>> NetPlaySession::start(Engine& server, co
         config.loadOrderSink = nullptr;
         config.scriptDebugger = nullptr;
         config.inputReplayPath.clear();
-        if (!game.sceneFromJson && !game.currentScene.empty()) config.scene = game.currentScene;
+        config.scriptErrorLabel = std::format("client {}: ", i + 1);
+        if (!game.sceneFromJson && !game.currentScene.empty()) {
+            config.scene = game.currentScene;
+            config.sceneProps = game.sceneProps;
+        }
         auto engine = std::make_unique<Engine>();
         std::string error;
         bool up = false;
@@ -390,8 +394,9 @@ Json NetPlaySession::traffic(double seconds) const {
                          {"unseen", std::move(unseen)}});
 }
 
-Json NetPlaySession::differences(std::size_t perClient) const {
+Json NetPlaySession::differences(std::size_t perClient, std::vector<std::size_t>* totals) const {
     Json out = Json::array();
+    if (totals) totals->assign(clients_.size(), 0);
     Replication::State& s = *Replication::of(server_).s_;
     if (!s.server || s.match) return out;
     for (std::size_t c = 0; c < clients_.size(); ++c) {
@@ -437,6 +442,7 @@ Json NetPlaySession::differences(std::size_t perClient) const {
         for (const auto& [netId, remote] : them.client->remotes)
             if (remote.relevant && engine.world().alive(remote.e) && !s.server->entities.contains(netId))
                 add(Json::object({{"client", who}, {"entity", engine.world().id_of(remote.e)}, {"extra", true}}));
+        if (totals) (*totals)[c] = found;
     }
     return out;
 }

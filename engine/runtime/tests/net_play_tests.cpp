@@ -8,6 +8,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/net_play.h"
 #include "fa/runtime/play_auto.h"
 #include "fa/runtime/play_run.h"
 #include "fa/script/script.h"
@@ -278,4 +279,79 @@ test("options that cannot be right", () => {
     CAPTURE(report.to_json().dump(2));
     CHECK(report.passed == 3);
     CHECK(report.failed == 0);
+}
+
+TEST_CASE(
+    "net.testSession: the clients get the scene's props, and a client's script error fails the test with its name") {
+    SharedProject project(R"(
+import { Behaviour, game, net } from "factoria";
+export default class Block extends Behaviour {
+  onFixedUpdate() {
+    if (net.role !== "client") this.entity.position.x += 1;
+    else if (game.sceneProps().speed === 7) throw new Error("boom with props");
+  }
+}
+)");
+    project.put("tests/broken.test.js", R"(
+import { net, scene } from "factoria";
+import { test, game } from "factoria:test";
+test("a client that throws", () => {
+  scene.load("scenes/main.scene.json", { speed: 7 });
+  game.step(2);
+  const session = net.testSession({ clients: 2 });
+  session.step(60);
+});
+)");
+    Engine engine;
+    std::string error;
+    REQUIRE_MESSAGE(engine.init(project.config(), nullptr, &error), error);
+    const TestReport report = engine.scripts().run_tests({"tests/broken.test.js"});
+    CAPTURE(report.to_json().dump(2));
+    REQUIRE(report.cases.size() == 1);
+    CHECK_FALSE(report.cases[0].passed);
+    CHECK(report.cases[0].message.find("client 1: scripts/rules.js") != std::string::npos);
+    CHECK(report.cases[0].message.find("boom with props") != std::string::npos);
+}
+
+TEST_CASE("net play: the replay command carries what was asked for") {
+    SharedProject project(kMoving);
+    PlayAutoOptions options = players(1, 2);
+    options.seed = 7;
+    options.speed = 2;
+    options.stuckSeconds = 1;
+    options.useHook = false;
+    options.net.delayMs = 40;
+    options.net.jitterMs = 5;
+    options.net.loss = 0.1;
+    EngineConfig config = project.config();
+    config.scene = "scenes/main.scene.json";
+    const auto result = play_auto(config, options);
+    REQUIRE_MESSAGE(result.ok(), (result.ok() ? std::string() : result.error().message));
+    const std::string replay = result.value()["replay"].get<std::string>();
+    const std::string head = "factoria call play.auto '";
+    REQUIRE(replay.starts_with(head));
+    REQUIRE(replay.ends_with("'"));
+    const auto args = parse_json(replay.substr(head.size(), replay.size() - head.size() - 1));
+    REQUIRE(args.ok());
+    CHECK(args.value() ==
+          *parse_json(R"({"clients":1,"seed":7,"seconds":2,"stuckSeconds":1,"scene":"scenes/main.scene.json",
+        "speed":2,"bot":"explorer","screenshots":false,"net":{"delayMs":40,"jitterMs":5,"loss":0.1}})"));
+}
+
+TEST_CASE("net play: a test session goes to no lobby and searches no network") {
+    SharedProject project(kMoving);
+    Engine engine;
+    std::string error;
+    REQUIRE_MESSAGE(engine.init(project.config(), nullptr, &error), error);
+    const auto started = net::net_play_test(engine, Json{{"op", "start"}, {"clients", 1}});
+    REQUIRE_MESSAGE(started.ok(), (started.ok() ? std::string() : started.error().message));
+    const std::pair<const char*, const char*> calls[] = {
+        {"net.lobby.list", "{}"}, {"net.lobby.join", R"({"code":"ABCDEF"})"}, {"net.discover", "{}"}};
+    for (const auto& [name, args] : calls) {
+        CAPTURE(name);
+        const CommandResult refused = engine.commands().call(name, *parse_json(args));
+        CHECK_FALSE(refused.ok);
+        CHECK(refused.error.dump().find("the test session connects its players itself") != std::string::npos);
+    }
+    CHECK(net::net_play_test(engine, Json{{"op", "close"}}).ok());
 }

@@ -331,6 +331,33 @@ std::string shell_word(const std::string& text) {
     return out + "\"";
 }
 
+// `factoria call play.auto` with the arguments that play this run again: what was asked for, defaults left out.
+std::string same_run_command(const PlayAutoOptions& opt, const std::string& scene) {
+    Json args = Json::object({{"clients", opt.net.clients},
+                              {"seed", opt.seed},
+                              {"seconds", opt.seconds},
+                              {"stuckSeconds", opt.stuckSeconds}});
+    if (!scene.empty()) args["scene"] = scene;
+    if (opt.speed != 1) args["speed"] = opt.speed;
+    if (!opt.useHook) args["bot"] = "explorer";
+    if (opt.hookRequired) args["bot"] = "hook";
+    if (!opt.screenshots) args["screenshots"] = false;
+    if (opt.closeUps) args["closeUps"] = true;
+    if (!opt.net.mode.empty()) args["mode"] = opt.net.mode;
+    Json net = Json::object();
+    if (opt.net.delayMs > 0) net["delayMs"] = opt.net.delayMs;
+    if (opt.net.jitterMs > 0) net["jitterMs"] = opt.net.jitterMs;
+    if (opt.net.loss > 0) net["loss"] = opt.net.loss;
+    if (!net.empty()) args["net"] = std::move(net);
+    std::string quoted;  // inside single quotes for the shell: a quote of a file's name is closed, escaped and reopened
+    for (const char c : args.dump(-1, ' ', false, Json::error_handler_t::replace))
+        if (c == '\'')
+            quoted += "'\\''";
+        else
+            quoted += c;
+    return "factoria call play.auto '" + quoted + "'";
+}
+
 std::string describe_pos(const Vec3& p) { return std::format("({:.1f}, {:.1f}, {:.1f})", p.x, p.y, p.z); }
 
 // ---- close-ups (play.auto {closeUps})
@@ -1336,7 +1363,8 @@ struct NetRun {
                         PlaySession& server) {
         Json clients = Json::array();
         Json problems = Json::array();
-        const Json differences = session->differences();
+        std::vector<std::size_t> differing;  // of each client, all of them: the list is trimmed
+        const Json differences = session->differences(20, &differing);
         const std::string desync = session->desync();
         if (!desync.empty()) problems.push_back("desync: " + desync);
         for (int who = 1; who <= session->clients(); ++who) {
@@ -1358,9 +1386,7 @@ struct NetRun {
             if (!entry.value("joined", false) && desync.empty()) problems.push_back(label + " never joined, or left");
             for (const Json& error : mine.scriptErrors)
                 server.scriptErrors.push_back(label + ": " + error.get<std::string>());
-            std::size_t differ = 0;
-            for (const Json& d : differences)
-                if (d.value("client", 0) == who) ++differ;
+            const std::size_t differ = differing[i];
             if (differ > 0)
                 problems.push_back(label + " differs from the server in " + std::to_string(differ) +
                                    (differ == 1 ? " value" : " values") + " (see differences)");
@@ -1487,8 +1513,7 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         std::format("factoria run --headless --frames {} --input {}/input.json --seed {}{}", run.frames_run(), relDir,
                     opt.seed, config.scene.empty() ? std::string() : " --scene " + shell_word(config.scene));
     if (opt.net.clients > 0)  // one machine's input would not play the others: the same run again does
-        replayCommand = std::format("factoria call play.auto '{{\"clients\":{},\"seed\":{},\"seconds\":{}}}'",
-                                    opt.net.clients, opt.seed, opt.seconds);
+        replayCommand = same_run_command(opt, config.scene);
     PlaySession& s = run.close(name, replayCommand);
     Json out = run.summary(name, absDir);
     if (opt.net.clients > 0) {

@@ -239,6 +239,7 @@ struct ScriptSystem::Impl {
     std::vector<ScriptSystem::AutoplayPhase> autoplayPhases;
     static constexpr std::size_t kMaxAutoplayPhases = 200;  // marks kept between two calls of autoplay_take_phases
     std::set<std::string> loggedKeys;
+    std::string errorLabel;  // set_error_label
     // The ERROR records a test run collects itself (run_tests' sink), so a chatty test cannot push an earlier error out of the log ring
     // before testRun reads it. Null outside run_tests.
     struct TestErrors {

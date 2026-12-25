@@ -726,6 +726,8 @@ public:
     // An error is logged and listed once: after this, one that was already reported counts as new again (net.sync_test,
     // which must see what its own run throws).
     void forget_logged_errors();
+    // Text put before each script error in the log (not in errors()): whose it is, when several engines share the log.
+    void set_error_label(std::string label);
     void clear_errors();
     // Scene-load refresh: marks every loaded module whose file changed on disk (all of them with `force`), and the modules
     // importing them, for re-import on next use; reloads tools if affected; clears script errors. Behaviours are NOT

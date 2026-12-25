@@ -1,6 +1,7 @@
 // Several players of one game in one process (docs/MULTIPLAYER.md, "Playing with several"): a server engine and N client
 // engines, headless, joined by memory links, stepped one after the other on a clock they share, with the delay, jitter and
-// loss asked for. What `play.auto {clients}` and `net.test_session` (the `net.testSession` of the tests) run on.
+// loss asked for. What `play.auto {clients}` and the `net.testSession` of the tests (net_play_test) run
+// on.
 //
 // The links are the harness's: while a session exists, the game's own net.host takes them instead of opening a socket, a
 // room or an announcement (its options and its mode count), and net.join opens nothing.
@@ -77,8 +78,9 @@ public:
     void sample();
     // Replicate sessions: what differs between the server's world and each client's: [{client, entity, field,
     // serverValue, clientValue}], or {client, entity, missing|extra: true}. At most `perClient` entries each, in the
-    // server's entity order. Entities the server does not send to a client (relevance) are not compared.
-    Json differences(std::size_t perClient = 20) const;
+    // server's entity order. Entities the server does not send to a client (relevance) are not compared. `totals`, when
+    // given, gets how many there were for each client, listed or not.
+    Json differences(std::size_t perClient = 20, std::vector<std::size_t>* totals = nullptr) const;
 
     // Once a frame of a replicate run: what each replicated value did, for traffic().
     void watch();
@@ -96,7 +98,8 @@ public:
     std::string mode() const;
     // {clients, mode, delayMs, jitterMs, loss, hostedBy: "game"|"harness", notes: [...]}
     Json describe() const;
-    // {client, joined, rttMs?, lossPercent?, corrections?, rollbacks?, desync?, desyncStep?}; 0 is the server.
+    // {client, joined, rttMs?, corrections?, rollbacks?, stalls?, step?, desync?, desyncStep?, disconnected?}; 0 is the
+    // server.
     Json status(int who) const;
     // The first desync any machine of a match noticed, "" without one.
     std::string desync() const;

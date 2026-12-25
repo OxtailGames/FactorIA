@@ -241,3 +241,63 @@ export default class Block extends Behaviour {
     CHECK(text(idle[0], "entity") == "block");
     CHECK(text(idle[0], "file") == "scenes/main.scene.json");
 }
+
+TEST_CASE("net.check: a file it cannot read is named with why, and not counted as checked") {
+    Game game;
+    game.put("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[]})");
+    game.put("scripts/huge.js", "//" + std::string(1100000, 'x'));
+    Json result = game.check();
+    CHECK(result["checked"]["scenes"] == 1);
+    CHECK(result["checked"]["scripts"] == 0);
+    REQUIRE(result["notes"].size() == 3);  // nothing about multiplayer, the unread one, only the files
+    CHECK(result["notes"][1].get<std::string>().find("scripts/huge.js: over the 1 MB") != std::string::npos);
+
+    for (int i = 10; i < 20; ++i) game.put("scenes/broken" + std::to_string(i) + ".scene.json", "{\"entities\": [");
+    game.put("prefabs/bad.prefab.json", "nope");
+    result = game.check();
+    CHECK(result["checked"]["scenes"] == 1);
+    CHECK(result["checked"]["prefabs"] == 0);
+    REQUIRE(result["notes"].size() == 3);
+    const std::string note = result["notes"][1].get<std::string>();
+    CAPTURE(note);
+    CHECK(note.find("prefabs/bad.prefab.json:1:") != std::string::npos);
+    CHECK(note.find("scenes/broken10.scene.json:1:") != std::string::npos);
+    CHECK(note.find("invalid JSON") != std::string::npos);
+    CHECK(note.find("and 4 more") != std::string::npos);  // 12 files, 8 named
+    CHECK(note.find(game.dir.str()) == std::string::npos);
+}
+
+TEST_CASE("net.check: instances share their prefab, and what one overrides is its own") {
+    Game game;
+    game.put("prefabs/marker.prefab.json", R"({"format":"factoria.prefab/1","entity":{"name":"Marker",
+        "components":{"Networked":{"distance":200,"priority":2}},
+        "children":[{"id":"flag","components":{"Networked":{"distance":150}}}]}})");
+    game.put("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"cam","components":{"Camera":{"orthoSize":300}}},
+        {"id":"near","prefab":"prefabs/marker.prefab.json"},
+        {"id":"far","prefab":"prefabs/marker.prefab.json","components":{"Networked":{"distance":2000}}}]})");
+    std::vector<std::string> shortOnes;
+    for (const Json& f : of(game.check(), "shortRelevance"))
+        if (text(f, "file") == "scenes/main.scene.json") shortOnes.push_back(text(f, "entity"));
+    CHECK(shortOnes == std::vector<std::string>{"flag", "near"});  // one finding for an id
+}
+
+TEST_CASE("net.check: an entity only one side has at the end of a session is a finding") {
+    Game game;
+    game.put("scenes/main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"crate","components":{"Networked":{}}}]})");
+    game.put(".factoria/sessions/s1/session.json", R"({"auto":{"net":{"differences":[
+        {"client":1,"entity":"crate","missing":true},{"client":2,"entity":"crate","missing":true},
+        {"client":2,"entity":"ghost","extra":true}]}}})");
+    const Json result = game.check("s1");
+    CAPTURE(result.dump(2));
+    const auto found = of(result, "entityMismatch");
+    REQUIRE(found.size() == 2);
+    CHECK(text(found[0], "entity") == "ghost");  // no file sorts first
+    CHECK(text(found[0], "why").find("client 2 ended with this replicated entity") == 0);
+    CHECK_FALSE(text(found[0], "fix").empty());
+    CHECK(text(found[1], "entity") == "crate");
+    CHECK(text(found[1], "file") == "scenes/main.scene.json");
+    CHECK(text(found[1], "why").find("clients 1, 2 ended without this entity") == 0);
+    CHECK(text(found[1], "fix").find("server only") != std::string::npos);
+}

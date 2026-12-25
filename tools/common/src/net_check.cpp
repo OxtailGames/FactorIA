@@ -3,9 +3,11 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <deque>
 #include <filesystem>
 #include <format>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <utility>
@@ -25,13 +27,17 @@ namespace stdfs = std::filesystem;
 constexpr std::size_t kMaxFiles = 4000;               // of each kind
 constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;  // a larger script is generated code
 constexpr std::uintmax_t kMaxSceneBytes = 16u << 20;
-constexpr std::size_t kMaxNodes = 100000;  // entities of all the files
-constexpr double kEnoughSamples = 60;      // frames before a field's behaviour says anything
+constexpr std::uintmax_t kMaxTotalBytes = 64u << 20;  // of the scenes and prefabs together
+constexpr std::size_t kMaxNodes = 100000;             // entities of all the files
+constexpr std::size_t kMaxMergedValues = 2000000;     // copied to put entities' overrides on their prefabs
+constexpr std::size_t kListedUnread = 8;              // files a note names
+constexpr double kEnoughSamples = 60;                 // frames before a field's behaviour says anything
 constexpr std::size_t kNone = std::string::npos;
 
 // In the order they are listed: what breaks the game before what only costs.
-constexpr const char* kKinds[] = {"desync",     "foreignWrite",   "openCall",   "unseenSpawn", "overBudget",
-                                  "noisyField", "shortRelevance", "unusedCall", "idleField",   "unsentField"};
+constexpr const char* kKinds[] = {"desync",      "foreignWrite", "entityMismatch", "openCall",
+                                  "unseenSpawn", "overBudget",   "noisyField",     "shortRelevance",
+                                  "unusedCall",  "idleField",    "unsentField"};
 
 struct Finding {
     std::string kind, file, entity, field, why, fix;
@@ -66,7 +72,10 @@ struct Files {
     std::vector<std::string> scenes, prefabs, scripts;  // project-relative, sorted
 };
 
-Files project_files(const stdfs::path& root) {
+// A file the check could not read: `why` starts with its path.
+using Unread = std::map<std::string, std::string>;  // path -> why
+
+Files project_files(const stdfs::path& root, Unread& unread) {
     Files out;
     std::error_code ec;
     stdfs::recursive_directory_iterator it(root, stdfs::directory_options::skip_permission_denied, ec), end;
@@ -81,77 +90,143 @@ Files project_files(const stdfs::path& root) {
             continue;
         }
         const std::string rel = fs::path_to_utf8(it->path().lexically_relative(root));
-        const std::uintmax_t size = it->file_size(kind);
-        if (kind) continue;
-        std::vector<std::string>* into = nullptr;
-        if (rel.ends_with(".scene.json") && size <= kMaxSceneBytes) into = &out.scenes;
-        if (rel.ends_with(".prefab.json") && size <= kMaxSceneBytes) into = &out.prefabs;
-        if (rel.ends_with(".js") && size <= kMaxScriptBytes) into = &out.scripts;
-        if (into && into->size() < kMaxFiles) into->push_back(rel);
+        if (rel.ends_with(".scene.json")) out.scenes.push_back(rel);
+        if (rel.ends_with(".prefab.json")) out.prefabs.push_back(rel);
+        if (rel.ends_with(".js")) out.scripts.push_back(rel);
     }
-    for (auto* list : {&out.scenes, &out.prefabs, &out.scripts}) std::sort(list->begin(), list->end());
+    for (auto* list : {&out.scenes, &out.prefabs, &out.scripts}) {
+        std::sort(list->begin(), list->end());
+        for (std::size_t i = kMaxFiles; i < list->size(); ++i)
+            unread.emplace((*list)[i],
+                           std::format("{}: over the {} files of its kind it reads", (*list)[i], kMaxFiles));
+        if (list->size() > kMaxFiles) list->resize(kMaxFiles);
+    }
     return out;
 }
 
-// One entity of a scene or a prefab, with its prefab's components merged in.
+// One entity of a scene or a prefab. Its prefab's components are shared by every instance of it; only the types the
+// entity gives values of too are copied, to put them over the prefab's.
 struct Node {
     std::string file, id;
-    Json components = Json::object();
+    const Json* base = nullptr;  // the prefab's components
+    const Json* own = nullptr;   // the entity's own, in its file
+    std::map<std::string, Json> both;
+
+    const Json* component(const char* type) const {
+        if (const auto it = both.find(type); it != both.end()) return &it->second;
+        if (own)
+            if (const Json* v = member(*own, type)) return v;
+        return base ? member(*base, type) : nullptr;
+    }
 };
 
-bool drawn(const Json& components) {
+bool drawn(const Node& node) {
     for (const char* type : {"Sprite", "Text", "MeshRenderer"})
-        if (member(components, type)) return true;
+        if (node.component(type)) return true;
     return false;
+}
+
+std::size_t values_in(const Json& value) {
+    std::size_t n = 1;
+    if (value.is_structured())
+        for (const Json& v : value) n += values_in(v);
+    return n;
 }
 
 struct Loader {
     stdfs::path root;
     std::map<std::string, Json> prefabs;  // path -> its "entity", or null
+    std::deque<Json> scenes;              // the nodes point into them
+    Unread unread;
+    std::uintmax_t bytes = 0;   // of the scenes and prefabs read
+    std::size_t merged = 0;     // values copied into Node::both
+    bool cutEntities = false;   // there were more than kMaxNodes
+    bool cutOverrides = false;  // there was more to merge than kMaxMergedValues
 
-    Json load(const std::string& rel) const {
-        const auto loaded = load_json_file(fs::path_to_utf8(root / fs::path_from_utf8(rel)));
-        return loaded ? loaded.value() : Json();
+    // The text of one file, nullopt (and the reason in `unread`) when it is too large or cannot be read.
+    std::optional<std::string> text(const std::string& rel, std::uintmax_t cap) {
+        const stdfs::path path = root / fs::path_from_utf8(rel);
+        std::error_code ec;
+        const std::uintmax_t size = stdfs::file_size(path, ec);
+        if (!ec && size > cap) {
+            unread.emplace(rel, std::format("{}: over the {} MB it reads of such a file", rel, cap >> 20));
+            return std::nullopt;
+        }
+        auto read = fs::read_text(fs::path_to_utf8(path));
+        if (!read) {
+            unread.emplace(rel, rel + ": it cannot be read");
+            return std::nullopt;
+        }
+        return std::move(read.value());
+    }
+
+    // A scene or a prefab, null when it was not read.
+    Json load(const std::string& rel) {
+        const auto source = text(rel, kMaxSceneBytes);
+        if (!source) return Json();
+        if (source->size() > kMaxTotalBytes - std::min<std::uintmax_t>(bytes, kMaxTotalBytes)) {
+            unread.emplace(rel, std::format("{}: the scenes and prefabs before it already take the {} MB it reads", rel,
+                                            kMaxTotalBytes >> 20));
+            return Json();
+        }
+        bytes += source->size();
+        auto parsed = parse_json(*source, rel);
+        if (!parsed) {
+            unread.emplace(rel, parsed.error().message);
+            return Json();
+        }
+        return std::move(parsed.value());
     }
 
     const Json& prefab(const std::string& rel) {
         auto it = prefabs.find(rel);
         if (it == prefabs.end()) {
             Json entity;
-            const Json file = load(rel);
-            if (const Json* e = member(file, "entity"); e && e->is_object()) entity = *e;
+            Json file = load(rel);
+            if (file.is_object())
+                if (const auto e = file.find("entity"); e != file.end() && e->is_object()) entity = std::move(*e);
             it = prefabs.emplace(rel, std::move(entity)).first;
         }
         return it->second;
     }
 
+    // `entity` must live as long as `out`, unless it has no components of its own.
     void walk(const Json& entity, const std::string& file, int depth, std::vector<Node>& out) {
-        if (!entity.is_object() || depth > 16 || out.size() >= kMaxNodes) return;
+        if (!entity.is_object() || depth > 16) return;
+        if (out.size() >= kMaxNodes) {
+            cutEntities = true;
+            return;
+        }
         Node node;
         node.file = file;
         node.id = text_of(entity, "id");
         if (node.id.empty()) node.id = text_of(entity, "name");
         const std::string from = text_of(entity, "prefab");
         const Json* base = nullptr;
-        if (!from.empty() && !net_unsafe(from)) base = &prefab(from);
+        if (!from.empty() && !net_unsafe(from)) base = &prefab(from);  // a std::map: what it points to stays
         if (base && base->is_object()) {
-            if (const Json* c = member(*base, "components"); c && c->is_object()) node.components = *c;
+            if (const Json* c = member(*base, "components"); c && c->is_object()) node.base = c;
             if (node.id.empty()) node.id = text_of(*base, "name");
         }
         if (const Json* c = member(entity, "components"); c && c->is_object()) {
+            node.own = c;
             for (const auto& [type, value] : c->items()) {
-                Json& into = node.components[type];
-                if (into.is_object() && value.is_object())
-                    into.update(value);
-                else
-                    into = value;
+                const Json* under = node.base ? member(*node.base, type.c_str()) : nullptr;
+                if (!under || !under->is_object() || !value.is_object()) continue;
+                const std::size_t size = values_in(*under) + values_in(value);
+                if (size > kMaxMergedValues - merged) {
+                    cutOverrides = true;
+                    continue;
+                }
+                merged += size;
+                Json& into = node.both[type];
+                into = *under;
+                into.update(value);
             }
         }
-        const std::string label = node.id;
         out.push_back(std::move(node));
         if (base && base->is_object()) {
-            const Json copy = *base;  // the map may grow below
-            if (const Json* children = member(copy, "children"); children && children->is_array())
+            if (const Json* children = member(*base, "children"); children && children->is_array())
                 for (const Json& child : *children) walk(child, file, depth + 1, out);
         }
         if (const Json* children = member(entity, "children"); children && children->is_array())
@@ -477,7 +552,7 @@ struct Check {
 
     void relevance(const std::map<std::string, double>& seen, double widest) {
         for (const Node& node : nodes) {
-            const Json* net = member(node.components, "Networked");
+            const Json* net = node.component("Networked");
             if (!net) continue;
             const std::string kind = text_of(*net, "relevance");
             const double distance = number_of(*net, "distance");
@@ -527,8 +602,8 @@ struct Check {
 
     void writes() {
         for (const Node& node : nodes) {
-            const Json* net = member(node.components, "Networked");
-            const Json* component = member(node.components, "Script");
+            const Json* net = node.component("Networked");
+            const Json* component = node.component("Script");
             if (!net || !component) continue;
             const Json* predict = member(*net, "predict");
             if (predict && predict->is_boolean() && predict->get<bool>()) continue;  // the owner is meant to
@@ -559,10 +634,9 @@ struct Check {
                 if (path.empty() || Loader::net_unsafe(path)) continue;
                 std::vector<Node> made;
                 loader.walk(Json::object({{"prefab", path}}), path, 0, made);
-                const bool shown =
-                    std::any_of(made.begin(), made.end(), [](const Node& n) { return drawn(n.components); });
+                const bool shown = std::any_of(made.begin(), made.end(), [](const Node& n) { return drawn(n); });
                 const bool sent = std::any_of(made.begin(), made.end(),
-                                              [](const Node& n) { return member(n.components, "Networked"); });
+                                              [](const Node& n) { return n.component("Networked") != nullptr; });
                 if (!shown || sent) continue;
                 add({"unseenSpawn", s.path, "", path,
                      "only the server runs this script, and what it spawns has no Networked: no client sees it",
@@ -586,14 +660,39 @@ struct Check {
                      "machines differ\"."});
         }
         if (const Json* differences = member(net, "differences"); differences && differences->is_array()) {
+            // entity, whether the client has it and the server does not -> the clients it happened to
+            std::map<std::pair<std::string, bool>, std::set<int>> only;
             for (const Json& d : *differences) {
                 const std::string entity = text_of(d, "entity"), field = text_of(d, "field");
-                if (field.empty()) continue;
+                if (field.empty()) {
+                    const Json* extra = member(d, "extra");
+                    only[{entity, extra && extra->is_boolean() && extra->get<bool>()}].insert(
+                        static_cast<int>(std::clamp(number_of(d, "client"), 0.0, 1000.0)));
+                    continue;
+                }
                 add({"foreignWrite", file_of(entity), entity, field,
                      std::format("client {:.0f} ended with a value the server never had, after a quiet end on a good "
                                  "network: something on that machine writes it",
                                  number_of(d, "client")),
                      "Write it on the server only (`if (!net.isServer) return;`), or predict it (Networked.predict)."});
+            }
+            for (const auto& [which, who] : only) {
+                const auto& [entity, extra] = which;
+                std::string clients = who.size() == 1 ? "client " : "clients ";
+                for (const int c : who) clients += std::format("{}{}", c == *who.begin() ? "" : ", ", c);
+                if (extra)
+                    add({"entityMismatch", file_of(entity), entity, "",
+                         clients +
+                             " ended with this replicated entity, which the server no longer has: it was destroyed "
+                             "or stopped being Networked on the server and that machine keeps it",
+                         "Destroy it on the server only (`if (!net.isServer) return;`) and leave its Networked on; if "
+                         "that happened at the very end, play a few seconds more."});
+                else
+                    add({"entityMismatch", file_of(entity), entity, "",
+                         clients + " ended without this entity, which the server sends to them: a script on that "
+                                   "machine destroys it, or loads another scene",
+                         "Destroy and load scenes on the server only (`if (!net.isServer) return;`); if it was spawned "
+                         "at the very end, play a few seconds more."});
             }
         }
         const Json* traffic = member(net, "traffic");
@@ -698,20 +797,20 @@ Result<Json> net_check(const std::string& projectDir, const NetCheckOptions& opt
     check.loader.root = root;
     check.settings = settings.value();
 
-    const Files files = project_files(root);
+    const Files files = project_files(root, check.loader.unread);
     for (const std::string& rel : files.scripts) {
-        const auto text = fs::read_text(fs::path_to_utf8(root / fs::path_from_utf8(rel)));
-        if (text) check.scripts.push_back({rel, mask_js_source(text.value())});
+        const auto source = check.loader.text(rel, kMaxScriptBytes);
+        if (source) check.scripts.push_back({rel, mask_js_source(*source)});
     }
     std::map<std::string, double> seen;  // of each scene: what its widest camera shows
     double widest = 0;
     for (const std::string& rel : files.scenes) {
-        const Json scene = check.loader.load(rel);
+        const Json& scene = check.loader.scenes.emplace_back(check.loader.load(rel));
         const std::size_t first = check.nodes.size();
         if (const Json* entities = member(scene, "entities"); entities && entities->is_array())
             for (const Json& e : *entities) check.loader.walk(e, rel, 0, check.nodes);
         for (std::size_t i = first; i < check.nodes.size(); ++i) {
-            const Json* camera = member(check.nodes[i].components, "Camera");
+            const Json* camera = check.nodes[i].component("Camera");
             if (!camera) continue;
             const double radius = seen_radius(*camera, check.settings);
             seen[rel] = std::max(seen[rel], radius);
@@ -720,10 +819,7 @@ Result<Json> net_check(const std::string& projectDir, const NetCheckOptions& opt
     }
     for (const std::string& rel : files.prefabs) {
         const Json& entity = check.loader.prefab(rel);
-        if (entity.is_object()) {
-            const Json copy = entity;
-            check.loader.walk(copy, rel, 0, check.nodes);
-        }
+        if (entity.is_object()) check.loader.walk(entity, rel, 0, check.nodes);
     }
 
     check.relevance(seen, widest);
@@ -733,13 +829,33 @@ Result<Json> net_check(const std::string& projectDir, const NetCheckOptions& opt
 
     std::vector<std::string> notes;
     const bool multiplayer = std::any_of(check.nodes.begin(), check.nodes.end(),
-                                         [](const Node& n) { return member(n.components, "Networked"); }) ||
+                                         [](const Node& n) { return n.component("Networked") != nullptr; }) ||
                              std::any_of(check.scripts.begin(), check.scripts.end(),
                                          [](const ScriptFile& s) { return !words(s.js.bare, "net").empty(); });
     if (!multiplayer) notes.push_back("This project has no Networked component and no script that uses `net`.");
 
+    const Unread& unread = check.loader.unread;
+    if (!unread.empty()) {
+        std::string note = "Not read, so not checked: ";
+        std::size_t listed = 0;
+        for (const auto& [path, why] : unread) {
+            if (listed == kListedUnread) break;
+            note += (listed++ ? "; " : "") + why;
+        }
+        if (unread.size() > listed) note += std::format("; and {} more", unread.size() - listed);
+        notes.push_back(std::move(note));
+    }
+    if (check.loader.cutEntities)
+        notes.push_back(std::format("Only the first {} entities of the files were checked.", kMaxNodes));
+    if (check.loader.cutOverrides)
+        notes.push_back("Some entities override too much of their prefabs to check: their prefab's values were used.");
+
+    const auto read = [&unread](const std::vector<std::string>& list) {
+        return std::count_if(list.begin(), list.end(),
+                             [&unread](const std::string& rel) { return !unread.contains(rel); });
+    };
     Json checked = Json::object(
-        {{"scenes", files.scenes.size()}, {"prefabs", files.prefabs.size()}, {"scripts", files.scripts.size()}});
+        {{"scenes", read(files.scenes)}, {"prefabs", read(files.prefabs)}, {"scripts", read(files.scripts)}});
     if (!options.session.empty()) {
         const std::string& name = options.session;
         if (name.find_first_of("/\\:") != kNone || name == "." || name == "..")
@@ -801,7 +917,8 @@ void register_net_check_commands(CommandRegistry& registry, const std::string& p
         "From the files: openCall (any client may make a call that writes a score or money), foreignWrite (a hook "
         "writes a replicated value on every machine), unseenSpawn (spawned on the server only, without Networked), "
         "shortRelevance (a distance shorter than the camera sees), unusedCall. With `session` also: desync, "
-        "overBudget, noisyField, idleField, unsentField, and the values where a client ended apart from the server. "
+        "entityMismatch (one side lacks an entity), overBudget, noisyField, idleField, unsentField, and the values "
+        "where a client ended apart from the server. "
         "Example: net.check {\"session\":\"auto-1\"}" FA_COMMAND_DETAILS
         "The files are read, not run: scripts are searched for literal names, so a call or a prefab named at run time "
         "is not followed, and a script that asks isServer, isMine, owns or role anywhere is trusted. The findings "
