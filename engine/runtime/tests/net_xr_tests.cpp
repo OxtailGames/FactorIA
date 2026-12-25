@@ -583,8 +583,16 @@ TEST_CASE("net xr: a host that leaves while a player holds a thing does not leav
     REQUIRE(server.net->set_owner(server.find("guest"), 2));
     step(30);
     Pair::put_on_headset(holder);
-    holder.move("right", kAtBall, 5, 1);
-    step(90);  // long enough for the next server to be told
+    bool at_once = false;
+    SUBCASE("long after the grab") {}
+    SUBCASE("as soon as the server has lent it") { at_once = true; }
+    holder.move("right", kAtBall, 5, at_once ? 0 : 1);
+    step(at_once ? 20 : 90);
+    if (at_once) {
+        holder.move("right", kAtBall, 1, 1);
+        for (int i = 0; i < 30 && server.owner("ball") != 2; ++i) step(1);
+        step(2);
+    }
     REQUIRE(holder.held("guestRight") == holder.find("ball"));
     REQUIRE(server.owner("ball") == 2);
 

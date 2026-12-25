@@ -330,7 +330,7 @@ void server_heirs(State& s) {
     ServerState& server = *s.server;
     if (server.options.migration == Migration::Off || s.match) return;
     const std::uint64_t every = static_cast<std::uint64_t>(std::max(s.tick_rate() / 4, 1));
-    if (s.tick % every != 0) return;
+    if (!std::exchange(server.heirsDue, false) && s.tick % every != 0) return;
     const std::vector<Candidate> found = candidates(s);
     std::vector<MigrationHeir> heirs;
     heirs.reserve(found.size());

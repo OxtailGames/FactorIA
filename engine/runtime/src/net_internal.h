@@ -352,6 +352,7 @@ struct ServerState {
     std::vector<MigrationHeir> heirs;
     std::uint32_t heirList = 0;  // its number
     std::uint64_t heirUs = 0;    // when the order was last worked out
+    bool heirsDue = false;       // a hand was just lent something: the heirs are told at once
     PrefabBaseCache prefabs;
     std::size_t predicted = 0;  // entities with Networked.predict, as of the latest send
     bool warnedActions = false;

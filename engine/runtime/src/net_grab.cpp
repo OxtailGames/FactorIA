@@ -155,6 +155,7 @@ XrOwnership::Answer NetGrab::server_request(World& world, Entity thing) {
     grip.before = before;
     grips_[thing.bits()] = grip;
     give(thing, mine);
+    s_.server->heirsDue = true;  // a new host must know it is lent
     return Answer::Mine;
 }
 
@@ -223,6 +224,7 @@ void NetGrab::server_ask(Peer& peer, std::uint32_t netId, Entity e) {
     if (gripped) end_grip(it, false);
     grips_[e.bits()] = grip;
     give(e, peer.id);
+    s_.server->heirsDue = true;  // a new host must know it is lent
 }
 
 bool NetGrab::on_grab(Peer& peer, BitReader& in) {
