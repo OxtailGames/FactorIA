@@ -68,6 +68,12 @@ elseif(FA_PLATFORM STREQUAL "android")
     target_link_libraries(fa_platform PUBLIC GLESv3 EGL android log aaudio)
 endif()
 fa_add_tests(platform)
+# The copy of the eyes into a compositor's textures (visionOS) is Metal, which a Mac has too.
+if(TARGET fa_test_platform AND FA_PLATFORM STREQUAL "macos")
+    set_source_files_properties(tests/eye_copy_tests_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(fa_test_platform PRIVATE tests/eye_copy_tests_apple.mm)
+    target_include_directories(fa_test_platform PRIVATE ${FA_ROOT}/engine/platform/src)
+endif()
 # A simulated OpenXR runtime (tests/programs/xr_fake): a shared library and its manifest for the tests of this module and
 # of the runtime's (fa_target_uses_xr_fake). Nothing ships it.
 if(FA_BUILD_TESTS AND FA_PLATFORM MATCHES "^(linux|windows|macos)$")

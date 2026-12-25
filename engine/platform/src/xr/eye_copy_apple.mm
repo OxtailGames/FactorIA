@@ -150,10 +150,9 @@ bool Copier::encode(void* commandBuffer, const Targets& targets, const EyeImages
         pass.depthAttachment.storeAction = MTLStoreActionStore;
         pass.depthAttachment.clearDepth = 0.0;  // the far end of reverse-Z
         pass.rasterizationRateMap = (__bridge id<MTLRasterizationRateMap>)targets.rateMap[view.texture];
-        if (layered) {
-            // Layered rendering, so that the rate map's layer of this slice is the one in use.
-            pass.renderTargetArrayLength = color.arrayLength;
-        }
+        // Layered rendering, so that the rate map's layer of this slice is the one in use. A texture of one slice is a
+        // layered pass of one: the vertex shader writes the layer in both cases.
+        pass.renderTargetArrayLength = color.arrayLength;
         id<MTLRenderCommandEncoder> encoder = [commands renderCommandEncoderWithDescriptor:pass];
         if (!encoder) {
             error = "Metal made no render pass for a view of the drawable";
