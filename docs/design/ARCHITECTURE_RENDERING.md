@@ -64,19 +64,20 @@ the limits count frames, never time. `pipelines`, `pipelineHits`,
 Vulkan backend): the arrays and the `SG_BACKEND_VULKAN` description sit behind `#if defined(SOKOL_VULKAN)`, so a player without that backend
 links none of it, and `spirv_shader_tests.cpp` defines `SOKOL_VULKAN` for itself to check the module headers and the set and binding numbers.
 
-**Embedded shader text (M78):** the GLSL ES 3.00 and GLSL 4.30 texts of the generated headers are spirv-cross output, 0.9 MB of repeating
-code per dialect in the web, Android and Linux players, so `compile_shaders.sh` builds `tools/shaders/shader_pack` (its own small cmake project: the
-codec files of `engine/core` and nothing else, under `.cache/shader-pack`) and runs it on every header after sokol-shdc. Per header and
-dialect the tool writes the texts the programs use (one after the other, a NUL after each) as ONE zstd frame made with the engine's own encoder
-(level 19; one frame is about half the size of one frame per text, because the variants of a program share most of their code) and puts
+**Embedded shader text (M78):** the texts of the generated headers are spirv-cross output, megabytes of repeating code, so
+`compile_shaders.sh` builds `tools/shaders/shader_pack` (its own small cmake project: the codec files of `engine/core` and nothing else,
+under `.cache/shader-pack`) and runs it on every header after sokol-shdc. Per header and dialect (GLSL ES 3.00, GLSL 4.30, HLSL, MSL)
+the tool writes the texts the programs use (one after the other, a NUL after each) as ONE zstd frame made with the engine's own encoder
+(level 19; one frame is about half the size of one per text, because the variants of a program share most of their code) and puts
 `fa::shader_text::get(<header>_<dialect>_pack, offset)` where sokol-shdc had `(const char*)<array>`. `src/shader_text.{h,cpp}` decodes a pack
 the first time one of its texts is asked for (in the `*_shader_desc()` the header caches, so once per shader and translation unit) into a
 cache keyed by the frame's content (two 64-bit hashes and the sizes, no copy of the bytes), thread-safe, that lives as long as the
-process: the cached `sg_shader_desc` keeps a pointer into it. The driver receives the bytes sokol-shdc wrote. A text no program reads (a variant of a template that no program calls) is dropped. Sizes at M78,
-the texts the players link: GLSL ES 941,595 -> 158,753 bytes, GLSL 4.30 889,035 -> 157,544 bytes. The other dialects keep their arrays (Metal
-and HLSL sources are not in the web, Android or Linux players). Behind `FA_SHADER_TEXT_CHECK` each header also has a table with the FNV-1a hash
-of every original text, and `compile_shaders.sh` writes `tests/shader_text_index.h`, which lists them all with every shader_desc function:
-`shader_text_tests.cpp` decodes every text, compares the hashes, and checks that the GLES3 and GLCORE descs hand the driver exactly those texts.
+process: the cached `sg_shader_desc` keeps a pointer into it. The driver receives the bytes sokol-shdc wrote. A text no program reads is
+dropped. sokol-shdc writes each Metal text and description three times (macOS, iOS, simulator): the same bytes are kept once, and one
+description answers for the three. All headers, 0.82: Metal 14.5 MB -> 0.40 MB, HLSL 4.4 -> 0.39, each GLSL about 4 -> 0.35. WGSL and
+SPIR-V keep their arrays. Behind `FA_SHADER_TEXT_CHECK` each header also has a table with the FNV-1a hash of every original text, and
+`compile_shaders.sh` writes `tests/shader_text_index.h`, which lists them all with every shader_desc function: `shader_text_tests.cpp`
+decodes every text, compares the hashes, and checks that the descs hand the driver exactly those texts.
 
 Custom materials get the same dialect on request (docs/design/CUSTOM_SHADERS.md, "Dialects per target"). Every mesh program (`mesh`,
 `mesh_skin`, `prepass`, `prepass_skin`, `shadow`, `shadow_skin`, each with a `_morph` twin) comes from one template, `shaders/mesh_common.glsl`: a top file defines the

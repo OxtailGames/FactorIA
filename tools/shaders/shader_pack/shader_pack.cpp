@@ -1,19 +1,20 @@
 // fa_shader_pack <header.glsl.h>...: rewrites generated shader headers (tools/shaders/compile_shaders.sh runs it after
-// sokol-shdc) so the GLSL sources of the OpenGL backends are one zstd frame per header and dialect instead of hex text,
-// made with the engine's own encoder (fa/core/compress.h). What the engine does with the frame: engine/render/src/shader_text.h.
+// sokol-shdc) so the shader sources the drivers compile are one zstd frame per header and dialect instead of hex text, made with the engine's own encoder (fa/core/compress.h). What the engine does with the frame: engine/render/src/shader_text.h.
 //
-// For each dialect (GLSL ES 3.00 for GLES3 and WebGL2, GLSL 4.30 for desktop GL) the tool
+// For each dialect (GLSL ES 3.00 for GLES3 and WebGL2, GLSL 4.30 for desktop GL, HLSL for Direct3D, MSL for Metal) the tool
 //   * reads every `static const uint8_t NAME_source_<dialect>[N] = { ... };` of the header (a text with its NUL),
 //   * writes the texts one after the other as ONE frame (the variants of a program repeat most of their code, so one frame
 //     is about half the size of one frame per text) in the place of the first array, and removes the others,
 //   * replaces `(const char*)NAME_source_<dialect>` in the shader_desc function by `fa::shader_text::get(pack, offset)`,
 //     which decodes the frame once and points into it,
+//   * for Metal, where sokol-shdc writes every source and every description three times (macOS, iOS, iOS Simulator), keeps one copy of
+//     the texts that are the same bytes, and lets one description answer for the backends whose descriptions are then the same,
 //   * checks that the frame decodes to the original bytes before it writes anything,
 //   * and, behind FA_SHADER_TEXT_CHECK, adds a table with the FNV-1a hash of every original text, which the render tests
 //     decode and compare (engine/render/tests/shader_text_tests.cpp).
 // A text no desc function uses (a variant of a template no program of the file calls) is dropped: nothing can read it, and the
-// compiler dropped it from the binary anyway. The output is a function of the input and the engine's encoder: no clock, no
-// randomness. A header with no such array (or one this tool already rewrote) is left as it is.
+// compiler dropped it from the binary anyway. WGSL and SPIR-V keep their arrays: no player links them by default. The output is a function of the input and the engine's encoder: no clock, no
+// randomness. A dialect with no such array (or one this tool already rewrote) is left as it is.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -32,10 +33,14 @@ namespace {
 constexpr int kLevel = 19;
 
 struct Dialect {
-    std::string_view name;   // the suffix sokol-shdc gives the arrays: NAME_source_<name>
+    std::string_view name;   // the pack's: <header>_<name>_pack
     std::string_view guard;  // the sokol backend macro that keeps the dialect out of the other backends' builds
+    std::vector<std::string_view> suffixes{};  // the suffixes sokol-shdc gives its arrays: NAME_source_<suffix>
 };
-constexpr Dialect kDialects[] = {{"glsl300es", "SOKOL_GLES3"}, {"glsl430", "SOKOL_GLCORE"}};
+const Dialect kDialects[] = {{"glsl300es", "SOKOL_GLES3", {"glsl300es"}},
+                             {"glsl430", "SOKOL_GLCORE", {"glsl430"}},
+                             {"hlsl5", "SOKOL_D3D11", {"hlsl5"}},
+                             {"metal", "SOKOL_METAL", {"metal_macos", "metal_ios", "metal_sim"}}};
 
 struct Text {
     std::string name;                 // NAME_source_<dialect>
@@ -43,6 +48,7 @@ struct Text {
     std::size_t offset = 0;
     std::vector<std::uint8_t> bytes;
     bool used = false;
+    bool copy = false;  // the bytes of a text before it: it has that one's offset and no entry of its own
 };
 
 bool starts_with(const std::string& s, std::string_view p) { return s.compare(0, p.size(), p) == 0; }
@@ -76,14 +82,62 @@ bool array_at(const std::vector<std::string>& lines, std::size_t i, const Dialec
     const std::size_t open = line.find('[', head.size());
     if (open == std::string::npos) return false;
     const std::string name = line.substr(head.size(), open - head.size());
-    const std::string suffix = "_source_" + std::string(d.name);
-    if (name.size() <= suffix.size() || name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
-        return false;
+    bool ours = false;
+    for (const std::string_view dialect : d.suffixes) {
+        const std::string suffix = "_source_" + std::string(dialect);
+        ours = ours ||
+               (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0);
+    }
+    if (!ours) return false;
     const std::size_t close = line.find(']', open);
     if (close == std::string::npos || line.compare(close, std::string::npos, "] = {") != 0) return false;
     t.name = name;
     size = static_cast<std::size_t>(std::strtoull(line.c_str() + open + 1, nullptr, 10));
     return true;
+}
+
+// sokol-shdc writes one `if (backend == X) { ... }` block per Metal platform, each between its own #if and #endif. Once their
+// sources come from the same place the blocks differ in the backend only: the first one answers for the others that read the same.
+void merge_backends(const Dialect& d, std::vector<std::string>& lines) {
+    const std::string open = "    #if defined(" + std::string(d.guard) + ")";
+    const std::string close = "    #endif /* " + std::string(d.guard) + " */";
+    constexpr std::string_view head = "    if (backend == ";
+    constexpr std::string_view tail = ") {";
+    struct Block {
+        std::size_t condition = 0;  // where the block's `if` is in `out`
+        std::vector<std::string> body;
+    };
+    std::vector<Block> blocks;  // the ones of the function at hand
+    std::vector<std::string> out;
+    out.reserve(lines.size());
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i] == "}") blocks.clear();
+        const bool block = lines[i] == open && i + 1 < lines.size() && starts_with(lines[i + 1], head) &&
+                           lines[i + 1].size() > head.size() + tail.size() &&
+                           lines[i + 1].compare(lines[i + 1].size() - tail.size(), tail.size(), tail) == 0;
+        std::size_t end = i;
+        while (block && end < lines.size() && lines[end] != close) ++end;
+        if (!block || end == lines.size()) {
+            out.push_back(std::move(lines[i]));
+            continue;
+        }
+        std::vector<std::string> body(lines.begin() + static_cast<std::ptrdiff_t>(i) + 2,
+                                      lines.begin() + static_cast<std::ptrdiff_t>(end));
+        const std::string condition = lines[i + 1].substr(head.size(), lines[i + 1].size() - head.size() - tail.size());
+        const Block* same = nullptr;
+        for (const Block& b : blocks)
+            if (!same && b.body == body) same = &b;
+        if (same) {
+            std::string& first = out[same->condition];
+            first.insert(first.size() - tail.size(), " || backend == " + condition);
+        } else {
+            blocks.push_back({out.size() + 1, std::move(body)});
+            out.insert(out.end(), lines.begin() + static_cast<std::ptrdiff_t>(i),
+                       lines.begin() + static_cast<std::ptrdiff_t>(end) + 1);
+        }
+        i = end;
+    }
+    lines = std::move(out);
 }
 
 // One dialect of one header: the texts, their frame, and the rewritten lines (`lines` is replaced).
@@ -113,14 +167,24 @@ bool pack_dialect(const std::string& path, const std::string& base, const Dialec
     // Which texts a desc function reads, and the lines that do.
     const std::string pack = base + "_" + std::string(d.name) + "_pack";
     std::vector<std::uint8_t> all;
-    std::vector<Text*> kept;
+    std::vector<Text*> kept;  // the used ones, copies included
     for (Text& t : texts) {
         const std::string use = "(const char*)" + t.name + ";";
         for (const std::string& line : lines) t.used = t.used || line.find(use) != std::string::npos;
         if (!t.used) continue;
-        t.offset = all.size();
-        all.insert(all.end(), t.bytes.begin(), t.bytes.end());
+        const Text* original = nullptr;
+        for (const Text* k : kept)
+            if (!original && !k->copy && k->bytes == t.bytes) original = k;
+        t.copy = original != nullptr;
+        t.offset = original ? original->offset : all.size();
+        if (!original) all.insert(all.end(), t.bytes.begin(), t.bytes.end());
         kept.push_back(&t);
+        // The listing sokol-shdc writes above a copy says the same as the original's.
+        if (t.copy && t.first > 0 && lines[t.first - 1] == "*/") {
+            std::size_t first = t.first - 1;
+            while (first > 0 && lines[first] != "/*") --first;
+            if (lines[first] == "/*") t.first = first;
+        }
     }
     if (kept.empty()) return fail(path, "no desc function reads a " + std::string(d.name) + " text");
     fa::CompressOptions options;
@@ -169,10 +233,12 @@ bool pack_dialect(const std::string& path, const std::string& base, const Dialec
     }
     out << "#if defined(FA_SHADER_TEXT_CHECK)\n";
     out << "static const fa::shader_text::Entry " << pack << "_entries[] = {\n";
-    for (const Text* t : kept)
+    for (const Text* t : kept) {
+        if (t->copy) continue;
         out << "    {\"" << t->name << "\", " << t->offset << ", " << t->bytes.size() << ", "
             << hex64(fa::shader_text::fnv1a64(reinterpret_cast<const char*>(t->bytes.data()), t->bytes.size()))
             << "},\n";
+    }
     out << "};\nstatic const fa::shader_text::Texts " << pack << "_texts = {\"" << base << "." << d.name << "\", &"
         << pack << ", " << pack << "_entries, sizeof(" << pack << "_entries) / sizeof(" << pack
         << "_entries[0])};\n#endif\n";
@@ -180,6 +246,7 @@ bool pack_dialect(const std::string& path, const std::string& base, const Dialec
     std::istringstream split(out.str());
     for (std::string line; std::getline(split, line);) next.push_back(std::move(line));
     lines = std::move(next);
+    if (d.suffixes.size() > 1) merge_backends(d, lines);
     return true;
 }
 
@@ -192,14 +259,13 @@ bool process(const std::string& path, bool stats) {
         lines.push_back(std::move(line));
     }
     in.close();
+    const std::vector<std::string> original = lines;
     const std::size_t slash = path.find_last_of("/\\");
     const std::string file = slash == std::string::npos ? path : path.substr(slash + 1);
     const std::string base = file.substr(0, file.find('.'));
-    for (const std::string& line : lines)
-        if (line.find("fa::shader_text::") != std::string::npos) return true;  // already packed
     for (const Dialect& d : kDialects)
         if (!pack_dialect(path, base, d, lines)) return false;
-    if (stats) return true;
+    if (stats || lines == original) return true;
     const std::string tmp = path + ".pack";
     {
         std::ofstream o(tmp, std::ios::binary | std::ios::trunc);
