@@ -290,6 +290,9 @@ double search_seconds(const Json& a) {
 }
 
 std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
+    if (net::Replication::of(engine).harnessed())
+        failed("net.discover", {"the test session connects its players itself: there is nothing to search for",
+                                "Search only while net.role is \"off\"."});
     const Engine::Impl& I = engine.runtime_impl();
     check_lan_allowed(I, "net.discover");
     auto browser =
@@ -361,6 +364,30 @@ Json net::host_session(Engine& engine, const Json& a) {
                            "net.host: maxPeers " + std::to_string(options.maxPeers) + " does not let in the " +
                                std::to_string(options.match.players - 1) + " other players of the match.",
                            "Raise maxPeers or lower players.");
+
+    if (session.harnessed()) {
+        // play.auto {clients} and net.testSession connect the players themselves: the game's options and mode count, but
+        // no socket, room or announcement is opened.
+        const bool replicate = options.match.mode == net::SessionMode::Replicate;
+        const int players = session.harness_players();
+        const Json asked = Json::object({{"mode", object && a.contains("mode") ? a["mode"] : Json("replicate")},
+                                         {"players", object && a.contains("players") ? a["players"] : Json(nullptr)}});
+        const bool first = session.role() == net::SessionRole::Off;
+        std::vector<std::unique_ptr<net::Transport>> ways = session.take_harness_ways(asked);
+        if (!replicate && players > kMaxPlayers)
+            failed("net.host", {"a rollback or lockstep match has at most " + std::to_string(kMaxPlayers) +
+                                    " players, and this run has " + std::to_string(players),
+                                "Run it with " + std::to_string(kMaxPlayers - 1) + " clients at most."});
+        if (first && ways.empty())
+            failed("net.host", {"the links of this test session were closed with the session it had",
+                                "Start another play.auto run or test session."});
+        if (!replicate) options.match.players = players;
+        options.maxPeers = std::max(options.maxPeers, players - 1);
+        for (auto& way : ways)
+            if (const auto added = session.host(std::move(way), options); !added) failed("net.host", added.error());
+        return Json::object(
+            {{"role", "server"}, {"addresses", Json::array({"play.auto"})}, {"publicKey", std::string()}});
+    }
 
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
     const bool listens =
@@ -475,6 +502,12 @@ Json net::join_session(Engine& engine, const Json& a) {
         key = parsed.value();
     }
     net::Replication& session = net::Replication::of(engine);
+    if (session.harnessed()) {  // the harness joins its clients itself, before their first step
+        if (session.role() != net::SessionRole::Off)
+            failed("net.join", {"a session is already running on this engine", "Call net.leave first, then join."});
+        failed("net.join", {"the test session connects its players itself, and this one left it",
+                            "Start another play.auto run or test session."});
+    }
     // Kept by the session: a client whose connection is lost connects the same way again.
     const net::TransportFactory connect = [target, key, config = udp_config(I),
                                            dialer =
@@ -702,7 +735,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Returns {role: \"off\"} without a session, with `disconnected` (why) when the last one ended "
          "without net.leave: refused, or the connection lost. A server: {role, tick, peers: [{id, joined, team, "
          "entities, "
-         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path}], entities: [{netId, id, "
+         "stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path, transport, connection}], "
+         "entities: [{netId, id, "
          "owner, bytes, "
          "fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, "
          "rttMs, path, "
@@ -710,7 +744,8 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
          "Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, "
          "not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not "
          "shown yet. path is how that connection's datagrams travel now, as in net.stats: \"webrtc\" once a web "
-         "player's data channel carries it. See docs/MULTIPLAYER.md.",
+         "player's data channel carries it. transport and connection name that peer's row of net.stats (the transport "
+         "and the id of the connection in it). See docs/MULTIPLAYER.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "net"},
         [&engine](const Json& a) {
             check_args_known(a, {}, "net.info");

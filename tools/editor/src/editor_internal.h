@@ -85,6 +85,7 @@
 #include "editor_tools.h"
 #include "device_call.h"
 #include "devices_model.h"
+#include "network_model.h"
 #include "export_job.h"
 #include "fa/tooling/live_host.h"
 #include "phone_model.h"
@@ -2425,6 +2426,14 @@ public:
     void sample_post_passes();      // ProfilerView::post from the renderer's last frame (profiler_panel.cpp)
     int profMemoryIn_ = 0;          // frames until the next memory sample
     bool profShowThreads_ = false;  // select the Profiler's Threads tab on its next draw (autotest)
+    // The Profiler's Network tab (network_panel.cpp).
+    void draw_profiler_network(ImGuiTableFlags flags);
+    NetworkModel netModel_;
+    NetworkFeed netFeed_;
+    int netSource_ = -1;  // the linked device measured, -1 this editor's game
+    NetSort netSort_ = NetSort::Rate;
+    bool netShowFields_ = false;
+    bool profShowNetwork_ = false;  // select the Profiler's Network tab on its next draw (autotest)
     void profile_tick(std::uint64_t frameBefore);
 
     // toasts

@@ -118,7 +118,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: outside the game (a purchase or a sent message happened) or the player's choice",
           "platform websocketClient validatorTime i18n"},
          {"left: the machines at the other end do not go back, so play.restore is refused while a session runs",
-          "netHub netSession netLobby netRoster"},
+          "netHub netSession netLobby netRoster testPlay"},
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
          {"left: the ring and the named snapshots themselves, and the switches that are on only while a step is played "
           "again or while a step of a match runs",

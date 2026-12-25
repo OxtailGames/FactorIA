@@ -6457,6 +6457,33 @@
     },
     {
      "kind": "interface",
+     "name": "NetTestSession",
+     "doc": "The session net.testSession made: a server (this engine) and its clients.",
+     "members": [
+      {
+       "sig": "step(frames?: number): void",
+       "doc": "Steps the server and every client by fixed frames (1)."
+      },
+      {
+       "sig": "client(n: number): { press(action: string): void; release(action: string): void; get(entity: Entity | string): Record<string, any> | null; readonly status: Record<string, any> }",
+       "doc": "Client 1 to `clients`: its input actions, an entity as its world has it (components as in a scene file, null when it has none) and its connection."
+      },
+      {
+       "sig": "readonly server: Record<string, any>",
+       "doc": "The server's connection status."
+      },
+      {
+       "sig": "differences(): { client: number; entity: string; field?: string; serverValue?: any; clientValue?: any; missing?: boolean; extra?: boolean }[]",
+       "doc": "What a client's world has that the server's last 60 stepped frames did not (replicate sessions; give the clients some steps without input first)."
+      },
+      {
+       "sig": "close(): void",
+       "doc": "Ends the session and its client engines."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "NetAPI",
      "doc": "Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.",
      "members": [
@@ -6539,6 +6566,10 @@
       {
        "sig": "on(name: string, options: NetCallOptions, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",
        "doc": "The same, saying who may call it and how often."
+      },
+      {
+       "sig": "testSession(options?: { clients?: number; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; delayMs?: number; jitterMs?: number; loss?: number; seed?: number }): NetTestSession",
+       "doc": "In a test (tests/*.js) only: this engine becomes the server and `clients` (1) engines of this process join it over links in memory, with an optional bad network. session.step(frames) steps all of them (game.step steps the server alone). It closes with its test."
       },
       {
        "sig": "info(): any",

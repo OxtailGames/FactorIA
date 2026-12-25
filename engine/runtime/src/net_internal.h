@@ -445,6 +445,12 @@ struct Replication::State {
     SessionRole role = SessionRole::Off;
     std::vector<Link> links;
     std::function<std::uint64_t()> clock;
+    struct Harness {  // Replication::set_harness
+        std::vector<std::unique_ptr<Transport>> ways;
+        int players = 0;
+        Json asked;
+    };
+    std::unique_ptr<Harness> harness;
     std::deque<NetListener> listeners;  // a deque: a listener may add one while it runs
     std::map<std::string, CallEntry, std::less<>> calls;
     std::unique_ptr<CallEntry> fallback;

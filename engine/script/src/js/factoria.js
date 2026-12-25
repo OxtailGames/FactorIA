@@ -3134,6 +3134,33 @@
     setTeam(peer, team) { netRequest("net.setTeam", "set_team", { peer, team }, null); },
     setView(point) { netRequest("net.setView", "set_view", { point: plain(point) }, null); },
     info() { return netRequest("net.info", "info", {}, null); },
+    // A server (this engine) and clients of its own, for a test (docs/MULTIPLAYER.md, "Playing with several").
+    testSession(options = {}) {
+      if (testCurrentName === "") throw new Error("net.testSession() works inside a test (tests/*.js): the game itself connects with net.host and net.join");
+      if (!isObj(options)) throw new Error(`net.testSession(options) expects an object like { clients: 2 }, but got ${inspect(options)}`);
+      const ask = (op, args = {}) => netRequest("net.testSession", "test", { ...args, op }, null);
+      ask("start", plain(options));
+      netTestOpen = true;
+      // The game's own net.host, with its mode, comes first: it gets a few frames.
+      for (let i = 0; i < 5 && !ask("hosted"); i++) N.testStep(1);
+      ask("connect");
+      const client = (n) => Object.freeze({
+        press(action) { ask("press", { client: n, action }); },
+        release(action) { ask("release", { client: n, action }); },
+        get(entity) { return ask("get", { client: n, entity: typeof entity === "string" ? entity : String(entity.id) }); },
+        get status() { return ask("status", { client: n }); },
+      });
+      return Object.freeze({
+        step(frames = 1) {
+          if (!Number.isInteger(frames) || frames < 0 || frames > 1000000) throw new Error(`session.step(frames): frames must be a whole number from 0 to 1000000, but got ${inspect(frames)}`);
+          for (let i = 0; i < frames; i++) { N.testStep(1); ask("step"); }
+        },
+        client,
+        get server() { return ask("status", { client: 0 }); },
+        differences() { return ask("differences"); },
+        close() { ask("close"); netTestOpen = false; },
+      });
+    },
     on(name, options, handler) {
       if (typeof options === "function" && handler === undefined) { handler = options; options = undefined; }
       if (typeof name !== "string" || name.length < 1 || name.length > 64 || typeof handler !== "function")
@@ -6026,6 +6053,7 @@
 
   let currentFile = "";
   let testCurrentName = "";
+  let netTestOpen = false;  // net.testSession: closed when its test ends
   let testIdx = 0;  // the running test's place in its file (the name of a failure's picture)
   let testSeq0 = 0;  // the log sequence number when the running test began: game.observe counts the errors after it
   function locate(err) {
@@ -7104,6 +7132,7 @@
           "\n  (an exception was thrown inside the test; check the game scripts too: `factoria` logs script errors)";
       }
       N.guardEnd();
+      if (netTestOpen) { netTestOpen = false; N.netRequest("test", { op: "close" }, null); }
       if (N.watchdogCuts() !== cuts0) {
         // A callback inside this test was cut by the watchdog: whatever the test saw depends on the machine's speed.
         const cutText = N.watchdogCuts(cuts0);

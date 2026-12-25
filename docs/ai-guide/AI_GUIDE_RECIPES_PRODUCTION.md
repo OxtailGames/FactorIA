@@ -454,3 +454,5 @@ export default class Player extends Behaviour {
 ```
 
 `net.host({ address: "*" })` and `net.join("host:7777")` start a session (UDP; not in a browser). Try it with `net.simulate {"delayMs": 100, "loss": 0.05}` and read `net.info`. A dedicated server is `factoria export --platform linux --server`. So the player sees itself move a round trip late; for a character or vehicle set `"predict": true` in its `Networked`, move it in `onFixedUpdate` from `input` (the owner's on both machines) and send no call, and set `"rewindHits": true` on what players aim at ([your own character without delay](../MULTIPLAYER.md#your-own-character-without-delay)).
+
+Play it with several before you say it works: `play.auto {"clients": 2, "net": {"delayMs": 60, "loss": 0.02}}` must answer with empty `netProblems` and `differences`, then `net.check {"session": "<its session>"}` lists what breaks or costs too much, each with its fix. In a test, `net.testSession({ clients: 2 })` ([finding out what goes wrong](../MULTIPLAYER.md#finding-out-what-goes-wrong)).

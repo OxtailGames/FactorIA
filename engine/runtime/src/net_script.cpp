@@ -2,6 +2,7 @@
 // and what they are told. The other half is engine/script/src/script_net.cpp and the `net` object of the prelude.
 #include <cmath>
 
+#include "fa/runtime/net_play.h"
 #include "net_internal.h"
 #include "net_lobby.h"
 
@@ -230,6 +231,7 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
         if (op == "host") return net::host_session(*this, args);
         if (op == "join") return net::join_session(*this, args);
         if (op == "discover") return net::discover_session(*this, args);
+        if (op == "test") return net::net_play_test(*this, args);
         if (op == "lobby") {
             // {method, id?, args}: the answer comes later as the reply `id`; "info" answers now.
             const std::string method = args.value("method", std::string());

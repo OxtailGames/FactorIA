@@ -6124,8 +6124,9 @@ NATIVE(netRequest) {  // (op, args, entity) -> {ok} | {mistake: {message, hint}}
     const auto mistake = [&](const std::string& message, const std::string& hint) {
         JS_SetPropertyStr(ctx, o, "mistake", I->from_json(Json::object({{"message", message}, {"hint", hint}})));
     };
-    // Opening a connection, and what reaches other machines: nothing of an untrusted project's tools.
-    if (op != "info") {
+    // Opening a connection, and what reaches other machines: nothing of an untrusted project's tools. A test session
+    // ("test") connects engines of this process only.
+    if (op != "info" && op != "test") {
         if (auto refused = I->untrusted_refusal("net." + op, true)) {
             mistake(refused->first, refused->second);
             return o;

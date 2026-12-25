@@ -58,6 +58,7 @@
 #include "fa/scene/vfx.h"
 #include "fa/scene/video.h"
 #include "fa/scene/voxel_volume.h"
+#include "fa/runtime/net_play.h"
 
 namespace fa {
 
@@ -1996,6 +1997,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     I.scripts.set_snapshots(I.project.rewind.present || I.platform.network().prediction.value_or(false));
     I.scripts.set_clock_fixed(I.project.scriptClockFixed);
     if (config.scriptDebugger) I.scripts.set_debugger(config.scriptDebugger);
+    I.scripts.set_error_label(config.scriptErrorLabel);
     I.scripts.set_exported_player(config.exportedPlayer);
     // Tests and tools that ask for more than {read, state} run only when the host says the project is trusted (empty: not).
     I.scripts.set_project_trusted(config.projectTrusted);
@@ -2130,6 +2132,7 @@ void Engine::shutdown() {
     I.shutdownHooks.clear();
     I.input.stop_all_rumble();  // quit: the window layer sends the stop to the hardware (apply_gamepad_rumble)
     I.netLobby.reset();
+    I.testPlay.reset();  // its clients speak to this engine's session
     I.netSession.reset();
     I.netHub.clear();  // each connection tells its peer it is closing
     // This engine's jobs run to the end before the systems they may touch go away; its main-thread tasks still queued

@@ -684,7 +684,11 @@ bool on_welcome(State& s, BitReader& in) {
         send_ready(s);
     } else {
         c.awaitingScene = true;
-        s.engine.request_scene_change(scene);
+        // The scene this machine is already in is loaded again with its props: the server does not send its own.
+        if (s.game.currentScene == scene)
+            s.engine.request_scene_reload(scene);
+        else
+            s.engine.request_scene_change(scene);
     }
     return true;
 }

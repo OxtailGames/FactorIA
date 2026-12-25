@@ -15,7 +15,11 @@
       "move_down": ["S", "Down"],
       "shove": ["Space"],
       "host": ["H"],
-      "join": ["J"]
+      "join": ["J"],
+      "lobby": ["L"],
+      "ready": ["R"],
+      "start": ["Enter"],
+      "leave": ["Q"]
     }
   },
   "net": { "server": { "port": 7777, "maxPeers": 4 } },

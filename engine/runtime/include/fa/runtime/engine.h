@@ -206,6 +206,9 @@ struct EngineConfig {
     // breakpoints and stepping, the stopped game inspected through the debugger's DebugClient). Null = a normal run, with
     // no cost. `factoria dap` and `script.trace` create it; the Engine hands it to its ScriptSystem before the scripts start.
     std::shared_ptr<ScriptDebugger> scriptDebugger;
+    // Put before every script error this engine logs ("client 1: "): for engines that share a process, as the clients of
+    // net.testSession do with the server. "" = nothing.
+    std::string scriptErrorLabel;
     // Loading trace (fa/core/load_trace.h): from init on, the engine notes which project files each scene reads first, how
     // long each scene takes to its first frame and which assets decode slowest (Engine::loading_report). Tooling sets it
     // (the editor's Play, `factoria run`, play.auto); an exported game never does, so a shipped player records nothing.

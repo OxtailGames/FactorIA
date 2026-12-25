@@ -710,7 +710,7 @@ void ScriptSystem::Impl::record_error(ScriptError e, const std::string& where) {
     bool fresh = loggedKeys.insert(key).second;
     if (!fresh) return;
     std::string hint = hint_for(e.message);
-    std::string text = e.to_string();
+    std::string text = errorLabel + e.to_string();
     if (!where.empty() && where != e.file) text += " [in " + where + "]";
     if (e.message.find("not a function") != std::string::npos) text += source_caret(e.file, e.line, e.column);
     if (!hint.empty()) text += "\n  hint: " + hint;
@@ -2039,6 +2039,7 @@ TestReport ScriptSystem::run_tests(const std::vector<std::string>& files, std::s
 }
 const std::vector<ScriptError>& ScriptSystem::errors() const { return impl_->errors; }
 void ScriptSystem::forget_logged_errors() { impl_->loggedKeys.clear(); }
+void ScriptSystem::set_error_label(std::string label) { impl_->errorLabel = std::move(label); }
 void ScriptSystem::clear_errors() {
     impl_->errors.clear();
     impl_->loggedKeys.clear();
