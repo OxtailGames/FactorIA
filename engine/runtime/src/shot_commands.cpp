@@ -10,6 +10,7 @@
 #include <format>
 
 #include "engine_impl.h"
+#include "fa/core/det_math.h"
 #include "fa/core/fs.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -230,8 +231,8 @@ ViewCamera parse_view(const Json& view) {
     }
     // Yaw about the world's up and then pitch, never a roll. Straight up or down the picture's top points to -Z.
     const double flatLength = std::sqrt(dx * dx + dz * dz);
-    const double yaw = flatLength > distance * 1e-9 ? std::atan2(-dx, -dz) : 0.0;
-    const double pitch = std::atan2(dy, flatLength);
+    const double yaw = flatLength > distance * 1e-9 ? det::f64::atan2(-dx, -dz) : 0.0;
+    const double pitch = det::f64::atan2(dy, flatLength);
     constexpr double kDegrees = 57.29577951308232;
     out.orthographic = false;
     out.position = from;
