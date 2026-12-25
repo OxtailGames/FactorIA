@@ -347,7 +347,7 @@ void Editor::at_section_C(AtScript& at) {
         Renderer* r = engine_->renderer();
         World& w = world();
         const Entity bb = w.find_by_id("test_billboard");
-        at_check(!primary_is_ortho(), "the primary camera is now perspective");
+        at_check(!scene_is_2d(), "the primary camera is now perspective");
         if (bb.is_null()) return;
         const Vec2 mid = r->world_to_screen(Vec3{0, 1.5f, 0});
         const Vec2 beyond = r->world_to_screen(Vec3{4, 1.5f, 0});

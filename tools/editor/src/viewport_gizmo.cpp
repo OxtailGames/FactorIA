@@ -73,20 +73,20 @@ struct GizmoSpace {
     Vec2 to_panel(Vec2 d) const { return {imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y}; }
     Vec2 project(Vec3 p) const {
         // A HUD entity's world matrix is already in design pixels (y down); only its anchor is added by the renderer.
-        return to_panel(hud ? Vec2{p.x + anchor.x, p.y + anchor.y} : r->world_to_screen(p));
+        return to_panel(hud ? Vec2{p.x + anchor.x, p.y + anchor.y} : r->view_world_to_screen(p));
     }
     // The mouse on the plane through `pivot` that a free move slides in: z = const for 2D, parallel to the camera for 3D.
     std::optional<Vec3> on_plane(Vec2 mouse, Vec3 pivot) const {
         const Vec2 d = design_of(mouse);
         if (hud) return Vec3{d.x - anchor.x, d.y - anchor.y, pivot.z};
         if (!threeD) {
-            Vec3 p = r->screen_to_world(d, pivot.z);
+            Vec3 p = r->view_screen_to_world(d, pivot.z);
             p.z = pivot.z;
             return p;
         }
         Vec3 o, dir, o2, forward;
-        r->screen_ray(d, o, dir);
-        r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, o2, forward);
+        r->view_screen_ray(d, o, dir);
+        r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, o2, forward);
         Vec3 hit;
         if (!ray_plane(o, dir, pivot, forward, hit)) return std::nullopt;
         return hit;
@@ -314,7 +314,7 @@ bool Editor::gizmo_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) 
         const Vec2 o = pick_origin(w, sel, b, Vec2{float(r.target_width()), float(r.target_height())});
         anchor = {o.x - pivotW.x, o.y - pivotW.y};
     }
-    const bool threeD = !b.screenSpace && !primary_is_ortho();
+    const bool threeD = !b.screenSpace && !view_is_flat();
     const GizmoSpace space = make_space(r, imgMin, size, b.screenSpace, threeD, anchor);
 
     GizmoView view;

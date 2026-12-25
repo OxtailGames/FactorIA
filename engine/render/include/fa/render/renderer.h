@@ -871,12 +871,13 @@ public:
     void end_capture_view();
     bool capturing_view() const;  // between the two, with a view of its own
     // What the editor asks of the picture it shows: like the queries above for the view of set_view, and exactly those queries
-    // when there is none. view_geometry: the camera they use (for a screen point, the one that owns it).
-    CameraGeometry view_geometry(const Vec2* screenPoint = nullptr) const;
-    Vec2 view_world_to_screen(Vec3 worldPos) const;
-    bool view_in_front(Vec3 worldPos) const;
-    Vec3 view_screen_to_world(Vec2 screenPos, float depth = 0.0f) const;
-    void view_screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir) const;
+    // when there is none (`camera` is theirs: a view held by set_view is one camera over the whole picture and ignores it).
+    // view_geometry: the camera they use (for a screen point, the one that owns it).
+    CameraGeometry view_geometry(const Vec2* screenPoint = nullptr, Entity camera = kNullEntity) const;
+    Vec2 view_world_to_screen(Vec3 worldPos, Entity camera = kNullEntity) const;
+    bool view_in_front(Vec3 worldPos, Entity camera = kNullEntity) const;
+    Vec3 view_screen_to_world(Vec2 screenPos, float depth = 0.0f, Entity camera = kNullEntity) const;
+    void view_screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;
     Entity view_camera_at(Vec2 screenPos) const;  // the Camera entity whose settings the picture at the point is drawn with
     // The spaces. DESIGN pixels are the window of the game at its design size: where the pointer, the UI and the HUD live. The VIEW is the
     // picture the cameras draw, also counted in design pixels (0..design width/height, top-left origin: what the queries above take and give

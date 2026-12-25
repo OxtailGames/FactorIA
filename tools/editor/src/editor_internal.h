@@ -44,6 +44,7 @@
 #include "level_gen_model.h"
 #include "vehicle_panel_model.h"
 #include "dressup_ui.h"
+#include "editor_camera_ui.h"
 #include "fa/core/fs.h"
 #include "fa/core/image.h"
 #include "fa/core/log.h"
@@ -448,7 +449,30 @@ public:
     void mesh_local_box(Entity e, Vec3& lo,
                         Vec3& hi);  // the selection box of a MeshRenderer in its own space (viewport.cpp)
     Entity pick_at(Vec2 designPos);
-    bool primary_is_ortho();
+    // Two questions, two answers: whether the game is a 2D one (its camera's projection), and whether the picture in the
+    // viewport is drawn in perspective (the free camera can look at a 3D scene from the top).
+    bool scene_is_2d();
+    bool view_is_perspective();
+    bool view_is_flat();  // orthographic and head on to the XY plane: where the 2D tools work
+    bool hud_shown() const { return !viewCam_.free || viewCam_.hud; }  // the game's HUD is in the picture
+    // The viewport's own camera (editor_camera_ui.cpp).
+    Entity game_camera();
+    EditorCamera view_camera_of_game(Renderer& r);
+    bool view_bounds(const std::vector<Entity>& entities, bool points, DVec3& lo, DVec3& hi);
+    void view_camera_sync();  // before the engine draws: the renderer is given the view, or none
+    void view_camera_follow_scene();
+    bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true: the camera has the mouse
+    void view_camera_bar();
+    void view_camera_set_free(bool on);
+    void view_camera_begin_gesture(Renderer& r);
+    void view_camera_preset(CameraPreset preset);
+    void view_camera_frame(bool selectionOnly);
+    bool view_camera_place_game();
+    void view_camera_set_trackpad(bool on);
+    void view_camera_touched();
+    void view_camera_save();
+    void view_camera_rest();
+    ViewportCameraUi viewCam_;
     // Transform gizmos of the viewport (viewport_gizmo.cpp). gizmo_frame runs once per viewport frame (edit and paused): keys,
     // layout, hover, starting / updating / ending a drag. It returns true when the click was taken by a handle (so it must not
     // select). gizmo_draw paints the handles with the draw list. Every change is a scene.set_component call on Transform through
@@ -1115,6 +1139,8 @@ public:
     struct CellsUi {
         int radiusCells = 1;              // "Load around": how many cells out from the camera's cell
         bool overlay = true;              // draw the grid in the viewport
+        bool follow = false;              // load around the free camera each time it stops
+
         std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
         bool ask = false;
         std::string status;         // the last result line of the panel

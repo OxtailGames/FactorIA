@@ -33,12 +33,12 @@ struct JointCanvas {
 
     JointCanvas(Renderer& renderer, ImVec2 min, ImVec2 sz)
         : r(&renderer), imgMin(min), size(sz), tw(float(renderer.target_width())), th(float(renderer.target_height())) {
-        renderer.screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+        renderer.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
     }
     Vec2 design_of(Vec2 m) const { return {(m.x - imgMin.x) / size.x * tw, (m.y - imgMin.y) / size.y * th}; }
     float depth(Vec3 p) const { return dot(p - eye, forward); }
     Vec2 project(Vec3 p) const {
-        const Vec2 d = r->world_to_screen(p);
+        const Vec2 d = r->view_world_to_screen(p);
         return {imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y};
     }
     ImVec2 at(Vec3 p) const {
@@ -347,7 +347,7 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
             d.world = hit.world;
             if (d.handle == JointHandle::Anchor || d.handle == JointHandle::ConnectedAnchor) {
                 Vec3 o, dir;
-                r.screen_ray(canvas.design_of(mouse), o, dir);
+                r.view_screen_ray(canvas.design_of(mouse), o, dir);
                 if (!ray_plane(o, dir, hit.world, canvas.forward, d.planeStart)) d.planeStart = hit.world;
             } else if (f.type == JointType3D::Hinge) {
                 const float limit = d.handle == JointHandle::Lower ? f.lower : f.upper;
@@ -376,7 +376,7 @@ bool Editor::joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered)
             if (d.handle == JointHandle::Anchor || d.handle == JointHandle::ConnectedAnchor) {
                 const Entity e = w.find_by_id(d.id);
                 Vec3 o, dir, now;
-                r.screen_ray(canvas.design_of(mouse), o, dir);
+                r.view_screen_ray(canvas.design_of(mouse), o, dir);
                 if (ray_plane(o, dir, d.world, canvas.forward, now)) {
                     Vec3 to = d.world + (now - d.planeStart);
                     if (snap) to = snap_move(d.world, to, 0.25f);

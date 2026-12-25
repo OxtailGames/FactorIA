@@ -18,7 +18,7 @@ struct ViewMap {
                     (m.y - imgMin.y) / size.y * float(r->target_height())};
     }
     ImVec2 to_screen(Vec3 w) const {
-        const Vec2 d = r->world_to_screen(w);
+        const Vec2 d = r->view_world_to_screen(w);
         return ImVec2(imgMin.x + d.x / float(r->target_width()) * size.x,
                       imgMin.y + d.y / float(r->target_height()) * size.y);
     }

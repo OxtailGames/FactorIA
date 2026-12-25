@@ -694,7 +694,7 @@ bool Editor::level_tool_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hove
     const Mat4 inv = level_space_matrix().inverse();
     auto ray = [&](ImVec2 m, Vec3& o, Vec3& d) {
         Vec3 wo, wd;
-        r.screen_ray(map.design(m), wo, wd);
+        r.view_screen_ray(map.design(m), wo, wd);
         o = inv.transform_point(wo);
         d = inv.transform_dir(wd);
     };
@@ -786,7 +786,7 @@ void Editor::level_tool_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 
     std::size_t drawn = 0;
     auto project = [&](Vec3 p, ImVec2& out) {
         const Vec3 w = wm.transform_point(p);
-        if (!r.in_front_of_camera(w)) return false;
+        if (!r.view_in_front(w)) return false;
         out = map.to_screen(w);
         return true;
     };

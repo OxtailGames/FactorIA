@@ -83,33 +83,35 @@ void Renderer::end_capture_view() {
 
 bool Renderer::capturing_view() const { return impl_ && impl_->viewCapturing && impl_->shotView.has_value(); }
 
-CameraGeometry Renderer::view_geometry(const Vec2* screenPoint) const {
+CameraGeometry Renderer::view_geometry(const Vec2* screenPoint, Entity camera) const {
     if (!impl_) return {};
     if (impl_->heldView && impl_->viewShown && !impl_->stereoView) return *impl_->viewShown;
-    if (!screenPoint) return impl_->camera_for(kNullEntity, nullptr);
+    if (!screenPoint) return impl_->camera_for(camera, nullptr);
     const Vec2 p = impl_->pointer_to_view(*screenPoint);
-    return impl_->camera_for(kNullEntity, &p);
+    return impl_->camera_for(camera, &p);
 }
 
-Vec2 Renderer::view_world_to_screen(Vec3 p) const {
+Vec2 Renderer::view_world_to_screen(Vec3 p, Entity camera) const {
     if (!impl_) return {};
     return impl_->view_to_pointer(
-        view_geometry().world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)}));
+        view_geometry(nullptr, camera).world_to_screen(p, Vec2{float(impl_->targetW), float(impl_->targetH)}));
 }
 
-bool Renderer::view_in_front(Vec3 p) const { return impl_ && view_geometry().in_front(p); }
+bool Renderer::view_in_front(Vec3 p, Entity camera) const {
+    return impl_ && view_geometry(nullptr, camera).in_front(p);
+}
 
-void Renderer::view_screen_ray(Vec2 s, Vec3& origin, Vec3& dir) const {
+void Renderer::view_screen_ray(Vec2 s, Vec3& origin, Vec3& dir, Entity camera) const {
     origin = {};
     dir = kForward;
     if (!impl_) return;
-    view_geometry(&s).screen_ray(impl_->pointer_to_view(s), Vec2{float(impl_->targetW), float(impl_->targetH)}, origin,
+    view_geometry(&s, camera).screen_ray(impl_->pointer_to_view(s), Vec2{float(impl_->targetW), float(impl_->targetH)}, origin,
                                  dir);
 }
 
-Vec3 Renderer::view_screen_to_world(Vec2 s, float depth) const {
+Vec3 Renderer::view_screen_to_world(Vec2 s, float depth, Entity camera) const {
     if (!impl_) return {};
-    return view_geometry(&s).screen_to_world(impl_->pointer_to_view(s),
+    return view_geometry(&s, camera).screen_to_world(impl_->pointer_to_view(s),
                                              Vec2{float(impl_->targetW), float(impl_->targetH)}, depth);
 }
 

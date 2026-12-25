@@ -70,14 +70,6 @@ DebugView Editor::viewport_view_shown() {
     return engine_->renderer()->debug_view();  // one an AI set with render.debug_view shows in the viewport too
 }
 
-bool Editor::primary_is_ortho() {
-    bool ortho = true;
-    if (!engine_) return true;
-    world().each<Camera>([&](Entity, Camera& c) {
-        if (c.primary && c.renderTarget.empty()) ortho = c.projection == Projection::Orthographic;
-    });
-    return ortho;
-}
 
 // What the engine's bounds code cannot know by itself: texture files and the renderer's text layout. With these the
 // editor measures exactly what `entity.bounds()` measures in a script.
@@ -95,6 +87,9 @@ VisualMeasure Editor::visual_measure() {
 PickBounds Editor::bounds_of(Entity e) { return pick_bounds(world(), e, visual_measure()); }
 
 namespace {
+// How a billboard faces the picture: the same numbers the renderer gives it.
+BillboardView billboard_view(const CameraGeometry& g) { return {g.position, g.right, g.up}; }
+
 bool ray_box(Vec3 o, Vec3 d, Vec3 lo, Vec3 hi, float& tOut) {
     float t0 = 0, t1 = 1e30f;
     for (int i = 0; i < 3; ++i) {
@@ -173,15 +168,16 @@ Entity Editor::pick_at(Vec2 design) {
     Renderer* r = engine_->renderer();
     World& w = world();
     auto all = w.entities();
-    // The viewport shows the game's camera, so a click selects what that camera draws (Camera.showTags / hideTags): an entity it
-    // hides is still in the Hierarchy. Screen-space items belong to the screen and are always pickable. The transient HLOD proxies of a
+    // The viewport draws with the game camera's showTags / hideTags (the free camera takes them too), so an entity they
+    // hide is not picked (it is still in the Hierarchy). Screen-space items belong to the screen and are pickable while the
+    // picture shows them. The transient HLOD proxies of a
     // streamed world (EntityInfo::streamedProxy) are neither listed nor picked: they are the streamer's and are never saved.
-    const CameraMask mask = CameraMask::of(w, r->camera_at(design));
-    if (!primary_is_ortho()) {
+    const CameraMask mask = CameraMask::of(w, r->view_camera_at(design));
+    if (!view_is_flat()) {
         Vec3 o, d;
-        r->screen_ray(design, o, d);
+        r->view_screen_ray(design, o, d);
         const VisualMeasure measure = visual_measure();
-        const BillboardView view = billboard_view_of(w, r->camera_at(design));
+        const BillboardView view = billboard_view(r->view_geometry(&design));
         Entity best = kNullEntity;
         float bestT = 1e30f;
         for (Entity e : all) {
@@ -234,7 +230,7 @@ Entity Editor::pick_at(Vec2 design) {
         if (!sp.is_null() && (best.is_null() || splineDepth < bestT)) best = sp;
         return best;
     }
-    const Vec3 wp = r->screen_to_world(design, 0.0f);
+    const Vec3 wp = r->view_screen_to_world(design, 0.0f);
     const Vec2 designSize{float(r->target_width()), float(r->target_height())};
     const VisualMeasure measure = visual_measure();
     Entity best = kNullEntity;
@@ -244,7 +240,7 @@ Entity Editor::pick_at(Vec2 design) {
         ++order;
         if (!w.active_in_hierarchy(e) || w.info(e).streamedProxy) continue;
         const PickBounds b = pick_bounds(w, e, measure);
-        if (!b.valid || (!b.screenSpace && !mask.draws(w, e))) continue;
+        if (!b.valid || (b.screenSpace ? !hud_shown() : !mask.draws(w, e))) continue;
         int layer = 0;
         // World-space entities are tested at the world point under the cursor, screen-space ones at the design pixel.
         if (!pick_hit(w, e, b, b.screenSpace ? design : Vec2{wp.x, wp.y}, designSize, &layer)) continue;
@@ -262,7 +258,7 @@ Entity Editor::pick_at(Vec2 design) {
 }
 
 // The entities a marquee from `a` to `b` (design pixels) selects: those whose whole picked outline lies inside it (the same boxes
-// the selection outline draws), among what the game's camera draws, in scene order.
+// the selection outline draws), among what the viewport draws, in scene order.
 std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
     std::vector<std::string> out;
     if (!engine_ || !engine_->renderer()) return out;
@@ -270,25 +266,16 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
     World& w = world();
     // With split-screen cameras the marquee belongs to the camera under its centre: it filters, projects and decides what
     // is behind the camera, so the same entity goes to all three.
-    const Entity cam = r->camera_at(Vec2{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f});
+    const Entity cam = r->view_camera_at(Vec2{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f});
     const CameraMask mask = CameraMask::of(w, cam);
-    // The projection and the way it looks are the camera's own (split screen can mix an orthographic and a perspective one).
-    const Camera* cam_data = cam.is_null() ? nullptr : w.get<Camera>(cam);
-    const bool ortho = cam_data ? cam_data->projection == Projection::Orthographic : primary_is_ortho();
+    // The projection and the way it looks are those of the picture at that point (split screen can mix an orthographic and a
+    // perspective camera, and the viewport's own camera is another one altogether).
     const Vec2 designSize{float(r->target_width()), float(r->target_height())};
     const VisualMeasure measure = visual_measure();
-    // The camera's position and the way it looks, from its matrix (a viewport counted in design pixels, or the Expand
-    // scale mode, would tilt a ray through a screen point). Without a camera entity: the ray through the screen centre.
-    Vec3 eye, forward;
-    if (cam_data) {
-        const Mat4 cm = w.world_matrix(cam);
-        eye = cm.transform_point(Vec3{0, 0, 0});
-        forward = normalize(cm.transform_dir(Vec3{0, 0, -1}));
-    } else {
-        // Practically unreachable: no camera draws here, yet primary_is_ortho() found a primary perspective camera (an
-        // inactive one, say). The eye and direction then come from the ray through the screen centre.
-        r->screen_ray(Vec2{designSize.x * 0.5f, designSize.y * 0.5f}, eye, forward, cam);
-    }
+    const Vec2 mid{(a.x + b.x) * 0.5f, (a.y + b.y) * 0.5f};
+    const CameraGeometry shown = r->view_geometry(&mid, cam);
+    const bool ortho = !shown.perspective;
+    const Vec3 eye = shown.position, forward = shown.forward;
     for (Entity e : w.entities()) {
         if (!w.active_in_hierarchy(e) || w.info(e).streamedProxy)
             continue;  // an HLOD proxy is the streamer's, never picked
@@ -296,7 +283,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         std::array<Vec3, 4> bbQuad;
         // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
         const bool quad =
-            !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view_of(w, cam), bbQuad);
+            !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view(shown), bbQuad);
         const bool box = !ortho && (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e));
         if (quad || box) {
             if (!mask.draws(w, e)) continue;
@@ -304,7 +291,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
             if (quad) {
                 if (!quad_in_front(bbQuad, eye, forward)) behind = true;
                 for (const Vec3& corner : bbQuad)
-                    if (!behind) pts.push_back(r->world_to_screen(corner, cam));
+                    if (!behind) pts.push_back(r->view_world_to_screen(corner, cam));
             }
             if (box && !behind) {
                 Vec3 lo, hi;
@@ -318,17 +305,17 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
                     if (dot(corner - eye, forward) <= 1e-3f)
                         behind = true;
                     else
-                        pts.push_back(r->world_to_screen(corner, cam));
+                        pts.push_back(r->view_world_to_screen(corner, cam));
                 }
             }
             if (behind) continue;
         } else {
             const PickBounds pb = pick_bounds(w, e, measure);
-            if (!pb.valid || (!pb.screenSpace && !mask.draws(w, e))) continue;
+            if (!pb.valid || (pb.screenSpace ? !hud_shown() : !mask.draws(w, e))) continue;
             const float z = w.world_position(e).z;
             for (const PickOutline& o : pick_outlines(w, e, pb, designSize))
                 for (const Vec2 p : o.box)
-                    pts.push_back(o.screenSpace ? p : r->world_to_screen(Vec3{p.x, p.y, z}, cam));
+                    pts.push_back(o.screenSpace ? p : r->view_world_to_screen(Vec3{p.x, p.y, z}, cam));
         }
         if (!pts.empty() && marquee_covers(a, b, pts)) out.push_back(w.id_of(e));
     }
@@ -365,6 +352,7 @@ void Editor::draw_viewport() {
         return;
     }
     const float tw = float(r->target_width()), th = float(r->target_height());
+    view_camera_bar();  // a row above the picture: on it, it would hide the game's HUD
     const ImVec2 avail = ImGui::GetContentRegionAvail();
     const float scale = std::max(0.01f, std::min(avail.x / tw, avail.y / th));
     lastScale = scale;
@@ -387,7 +375,12 @@ void Editor::draw_viewport() {
     vpImageSize_ = sz;
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
-    viewport_context_menu(*r, imgMin, sz, hovered);
+    // The free camera first: while it has the mouse, the menu, the tools and the selection do not.
+    const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered);
+    const bool toolHover = hovered && !cameraOwns;
+    viewport_context_menu(*r, imgMin, sz, hovered && !viewCam_.usedRight);
+    // While the right button looks around, W A S D Q E fly: they are not the tools' keys.
+    if (viewCam_.drag == ViewportCameraUi::Drag::Look) vpHovered_ = vpFocused_ = false;
     {
         const ImVec2 m = ImGui::GetIO().MousePos;
         viewport_accept_drop(*r, Vec2{(m.x - imgMin.x) / sz.x * tw, (m.y - imgMin.y) / sz.y * th});
@@ -401,11 +394,11 @@ void Editor::draw_viewport() {
     auto project = [&](Entity e, Vec3 local, bool screenSpace) {
         (void)screenSpace;  // only used for colliders, which are world-space
         Vec3 wp = w.world_matrix(e).transform_point(local);
-        return to_vp(r->world_to_screen(wp));
+        return to_vp(r->view_world_to_screen(wp));
     };
     // A point from pick_outlines(): world xy (at the entity's depth) or a design pixel.
     auto outline_pt = [&](Vec2 p, bool screenSpace, float z) {
-        return screenSpace ? to_vp(p) : to_vp(r->world_to_screen(Vec3{p.x, p.y, z}));
+        return screenSpace ? to_vp(p) : to_vp(r->view_world_to_screen(Vec3{p.x, p.y, z}));
     };
 
     // ---- interaction (edit / paused only; while playing, events go to the game). A click on a gizmo handle starts a drag (see
@@ -435,74 +428,74 @@ void Editor::draw_viewport() {
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = bone_tools_frame(*r, imgMin, sz, hovered);
+            onHandle = bone_tools_frame(*r, imgMin, sz, toolHover);
         } else if (
             voxel_tool_active()) {  // the voxel tool: the click adds, removes or paints cells of the open document
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = voxel_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = voxel_tool_frame(*r, imgMin, sz, toolHover);
         } else if (
             level_tool_active()) {  // the Level tool: the click picks, draws or drags the brushes of the open document
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = level_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = level_tool_frame(*r, imgMin, sz, toolHover);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = worldmap_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = worldmap_tool_frame(*r, imgMin, sz, toolHover);
         } else if (
             terrain_tool_active()) {  // so does a terrain brush: the click paints, it does not drag a handle or select
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = terrain_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = terrain_tool_frame(*r, imgMin, sz, toolHover);
         } else if (scene_paint_active()) {  // the model brush takes the clicks on its model
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = scene_paint_frame(*r, imgMin, sz, hovered);
+            onHandle = scene_paint_frame(*r, imgMin, sz, toolHover);
         } else if (foliage_tool_active()) {  // and the foliage brush: the click paints instances
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = foliage_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = foliage_tool_frame(*r, imgMin, sz, toolHover);
         } else if (tilemap_tool_active()) {  // and the tilemap tool: the click paints cells
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = tilemap_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = tilemap_tool_frame(*r, imgMin, sz, toolHover);
         } else if (
             spline_tool_active()) {  // and the spline tool: the click drags a point or a handle, Ctrl+click inserts
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = spline_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = spline_tool_frame(*r, imgMin, sz, toolHover);
         } else if (soft_tool_active()) {  // and the soft body tool: the click drags a point, Ctrl+click adds one
             gizmo_end_drag(false);
             joint_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
-            onHandle = soft_tool_frame(*r, imgMin, sz, hovered);
+            onHandle = soft_tool_frame(*r, imgMin, sz, toolHover);
         } else {
             // A joint's handle wins over the gizmo's, but an anchor on the gizmo's centre square leaves it the click.
-            const bool onJoint = joints_frame(*r, imgMin, sz, hovered);
-            onHandle = gizmo_frame(*r, imgMin, sz, hovered && !onJoint) || onJoint;
+            const bool onJoint = joints_frame(*r, imgMin, sz, toolHover);
+            onHandle = gizmo_frame(*r, imgMin, sz, toolHover && !onJoint) || onJoint;
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
         const SelectMods mods{io.KeyCtrl, io.KeyShift};
-        if (hovered && !onHandle && !gizmoDrag_.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        if (toolHover && !onHandle && !gizmoDrag_.active && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
             const Entity hit = pick_at(design_of(io.MousePos));
             if (!hit.is_null()) {
                 click_in_space(selection_, w.id_of(hit), mods);
@@ -531,14 +524,15 @@ void Editor::draw_viewport() {
                 marquee_ = Marquee{};
             }
         }
-        if (hovered && gizmoHover_)
+        if (toolHover && gizmoHover_)
             ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
-        else if (hovered && !marquee_.active && jointHover_.empty() &&
+        else if (toolHover && !marquee_.active && jointHover_.empty() &&
                  !(onHandle && scene_paint_active()))  // (never over the brush)
             ImGui::SetItemTooltip(
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
                 "add one\nDrag on empty space: select what the rectangle covers\nQ / W / E / R: select "
-                "only, move, rotate, scale the selection");
+                "only, move, rotate, scale the selection\n"
+                "Right drag: look (WASD flies), middle drag: pan, Alt+drag: orbit, wheel: zoom, F: frame");
     } else {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
@@ -587,7 +581,7 @@ void Editor::draw_viewport() {
             });
         }
     }
-    if (showNav_ && !primary_is_ortho()) {
+    if (showNav_ && !view_is_flat()) {
         // Walkable cells of the NavMesh3D (docs/NAVIGATION.md). While the user drags something the previous cells are kept:
         // the mesh rebakes by itself when the colliders move and that is not wanted on every mouse move.
         if (!(io.MouseDown[0] && play_ != PlayState::Playing)) {
@@ -597,10 +591,10 @@ void Editor::draw_viewport() {
         }
         for (const NavCell& c : navCells_) {
             const float h = c.size * 0.5f;
-            const ImVec2 q[4] = {to_vp(r->world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h})),
-                                 to_vp(r->world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h})),
-                                 to_vp(r->world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h})),
-                                 to_vp(r->world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h}))};
+            const ImVec2 q[4] = {to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z - h})),
+                                 to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z - h})),
+                                 to_vp(r->view_world_to_screen(Vec3{c.center.x + h, c.center.y, c.center.z + h})),
+                                 to_vp(r->view_world_to_screen(Vec3{c.center.x - h, c.center.y, c.center.z + h}))};
             dl->AddConvexPolyFilled(q, 4,
                                     c.blocked  ? IM_COL32(255, 70, 60, 90)
                                     : c.moving ? IM_COL32(70, 170, 255, 110)
@@ -610,7 +604,7 @@ void Editor::draw_viewport() {
         // grey when an end is not on walkable ground.
         {
             for (const NavLinkDraw& l : navLinks_) {
-                const ImVec2 a = to_vp(r->world_to_screen(l.from)), b = to_vp(r->world_to_screen(l.to));
+                const ImVec2 a = to_vp(r->view_world_to_screen(l.from)), b = to_vp(r->view_world_to_screen(l.to));
                 const ImU32 col = l.connected ? IM_COL32(255, 220, 70, 230) : IM_COL32(150, 150, 150, 200);
                 dl->AddLine(a, b, col, 2.0f);
                 dl->AddCircleFilled(a, 4.0f, col);
@@ -624,32 +618,28 @@ void Editor::draw_viewport() {
             }
         }
     }
-    if (!primary_is_ortho() && showProbes_) {
+    if (!view_is_flat() && showProbes_) {
         Vec3 eye,
             forward;  // the camera's position and forward axis: a probe behind it projects mirrored, so it is not drawn
-        r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_probe_gizmos(dl, *r, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+        r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+        draw_probe_gizmos(dl, *r, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     }
-    if (!primary_is_ortho()) {
+    if (!view_is_flat()) {
         Vec3 eye, forward;
-        r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-        draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+        r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+        draw_motion_debug_overlay(dl, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     }
-    if (showColliders_ && !primary_is_ortho()) draw_vehicle_debug(dl, *r, imgMin, sz);
-    draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+    if (showColliders_ && !view_is_flat()) draw_vehicle_debug(dl, *r, imgMin, sz);
+    draw_cells_overlay(dl, *r, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
     // Every selected entity is outlined: the primary (what the Inspector and the gizmo follow) in yellow, the others in orange.
     // selection_peek(): the set is read every frame, so it is not pruned here; an id that is gone is skipped.
     // The camera that draws the viewport centre: the one a billboard is turned toward and projected by.
-    const Entity bbCam = r->camera_at(Vec2{tw * 0.5f, th * 0.5f});
-    Vec3 bbEye{0, 0, 0}, bbForward{0, 0, -1};
-    if (!bbCam.is_null()) {
-        const Mat4 cm = w.world_matrix(bbCam);
-        bbEye = cm.transform_point(Vec3{0, 0, 0});
-        bbForward = normalize(cm.transform_dir(Vec3{0, 0, -1}));
-    }
+    const Entity bbCam = r->view_camera_at(Vec2{tw * 0.5f, th * 0.5f});
+    const CameraGeometry bbShown = r->view_geometry(nullptr, bbCam);
+    const Vec3 bbEye = bbShown.position, bbForward = bbShown.forward;
     auto draw_outline = [&](Entity sel, bool isPrimary) {
         const ImU32 col = isPrimary ? IM_COL32(255, 205, 60, 255) : IM_COL32(255, 135, 40, 235);
-        if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp && !primary_is_ortho()) {
+        if (const ReflectionProbe* rp = w.get<ReflectionProbe>(sel); rp && !view_is_flat()) {
             // The region a reflection probe lights (boxOffset +- boxSize / 2 in the entity's axes, scale included, as the renderer
             // reads it): a thin cyan box, so the user sees which meshes the probe reaches.
             const Vec3 half{rp->boxSize.x * 0.5f, rp->boxSize.y * 0.5f, rp->boxSize.z * 0.5f};
@@ -664,22 +654,22 @@ void Editor::draw_viewport() {
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : boxEdges) dl->AddLine(c8[ed[0]], c8[ed[1]], IM_COL32(80, 200, 255, 220), 1.5f);
         }
-        if (w.has<RealtimeGI>(sel) && !primary_is_ortho()) {
+        if (w.has<RealtimeGI>(sel) && !view_is_flat()) {
             Vec3 eye, forward;
-            r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
-            draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+            r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+            draw_gi_gizmo(dl, *r, sel, eye, forward, [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
         }
-        if (showColliders_ && !primary_is_ortho() && w.has<SpringBones>(sel)) {
+        if (showColliders_ && !view_is_flat() && w.has<SpringBones>(sel)) {
             Vec3 eye, forward;
-            r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+            r->view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
             for (const SpringColliderShape& c : spring_bones_world_colliders(w, sel))
                 draw_wire_collider(dl, c, eye, forward, IM_COL32(190, 120, 255, 230),
-                                   [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
+                                   [&](Vec3 p) { return to_vp(r->view_world_to_screen(p)); });
         }
         // What a click tests, outlined the same way: the mesh's box and the billboard quad (an entity with both gets both). The
         // camera is the one that draws the viewport centre, and a quad with a corner at or behind it has no outline (as in the marquee).
         bool outlined = false;
-        if ((w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) && !primary_is_ortho()) {
+        if ((w.has<MeshRenderer>(sel) || w.has<GeometryCache>(sel)) && !view_is_flat()) {
             outlined = true;
             ImVec2 c8[8];
             Vec3 lo, hi;
@@ -690,16 +680,16 @@ void Editor::draw_viewport() {
                                              {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : edges) dl->AddLine(c8[ed[0]], c8[ed[1]], col, 2.0f);
         }
-        if (std::array<Vec3, 4> bbQuad; !primary_is_ortho() && w.has<Billboard>(sel) &&
-                                        billboard_quad(w, sel, visual_measure(), billboard_view_of(w, bbCam), bbQuad)) {
+        if (std::array<Vec3, 4> bbQuad; !view_is_flat() && w.has<Billboard>(sel) &&
+                                        billboard_quad(w, sel, visual_measure(), billboard_view(bbShown), bbQuad)) {
             outlined = true;
             // A billboard sprite is outlined by the quad the renderer draws for the camera, and its origin by a dot.
             if (quad_in_front(bbQuad, bbEye, bbForward)) {
                 ImVec2 p[4];
-                for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->world_to_screen(bbQuad[i], bbCam));
+                for (size_t i = 0; i < 4; ++i) p[i] = to_vp(r->view_world_to_screen(bbQuad[i], bbCam));
                 dl->AddPolyline(p, 4, col, ImDrawFlags_Closed, 2.0f);
                 for (auto& q : p) dl->AddRectFilled(ImVec2(q.x - 3, q.y - 3), ImVec2(q.x + 3, q.y + 3), col);
-                const ImVec2 o = to_vp(r->world_to_screen(w.world_position(sel), bbCam));
+                const ImVec2 o = to_vp(r->view_world_to_screen(w.world_position(sel), bbCam));
                 dl->AddCircleFilled(o, 4.0f, IM_COL32(255, 80, 60, 255));
                 dl->AddCircle(o, 4.5f, IM_COL32(0, 0, 0, 200));
             }
@@ -739,7 +729,7 @@ void Editor::draw_viewport() {
     // Bones (Bone2D) of the selection: the selected entity's own bone and the ones below it, and the bones of its SpriteSkin. A thin
     // kite from each bone's origin to its tip, the selected bone in yellow (View > Bone tools draws and edits them).
     bone_.bonesDrawn = 0;
-    if (showOverlay_ && !sel.is_null() && primary_is_ortho()) {  // the 2D view; a 3D camera does not show bones
+    if (showOverlay_ && !sel.is_null() && view_is_flat()) {  // the 2D view; a 3D camera does not show bones
         std::vector<Entity> bones;
         std::function<void(Entity)> collect = [&](Entity e) {
             if (w.has<Bone2D>(e) && std::find(bones.begin(), bones.end(), e) == bones.end()) bones.push_back(e);

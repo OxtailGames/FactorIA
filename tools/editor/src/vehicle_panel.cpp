@@ -687,11 +687,11 @@ void Editor::draw_vehicle_debug(ImDrawList* dl, Renderer& renderer, ImVec2 imgMi
     World& w = world();
     const float tw = static_cast<float>(renderer.target_width()), th = static_cast<float>(renderer.target_height());
     Vec3 eye, forward;
-    renderer.screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+    renderer.view_screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
     constexpr float kNear = 0.05f;
     const auto depth = [&](Vec3 p) { return dot(p - eye, forward); };
     const auto at = [&](Vec3 p) {
-        const Vec2 d = renderer.world_to_screen(p);
+        const Vec2 d = renderer.view_world_to_screen(p);
         return ImVec2(imgMin.x + d.x / tw * size.x, imgMin.y + d.y / th * size.y);
     };
     // Cut in front of the camera: a point behind it projects mirrored.
