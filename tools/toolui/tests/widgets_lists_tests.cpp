@@ -1284,3 +1284,24 @@ TEST_CASE("drag: what the ImGui panels know goes both ways") {
     CHECK_FALSE(drag_from_payload("FA_ASSET", ""));
     CHECK_FALSE(drag_from_payload("FA_ASSET", std::string(kMaxPayloadBytes + 1, 'x')));
 }
+
+TEST_CASE("table: the registry presses a cell that is neither on screen nor declared") {
+    Tabled t(220, [](TableProps& p) {
+        p.cells = true;
+        p.layout = toolui_test::sized(220, 48);  // the header and one row
+    });
+    const std::string id = "test/" + Tabled::cell("delta.png", "kind");
+    CHECK(t.stage.ui.find(id) == nullptr);
+    CHECK(registry_scroll_to(t.stage.ui, id));  // the row first
+    t.build();
+    REQUIRE(t.stage.ui.find(id));
+    CHECK(registry_scroll_to(t.stage.ui, id));  // and then sideways
+    t.build();
+    CHECK(t.stage.at(Tabled::cell("delta.png", "kind")).visible());
+    CHECK(t.stage.at(Tabled::head("kind")).visible());
+    const auto pressed = registry_press(t.stage.ui, id);
+    CHECK_MESSAGE(pressed, (pressed ? "" : pressed.error().message));
+    t.build();
+    CHECK(t.selection.cursor == "delta.png");
+    CHECK(t.selection.column == "kind");
+}

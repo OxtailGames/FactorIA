@@ -143,14 +143,11 @@ Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value)
 }
 
 Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
-    // A row of a list may not be declared until the list shows it: the list is asked to.
+    // A row of a list is not declared until the list shows it: the list is asked to.
     std::string key;
-    if (const std::string view = ui.virtual_view(id, &key); !view.empty() && !ui.building()) {
-        const Node* row = ui.find(id);
-        if (!row || !row->visible()) {
-            ui.reveal(view, std::move(key));
-            return {};
-        }
+    if (const std::string view = ui.virtual_view(id, &key); !view.empty() && !ui.building() && !ui.find(id)) {
+        ui.reveal(view, std::move(key));
+        return {};
     }
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
