@@ -92,10 +92,11 @@ std::uint64_t make_image(void* context, std::int64_t, std::uint32_t width, std::
 struct Game {
     stdfs::path dir = fs::make_temp_dir("fa_xr_images_test").value();
 
-    explicit Game(const char* start, const char* origin = R"("Transform":{},"XROrigin":{})") {
+    // `xr`: more members of factoria.json "xr", each with its leading comma.
+    explicit Game(const char* start, const char* origin = R"("Transform":{},"XROrigin":{})", const char* xr = "") {
         put("factoria.json", std::string(R"({"format":"factoria.project/1","name":"Images","id":"com.example.images",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"start":")") +
-                                 start + R"("}})");
+                                 start + "\"" + xr + "}}");
         put("main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
             {"id":"player","components":{)") +
                                    origin + R"(},"children":[
@@ -281,6 +282,20 @@ TEST_CASE("xr images: each eye reaches the headset's image with the bytes of the
     CHECK(runtime.liveHandles() == 0);
 }
 
+// No CI machine has an OpenGL ES device, so this goes only as far as what the runtime is asked for.
+TEST_CASE("xr images: OpenGL ES asks the runtime by its own names") {
+    Game game("off");
+    const fa_xr_fake::Control& runtime = simulated("XR_KHR_opengl_es_enable");
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::OpenGLES));
+    if (!connect(e, runtime, owner)) return;
+    const auto refused = e.commands().call("xr.start", Json::object());
+    CHECK_FALSE(refused.ok);  // without an OpenGL ES context there is nothing to bind the session to
+    CHECK(runtime.calls("xrGetOpenGLESGraphicsRequirementsKHR") > 0);
+    CHECK(runtime.calls("xrGetOpenGLGraphicsRequirementsKHR") == 0);
+    CHECK(runtime.liveHandles() == 0);
+}
+
 TEST_CASE("xr images: a runtime without a format the renderer writes is an error with both lists") {
     Game game("off");
     const fa_xr_fake::Control& runtime = simulated();
@@ -395,6 +410,26 @@ TEST_CASE("xr images: a new render scale makes new swapchains and destroys the o
     Image image;
     REQUIRE(shown(runtime, owner, 0, image));
     CHECK(image.width == kEye / 2);
+    CHECK(count(image).red > 10);
+    CHECK(std::string(runtime.violations()) == "");
+}
+
+TEST_CASE("xr images: xr.renderScale of factoria.json sizes the eyes and their swapchains from the start") {
+    Game game("auto", R"("Transform":{},"XROrigin":{})", R"(,"renderScale":0.5)");
+    const fa_xr_fake::Control& runtime = simulated();
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    frames(e, 8);
+    const Json info = call(e, "xr.info");
+    REQUIRE(info.contains("images"));
+    CHECK(info.at("images").value("width", 0) == kEye / 2);
+    CHECK(info.at("images").value("height", 0) == kEye / 2);
+    CHECK(runtime.calls("xrCreateSwapchain") == 2);  // none made at the recommended size first
+    Image image;
+    REQUIRE(shown(runtime, owner, 0, image));
+    CHECK(image.width == kEye / 2);
+    CHECK(image.height == kEye / 2);
     CHECK(count(image).red > 10);
     CHECK(std::string(runtime.violations()) == "");
 }

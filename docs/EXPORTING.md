@@ -7,7 +7,7 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 ```bash
 factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
-                [--single-file [--single-file-max-mb N]] [--json]
+                [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--json]
 ```
 
 `--format` is for Android (`apk` by default, `aab` for Google Play, `gradle` for only the project): see [Android](exporting/EXPORTING_MOBILE.md#android);
@@ -25,8 +25,8 @@ as `new` are rejected for Android). Errors name the file, the JSON pointer and
 the fix.
 
 The result goes to `<out>/<game-slug>-<platform>/` (default `--out`:
-`<project>/build/export`). That folder is deleted and recreated on every
-export, but only when it is empty or an export wrote it: a folder of yours that happens to have that name is never
+`<project>/build/export`; a headset's Android export to `<out>/<game-slug>-android-<headset>/`). That folder is deleted
+and recreated on every export, but only when it is empty or an export wrote it: a folder of yours that happens to have that name is never
 deleted ([Replacing an earlier export](exporting/EXPORTING_CONTENTS.md#replacing-an-earlier-export)). `--json` prints the report: `outputDir`, `mode` (Android and iOS only, see [Mobile exports](exporting/EXPORTING_MOBILE.md#mobile-exports-prebuilt-or-source)),
 `format` and `artifact` (Android: the format, and the absolute path of the APK/AAB that was built; Linux with `appimage`: the AppImage; web: `zip` and the zip), `mode` also tells where the web player came from,
 `notices` (see [License notices](exporting/EXPORTING_CONTENTS.md#license-notices)), `pack` and `packed` (a `--release` desktop export: the pack and the paths in it), `files`
@@ -43,13 +43,41 @@ gets `AI_CONTENT_DISCLOSURE.md` ([AI content disclosure](exporting/EXPORTING_CON
 - [Mobile](exporting/EXPORTING_MOBILE.md): Mobile exports: prebuilt or source, Android and iOS export details.
 - [Uploading to stores and store page material](exporting/EXPORTING_STORES.md): Uploading to stores and the store page material.
 
+## Android headsets
+
+`--headset quest|pico|androidxr` (or `export.android.headset` in `factoria.json`, the editor's **Headset** menu of the
+Android settings, or the `headset` argument of `project.export`) makes the Android export an app for that headset;
+`none`, or nothing, is the app for phones and tablets. The option wins over the setting. See
+[Headsets](XR.md#android-headsets) for the whole way to the device. Not yet verified on a headset.
+
+One project exports the phone app and each headset's app, each to its own folder
+(`build/export/<game>-android/`, `build/export/<game>-android-quest/`...), so one export keeps the others. They all
+have the same application id and version code: a device holds one of them at a time, and Google Play takes a version
+code once per app, so set `export.android.versionCode` before building a second bundle for the same listing.
+
+Every headset build is named `<game>-<headset>[-debug].apk` (or `.aab`), is landscape, asks for no touch screen,
+declares the permissions OpenXR asks for (`OPENXR_SYSTEM`, the detailed hand data) and the `<queries>` that let it find
+the runtime. On top of that:
+
+| Headset | Manifest | Processors and SDK levels |
+|---|---|---|
+| `quest` | head tracking required, hand tracking, the supported devices (`quest2`, `questpro`, `quest3`, `quest3s`, `vrglasses`), the VR launch category; eye tracking only with `"xr": {"eyeGaze": true}` | arm64; `minSdk` 32 and `targetSdk` 34 unless `factoria.json` writes others |
+| `pico` | head tracking, the VR application type | arm64; the project's levels |
+| `androidxr` | the OpenXR feature required, controllers and hand tracking, full-space start, the immersive launch category; eye tracking only with `eyeGaze` | arm64 and x86_64, as a phone app; the project's levels |
+
+The export warns, with the fix, about what it can read in the project that the shop would refuse or the player would
+notice: no `"xr": {"start": ...}`, SDK levels outside the shop's, permissions Meta's store does not take, an App Bundle
+for Meta, `INTERNET` with no network host declared, textures shipped uncompressed, no `xr.msaa` (with the settings
+proposed for a headset) and, once built, a Quest APK over 1 GB. The warnings are not the shop's review: read the shop's
+current rules before you submit.
+
 ## From an AI: `project.export`
 
 The same export is the command `project.export` (MCP tool `project_export`, also `factoria call project.export`, the
 editor console and `fa.call` in scripts), so an AI connected over MCP can build a Windows folder or the Android
 APK without a shell. Arguments are all optional: `platform` (default: this machine), `format` (Android: `apk`, `aab` or
-`gradle`; Linux: `appimage`), `out` (parent folder, relative to the project and inside it like the `fs.*` commands, default `build/export`) and
-`release`. It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
+`gradle`; Linux: `appimage`), `out` (parent folder, relative to the project and inside it like the `fs.*` commands, default `build/export`),
+`headset` (Android: [above](#android-headsets)) and `release`. It returns the report (`outputDir`, `mode` (Android, iOS, web), `format`, `artifact`, `notices`, `pack` and `packed` for a release desktop export, `pluginsLeftOut` with `allowMissingPlugins`, `materials` when the game has custom materials, `files`, `nextSteps`, `warnings`); an
 unknown platform or format or a failed validation is an error with a hint. An Android export runs Gradle, which takes from
 seconds to minutes (the first one much longer): the call returns when the build is done.
 `dryRun: true` runs every check of the export and writes nothing: it returns `platform`, `outputDir` (the folder an

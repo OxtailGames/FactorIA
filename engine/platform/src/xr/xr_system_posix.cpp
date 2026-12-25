@@ -5,6 +5,9 @@
 #include <string>
 
 #include "fa/core/fs.h"
+#if defined(__ANDROID__)
+#include "android_jni.h"
+#endif
 
 #if !defined(__EMSCRIPTEN__)
 #include <dlfcn.h>
@@ -35,6 +38,22 @@ std::optional<std::filesystem::path> environment_path(const char* name) {
 }
 
 std::optional<std::filesystem::path> registry_active_runtime() { return std::nullopt; }
+
+std::uint32_t thread_id() {
+#if defined(__linux__)
+    return static_cast<std::uint32_t>(gettid());
+#else
+    return 0;
+#endif
+}
+
+std::optional<AndroidHost> android_host() {
+#if defined(__ANDROID__)
+    const ANativeActivity* activity = android_activity();
+    if (activity && activity->vm && activity->clazz) return AndroidHost{activity->vm, activity->clazz};
+#endif
+    return std::nullopt;
+}
 
 Result<Library> Library::open(const std::filesystem::path& path, bool bareName) {
     const std::string shown = fs::path_to_utf8(path);

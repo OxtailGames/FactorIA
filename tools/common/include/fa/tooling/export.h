@@ -11,7 +11,8 @@
 //                     app/src/main/assets/ plus assets_index.txt (the file list the engine VFS needs to enumerate files
 //                     inside an APK: one project-relative path per line). Unless the format is "gradle", the export then
 //                     runs the project's Gradle wrapper and leaves the finished app next to the project:
-//                     <out>/<slug>-android/<slug>[-debug].apk or .aab (ExportReport::artifact)
+//                     <out>/<slug>-android/<slug>[-debug].apk or .aab (ExportReport::artifact). A headset's app
+//                     (ExportOptions::headset) goes to <out>/<slug>-android-<headset>/ as <slug>-<headset>[-debug]
 //   ios             : <out>/<slug>-ios/{game/..., build_ios.sh, ...}  the script configures the Xcode project with
 //                     CMake (-DFA_GAME_PROJECT_DIR=game ...) using the same settings as the `ios` preset
 //   web             : <out>/<slug>-web/{index.html, favicon.png (from the icon), factoria_player.js, factoria_player.wasm, game.pak, FACTORIA_NOTICES.txt} and,
@@ -133,14 +134,16 @@ struct ExportOptions {
                             // With neither: $FACTORIA_ENGINE_DIR set = source; else <factoria dir>/mobile when it
     // holds the players = prebuilt; else the build-time source root = source (docs/EXPORTING.md)
     std::string buildSourceRoot;  // the checkout factoria was built from ("" = FA_SOURCE_ROOT); only tests change it
-    std::string format;  // the kind of file a platform exports ("" = export.android.format of factoria.json, else the
-                         // platform's default). android: "apk" (default: built with Gradle), "aab" (the Google
-                         // Play bundle, built with Gradle) or "gradle" (only the Gradle project; nothing is built
-                         // and no JDK or SDK is needed). linux: "appimage" also writes the game as one AppImage file
-                         // (needs Linux x86_64 and `factoria setup appimage`); without it the folder is all there is.
-                         // windows: "msix" also writes <out>/<slug>-windows.msix, the Microsoft Store package, next to
-                         // the folder (any host; export.windows.format in factoria.json); "folder" is the default.
-                         // The other platforms have one format and ignore it
+    std::string format;   // the kind of file a platform exports ("" = export.android.format of factoria.json, else the
+                          // platform's default). android: "apk" (default: built with Gradle), "aab" (the Google
+                          // Play bundle, built with Gradle) or "gradle" (only the Gradle project; nothing is built
+                          // and no JDK or SDK is needed). linux: "appimage" also writes the game as one AppImage file
+                          // (needs Linux x86_64 and `factoria setup appimage`); without it the folder is all there is.
+                          // windows: "msix" also writes <out>/<slug>-windows.msix, the Microsoft Store package, next to
+                          // the folder (any host; export.windows.format in factoria.json); "folder" is the default.
+                          // The other platforms have one format and ignore it
+    std::string headset;  // android: the headset the APK is made for ("" = export.android.headset of factoria.json;
+                          // "none", "quest", "pico" or "androidxr", fa::android_headsets()). Ignored elsewhere
     std::uint32_t scriptCheckMaxAgeMs =
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
     // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
@@ -231,6 +234,7 @@ struct ExportReport {
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports
     std::string format;     // the format that was exported (see ExportOptions::format); empty when none
+    std::string headset;    // android: the headset the app was made for ("" = phones and tablets; not in the JSON)
     std::string artifact;   // absolute path of the file that was built: <outputDir>/<slug>[-debug].apk or
                             // .aab of an Android export (release builds have no "-debug"), or the
                             // <outputDir>/<slug>-x86_64.AppImage of a linux one, or the <out>/<slug>-windows.msix
@@ -300,6 +304,7 @@ struct ExportPlan {
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports
     std::string format;     // the format the export would produce (see ExportOptions::format); empty when none
+    std::string headset;    // android: the headset (see ExportReport::headset)
     std::string
         artifact;  // absolute path of the file the export would build (.apk / .aab / .AppImage / .msix / the web export's .zip); else empty
     AndroidToolchain toolchain;  // android apk/aab: the JDK and SDK the build would use, and where each was found

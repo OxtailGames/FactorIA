@@ -43,6 +43,23 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 
 A runtime allows one instance per process. A process has one live session, and `probe` answers from it meanwhile.
 
+### Android
+
+There is no manifest file to read first: the runtime broker, a content provider of the headset's system or of the
+runtime's package, names the library. `xr_broker_android.cpp` asks the two brokers through JNI and keeps what they
+answer as it came (`BrokerReply`); `broker_manifest` checks it as another program's data (rows, names and paths
+capped and validated) and makes the same `Manifest` the file parser makes, so the rest of the opening is one path and
+the tests give the engine any answer on any host. A broker that fails does not end the search.
+
+`Runtime::open` then also calls `xrInitializeLoaderKHR` (`XR_KHR_loader_init` and `_android`: before the negotiation
+when the manifest names the function, else after it) and creates the instance with the Java VM and the activity
+(`XR_KHR_android_create_instance`). The engine's thread runs the game and draws it, so it is the one named to the
+runtime (`XR_KHR_android_thread_settings`, renderer main). Without the OpenXR loader library a headset could refuse to
+negotiate: the error says exactly that and asks for the model and system version.
+
+The permissions of bare hands and gaze that a headset treats as dangerous are asked of the player when the session's
+input is made (`xr_permissions_android.cpp`): only those the manifest declares, the system knows and are not granted.
+
 ## Session states
 
 | The runtime says | The engine does | `SessionState` |
@@ -138,8 +155,13 @@ prepared` gives that runtime to the session, so it is not opened twice.
 ## Images
 
 A session draws into the headset when the game has a window, is not the editor and its renderer is Direct3D 11,
-Direct3D 12, Vulkan or desktop OpenGL. Any other session is headless and behaves as above: the editor, a run with no
-window, Metal, OpenGL ES and WebGL. Tests ask for images without a window with `EngineConfig::xrImagesApi`.
+Direct3D 12, Vulkan, desktop OpenGL or, on Android, OpenGL ES. Any other session is headless and behaves as above: the
+editor, a run with no window, Metal, WebGL and OpenGL ES elsewhere. Tests ask for images without a window with
+`EngineConfig::xrImagesApi`.
+
+OpenGL ES (`XR_KHR_opengl_es_enable`) is bound to the EGL display, context and configuration current on the frame
+thread; its swapchain images are GL textures imported as the desktop ones are. An Android export draws with Vulkan
+first and hands over to the OpenGL ES player where Vulkan cannot start, as on a phone.
 
 ### The GPU
 
@@ -184,7 +206,7 @@ lists both sides.
 | Direct3D 11 | `R8G8B8A8_UNORM_SRGB` | copied by a draw |
 | Direct3D 12 | `R8G8B8A8_UNORM_SRGB`, `B8G8R8A8_UNORM_SRGB` | copied by a draw; left in `RENDER_TARGET` |
 | Vulkan | `R8G8B8A8_SRGB`, `B8G8R8A8_SRGB` | copied by a draw; left in `COLOR_ATTACHMENT_OPTIMAL` |
-| OpenGL | `GL_SRGB8_ALPHA8` | copied by a draw |
+| OpenGL, OpenGL ES | `GL_SRGB8_ALPHA8` | copied by a draw |
 
 `gpu::Device::import_image` turns the runtime's image into a `gpu::Image` the engine draws into and never destroys. The
 renderer does not draw the scene into it directly: the eye targets stay its own and are copied (`copy_eye`). They hold
@@ -209,6 +231,41 @@ window: vsync is off and a minimised window does not sleep. A window of the plat
 Direct3D 12 or Vulkan has the device's swapchain, which `app_set_vsync` does not reach and is not asked to:
 `Renderer::set_window_vsync` remakes it without vsync while the headset paces and with the game's setting afterwards.
 Closing the window quits the game, which ends the session.
+
+### The Android loop
+
+sokol_app starts a frame only when the activity is resumed, focused and has a window, and paces it by that window
+(Choreographer or `eglSwapBuffers`). A headset paces with `xrWaitFrame` and may take the focus or the surface away
+while the session goes on. The loop is inside sokol's header, which the engine does not edit, so the engine adds a
+source to the same `ALooper`: a timer whose callback runs one frame on sokol's loop thread, between sokol's own
+messages (window, pause, input), which keep arriving. What the timer does is a pure decision, `headset_tick`
+(`headset_pacing.h`, tested on any host):
+
+| The session | Timer | Frames | Flat window |
+|---|---|---|---|
+| none | off | sokol_app's, as on a phone | presented |
+| waiting | every 20 ms, 100 ms while paused | sokol_app's when it starts them, else the timer's | held while the timer runs the game |
+| pacing | at once again | the timer's only, paced by `xrWaitFrame` | held: nothing swaps or presents, so nothing blocks on it |
+
+`app_set_headset_frames` (fa_platform) starts it from `xr_after_runtime`, and `Renderer::set_window_held` stops the
+presents. Suspend, resume and back arrive as for any app. A phone never has a session, so its loop is untouched.
+
+## Speed settings
+
+`xr_performance.cpp` asks `XR_FB_display_refresh_rate` and `XR_EXT_performance_settings` of every runtime that offers
+them, once per session: only a key the project writes changes anything, a rate the display does not list is not
+requested, and what is refused is `Info::performanceProblem` and a warning, never an error. `renderScale` scales the
+recommended image size, rounded and never over the runtime's maximum (`scaled_eye_side`). The export proposes the
+settings for headsets (a warning when `xr.msaa` is not written) and writes none.
+
+## Android headset exports
+
+`export_headset.cpp` holds what differs per headset: the manifest's permissions, features, queries, metadata and
+launch category, the SDK levels and the warnings of what the shop would refuse. A headset is a target of its own, not
+a switch inside one APK: the manifest of a headset app declares landscape, VR or XR features and launch categories
+that a phone's shop and launcher read as "not for phones". Only values found on the makers' and the specification's
+public pages are written; what could not be confirmed is left out. `export_android_test.cpp` compares the exact lines
+each target adds.
 
 ## The simulated runtime
 
@@ -377,7 +434,9 @@ Not built or not checked:
 - The minimum feature level (Direct3D) and version (OpenGL) a runtime asks for are not compared with the device's.
 - When a backend cannot make its device on the headset's GPU the engine tries the next backend, not the same one without
   the headset.
-- Android has no images yet: the runtime's OpenGL ES and Vulkan paths there are not wired.
+- Nothing of the Android headset path has run on a device: the broker query, the loader initialization, the loop, the
+  OpenGL ES and Vulkan images and the exported manifests are compiled, checked as data and tried against the simulated
+  runtime.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
 - One pass has run on Metal only: it is written for Direct3D 11, Direct3D 12 and Vulkan and has never run there.
 - One pass shares the main pass only: a camera with a depth prepass (ambient occlusion, reflections, TAA, motion

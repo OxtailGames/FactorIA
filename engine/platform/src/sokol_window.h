@@ -109,6 +109,14 @@ int fa_sapp_gl_surface_state(void);
 // a new ANativeWindow came (make the swapchain there). Null stops it. A no-op on every other platform (the X11 window
 // outlives a release).
 void fa_sapp_gl_surface_set_window_listener(void (*listener)(void* window, void* user), void* user);
+// Android, the headset's frames (headset_pump_android.cpp), all on sokol_app's loop thread. What sokol_app looks at
+// before it starts a frame; false: its loop is ending or has no GL context, and no frame may run.
+bool fa_sapp_android_window_state(bool* resumed, bool* focused, bool* surface);
+// While held, a frame of sokol_app's does not swap the window's buffers.
+void fa_sapp_android_hold_swap(bool held);
+// The GL context current for a frame sokol_app did not start: on its window, and while it has none on a pbuffer of one
+// pixel (else on no drawable, EGL_KHR_surfaceless_context). false: the driver refused.
+bool fa_sapp_android_make_current(void);
 // HDR output (hdr_output.cpp). The kind of pixels the window's swapchain holds: 0 = sokol_app's standard 8-bit format,
 // 1 = 16-bit float (D3D11: R16G16B16A16_FLOAT for scRGB; Metal: RGBA16Float with EDR on, in extended sRGB, or extended
 // LINEAR sRGB when `linear`), 2 = 10-bit (D3D11 only: R10G10B10A2_UNORM for HDR10, never with MSAA). Switches between

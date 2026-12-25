@@ -77,7 +77,7 @@ TEST_CASE("xr commands: xr.info says what the runtime and the headset offer, and
     CHECK(r.value("installed", false));
     CHECK(r.value("headset", false));
     CHECK(r.value("state", "") == "off");
-    CHECK(r.value("tested", "") == "only with the simulated runtime");
+    CHECK(r.value("tested", "") == "only with the simulated runtime: not yet verified on a headset");
     REQUIRE(r.contains("runtime"));
     CHECK(r.at("runtime").value("name", "") != "");
     CHECK(r.at("runtime").value("version", "") != "");

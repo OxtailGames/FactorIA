@@ -734,13 +734,14 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start",   "pauseUnfocused", "handsAsControllers",
-                                               "eyeGaze", "stereo",         "msaa"};
+        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",
+                                               "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo and msaa.");
+                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
+                                      "renderScale, refreshRate, cpuLevel and gpuLevel.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -769,6 +770,33 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                 return make_error(at("/xr/msaa") + ": expected 1, 2 or 4, got " + ms->dump(),
                                   "4 is what a headset's GPU does well; 1 turns multisampling off.");
             s.xr.msaa = int(samples);
+        }
+        if (auto rs = it->find("renderScale"); rs != it->end() && !rs->is_null()) {
+            const double scale = rs->is_number() ? rs->get<double>() : 0.0;
+            if (!(scale >= 0.5 && scale <= 1.5))
+                return make_error(at("/xr/renderScale") + ": expected a number from 0.5 to 1.5, got " + rs->dump(),
+                                  "1 is the size the headset recommends; 0.8 draws 64% of its pixels.");
+            s.xr.renderScale = scale;
+        }
+        if (auto rr = it->find("refreshRate"); rr != it->end() && !rr->is_null()) {
+            const double rate = rr->is_number() ? rr->get<double>() : -1.0;
+            if (!(rate == 0.0 || (rate >= 30.0 && rate <= 240.0)))
+                return make_error(at("/xr/refreshRate") + ": expected 0 or a rate from 30 to 240, got " + rr->dump(),
+                                  "0 keeps the headset's own; xr.info lists the rates its display takes.");
+            s.xr.refreshRate = rate;
+        }
+        for (const char* key : {"cpuLevel", "gpuLevel"}) {
+            const auto lv = it->find(key);
+            if (lv == it->end() || lv->is_null()) continue;
+            const std::vector<std::string> levels = {"powerSavings", "sustainedLow", "sustainedHigh", "boost"};
+            const std::string level = lv->is_string() ? lv->get<std::string>() : std::string();
+            if (std::find(levels.begin(), levels.end(), level) == levels.end())
+                return make_error(at(std::string("/xr/") + key) +
+                                      ": expected \"powerSavings\", \"sustainedLow\", \"sustainedHigh\" or "
+                                      "\"boost\", got " +
+                                      lv->dump(),
+                                  did_you_mean(level, levels) + " Remove the key to leave the headset's choice.");
+            (std::string_view(key) == "cpuLevel" ? s.xr.cpuLevel : s.xr.gpuLevel) = level;
         }
     }
 
@@ -1260,6 +1288,26 @@ constexpr const char* kSchemaText =
           "type": "integer",
           "enum": [1, 2, 4],
           "description": "Samples per pixel of a headset's eye images (multisample antialiasing). Default 1 (off). With 2 or 4 the post effects that read the depth of the scene (ambient occlusion, reflections, the fog and outline of PostProcess, sun shafts, depth of field, motion blur, temporal antialiasing) are not drawn in the eyes. A GPU that cannot multisample the scene's format draws with 1."
+        },
+        "renderScale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.5,
+          "description": "Size of a headset's eye images against the size it recommends. Default 1; 0.8 draws 64% of the pixels."
+        },
+        "refreshRate": {
+          "type": "number",
+          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default 0: the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+        },
+        "cpuLevel": {
+          "type": "string",
+          "enum": ["powerSavings", "sustainedLow", "sustainedHigh", "boost"],
+          "description": "Processor level asked of the headset (XR_EXT_performance_settings). Default: the headset's own choice. boost is for short moments: a headset that stays there heats up and lowers it."
+        },
+        "gpuLevel": {
+          "type": "string",
+          "enum": ["powerSavings", "sustainedLow", "sustainedHigh", "boost"],
+          "description": "Graphics processor level asked of the headset, as cpuLevel."
         }
       },
       "additionalProperties": false
@@ -3240,6 +3288,12 @@ constexpr const char* kSchemaText =
                 "description": "Android permission name, e.g. \"android.permission.VIBRATE\"."
               },
               "description": "Extra <uses-permission> entries of the manifest, for permissions the game's scripts or features need (the engine itself needs none). Default: none."
+            },
+            "headset": {
+              "type": "string",
+              "enum": ["none", "quest", "pico", "androidxr"],
+              "default": "none",
+              "description": "The headset the app is made for: its manifest, processors, SDK levels and shop checks, and its own export folder (build/export/<game>-android-<headset>). none = phones and tablets. The --headset option wins over it. A quest build takes minSdk 32 and targetSdk 34 where those are not written (docs/EXPORTING.md, \"Android headsets\")."
             },
             "vulkanPlayer": {
               "type": "boolean",

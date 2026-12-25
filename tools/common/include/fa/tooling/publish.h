@@ -126,7 +126,7 @@ struct PublishOptions {
     std::string appId;    // steam: app id (else steam_appid.txt)
     std::string branch;   // steam: beta branch to set live (else publish.steam.branch); gog: branch to publish to
     std::string
-        artifact;  // appstore / googleplay / microsoft: the .ipa / .aab / .msix to upload ("" = build/export/<slug>.ipa, build/export/<slug>-android/<slug>.aab)
+        artifact;  // appstore / googleplay / microsoft: the .ipa / .aab / .msix to upload ("" = build/export/<slug>.ipa, build/export/<slug>-android/<slug>.aab, <slug>-android-androidxr/ for Android XR)
     std::string track,
         releaseStatus;  // googleplay: release track and draft|completed (else publish.googleplay.track / .releaseStatus)
     std::string

@@ -219,6 +219,10 @@ struct ProjectSettings {
         bool eyeGaze = false;            // ask the headset where the eyes look (the player is asked for permission)
         std::string stereo = "auto";  // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
         int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
+        double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends
+        double refreshRate = 0.0;     // display refreshes per second asked of the headset; 0 leaves its own
+        std::string cpuLevel;         // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"; "" leaves the
+        std::string gpuLevel;         // headset's own choice
     };
     XrSettings xr;
     // "runtime": {"scriptClock": "frame" | "fixed"}: when script timers and tweens advance.

@@ -43,6 +43,7 @@ public:
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
     // factoria.json "xr": {"eyeGaze"}: the simulated headset has a gaze only then, as a real one.
     void set_eye_gaze(bool on) { eyeGaze_ = on; }
+    void set_render_scale(double scale) { renderScale_ = scale; }  // factoria.json xr.renderScale
     void recenter();  // at the next frame: where the head is now, and the way it looks, become the centre
 
     // One frame of the game, before its fixed steps: `step` is the count of steps once they ran, `dt` the frame's time.
@@ -92,6 +93,7 @@ private:
     bool ownsWindow_ = false;  // the window's vsync is the session's to turn off
     bool handsAsControllers_ = true;
     bool eyeGaze_ = false;
+    double renderScale_ = 1.0;
     bool vibrating_ = false;                                          // a controller may still be vibrating
     std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames

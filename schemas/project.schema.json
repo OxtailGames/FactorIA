@@ -84,6 +84,36 @@
             4
           ],
           "description": "Samples per pixel of a headset's eye images (multisample antialiasing). Default 1 (off). With 2 or 4 the post effects that read the depth of the scene (ambient occlusion, reflections, the fog and outline of PostProcess, sun shafts, depth of field, motion blur, temporal antialiasing) are not drawn in the eyes. A GPU that cannot multisample the scene's format draws with 1."
+        },
+        "renderScale": {
+          "type": "number",
+          "minimum": 0.5,
+          "maximum": 1.5,
+          "description": "Size of a headset's eye images against the size it recommends. Default 1; 0.8 draws 64% of the pixels."
+        },
+        "refreshRate": {
+          "type": "number",
+          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default 0: the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+        },
+        "cpuLevel": {
+          "type": "string",
+          "enum": [
+            "powerSavings",
+            "sustainedLow",
+            "sustainedHigh",
+            "boost"
+          ],
+          "description": "Processor level asked of the headset (XR_EXT_performance_settings). Default: the headset's own choice. boost is for short moments: a headset that stays there heats up and lowers it."
+        },
+        "gpuLevel": {
+          "type": "string",
+          "enum": [
+            "powerSavings",
+            "sustainedLow",
+            "sustainedHigh",
+            "boost"
+          ],
+          "description": "Graphics processor level asked of the headset, as cpuLevel."
         }
       },
       "additionalProperties": false
@@ -2631,6 +2661,17 @@
                 "description": "Android permission name, e.g. \"android.permission.VIBRATE\"."
               },
               "description": "Extra <uses-permission> entries of the manifest, for permissions the game's scripts or features need (the engine itself needs none). Default: none."
+            },
+            "headset": {
+              "type": "string",
+              "enum": [
+                "none",
+                "quest",
+                "pico",
+                "androidxr"
+              ],
+              "default": "none",
+              "description": "The headset the app is made for: its manifest, processors, SDK levels and shop checks, and its own export folder (build/export/<game>-android-<headset>). none = phones and tablets. The --headset option wins over it. A quest build takes minSdk 32 and targetSdk 34 where those are not written (docs/EXPORTING.md, \"Android headsets\")."
             },
             "vulkanPlayer": {
               "type": "boolean",

@@ -1,4 +1,5 @@
 // Windowed application shell on top of sokol_app (desktop + iOS/Android).
+#include <chrono>
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
@@ -33,6 +34,7 @@
 #include <android/native_activity.h>
 
 #include "activity_end.h"
+#include "headset_pump.h"
 #include "ime_android.h"
 #endif
 #include "d3d11_present.h"
@@ -244,13 +246,12 @@ void on_init() {
     if (g.desc.init) g.desc.init();
 }
 
-void on_frame() {
-#if defined(__APPLE__) && !TARGET_OS_IPHONE
-    if (g.watchdog) g.watchdog->frame();
+#if defined(__ANDROID__)
+std::chrono::steady_clock::time_point last_frame{};  // when the latest frame started, sokol_app's or a headset tick's
 #endif
-    double dt = sapp_frame_duration();
-    if (!(dt > 0.0)) dt = 1.0 / 60.0;
-    dt = std::min(dt, 0.25);
+
+void run_frame(double dt) {
+    dt = std::min(dt > 0.0 ? dt : 1.0 / 60.0, 0.25);
     if (g.desc.input && g.focused) {
         poll_gamepads(*g.desc.input);  // pads have no events: read them before the game runs
         refresh_gamepad_rumble_support(
@@ -276,6 +277,17 @@ void on_frame() {
         presenter->present(interval, d3d11::in_modal_move_size_loop());
     }
 #endif
+}
+
+void on_frame() {
+#if defined(__APPLE__) && !TARGET_OS_IPHONE
+    if (g.watchdog) g.watchdog->frame();
+#endif
+#if defined(__ANDROID__)
+    if (headset_pump_pacing()) return;  // the headset's ticks run the game (headset_pump_android.cpp)
+    last_frame = std::chrono::steady_clock::now();
+#endif
+    run_frame(sapp_frame_duration());
 }
 
 #if !(defined(__ANDROID__) ||                                                                                          \
@@ -910,8 +922,25 @@ bool app_set_vsync(bool on) {
     return true;
 }
 
+bool app_set_headset_frames(HeadsetFrames frames) {
 #if defined(__ANDROID__)
+    return g.active && headset_pump_set(frames);
+#else
+    (void)frames;
+    return false;
+#endif
+}
+
+#if defined(__ANDROID__)
+void app_headset_frame() {
+    if (!g.active) return;
+    const auto now = std::chrono::steady_clock::now();
+    const double dt = std::chrono::duration<double>(now - last_frame).count();
+    last_frame = now;
+    run_frame(dt);
+}
 void app_android_end() {
+    headset_pump_stop();
     if (g.active) emit(AppEvent::Type::Ending);
 }
 #endif

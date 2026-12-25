@@ -2821,6 +2821,10 @@ void Renderer::set_window_vsync(bool on) {
     im.windowRemakeFailed = false;  // present() makes the swapchain again
 }
 
+void Renderer::set_window_held(bool held) {
+    if (initialized()) impl_->windowHeld = held;
+}
+
 void Renderer::set_native_window(const void* window) {
     if (!initialized() || !impl_->windowManaged) return;
     Impl& im = *impl_;

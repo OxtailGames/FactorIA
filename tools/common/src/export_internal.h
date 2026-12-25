@@ -483,7 +483,38 @@ struct AndroidPlan {
     bool hasIcon = false;
     Image icon;
     AdaptiveIcon adaptive;
+    std::string headset;  // "" = phones and tablets; else "quest", "pico" or "androidxr" (export_headset.cpp)
+    int minSdk = 0, targetSdk = 0, compileSdk = 0;
 };
+
+// ---- headsets (export_headset.cpp) --------------------------------------------------------------------
+
+// What a headset build adds to the Android manifest.
+struct HeadsetManifest {
+    std::vector<std::string> permissions;  // names, each a <uses-permission>
+    std::vector<std::string> features;     // whole <uses-feature> elements
+    std::string manifestAttributes;        // on <manifest>
+    std::string queries;                   // inside <queries>
+    std::string application;               // the first children of <application>
+    std::string activityAttributes;        // on each activity
+    std::string launchCategories;          // in the launcher's intent filter
+};
+// `headset` is "quest", "pico" or "androidxr"; `eyeGaze` is xr.eyeGaze of factoria.json. "" answers nothing.
+HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze);
+
+struct HeadsetSdk {
+    int minSdk = 0, targetSdk = 0;
+};
+// factoria.json parsed, or a discarded value when it is not JSON (the export's own parse says what is wrong).
+Json project_json(const Project& p);
+// The SDK levels of the app: the project's, except that a "quest" build uses its shop's in place of a level that
+// factoria.json (`game`) does not write.
+HeadsetSdk headset_sdk(const std::string& headset, const AndroidExportSettings& s, const Json& game);
+// The headset an Android export is made for: the option's, else factoria.json's; "" for phones and tablets. A name the
+// engine does not know comes back as it is: plan_android refuses it.
+std::string android_headset_of(const ExportOptions& o, const AndroidExportSettings& s);
+// What the headset's shop publishes and this export can read before a build, each warning with its fix.
+void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::string>& warnings);
 
 // Resolves and checks everything an Android export needs: the format, the icons, the toolchain (apk/aab), the release
 // signing. Appends non-fatal findings to `warnings`.

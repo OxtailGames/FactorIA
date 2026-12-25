@@ -19,6 +19,7 @@
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
 #include "xr_hand_look.h"
+#include "xr_performance_info.h"
 
 namespace fa {
 
@@ -459,8 +460,8 @@ void XrPlay::recenter() { recentreAsked_ = true; }
 std::array<int, 2> XrPlay::eye_size() const {
     if (simulated_) return {simulated_->width, simulated_->height};
     const xr::Info info = session_ ? session_->info() : xr::Info{};
-    const auto side = [](u32 px) { return px > 0 ? static_cast<int>(std::min<u32>(px, 8192)) : 1024; };
-    return {side(info.eyeWidth), side(info.eyeHeight)};
+    const auto side = [this](u32 px, u32 most) { return px > 0 ? scaled_eye_side(px, renderScale_, most) : 1024; };
+    return {side(info.eyeWidth, info.maxEyeWidth), side(info.eyeHeight, info.maxEyeHeight)};
 }
 
 xr::Tracking XrPlay::sample_simulated(const Input& input, u64 step, double dt) {
@@ -766,6 +767,7 @@ Json XrPlay::describe() const {
         out["eyeGaze"] = info.eyeGaze;
         if (!info.eyeGazeProblem.empty()) out["eyeGazeProblem"] = info.eyeGazeProblem;
         if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;
+        performance_json(info, out);
     }
     if (simulated_) {
         out["eyeGaze"] = eyeGaze_;  // as with a real headset: asked for, and this one grants it
@@ -1016,6 +1018,7 @@ Result<void> Engine::Impl::xr_start() {
     if (renderer && xrImagesApi) {
         if (!xrGraphics) xrGraphics = render::make_xr_graphics(*xrImagesApi);
         xrGraphics->attach(renderer.get());
+        xrGraphics->set_first_size_scale(project.xr.renderScale);
         options.graphics = xrGraphics;
         options.prepared = std::move(xrPrepared);
     }
@@ -1023,6 +1026,7 @@ Result<void> Engine::Impl::xr_start() {
     auto play = std::make_unique<XrPlay>();
     play->set_hands_as_controllers(project.xr.handsAsControllers);
     play->set_eye_gaze(project.xr.eyeGaze);
+    play->set_render_scale(project.xr.renderScale);
     if (Result<void> started = play->start(options, windowed && !cfg.editorMode); !started) {
         xr_after_runtime();  // the session this one replaced no longer paces the window
         return started.error();
@@ -1048,6 +1052,9 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
                                                    : xr::OriginSpace::Floor;
     }
     options.eyeGaze = project.xr.eyeGaze;
+    options.refreshRate = static_cast<float>(project.xr.refreshRate);
+    options.cpuLevel = project.xr.cpuLevel;
+    options.gpuLevel = project.xr.gpuLevel;
     return options;
 }
 
@@ -1085,6 +1092,11 @@ void Engine::Impl::xr_after_runtime() {
     app_set_minimised_wait(!paced);
     // A D3D12 or Vulkan window has a swapchain of its own, out of app_set_vsync's reach.
     if (windowClaimed && renderer) renderer->set_window_vsync(!paced && app_vsync());
+    // Android: the loop and the flat window are sokol_app's, and a session needs other things of them.
+    const bool held = app_set_headset_frames(!xrPlay || xrPlay->simulated() ? HeadsetFrames::Off
+                                             : paced                        ? HeadsetFrames::Pacing
+                                                                            : HeadsetFrames::Waiting);
+    if (renderer) renderer->set_window_held(held);
 }
 
 void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {

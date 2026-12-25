@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "fa/core/fs.h"
+#include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "xr/xr_discovery.h"
 #include "xr/xr_system.h"
@@ -120,13 +121,50 @@ PFN_xrVoidFunction Runtime::lookup(const char* function) const {
     return found;
 }
 
+void Runtime::name_render_thread(XrSession session) const {
+    if (!has(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME)) return;
+    const auto set = reinterpret_cast<PFN_xrSetAndroidApplicationThreadKHR>(lookup("xrSetAndroidApplicationThreadKHR"));
+    if (!set) return;
+    // The engine's thread runs the game and draws it: the renderer's main thread is the class that must not be late.
+    const XrResult r = set(session, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR, sys::thread_id());
+    if (!succeeded(r)) FA_WARN("xr", "{}", failure("xrSetAndroidApplicationThreadKHR", r).message);
+}
+
 Runtime::~Runtime() {
     if (instance != XrInstance{} && api.xrDestroyInstance) api.xrDestroyInstance(instance);
 }
 
-Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const RuntimeRequest& request) {
-    Result<sys::Library> library = sys::Library::open(manifest.library, manifest.bareName);
+namespace {
+
+// XR_KHR_loader_init: what the runtime needs of an Android program before it is asked anything else.
+Result<void> initialize_loader(PFN_xrInitializeLoaderKHR initialize, const AndroidHost& host,
+                               const std::string& runtime) {
+    XrLoaderInitInfoAndroidKHR info{};
+    info.type = XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR;
+    info.applicationVM = host.vm;
+    info.applicationContext = host.activity;
+    const XrResult r = initialize(&info);
+    if (succeeded(r)) return {};
+    return Error{"xrInitializeLoaderKHR failed in the OpenXR runtime " + runtime + ": " +
+                     (result_code_name(r)[0] ? std::string(result_code_name(r))
+                                             : "result " + std::to_string(static_cast<std::int32_t>(r))),
+                 "restart the headset; if it goes on, send this message with `factoria feedback`"};
+}
+
+}  // namespace
+
+Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& chosen, const RuntimeRequest& request) {
+    // The library the runtime's manifest (or broker) names first; on Android a broker may name further ones.
+    Result<sys::Library> library = sys::Library::open(chosen.library, chosen.bareName);
+    const Manifest* loaded = &chosen;
+    for (std::size_t i = 0; !library && i < chosen.others.size(); ++i) {
+        Result<sys::Library> next = sys::Library::open(chosen.others[i].library, chosen.others[i].bareName);
+        if (!next) continue;
+        library = std::move(next);
+        loaded = &chosen.others[i];
+    }
     if (!library) return library.error();
+    const Manifest& manifest = *loaded;
     std::unique_ptr<Runtime> rt(new Runtime());
     rt->library_ = std::make_unique<sys::Library>(std::move(library).value());
     rt->name = manifest.name;
@@ -137,6 +175,17 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
         rt->library_->symbol(manifest.negotiateFunction.c_str()));
     if (!negotiate)
         return Error{shown + " is not an OpenXR runtime: it exports no " + manifest.negotiateFunction, reinstall};
+
+    // Before the negotiation when the runtime names the function in its manifest, else after it.
+    if (request.android && !manifest.initFunction.empty()) {
+        const auto initialize =
+            reinterpret_cast<PFN_xrInitializeLoaderKHR>(rt->library_->symbol(manifest.initFunction.c_str()));
+        if (!initialize)
+            return Error{shown + " is not the OpenXR runtime its manifest describes: it exports no " +
+                             manifest.initFunction,
+                         reinstall};
+        if (Result<void> r = initialize_loader(initialize, *request.android, shown); !r) return r.error();
+    }
 
     XrNegotiateLoaderInfo loader{};
     loader.structType = XR_LOADER_INTERFACE_STRUCT_LOADER_INFO;
@@ -151,6 +200,12 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
     answer.structVersion = XR_RUNTIME_INFO_STRUCT_VERSION;
     answer.structSize = sizeof(answer);
     const XrResult negotiated = negotiate(&loader, &answer);
+    if (!succeeded(negotiated) && request.android)
+        return Error{"the OpenXR runtime " + shown + " refused to talk to the engine (" +
+                         std::string(result_code_name(negotiated)) +
+                         "). The engine opens a headset's runtime itself, without the OpenXR loader library, and this "
+                         "headset may only answer that library",
+                     "send this message and the headset's model and system version with `factoria feedback`"};
     if (!succeeded(negotiated))
         return Error{"the OpenXR runtime " + shown + " refused to talk to the engine (" +
                          std::string(result_code_name(negotiated)) + ")",
@@ -169,6 +224,12 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
 #define FA_XR_LOOK_UP(fn, params)                                                                                      \
     rt->api.fn = reinterpret_cast<PFN_##fn>(rt->lookup(#fn));                                                          \
     if (!rt->api.fn) return missing(#fn);
+    if (request.android && manifest.initFunction.empty()) {
+        // A runtime without the function needs no initialization.
+        if (const auto initialize =
+                reinterpret_cast<PFN_xrInitializeLoaderKHR>(rt->lookup(XR_INITIALIZE_LOADER_FUNCTION_NAME)))
+            if (Result<void> r = initialize_loader(initialize, *request.android, shown); !r) return r.error();
+    }
     FA_XR_GLOBAL_FUNCTIONS(FA_XR_LOOK_UP)
 
     std::uint32_t count = 0;
@@ -187,10 +248,15 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
         rt->available.push_back(runtime_text(p.extensionName, XR_MAX_EXTENSION_NAME_SIZE));
     std::sort(rt->available.begin(), rt->available.end());
 
+    const auto enable = [&](const std::string& extension) {
+        if (contains(rt->available, extension) && !contains(rt->enabled, extension)) rt->enabled.push_back(extension);
+    };
     for (const std::vector<std::string>* wanted : {&request.required, &request.optional})
-        for (const std::string& extension : *wanted)
-            if (contains(rt->available, extension) && !contains(rt->enabled, extension))
-                rt->enabled.push_back(extension);
+        for (const std::string& extension : *wanted) enable(extension);
+    if (request.android) {
+        enable(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME);
+        enable(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+    }
     std::vector<const char*> names;
     names.reserve(rt->enabled.size());
     for (const std::string& extension : rt->enabled) names.push_back(extension.c_str());
@@ -198,6 +264,14 @@ Result<std::unique_ptr<Runtime>> Runtime::open(const Manifest& manifest, const R
     XrInstanceCreateInfo create{};
     create.type = XR_TYPE_INSTANCE_CREATE_INFO;
     create.next = request.instanceNext;
+    XrInstanceCreateInfoAndroidKHR android{};
+    if (request.android && rt->has(XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME)) {
+        android.type = XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR;
+        android.next = request.instanceNext;
+        android.applicationVM = request.android->vm;
+        android.applicationActivity = request.android->activity;
+        create.next = &android;
+    }
     copy_name(create.applicationInfo.applicationName, request.applicationName);
     create.applicationInfo.applicationVersion = request.applicationVersion;
     copy_name(create.applicationInfo.engineName, "FactorIA");

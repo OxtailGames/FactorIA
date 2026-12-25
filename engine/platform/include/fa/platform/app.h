@@ -272,6 +272,14 @@ bool app_set_vsync(bool on);
 // Windows: a minimised window slows the loop to about 60 Hz; false while a headset paces the frames, which go on at its
 // rate. True (the default) gives the wait back. Nothing on other platforms.
 void app_set_minimised_wait(bool on);
+// Android: what a headset session needs from the loop, which sokol_app runs only while the activity is resumed, focused
+// and has a window, at the pace of that window. Off: no session. Waiting: a session that shows no frames yet (or any
+// more); the game goes on being run so that it hears the runtime, also while the flat window gives no frames. Pacing:
+// xrWaitFrame paces the game; frames come back to back and nothing is swapped on the flat window. Returns true while
+// nothing is to be presented to that window (a swapchain of the engine's own too: Renderer::set_window_held). Nothing
+// on other platforms, where it returns false. Call it on the frame thread.
+enum class HeadsetFrames : std::uint8_t { Off, Waiting, Pacing };
+bool app_set_headset_frames(HeadsetFrames frames);
 // Mouse lock: the pointer is hidden and held in the window, and Input::mouse_delta() reports raw movement. The window
 // system may unlock it by itself (focus lost), so the caller asks again when the window regains focus.
 void app_lock_mouse(bool lock);

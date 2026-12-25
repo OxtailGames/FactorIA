@@ -2,8 +2,9 @@
 
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
 camera with the player's head, draws the picture of each eye, reads the controllers, the hands and the eyes and, in a
-game window on Windows or Linux, hands the pictures to the headset. Everything below has been run only against the
-simulated runtime of the engine's tests: never against a real runtime or a headset.
+game window on Windows or Linux or in an [Android headset](#android-headsets), hands the pictures to the headset.
+Everything below has been run only against the simulated runtime of the engine's tests: never against a real runtime,
+and not yet verified on a headset.
 
 ## First steps
 
@@ -114,6 +115,24 @@ occlusion, screen-space reflections, fog, outline, sun shafts, depth of field, m
 Everything else is drawn as ever, `SceneSettings.fogDensity` and bloom too, and what needs two passes without MSAA
 still does (water, glass, contact shadows, subsurface scattering, volumetric fog). A GPU that cannot multisample the
 scene draws with 1.
+
+### Speed in a headset
+
+A headset shows each eye many times a second on a small processor, and a late frame is felt. These keys of
+`"xr"` in `factoria.json` are all optional, and none is set unless the game sets it:
+
+| Key | What it does |
+|---|---|
+| `msaa` | 1 (default), 2 or 4 samples, as above |
+| `renderScale` | 0.5 to 1.5, default 1: the eyes' images against the size the headset recommends, never above the size it takes. Under 1 saves GPU time |
+| `refreshRate` | 30 to 240 Hz, or 0 (default) for the headset's own. Asked through `XR_FB_display_refresh_rate` |
+| `cpuLevel`, `gpuLevel` | `powerSavings`, `sustainedLow`, `sustainedHigh` or `boost`: a hint of how much clock the game needs, through `XR_EXT_performance_settings` |
+
+For a headset with a phone's processor start with `"msaa": 4, "cpuLevel": "sustainedHigh", "gpuLevel":
+"sustainedHigh"` and no `PostProcess` effects; lower `renderScale` if frames are still late. A `--headset` export
+proposes this in a warning when `msaa` is not written, and changes nothing by itself. A rate the display has not, or a
+runtime without one of the two extensions, is a warning in the log and `performanceProblem` in `xr.info`; the game goes
+on. The simulated headset keeps its own size and rate.
 
 ## Controllers and hands
 
@@ -314,6 +333,9 @@ when a program opens them.
 | `headset`, `system` | whether it sees a head mounted display, and which |
 | `views`, `blendModes` | the size of the image it wants for each eye |
 | `spaces`, `bounds` | the reference spaces and the play area in metres (from a running session, or a runtime with headless sessions) |
+| `refreshRate`, `refreshRates` | from a running session of a runtime that tells them: the display's rate and those it offers, in Hz |
+| `performanceProblem` | what of `refreshRate`, `cpuLevel` and `gpuLevel` the headset did not take, and why |
+| `tested` | that the engine has only met its simulated runtime: not yet verified on a headset |
 | `images` | while a session draws into the headset: `api`, `gpu`, `format`, `width`, `height` of each eye's image and their `count` |
 | `problem` | `message` and `hint`: why a runtime that is installed cannot be used |
 
@@ -325,7 +347,7 @@ The engine reads the runtime's manifest itself; it ships no OpenXR loader, and i
 |---|---|
 | Windows | `XR_RUNTIME_JSON`, then the registry value `ActiveRuntime` of `HKLM\SOFTWARE\Khronos\OpenXR\1` |
 | Linux | `XR_RUNTIME_JSON`, then `openxr/1/active_runtime.<arch>.json` or `active_runtime.json` in `$XDG_CONFIG_HOME` (`~/.config`), `$XDG_CONFIG_DIRS` (`/etc/xdg`) and `/etc` |
-| Android | `XR_RUNTIME_JSON`, then `etc/openxr/1` of `/product`, `/odm`, `/oem`, `/vendor` and `/system` (the runtime broker of the headset makers is not asked yet) |
+| Android | `XR_RUNTIME_JSON`, then the runtime broker (the content providers `org.khronos.openxr.runtime_broker` and `org.khronos.openxr.system_runtime_broker`), then `etc/openxr/1` of `/product`, `/odm`, `/oem`, `/vendor` and `/system` |
 | macOS | `XR_RUNTIME_JSON` only |
 
 A program that runs with raised rights (setuid, or an elevated process on Windows) ignores the environment variables,
@@ -333,24 +355,26 @@ because they name code to load.
 
 ## What works where
 
-`simulated` means built and tested against the simulated runtime only. `not built` means it does not exist.
+`simulated` means built and tested against the simulated runtime only. `not run` means built for that system and never
+run on it. `not built` means it does not exist.
 
 | Function | Windows | Linux | macOS | Android headsets | Web |
 |---|---|---|---|---|---|
-| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not built (the manifest folders are read, never run) | not built |
-| Session states, loss and restart | simulated | simulated | simulated | not built | not built |
-| Head and eye poses | simulated | simulated | simulated | not built | not built |
-| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not built | not built |
+| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | not built |
+| Session states, loss and restart | simulated | simulated | simulated | not run | not built |
+| Head and eye poses | simulated | simulated | simulated | not run | not built |
+| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | not built |
 | `xr.simulate` | built | built | built | not run | not run |
 | A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
-| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not built | not built |
-| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not built | not built |
+| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not built |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | not built |
 
 ## Images in the headset
 
 A game window that draws with Direct3D 11, Direct3D 12, Vulkan or desktop OpenGL shows the eyes in the headset; the
-window keeps the left eye and does not wait for the monitor. Nothing is configured: the engine takes the image size and
-format the runtime asks for.
+window keeps the left eye and does not wait for the monitor. An Android app on a headset does the same with Vulkan, or
+with OpenGL ES where Vulkan cannot start, and draws nothing on a flat window while the headset draws. Nothing is
+configured: the engine takes the format the runtime asks for, and its image size times `renderScale`.
 
 On a machine with two GPUs the game has to draw with the one the headset is plugged into. `"xr": {"start": "auto"}` (or
 `"required"`) chooses it before the graphics device is made. `xr.start` on a game that is already running cannot move
@@ -361,5 +385,50 @@ The editor, a run with no window and macOS send no images. A session there needs
 extension. `xr.info` answers on any runtime.
 
 The player of playable ads has no XR (the feature `XR` of the feature profiles).
+
+## Android headsets
+
+Quest, Pico and Android XR headsets run the game as an Android app. **Not yet verified on a headset**: all of this was
+written from the public specifications and shop pages, and has been compiled and tried only as data and against the
+simulated runtime. If you have one of these headsets, what happens on it is what the engine needs to hear.
+
+### From the project to the headset
+
+1. In `factoria.json` set `"xr": {"start": "auto"}`, the [speed settings](#speed-in-a-headset), and XR names in
+   `input.actions` ([Actions](#actions)). `"eyeGaze": true` only if the game uses where the eyes look.
+2. Turn on the headset's developer mode, as its maker describes. Connect it by USB, accept the debugging question inside
+   the headset, and check that `adb devices` lists it (`adb` comes with the Android tools of `factoria setup android`).
+3. Export, naming the headset: `factoria export --platform android --headset quest` (or `pico`, `androidxr`), or set
+   `export.android.headset`. The manifest, the SDK levels and the shop's warnings are in
+   [Exporting](EXPORTING.md#android-headsets).
+4. Install and watch the log. The export prints both commands with their full paths:
+
+   ```bash
+   adb install -r build/export/<game>-android-quest/<game>-quest-debug.apk
+   adb logcat -s factoria
+   ```
+
+5. Open the game from the headset's list of installed apps.
+6. A game that uses bare hands or the eyes asks the player's permission where the headset needs it. If it was allowed
+   after the game had started and hands or gaze do not answer, close the game and open it again.
+
+What happens inside: the app asks the headset's runtime broker for the runtime, draws with Vulkan (OpenGL ES where
+Vulkan cannot start), and paces its frames by the headset instead of the screen. The same game exported without
+`--headset` is the phone app it was: each export has its own folder, and both have the same application id and version
+code ([Exporting](EXPORTING.md#android-headsets)).
+
+### Sending what happened
+
+Keep the log (`adb logcat -d -s factoria > headset.txt`), note the headset's model and system version, and from the
+game's folder file and send a report (`factoria feedback share` shows what it sends before it sends it):
+
+```bash
+factoria feedback add --category platform --severity major --title "Quest 3: black eyes after start" \
+  --missing "What you did, what you saw, the model, the system version and the lines of the log" \
+  --workaround "none"
+factoria feedback share
+```
+
+A report that everything works is as useful as one of a problem.
 
 How it works inside, for people changing the engine: `docs/design/XR.md` (repository only, not in the binary).

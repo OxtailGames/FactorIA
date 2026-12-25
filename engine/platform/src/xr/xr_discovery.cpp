@@ -2,6 +2,7 @@
 
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
@@ -15,16 +16,6 @@ namespace {
 constexpr std::size_t kMaxNameBytes = 256;
 constexpr std::size_t kMaxFunctionNameBytes = 128;
 
-bool is_identifier(const std::string& s) {
-    if (s.empty() || s.size() > kMaxFunctionNameBytes) return false;
-    for (std::size_t i = 0; i < s.size(); ++i) {
-        const char c = s[i];
-        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
-        if (!letter && !(i > 0 && c >= '0' && c <= '9')) return false;
-    }
-    return true;
-}
-
 // The member `key` of an object, or null: never operator[] on a key that may be missing.
 const Json* member(const Json& object, const char* key) {
     const auto it = object.find(key);
@@ -32,6 +23,16 @@ const Json* member(const Json& object, const char* key) {
 }
 
 }  // namespace
+
+bool exported_name(std::string_view name) {
+    if (name.empty() || name.size() > kMaxFunctionNameBytes) return false;
+    for (std::size_t i = 0; i < name.size(); ++i) {
+        const char c = name[i];
+        const bool letter = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+        if (!letter && !(i > 0 && c >= '0' && c <= '9')) return false;
+    }
+    return true;
+}
 
 Result<Manifest> parse_manifest(std::string_view text, const std::filesystem::path& file) {
     const std::string shown = fs::path_to_utf8(file);
@@ -84,11 +85,15 @@ Result<Manifest> parse_manifest(std::string_view text, const std::filesystem::pa
     }
     if (const Json* functions = member(*runtime, "functions")) {
         if (!functions->is_object()) return bad("/runtime/functions: an object is required");
-        if (const Json* renamed = member(*functions, openxr::XR_NEGOTIATE_FUNCTION_NAME)) {
-            if (!renamed->is_string() || !is_identifier(renamed->get_ref<const std::string&>()))
-                return bad(std::string("/runtime/functions/") + openxr::XR_NEGOTIATE_FUNCTION_NAME +
+        for (const auto& [function, symbol] :
+             {std::pair{openxr::XR_NEGOTIATE_FUNCTION_NAME, &manifest.negotiateFunction},
+              std::pair{openxr::XR_INITIALIZE_LOADER_FUNCTION_NAME, &manifest.initFunction}}) {
+            const Json* renamed = member(*functions, function);
+            if (!renamed) continue;
+            if (!renamed->is_string() || !exported_name(renamed->get_ref<const std::string&>()))
+                return bad(std::string("/runtime/functions/") + function +
                            ": the name of an exported function is required");
-            manifest.negotiateFunction = renamed->get<std::string>();
+            *symbol = renamed->get<std::string>();
         }
     }
     return manifest;
@@ -138,6 +143,9 @@ Environment Environment::system() {
     e.elevated = sys::process_is_elevated();
     e.variable = [](const char* name) { return sys::environment_path(name); };
     e.registry = [] { return sys::registry_active_runtime(); };
+#if defined(__ANDROID__)
+    e.broker = [] { return query_brokers(); };
+#endif
     return e;
 }
 
@@ -221,12 +229,29 @@ Discovery discover(const Environment& env, const std::filesystem::path& given) {
         return search(folders, env.arch).value_or(Discovery{});
     }
     if (env.os == Os::Android) {
+        // A broker that cannot be used does not end the search: the next one and the folders may name a runtime. Only
+        // when nothing does is its answer the problem.
+        Discovery refused;
         if (env.broker)
-            if (const auto file = env.broker(); file && !file->empty()) return take(*file, "broker");
+            for (const BrokerReply& reply : env.broker()) {
+                Result<std::optional<Manifest>> manifest = broker_manifest(reply);
+                if (manifest && *manifest) {
+                    Discovery found;
+                    found.source = "broker";
+                    found.file = (*manifest)->file;
+                    found.manifest = std::move(**manifest);
+                    return found;
+                }
+                if (!manifest && !refused.problem) {
+                    refused.source = "broker";
+                    refused.file = fs::path_from_utf8(reply.uri);
+                    refused.problem = manifest.error();
+                }
+            }
         std::vector<std::filesystem::path> folders;
         for (const char* partition : {"product", "odm", "oem", "vendor", "system"})
             folders.push_back(env.root / partition / "etc" / "openxr" / "1");
-        return search(folders, env.arch).value_or(Discovery{});
+        return search(folders, env.arch).value_or(refused);
     }
     return {};  // macOS, iOS and the web have no place where a runtime registers itself
 }

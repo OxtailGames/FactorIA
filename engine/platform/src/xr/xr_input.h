@@ -85,4 +85,11 @@ private:
     bool attached_ = false, eyes_ = false;
 };
 
+#if defined(__ANDROID__)
+// Asks the player for the permissions of the hand joints (`hands`) and of the eye gaze (`eyes`) that the manifest
+// declares and the app does not have yet. The answer counts from the next session on where the runtime reads it at the
+// session's start.
+void ask_headset_permissions(bool hands, bool eyes);
+#endif
+
 }  // namespace fa::xr

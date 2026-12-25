@@ -97,10 +97,13 @@ struct Info {
 
     // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
     std::array<std::string, kHandCount> profiles;
-    bool handTracking = false;   // the runtime and the headset track bare hands
-    bool eyeGaze = false;        // the eyes are followed (asked for, and granted)
-    std::string eyeGazeProblem;  // asked for and not given: why
-    std::string inputProblem;    // why the session has no controllers
+    bool handTracking = false;        // the runtime and the headset track bare hands
+    bool eyeGaze = false;             // the eyes are followed (asked for, and granted)
+    std::string eyeGazeProblem;       // asked for and not given: why
+    float refreshRate = 0.0f;         // the display's, 0 when the runtime does not tell
+    std::vector<float> refreshRates;  // the ones the display takes (empty: not told)
+    std::string performanceProblem;   // a refresh rate or level asked for and not given: why
+    std::string inputProblem;         // why the session has no controllers
 
     SessionState state = SessionState::Off;  // of the session of this process
     // Of a session whose images reach the headset (its graphics binding says them); empty otherwise.
@@ -128,6 +131,11 @@ struct SessionOptions {
     std::shared_ptr<GraphicsBinding> graphics;
     bool handTracking = true;  // follow bare hands where the headset can
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
+    // What to ask of the headset once the session exists, where its runtime has the extension (docs/XR.md). 0 and ""
+    // leave the runtime's choice.
+    float refreshRate = 0.0f;  // display refreshes per second (XR_FB_display_refresh_rate)
+    std::string cpuLevel;      // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"
+    std::string gpuLevel;      // (XR_EXT_performance_settings)
     // From prepare(): start() takes its runtime instead of opening another one.
     std::shared_ptr<PreparedRuntime> prepared;
 };

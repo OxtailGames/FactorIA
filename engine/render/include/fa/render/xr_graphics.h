@@ -19,10 +19,10 @@ struct AdapterRequest;
 
 namespace fa::render {
 
-enum class XrApi : std::uint8_t { D3d11, D3d12, Vulkan, OpenGL };
+enum class XrApi : std::uint8_t { D3d11, D3d12, Vulkan, OpenGL, OpenGLES };
 
 // The API a session uses with a renderer of `backend`; nullopt where no headset runtime takes images from it (Metal,
-// OpenGL ES, WebGL, the recording backend).
+// OpenGL ES outside Android, WebGL, the recording backend).
 std::optional<XrApi> xr_api_of(GpuBackend backend);
 
 // A Windows LUID (low, high).
@@ -42,6 +42,9 @@ public:
     virtual std::optional<XrLuid> adapter_luid() const = 0;
     // The renderer whose eyes fill the images, set before the session starts; it has to outlive the session.
     virtual void attach(Renderer* renderer) = 0;
+    // factoria.json xr.renderScale, set before the session starts: the first swapchains are made at this much of the
+    // headset's recommended size, the size the eyes are drawn at. Later ones take the size of the pictures.
+    virtual void set_first_size_scale(double scale) = 0;
     // After the runtime's calls of a frame: on OpenGL the runtime shares the context, so the GPU layer forgets the
     // state it remembers. Nothing elsewhere.
     virtual void restore_state() = 0;

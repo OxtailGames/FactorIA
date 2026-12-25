@@ -3,6 +3,7 @@
 
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -25,6 +26,13 @@ struct Api {
 #undef FA_XR_MEMBER
 };
 
+// Android: the process's Java VM and activity, which the runtime needs before anything (XR_KHR_loader_init) and in the
+// instance (XR_KHR_android_create_instance).
+struct AndroidHost {
+    void* vm = nullptr;        // JavaVM*
+    void* activity = nullptr;  // jobject
+};
+
 struct RuntimeRequest {
     std::string applicationName = "FactorIA";
     u32 applicationVersion = 1;
@@ -32,6 +40,7 @@ struct RuntimeRequest {
     std::vector<std::string> optional;  // enabled when the runtime has them
     // XrInstanceCreateInfo::next, for the structures a platform adds (Android's XrInstanceCreateInfoAndroidKHR).
     const void* instanceNext = nullptr;
+    std::optional<AndroidHost> android;  // set on Android; a test sets it to walk that path on its host
 };
 
 // Text a runtime wrote into a fixed array: cut at the array's end, and only well-formed UTF-8 (bytes that are not
@@ -62,6 +71,9 @@ public:
     bool has(std::string_view extension) const;  // enabled
     // A function of an enabled extension (a graphics API's, an input's); null when the runtime has not it.
     openxr::PFN_xrVoidFunction lookup(const char* function) const;
+    // Android: tells the runtime that the calling thread draws the frames (XR_KHR_android_thread_settings), so the
+    // system schedules it as one. Nothing when the instance has not the extension.
+    void name_render_thread(openxr::XrSession session) const;
     // "<call> failed in the OpenXR runtime <name>: <result>".
     Error failure(std::string_view call, openxr::XrResult result) const;
 

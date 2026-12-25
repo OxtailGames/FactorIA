@@ -773,6 +773,9 @@ public:
     // again. A headset that paces the game turns vsync off, so that the window's present waits for no monitor. Nothing
     // on the sokol backends (app_set_vsync) or headless.
     void set_window_vsync(bool on);
+    // While held, present() only ends the frame and nothing reaches the window: a headset paces the game, and waiting
+    // for the flat window's display would slow it (Android, app_set_headset_frames).
+    void set_window_held(bool held);
     // Letterbox mapping used by present(): framebuffer pixel -> design pixel.
     Vec2 framebuffer_to_design(Vec2 fbPos, int framebufferWidth, int framebufferHeight, ScaleMode mode) const;
     // The same mapping the other way: design pixel -> framebuffer (window) pixel.

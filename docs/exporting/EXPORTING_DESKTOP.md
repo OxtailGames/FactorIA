@@ -533,7 +533,7 @@ player who opens the pack can still read those paths and names.
 
 A stack trace of such a game names the function and nothing else: `at onUpdate (<null>:0:1)`. The export therefore writes a MAP file
 beside the export, never inside the pack or the bundle: `<slug>-<platform>.scriptmap.json` (`<slug>-web.scriptmap.json` for the web
-export), listed in the export report as `scriptMap` and in `nextSteps`. Keep it with the build: it is the only way to read a player's
+export, `<slug>-android-<headset>.scriptmap.json` for a headset), listed in the export report as `scriptMap` and in `nextSteps`. Keep it with the build: it is the only way to read a player's
 stack trace. The map holds, per script, its path, the scripts it imports and every function with the line and column where it is
 defined, and a build id. The game logs the id once at start, `script build <id> (keep the export's .scriptmap.json to read stack
 traces)`, without any path, so a log says which map reads it.

@@ -27,7 +27,7 @@ Json info_json(const xr::Info& info) {
     Json out = Json::object({{"installed", info.installed},
                              {"headset", info.headset},
                              {"state", std::string(xr::to_string(info.state))},
-                             {"tested", "only with the simulated runtime"}});
+                             {"tested", "only with the simulated runtime: not yet verified on a headset"}});
     if (!info.source.empty()) out["source"] = info.source;
     if (!info.manifest.empty()) out["manifest"] = info.manifest;
     if (!info.library.empty()) out["library"] = info.library;
@@ -132,7 +132,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "the head. With a session or xr.simulate on it also has {simulated, recentred, head: {position, rotation, "
          "tracked}, hands: {left, right: {source: \"none\"|\"controller\"|\"hand\", profile, position, tracked}}, "
          "eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a "
-         "real session {handTracking, eyeGazeProblem, inputProblem}. Example: xr.info "
+         "real session {handTracking, eyeGazeProblem, inputProblem, refreshRate and refreshRates (Hz, when the "
+         "runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and gpuLevel the "
+         "headset did not take)}. Example: xr.info "
          "{}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
@@ -145,9 +147,9 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
          "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
-         "each eye's images and how many there are; absent in the editor, in a run with no window and on Metal, "
-         "OpenGL ES and the web. A real session has been tried only with the simulated runtime of its tests. See "
-         "docs/XR.md.",
+         "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "
+         "web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its "
+         "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). See docs/XR.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");

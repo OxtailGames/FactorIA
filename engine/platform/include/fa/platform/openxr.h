@@ -149,11 +149,16 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO = 55,
     XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO = 56,
     XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO = 57,
+    XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR = 1000008000,
+    XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR = 1000089000,
     // The graphics APIs (their structures are in openxr_graphics.h).
     XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR = 1000023000,
     XR_TYPE_GRAPHICS_BINDING_OPENGL_XLIB_KHR = 1000023001,
     XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR = 1000023004,
     XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR = 1000023005,
+    XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR = 1000024001,
+    XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR = 1000024002,
+    XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR = 1000024003,
     XR_TYPE_GRAPHICS_BINDING_VULKAN_KHR = 1000025000,
     XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR = 1000025001,
     XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN_KHR = 1000025002,
@@ -167,6 +172,7 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR = 1000090001,
     XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR = 1000090003,
     XR_TYPE_MAX_ENUM = 0x7FFFFFFF,
+    XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB = 1000101000,
 };
 
 enum XrFormFactor : std::int32_t {
@@ -552,6 +558,68 @@ using PFN_xrNegotiateLoaderRuntimeInterface = XrResult(FA_XRAPI_PTR*)(const XrNe
 inline constexpr const char* XR_NEGOTIATE_FUNCTION_NAME = "xrNegotiateLoaderRuntimeInterface";
 
 // ---------------------------------------------------------------------------
+// Android: XR_KHR_loader_init(_android), XR_KHR_android_create_instance, XR_KHR_android_thread_settings
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_INITIALIZE_LOADER_FUNCTION_NAME = "xrInitializeLoaderKHR";
+inline constexpr const char* XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME = "XR_KHR_android_create_instance";
+inline constexpr const char* XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME = "XR_KHR_android_thread_settings";
+
+struct XrLoaderInitInfoAndroidKHR {
+    XrStructureType type;
+    const void* next;
+    void* applicationVM;       // JavaVM*
+    void* applicationContext;  // an android.content.Context (the activity)
+};
+struct XrInstanceCreateInfoAndroidKHR {
+    XrStructureType type;
+    const void* next;
+    void* applicationVM;        // JavaVM*
+    void* applicationActivity;  // the android.app.Activity
+};
+// The specification passes the base of XrLoaderInitInfoAndroidKHR; on Android that is the only one.
+using PFN_xrInitializeLoaderKHR = XrResult(FA_XRAPI_PTR*)(const XrLoaderInitInfoAndroidKHR*);
+
+enum XrAndroidThreadTypeKHR : std::int32_t {
+    XR_ANDROID_THREAD_TYPE_APPLICATION_MAIN_KHR = 1,
+    XR_ANDROID_THREAD_TYPE_APPLICATION_WORKER_KHR = 2,
+    XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR = 3,
+    XR_ANDROID_THREAD_TYPE_RENDERER_WORKER_KHR = 4,
+    XR_ANDROID_THREAD_TYPE_MAX_ENUM_KHR = 0x7FFFFFFF,
+};
+using PFN_xrSetAndroidApplicationThreadKHR = XrResult(FA_XRAPI_PTR*)(XrSession, XrAndroidThreadTypeKHR, std::uint32_t);
+
+// ---------------------------------------------------------------------------
+// XR_FB_display_refresh_rate, XR_EXT_performance_settings
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME = "XR_FB_display_refresh_rate";
+inline constexpr const char* XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME = "XR_EXT_performance_settings";
+
+struct XrEventDataDisplayRefreshRateChangedFB {
+    XrStructureType type;
+    const void* next;
+    float fromDisplayRefreshRate;
+    float toDisplayRefreshRate;
+};
+using PFN_xrEnumerateDisplayRefreshRatesFB = XrResult(FA_XRAPI_PTR*)(XrSession, std::uint32_t, std::uint32_t*, float*);
+using PFN_xrGetDisplayRefreshRateFB = XrResult(FA_XRAPI_PTR*)(XrSession, float*);
+using PFN_xrRequestDisplayRefreshRateFB = XrResult(FA_XRAPI_PTR*)(XrSession, float);
+
+enum XrPerfSettingsDomainEXT : std::int32_t {
+    XR_PERF_SETTINGS_DOMAIN_CPU_EXT = 1,
+    XR_PERF_SETTINGS_DOMAIN_GPU_EXT = 2,
+    XR_PERF_SETTINGS_DOMAIN_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPerfSettingsLevelEXT : std::int32_t {
+    XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT = 0,
+    XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT = 25,
+    XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT = 50,
+    XR_PERF_SETTINGS_LEVEL_BOOST_EXT = 75,
+    XR_PERF_SETTINGS_LEVEL_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+using PFN_xrPerfSettingsSetPerformanceLevelEXT = XrResult(FA_XRAPI_PTR*)(XrSession, XrPerfSettingsDomainEXT,
+                                                                         XrPerfSettingsLevelEXT);
+
+// ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
 namespace layout {
@@ -585,6 +653,7 @@ FA_XR_SIZE(XrEventDataBuffer, 4016, 4008);
 FA_XR_SIZE(XrEventDataSessionStateChanged, 40, 32);
 FA_XR_AT(XrEventDataSessionStateChanged, state, 24, 16);
 FA_XR_SIZE(XrEventDataInstanceLossPending, 24, 16);
+FA_XR_SIZE(XrEventDataDisplayRefreshRateChangedFB, 24, 16);
 FA_XR_SIZE(XrPosef, 28, 28);
 FA_XR_AT(XrPosef, position, 16, 16);
 FA_XR_SIZE(XrFovf, 16, 16);
@@ -598,6 +667,8 @@ FA_XR_AT(XrSystemProperties, systemName, 28, 20);
 FA_XR_AT(XrSystemProperties, graphicsProperties, 284, 276);
 FA_XR_SIZE(XrViewConfigurationView, 40, 32);
 FA_XR_SIZE(XrSessionCreateInfo, 32, 24);
+FA_XR_SIZE(XrLoaderInitInfoAndroidKHR, 32, 16);
+FA_XR_SIZE(XrInstanceCreateInfoAndroidKHR, 32, 16);
 FA_XR_AT(XrSessionCreateInfo, systemId, 24, 16);
 FA_XR_SIZE(XrSessionBeginInfo, 24, 12);
 FA_XR_SIZE(XrReferenceSpaceCreateInfo, 48, 40);

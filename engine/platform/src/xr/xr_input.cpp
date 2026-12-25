@@ -91,6 +91,9 @@ void SessionInput::create(Runtime& rt, XrSession session, XrSystemId system, con
     // What the headset itself can do, past what the runtime's extensions offer.
     const bool handsOffered = options.handTracking && rt.has(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
     const bool eyesOffered = options.eyeGaze && rt.has(XR_EXT_EYE_GAZE_EXTENSION_NAME);
+#if defined(__ANDROID__)
+    ask_headset_permissions(handsOffered, eyesOffered);
+#endif
     XrSystemHandTrackingPropertiesEXT handProperties{XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT, nullptr, 0};
     XrSystemEyeGazeInteractionPropertiesEXT eyeProperties{XR_TYPE_SYSTEM_EYE_GAZE_PROPERTIES_EXT, nullptr, 0};
     XrSystemProperties properties{};

@@ -14,6 +14,8 @@
 #if defined(FA_XR_FAKE_MANIFEST)
 #include "programs/xr_fake/fake_client.h"
 #include "fa/platform/xr_binding.h"
+#include "fa/platform/xr_runtime.h"
+#include "xr/xr_discovery.h"
 #include "fa/platform/xr_swapchain.h"
 
 using namespace fa;
@@ -327,6 +329,94 @@ TEST_CASE("xr session: a failure of any call while starting leaves nothing open"
         CHECK(std::string(fake.runtime.violations()) == "");
         CHECK(session.start(fake.options()).ok());
     }
+}
+
+TEST_CASE("xr runtime: an Android runtime is initialized first and given the program's activity") {
+    Fake fake;
+    Result<xr::Manifest> manifest = xr::read_manifest(fa_xr_fake::manifest());
+    REQUIRE(manifest.ok());
+    int vm = 0, activity = 0;  // the runtime only takes the pointers
+    xr::RuntimeRequest request;
+    request.optional = {openxr::XR_MND_HEADLESS_EXTENSION_NAME};
+    request.android = xr::AndroidHost{&vm, &activity};
+    const auto offer = [&] {
+        fake.runtime.set("loaderInit", 1);
+        fake.runtime.extension(openxr::XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, 1);
+        fake.runtime.extension(openxr::XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME, 1);
+    };
+    offer();
+    {
+        Result<std::unique_ptr<xr::Runtime>> opened = xr::Runtime::open(*manifest, request);
+        REQUIRE_MESSAGE(opened.ok(), (opened.ok() ? std::string() : opened.error().to_string()));
+        xr::Runtime& rt = **opened;
+        CHECK(std::string(fake.runtime.history()).rfind("xrInitializeLoaderKHR\n", 0) == 0);
+        CHECK(rt.has(openxr::XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME));
+
+        openxr::XrSystemGetInfo wanted{};
+        wanted.type = openxr::XR_TYPE_SYSTEM_GET_INFO;
+        wanted.formFactor = openxr::XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
+        openxr::XrSystemId system{};
+        REQUIRE(openxr::succeeded(rt.api.xrGetSystem(rt.instance, &wanted, &system)));
+        openxr::XrSessionCreateInfo create{};
+        create.type = openxr::XR_TYPE_SESSION_CREATE_INFO;
+        create.systemId = system;
+        openxr::XrSession session{};
+        REQUIRE(openxr::succeeded(rt.api.xrCreateSession(rt.instance, &create, &session)));
+        rt.name_render_thread(session);
+        CHECK(fake.runtime.calls("xrSetAndroidApplicationThreadKHR") == 1);
+        rt.api.xrDestroySession(session);
+    }
+
+    // A manifest that names the function: it is called before the negotiation, by that name.
+    fake.runtime.reset();
+    fake.runtime.extension(openxr::XR_KHR_ANDROID_CREATE_INSTANCE_EXTENSION_NAME, 1);
+    xr::Manifest named = *manifest;
+    named.initFunction = "fa_fake_initialize_loader";
+    {
+        Result<std::unique_ptr<xr::Runtime>> opened = xr::Runtime::open(named, request);
+        REQUIRE_MESSAGE(opened.ok(), (opened.ok() ? std::string() : opened.error().to_string()));
+        CHECK(fake.runtime.calls("xrInitializeLoaderKHR") == 1);
+        CHECK_FALSE((*opened)->has(openxr::XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME));
+    }
+    named.initFunction = "fa_fake_no_such_function";
+    CHECK_FALSE(xr::Runtime::open(named, request).ok());
+
+    // Away from Android nothing of this is done.
+    fake.runtime.reset();
+    offer();
+    xr::RuntimeRequest desktop;
+    REQUIRE(xr::Runtime::open(*manifest, desktop).ok());
+    CHECK(fake.runtime.calls("xrInitializeLoaderKHR") == 0);
+}
+
+TEST_CASE("xr runtime: what an Android runtime refuses is said, and a broker's further library is tried") {
+    Fake fake;
+    Result<xr::Manifest> manifest = xr::read_manifest(fa_xr_fake::manifest());
+    REQUIRE(manifest.ok());
+    int vm = 0, activity = 0;
+    xr::RuntimeRequest request;
+    request.android = xr::AndroidHost{&vm, &activity};
+
+    fake.runtime.set("loaderInit", 1);
+    fake.runtime.fail("xrInitializeLoaderKHR", -2 /* XR_ERROR_RUNTIME_FAILURE */, 0, 1);
+    Result<std::unique_ptr<xr::Runtime>> failed = xr::Runtime::open(*manifest, request);
+    REQUIRE_FALSE(failed.ok());
+    CHECK(contains(failed.error().message, "xrInitializeLoaderKHR failed"));
+    CHECK(contains(failed.error().message, "XR_ERROR_RUNTIME_FAILURE"));
+
+    fake.runtime.set("negotiate", -6 /* XR_ERROR_INITIALIZATION_FAILED */);
+    failed = xr::Runtime::open(*manifest, request);
+    REQUIRE_FALSE(failed.ok());
+    CHECK(contains(failed.error().message, "without the OpenXR loader"));
+    CHECK(contains(failed.error().hint, "factoria feedback"));
+    fake.runtime.set("negotiate", 0);
+
+    xr::Manifest broker = *manifest;
+    broker.library = manifest->library.parent_path() / "not_there.so";
+    CHECK_FALSE(xr::Runtime::open(broker, request).ok());
+    broker.others = {*manifest};
+    Result<std::unique_ptr<xr::Runtime>> opened = xr::Runtime::open(broker, request);
+    CHECK_MESSAGE(opened.ok(), (opened.ok() ? std::string() : opened.error().to_string()));
 }
 
 TEST_CASE("xr session: every state the runtime sends") {
@@ -736,4 +826,52 @@ TEST_CASE("xr probe: what is installed, closed again before it returns") {
 TEST_CASE("xr session: names of the states") {
     CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
     CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
+}
+
+TEST_CASE("xr session: the refresh rate and the processor levels asked of the headset") {
+    Fake fake;
+    xr::SessionOptions options = fake.options();
+    xr::Session session;
+
+    SUBCASE("a runtime that has both extensions takes them") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        fake.runtime.extension("XR_EXT_performance_settings", 1);
+        options.refreshRate = 90.0f;
+        options.cpuLevel = "sustainedHigh";
+        options.gpuLevel = "boost";
+        REQUIRE(session.start(options).ok());
+        const xr::Info info = session.info();
+        CHECK(info.refreshRates == std::vector<float>{72.0f, 90.0f, 120.0f});
+        CHECK(info.refreshRate == 90.0f);
+        CHECK(info.performanceProblem.empty());
+        const std::string history = fake.runtime.history();
+        CHECK(history.find("level 1 50\n") != std::string::npos);
+        CHECK(history.find("level 2 75\n") != std::string::npos);
+    }
+    SUBCASE("nothing asked changes nothing, and the display's rates are told") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        fake.runtime.extension("XR_EXT_performance_settings", 1);
+        REQUIRE(session.start(options).ok());
+        CHECK(session.info().refreshRate == 72.0f);
+        CHECK(fake.runtime.calls("xrRequestDisplayRefreshRateFB") == 0);
+        CHECK(fake.runtime.calls("xrPerfSettingsSetPerformanceLevelEXT") == 0);
+    }
+    SUBCASE("a rate the display has not is said, and the session goes on") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        options.refreshRate = 144.0f;
+        REQUIRE(session.start(options).ok());
+        const xr::Info info = session.info();
+        CHECK(info.performanceProblem.find("no refresh rate of 144 Hz (it has 72, 90, 120)") != std::string::npos);
+        CHECK(fake.runtime.calls("xrRequestDisplayRefreshRateFB") == 0);
+    }
+    SUBCASE("a runtime without them says which it lacks") {
+        options.refreshRate = 90.0f;
+        options.gpuLevel = "sustainedLow";
+        REQUIRE(session.start(options).ok());
+        const std::string problem = session.info().performanceProblem;
+        CHECK(problem.find("XR_FB_display_refresh_rate") != std::string::npos);
+        CHECK(problem.find("XR_EXT_performance_settings") != std::string::npos);
+        CHECK(problem.find("GPU level") != std::string::npos);
+        CHECK(problem.find("CPU level") == std::string::npos);
+    }
 }

@@ -303,6 +303,10 @@ Command make_export_command() {
          "appimage`). Windows: msix also writes <slug>-windows.msix, the Microsoft Store package (any host; identity "
          "in export.windows.msix of factoria.json); folder writes only the export folder. Default: "
          "export.windows.format, else folder."},
+        {"headset", "TARGET",
+         "Android: the headset the app is made for, none, quest, pico or androidxr: its manifest, processors, SDK "
+         "levels and shop checks (docs/EXPORTING.md, Android headsets). Default: export.android.headset of "
+         "factoria.json, else none (phones and tablets)."},
         {"release", "",
          "Release build. Android: the release APK/AAB, signed with export.android.signing (passwords from "
          "FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json); without a "
@@ -409,6 +413,15 @@ Command make_export_command() {
             if (std::find(formats.begin(), formats.end(), f) == formats.end())
                 throw UsageError("Unknown format '" + eo.format + "'.", fa::did_you_mean(eo.format, formats));
             eo.format = f;
+        }
+        eo.headset = ctx.args.str("headset");
+        if (!eo.headset.empty()) {
+            std::string h;
+            for (char ch : eo.headset) h += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            const std::vector<std::string> headsets = {"none", "quest", "pico", "androidxr"};
+            if (std::find(headsets.begin(), headsets.end(), h) == headsets.end())
+                throw UsageError("Unknown headset '" + eo.headset + "'.", fa::did_you_mean(eo.headset, headsets));
+            eo.headset = h;
         }
         eo.outDir = ctx.args.has("out") ? absolute_path(ctx.args.str("out")) : "";
         eo.release = ctx.args.has("release");
