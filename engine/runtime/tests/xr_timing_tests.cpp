@@ -2,6 +2,7 @@
 // reacts and settles, and factoria.json's settings of them (docs/XR.md).
 #include <doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -9,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/project.h"
+#include "fa/scene/world.h"
 #include "xr_timing.h"
 
 using namespace fa;
@@ -18,25 +20,25 @@ namespace {
 
 constexpr i64 kPeriod = 11'111'111;  // 90 Hz
 
-XrFrameSample shown(i64 refresh, int perFrame = 1) {
+XrFrameSample shown(i64 refresh) {
     XrFrameSample s;
     s.displayTime = 1'000'000'000 + refresh * kPeriod;
     s.displayPeriod = kPeriod;
     s.drawn = true;
-    s.refreshesPerFrame = perFrame;
     return s;
 }
 
 struct Project {
     stdfs::path dir = fs::make_temp_dir("fa_xr_timing_test").value();
-    explicit Project(const std::string& xr) {
+    // `more`: further entities of the scene, each starting with a comma.
+    explicit Project(const std::string& xr, const std::string& more = {}) {
         std::ofstream(dir / "factoria.json", std::ios::binary)
             << R"({"format":"factoria.project/1","name":"T","id":"com.example.t","mainScene":"main.scene.json",)"
             << R"("display":{"width":200,"height":200},"xr":)" << xr << "}";
         std::ofstream(dir / "main.scene.json", std::ios::binary)
             << R"({"format":"factoria.scene/1","entities":[{"id":"player","components":{"Transform":{},"XROrigin":{}},)"
             << R"("children":[{"id":"head","components":{"Transform":{"position":[0,1.6,0]},)"
-            << R"("Camera":{"projection":"perspective"}}}]}]})";
+            << R"("Camera":{"projection":"perspective"}}}]})" << more << "]}";
     }
     ~Project() {
         std::error_code ec;
@@ -64,13 +66,6 @@ TEST_CASE("xr timing: each refresh without a new frame is counted once") {
     t.frame(hidden);
     t.frame(shown(400));
     CHECK(t.missed() == 4);
-    // Half rate: a frame every other refresh is what is asked for.
-    t.frame(shown(402, 2));
-    t.frame(shown(404, 2));
-    CHECK(t.missed() == 4);
-    CHECK(t.budget_ms() == doctest::Approx(22.222222));
-    t.frame(shown(408, 2));
-    CHECK(t.missed() == 5);
 }
 
 TEST_CASE("xr timing: the dynamic foveation level follows the GPU's load and settles") {
@@ -145,4 +140,81 @@ TEST_CASE("xr info: foveation says how it is done, or why it is not") {
         CHECK(foveation["level"] == 0);
         CHECK(foveation["why"].get<std::string>().find("XR_FB_foveation") != std::string::npos);
     }
+}
+
+TEST_CASE("xr: what moves at a constant speed is drawn at a constant speed on a 72, 90 or 120 Hz headset") {
+    // 60 units a second on a 60 Hz simulation: one unit a step.
+    const std::string mover =
+        R"(,{"id":"mover","components":{"Transform":{},"RigidBody2D":{"gravityScale":0,"velocity":[60,0]},)"
+        R"("Collider2D":{"shape":"circle","radius":4}}})";
+    for (const int rate : {72, 90, 120}) {
+        for (const bool headset : {true, false}) {
+            CAPTURE(rate);
+            CAPTURE(headset);
+            const Project project("{}", mover);
+            EngineConfig c;
+            c.projectDir = project.dir.generic_string();
+            c.headless = true;
+            c.hotReload = false;
+            c.memoryStorage = true;
+            c.graphics = false;
+            Engine e;
+            std::string err;
+            REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+            if (headset) REQUIRE(e.commands().call("xr.simulate", {{"refreshRate", rate}}).ok);
+            World& w = e.world();
+            const Entity body = w.find("mover");
+            REQUIRE(body != kNullEntity);
+            for (int i = 0; i < 10; ++i) e.frame(1.0 / rate);
+            float before = w.drawn_matrix(body).translation().x;
+            float least = 1000.0f, most = -1000.0f;
+            for (int i = 0; i < 60; ++i) {
+                e.frame(1.0 / rate);
+                const float now = w.drawn_matrix(body).translation().x;
+                least = std::min(least, now - before);
+                most = std::max(most, now - before);
+                before = now;
+            }
+            if (headset) {
+                CHECK(least == doctest::Approx(60.0 / rate).epsilon(0.02));
+                CHECK(most == doctest::Approx(60.0 / rate).epsilon(0.02));
+            } else {
+                // Without one (and without render.interpolation) a frame shows a step or the one before: it stutters.
+                CHECK(most - least > 0.5f);
+            }
+        }
+    }
+}
+
+TEST_CASE("xr: the dynamic resolution of a headset's eyes holds the headset's budget, and settles") {
+    const Project project("{}");
+    EngineConfig c;
+    c.projectDir = project.dir.generic_string();
+    c.headless = true;
+    c.hotReload = false;
+    c.memoryStorage = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    auto call = [&](const char* command, const Json& args = Json::object()) {
+        auto r = e.commands().call(command, args);
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result;
+    };
+    call("xr.simulate", {{"size", {200, 200}}, {"refreshRate", 90}});
+    call("render.dynamic_resolution", {{"enabled", true}, {"minScale", 0.5}});
+    const auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) e.step(1);
+        return call("render.dynamic_resolution");
+    };
+    // 10.5 ms of GPU fits a 60 Hz display, not the 90 Hz of this headset (11.1 ms, of which the game has 85%).
+    e.set_dynamic_resolution_gpu_ms(10.5);
+    const Json heavy = run(60 * 12);
+    INFO(heavy.dump());
+    CHECK(heavy["effectiveTargetMs"].get<double>() == doctest::Approx(9.4));
+    CHECK(heavy["scale"].get<double>() < 1.0);
+    // A light scene comes back to the full size and stays there.
+    e.set_dynamic_resolution_gpu_ms(4.0);
+    CHECK(run(60 * 20)["scale"].get<double>() == doctest::Approx(1.0));
+    CHECK(run(60 * 5)["scale"].get<double>() == doctest::Approx(1.0));
 }

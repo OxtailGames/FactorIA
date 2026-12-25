@@ -25,10 +25,8 @@ double rounded(double v) { return std::round(v * 100.0) / 100.0; }
 
 void XrTiming::frame(const XrFrameSample& s) {
     if (s.displayPeriod > 0) periodMs_ = double(s.displayPeriod) * 1.0e-6;
-    refreshes_ = std::max(1, s.refreshesPerFrame);
     smooth(waitMs_, s.waitMs);
     smooth(cpuMs_, s.cpuMs);
-    smooth(latencyMs_, s.latencyMs);
     if (!s.drawn || s.displayTime <= 0 || s.displayPeriod <= 0) {
         lastDisplayTime_ = 0;  // nothing was due: the next drawn frame starts counting again
         return;
@@ -37,8 +35,7 @@ void XrTiming::frame(const XrFrameSample& s) {
     bool late = false;
     if (lastDisplayTime_ > 0 && s.displayTime > lastDisplayTime_) {
         // The runtime's prediction advances by one period per refresh, give or take a little.
-        const i64 step = s.displayPeriod * refreshes_;
-        const i64 skipped = (s.displayTime - lastDisplayTime_ + step / 2) / step - 1;
+        const i64 skipped = (s.displayTime - lastDisplayTime_ + s.displayPeriod / 2) / s.displayPeriod - 1;
         if (skipped > 0) {
             missed_ += std::min(skipped, kMostMissedAtOnce);
             late = true;
@@ -75,7 +72,6 @@ Json XrTiming::describe() const {
     if (waitMs_) out["waitMs"] = rounded(*waitMs_);
     if (cpuMs_) out["cpuMs"] = rounded(*cpuMs_);
     if (gpuMs_) out["gpuMs"] = rounded(*gpuMs_);
-    if (latencyMs_) out["latencyMs"] = rounded(*latencyMs_);
     return out;
 }
 

@@ -10,6 +10,7 @@
 #include "engine_impl.h"
 #include "fa/core/command.h"
 #include "fa/core/log.h"
+#include "fa/core/profiler.h"
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/platform/input.h"
@@ -710,7 +711,14 @@ std::optional<xr::Tracking> XrPlay::frame_tracking() const {
 
 void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
     haptics(requests);
-    if (!openFrame_) return;
+    if (!openFrame_) {
+        if (simulated_) {  // no display to miss a frame of, but its period is the budget
+            XrFrameSample made;
+            made.displayPeriod = data_.displayPeriod;
+            timing_.frame(made);
+        }
+        return;
+    }
     XrFrameSample sample;
     sample.displayTime = data_.displayTime;
     sample.displayPeriod = data_.displayPeriod;
@@ -719,6 +727,13 @@ void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
     sample.cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun_).count();
     (void)openFrame_.end();
     timing_.frame(sample);
+    // In the profiler (perf.profile): the wait for the headset as a zone, and a frame over the display's period.
+    if (Profiler::on()) {
+        Profiler::get().add_zone("headset:wait", waitMs_);
+        const double spent = std::max(*sample.cpuMs, timing_.gpu_ms().value_or(0.0));
+        if (timing_.budget_ms() > 0.0 && spent > timing_.budget_ms())
+            Profiler::get().add_over_budget("headset.frame", spent, timing_.budget_ms());
+    }
 }
 
 void XrPlay::idle(const std::vector<HapticRequest>& requests) {

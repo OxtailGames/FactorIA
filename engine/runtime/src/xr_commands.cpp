@@ -170,7 +170,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
          "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
          "`foveation`: {setting, method: \"shadingRate\" or \"none\", level 0-3, eyeTracked, why}. `timing` (a real "
-         "session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs, latencyMs}. "
+         "session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs}. "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "
          "web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its "

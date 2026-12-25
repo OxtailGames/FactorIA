@@ -90,7 +90,8 @@ TEST_CASE("foveation: where an eye looks in its picture, straight ahead or along
     CHECK(render::foveation_centre(square, std::nullopt).y == doctest::Approx(0.5f));
     // A lens wider to the outside: straight ahead is not the middle of the picture.
     const Vec2 lopsided = render::foveation_centre(eye_of(-50, 40, 45, -45), std::nullopt);
-    CHECK(lopsided.x == doctest::Approx(std::tan(radians(50.0f)) / (std::tan(radians(50.0f)) + std::tan(radians(40.0f)))));
+    CHECK(lopsided.x ==
+          doctest::Approx(std::tan(radians(50.0f)) / (std::tan(radians(50.0f)) + std::tan(radians(40.0f)))));
     CHECK(lopsided.y == doctest::Approx(0.5f));
     // Half way to the right edge and to the bottom edge of a 90 degree picture.
     const Vec2 gazed = render::foveation_centre(square, Vec3{0.5f, -0.5f, -1.0f});
@@ -112,7 +113,7 @@ TEST_CASE("foveation: the rate image's rings grow coarser with the level and kee
         REQUIRE(rates.size() == std::size_t(kAcross * kAcross));
         CHECK(rates[std::size_t(50 * kAcross + 50)] == gpu::kShadingRate1x1);
         coarse[level] = int(rates.size()) - count_of(rates, gpu::kShadingRate1x1);
-        const std::uint8_t corner = level == 0 ? gpu::kShadingRate1x1
+        const std::uint8_t corner = level == 0   ? gpu::kShadingRate1x1
                                     : level == 1 ? gpu::kShadingRate2x2
                                                  : gpu::kShadingRate4x4;
         CHECK(rates.front() == corner);
@@ -173,9 +174,9 @@ TEST_CASE("foveation: only the eyes' scene passes are drawn at a rate, and only 
     CHECK(rig.renderer.stats().foveation == 2);
     const std::vector<std::string> rated = rig.passes("shading-rate");
     INFO(rig.dev->stream_text());
-    CHECK(rated.size() == 2);                    // one scene pass per eye
+    CHECK(rated.size() == 2);                     // one scene pass per eye
     CHECK(rig.passes("").size() > rated.size());  // and passes at every pixel: shadows, the copy to the window...
-    CHECK(rig.writes(20, 16) == 2);              // 320x256 in 16 pixel tiles, one image per eye
+    CHECK(rig.writes(20, 16) == 2);               // 320x256 in 16 pixel tiles, one image per eye
 
     // The same eyes again write nothing; a gaze that moves where they look writes both again.
     rig.dev->clear_commands();

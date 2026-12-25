@@ -28,7 +28,8 @@ std::uint8_t rate_at(const Rings& r, float d, int maxSide) {
 }  // namespace
 
 Vec2 foveation_centre(const StereoEye& eye, const std::optional<Vec3>& gaze) {
-    const float left = std::tan(eye.left), right = std::tan(eye.right), up = std::tan(eye.up), down = std::tan(eye.down);
+    const float left = std::tan(eye.left), right = std::tan(eye.right), up = std::tan(eye.up),
+                down = std::tan(eye.down);
     const float width = right - left, height = up - down;
     if (!(width > 0.0f) || !(height > 0.0f)) return Vec2{0.5f, 0.5f};
     float x = 0.0f, y = 0.0f;  // the tangents of the direction looked at, in the eye's own axes

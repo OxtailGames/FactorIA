@@ -215,6 +215,7 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
     if (!renderer || cfg.editorMode) return;
     // A headset's frames are timed for xr.info and for the foveation even with the dynamic resolution off.
     const bool headset = xrPlay && renderer->stereo();
+    if (!headset) xrTargetMs = 0.0;
     if (!headset && std::exchange(xrGpuTimed, false))
         renderer->set_gpu_frame_timing(dynRes.settings().enabled && windowed && !injectedFrameMs);
     if (!headset && !dynRes.settings().enabled) return;
@@ -285,8 +286,9 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
     double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
     // In a headset the budget is its display's: a GPU time leaves room for the runtime's own work, and the time between
     // frames (which the headset pins at its period) is held at it.
-    if (const double budget = headset ? xrPlay->timing().budget_ms() : 0.0; budget > 0.0)
-        target = exact ? 0.85 * budget : budget;
+    const double budget = headset ? xrPlay->timing().budget_ms() : 0.0;
+    xrTargetMs = budget > 0.0 ? (exact ? 0.85 * budget : budget) : 0.0;
+    if (xrTargetMs > 0.0) target = xrTargetMs;
     if (sample > 3.0 * target)
         sample = 3.0 * target;  // a hitch (a load, a window drag) moves the average, not the whole way
     if (dynRes.update(sample, dt * 1000.0, target, exact)) {
@@ -1127,6 +1129,10 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         // and a step played again have theirs already.
         if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
             xr_frame_begin(dt, fixedSteps);
+        // A headset shows 72 to 120 frames a second of a simulation at another rate: with one on, what moves is drawn
+        // between the last two steps whatever render.interpolation says (only drawing reads it). Head and hands are
+        // drawn from the frame's own pose (xr_draw_late).
+        world.interp().enabled = project.renderInterpolation || input.xr_tracking().state != xr::SessionState::Off;
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();
@@ -3362,7 +3368,7 @@ render::DynamicResolutionState Engine::dynamic_resolution_state() const {
     if (!s.enabled) return st;
     st.scale = I.dynamic_factor();
     st.frameMs = I.dynRes.smoothedMs();
-    st.targetMs = render::dynamic_target_ms(s, I.refreshHz);
+    st.targetMs = I.xrTargetMs > 0.0 ? I.xrTargetMs : render::dynamic_target_ms(s, I.refreshHz);
     st.source = I.dynSource;
     return st;
 }

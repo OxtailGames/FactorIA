@@ -11,13 +11,11 @@
 namespace fa {
 
 struct XrFrameSample {
-    i64 displayTime = 0;    // when the frame will be seen, in nanoseconds; 0: the runtime did not say
-    i64 displayPeriod = 0;  // nanoseconds between two refreshes of the display
-    bool drawn = false;     // the runtime asked for a picture: a frame that is not drawn is never missed
-    int refreshesPerFrame = 1;  // 2 while the game renders at half the display's rate
-    std::optional<double> waitMs;     // in xrWaitFrame, waiting for the headset
-    std::optional<double> cpuMs;      // from there to the frame handed back
-    std::optional<double> latencyMs;  // from the pose being asked to the picture being seen
+    i64 displayTime = 0;           // when the frame will be seen, in nanoseconds; 0: the runtime did not say
+    i64 displayPeriod = 0;         // nanoseconds between two refreshes of the display
+    bool drawn = false;            // the runtime asked for a picture: a frame that is not drawn is never missed
+    std::optional<double> waitMs;  // in xrWaitFrame, waiting for the headset
+    std::optional<double> cpuMs;   // from there to the frame handed back
 };
 
 class XrTiming {
@@ -29,7 +27,7 @@ public:
     void gpu(double ms);  // a measured GPU time of a frame (a few frames late)
 
     double period_ms() const { return periodMs_; }  // of the display; 0 before the first frame that said it
-    double budget_ms() const { return periodMs_ * refreshes_; }  // what one frame of the game has
+    double budget_ms() const { return periodMs_; }  // what one frame of the game has
     i64 frames() const { return frames_; }
     i64 missed() const { return missed_; }  // refreshes of the display that had no new frame, each counted once
     std::optional<double> gpu_ms() const { return gpuMs_; }
@@ -44,8 +42,7 @@ private:
     i64 frames_ = 0;
     i64 missed_ = 0;
     double periodMs_ = 0;
-    int refreshes_ = 1;
-    std::optional<double> waitMs_, cpuMs_, gpuMs_, latencyMs_;  // smoothed
+    std::optional<double> waitMs_, cpuMs_, gpuMs_;  // smoothed
     int level_ = 1;
     int high_ = 0;  // frames in a row the load asks for a coarser level
     int low_ = 0;   // and for a finer one

@@ -157,6 +157,23 @@ Shadow maps, the depth and normal pass, ambient occlusion, reflections, temporal
 effects, the origin's UI panel and the copy into the headset's images are done at every pixel, so no effect that reads
 neighbouring pixels sees the blocks' borders in its own result.
 
+### Frame timing
+
+With a session `xr.info` `timing` says `frames` drawn, `missedFrames` (refreshes of the display that had no new frame,
+each counted once), `periodMs` and `budgetMs` (the display's period), `waitMs` (spent waiting for the headset), `cpuMs`
+(from that wait to the frame handed back) and `gpuMs` where the GPU can be timed. The times are smoothed. While the
+profiler records (`perf.profile`, `docs/PERFORMANCE.md`), the wait is the zone `headset:wait` and a frame over the
+period is the over-budget entry `headset.frame`. The time from the pose to the display is not measured.
+
+With the dynamic resolution on (`render.dynamic_resolution`) a headset's budget replaces the window's target: 85% of
+the display's period where the GPU is timed (the rest is the runtime's), the period itself where only the time between
+frames is known. Only the eyes' scene is drawn smaller: the headset's images keep their size.
+
+The simulation keeps its own rate (`fixedHz`, 60 by default). While a headset is on, what moves is drawn between the
+last two steps even without `"render": {"interpolation": true}`, so that a display at 72, 90 or 120 Hz does not see
+some steps twice and others once (an `Interpolation` component set to `off` still opts an entity out). The head and the
+hands are drawn from the frame's own pose.
+
 ## Controllers and hands
 
 Grabbing, throwing, sockets, levers and buttons, teleport and the other ways of moving are components of their own:
