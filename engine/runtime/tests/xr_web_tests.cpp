@@ -12,6 +12,7 @@
 #include "fa/core/fs.h"
 #include "fa/platform/webxr.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/script/script.h"
 
 using namespace fa;
