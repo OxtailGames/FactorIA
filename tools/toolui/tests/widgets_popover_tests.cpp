@@ -121,6 +121,9 @@ TEST_CASE("sheet: along a side of the view, over it, closed by Escape or its X")
         CHECK(panel.x == (side == Side::Right ? view.x + view.w - panel.w : view.x));
         CHECK(panel.y == (side == Side::Below ? view.y + view.h - panel.h : view.y));
         CHECK(t.stage.at("settings/head/close").name == "Close");
+        const Rect title = t.stage.at("settings/head/title").rect, x = t.stage.at("settings/head/close").rect;
+        CHECK(title.x < x.x);  // one line: the title and its X at the end
+        CHECK(x.y < title.y + title.h);
         t.stage.click_on("other");  // what it does not cover keeps working
         t.show();
         CHECK(t.others == 1);

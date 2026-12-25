@@ -446,6 +446,39 @@ int run(const std::filesystem::path& out) {
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }
+    // What opens over the window: a menu, a drop-down, the search box, a popover with a sheet and a tooltip, a dialog.
+    constexpr const char* kScenes[] = {"menu", "dropdown", "search", "panels", "dialog"};
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const int factor : {1, 2}) {
+            for (int scene = 0; scene < 5; ++scene) {
+                const int width = toolui_gallery::kOverlaysWidth * factor;
+                const int height = toolui_gallery::kOverlaysHeight * factor;
+                Ui ui("overlays", strings);
+                ui.set_font(font);
+                toolui_gallery::OverlayScene overlay{toolui_gallery::OverlayScene::Scene(scene), {}};
+                for (int pass = 0; pass < toolui_gallery::kOverlayPasses; ++pass) {
+                    ui.next_frame(double(pass), {width, height, float(factor)});  // a second apart: tooltips come
+                    ui.begin({width, height, float(factor)}, theme);
+                    overlay.declare(ui);
+                    ui.end();
+                    overlay.drive(ui, pass);
+                }
+                if (!ui.errors().empty()) return fail("overlays", ui.errors()[0].to_string());
+                icons.begin_frame();
+                glyphs.begin_frame();
+                list.begin({width, height, float(factor)}, icons.white());
+                list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+                paint(ui, list, icons, glyphs, scratch);
+                if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+                if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+                if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+                list.resolve_pages([&](int page) { return glyphs.view(page); });
+                const std::string name = std::string("toolui_") + kScenes[scene] + (theme.dark ? "_dark_" : "_light_") +
+                                         std::to_string(factor) + "x.png";
+                if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
+            }
+        }
+    }
     glyphs.release(*painter);
     painter->destroy_texture(artTexture);
     painter->destroy_texture(frameTexture);

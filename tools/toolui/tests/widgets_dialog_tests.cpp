@@ -192,27 +192,31 @@ TEST_CASE("dialog: one at a time, the next after the answer, over it only when i
 }
 
 TEST_CASE("dialog: in a small window it stays inside, scrolls, and keeps its buttons") {
-    DialogStage t;
-    t.stage.width = 260;
-    t.stage.height = 160;
-    std::string text;
-    for (int i = 0; i < 40; ++i) text += "A long explanation that goes on. ";
-    t.dialogs.message("long", literal_text("Long"), literal_text(text));
-    t.show();
-    const Rect panel = t.stage.at("dialogs/long").rect;
-    CHECK(panel.x >= 0.0f);
-    CHECK(panel.y >= 0.0f);
-    CHECK(panel.x + panel.w <= 260.0f);
-    CHECK(panel.y + panel.h <= 160.0f);
-    const Rect ok = t.stage.at("dialogs/long/buttons/ok").rect;
-    CHECK(ok.y + ok.h <= panel.y + panel.h);
-    const Node& body = t.stage.at("dialogs/long/body");
-    CHECK(body.contentSize.y > body.rect.h);
-    t.show();
-    t.stage.focus("dialogs/long/body");
-    t.stage.press(UiKey::PageDown);
-    t.stage.frame();
-    CHECK(t.stage.ui.scroll_offset("test/dialogs/long/body").y > 0.0f);
+    for (const float scale : {1.0f, 1.25f, 1.5f, 2.0f}) {
+        DialogStage t;
+        t.stage.scale = scale;
+        t.stage.width = int(260 * scale);
+        t.stage.height = int(160 * scale);
+        std::string text;
+        for (int i = 0; i < 40; ++i) text += "A long explanation that goes on. ";
+        t.dialogs.message("long", literal_text("Long"), literal_text(text));
+        t.show();
+        const Rect panel = t.stage.at("dialogs/long").rect;
+        INFO("scale " << scale << ": panel " << describe(panel));
+        CHECK(panel.x >= 0.0f);
+        CHECK(panel.y >= 0.0f);
+        CHECK(panel.x + panel.w <= float(t.stage.width));
+        CHECK(panel.y + panel.h <= float(t.stage.height));
+        const Rect ok = t.stage.at("dialogs/long/buttons/ok").rect;
+        CHECK(ok.y + ok.h <= panel.y + panel.h);
+        const Node& body = t.stage.at("dialogs/long/body");
+        CHECK(body.contentSize.y > body.rect.h);
+        t.show();
+        t.stage.focus("dialogs/long/body");
+        t.stage.press(UiKey::PageDown);
+        t.stage.frame();
+        CHECK(t.stage.ui.scroll_offset("test/dialogs/long/body").y > 0.0f);
+    }
 }
 
 TEST_CASE("dialog: opened from a menu item") {

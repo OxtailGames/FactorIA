@@ -74,8 +74,9 @@ struct Painter {
         else if (on)
             fill = ColorRole::Pressed;
         list.rounded_rect(node.rect, r, color(fill));
-        // A light surface and a raised one are nearly the same: a thin line keeps the button's shape.
-        if (!theme.dark) list.border(node.rect, r, color(ColorRole::Line), line());
+        // A light surface and a raised one are nearly the same, and on a popup or a dialog the dark fill is the panel's
+        // own: a thin line keeps the button's shape.
+        if (!theme.dark || node.layer > 0) list.border(node.rect, r, color(ColorRole::Line), line());
     }
 
     void field(const Node& node, const Node& own) {

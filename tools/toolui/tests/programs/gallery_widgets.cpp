@@ -8,6 +8,7 @@
 #include "fa/toolui/widgets/basic.h"
 #include "fa/toolui/widgets/fields.h"
 #include "fa/toolui/widgets/layout.h"
+#include "fa/toolui/widgets/menus.h"
 
 namespace toolui_gallery {
 
@@ -168,6 +169,28 @@ void grid(Ui& ui) {
     field("empty", "Search", "", true, false);
     field("search", "Search", "tree", true, false);
     field("password", "Password", "secret", false, true);
+    const std::vector<DropOption> kinds{{.key = "rock", .name = literal_text("Rock")},
+                                        {.key = "long", .name = literal_text(kTooLong)}};
+    states(
+        ui, "drop", "Drop-down",
+        [&](const Cell& c) {
+            DropDownProps props;
+            props.name = literal_text("Kind");
+            props.options = kinds;
+            props.value = c.column == kLong ? "long" : c.column == kError ? "gone" : "rock";
+            props.enabled = c.enabled();
+            props.reason = c.reason();
+            props.layout.width = kCell;
+            drop_down(ui, "w", props);
+        },
+        "", true);
+    states(ui, "menuButton", "Menu button", [&](const Cell& c) {
+        MenuButtonProps props;
+        props.name = c.name("Add");
+        props.enabled = c.enabled();
+        props.reason = c.reason();
+        menu_button(ui, "w", props);
+    });
     ui.close();
 }
 
@@ -262,6 +285,123 @@ void widgets_page(Ui& ui) {
     areas(ui);
     ui.close();
     ui.close();
+}
+
+// ---- What opens over the window ----------------------------------------------------------------------------------------
+
+namespace {
+
+std::vector<menus::Item> scene_menu() {
+    std::vector<menus::Item> items{menus::action("New Scene", [] {}), menus::action("Open...", [] {}),
+                                   menus::action("Save", [] {}, false), menus::separator(),
+                                   menus::action("Show Grid", [] {}),
+                                   menus::submenu("Recent", {menus::action("level_one", [] {}),
+                                                             menus::action("level_two", [] {})})};
+    items[0].shortcut = "Mod+N";
+    items[0].icon = Icon::Add;
+    items[1].shortcut = "Mod+O";
+    items[2].shortcut = "Mod+S";
+    items[2].reason = "Nothing has changed";
+    items[4].checked = true;
+    return items;
+}
+
+void press_on(Ui& ui, const char* id) {
+    const Node* n = ui.find(id);
+    if (!n) return;
+    const float x = n->rect.x + n->rect.w * 0.5f, y = n->rect.y + n->rect.h * 0.5f;
+    ui.feed(InputEvent::move(x, y));
+    ui.feed(InputEvent::down(x, y));
+    ui.feed(InputEvent::up(x, y));
+}
+
+}  // namespace
+
+void OverlayScene::declare(Ui& ui) {
+    NodeDesc page = column_of(kAuto, Space::X12);
+    page.layout.paddingX = page.layout.paddingY = Space::X12;
+    ui.open("page", page);
+    const std::vector<DropOption> options{
+        {.key = "rock", .name = literal_text("Rock"), .group = literal_text("Nature"), .icon = Icon::Add},
+        {.key = "tree", .name = literal_text("Tree"), .group = literal_text("Nature")},
+        {.key = "lamp", .name = literal_text("Lamp"), .group = literal_text("Town")},
+        {.key = "bench", .name = literal_text("Bench"), .group = literal_text("Town"), .enabled = false,
+         .reason = literal_text("No picture yet")},
+    };
+    const Text actions = literal_text("Actions"), files = literal_text("Files");
+    const std::vector<SearchEntry> entries{
+        {.key = "save", .name = literal_text("Save"), .section = actions, .shortcut = "Cmd+S", .icon = Icon::Save},
+        {.key = "save_as", .name = literal_text("Save As..."), .section = actions},
+        {.key = "sand", .name = literal_text("sand.png"), .section = files,
+         .detail = literal_text("assets/textures")},
+    };
+    ui.open("tools", row_of());
+    button(ui, "camera", {.name = literal_text("Camera"), .tooltip = literal_text("How the scene is looked at."),
+                          .layout = {}});
+    DropDownProps drop;
+    drop.name = literal_text("Object");
+    drop.options = options;
+    drop.value = "tree";
+    drop.allowNone = true;
+    drop.layout.width = 200.0f;
+    drop_down(ui, "object", drop);
+    SearchBoxProps search;
+    search.name = literal_text("Search");
+    search.entries = entries;
+    search.layout.width = 220.0f;
+    search_box(ui, "search", search);
+    ui.close();
+    NodeDesc view = column_of(kAuto);
+    view.layout.height = kOverlaysHeight - 90;
+    view.layout.alignSelf = Align::Stretch;
+    view.input.foreign = true;
+    view.decor.skin = Skin::Field;
+    ui.leaf("view", view);
+    ui.close();
+
+    if (scene == Scene::Menu) {
+        PopupMenuProps menu;
+        menu.name = literal_text("File");
+        menu.items = scene_menu();
+        menu.where.rect = fa::Rect{40 * ui.scale(), 60 * ui.scale(), 0, 0};
+        menu.keyboard = true;
+        popup_menu(ui, "menu", menu);
+    }
+    if (scene == Scene::Panels) {
+        popover(ui, "options", {.name = literal_text("Camera"), .anchor = "overlays/page/tools/camera", .layout = {}},
+                [&] {
+                    checkbox(ui, "grid", {.name = literal_text("Grid"), .value = CheckState::On});
+                    checkbox(ui, "fog", {.name = literal_text("Fog")});
+                });
+        sheet(ui, "settings", {.name = literal_text("Scene settings"), .over = "overlays/page/view"}, [&] {
+            checkbox(ui, "shadows", {.name = literal_text("Shadows"), .value = CheckState::On});
+            button(ui, "bake", {.name = literal_text("Bake lights"),
+                                .shortcut = Shortcut{UiKey::F5},
+                                .tooltip = literal_text("Computes the light of the level once, ahead of the game.")});
+        });
+    }
+    dialogs.declare(ui);
+    tooltip_layer(ui);
+}
+
+void OverlayScene::drive(Ui& ui, int pass) {
+    if (pass == 0) {
+        if (scene == Scene::DropDown) press_on(ui, "overlays/page/tools/object");
+        if (scene == Scene::Search) {
+            press_on(ui, "overlays/page/tools/search");
+            ui.feed(InputEvent::typed("sa"));
+        }
+        if (scene == Scene::Dialog)
+            dialogs.confirm("delete", literal_text("Delete level_one?"),
+                            literal_text("Its file is moved to the trash. Scenes that open it will not find it."),
+                            literal_text("Delete"), [](bool) {}, true);
+    }
+    if (scene == Scene::Menu && pass >= 1 && pass <= 4)  // down to the submenu, and into it
+        ui.feed(InputEvent::key_down(pass == 4 ? UiKey::Right : UiKey::Down));
+    if (scene == Scene::Panels && pass == 2) {
+        const Node* n = ui.find("overlays/settings/body/bake");
+        if (n) ui.feed(InputEvent::move(n->rect.x + n->rect.w * 0.5f, n->rect.y + n->rect.h * 0.5f));
+    }
 }
 
 }  // namespace toolui_gallery

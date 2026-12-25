@@ -94,7 +94,7 @@ PopoverResult sheet_begin(Ui& ui, std::string_view key, const SheetProps& props)
     head.paddingX = Space::X8;
     head.gap = Space::X8;
     head.shrink = 0.0f;
-    ui.column("head", head);
+    ui.row("head", head);
     TextLook look;
     look.font = FontStep::Strong;
     Layout grow;
