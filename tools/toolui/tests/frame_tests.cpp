@@ -51,6 +51,7 @@ TEST_CASE("toolui frame: an idle interface builds and draws nothing") {
     CHECK(loop.draws == 0);
     CHECK_FALSE(need.build);
     CHECK_FALSE(need.draw);
+    CHECK_FALSE(need.work);
     CHECK_FALSE(need.animate);
     CHECK(need.wakeIn < 0);
 
@@ -76,7 +77,9 @@ TEST_CASE("toolui frame: what changes asks for a build") {
     loop.w.ui.set_wake([&] { ++woken; });
     loop.w.ui.invalidate();
     CHECK(woken == 1);
-    CHECK(loop.tick().build);
+    const FrameNeed changed = loop.tick();
+    CHECK(changed.build);
+    CHECK(changed.work);
     CHECK_FALSE(loop.tick().build);
 
     loop.w.width = 900;
@@ -143,7 +146,10 @@ TEST_CASE("toolui frame: animations run for a moment and stop; reduced motion ha
     loop.w.ui.invalidate();
     FrameNeed need = loop.tick();
     CHECK(value == 0.0f);
+    CHECK(need.work);
     need = loop.tick(0.1);
+    CHECK(need.build);
+    CHECK_FALSE(need.work);  // an animation alone keeps the hidden-window limit
     CHECK(need.animate);
     CHECK(need.wakeIn == 0.0);
     CHECK(value > 0.5f);
@@ -176,7 +182,7 @@ TEST_CASE("toolui frame: the caret blinks by the timer, draws only, and rests af
     CHECK(need.wakeIn <= 0.53);
     loop.draws = 0;
     // Five seconds in frames of 10 ms: a draw per change of the caret, no build.
-    for (int i = 0; i < 500; ++i) loop.tick(0.01);
+    for (int i = 0; i < 500; ++i) CHECK_FALSE(loop.tick(0.01).work);
     CHECK(loop.builds == 0);
     CHECK(loop.draws >= 8);
     CHECK(loop.draws <= 10);
@@ -204,7 +210,11 @@ TEST_CASE("toolui frame: a live view is drawn every frame without a build") {
     };
     loop.tick();
     loop.settle();
-    for (int i = 0; i < 30; ++i) loop.tick();
+    for (int i = 0; i < 30; ++i) {
+        const FrameNeed need = loop.tick();
+        CHECK(need.animate);
+        CHECK_FALSE(need.work);
+    }
     CHECK(loop.draws == 30);
     CHECK(loop.builds == 0);
 }

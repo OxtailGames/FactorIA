@@ -45,6 +45,10 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
 
 // A point of the node where the pointer would act on it and on nothing else.
 Result<Vec2> reach(const Ui& ui, const Node& node) {
+    const NodeIndex index = NodeIndex(&node - ui.nodes().data());
+    if (const NodeIndex dialog = ui.blocking_modal(index); dialog != kNoNode)
+        return cannot(ui, node.id, "the dialog '" + std::string(ui.node(dialog).id) + "' is open",
+                      "Answer it or close it first: only what is in it can be used.");
     if (!node.enabled)
         return cannot(ui, node.id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),
                       "Do first what turns it on.");
@@ -56,7 +60,6 @@ Result<Vec2> reach(const Ui& ui, const Node& node) {
     // The middle first, then towards the corners and the sides: a tab is pressed beside its close button.
     static constexpr float kAt[][2] = {{0.5f, 0.5f}, {0.1f, 0.5f}, {0.9f, 0.5f}, {0.5f, 0.1f}, {0.5f, 0.9f},
                                        {0.1f, 0.1f}, {0.9f, 0.1f}, {0.1f, 0.9f}, {0.9f, 0.9f}};
-    const NodeIndex index = NodeIndex(&node - ui.nodes().data());
     for (const auto& at : kAt) {
         const Vec2 p{std::floor(x0 + w * at[0]), std::floor(y0 + h * at[1])};
         if (ui.target_at(p.x, p.y) != index) continue;
@@ -139,13 +142,14 @@ Result<void> registry_scroll_to(Ui& ui, std::string_view id) {
     const Result<const Node*> found = usable(ui, id);
     if (!found) return found.error();
     const Node& node = *found.value();
-    bool inArea = false;
-    for (NodeIndex p = node.parent; p != kNoNode && !inArea; p = ui.node(p).parent)
-        inArea = ui.node(p).layout.scroll != ScrollAxis::None;
-    if (!inArea && !node.visible())
-        return cannot(ui, id, "it is out of sight and no scroll area holds it", "Make the window bigger.");
-    ui.scroll_into_view(node.id);
-    return {};
+    NodeIndex clips = kNoNode;
+    ui.scroll_into_view(node.id, &clips);
+    if (clips == kNoNode) return {};
+    if (&ui.node(clips) == &node)
+        return cannot(ui, id, "it has no size", "Make the window bigger, or the containers around it.");
+    const std::string by(ui.node(clips).id);
+    return cannot(ui, id, "no scrolling shows it: '" + by + "' cuts it off",
+                  "Make the window bigger, or that container scroll.");
 }
 
 Json registry_node(const Node& node) {

@@ -70,9 +70,10 @@ FrameNeed Ui::next_frame(double now, const DrawSize& frame) {
     FrameNeed need;
     const bool resized =
         frame.width != io.frame.width || frame.height != io.frame.height || frame.scale != io.frame.scale;
+    need.work = build_ == 0 || io.dirty.load() || io.again || resized || io.now >= io.wakeAt ||
+                strings_.generation() != io.stringsGeneration;
     need.animate = io.animating;
-    need.build = build_ == 0 || io.dirty.load() || io.again || resized || io.animating || io.now >= io.wakeAt ||
-                 strings_.generation() != io.stringsGeneration;
+    need.build = need.work || io.animating;
     need.draw = need.build || io.hasLive;
     if (io.hasLive) need.animate = true;
 

@@ -114,7 +114,11 @@ TEST_CASE("toolui actions: what a person cannot do, they refuse and say why") {
     panel.cover = false;
     panel.dialog = true;
     w.build(panel);
-    CHECK(why(registry_press(w.ui, "test/panel/save")).find("test/panel/save") != std::string::npos);
+    CHECK(why(registry_press(w.ui, "test/panel/save")).find("the dialog 'test/dialog' is open") != std::string::npos);
+    CHECK(why(registry_type(w.ui, "test/panel/name", "x")).find("the dialog 'test/dialog' is open") !=
+          std::string::npos);
+    CHECK(why(registry_set(w.ui, "test/panel/name", "x")).find("the dialog 'test/dialog' is open") !=
+          std::string::npos);
     CHECK_FALSE(registry_press(w.ui, "test/panel/save"));
     CHECK(w.ui.response("test/panel/save").clicks == 0);
     CHECK(registry_press(w.ui, "test/dialog/ok"));
@@ -155,4 +159,52 @@ TEST_CASE("toolui actions: a tab is pressed beside what is on it, and not while 
     w.build(declare);
     w.ui.feed(InputEvent::down(5, 5));
     CHECK(why(registry_press(w.ui, "test/tab")).find("held down") != std::string::npos);
+}
+
+TEST_CASE("toolui actions: scrolling to what would stay out of sight is an error that says what cuts it off") {
+    Window w;
+    const auto out_of_window = [](Ui& ui) {
+        ui.column("panel", sized(100, 900));
+        ui.leaf("gap", box(100, 700));
+        ui.scroll("list", sized(100, 40));
+        ui.leaf("row", button());
+        ui.close();
+        ui.close();
+    };
+    w.build(out_of_window);
+    Result<void> r = registry_scroll_to(w.ui, "test/panel/list/row");
+    REQUIRE_FALSE(r);
+    CHECK(r.error().message.find("'test' cuts it off") != std::string::npos);
+
+    const auto clipped_box = [](Ui& ui) {
+        ui.scroll("area", sized(100, 100));
+        ui.column("frame", sized(100, 20));
+        ui.leaf("first", button());
+        ui.leaf("second", button());
+        ui.close();
+        ui.close();
+    };
+    w.build(clipped_box);
+    CHECK(registry_scroll_to(w.ui, "test/area/frame/first"));
+    r = registry_scroll_to(w.ui, "test/area/frame/second");
+    REQUIRE_FALSE(r);
+    CHECK(r.error().message.find("'test/area/frame' cuts it off") != std::string::npos);
+
+    // An overlay declared in a scroll area is not moved by it.
+    const auto popup = [](Ui& ui) {
+        ui.scroll("area", sized(100, 100));
+        NodeDesc d = box(100, 20);
+        d.overlay = Overlay{};
+        d.overlay->rect = Rect{300, 300, 0, 0};
+        ui.open("popup", d);
+        ui.leaf("first", button());
+        ui.leaf("second", button());
+        ui.close();
+        ui.close();
+    };
+    w.build(popup);
+    CHECK(registry_scroll_to(w.ui, "test/area/popup/first"));
+    r = registry_scroll_to(w.ui, "test/area/popup/second");
+    REQUIRE_FALSE(r);
+    CHECK(r.error().message.find("'test/area/popup' cuts it off") != std::string::npos);
 }

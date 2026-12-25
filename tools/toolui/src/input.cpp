@@ -92,6 +92,17 @@ bool Ui::allowed(NodeIndex node, NodeIndex modal) const {
     return nodes_[node].layer > 0 && nodes_[node].order != kNotPainted && nodes_[node].order > nodes_[modal].order;
 }
 
+NodeIndex Ui::blocking_modal(NodeIndex node) const {
+    if (building_ || node >= count_) return kNoNode;
+    const NodeIndex modal = top_modal();
+    return allowed(node, modal) ? kNoNode : modal;
+}
+
+bool Ui::focus_blocked() const {
+    const Node* n = focus_.empty() ? nullptr : find(focus_);
+    return n && blocking_modal(NodeIndex(n - nodes_.data())) != kNoNode;
+}
+
 bool Ui::can_focus(NodeIndex i, NodeIndex modal) const {
     const Node& n = nodes_[i];
     if (!(n.input.focus || n.input.text || n.input.foreign)) return false;
@@ -141,6 +152,17 @@ void Ui::end_composition() {
     io_->again = true;
 }
 
+// Leaving a field keeps what was being composed in it, as a native field does: it is typed there, and the platform is
+// told to forget its composition.
+void Ui::confirm_composition() {
+    InputState& io = *io_;
+    if (io.composition.text.empty()) return;
+    const Node* n = find(focus_);
+    if (n && n->shown && n->enabled && n->input.text)
+        deliver(InputEvent::commit(io.composition.text, io.now), FieldInput::Kind::Commit);
+    end_composition();
+}
+
 NodeIndex Ui::group_of(NodeIndex node) const {
     for (NodeIndex p = nodes_[node].parent; p != kNoNode; p = nodes_[p].parent)
         if (nodes_[p].input.group != FocusGroup::None) return p;
@@ -154,7 +176,7 @@ void Ui::move_focus(const std::string& id, bool byKeyboard) {
         io.focusVisible = byKeyboard;
         return;
     }
-    end_composition();
+    confirm_composition();
     if (!focus_.empty()) {
         io.pending[focus_].focusLost = true;
         std::erase(io.history, focus_);
@@ -175,7 +197,19 @@ void Ui::move_focus(const std::string& id, bool byKeyboard) {
     }
 }
 
-void Ui::set_focus(std::string_view id) { move_focus(std::string(id), io_->focusVisible); }
+void Ui::set_focus(std::string_view id) {
+    InputState& io = *io_;
+    if (building_) {
+        // Whether it may go there is only known once everything is declared: end_input() decides.
+        if (!io.codeFocus) io.focusBefore = focus_;
+        io.codeFocus = true;
+        focus_ = id;
+        return;
+    }
+    const Node* n = find(id);
+    if (n && blocking_modal(NodeIndex(n - nodes_.data())) != kNoNode) return;
+    move_focus(std::string(id), io.focusVisible);
+}
 
 void Ui::move_hot(const std::string& id) {
     if (id == hot_) return;
@@ -208,6 +242,16 @@ void Ui::begin_input() {
 void Ui::end_input() {
     InputState& io = *io_;
     io.current.clear();
+
+    // What set_focus() asked for. Refused, it changes nothing: a build that asks every time must come to rest.
+    if (std::exchange(io.codeFocus, false)) {
+        const std::string to = std::exchange(focus_, std::move(io.focusBefore));
+        const NodeIndex over = top_modal();
+        const Node* n = find(to.empty() ? focus_ : to);
+        const bool inReach = n && n->shown && allowed(NodeIndex(n - nodes_.data()), over);
+        // A dialog keeps the keyboard it has: taking it away would only have it taken again.
+        if (to.empty() ? over == kNoNode || !inReach : inReach) move_focus(to, io.focusVisible);
+    }
 
     // An edit whose node is gone would leave the host's Undo step open.
     for (auto it = io.edits.begin(); it != io.edits.end();) {
@@ -266,14 +310,17 @@ void Ui::end_input() {
     if (const Node* n = focus_.empty() ? nullptr : find(focus_)) {
         const NodeIndex group = group_of(NodeIndex(n - nodes_.data()));
         if (group != kNoNode) state<GroupMemory>(nodes_[group].id).last = focus_;
-        if (!(n->input.text && n->enabled)) end_composition();
+        if (!(n->input.text && n->enabled))
+            end_composition();
+        else if (!allowed(NodeIndex(n - nodes_.data()), modal))
+            confirm_composition();  // a dialog with nothing to focus came over the field
     }
 
     // What is under the pointer may have moved.
     if (io.pointerKnown) {
         const NodeIndex target = target_at(io.pointer.x, io.pointer.y);
         std::string id = target == kNoNode ? std::string() : std::string(nodes_[target].id);
-        if (io.captured && id != io.capture) id.clear();
+        if (io.captured && (id != io.capture || io.panning)) id.clear();
         move_hot(id);
     }
 
@@ -372,7 +419,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             out.host = true;
             out.owner = io.capture;
         }
-        out.used = io.captured;
+        out.used = io.captured && io.pressUsed;
         release(true);
         io.pointerKnown = false;
         move_hot({});
@@ -409,7 +456,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
     if (event.type == EventType::PointerDown) {
         io.blinkFrom = io.now;
         if (io.captured) {  // a second button while one is held
-            out.used = true;
+            out.used = io.pressUsed;
             if (io.captureForeign) {
                 out.host = true;
                 out.owner = io.capture;
@@ -429,10 +476,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         bool swallowed = false;
         outside_press(hit, swallowed);
         if (swallowed || blocked) {
-            out.used = true;
+            out.used = io.pressUsed = true;
             return;
         }
-        out.used = ours;
+        out.used = io.pressUsed = ours;
         if (io.touch) {
             for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
                 if (nodes_[i].layout.scroll != ScrollAxis::None &&
@@ -450,7 +497,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             move_focus(id, false);
             out.host = true;
             out.owner = id;
-            out.used = true;
+            out.used = io.pressUsed = true;
             io.foreignHover = id;
             return;
         }
@@ -458,9 +505,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         if (target == kNoNode || nodes_[target].enabled) {
             NodeIndex f = hit;
             while (f != kNoNode && !can_focus(f, modal)) f = nodes_[f].overlay ? kNoNode : nodes_[f].parent;
-            if (f != kNoNode)
+            if (f != kNoNode) {
+                if (nodes_[f].id == focus_) confirm_composition();  // a click inside the field ends it too
                 move_focus(std::string(nodes_[f].id), false);
-            else if (hit != kNoNode)
+            } else if (hit != kNoNode)
                 move_focus({}, false);
         }
         if (target == kNoNode || !nodes_[target].enabled) return;
@@ -494,7 +542,7 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             if (target != kNoNode && nodes_[target].input.motion) io.again = true;
             return;
         }
-        out.used = true;
+        out.used = io.pressUsed;
         if (io.captureForeign) {
             out.host = true;
             out.owner = io.capture;
@@ -535,14 +583,14 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
 
     // PointerUp
     if (!io.captured || event.button != io.button) {
-        out.used = ours || io.captured;
+        out.used = io.captured ? io.pressUsed : ours;
         if (foreign && !io.captured) {
             out.host = true;
             out.owner = id;
         }
         return;
     }
-    out.used = !io.capture.empty() || ours;
+    out.used = io.pressUsed;
     if (io.captureForeign) {
         out.host = true;
         out.owner = io.capture;
@@ -633,17 +681,31 @@ void Ui::wheel_event(const InputEvent& event, InputResult& out) {
     }
 }
 
-bool Ui::scroll_into_view(std::string_view id) {
+bool Ui::scroll_into_view(std::string_view id, NodeIndex* clippedBy) {
     const Node* found = find(id);
     if (building_ || !found || !found->shown) return false;
+    const NodeIndex self = NodeIndex(found - nodes_.data());
     Rect r = found->rect;
-    for (NodeIndex i = NodeIndex(found - nodes_.data()); i != 0 && !nodes_[i].overlay; i = nodes_[i].parent) {
+    Rect seen = r;  // what the containers leave of it, where they will be
+    NodeIndex clips = r.w > 0.0f && r.h > 0.0f ? kNoNode : self;
+    const auto cut = [&](NodeIndex by) {
+        const Rect& a = nodes_[by].rect;
+        const float x = std::max(seen.x, a.x), y = std::max(seen.y, a.y);
+        const float w = std::min(seen.x + seen.w, a.x + a.w) - x, h = std::min(seen.y + seen.h, a.y + a.h) - y;
+        seen = {x, y, std::max(0.0f, w), std::max(0.0f, h)};
+        if (clips == kNoNode && (seen.w <= 0.0f || seen.h <= 0.0f)) clips = by;
+    };
+    NodeIndex i = self;
+    for (; i != 0 && !nodes_[i].overlay; i = nodes_[i].parent) {
         const NodeIndex p = nodes_[i].parent;
         const Node& area = nodes_[p];
-        if (area.layout.scroll == ScrollAxis::None) continue;
+        if (area.layout.scroll == ScrollAxis::None) {
+            cut(p);
+            continue;
+        }
         Entry& entry = *entries_[p];
-        const auto axis = [&](float& offset, float& start, float length, float areaStart, float areaLength,
-                              float content) {
+        const auto axis = [&](float& offset, float& start, float& seenStart, float length, float areaStart,
+                              float areaLength, float content) {
             float by = 0.0f;
             if (start < areaStart)
                 by = start - areaStart;
@@ -655,11 +717,15 @@ bool Ui::scroll_into_view(std::string_view id) {
             if (to == at) return;
             offset = to;
             start -= (to - at) * scale_;
+            seenStart -= (to - at) * scale_;
             io_->again = true;
         };
-        axis(entry.scroll.x, r.x, r.w, area.rect.x, area.rect.w, area.contentSize.x);
-        axis(entry.scroll.y, r.y, r.h, area.rect.y, area.rect.h, area.contentSize.y);
+        axis(entry.scroll.x, r.x, seen.x, r.w, area.rect.x, area.rect.w, area.contentSize.x);
+        axis(entry.scroll.y, r.y, seen.y, r.h, area.rect.y, area.rect.h, area.contentSize.y);
+        cut(p);
     }
+    if (i != 0) cut(0);  // an overlay is cut by the window only
+    if (clippedBy) *clippedBy = clips;
     return true;
 }
 
@@ -792,13 +858,14 @@ bool Ui::run_shortcut(const InputEvent& event, NodeIndex focused) {
     return true;
 }
 
-bool Ui::dismiss_top() {
+bool Ui::dismiss_top(NodeIndex above) {
     const NodeIndex modal = top_modal();
     NodeIndex top = kNoNode;
     for (std::size_t k = 0; k < count_; ++k) {
         const NodeIndex i = NodeIndex(k);
         const Node& n = nodes_[i];
         if (n.input.dismiss == Dismiss::None || !n.shown || n.order == kNotPainted || !allowed(i, modal)) continue;
+        if (above != kNoNode && (n.layer == 0 || n.order <= nodes_[above].order)) continue;
         if (top == kNoNode || n.order > nodes_[top].order) top = i;
     }
     if (top == kNoNode) return false;
@@ -815,6 +882,10 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     const bool foreign = n && n->input.foreign;
     if (event.type == EventType::KeyUp) {
         if (foreign) {
+            if (event.key == UiKey::Escape && std::exchange(io.escapeTaken, false)) {
+                out.used = true;
+                return;
+            }
             out.used = out.host = true;
             out.owner = focus_;
         }
@@ -825,11 +896,22 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     const bool mac = io.settings.mac;
     const bool plain = (held & (mods::kCtrl | mods::kAlt | mods::kSuper)) == 0;
     const bool typing = n && n->input.text && n->enabled;
-    if (typing && !io.composition.text.empty()) {  // the input method has the keys
+    // The input method has the keys, but for Tab, which leaves the field and confirms what was composed.
+    const bool leaves = key == UiKey::Tab && plain && n && !n->input.tabs;
+    if (typing && !io.composition.text.empty() && !leaves) {
         out.used = true;
         return;
     }
     if (foreign) {
+        // A popup or a menu over the owner closes first, and that Escape is not the owner's.
+        if (key == UiKey::Escape && held == 0) {
+            if (dismiss_top(f) || (event.repeat && io.escapeTaken)) {
+                io.escapeTaken = true;
+                out.used = true;
+                return;
+            }
+            io.escapeTaken = false;
+        }
         // The shortcuts of the interface stay: those with the platform's modifier, unless the owner is typing.
         if ((held & (mac ? mods::kSuper : mods::kCtrl)) && (!n->input.text || passes_text(key, held, mac)) &&
             run_shortcut(event, f)) {
@@ -854,12 +936,12 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             release(true);
             io.captured = true;  // the button is still down: its release is used up
             out.used = true;
-        } else if (n && editing(focus_)) {
+        } else if (n && n->enabled && editing(focus_)) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
         } else if (dismiss_top()) {
             out.used = true;
-        } else if (n) {
+        } else if (n && n->enabled) {
             deliver(event, FieldInput::Kind::Key);
             out.used = n->input.text;
         }
@@ -907,7 +989,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
         out.used = true;
         return;
     }
-    if (n) deliver(event, FieldInput::Kind::Key);
+    if (n && n->enabled) deliver(event, FieldInput::Kind::Key);
 }
 
 void Ui::text_event(const InputEvent& event, InputResult& out) {
@@ -999,7 +1081,7 @@ Response Ui::response(NodeIndex node) const { return node < count_ ? response(no
 
 std::string Ui::keyboard_owner() const {
     const auto it = retained_.find(focus_);
-    return it != retained_.end() && it->second.foreign ? focus_ : std::string();
+    return it != retained_.end() && it->second.foreign && !focus_blocked() ? focus_ : std::string();
 }
 
 bool Ui::focus_visible() const { return io_->focusVisible && !focus_.empty(); }
@@ -1008,7 +1090,7 @@ TextInputState Ui::text_input() const {
     TextInputState out;
     out.cancels = io_->cancels;
     const Node* n = focus_.empty() ? nullptr : find(focus_);
-    if (!io_->windowFocused || !n || !n->shown || !n->enabled || !n->input.text) return out;
+    if (!io_->windowFocused || !n || !n->shown || !n->enabled || !n->input.text || focus_blocked()) return out;
     out.wanted = true;
     out.id = focus_;
     out.caret = io_->caretRect;

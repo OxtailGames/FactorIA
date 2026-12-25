@@ -295,3 +295,162 @@ TEST_CASE("toolui keyboard: the menu key and Shift+F10 ask for the menu; a slide
     CHECK(key(w, UiKey::F10, mods::kShift).used);
     CHECK(w.ui.response("test/group/slider").context);
 }
+
+TEST_CASE("toolui keyboard: a dialog with nothing to focus holds back the node behind it") {
+    Window w;
+    bool dialog = false;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("name", field());
+        NodeDesc game = box(100, 100);
+        game.input.foreign = true;
+        ui.leaf("game", game);
+        if (dialog) {
+            NodeDesc d = box(200, 40);
+            d.overlay = Overlay{};
+            d.overlay->side = Side::Center;
+            d.input.modal = true;
+            ui.open("dialog", d);
+            ui.close();
+        }
+    };
+    double time = 0.0;
+    const auto frame = [&] { return w.ui.next_frame(time += 0.01, {w.width, w.height, w.scale}); };
+    w.build(declare);
+    click(w, "name");
+    w.build(declare);
+    w.ui.feed(InputEvent::composition("ni", 1));
+    dialog = true;
+    w.build(declare);
+    CHECK(w.ui.composition().text.empty());
+    REQUIRE(w.ui.response("test/name").input.size() == 1);
+    CHECK(w.ui.response("test/name").input[0].kind == FieldInput::Kind::Commit);
+    w.build(declare);
+    w.build(declare);
+    CHECK(w.ui.focus() == "test/name");  // kept, to go on once the dialog is gone
+    CHECK_FALSE(w.ui.text_input().wanted);
+    CHECK_FALSE(w.ui.feed(InputEvent::typed("x")).used);
+    CHECK(w.ui.response("test/name").input.empty());
+    CHECK(frame().wakeIn < 0);  // no caret to blink
+    dialog = false;
+    w.build(declare);
+    CHECK(w.ui.text_input().wanted);
+
+    click(w, "game", 1.0);
+    w.build(declare);
+    CHECK(w.ui.keyboard_owner() == "test/game");
+    dialog = true;
+    w.build(declare);
+    CHECK(w.ui.keyboard_owner().empty());
+    CHECK_FALSE(key(w, UiKey::W).host);
+    dialog = false;
+    w.build(declare);
+    CHECK(w.ui.keyboard_owner() == "test/game");
+}
+
+TEST_CASE("toolui keyboard: set_focus behind a dialog is ignored and the window comes to rest") {
+    Window w;
+    bool dialog = true;
+    std::string ask = "test/name";
+    const auto declare = [&](Ui& ui) {
+        ui.set_focus(ask);
+        ui.leaf("name", field());
+        if (dialog) {
+            NodeDesc d;
+            d.overlay = Overlay{};
+            d.overlay->side = Side::Center;
+            d.input.modal = true;
+            ui.open("dialog", d);
+            ui.leaf("ok", button());
+            ui.close();
+        }
+    };
+    const auto rests = [&] {
+        for (int i = 0; i < 3; ++i) w.build(declare);
+        return !w.ui.next_frame(0.0, {w.width, w.height, w.scale}).build;
+    };
+    for (const char* id : {"test/name", "", "test/nothing"}) {
+        ask = id;
+        CAPTURE(ask);
+        CHECK(rests());
+        CHECK(w.ui.focus() == "test/dialog/ok");
+    }
+    w.ui.set_focus("test/name");  // nor between two builds
+    CHECK(w.ui.focus() == "test/dialog/ok");
+    CHECK_FALSE(w.ui.response("test/name").focusGained);
+    dialog = false;
+    ask = "test/name";
+    CHECK(rests());
+    CHECK(w.ui.focus() == "test/name");
+    CHECK(w.at("name").focused);
+}
+
+TEST_CASE("toolui keyboard: Escape closes a popup over a foreign owner before the owner gets one") {
+    Window w;
+    bool popup = false;
+    const auto declare = [&](Ui& ui) {
+        NodeDesc game = box(200, 100);
+        game.input.foreign = true;
+        ui.leaf("game", game);
+        if (popup) {
+            NodeDesc d = box(100, 40);
+            d.overlay = Overlay{};
+            d.overlay->rect = Rect{300, 300, 0, 0};
+            d.input.dismiss = Dismiss::Outside;
+            ui.open("popup", d);
+            ui.close();
+        }
+    };
+    w.build(declare);
+    click(w, "game");
+    popup = true;
+    w.build(declare);
+    InputResult r = key(w, UiKey::Escape);
+    CHECK(r.used);
+    CHECK_FALSE(r.host);
+    CHECK(w.ui.response("test/popup").dismissed);
+    popup = false;
+    w.build(declare);
+    // Held down: its repeats and its release are not the owner's either.
+    r = w.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true));
+    CHECK(r.used);
+    CHECK_FALSE(r.host);
+    r = w.ui.feed(InputEvent::key_up(UiKey::Escape));
+    CHECK(r.used);
+    CHECK_FALSE(r.host);
+    CHECK(key(w, UiKey::Escape).host);
+    CHECK(w.ui.feed(InputEvent::key_up(UiKey::Escape)).host);
+
+    // What the owner is inside of is not over it.
+    Window inside;
+    const auto dialog = [](Ui& ui) {
+        NodeDesc d = box(300, 200);
+        d.overlay = Overlay{};
+        d.overlay->side = Side::Center;
+        d.input.dismiss = Dismiss::Escape;
+        ui.open("dialog", d);
+        NodeDesc game = box(200, 100);
+        game.input.foreign = true;
+        ui.leaf("game", game);
+        ui.close();
+    };
+    inside.build(dialog);
+    click(inside, "dialog/game");
+    CHECK(key(inside, UiKey::Escape).host);
+}
+
+TEST_CASE("toolui keyboard: a node that was turned off gets no keys") {
+    Window w;
+    bool on = true;
+    const auto declare = [&](Ui& ui) {
+        NodeDesc d = field();
+        d.enabled = on;
+        ui.leaf("name", d);
+    };
+    w.build(declare);
+    click(w, "name");
+    on = false;
+    w.build(declare);
+    CHECK(w.ui.focus() == "test/name");
+    for (const UiKey k : {UiKey::Escape, UiKey::Left, UiKey::A, UiKey::Delete}) CHECK_FALSE(key(w, k).used);
+    CHECK(w.ui.response("test/name").input.empty());
+}

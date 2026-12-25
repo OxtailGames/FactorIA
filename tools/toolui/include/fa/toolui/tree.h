@@ -231,7 +231,8 @@ public:
     Vec2 scroll_offset(std::string_view id) const;
 
     // Which node the keyboard is on, the pointer is over and is held: set by the input handling, read in the flags.
-    // set_focus() moves the keyboard from code: the node may be declared later in the build in progress.
+    // set_focus() moves the keyboard from code: the node may be declared later in the build in progress. A node behind a
+    // dialog does not get it, and during a build neither does one that the build ends up not declaring.
     void set_focus(std::string_view id);
     void set_hot(std::string_view id) { hot_ = id; }
     void set_pressed(std::string_view id) { pressed_ = id; }
@@ -255,6 +256,9 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // The dialog that keeps a node out of reach: the top-most modal the node is neither inside of nor drawn above.
+    // kNoNode: none, or a build is in progress.
+    NodeIndex blocking_modal(NodeIndex node) const;
     // What a press on `hit` closes (its `dismiss` is Outside or Swallow), the top-most first.
     std::vector<NodeIndex> closed_by_press(NodeIndex hit) const;
     // The next press is a gesture of its own: no double click with the one before.
@@ -264,8 +268,9 @@ public:
     // Of the node that has the keyboard: where its caret is, pixels of the framebuffer (the input method's window).
     void set_caret_rect(const Rect& rect);
     Composition composition() const;  // of the node that has the keyboard; empty when there is none
-    // Scrolls the areas around a node until it can be seen. False: no such node.
-    bool scroll_into_view(std::string_view id);
+    // Scrolls the areas around a node until it can be seen. False: no such node. `clippedBy`, when given, is the node that
+    // will still cut all of it off after the next build (itself: it has no size; kNoNode: it will be seen).
+    bool scroll_into_view(std::string_view id, NodeIndex* clippedBy = nullptr);
 
     // ---- When to build and draw (frame.cpp) -------------------------------------------------------------------------------
     // What the window shows has changed: build it again. Any thread; calls the wake-up callback.
@@ -346,13 +351,15 @@ private:
     void release(bool cancelled);
     void deliver(const InputEvent& event, FieldInput::Kind kind);
     NodeIndex focused_node() const;
-    void end_composition();
+    void end_composition();      // drops it
+    void confirm_composition();  // types it into the field that has the keyboard, then ends it
+    bool focus_blocked() const;  // the node with the keyboard is behind a dialog
     void outside_press(NodeIndex hit, bool& swallowed);
     NodeIndex group_of(NodeIndex node) const;
     bool cycle_focus(bool back);
     bool group_key(NodeIndex focused, UiKey key);
     bool run_shortcut(const InputEvent& event, NodeIndex focused);
-    bool dismiss_top();
+    bool dismiss_top(NodeIndex above = kNoNode);  // `above`: only an overlay drawn over that node
     NodeIndex top_at(Vec2 point) const;
     NodeIndex target_of(NodeIndex hit) const;
     NodeIndex top_modal() const;

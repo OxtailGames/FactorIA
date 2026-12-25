@@ -56,11 +56,20 @@ Spec random_spec(Dice& dice, int depth, int& budget) {
     in.passThrough = dice.one_in(20);
     in.shortcutScope = dice.one_in(10);
     if (dice.one_in(10)) in.group = FocusGroup(1 + dice.roll(3));
-    if (dice.one_in(10)) in.shortcut = Shortcut{dice.one_in(2) ? UiKey::A : UiKey::Delete, dice.one_in(2), 0};
+    // One draw of the dice per statement: the order in which arguments are evaluated is the compiler's.
+    if (dice.one_in(10)) {
+        const UiKey k = dice.one_in(2) ? UiKey::A : UiKey::Delete;
+        const bool mod = dice.one_in(2);
+        in.shortcut = Shortcut{k, mod, 0};
+    }
     if (dice.one_in(9)) {
         d.overlay = Overlay{};
         d.overlay->side = Side(dice.roll(5));
-        if (dice.one_in(3)) d.overlay->rect = Rect(float(dice.roll(800)), float(dice.roll(600)), 0, 0);
+        if (dice.one_in(3)) {
+            const float x = float(dice.roll(800));
+            const float y = float(dice.roll(600));
+            d.overlay->rect = Rect(x, y, 0, 0);
+        }
         in.modal = dice.one_in(4);
         in.dismiss = Dismiss(dice.roll(4));
     }
@@ -101,7 +110,8 @@ InputEvent random_event(Dice& dice, double time) {
                                       UiKey::Right,  UiKey::Up,     UiKey::Down,  UiKey::Home,  UiKey::End,
                                       UiKey::Delete, UiKey::Menu,   UiKey::F10,   UiKey::A};
     static const char* const kTexts[] = {"", "a", "日本語", "\xff\xfe", "two words"};
-    const float x = random_coordinate(dice, 800), y = random_coordinate(dice, 600);
+    const float x = random_coordinate(dice, 800);
+    const float y = random_coordinate(dice, 600);
     const PointerButton button = PointerButton(dice.one_in(6) ? dice.roll(3) : 0);
     const std::uint8_t held = std::uint8_t(dice.one_in(4) ? dice.roll(16) : 0);
     InputEvent e;
@@ -113,19 +123,35 @@ InputEvent random_event(Dice& dice, double time) {
         case 4: e = InputEvent::down(x, y, time, button, held); break;
         case 5:
         case 6: e = InputEvent::up(x, y, time, button, held); break;
-        case 7:
-            e = InputEvent::wheel(x, y, float(dice.roll(9) - 4), float(dice.roll(9) - 4), dice.one_in(2), time);
+        case 7: {
+            const float dx = float(dice.roll(9) - 4);
+            const float dy = float(dice.roll(9) - 4);
+            const bool precise = dice.one_in(2);
+            e = InputEvent::wheel(x, y, dx, dy, precise, time);
             break;
+        }
         case 8:
-        case 9: e = InputEvent::key_down(kKeys[dice.roll(int(std::size(kKeys)))], held, time, dice.one_in(8)); break;
+        case 9: {
+            const UiKey k = kKeys[dice.roll(int(std::size(kKeys)))];
+            const bool repeat = dice.one_in(8);
+            e = InputEvent::key_down(k, held, time, repeat);
+            break;
+        }
         case 10: e = InputEvent::key_up(kKeys[dice.roll(int(std::size(kKeys)))], held, time); break;
         case 11: e = InputEvent::typed(kTexts[dice.roll(int(std::size(kTexts)))], time); break;
-        case 12:
-            e = InputEvent::composition(kTexts[dice.roll(int(std::size(kTexts)))], dice.roll(9) - 2, dice.roll(9) - 2,
-                                        time);
+        case 12: {
+            const char* const text = kTexts[dice.roll(int(std::size(kTexts)))];
+            const int caret = dice.roll(9) - 2;
+            const int selection = dice.roll(9) - 2;
+            e = InputEvent::composition(text, caret, selection, time);
             break;
+        }
         case 13: e = InputEvent::commit(kTexts[dice.roll(int(std::size(kTexts)))], time); break;
-        case 14: e = dice.one_in(3) ? InputEvent::window_focus(dice.one_in(2), time) : InputEvent::leave(time); break;
+        case 14: {
+            const bool focus = dice.one_in(3);
+            e = focus ? InputEvent::window_focus(dice.one_in(2), time) : InputEvent::leave(time);
+            break;
+        }
         default:
             e = InputEvent::move(x, y, time);
             e.type = dice.one_in(2) ? EventType::SetValue : EventType::PointerCancel;
@@ -224,7 +250,11 @@ TEST_CASE("toolui: random windows and random events keep one focus and never rea
                 case 3: (void)registry_scroll_to(w.ui, random_id(dice, w.ui)); break;
                 case 4: w.ui.set_focus(random_id(dice, w.ui)); break;
                 case 5: w.ui.edit_begin(random_id(dice, w.ui), 1); break;
-                case 6: w.ui.edit_change(random_id(dice, w.ui), dice.roll(5)); break;
+                case 6: {
+                    const std::string id = random_id(dice, w.ui);
+                    w.ui.edit_change(id, dice.roll(5));
+                    break;
+                }
                 case 7: w.ui.edit_commit(random_id(dice, w.ui), 2); break;
                 default: w.ui.feed(random_event(dice, time)); break;
             }

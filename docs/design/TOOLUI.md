@@ -203,6 +203,8 @@ the id before the node is declared. After an action the window is built once mor
 - Only the top-most node under the pointer is hovered. A `passThrough` node (a tooltip) does not count.
 - A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
   nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
+- `used` belongs to the press: its moves and its release answer what the press answered, wherever the pointer goes and
+  whatever is closed meanwhile. A gesture that began on nothing is all the host's; one the interface took never is.
 - A second press within 0.5 s and 4 units of a click on the same node is a double click.
 - A `drag` node drags once the pointer is 4 units from the press; it is not clicked then. Escape, a lost pointer or a
   window that loses the keyboard cancel the drag (`dragCancelled`).
@@ -220,16 +222,20 @@ also on a press outside (which still does what it would), `Swallow` uses that pr
 A node is focusable with `focus`, `text` or `foreign`; `click` alone is not. Tab and Shift+Tab follow the order of the
 tree, over what is shown and on, and scroll it into view. A node with a `group` is one stop: the arrows, Home and End
 move inside it (a text field keeps Left, Right, Home and End), and Tab comes back to where it was. A node that is
-turned off keeps the keyboard if it had it.
+turned off keeps the keyboard if it had it; a widget that is off gets no keys and no text.
 
 A `modal` node keeps the pointer and the keyboard in: it takes the focus when it appears (on the selected node, else the
 first), and when it goes the focus returns. The same happens when the focused node is no longer declared. `focus_visible()`
-and `Node::focusVisible` are true when the keyboard put it there: that is when the ring is drawn.
+and `Node::focusVisible` are true when the keyboard put it there: that is when the ring is drawn. Under a modal with nothing
+focusable the focused node behind it stays where it is, for later, and gets nothing: no keys, no text, no caret, and it
+does not own the keyboard. `set_focus` to a node behind a modal is ignored, and during a build so is one to a node that
+the build does not declare.
 
-A key is taken, in this order, by: an input method that is composing; a foreign owner (below); Tab (a `tabs` node keeps
-it); Escape (cancels a drag, else goes to the focused node if it has an edit open, else closes the top-most `dismiss`
-node, else goes to the focused node); the menu key; Enter or Space on a focused `click` node (held down they press
-once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the focused node.
+A key is taken, in this order, by: an input method that is composing (but for Tab, which leaves the field); a foreign
+owner (below); Tab (a `tabs` node keeps it); Escape (cancels a drag, else goes to the focused node if it has an edit
+open, else closes the top-most `dismiss` node, else goes to the focused node); the menu key; Enter or Space on a focused
+`click` node (held down they press once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the
+focused node.
 
 A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
 Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
@@ -241,8 +247,13 @@ does every chord with Alt.
 
 Typed text (`typed`) goes to the focused node, in order with its keys (`Response::input`). `composition` gives the
 pre-edit string, its caret and selection in code points; `composition()` returns it for the field to draw, and while
-there is one the keys are the input method's. `commit` types the result. Moving the focus or losing the window drops the
-composition.
+there is one the keys are the input method's. `commit` types the result.
+
+Leaving a field confirms what was being composed in it, as a native field does: a click (also one inside the field), Tab,
+`set_focus` or a modal that takes the keyboard or covers the field delivers the pre-edit string to it as a
+`FieldInput::Commit`, and `cancels` grows so that the platform forgets its composition. The composition is dropped, and
+nothing typed, when the input method ends it itself (Escape), the window loses the keyboard, or the field is no longer
+declared or is turned off.
 
 The host tells the platform what `text_input()` says: whether a text node has the keyboard, where its caret is (the
 widget says it with `set_caret_rect`, pixels of the framebuffer) and `cancels`, which grows when the platform's
@@ -257,14 +268,21 @@ the keyboard only the shortcuts with `Mod` stay (not the editing ones when the o
 host may act on the event too: a press on the empty window, or a key that nothing claimed (the focused node still sees
 it).
 
+A popup or a menu (an overlay with `dismiss`) open over the foreign owner closes first: `Escape` closes the top-most one
+and the host does not get that key, its repeats or its release. With none open `Escape` is the owner's.
+
 ## Draw on demand
 
 An idle window is not built or drawn. Each turn of its loop the host calls `next_frame(now, size)`, which answers
-`FrameNeed{build, draw, animate, wakeIn}`: what to do now, and in how many seconds to ask again if nothing happens
+`FrameNeed{build, draw, work, animate, wakeIn}`: what to do now, and in how many seconds to ask again if nothing happens
 (below 0: only an event or a wake). A build is needed after an event that changed something, a new size, scale or
 language, `invalidate()`, the time set with `wake_in(seconds)`, or while an animation runs. `invalidate()` may be called
 from any thread and calls the callback of `set_wake`; a new theme needs it too. A caret blinks without a build (draw
 only, every 0.53 s, and it stays on after 10 s with no input), and a `live` node (a running game view) draws every frame.
+
+A loop that paces its frames with `fa::FrameRequest` maps `work` to `work` (something changed: a frame now, also while the
+window is hidden), `animate` to `animate` (an animation or a live view alone, which a hidden window slows down) and
+`wakeIn` to `wakeIn` (the caret too). `build` and `draw` say what to do in the frame that then runs.
 
 `animate(id, target, seconds)` moves a value to its target, at most one second; with `InputSettings::reduceMotion` it is
 there at once. Time comes only from `next_frame` and the events.
@@ -297,6 +315,7 @@ in every language; names are not.
 
 `actions` lists what can be done to a node that is shown and on: `press`, `menu`, `type`, `set`. They are done with
 `registry_press(ui, id, button, times)`, `registry_type(ui, id, text)` and `registry_set(ui, id, value)`, which feed the
-events a person would cause; `registry_scroll_to(ui, id)` scrolls a node into view. Build the window again after each.
+events a person would cause; `registry_scroll_to(ui, id)` scrolls a node into view, and says what cuts it off when no
+scrolling would show it. Build the window again after each.
 What a person cannot do is refused with what is in the way: the node is off (with its reason), hidden, out of sight,
 covered, behind a dialog, or a press there would only close an open menu.

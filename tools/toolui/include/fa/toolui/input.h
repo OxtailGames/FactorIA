@@ -305,11 +305,14 @@ struct InputSettings {
     bool reduceMotion = false;   // no animations
 };
 
-// What a loop that draws on demand has to do (fa::FrameRequest: `draw` is work, `animate` animate, `wakeIn` wakeIn).
+// What a loop that draws on demand has to do. As an fa::FrameRequest: `work` is work (a frame now, also while the window
+// is hidden), `animate` is animate (what moves by itself, at the lower rate of a hidden window) and `wakeIn` is wakeIn.
+// `build` and `draw` say what to do in the frame that runs; an animation builds and draws and is not work.
 struct FrameNeed {
     bool build = false;    // describe the window again (and draw it)
     bool draw = false;     // draw: true with build, and alone when only the caret blinks or a view is live
-    bool animate = false;  // something moves: the display's rate
+    bool work = false;     // something changed: an event, invalidate(), size, scale, language or the time of wake_in()
+    bool animate = false;  // something moves by itself (an animation, a live view): the display's rate
     double wakeIn = -1.0;  // seconds until the next frame is needed if nothing happens (< 0: none)
 };
 

@@ -233,11 +233,16 @@ TEST_CASE("toolui touch: a finger that moves pans the area and presses nothing")
     e.touch = true;
     w.ui.feed(e);
     CHECK(w.ui.pressed() == "test/page/list/row2");
+    w.build(nested_scroll);  // reads that the row got the keyboard
     e = InputEvent::move(10, 20);
     e.touch = true;
     w.ui.feed(e);
     CHECK(w.ui.pressed().empty());
     CHECK(w.ui.scroll_offset("test/page/list").y == 30.0f);
+    // Nothing is hovered while the finger pans, so a move is one build and not two.
+    w.build(nested_scroll);
+    CHECK(w.ui.hot().empty());
+    CHECK_FALSE(w.ui.next_frame(0.0, {w.width, w.height, w.scale}).build);
     e = InputEvent::up(10, 20);
     e.touch = true;
     w.ui.feed(e);
@@ -376,4 +381,61 @@ TEST_CASE("toolui hosts: a foreign rectangle takes what happens in it, and there
     w.ui.set_focus("test/split/game");
     w.build(declare);
     CHECK(w.ui.keyboard_owner() == "test/split/game");
+}
+
+TEST_CASE("toolui pointer: the moves and the release of a press answer as the press did") {
+    Window w;
+    bool menu = false, dialog = false;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("save", button());
+        if (menu) {
+            NodeDesc d = box(100, 40);
+            d.overlay = Overlay{};
+            d.overlay->rect = Rect{300, 300, 0, 0};
+            d.input.dismiss = Dismiss::Swallow;
+            ui.open("menu", d);
+            ui.close();
+        }
+        if (dialog) {
+            NodeDesc d = box(100, 40);
+            d.overlay = Overlay{};
+            d.overlay->rect = Rect{300, 300, 0, 0};
+            d.input.modal = true;
+            ui.open("dialog", d);
+            ui.close();
+        }
+    };
+    w.build(declare);
+    // Begun on nothing: all of it is the host's, also over a widget.
+    CHECK_FALSE(w.ui.feed(InputEvent::down(600, 500)).used);
+    CHECK_FALSE(w.ui.feed(InputEvent::move(620, 500)).used);
+    CHECK_FALSE(w.ui.feed(InputEvent::down(620, 500, 0.0, PointerButton::Secondary)).used);
+    CHECK_FALSE(w.ui.feed(InputEvent::up(620, 500, 0.0, PointerButton::Secondary)).used);
+    CHECK_FALSE(w.ui.feed(InputEvent::move(10, 10)).used);
+    CHECK_FALSE(w.ui.feed(InputEvent::up(10, 10)).used);
+    CHECK(w.ui.response("test/save").clicks == 0);
+
+    // Used up closing a menu: the host gets none of it.
+    menu = true;
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::down(600, 500)).used);
+    menu = false;
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::move(620, 500)).used);
+    CHECK(w.ui.feed(InputEvent::up(620, 500)).used);
+
+    // A dialog that closes while the button is held.
+    dialog = true;
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::down(600, 500)).used);
+    dialog = false;
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::move(620, 500)).used);
+    CHECK(w.ui.feed(InputEvent::up(620, 500)).used);
+
+    // Taken away by the system: the same answer again.
+    CHECK_FALSE(w.ui.feed(InputEvent::down(600, 500)).used);
+    InputEvent cancel;
+    cancel.type = EventType::PointerCancel;
+    CHECK_FALSE(w.ui.feed(cancel).used);
 }

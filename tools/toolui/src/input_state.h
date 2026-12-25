@@ -47,7 +47,8 @@ struct InputState {
     bool pointerKnown = false;
     Vec2 pointer;  // pixels
     bool captured = false;
-    std::string capture;  // the node that is held, "" when the press was on nothing
+    bool pressUsed = false;  // what the press that began the capture answered: its moves and its release say the same
+    std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
     Vec2 pressAt, lastAt;  // pixels
@@ -62,6 +63,9 @@ struct InputState {
     // ---- The keyboard -----------------------------------------------------------------------------------------------
     bool windowFocused = true;
     bool focusVisible = false;
+    bool codeFocus = false;    // set_focus() was called in the build in progress
+    std::string focusBefore;   // where the keyboard was before that
+    bool escapeTaken = false;  // Escape closed a popup over a foreign owner: the rest of that key is not the owner's
     std::vector<std::string> history;  // where the keyboard was, the latest last
     Composition composition;
     std::uint64_t cancels = 0;
