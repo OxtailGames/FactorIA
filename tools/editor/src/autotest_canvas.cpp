@@ -96,6 +96,24 @@ void Editor::at_section_WC(AtScript& at) {
         canvasDrag_ = CanvasDrag{};
         select_id("");
     });
+    // A new world panel: hidden by what is in front of it in 3D, on top in a 2D scene (no depth to order it by).
+    auto made = [this] {
+        const Entity e = selected_id().empty() ? Entity{} : world().find_by_id(selected_id());
+        return e.is_null() ? nullptr : world().get<WorldCanvas>(e);
+    };
+    step(3, [this] { create_world_panel(""); });
+    step(3, [this, made] {
+        at_check(made() && !made()->onTop, "a world panel made in a 3D scene is not on top");
+        undo();
+        world().each<Camera>([](Entity, Camera& c) { c.projection = Projection::Orthographic; });
+        create_world_panel("");
+    });
+    step(3, [this, made] {
+        at_check(made() && made()->onTop, "a world panel made in a 2D scene is on top");
+        undo();
+        select_id("");
+        reload_scene_from_disk();
+    });
 }
 
 }  // namespace fa::editor

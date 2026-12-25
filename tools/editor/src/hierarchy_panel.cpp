@@ -197,25 +197,29 @@ void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
 }
 
 // A panel standing in the world (docs/UI_WORLD.md): ordinary widgets on a WorldCanvas.
+void Editor::create_world_panel(const std::string& parentId) {
+    Json spec = Json::parse(
+        R"({"name":"World panel","components":{"Transform":{"position":[0,1.4,0]},"WorldCanvas":{"size":[0.6,0.4]}},
+            "children":[
+            {"name":"Back","components":{"Panel":{"anchor":[0.5,0.5],"pivot":[0.5,0.5],"size":[600,400],"fit":false}}},
+            {"name":"Title","components":{"Text":{"space":"screen","anchor":[0.5,0.22],"pivot":[0.5,0.5],
+                "align":"center","text":"Title","fontSize":48,"layer":210}}},
+            {"name":"Button","components":{"Button":{"anchor":[0.5,0.65],"pivot":[0.5,0.5],"size":[360,100],
+                "text":"OK","fontSize":36}}}]})");
+    // A 2D scene has no depth: without it the world's sprites are drawn over the panel.
+    if (primary_is_ortho()) spec["components"]["WorldCanvas"]["onTop"] = true;
+    Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+    if (!parentId.empty()) args["parent"] = parentId;
+    std::string err;
+    CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+    if (!r.ok)
+        notify("Could not create the entity: " + err, 2);
+    else
+        select_id(r.result.value("id", std::string()));
+}
+
 void Editor::hierarchy_world_panel_item(const std::string& parentId) {
-    if (ImGui::MenuItem("Create world panel")) {
-        Json spec = Json::parse(
-            R"({"name":"World panel","components":{"Transform":{"position":[0,1.4,0]},"WorldCanvas":{"size":[0.6,0.4]}},
-                "children":[
-                {"name":"Back","components":{"Panel":{"anchor":[0.5,0.5],"pivot":[0.5,0.5],"size":[600,400],"fit":false}}},
-                {"name":"Title","components":{"Text":{"space":"screen","anchor":[0.5,0.22],"pivot":[0.5,0.5],
-                    "align":"center","text":"Title","fontSize":48,"layer":210}}},
-                {"name":"Button","components":{"Button":{"anchor":[0.5,0.65],"pivot":[0.5,0.5],"size":[360,100],
-                    "text":"OK","fontSize":36}}}]})");
-        Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
-        if (!parentId.empty()) args["parent"] = parentId;
-        std::string err;
-        CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
-        if (!r.ok)
-            notify("Could not create the entity: " + err, 2);
-        else
-            select_id(r.result.value("id", std::string()));
-    }
+    if (ImGui::MenuItem("Create world panel")) create_world_panel(parentId);
     ImGui::SetItemTooltip("Widgets on a rectangle of the world, that a mouse, a ray or a finger can press");
     at_track("tree:ctx:worldpanel");
 }
