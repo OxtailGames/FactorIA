@@ -59,7 +59,7 @@ A widget that changes a value of what is being edited reports the edit (`take_ed
 | text field, its clear button | one whole step to `""` |
 | section, scroll area, splitter, width of the name column | none: that is how a window is arranged, not what it edits |
 
-Changes that the host has not read yet replace one another: `take_edits()` gives the last one. What a password field
+A change replaces the change before it while the host has not read it (`take_edits()`). What a password field
 holds is in its edits, since the host needs it: a host that logs edits leaves them out.
 
 A splitter still says `changed`, `committed` and `cancelled` in its result, so that a host can save the size.
