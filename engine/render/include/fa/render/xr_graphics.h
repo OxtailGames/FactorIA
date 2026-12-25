@@ -19,10 +19,10 @@ struct AdapterRequest;
 
 namespace fa::render {
 
-enum class XrApi : std::uint8_t { D3d11, D3d12, Vulkan, OpenGL };
+enum class XrApi : std::uint8_t { D3d11, D3d12, Vulkan, OpenGL, OpenGLES };
 
 // The API a session uses with a renderer of `backend`; nullopt where no headset runtime takes images from it (Metal,
-// OpenGL ES, WebGL, the recording backend).
+// OpenGL ES outside Android, WebGL, the recording backend).
 std::optional<XrApi> xr_api_of(GpuBackend backend);
 
 // A Windows LUID (low, high).

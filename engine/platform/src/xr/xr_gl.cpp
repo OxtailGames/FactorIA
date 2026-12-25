@@ -1,4 +1,4 @@
-// The OpenGL context current on the thread, asked of WGL or GLX at run time (no link to either).
+// The OpenGL context current on the thread: of WGL or GLX asked at run time (no link to either), of EGL on Android.
 #include "fa/platform/xr_gl.h"
 
 #if defined(_WIN32)
@@ -9,7 +9,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
-#elif defined(__linux__) && !defined(__ANDROID__)
+#elif defined(__ANDROID__)
+#include <EGL/egl.h>
+#elif defined(__linux__)
 #include <dlfcn.h>
 #endif
 
@@ -99,11 +101,31 @@ Result<const void*> gl_binding(GlBinding& storage) {
     return static_cast<const void*>(&storage.xlib);
 }
 
+#elif defined(__ANDROID__)
+
+Result<const void*> gl_binding(GlBinding& storage) {
+    const EGLDisplay display = eglGetCurrentDisplay();
+    const EGLContext context = eglGetCurrentContext();
+    const Error none{"there is no OpenGL ES context on this thread to give the headset",
+                     "a headset needs the game's window"};
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) return none;
+    // The context's config: its id, and the config of that id.
+    EGLint id = 0;
+    if (!eglQueryContext(display, context, EGL_CONFIG_ID, &id)) return none;
+    const EGLint wanted[] = {EGL_CONFIG_ID, id, EGL_NONE};
+    EGLConfig config = nullptr;
+    EGLint count = 0;
+    if (!eglChooseConfig(display, wanted, &config, 1, &count) || count < 1) return none;
+    storage.android = {XR_TYPE_GRAPHICS_BINDING_OPENGL_ES_ANDROID_KHR, nullptr, display, config, context};
+    return static_cast<const void*>(&storage.android);
+}
+
 #else
 
 Result<const void*> gl_binding(GlBinding& storage) {
     (void)storage;
-    return Error{"a headset session with OpenGL is not supported on this system", "use it on Windows or Linux"};
+    return Error{"a headset session with OpenGL is not supported on this system",
+                 "use it on Windows, Linux or Android"};
 }
 
 #endif

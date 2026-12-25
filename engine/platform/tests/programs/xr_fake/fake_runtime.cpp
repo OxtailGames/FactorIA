@@ -491,6 +491,7 @@ constexpr char kD3d12Requirements[] = "xrGetD3D12GraphicsRequirementsKHR";
 constexpr char kVulkanRequirements[] = "xrGetVulkanGraphicsRequirementsKHR";
 constexpr char kVulkan2Requirements[] = "xrGetVulkanGraphicsRequirements2KHR";
 constexpr char kGlRequirements[] = "xrGetOpenGLGraphicsRequirementsKHR";
+constexpr char kGlesRequirements[] = "xrGetOpenGLESGraphicsRequirementsKHR";
 
 template <const char* Name>
 XrResult FA_XRAPI_CALL fakeGetD3DRequirements(XrInstance instance, XrSystemId system, void* requirements) {
@@ -1191,9 +1192,11 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     const char* vulkan1 = XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
     const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
     const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
+    const char* gles = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
     if (give(d3d11, kD3d11Requirements, &fakeGetD3DRequirements<kD3d11Requirements>) ||
         give(d3d12, kD3d12Requirements, &fakeGetD3DRequirements<kD3d12Requirements>) ||
         give(gl, kGlRequirements, &fakeGetVersionRequirements<kGlRequirements>) ||
+        give(gles, kGlesRequirements, &fakeGetVersionRequirements<kGlesRequirements>) ||
         give(vulkan1, kVulkanRequirements, &fakeGetVersionRequirements<kVulkanRequirements>) ||
         give(vulkan1, "xrGetVulkanInstanceExtensionsKHR", &fakeGetVulkanInstanceExtensions) ||
         give(vulkan1, "xrGetVulkanDeviceExtensionsKHR", &fakeGetVulkanDeviceExtensions) ||

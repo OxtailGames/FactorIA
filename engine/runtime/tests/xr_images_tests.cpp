@@ -281,6 +281,20 @@ TEST_CASE("xr images: each eye reaches the headset's image with the bytes of the
     CHECK(runtime.liveHandles() == 0);
 }
 
+// No CI machine has an OpenGL ES device, so this goes only as far as what the runtime is asked for.
+TEST_CASE("xr images: OpenGL ES asks the runtime by its own names") {
+    Game game("off");
+    const fa_xr_fake::Control& runtime = simulated("XR_KHR_opengl_es_enable");
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::OpenGLES));
+    if (!connect(e, runtime, owner)) return;
+    const auto refused = e.commands().call("xr.start", Json::object());
+    CHECK_FALSE(refused.ok);  // without an OpenGL ES context there is nothing to bind the session to
+    CHECK(runtime.calls("xrGetOpenGLESGraphicsRequirementsKHR") > 0);
+    CHECK(runtime.calls("xrGetOpenGLGraphicsRequirementsKHR") == 0);
+    CHECK(runtime.liveHandles() == 0);
+}
+
 TEST_CASE("xr images: a runtime without a format the renderer writes is an error with both lists") {
     Game game("off");
     const fa_xr_fake::Control& runtime = simulated();

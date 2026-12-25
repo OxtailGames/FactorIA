@@ -49,7 +49,8 @@ std::span<const Format> formats_of(XrApi api) {
         case XrApi::D3d11: return kD3d11Formats;
         case XrApi::D3d12: return kD3d12Formats;
         case XrApi::Vulkan: return kVulkanFormats;
-        case XrApi::OpenGL: break;
+        case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
     }
     return kGlFormats;
 }
@@ -59,10 +60,13 @@ const char* api_name(XrApi api) {
         case XrApi::D3d11: return "d3d11";
         case XrApi::D3d12: return "d3d12";
         case XrApi::Vulkan: return "vulkan";
+        case XrApi::OpenGLES: return "opengles";
         case XrApi::OpenGL: break;
     }
     return "opengl";
 }
+
+constexpr bool is_gl_api(XrApi api) { return api == XrApi::OpenGL || api == XrApi::OpenGLES; }
 
 constexpr const char* kAdapterHint =
     "set \"xr\": {\"start\": \"auto\"} in factoria.json so that the graphics device is made on the headset's GPU, or "
@@ -150,9 +154,11 @@ public:
             case XrApi::D3d11: return openxr::XR_KHR_D3D11_ENABLE_EXTENSION_NAME;
             case XrApi::D3d12: return openxr::XR_KHR_D3D12_ENABLE_EXTENSION_NAME;
             case XrApi::Vulkan: return openxr::XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
-            case XrApi::OpenGL: break;
+            case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
         }
-        return openxr::XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
+        return api_ == XrApi::OpenGLES ? openxr::XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME
+                                       : openxr::XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     }
     std::string_view fallback_extension() const override {
         if (api_ == XrApi::Vulkan) return openxr::XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
@@ -184,9 +190,13 @@ public:
         renderer_ = renderer;
     }
 
+    bool is_gl_device(const gpu::Device& dev) const {
+        return dev.info().backend == (api_ == XrApi::OpenGLES ? gpu::Backend::Gles3 : gpu::Backend::Gl);
+    }
+
     void restore_state() override {
         gpu::Device* dev = device();
-        if (dev && dev->info().backend == gpu::Backend::Gl) dev->reset_state_cache();
+        if (dev && is_gl_device(*dev)) dev->reset_state_cache();
     }
 
     Result<void> requirements(xr::Runtime& runtime, openxr::XrSystemId system) override {
@@ -200,13 +210,14 @@ public:
                 return d3d_requirements("xrGetD3D12GraphicsRequirementsKHR",
                                         openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR);
             case XrApi::Vulkan: return vulkan_requirements();
-            case XrApi::OpenGL: break;
+            case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
         }
         return gl_requirements();
     }
 
     std::shared_ptr<const gpu::AdapterRequest> adapter_request() override {
-        if (!runtime_ || api_ == XrApi::OpenGL) return nullptr;
+        if (!runtime_ || is_gl_api(api_)) return nullptr;
         auto out = std::make_shared<gpu::AdapterRequest>();
         if (api_ != XrApi::Vulkan) {
             if (!luid_) return nullptr;
@@ -274,7 +285,8 @@ public:
                            native.graphicsFamily,
                            native.graphicsQueueIndex};
                 return &vulkan_;
-            case XrApi::OpenGL: break;
+            case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
         }
         return glBinding_;
     }
@@ -420,17 +432,22 @@ private:
                                dxgi_adapter_name(*luid_));
     }
 
+    // OpenGL and OpenGL ES: a lowest and a highest version, and the context current on this thread.
     Result<void> gl_requirements() {
-        const char* name = "xrGetOpenGLGraphicsRequirementsKHR";
+        const bool es = api_ == XrApi::OpenGLES;
+        const char* name = es ? "xrGetOpenGLESGraphicsRequirementsKHR" : "xrGetOpenGLGraphicsRequirementsKHR";
         const auto ask = function<openxr::PFN_xrGetGraphicsRequirementsKHR>(name);
         if (!ask) return missing(name);
-        openxr::XrGraphicsRequirementsOpenGLKHR out{};
-        out.type = openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR;
+        static_assert(sizeof(openxr::XrGraphicsRequirementsOpenGLKHR) ==
+                      sizeof(openxr::XrGraphicsRequirementsOpenGLESKHR));
+        openxr::XrGraphicsRequirementsOpenGLKHR out{};  // the two have one layout
+        out.type = es ? openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR
+                      : openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR;
         const openxr::XrResult r = ask(runtime_->instance, system_, &out);
         if (!openxr::succeeded(r)) return runtime_->failure(name, r);
         glBinding_ = nullptr;
         gpu::Device* dev = device();
-        if (!dev || dev->info().backend != gpu::Backend::Gl) return {};
+        if (!dev || !is_gl_device(*dev)) return {};
         Result<const void*> binding = xr::gl_binding(gl_);
         if (!binding) return binding.error();
         glBinding_ = *binding;
@@ -590,8 +607,12 @@ private:
             case XrApi::Vulkan:
                 return image_handles<openxr::XrSwapchainImageVulkanKHR>(
                     chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, number);
-            case XrApi::OpenGL: break;
+            case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
         }
+        if (api_ == XrApi::OpenGLES)
+            return image_handles<openxr::XrSwapchainImageOpenGLESKHR>(
+                chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR, number);
         return image_handles<openxr::XrSwapchainImageOpenGLKHR>(chain, count,
                                                                 openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR, number);
     }
@@ -736,6 +757,10 @@ std::optional<XrApi> xr_api_of(GpuBackend backend) {
     }
     switch (real) {
         case gpu::Backend::Gl: return XrApi::OpenGL;
+#if defined(__ANDROID__)
+        // A desktop build with OpenGL ES draws through EGL, which has no binding there.
+        case gpu::Backend::Gles3: return XrApi::OpenGLES;
+#endif
         case gpu::Backend::D3d11: return XrApi::D3d11;
         case gpu::Backend::D3d12: return XrApi::D3d12;
         case gpu::Backend::Vulkan: return XrApi::Vulkan;

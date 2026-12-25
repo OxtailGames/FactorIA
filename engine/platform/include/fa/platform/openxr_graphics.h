@@ -16,6 +16,7 @@ inline constexpr const char* XR_KHR_D3D12_ENABLE_EXTENSION_NAME = "XR_KHR_D3D12_
 inline constexpr const char* XR_KHR_VULKAN_ENABLE_EXTENSION_NAME = "XR_KHR_vulkan_enable";
 inline constexpr const char* XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME = "XR_KHR_vulkan_enable2";
 inline constexpr const char* XR_KHR_OPENGL_ENABLE_EXTENSION_NAME = "XR_KHR_opengl_enable";
+inline constexpr const char* XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME = "XR_KHR_opengl_es_enable";
 
 // Windows' LUID.
 struct XrAdapterLuid {
@@ -129,6 +130,26 @@ struct XrGraphicsRequirementsOpenGLKHR {
     XrVersion maxApiVersionSupported;
 };
 
+// XR_KHR_opengl_es_enable on Android: the handles are EGL's (EGLDisplay, EGLConfig, EGLContext).
+struct XrGraphicsBindingOpenGLESAndroidKHR {
+    XrStructureType type;
+    const void* next;
+    void* display;
+    void* config;
+    void* context;
+};
+struct XrSwapchainImageOpenGLESKHR {
+    XrStructureType type;
+    void* next;
+    std::uint32_t image;  // a texture name
+};
+struct XrGraphicsRequirementsOpenGLESKHR {
+    XrStructureType type;
+    void* next;
+    XrVersion minApiVersionSupported;
+    XrVersion maxApiVersionSupported;
+};
+
 // The extension functions, looked up with Runtime::lookup.
 using PFN_xrGetGraphicsRequirementsKHR = XrResult(FA_XRAPI_PTR*)(XrInstance, XrSystemId, void* requirements);
 using PFN_xrGetVulkanExtensionsKHR = XrResult(FA_XRAPI_PTR*)(XrInstance, XrSystemId, std::uint32_t capacity,
@@ -183,6 +204,10 @@ FA_XR_GFX_AT(XrGraphicsBindingOpenGLXlibKHR, glxContext, 48, 24);
 #endif
 FA_XR_GFX_SIZE(XrSwapchainImageOpenGLKHR, 24, 12);
 FA_XR_GFX_SIZE(XrGraphicsRequirementsOpenGLKHR, 32, 24);
+FA_XR_GFX_SIZE(XrGraphicsBindingOpenGLESAndroidKHR, 40, 20);
+FA_XR_GFX_AT(XrGraphicsBindingOpenGLESAndroidKHR, context, 32, 16);
+FA_XR_GFX_SIZE(XrSwapchainImageOpenGLESKHR, 24, 12);
+FA_XR_GFX_SIZE(XrGraphicsRequirementsOpenGLESKHR, 32, 24);
 
 #undef FA_XR_GFX_SIZE
 #undef FA_XR_GFX_AT
