@@ -5,56 +5,6 @@
 
 namespace fa::editor::menu {
 
-Item Item::without_children() const {
-    Item c;
-    c.kind = kind;
-    c.label = label;
-    c.shortcut = shortcut;
-    c.macShortcut = macShortcut;
-    c.enabled = enabled;
-    c.enabledFn = enabledFn;
-    c.checked = checked;
-    c.yieldsToText = yieldsToText;
-    c.tooltip = tooltip;
-    c.tooltipFn = tooltipFn;
-    c.atName = atName;
-    c.action = action;
-    c.lazyChildren = lazyChildren;
-    return c;
-}
-
-Item action(std::string label, std::function<void()> fn, bool enabled) {
-    Item i;
-    i.label = std::move(label);
-    i.action = std::move(fn);
-    i.enabled = enabled;
-    return i;
-}
-
-Item separator() {
-    Item i;
-    i.kind = Item::Kind::Separator;
-    return i;
-}
-
-Item submenu(std::string label, std::vector<Item> children, bool enabled) {
-    Item i;
-    i.kind = Item::Kind::Menu;
-    i.label = std::move(label);
-    i.children = std::move(children);
-    i.enabled = enabled;
-    return i;
-}
-
-Item lazy_submenu(std::string label, std::function<std::vector<Item>()> make, bool enabled) {
-    Item i;
-    i.kind = Item::Kind::Menu;
-    i.label = std::move(label);
-    i.lazyChildren = std::move(make);
-    i.enabled = enabled;
-    return i;
-}
-
 Shortcut parse_shortcut(const std::string& text) {
     Shortcut s;
     std::size_t start = 0;
@@ -99,29 +49,6 @@ std::string shortcut_label(const std::string& neutral, bool apple) {
         if (plus == std::string::npos) break;
         start = plus + 1;
     }
-    return out;
-}
-
-const Item* find_by_at_name(const std::vector<Item>& items, const std::string& atName) {
-    for (const Item& i : items) {
-        if (i.atName == atName) return &i;
-        if (const Item* c = find_by_at_name(i.children, atName)) return c;
-    }
-    return nullptr;
-}
-
-namespace {
-void collect_at_names(const std::vector<Item>& items, std::vector<std::string>& out) {
-    for (const Item& i : items) {
-        if (!i.atName.empty()) out.push_back(i.atName);
-        collect_at_names(i.children, out);
-    }
-}
-}  // namespace
-
-std::vector<std::string> at_names(const std::vector<Item>& items) {
-    std::vector<std::string> out;
-    collect_at_names(items, out);
     return out;
 }
 

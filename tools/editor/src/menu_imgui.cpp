@@ -10,8 +10,11 @@ using Track = std::function<void(const std::string&, bool)>;
 
 void finish_item(const Item& it, const Track& track) {
     if (!it.atName.empty() && track) track(it.atName, it.is_enabled());
-    if ((it.tooltipFn || !it.tooltip.empty()) && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
-        ImGui::SetTooltip("%s", it.tooltip_text().c_str());
+    if ((it.tooltipFn || !it.tooltip.empty() || !it.reason.empty()) &&
+        ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+        const std::string hint = it.hint();
+        if (!hint.empty()) ImGui::SetTooltip("%s", hint.c_str());
+    }
 }
 
 void draw_items(const std::vector<Item>& items, const Track& track) {

@@ -57,6 +57,8 @@ void shape_of(const menu::Item& it, std::string& out) {
     out += it.tooltipFn ? '1' : '0';
     out += it.tooltip;
     out += '\x1f';
+    out += it.reason;
+    out += '\x1f';
     out += it.lazyChildren ? 'L' : 'N';
     out += '(';
     if (!it.lazyChildren)
@@ -286,7 +288,7 @@ private:
             if (!it.lazyChildren)
                 for (const auto& k : n.kids) [sub addItem:make_ns_item(k)];
         }
-        const std::string tip = it.tooltip_text();
+        const std::string tip = it.hint();
         if (!tip.empty()) mi.toolTip = ns_string(tip);
         return mi;
     }
@@ -307,8 +309,8 @@ private:
             }
             const NSControlStateValue st = n.item.checked ? NSControlStateValueOn : NSControlStateValueOff;
             if (mi.state != st) mi.state = st;
-            if (n.item.tooltipFn) {
-                NSString* tip = ns_string(n.item.tooltipFn());
+            if (n.item.tooltipFn || !n.item.reason.empty()) {
+                NSString* tip = ns_string(n.item.hint());  // why it is off, while it is
                 if (![mi.toolTip isEqualToString:tip]) mi.toolTip = tip;
             }
         }
