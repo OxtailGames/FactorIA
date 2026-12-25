@@ -30,13 +30,15 @@ room::RoomPtr named_room(const std::string& name) {
     names.push_back("none");
     if (!name.ends_with(".json"))
         refuse_room("there is no room '" + name.substr(0, 60) + "'",
-                    did_you_mean(name, names) + " Or the path of a .json file of the project with {\"pieces\": [...]}.");
+                    did_you_mean(name, names) +
+                        " Or the path of a .json file of the project with {\"pieces\": [...]}.");
     const Result<std::string> text = fs::read_text(name);
     if (!text) refuse_room("'room': " + text.error().message, "The path is from the project's folder.");
     const Result<Json> file = parse_json(text.value(), name);
     if (!file) refuse_room(file.error().message, file.error().hint);
     if (!file->is_object() || !file->contains("pieces"))
-        refuse_room(name.substr(0, 200) + " must be {\"pieces\": [...]}", "See docs/XR_MIXED_REALITY.md, \"The room\".");
+        refuse_room(name.substr(0, 200) + " must be {\"pieces\": [...]}",
+                    "See docs/XR_MIXED_REALITY.md, \"The room\".");
     return room::update(nullptr, read_pieces((*file)["pieces"], name.substr(0, 200) + "#/pieces"));
 }
 

@@ -665,3 +665,5 @@ file: xr_images_tests.cpp
 file: xr_web_tests.cpp
 # xr_passthrough_tests.cpp: seeing the real world is a headset's, Feature::XR, which a playable has not
 file: xr_passthrough_tests.cpp
+# xr_room_tests.cpp: the room of a headset (RealRoom), Feature::XR
+file: xr_room_tests.cpp

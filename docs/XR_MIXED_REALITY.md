@@ -1,6 +1,6 @@
 # Mixed reality: the real world in a headset
 
-A game in a headset can show the player's surroundings behind and inside its scene. Everything here has been tested only
+A game in a headset can show the player's surroundings behind and inside its scene, and know what is in the room. Everything here has been tested only
 with the simulated runtime of the engine's tests and with `xr.simulate`: no headset and no headset browser has run it.
 Headsets in general: [XR.md](XR.md). How it is built: design/XR.md, "Seeing through" (repository only,
 not in the binary).
@@ -68,7 +68,72 @@ colours), a colour (`"#406080"`), the project path of a picture, or `"none"` for
 world. A picture that is not in the project is refused. The window shows the left eye over it; `game.screenshot {"eye": "left"}` keeps the alpha, with the colour
 premultiplied, so a test can check which pixels the scene covers.
 
+## The room
+
+A headset that knows the player's room tells the game what is in it: the floor, the walls, a table. The game asks for it
+with `RealRoom` on the `XROrigin`, and each piece becomes an entity under the origin, in place in the world:
+
+```json
+{"id": "player", "components": {"Transform": {}, "XROrigin": {"background": "passthrough"}, "RealRoom": {}}}
+```
+
+No headset or headset browser reports a room to the engine yet: today it is `xr.simulate` that says what the room is.
+
+A piece has an id, a label (`floor`, `ceiling`, `wall`, `table`, `seat`, `bed`, `storage`, `door`, `window`, `screen`,
+`lamp`, `plant`, `art`, `mesh` for scanned triangles, `unknown`), a pose whose local +Y is the normal of its surface, a
+size and either an outline or a mesh.
+
+### What each piece gets
+
+| `RealRoom` field | Default | What it does |
+|---|---|---|
+| `colliders` | true | a `Collider3D`: a box under the surface (floors, tables, walls), a box down to the floor (`seat`, `bed`, `storage`), a mesh collider for an outline that is not a rectangle and for a scanned mesh |
+| `occluders` | true | while the eyes see the real world, the piece hides what is behind it (`RealSurface`), and floors, tables, seats, beds, storage and meshes receive shadows. Over a virtual background nothing is drawn |
+| `navigation` | false | a `NavMesh3D` over the whole room, baked again when the room changes |
+| `prefabs` | `{}` | `{"table": "prefabs/table.prefab.json", "*": ...}`: an entity of that prefab at the piece's pose, instead of the default collider and occluder. `"*"` is for the labels not listed |
+
+The entity is called after its label, its id is `room-` and the piece's id, and it has a `RealPiece` component: the
+piece's id, label, size and outline. It keeps being the same entity while the headset follows the same thing: a table
+that turns out to be larger is that entity, changed. Changes of less than a centimetre or a degree are tracking noise and
+change nothing. These entities are the headset's: scene saves, save games and the network leave them out.
+
+`RealPiece` and `RealRoom` are components like any other, so a script can find the pieces with them. Scripts hear of the
+room too:
+
+```js
+game.on("roomAdded", (piece) => {
+    if (piece.label === "table") game.world.spawnPrefab("prefabs/chessboard.prefab.json", { position: piece.position });
+});
+```
+
+`roomChanged` and `roomRemoved` are the other two (`piece.entity` is null when the game has no `RealRoom` or the piece is
+gone). `game.xr.room()` lists the pieces with their place in the world, and is null when nothing is known of the room.
+A session that ends or is lost takes the room with it.
+
+### Recordings, replays and rewind
+
+The room is input, like the head: a recording (`game.record`, `input.record`) holds what changed of it at each frame and
+plays with the same result with no headset, and `play.restore` puts back the room of that moment until the next live
+frame brings the headset's. So **a recording of a game played with a room holds its geometry**: where the walls and the
+furniture are. A scene save and a save game hold none of it, the engine writes none of it to logs, reports or network
+messages, and a leaderboard's replay proof is refused for a run that holds a room (submit with `{ proof: "limits" }`), so it is
+never sent.
+
+### Testing without a headset
+
+`xr.simulate {"room": ...}` is the simulated headset's room: `"livingRoom"`, `"office"` or `"hall"` (made by hand),
+`"none"`, the path of a `.json` file of the project, `{"pieces": [...]}`, or a change of the current one:
+
+```json
+{"room": {"set": [{"id": "table", "label": "table", "position": [0, 0.75, -1], "size": [1.2, 0.75, 0.8]}],
+          "remove": ["sofa"]}}
+```
+
+A piece is `{"id", "label", "position", "rotation", "size", "polygon", "mesh"}`: `size` is width, height and depth,
+`polygon` the outline as `[x, z]` pairs around the position, `mesh` `{"vertices": [x, y, z, ...], "indices": [...]}`.
+A room holds at most 256 pieces and 262144 mesh vertices.
+
 ## What recordings and saves contain
 
-The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so
+The room is above, "Recordings, replays and rewind". The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so
 no screenshot, recording, replay, save or network message holds it.

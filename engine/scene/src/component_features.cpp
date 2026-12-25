@@ -41,6 +41,8 @@ constexpr auto kComponentFeatures = std::to_array<ComponentFeature>({
     {"XRMechanism", Feature::XR},
     {"XRLocomotion", Feature::XR},
     {"RealSurface", Feature::XR},
+    {"RealRoom", Feature::XR},
+    {"RealPiece", Feature::XR},
     // Lighting3D: global illumination and probes.
     {"ReflectionProbe", Feature::Lighting3D},
     {"LightProbeGroup", Feature::Lighting3D},

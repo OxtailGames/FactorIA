@@ -241,7 +241,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "(XROrigin.background \"passthrough\" and RealSurface; game.screenshot {\"eye\"} keeps the alpha): "
          "\"pattern\" (default), a colour (\"#406080\"), the project path of a picture, or \"none\": a headset "
          "that cannot show the real world. room: what the headset knows of the real room (docs/XR_MIXED_REALITY.md, "
-         "\"The room\"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, rotation, "
+         "\"The room\"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, "
+         "rotation, "
          "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",

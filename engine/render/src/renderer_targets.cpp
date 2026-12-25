@@ -132,7 +132,8 @@ void Renderer::Impl::sync_color_space(const World& world) {
     const bool alphaChanged = gpu.set_need_alpha(see_through());
     bool formatChanged = false;
     if (linear != gpu.linear()) {
-        if (!linear) destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
+        if (!linear)
+            destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
         formatChanged = gpu.set_linear(linear);
     }
     if (formatChanged || alphaChanged) create_targets(targetW, targetH, true);

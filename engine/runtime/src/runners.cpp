@@ -505,8 +505,9 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
     }
     {
         // Misspelled entry fields used to be ignored silently ("pres" => nothing pressed).
-        static const std::vector<std::string> known = {"press",   "release", "keys",      "mouse", "gamepad",   "touch",
-                                                       "actions", "back",    "clipboard", "http",  "loadUnits", "xr", "room"};
+        static const std::vector<std::string> known = {"press",     "release", "keys", "mouse",     "gamepad",
+                                                       "touch",     "actions", "back", "clipboard", "http",
+                                                       "loadUnits", "xr",      "room"};
         for (auto it = entry.begin(); it != entry.end(); ++it)
             if (std::find(known.begin(), known.end(), it.key()) == known.end())
                 note(

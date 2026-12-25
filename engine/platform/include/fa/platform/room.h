@@ -56,14 +56,17 @@ struct Piece {
     Label label = Label::Unknown;
     Vec3 position{};  // the middle of its surface
     Quat orientation{};
-    Vec3 size{};  // x width, z depth of the surface; y how far the thing goes below it (0: not known)
-    std::vector<Vec2> polygon;  // the surface's outline in local XZ, around the position
+    Vec3 size{};                 // x width, z depth of the surface; y how far the thing goes below it (0: not known)
+    std::vector<Vec2> polygon;   // the surface's outline in local XZ, around the position
     std::vector<Vec3> vertices;  // a mesh, in the same local space; empty for a flat piece
     std::vector<u32> indices;    // three per triangle, counter-clockwise seen from the front
     u32 version = 1;             // counts the changes of this piece
     bool mesh() const { return !indices.empty(); }
 };
 using PiecePtr = std::shared_ptr<const Piece>;
+
+// How large the piece is in its local space. A scanned mesh has no outline: its extents around the position.
+Vec3 extents(const Piece& piece);
 
 struct Room {
     std::vector<PiecePtr> pieces;  // by id, no two alike

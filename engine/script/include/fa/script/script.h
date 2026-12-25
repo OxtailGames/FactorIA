@@ -635,6 +635,10 @@ public:
     // The headset changed state or was recentred since the last frame (Input::take_xr_events): the game events
     // "app.xrState" {state, previous, closed} and "app.xrRecentred", which game.on() listens to. Once per frame.
     void dispatch_xr();
+    // Pieces of the player's room that came, changed or went (Input::take_room_events): the game events
+    // "app.roomAdded" / "app.roomChanged" / "app.roomRemoved" {id, label, entity}. Once per fixed step, after the room's
+    // entities were made.
+    void dispatch_room();
     // The engine holds the game while a headset is not focused (factoria.json "xr": {"pauseUnfocused"}): the game
     // clock stops like a pause, and the game's own time.scale is not touched.
     void set_xr_hold(bool held);

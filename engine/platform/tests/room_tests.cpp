@@ -60,9 +60,9 @@ TEST_CASE("room: the rooms made by hand face into themselves") {
 
 TEST_CASE("room: what a device may not send is left out") {
     const float nan = std::numeric_limits<float>::quiet_NaN();
-    std::vector<Piece> in = {flat_piece("good", {1, 0, 0}), flat_piece("nan", {nan, 0, 0}),
+    std::vector<Piece> in = {flat_piece("good", {1, 0, 0}),        flat_piece("nan", {nan, 0, 0}),
                              flat_piece("far-away", {5000, 0, 0}), flat_piece("bad id", {0, 0, 0}),
-                             flat_piece("flat", {0, 0, 0}, 0, 0), flat_piece("vast", {0, 0, 0}, 500, 1),
+                             flat_piece("flat", {0, 0, 0}, 0, 0),  flat_piece("vast", {0, 0, 0}, 500, 1),
                              flat_piece("good", {2, 0, 0})};
     Piece many = flat_piece("many", {0, 0, 0});
     for (std::size_t i = 0; i < kMaxPolygonPoints + 1; ++i) many.polygon.push_back({float(i % 3), float(i % 5)});

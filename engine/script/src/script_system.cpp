@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <map>
 #include <sstream>
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -29,6 +30,7 @@
 #include "fa/platform/accessibility.h"
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
+#include "fa/scene/real_world.h"
 #include "fa/script/bytecode.h"
 #include "fa/script/module_path.h"
 #include "fa/script/script_budget.h"
@@ -1906,6 +1908,30 @@ void ScriptSystem::dispatch_xr() {
                                  {"closed", e.closedByRuntime}});
         I.host->world().events().game.push_back(
             GameEvent{e.recentred ? "app.xrRecentred" : "app.xrState", std::move(data), kNullEntity});
+    }
+    dispatch_events();
+}
+
+void ScriptSystem::dispatch_room() {
+    Impl& I = *impl_;
+    if (!I.host) return;
+    const std::vector<room::Change> changes = I.host->input().take_room_events();
+    if (!I.initialized || changes.empty()) return;
+    const World& world = I.host->world();
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : world.entities_with<RealPiece>())
+        if (world.info(e).streamedProxy && !world.pending_destroy(e))
+            entities.emplace(world.get<RealPiece>(e)->piece, world.id_of(e));
+    for (const room::Change& c : changes) {
+        const auto it = entities.find(c.id);
+        Json data = {
+            {"id", c.id},
+            {"label", std::string(room::to_string(c.label))},
+            {"entity", it != entities.end() && c.kind != room::Change::Kind::Removed ? Json(it->second) : Json()}};
+        const char* name = c.kind == room::Change::Kind::Added     ? "app.roomAdded"
+                           : c.kind == room::Change::Kind::Changed ? "app.roomChanged"
+                                                                   : "app.roomRemoved";
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
     }
     dispatch_events();
 }

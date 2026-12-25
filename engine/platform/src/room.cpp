@@ -12,8 +12,8 @@ namespace fa::room {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(Label::Count)> kLabels = {
-    "unknown", "floor", "ceiling", "wall",   "table", "seat",  "bed", "storage",
-    "door",    "window", "screen", "lamp",   "plant", "art",   "mesh"};
+    "unknown", "floor",  "ceiling", "wall", "table", "seat", "bed", "storage",
+    "door",    "window", "screen",  "lamp", "plant", "art",  "mesh"};
 
 bool good_id(std::string_view id) {
     if (id.empty() || id.size() > kMaxIdLength) return false;
@@ -113,8 +113,7 @@ bool moved(const Piece& before, const Piece& next) {
 Json numbers(Vec3 v) { return Json::array({v.x, v.y, v.z}); }
 
 // `count` numbers of a list, or the error that says what was wanted.
-Result<void> read_numbers(const Json& value, float* out, std::size_t count, const std::string& at,
-                          const char* wanted) {
+Result<void> read_numbers(const Json& value, float* out, std::size_t count, const std::string& at, const char* wanted) {
     bool good = value.is_array() && value.size() == count;
     for (std::size_t i = 0; good && i < count; ++i) {
         good = value[i].is_number();
@@ -151,8 +150,7 @@ Result<Piece> piece_from_json(const Json& j, const std::string& at) {
     if (auto r = read_numbers(*position, v, 3, at + "/position", "[x, y, z]"); !r) return r.error();
     p.position = {v[0], v[1], v[2]};
     if (const auto it = j.find("rotation"); it != j.end()) {
-        if (j.contains("orientation"))
-            return Error{at + " has both rotation and orientation", "give one of the two"};
+        if (j.contains("orientation")) return Error{at + " has both rotation and orientation", "give one of the two"};
         if (auto r = read_numbers(*it, v, 3, at + "/rotation", "[pitch, yaw, roll] in degrees"); !r) return r.error();
         p.orientation = Quat::from_euler_deg({v[0], v[1], v[2]});
     }
@@ -195,7 +193,10 @@ Result<Piece> piece_from_json(const Json& j, const std::string& at) {
         }
         p.indices.reserve(indices.size());
         for (const Json& index : indices) {
-            if (!index.is_number_unsigned() || index.get<std::uint64_t>() >= p.vertices.size()) return shape;
+            // (a command built in code may carry them signed)
+            if (!index.is_number_integer() || index.get<std::int64_t>() < 0 ||
+                index.get<std::uint64_t>() >= p.vertices.size())
+                return shape;
             p.indices.push_back(static_cast<u32>(index.get<std::uint64_t>()));
         }
     }
@@ -258,6 +259,14 @@ bool label_from_string(std::string_view text, Label& out) {
 }
 
 std::vector<std::string> label_names() { return {kLabels.begin(), kLabels.end()}; }
+
+Vec3 extents(const Piece& p) {
+    if (!p.mesh()) return p.size;
+    Vec3 most{};
+    for (const Vec3& v : p.vertices)
+        most = {std::max(most.x, std::fabs(v.x)), std::max(most.y, std::fabs(v.y)), std::max(most.z, std::fabs(v.z))};
+    return most * 2.0f;
+}
 
 const Piece* Room::find(std::string_view id) const { return find_in(pieces, id); }
 

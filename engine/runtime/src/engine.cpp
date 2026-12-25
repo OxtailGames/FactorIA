@@ -8,6 +8,7 @@
 #include "fa/runtime/xr_interaction.h"
 #include "xr_hand_look.h"
 #include "xr_play.h"
+#include "xr_room_entities.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -864,7 +865,11 @@ void Engine::Impl::sync_stereo() {
     // Seeing through: where the origin asks for the real world behind the scene, or something is a RealSurface.
     render::SeeThrough& see = view.seeThrough;
     see.background = settings->background == XrBackground::Passthrough;
-    see.on = (see.background || !world.entities_with<RealSurface>().empty()) && xrPlay->can_see_through();
+    // The surfaces of a RealRoom (onlyInPassthrough) do not ask for it by themselves.
+    bool surfaces = false;
+    for (Entity e : world.entities_with<RealSurface>())
+        surfaces = surfaces || !std::as_const(world).get<RealSurface>(e)->onlyInPassthrough;
+    see.on = (see.background || surfaces) && xrPlay->can_see_through();
     see.background = see.background && see.on;
     xrPlay->set_see_through(see.on);
     if (const std::string real = see.on ? xrPlay->simulated_real_world() : std::string(); !real.empty()) {
@@ -1142,6 +1147,9 @@ void Engine::Impl::simulate_step() {
         if (!cfg.editorMode || playWorld) {
             if (headsetOn) xr_apply_head(world, input.xr_tracking());
             xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
+            // The player's room as entities, before the physics sync gives them bodies.
+            if (player_features().has(Feature::XR))
+                update_room_entities(world, input.xr_room(), input.xr_tracking(), roomMeshes);
         }
         // BoneAttachment: what was attached, let go or spawned since the last step takes its place before anything below reads
         // the world, so a step sees the same whether a frame was drawn before it or not.
@@ -1157,6 +1165,7 @@ void Engine::Impl::simulate_step() {
         }
         bind_pending_skins(
             world);  // skins added since the last step bind at the pose they have now, before the animators move bones
+        scripts.dispatch_room();  // pieces of the room that came, changed or went: game.on("roomAdded" ...)
         {
             ProfSystemScope prof(ProfSystem::ScriptsFixedUpdate);
             scripts.fixed_update(fdt);

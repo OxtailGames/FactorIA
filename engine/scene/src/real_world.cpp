@@ -20,7 +20,56 @@ void register_real_world_components(TypeRegistry& r) {
                     "shadow on this surface (needs a directional light with castShadows).")
         .field("shadowStrength", &RealSurface::shadowStrength,
                "show shadows: how dark a full shadow makes the real world, 0 (nothing) to 1 (black).")
-        .range(0, 1);
+        .range(0, 1)
+        .field("onlyInPassthrough", &RealSurface::onlyInPassthrough,
+               "Drawn only while the XROrigin's background is the real world (passthrough) and something can see "
+               "through; at any other time the mesh is not drawn at all. The surfaces of a RealRoom have it on.");
+
+    r.add<RealRoom>(
+         "RealRoom",
+         "On the XROrigin: makes an entity under the origin for every piece of the player's real room (floor, walls, "
+         "table, ...; a headset that knows the room, or xr.simulate {room}), moves it when the device corrects itself "
+         "and destroys it when the piece is gone. Scripts hear roomAdded, roomChanged and roomRemoved. The entities "
+         "are "
+         "not saved with the scene. docs/XR_MIXED_REALITY.md, \"The room\".",
+         "XR")
+        .field("enabled", &RealRoom::enabled, "false: no entities of the room (those there are destroyed).")
+        .field(
+            "prefabs", &RealRoom::prefabs,
+            "The prefab to make for a piece, by its label: {\"table\": \"prefabs/table.prefab.json\", \"*\": "
+            "\"...\"}. Labels: unknown, floor, ceiling, wall, table, seat, bed, storage, door, window, screen, lamp, "
+            "plant, art, mesh; \"*\" is every label not named. A label with no prefab gets the engine's entity "
+            "(colliders, occluders below). The prefab's root takes the piece's position and rotation; it can read the "
+            "size in its RealPiece.")
+        .field("colliders", &RealRoom::colliders, "The engine's entities have a static Collider3D.")
+        .field(
+            "occluders", &RealRoom::occluders,
+            "The engine's entities hide what is behind them when the background is the real world (a RealSurface: the "
+            "floor, tables and seats also take shadows).")
+        .field("navigation", &RealRoom::navigation,
+               "Keeps a NavMesh3D under the origin that covers the room, baked from the static colliders.");
+
+    r.add<RealPiece>(
+         "RealPiece",
+         "Written by the engine on the entity of one piece of the player's room (RealRoom): read it, do not "
+         "set it.",
+         "XR")
+        .field("piece", &RealPiece::piece, "The piece's id: the same while the device follows the same thing.")
+        .read_only()
+        .field("label", &RealPiece::label, "What it is: floor, wall, table, ... (RealRoom.prefabs lists them).")
+        .read_only()
+        .field("size", &RealPiece::size,
+               "Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known).")
+        .read_only()
+        .field("polygon", &RealPiece::polygon,
+               "The outline of the surface, [[x, z], ...] in the entity's local space; empty for a scanned mesh.")
+        .read_only()
+        .field("version", &RealPiece::version, "Grows each time the device changes the piece.")
+        .read_only()
+        .field("made", &RealPiece::made,
+               "What RealRoom asked for when the entity was made: the prefab's path, or \"default\" followed by "
+               "+colliders and +occluders.")
+        .read_only();
 }
 
 }  // namespace fa

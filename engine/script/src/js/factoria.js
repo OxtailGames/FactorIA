@@ -2810,7 +2810,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -2945,8 +2945,16 @@
     for (const k of XR_COMFORT) out[k] = view[k];
     return out;
   }
+  // A piece of the player's room as scripts read it: its entity as an entity.
+  function xrPiece(p) {
+    return Object.freeze(Object.assign({}, p, { entity: p.entity === null ? null : world.find(p.entity) }));
+  }
   const xrApi = Object.freeze({
     get state() { return N.xrState(); },
+    room() {
+      const pieces = N.xrRoom();
+      return pieces === null ? null : pieces.map((p) => xrPiece(p));
+    },
     get head() { return N.xrPose(0); },
     get gaze() { return N.xrPose(1); },
     get jointNames() { return N.xrJointNames(); },
@@ -3118,6 +3126,8 @@
           fn(ev);
         }, null);
       }
+      if (event === "roomAdded" || event === "roomChanged" || event === "roomRemoved")
+        return addListener(`app.${event}`, (data) => fn(xrPiece(data)), null);
       if (event === "originShifted")
         return addListener("app.originShifted", (data) => fn(Object.freeze({ offset: Object.freeze(data.offset.slice()), origin: Object.freeze(data.origin.slice()) })), null);
       if (event === "restored")

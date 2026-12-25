@@ -11,6 +11,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <span>
 #include <sstream>
 
@@ -53,6 +54,7 @@
 #include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
 #include "fa/scene/xr_interaction.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/xr_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
@@ -4004,6 +4006,29 @@ NATIVE(xrState) {
     return JS_NewStringLen(ctx, state.data(), state.size());
 }
 
+NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or null
+    SETUP;
+    const room::RoomPtr& room = I->host->input().xr_room();
+    if (!room) return JS_NULL;
+    const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
+    std::map<std::string, std::string> entities;  // piece id -> entity id
+    for (Entity e : std::as_const(W).entities_with<RealPiece>())
+        if (std::as_const(W).info(e).streamedProxy && !W.pending_destroy(e))
+            entities.emplace(std::as_const(W).get<RealPiece>(e)->piece, W.id_of(e));
+    Json pieces = Json::array();
+    for (const room::PiecePtr& p : room->pieces) {
+        const Quat q = normalize(space.turn * p->orientation);
+        const auto it = entities.find(p->id);
+        pieces.push_back({{"id", p->id},
+                          {"label", std::string(room::to_string(p->label))},
+                          {"position", xr_vec(space.place.transform_point(p->position))},
+                          {"rotation", xr_vec(q.to_euler_deg())},
+                          {"size", xr_vec(room::extents(*p))},
+                          {"entity", it != entities.end() ? Json(it->second) : Json()}});
+    }
+    return I->from_json(pieces);
+}
+
 NATIVE(xrPose) {  // (0 head, 1 gaze)
     SETUP;
     const xr::Tracking& t = I->host->input().xr_tracking();
@@ -6948,6 +6973,7 @@ const Reg kRegs[] = {
     R(inHaptic, 4),
     R(inStopHaptics, 1),
     R(xrState, 0),
+    R(xrRoom, 0),
     R(xrPose, 1),
     R(xrHand, 1),
     R(xrGrabber, 1),

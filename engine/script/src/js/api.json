@@ -3300,6 +3300,36 @@
     },
     {
      "kind": "interface",
+     "name": "XrRoomPiece",
+     "members": [
+      {
+       "sig": "readonly id: string",
+       "doc": "The same while the device follows the same thing."
+      },
+      {
+       "sig": "readonly label: \"unknown\" | \"floor\" | \"ceiling\" | \"wall\" | \"table\" | \"seat\" | \"bed\" | \"storage\" | \"door\" | \"window\" | \"screen\" | \"lamp\" | \"plant\" | \"art\" | \"mesh\"",
+       "doc": "What it is."
+      },
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "The middle of its surface in the world, metres."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "Degrees. The piece's local +Y is the normal of its surface."
+      },
+      {
+       "sig": "readonly size: { x: number; y: number; z: number }",
+       "doc": "Metres: x width and z depth of the surface, y how far the thing goes below it (0: not known)."
+      },
+      {
+       "sig": "readonly entity: Entity | null",
+       "doc": "The entity RealRoom made for it, or null."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "XrPose",
      "members": [
       {
@@ -3445,6 +3475,10 @@
        "doc": "The headset's session as this step knows it; \"off\" without a headset. game.on(\"xrState\") says when it changes."
       },
       {
+       "sig": "room(): XrRoomPiece[] | null",
+       "doc": "The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, or one that does not know the room). Place things on them after game.on(\"roomAdded\") or at the start of a scene. docs/XR_MIXED_REALITY.md, \"The room\". Example: const table = game.xr.room()?.find((p) => p.label === \"table\");"
+      },
+      {
        "sig": "readonly head: XrPose | null",
        "doc": "The player's head; null without a headset."
       },
@@ -3585,6 +3619,10 @@
       {
        "sig": "on(event: \"xrRecentred\", fn: () => void): () => void",
        "doc": "Listens for the player recentring the headset (from its menu, or xr.recenter): what was in front of them is now what they look at, so re-place a menu panel that followed the old centre. Returns a function that stops listening. Example: game.on(\"xrRecentred\", () => placeMenu());"
+      },
+      {
+       "sig": "on(event: \"roomAdded\" | \"roomChanged\" | \"roomRemoved\", fn: (piece: { readonly id: string; readonly label: string; readonly entity: Entity | null }) => void): () => void",
+       "doc": "Listens for a piece of the player's real room being found, changing or going away. entity is the one RealRoom made for it (null without a RealRoom, and in roomRemoved). A scene that starts when the room is already known gets no roomAdded: read game.xr.room() too. Listeners end with the scene, like world.on. Example: game.on(\"roomAdded\", (piece) => { if (piece.label === \"table\" && piece.entity) spawnOn(piece.entity); });"
       },
       {
        "sig": "on(event: \"restored\", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void",

@@ -72,8 +72,10 @@ struct SceneFormat {
 #ifdef _WIN32
         _putenv_s("FA_SCENE_FORMAT", value);
 #else
-        if (*value) setenv("FA_SCENE_FORMAT", value, 1);
-        else unsetenv("FA_SCENE_FORMAT");
+        if (*value)
+            setenv("FA_SCENE_FORMAT", value, 1);
+        else
+            unsetenv("FA_SCENE_FORMAT");
 #endif
     }
     std::string old = std::getenv("FA_SCENE_FORMAT") ? std::getenv("FA_SCENE_FORMAT") : "";
@@ -215,7 +217,8 @@ TEST_CASE("xr passthrough: a half transparent surface is half its colour, and a 
         return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position +
                R"(,"scale":)" + size + R"(},"MeshRenderer":{"mesh":"quad","unlit":true,"color":")" + color + R"("}}})";
     };
-    const std::string things = quad("solid", "[-0.7,1.6,-2]", "#c04020") + "," + quad("half", "[0,1.6,-2]", "#c0402080") +
+    const std::string things = quad("solid", "[-0.7,1.6,-2]", "#c04020") + "," +
+                               quad("half", "[0,1.6,-2]", "#c0402080") +
                                R"(,{"id":"glow","components":{"Transform":{"position":[0.7,1.6,-2]},"ParticleEmitter":
         {"is3D":true,"rate":0,"burst":1,"lifetime":100,"speed":0,"gravity":[0,0,0],"startSize":0.5,"endSize":0.5,
          "startColor":"#306090","endColor":"#306090","blend":"additive"}}})";

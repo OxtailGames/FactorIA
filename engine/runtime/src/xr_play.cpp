@@ -804,8 +804,7 @@ Json XrPlay::describe() const {
                                       {"width", info.imageWidth},
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
-    if (const room::RoomPtr room = source_room())
-        out["room"] = Json::object({{"pieces", room->pieces.size()}});
+    if (const room::RoomPtr room = source_room()) out["room"] = Json::object({{"pieces", room->pieces.size()}});
     Json real = Json::object({{"available", can_see_through()}, {"on", seeingThrough_}});
     if (simulated_) {
         real["method"] = can_see_through() ? "simulated" : "";

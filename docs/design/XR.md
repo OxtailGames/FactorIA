@@ -510,3 +510,21 @@ The session decides how once, and each frame whether: the blend mode `ALPHA_BLEN
 an `XR_FB_passthrough` layer (where the system says `supportsPassthrough`) under the projection layer, created the
 first time it is needed and paused while it is not, else the mode `ADDITIVE` of a runtime that has no opaque one (clear glasses) (`xr_passthrough.cpp`). A browser composes an `immersive-ar` session by the layer's alpha itself.
 
+
+## The room
+
+`fa::room` (`fa/platform/room.h`) is what a device reports: pieces with an id, a label, a pose, a size and an outline
+or a mesh, in the tracking origin's space. `sanitize` drops what is broken and cuts to the limits before anything is
+allocated from it; `update` keeps a piece that moved less than a centimetre as it was and returns the previous `RoomPtr`
+when nothing changed, so a still room costs a pointer comparison. A source is the session's (`XrPlay::source_room`).
+
+It reaches the simulation by the same rule as tracking: `XrPlay::feed_room` recentres it and calls `Input::on_xr_room`,
+the recorder writes the frame's difference (`"room": {set, removed}` or `{gone}`), a replay applies it, and the rewind
+ring keeps it with the rest of `Input`. Nothing else reads the device.
+
+`update_room_entities` (`engine/runtime/src/xr_room_entities.cpp`) runs once per step before the physics sync. It holds
+no state of its own that the simulation depends on: an entity says which piece and which version of it it was made from
+(`RealPiece`), so a rewound or replayed step does what the first one did. The default pieces' meshes are hidden keyed
+meshes of `MeshStore`, which no snapshot holds; `Engine::Impl::roomMeshes` says which piece each was made from, and the
+next step makes a stale one again. The entities are `streamedProxy`, as a streamed cell's: no save, scene file or
+network message holds them.

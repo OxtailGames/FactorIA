@@ -9,6 +9,7 @@
 #include "renderer_impl.h"
 #include "fa/scene/ground_fx.h"
 #include "fa/scene/jitter.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
 #include "fa/scene/time_of_day.h"
@@ -335,7 +336,8 @@ struct Renderer::Impl::DrawContext {
         int levels = 0;
         int maxLevels = kXmitMaxLevels;  // plan_transmission: 1 while only a Water reads the atlas
         bool traced = false;             // level 0 of the atlas holds the ray traced translucency (M79-P3b)
-        bool coverage = false;           // M124: the eye sees the real world, so the atlas's alpha says where the scene is behind
+        bool coverage =
+            false;  // M124: the eye sees the real world, so the atlas's alpha says where the scene is behind
         gpu::View atlasView{};
     } xmit;
     // M109-W2a: a visible Water surface reads the scene depth and the opaque picture behind it (shaders/water3d.glsl). plan_water3d sets `want`
@@ -2047,6 +2049,13 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             mi.visible = mi.noCull || box_in_frustum(fr.cam.viewProj, z01, mi.bmin, mi.bmax, mi.model);
         }
     });
+    // The surfaces of the player's room (RealSurface.onlyInPassthrough) are there only over the real world.
+    if (world.any<RealSurface>() && !(see_through() && stereoView->seeThrough.background))
+        for (MeshItem& mi : meshes) {
+            if (!mi.visible || mi.entity.is_null()) continue;
+            const RealSurface* surface = std::as_const(world).get<RealSurface>(mi.entity);
+            if (surface && surface->onlyInPassthrough) mi.visible = false;
+        }
     // Occlusion culling (M75.2): with no enabled Occluder in the world this is the one branch; a reflection probe's or a GI capture's pictures
     // are not culled (they show the scene from a point the Occluders were not placed for).
     // Areas and portals (M75.2) come first (a mesh in a room the portals do not show needs no depth test); the same single branch.
