@@ -2501,13 +2501,13 @@ void Renderer::Impl::render(World& world, float dt) {
             Frame& fr = canvasFrames.emplace_back();
             fr.cam = lastCams.front();
             fr.wantWorld = false;
-            fr.wantScreen = screenItems;
+            // A panel stands in the world: a capture without the screen's items (linear, .exr) keeps what it shows.
+            fr.wantScreen = true;
             setup(fr);
             fr.canvas = cw.entity;
             fr.targetW = cw.image->w;
             fr.targetH = cw.image->h;
             fr.screenScale = fr.renderScale = 1.0f;
-            if (!fr.wantScreen) continue;
             Scene2D items;  // its own: nothing under a canvas is shared with a camera's gather
             items.set_single_destination(true);
             items.gather(world, fr);

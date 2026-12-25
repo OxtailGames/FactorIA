@@ -14,6 +14,7 @@ namespace fa::render {
 
 struct CanvasImage {
     int w = 0, h = 0, levels = 0;
+    int failedW = 0, failedH = 0;  // a size the images could not be made at
     Target draw;  // level 0 with its depth, premultiplied by alpha (the items are blended over transparent black)
     std::vector<Target> half;  // [k - 1]: level k, premultiplied (what the level below was averaged into)
     std::vector<Target> mips;  // [k]: mip k of `image` as a colour attachment (only colorAtt, format and size are set)

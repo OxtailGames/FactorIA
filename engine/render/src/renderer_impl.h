@@ -1172,7 +1172,7 @@ struct Renderer::Impl {
     // By world and entity: the world being drawn decides, and another one's (the editor's views) are kept for a while.
     std::map<std::pair<const World*, std::uint64_t>, std::unique_ptr<CanvasImage>> canvases;
     std::uint64_t canvasSerial = 0;
-    bool canvasBudgetWarned = false;
+    std::set<std::pair<const World*, std::uint64_t>> canvasBudgetWarned;  // the canvases already named
     // This frame's canvases, with their images and meshes made and the mesh scene told what to draw.
     std::vector<CanvasWork> prepare_canvases(World& world);
     bool make_canvas_images(CanvasImage& ci, int w, int h);

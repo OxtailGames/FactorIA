@@ -213,13 +213,12 @@ std::vector<CanvasWork> Renderer::Impl::prepare_canvases(World& world) {
         const int w = int(size.x), h = int(size.y);
         if (w <= 0 || h <= 0) return;
         if (pixels + std::int64_t(w) * h > kMaxCanvasPixels) {
-            if (!canvasBudgetWarned)
+            if (canvasBudgetWarned.insert({&world, e.bits()}).second)  // each canvas is named once
                 FA_WARN(
                     "render",
                     "The WorldCanvas of '{}' is not drawn: the canvases of a world together hold at most {} pixels. "
                     "Hint: make canvases smaller (WorldCanvas.size) or lower their pixelsPerMetre",
                     world.info(e).name, kMaxCanvasPixels);
-            canvasBudgetWarned = true;
             return;
         }
         pixels += std::int64_t(w) * h;
@@ -227,7 +226,14 @@ std::vector<CanvasWork> Renderer::Impl::prepare_canvases(World& world) {
         if (!slot) slot = std::make_unique<CanvasImage>();
         CanvasImage& ci = *slot;
         ci.seen = canvasSerial;
-        if ((ci.w != w || ci.h != h) && !make_canvas_images(ci, w, h)) return;
+        if (ci.w != w || ci.h != h) {
+            if (ci.failedW == w && ci.failedH == h) return;  // the GPU refused this size: not asked again every frame
+            if (!make_canvas_images(ci, w, h)) {
+                ci.failedW = w;
+                ci.failedH = h;
+                return;
+            }
+        }
         const float radius = canvas_curve_radius(c);
         if (!ci.mesh || ci.meshSize.x != c.size.x || ci.meshSize.y != c.size.y || ci.meshRadius != radius ||
             ci.meshDoubleSided != c.doubleSided) {
@@ -267,6 +273,9 @@ void Renderer::Impl::add_on_top_canvases(World& world, Frame& fr, const std::vec
         const Vec2 px = canvas_pixels(*c);
         const int segments = canvas_curve_radius(*c) > 0.0f ? kCurveSegments : 1;
         const Vec3 centre = model.transform_point(canvas_local_point(*c, Vec2{px.x * 0.5f, px.y * 0.5f}));
+        // What the farther of two canvases is: the distance to the eye, or along the view of an orthographic camera.
+        const float depth = fr.cam.perspective ? length(centre - fr.cam.position)
+                                               : dot(centre - fr.cam.position, fr.cam.forward);
         for (int i = 0; i < segments; ++i) {
             const float x0 = px.x * float(i) / float(segments), x1 = px.x * float(i + 1) / float(segments);
             const Vec2 mid{(x0 + x1) * 0.5f, px.y * 0.5f};
@@ -293,7 +302,7 @@ void Renderer::Impl::add_on_top_canvases(World& world, Frame& fr, const std::vec
                 return q;
             };
             // All the pieces of one canvas share its key: the farther canvas is drawn first.
-            fr.debugWorld.begin_item(0, length(centre - fr.cam.position), &cw.image->asset, SamplerKind::Linear);
+            fr.debugWorld.begin_item(0, depth, &cw.image->asset, SamplerKind::Linear);
             fr.debugWorld.quad(corner(x0, 0.0f, u0, 0.0f), corner(x0, px.y, u0, 1.0f), corner(x1, px.y, u1, 1.0f),
                                corner(x1, 0.0f, u1, 0.0f));
             fr.debugWorld.end_item();

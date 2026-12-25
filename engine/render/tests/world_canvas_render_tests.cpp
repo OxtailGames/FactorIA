@@ -195,6 +195,46 @@ TEST_CASE("world canvas render: a ScrollList cuts its content in the canvas's ow
     g.renderer.set_render_scale(1.0f);
 }
 
+TEST_CASE("world canvas render: a capture without the screen's items keeps the panels in the world") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    canvas(w, kRed);
+    g.renderer.set_screen_items(false);  // from the first picture of the canvas on
+    const Image img = g.render(w);
+    g.renderer.set_screen_items(true);
+    CHECK(is_red(img.pixel(160, 90)));
+}
+
+TEST_CASE("world canvas render: panels on top are ordered by their depth along an orthographic view") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    Camera& cam = w.add<Camera>(make(w, "eyes", {0, 0, 1}));
+    cam.projection = Projection::Orthographic;
+    cam.orthoSize = 0.9f;  // 180 rows show 1.8 m: 100 px a metre
+    const auto panel_at = [&](const char* name, Vec3 at, Color color) {
+        const Entity e = make(w, name, at);
+        WorldCanvas& c = w.add<WorldCanvas>(e);
+        c.size = {1.2f, 0.6f};
+        c.pixelsPerMetre = 500.0f;
+        c.onTop = true;
+        const Entity p = make(w, (std::string(name) + "Fill").c_str());
+        w.set_parent(p, e);
+        Panel& box = w.add<Panel>(p);
+        box.size = {600, 300};
+        box.anchor = {0.5f, 0.5f};
+        box.color = color;
+    };
+    // The red one is nearer along the view, though farther from the eye: they overlap from x = 0.3 to 0.6.
+    panel_at("near", {0.9f, 0, 0}, kRed);
+    panel_at("far", {0, 0, -0.2f}, Color{0, 1, 0, 1});
+    const Image img = g.render(w);
+    CHECK(is_red(img.pixel(160 + 45, 90)));
+    CHECK(is_green(img.pixel(160 - 30, 90)));
+}
+
 TEST_CASE("world canvas render: from far away the stripes of a canvas blend through its mip levels") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
