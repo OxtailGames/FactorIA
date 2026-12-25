@@ -64,6 +64,7 @@ Json call(Engine& e, const char* command, const Json& args = Json::object()) {
 struct Shot {
     Image left, right;
     int drawCalls = 0;
+    std::string passes;  // the names of the frame graph's, in order
     Json info;
 };
 
@@ -82,7 +83,10 @@ bool shoot(const Scene& scene, Shot& out, const Json& depth, const Json& more = 
     for (int i = 0; i < frames; ++i) e.frame(kDt);
     REQUIRE_MESSAGE(e.renderer()->capture_eye(0, out.left, &err), err);
     REQUIRE_MESSAGE(e.renderer()->capture_eye(1, out.right, &err), err);
-    out.drawCalls = e.renderer()->stats(false).drawCalls;
+    const RenderStats stats = e.renderer()->stats(true);
+    out.drawCalls = stats.drawCalls;
+    out.passes.clear();
+    for (const RenderStats::PassTime& pass : stats.passes) out.passes += pass.name + "\n";
     out.info = call(e, "xr.info");
     return true;
 }
@@ -221,12 +225,15 @@ TEST_CASE("xr depth: off, or in a world of its own, the eyes are drawn as withou
     REQUIRE(shoot(switchedOff, off, {{"meters", 1}}));
     CHECK(differing(plain.left, off.left) == 0);
     CHECK(off.drawCalls == plain.drawCalls);
+    CHECK(off.passes == plain.passes);
+    CHECK_FALSE(plain.passes.empty());
     CHECK(off.info["environmentDepth"]["on"] == false);
     const Scene world(kCard, R"("background":"scene")");
     REQUIRE(shoot(world, own, false));
     REQUIRE(shoot(world, ownMeasured, {{"meters", 1}}));
     CHECK(differing(own.left, ownMeasured.left) == 0);
     CHECK(ownMeasured.drawCalls == own.drawCalls);
+    CHECK(ownMeasured.passes == own.passes);
     // And with it: two draws for each eye.
     REQUIRE(shoot(mixed, on, {{"meters", 1}}));
     CHECK(on.drawCalls == plain.drawCalls + 4);
@@ -340,6 +347,7 @@ TEST_CASE("xr light: without XROrigin.lightEstimation, or in a world of its own,
         CHECK(differing(without.left, with.left) == 0);
         CHECK(differing(without.right, with.right) == 0);
         CHECK(with.drawCalls == without.drawCalls);
+        CHECK(with.passes == without.passes);
         CHECK(with.info["lightEstimation"]["on"] == false);
     }
     // Asked for and there: other colours in as many draws.

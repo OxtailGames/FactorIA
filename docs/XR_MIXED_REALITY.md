@@ -68,6 +68,80 @@ colours), a colour (`"#406080"`), the project path of a picture, or `"none"` for
 world. A picture that is not in the project is refused. The window shows the left eye over it; `game.screenshot {"eye": "left"}` keeps the alpha, with the colour
 premultiplied, so a test can check which pixels the scene covers.
 
+## Real things in front of virtual ones
+
+Where the device measures how far its surroundings are, a real table, person or door frame that is nearer than a
+virtual thing hides it, pixel by pixel:
+
+```json
+{"id": "player", "components": {"Transform": {}, "XROrigin": {"background": "passthrough"}}}
+```
+
+with `"xr": {"depth": true}` in `factoria.json`, which asks a headset or browser for the depth. It is on by default in
+mixed reality (`XROrigin.realOcclusion`; `false` turns it off) and does nothing over a `"scene"` background.
+
+- What is hidden: everything the eyes draw, glass, particles and sprites included, in colour and in coverage, so the
+  real thing shows in its place. A camera that is not an eye (a `CameraView`, a render target) sees the scene whole.
+- The edge is soft, over the width of one measured sample. Where nothing was measured, nothing is hidden.
+- A real thing must be 3 cm and 1.5 % of its distance nearer than a virtual one, so that what stands on a real table
+  is not eaten by the noise of the measure.
+- The depth is measured from its own place with its own angles; each pixel of an eye looks up where it falls there.
+- The player's own hands hide things too. `XROrigin.realOcclusionHands: false` cuts them out of the measured depth, for
+  a game that draws hands or tools in their place.
+- Without a depth (the device has none, the player said no, or `"depth"` is off) only the `RealSurface`s of the scene
+  hide things, the room's among them ("The room", below).
+
+| Where the game runs | The depth |
+|---|---|
+| OpenXR headset with `XR_META_environment_depth`, on Vulkan, OpenGL or OpenGL ES | the headset's |
+| The same on Direct3D 11 or 12 | not read: the room's surfaces hide instead |
+| OpenXR headset without that extension (Android XR's own depth included) | not read |
+| Headset browser with WebXR depth sensing, where it gives the depth to the CPU | the browser's; one that gives it only to the GPU is not read |
+| No headset (`xr.simulate`) | what you say |
+
+All of this is tested only with the simulated runtime, a fake browser and images the tests make themselves: no headset's
+or browser's depth has been seen. On Quest the depth is behind the permission of the room ("Permissions", below).
+`xr.info` says `environmentDepth` `{available, on, size}`, and `render.supports` has the row `environmentDepth`.
+
+```json
+{"depth": {"meters": 3, "boxes": [{"at": [0, 0.5, 1, 1], "meters": 1}]}}
+```
+
+is `xr.simulate` measuring a wall 3 m away and something 1 m away over the lower half of the picture. `offset` moves the
+cameras of the depth from the eyes, `size` is its resolution, `false` takes it away.
+
+## The room's light
+
+`XROrigin.lightEstimation: true` lights the virtual things as the player's room is lit, where that is estimated:
+
+- the estimate's ambient colour takes the place of `SceneSettings.ambientLight`;
+- its main direction, colour and strength take the place of the scene's directional light that casts the shadows (else
+  its brightest one, and a scene with none gets one that casts no shadow), so the shadows turn with it. The other
+  lights stay;
+- where the room has no direction brighter than the rest, that light goes dark and the ambient colour lights alone;
+- changes come in smoothly, two thirds of the way in 0.4 s. When the estimate is lost or the option is off, the scene's
+  own light comes back the same way.
+
+It is a way of drawing the eyes' pictures: nothing of the scene changes, a script reads the scene's own values, and
+cameras that are not eyes are lit by the scene. It needs `"background": "passthrough"`. The estimate is one colour of
+ambient light, not light from each side.
+
+| Where the game runs | The estimate |
+|---|---|
+| Headset browser with WebXR light estimation (`factoria.json "xr": {"light": true}`) | the browser's |
+| OpenXR headset | none: the scene's own light |
+| No headset (`xr.simulate`) | what you say |
+
+Tested only with the simulated runtime and a fake browser. `xr.info` says `lightEstimation` `{available, on}`, with the
+values in use while on, and `render.supports` has the row `lightEstimation`.
+
+```json
+{"light": {"ambient": [0.3, 0.25, 0.2], "direction": [1, 1, 0], "color": [1, 0.8, 0.6], "intensity": 1.5}}
+```
+
+is `xr.simulate` giving a warm lamp on the right: linear colours, `direction` points to the light, `false` takes it
+away.
+
 ## The room
 
 A headset that knows the player's room tells the game what is in it: the floor, the walls, a table. The game asks for it
@@ -263,7 +337,8 @@ system's settings, turns the feature on. `xr.info` lists the states under `permi
 
 An Android headset gives no answer to the engine when its dialog closes: `"refused"` is reported when the system says it
 has a refusal on record, or after a minute without a yes. An export declares these permissions when `factoria.json` has
-`"xr": {"room": true}` or `{"anchors": true}`; without the setting the app cannot ask. None of the dialogs has been seen
+`"xr": {"room": true}` or `{"anchors": true}` (on Quest `{"depth": true}` declares the room's too, and the player is
+asked when the depth is first wanted); without the setting the app cannot ask. None of the dialogs has been seen
 on a headset.
 
 ## What recordings and saves contain
@@ -274,5 +349,7 @@ too. A save holds only the names and what the headset calls them (the simulated 
 of it goes into logs, reports or network messages by the engine's own doing, and a leaderboard's replay proof refuses a
 recording that holds anchors or the room.
 
-The room is above, "Recordings, replays and rewind". The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so
+The room is above, "Recordings, replays and rewind". Neither a recording nor a save holds the depth or the estimated
+light. The picture of the real world never
+reaches the game: the headset or the browser composes it after the game's frame, so
 no screenshot, recording, replay, save or network message holds it.

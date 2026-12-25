@@ -2186,6 +2186,10 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
               std::string::npos);
         const HeadsetExport pico = export_headset_game("pico", R"("xr": {"start": "auto", "room": true})");
         CHECK(pico.manifest.find("SCENE") == std::string::npos);
+        // The depth of the surroundings is behind the room's permission on Quest.
+        const HeadsetExport depth = export_headset_game("quest", R"("xr": {"start": "auto", "depth": true})");
+        CHECK(depth.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_SCENE\" />") !=
+              std::string::npos);
     }
     SUBCASE("pico") {
         const std::vector<std::string> pico = {

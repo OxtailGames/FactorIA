@@ -687,6 +687,19 @@ std::vector<FeatureDef> build_table() {
          "12, Vulkan, OpenGL and, on Android, OpenGL ES; never Metal or the web. Supported means this backend can; "
          "xr.info says whether a headset is there. Not yet verified on a headset: every test runs against the "
          "engine's simulated runtime, so send what you see on a real one with `factoria feedback`.",
+         nullptr},
+        // What a headset or a browser measures of the room in mixed reality (docs/XR_MIXED_REALITY.md).
+        {"environmentDepth", "",
+         "Real things in front of virtual ones: in mixed reality the eyes lose what is behind the depth measured of the "
+         "surroundings (XROrigin.realOcclusion). A browser's depth and the simulated headset's are drawn on every GPU "
+         "backend; a headset's own (XR_META_environment_depth) on OpenGL, OpenGL ES and Vulkan, not on Direct3D. "
+         "xr.info environmentDepth says whether there is a depth now. Tested only with the simulated runtime.",
+         nullptr},
+        {"lightEstimation", "",
+         "The room's light on virtual things: in mixed reality the estimated ambient colour and main light replace "
+         "the scene's in the eyes' pictures (XROrigin.lightEstimation). Every GPU backend draws it; the estimate comes "
+         "from a browser (WebXR light estimation) or the simulated headset, never from an OpenXR headset. xr.info "
+         "lightEstimation says whether there is one now. Tested only with the simulated runtime and a fake browser.",
          nullptr}};
     for (const Planned& p : kLighting) {
         const std::string_view row = p.name;
@@ -787,6 +800,8 @@ constexpr RowFeature kRowFeatures[] = {
     {"fsrFrameGen", Feature::Upscalers},
     {"xessFrameGen", Feature::Upscalers},
     {"xr", Feature::XR},
+    {"environmentDepth", Feature::XR},
+    {"lightEstimation", Feature::XR},
 };
 
 // The feature of the profile that carries a row, when the profile does not have it (the row then says "not in this player").
@@ -934,6 +949,13 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
                        ? "there is no GPU (the headless backend draws nothing)"
                        : "a headset takes no images from this graphics backend (it takes them from Direct3D, Vulkan, "
                          "OpenGL and OpenGL ES on Android)";
+        return yes;
+    }
+    if (std::strcmp(f.name, "environmentDepth") == 0 || std::strcmp(f.name, "lightEstimation") == 0) {
+        // Any GPU draws them. Before the Headless check, as above.
+        const bool yes = env.backend != FeatureBackend::Headless || env.gpuBackend == gpu::Backend::D3d12 ||
+                         env.gpuBackend == gpu::Backend::Vulkan;
+        if (!yes && why) *why = "there is no GPU (the headless backend draws nothing)";
         return yes;
     }
     if (std::strcmp(f.name, "singlePassStereo") == 0) {
@@ -1109,7 +1131,8 @@ Json feature_report(const FeatureEnv& env, const char* backendName) {
         } else if (const int fg = framegen_row_index(f.name); upscalers && fg >= 0) {
             // XeSS frame generation: D3D12 only; whatever provider is registered, the slot's SDK says.
             sdkRuns = framegen_slot_backends(FrameGenSlot(fg + 1));
-        } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0) {
+        } else if (std::strcmp(f.name, "singlePassStereo") == 0 || std::strcmp(f.name, "xr") == 0 ||
+                   std::strcmp(f.name, "environmentDepth") == 0 || std::strcmp(f.name, "lightEstimation") == 0) {
             sdkRuns = (1u << unsigned(gpu::Backend::D3d12)) | (1u << unsigned(gpu::Backend::Vulkan));
         } else if (raytracing_row_index(f.name) >= 0) {
             // Ray tracing runs on D3D12 and Vulkan (and Metal, the table's column) once their packages land (M79).
