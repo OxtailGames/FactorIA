@@ -6,6 +6,7 @@
 
 #include "fa/core/det_math.h"
 #include "fa/scene/bounds.h"
+#include "fa/scene/world_canvas.h"
 
 namespace fa {
 
@@ -134,9 +135,32 @@ EdgeInsets ui_layout_insets(const World& w) {
     return {i.left / k, i.top / k, i.right / k, i.bottom / k};
 }
 
+Vec2 ui_design_size(const World& w, Entity e, Vec2 designSize) {
+    const Entity canvas = canvas_of(w, e);
+    return canvas ? canvas_pixels(*w.get<WorldCanvas>(canvas)) : designSize;
+}
+
+EdgeInsets ui_layout_insets(const World& w, Entity e) {
+    return canvas_of(w, e) ? EdgeInsets{} : ui_layout_insets(w);
+}
+
+Mat4 ui_surface_matrix(const World& w, Entity e, bool blended) {
+    const Entity canvas = canvas_of(w, e);
+    if (!canvas) return blended ? w.drawn_matrix(e) : w.world_matrix(e);
+    Mat4 m = w.drawn_local_matrix(e, blended);
+    for (Entity a = w.parent(e); a && a != canvas; a = w.parent(a)) m = w.drawn_local_matrix(a, blended) * m;
+    return m;
+}
+
 namespace {
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? v : fallback; }
+
+// The parent whose transform still applies: a WorldCanvas ends the chain, its widgets are laid out on it.
+Entity layout_parent(const World& w, Entity a) {
+    const Entity p = w.parent(a);
+    return p && w.any<WorldCanvas>() && w.get<WorldCanvas>(p) ? Entity{} : p;
+}
 
 // Set while a hit test runs: the scale of a UiMotion transition is not part of the hit area (a press that shrinks a button
 // must not make the pointer lose it at its edge), its offset is.
@@ -160,7 +184,7 @@ bool turns_or_scales(const World& w, Entity e, const Transform& t) {
 }
 
 bool chain_transforms(const World& w, Entity e) {
-    for (Entity a = e; a; a = w.parent(a))
+    for (Entity a = e; a; a = layout_parent(w, a))
         if (const Transform* t = w.get<Transform>(a))
             if (turns_or_scales(w, a, *t)) return true;
     return false;
@@ -184,9 +208,9 @@ Vec3 layout_position(const World& w, Entity e) {
 // ui_layout_translation when the caller already knows whether the chain turns or scales (chain_transforms): the parents are
 // walked once, not twice, per ui_rect.
 Vec3 layout_translation(const World& w, Entity e, bool turns) {
-    if (!turns) return w.world_matrix(e).translation();
+    if (!turns && !canvas_of(w, e)) return w.world_matrix(e).translation();
     Vec3 t{0, 0, 0};
-    for (Entity a = e; a; a = w.parent(a)) t = t + layout_position(w, a);
+    for (Entity a = e; a; a = layout_parent(w, a)) t = t + layout_position(w, a);
     return t;
 }
 
@@ -197,7 +221,7 @@ Vec3 layout_translation(const World& w, Entity e, bool turns) {
 Vec3 ui_layout_translation(const World& w, Entity e) { return layout_translation(w, e, chain_transforms(w, e)); }
 
 bool ui_widget_ancestor_turns(const World& w, Entity e) {
-    for (Entity a = w.parent(e); a; a = w.parent(a))
+    for (Entity a = layout_parent(w, e); a; a = layout_parent(w, a))
         if (const Transform* t = w.get<Transform>(a))
             if (turns_or_scales(w, a, *t) && ui_box(w, a)) return true;
     return false;
@@ -221,7 +245,8 @@ std::optional<Place> place_of(const World& w, Entity e, Vec2 designSize, bool tu
         pivot.x = 1.0f - pivot.x;
         t.x = -t.x;
     }
-    const Vec2 a = anchor_point(anchor, b->safeArea, ui_layout_screen(w, designSize), ui_layout_insets(w));
+    const Vec2 a = anchor_point(anchor, b->safeArea, ui_layout_screen(w, ui_design_size(w, e, designSize)),
+                                ui_layout_insets(w, e));
     return Place{Rect{t.x + a.x - pivot.x * b->size.x, t.y + a.y - (1.0f - pivot.y) * b->size.y, b->size.x, b->size.y},
                  Vec2{t.x + a.x, t.y + a.y}, pivot};
 }
@@ -278,7 +303,7 @@ std::optional<Rect> ui_footprint_rect(const World& w, Entity e, Vec2 designSize)
 }
 
 Mat4 ui_layout_matrix(const World& w, Entity e) {
-    if (!chain_transforms(w, e)) return w.world_matrix(e);
+    if (!chain_transforms(w, e) && !canvas_of(w, e)) return w.world_matrix(e);
     const Transform* t = w.get<Transform>(e);
     const Vec2 ds = t ? drawn_scale(w, e, *t) : Vec2{1, 1};
     const Vec3 s{ds.x, ds.y, 1.0f};
@@ -292,7 +317,7 @@ namespace {
 class Chain {
 public:
     Chain(const World& w, Entity e) {
-        for (Entity a = e; a; a = w.parent(a)) {
+        for (Entity a = e; a; a = layout_parent(w, a)) {
             if (n_ < kInline)
                 inline_[n_] = a;
             else {
@@ -338,7 +363,8 @@ UiAffine transform_of(const World& w, Entity e, Vec2 designSize, bool turns) {
         if (const UiBox* b = ui_box(w, chain[i])) {
             Vec2 an = b->anchor;
             if (mirrored) an.x = 1.0f - an.x;
-            anchor = anchor_point(an, b->safeArea, ui_layout_screen(w, designSize), ui_layout_insets(w));
+            anchor = anchor_point(an, b->safeArea, ui_layout_screen(w, ui_design_size(w, e, designSize)),
+                                  ui_layout_insets(w, e));
         }
         if (mirrored) t.x = -t.x;
         const float ox = t.x + anchor.x, oy = t.y + anchor.y;
@@ -453,7 +479,7 @@ Rect ui_intersect(const Rect& a, const Rect& b) {
 
 std::optional<Rect> ui_clip_rect(const World& w, Entity e, Vec2 designSize) {
     std::optional<Rect> clip;
-    for (Entity p = w.parent(e); p; p = w.parent(p)) {
+    for (Entity p = layout_parent(w, e); p; p = layout_parent(w, p)) {
         if (!w.has<ScrollList>(p)) continue;
         const std::optional<Rect> r = ui_rect(w, p, designSize);
         if (r) clip = clip ? ui_intersect(*clip, *r) : *r;
@@ -462,7 +488,7 @@ std::optional<Rect> ui_clip_rect(const World& w, Entity e, Vec2 designSize) {
 }
 
 bool ui_clip_contains(const World& w, Entity e, Vec2 designSize, Vec2 p) {
-    for (Entity a = w.parent(e); a; a = w.parent(a))
+    for (Entity a = layout_parent(w, e); a; a = layout_parent(w, a))
         if (w.has<ScrollList>(a) && ui_box(w, a) && !ui_contains(w, a, designSize, p)) return false;
     return true;
 }

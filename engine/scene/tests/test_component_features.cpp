@@ -45,7 +45,7 @@ TEST_CASE("component features: each feature lists the components of its block") 
                                 "BoneConstraints", "BoneAttachment", "Crowd",         "MotionMatcher",   "MorphWeights",
                                 "LodGroup",        "Occluder",       "OcclusionArea", "OcclusionPortal", "SpringBones",
                                 "SplineMesh",      "SplineJunction", "Water",         "Shells",          "VoxelVolume",
-                                "LevelGeometry",   "GeometryCache",  "FollowCamera"});
+                                "LevelGeometry",   "GeometryCache",  "FollowCamera",    "WorldCanvas"});
     CHECK(names_of(Feature::Lighting3D) == std::set<std::string>{"ReflectionProbe", "LightProbeGroup", "RealtimeGI"});
     CHECK(names_of(Feature::Terrain) ==
           std::set<std::string>{"Terrain", "Foliage", "ScatterRule", "StreamedWorld", "StreamingAnchor"});

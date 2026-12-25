@@ -109,9 +109,10 @@ Geometry geometry_of(const World& w, Entity e, const Interactable& ia, Vec2 desi
                 break;
             }
         const Vec2 a =
-            base ? anchor_point(base->anchor, base->safeArea, ui_layout_screen(w, design), ui_layout_insets(w))
+            base ? anchor_point(base->anchor, base->safeArea, ui_layout_screen(w, ui_design_size(w, e, design)),
+                                ui_layout_insets(w, e))
                  : Vec2{0, 0};
-        Mat4 m = w.world_matrix(e);
+        Mat4 m = ui_surface_matrix(w, e);
         if (base && base->mirrored) m.at(3, 0) = -m.at(3, 0);
         const Rect local = Rect::from_center(ia.offset, ia.size);
         const auto to_screen = [&](Vec2 p) {
