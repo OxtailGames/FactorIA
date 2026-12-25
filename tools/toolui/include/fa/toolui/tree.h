@@ -21,6 +21,7 @@
 #include "fa/core/math.h"
 #include "fa/render/text_layout.h"
 #include "fa/toolui/decor.h"
+#include "fa/toolui/drag.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
 #include "fa/toolui/layout.h"
@@ -340,6 +341,36 @@ public:
     // will still cut all of it off after the next build (itself: it has no size; kNoNode: it will be seen).
     bool scroll_into_view(std::string_view id, NodeIndex* clippedBy = nullptr);
 
+    // ---- Drag and drop (drag.cpp) ---------------------------------------------------------------------------------------
+    // From the build, when response(source).dragStarted: `data` is dragged from `source` until the button lets go of it.
+    void start_drag(std::string_view source, DragData data);
+    const DragData* drag_data() const;  // what is being dragged; null while nothing is
+    // From the build: the node `id` takes drops. The innermost such node under the pointer hears what is over it.
+    DropHover drop_target(std::string_view id);
+    // The answer of the node the pointer is over: a refusal shows its reason beside the pointer.
+    void drop_verdict(const DropVerdict& verdict);
+    // A drag from outside the window (a panel of another toolkit, the system): over the point, then let go or given up.
+    void drag_external(DragData data, float x, float y);
+    void drop_external();
+    void cancel_drag();
+    // Files dropped on the window by the system: a drag of kind "files" let go at the point.
+    void drop_files(const std::vector<std::string>& paths, float x, float y);
+
+    // ---- Views of many rows (drag.cpp) ----------------------------------------------------------------------------------
+    // Asks the view `view` (a list, a tree, a table, a grid) to show the row of `key` at its next build.
+    void reveal(std::string_view view, std::string key);
+    std::optional<std::string> take_reveal(std::string_view view);
+    // From a view's build: the ids under `prefix` + "/" are its rows, whether this build declares them or not.
+    void set_virtual_rows(std::string_view prefix, std::string_view view);
+    // The view `id` is a row (or part of a row) of, and in `key` the row's key; "" when it is none.
+    std::string virtual_view(std::string_view id, std::string* key) const;
+    // From the build: `id` was declared for a size of `pixels`; if the layout gives it another, one more build.
+    void expect_size(std::string_view id, Vec2 pixels);
+    // The width of a text on one line, logical units.
+    float text_width(std::string_view text, const TextLook& look);
+    // The pointer, pixels of the framebuffer; none while it is outside the window.
+    std::optional<Vec2> pointer() const;
+
     // ---- When to build and draw (frame.cpp) -------------------------------------------------------------------------------
     // What the window shows has changed: build it again. Any thread; calls the wake-up callback.
     void invalidate();
@@ -422,6 +453,11 @@ private:
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
     void lay_out();       // layout.cpp
+    // drag.cpp: around a build and at the end of a press.
+    void drag_begin();
+    void drag_picture();
+    void drag_end();
+    void drag_released(bool cancelled);
     void place_carets();  // the shift of the texts with a caret and the input method's rectangle
     void forget_kept(std::size_t count);
     std::uint8_t preview_of(std::string_view id) const;

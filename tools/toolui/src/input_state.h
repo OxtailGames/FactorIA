@@ -9,8 +9,10 @@
 #include <map>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
+#include "fa/toolui/drag.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
 
@@ -26,6 +28,21 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 struct OpenEdit {
     Json before, last;
     bool secret = false;  // kept here too: the node may be gone when the edit ends
+};
+
+// What is dragged, and the nodes that take drops (fa/toolui/drag.h).
+struct DragState {
+    bool active = false, dropped = false, delivering = false, external = false;
+    DragData data;
+    std::string source;
+    std::vector<std::string> targets;  // declared by the build in progress
+    std::string winner;                // of the last build's targets: the one under the pointer
+    bool refused = false;
+    Text reason;
+};
+
+struct VirtualRows {
+    std::string prefix, view;
 };
 
 struct InputState {
@@ -52,6 +69,7 @@ struct InputState {
     std::string capture;     // the node that is held, "" when the press was on nothing
     PointerButton button = PointerButton::Primary;
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
+    std::uint8_t pressModifiers = 0;
     Vec2 pressAt, lastAt;  // pixels
     std::string panArea;   // the scroll area a finger would move
     std::string barArea;   // the scroll area whose bar is held
@@ -78,6 +96,12 @@ struct InputState {
     // ---- What happened ----------------------------------------------------------------------------------------------
     std::unordered_map<std::string, Response> pending;   // since the last begin()
     std::unordered_map<std::string, Response> current;   // what the build in progress reads
+    // ---- Drag and drop, views of many rows --------------------------------------------------------------------------
+    DragState drag;
+    std::map<std::string, std::string, std::less<>> reveals;  // view id -> the key to show
+    std::vector<VirtualRows> virtualRows;                     // of the last build
+    std::vector<std::pair<std::string, Vec2>> expectedSizes;  // of the build in progress
+
     std::map<std::string, OpenEdit, std::less<>> edits;  // open ones; sorted, so their order is always the same
     std::vector<Edit> editQueue;
     std::vector<UiEvent> events;

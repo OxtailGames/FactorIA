@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <optional>
 
+#include "fa/core/math.h"
 #include "fa/toolui/icons.h"
 #include "fa/toolui/theme.h"
 
@@ -31,6 +32,12 @@ enum class Skin : std::uint8_t {
     Grip,       // a line that shows only while it is under the pointer, held or focused
     Quiet,      // a button with no box until it is under the pointer
     Ghost,      // takes its room and is not drawn (nor what it holds)
+    Row,        // a row or a tile of a list: amber while selected, lit under the pointer, outlined as the cursor
+    Guides,     // the thin lines down the levels of a tree
+    Thumb,      // the thumb of a list's scroll bar
+    DropMark,   // the line between two rows where what is dragged would go
+    DropFrame,  // the outline of what it would go into
+    Picture,    // the box of what is dragged, beside the pointer
 };
 
 // The states a preview shows (Ui::set_preview).
@@ -46,6 +53,12 @@ struct Decor {
     bool located = false;  // the next build can ask where the text was (Ui::last_text)
     bool error = false;    // a field whose value is refused
     bool tip = false;      // the pointer can rest on it, for its tooltip, when its text was cut
+    bool cursor = false;   // of a Row: where the keyboard is inside its list
+    // A picture drawn over the node's rect, kept in its shape: the view of a texture (0: none) and its part.
+    std::uint32_t picture = 0;
+    Vec2 pictureSize;  // of the picture in its own pixels, for its shape; zero: the node's
+    Vec2 uv0{0.0f, 0.0f}, uv1{1.0f, 1.0f};
+    bool nearest = false;  // pixel art: no smoothing
     // Of a text, in bytes of it: the caret (-1: none), the selection and what an input method is composing.
     std::int32_t caret = -1, selectFrom = 0, selectTo = 0, composeFrom = 0, composeTo = 0;
 };
