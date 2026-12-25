@@ -9,6 +9,7 @@
 
 #include "engine_impl.h"
 #include "fa/core/command.h"
+#include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
@@ -399,6 +400,14 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
             refuse("'realWorld' must be \"pattern\", a colour, the path of a picture of the project, or \"none\"",
                    "{\"realWorld\": \"#808080\"} or {\"realWorld\": \"textures/room.png\"}; \"none\" is a headset "
                    "that cannot see through.");
+        // Anything with a dot that is no colour is a picture: one that is not there would draw as plain white.
+        if (wanted != "pattern" && wanted != "none" && !parse_color(wanted, colour) && !fs::exists(wanted)) {
+            std::vector<std::string> pictures;
+            for (const char* ending : {".png", ".jpg", ".jpeg"})
+                for (std::string& path : fs::list("", true, ending)) pictures.push_back(std::move(path));
+            refuse("'realWorld': there is no picture '" + wanted.substr(0, 200) + "' in the project",
+                   did_you_mean(wanted, pictures) + " The path is from the project's folder, as in factoria.json.");
+        }
         next.realWorld = wanted;
     }
     if (auto it = a.find("controls"); it != a.end()) {

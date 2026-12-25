@@ -303,6 +303,20 @@ TEST_CASE("xr passthrough: temporal antialiasing is not drawn in eyes that see t
     CHECK(brighter_than_cover(first.left) == 0);
 }
 
+TEST_CASE("xr passthrough: a picture of the real world that is not there is refused") {
+    const Room room("passthrough", "");
+    room.put("lounge.png", "not looked at here");
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(room.config(), nullptr, &err), err);
+    const auto r = e.commands().call("xr.simulate", {{"realWorld", "lounge.jpg"}});
+    REQUIRE_FALSE(r.ok);
+    CHECK(r.error.dump().find("there is no picture 'lounge.jpg'") != std::string::npos);
+    CHECK(r.error.dump().find("lounge.png") != std::string::npos);  // did you mean
+    CHECK_FALSE(call(e, "xr.info").dump().find("lounge.jpg") != std::string::npos);
+    call(e, "xr.simulate", {{"realWorld", "lounge.png"}});
+}
+
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
     // A portal in front of a red card, over the sky of an opaque background.
     const std::string things =
