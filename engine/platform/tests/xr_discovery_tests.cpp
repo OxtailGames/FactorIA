@@ -252,7 +252,8 @@ TEST_CASE("xr broker: a good answer is a manifest") {
     CHECK(broker_uri(kBrokerAuthorities[1], "x86_64", "maker.runtime") ==
           "content://org.khronos.openxr.system_runtime_broker/openxr/1/abi/x86_64/runtimes/maker.runtime/functions");
 
-    BrokerReply reply{"content://a.broker/active", {row("maker.runtime"), row("maker.other", "/system/lib64", "libb.so")}, {}};
+    BrokerReply reply{
+        "content://a.broker/active", {row("maker.runtime"), row("maker.other", "/system/lib64", "libb.so")}, {}};
     reply.rows[0].functions = {{"xrNegotiateLoaderRuntimeInterface", "maker_negotiate"},
                                {"xrInitializeLoaderKHR", "maker_initialize"},
                                {"xrSomethingElse", "not a name, and not read"}};

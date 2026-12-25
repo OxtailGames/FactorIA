@@ -331,6 +331,42 @@ XrResult FA_XRAPI_CALL fakeSetAndroidApplicationThread(XrSession session, XrAndr
     return XR_SUCCESS;
 }
 
+// XR_FB_display_refresh_rate: a display of 72, 90 and 120 Hz; the option "rate" is the one in use.
+XrResult FA_XRAPI_CALL fakeEnumerateDisplayRefreshRates(XrSession session, std::uint32_t capacity, std::uint32_t* count,
+                                                        float* rates) {
+    FA_XR_ENTER("xrEnumerateDisplayRefreshRatesFB");
+    if (!find(to_id(session), Kind::Session, "xrEnumerateDisplayRefreshRatesFB") || !count)
+        return XR_ERROR_HANDLE_INVALID;
+    *count = 3;
+    if (capacity == 0) return XR_SUCCESS;
+    if (capacity < 3 || !rates) return XR_ERROR_SIZE_INSUFFICIENT;
+    rates[0] = 72.0f;
+    rates[1] = 90.0f;
+    rates[2] = 120.0f;
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeGetDisplayRefreshRate(XrSession session, float* rate) {
+    FA_XR_ENTER("xrGetDisplayRefreshRateFB");
+    if (!find(to_id(session), Kind::Session, "xrGetDisplayRefreshRateFB") || !rate) return XR_ERROR_HANDLE_INVALID;
+    *rate = static_cast<float>(option("rate", 72));
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeRequestDisplayRefreshRate(XrSession session, float rate) {
+    FA_XR_ENTER("xrRequestDisplayRefreshRateFB");
+    if (!find(to_id(session), Kind::Session, "xrRequestDisplayRefreshRateFB")) return XR_ERROR_HANDLE_INVALID;
+    if (rate != 0.0f && rate != 72.0f && rate != 90.0f && rate != 120.0f) violation("refresh_rate_not_offered");
+    g.options["rate"] = static_cast<int>(rate);
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeSetPerformanceLevel(XrSession session, XrPerfSettingsDomainEXT domain,
+                                               XrPerfSettingsLevelEXT level) {
+    FA_XR_ENTER("xrPerfSettingsSetPerformanceLevelEXT");
+    if (!find(to_id(session), Kind::Session, "xrPerfSettingsSetPerformanceLevelEXT")) return XR_ERROR_HANDLE_INVALID;
+    g.history +=
+        "level " + std::to_string(static_cast<int>(domain)) + " " + std::to_string(static_cast<int>(level)) + "\n";
+    return XR_SUCCESS;
+}
+
 XrResult FA_XRAPI_CALL fakeCreateInstance(const XrInstanceCreateInfo* info, XrInstance* out) {
     FA_XR_ENTER("xrCreateInstance");
     if (!info || !out) return XR_ERROR_VALIDATION_FAILURE;
@@ -1208,6 +1244,13 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
         return XR_SUCCESS;
     if (give(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME, "xrSetAndroidApplicationThreadKHR",
              &fakeSetAndroidApplicationThread))
+        return XR_SUCCESS;
+    const char* rates = XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME;
+    if (give(rates, "xrEnumerateDisplayRefreshRatesFB", &fakeEnumerateDisplayRefreshRates) ||
+        give(rates, "xrGetDisplayRefreshRateFB", &fakeGetDisplayRefreshRate) ||
+        give(rates, "xrRequestDisplayRefreshRateFB", &fakeRequestDisplayRefreshRate) ||
+        give(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME, "xrPerfSettingsSetPerformanceLevelEXT",
+             &fakeSetPerformanceLevel))
         return XR_SUCCESS;
     if (wanted == fa_xr_fake::kRequirementsFunction && g.enabled.count(fa_xr_fake::kGraphicsExtension) != 0) {
         *out = reinterpret_cast<PFN_xrVoidFunction>(&fakeGetFakeGraphicsRequirements);

@@ -29,8 +29,8 @@ namespace {
 std::string check_row(const BrokerRow& row, Manifest& out) {
     if (!broker_package_name(row.packageName)) return "package_name is not the name of a package";
     const std::string& dir = row.nativeLibDir;
-    if (dir.empty() || dir.size() > kMaxManifestPathBytes || dir.front() != '/' || dir.find('\0') != std::string::npos ||
-        !is_valid_utf8(dir))
+    if (dir.empty() || dir.size() > kMaxManifestPathBytes || dir.front() != '/' ||
+        dir.find('\0') != std::string::npos || !is_valid_utf8(dir))
         return "native_lib_dir is not an absolute path of up to " + std::to_string(kMaxManifestPathBytes) + " bytes";
     for (std::size_t start = 0; start <= dir.size();) {
         const std::size_t end = std::min(dir.find('/', start), dir.size());
@@ -38,8 +38,8 @@ std::string check_row(const BrokerRow& row, Manifest& out) {
         start = end + 1;
     }
     const std::string& so = row.soFilename;
-    if (so.size() <= 3 || so.size() > kMaxBrokerNameBytes || !so.ends_with(".so") || so.find('/') != std::string::npos ||
-        so.find('\0') != std::string::npos || !is_valid_utf8(so))
+    if (so.size() <= 3 || so.size() > kMaxBrokerNameBytes || !so.ends_with(".so") ||
+        so.find('/') != std::string::npos || so.find('\0') != std::string::npos || !is_valid_utf8(so))
         return "so_filename is not the name of a library (\"libsomething.so\")";
 
     out = Manifest{};

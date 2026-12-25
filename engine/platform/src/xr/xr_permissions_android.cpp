@@ -25,8 +25,8 @@ std::vector<std::string> declared_permissions(JNIEnv* env, jobject activity) {
     jobject name = env->CallObjectMethod(activity, getName);
     if (android_clear_exception(env) || !manager || !name) return out;
     jclass managerClass = env->GetObjectClass(manager);
-    jmethodID getInfo = env->GetMethodID(managerClass, "getPackageInfo",
-                                         "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
+    jmethodID getInfo =
+        env->GetMethodID(managerClass, "getPackageInfo", "(Ljava/lang/String;I)Landroid/content/pm/PackageInfo;");
     if (android_clear_exception(env) || !getInfo) return out;
     constexpr jint kGetPermissions = 0x1000;  // PackageManager.GET_PERMISSIONS
     jobject info = env->CallObjectMethod(manager, getInfo, name, kGetPermissions);
@@ -70,10 +70,10 @@ void ask_headset_permissions(bool hands, bool eyes) {
         env->GetMethodID(activityClass, "getPackageManager", "()Landroid/content/pm/PackageManager;");
     jobject manager = getManager ? env->CallObjectMethod(activity, getManager) : nullptr;
     jclass managerClass = manager ? env->GetObjectClass(manager) : nullptr;
-    jmethodID permissionInfo =
-        managerClass ? env->GetMethodID(managerClass, "getPermissionInfo",
-                                        "(Ljava/lang/String;I)Landroid/content/pm/PermissionInfo;")
-                     : nullptr;
+    jmethodID permissionInfo = managerClass
+                                   ? env->GetMethodID(managerClass, "getPermissionInfo",
+                                                      "(Ljava/lang/String;I)Landroid/content/pm/PermissionInfo;")
+                                   : nullptr;
     std::vector<const char*> missing;
     if (!android_clear_exception(env) && check && request && permissionInfo) {
         for (const char* name : wanted) {

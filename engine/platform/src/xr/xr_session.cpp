@@ -15,6 +15,7 @@
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
 #include "xr/xr_input.h"
+#include "xr/xr_performance.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
 
@@ -244,6 +245,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     request.optional.push_back(graphics);
     if (!fallback.empty()) request.optional.push_back(fallback);
     SessionInput::add_extensions(options, request.optional);
+    add_performance_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -430,6 +432,7 @@ private:
         rt_->name_render_thread(session_);
         if (Result<void> s = create_spaces(options.origin); !s) return s;
         input_.create(*rt_, session_, system->id, options, info_);
+        apply_performance(*rt_, session_, options, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -469,6 +472,13 @@ private:
             XrEventDataSessionStateChanged event{};
             std::memcpy(&event, &buffer, sizeof(event));
             if (event.session == session_) on_session_state(event.state);
+        } else if (buffer.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
+            XrEventDataDisplayRefreshRateChangedFB event{};
+            std::memcpy(&event, &buffer, sizeof(event));
+            if (std::isfinite(event.toDisplayRefreshRate) && event.toDisplayRefreshRate > 0.0f) {
+                info_.refreshRate = event.toDisplayRefreshRate;
+                publish();
+            }
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
             lose(Error{"the OpenXR runtime " + rt_->name + " is shutting down or updating", ""});
         } else if (buffer.type == XR_TYPE_EVENT_DATA_INTERACTION_PROFILE_CHANGED) {

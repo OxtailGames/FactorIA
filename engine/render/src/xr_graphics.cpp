@@ -155,7 +155,7 @@ public:
             case XrApi::D3d12: return openxr::XR_KHR_D3D12_ENABLE_EXTENSION_NAME;
             case XrApi::Vulkan: return openxr::XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
             case XrApi::OpenGL:
-        case XrApi::OpenGLES: break;
+            case XrApi::OpenGLES: break;
         }
         return api_ == XrApi::OpenGLES ? openxr::XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME
                                        : openxr::XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
@@ -211,7 +211,7 @@ public:
                                         openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_D3D12_KHR);
             case XrApi::Vulkan: return vulkan_requirements();
             case XrApi::OpenGL:
-        case XrApi::OpenGLES: break;
+            case XrApi::OpenGLES: break;
         }
         return gl_requirements();
     }
@@ -286,7 +286,7 @@ public:
                            native.graphicsQueueIndex};
                 return &vulkan_;
             case XrApi::OpenGL:
-        case XrApi::OpenGLES: break;
+            case XrApi::OpenGLES: break;
         }
         return glBinding_;
     }
@@ -441,8 +441,8 @@ private:
         static_assert(sizeof(openxr::XrGraphicsRequirementsOpenGLKHR) ==
                       sizeof(openxr::XrGraphicsRequirementsOpenGLESKHR));
         openxr::XrGraphicsRequirementsOpenGLKHR out{};  // the two have one layout
-        out.type = es ? openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR
-                      : openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR;
+        out.type =
+            es ? openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_ES_KHR : openxr::XR_TYPE_GRAPHICS_REQUIREMENTS_OPENGL_KHR;
         const openxr::XrResult r = ask(runtime_->instance, system_, &out);
         if (!openxr::succeeded(r)) return runtime_->failure(name, r);
         glBinding_ = nullptr;
@@ -608,7 +608,7 @@ private:
                 return image_handles<openxr::XrSwapchainImageVulkanKHR>(
                     chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, number);
             case XrApi::OpenGL:
-        case XrApi::OpenGLES: break;
+            case XrApi::OpenGLES: break;
         }
         if (api_ == XrApi::OpenGLES)
             return image_handles<openxr::XrSwapchainImageOpenGLESKHR>(

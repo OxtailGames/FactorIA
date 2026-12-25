@@ -25,9 +25,9 @@ struct BrokerFunction {
 };
 
 struct BrokerRow {
-    std::string packageName;    // column package_name
-    std::string nativeLibDir;   // column native_lib_dir
-    std::string soFilename;     // column so_filename
+    std::string packageName;                // column package_name
+    std::string nativeLibDir;               // column native_lib_dir
+    std::string soFilename;                 // column so_filename
     std::vector<BrokerFunction> functions;  // the runtime's own table, when has_functions said it has one
 };
 

@@ -2083,9 +2083,14 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
     CHECK(phone.gradle.find("compileSdk 36") != std::string::npos);
 
     const std::vector<std::string> queries = {
-        "<provider android:authorities=\"org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker\" />",
-        "<intent>", "<action android:name=\"org.khronos.openxr.OpenXRRuntimeService\" />", "</intent>",
-        "<intent>", "<action android:name=\"org.khronos.openxr.OpenXRApiLayerService\" />", "</intent>"};
+        "<provider android:authorities=\"org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker\" "
+        "/>",
+        "<intent>",
+        "<action android:name=\"org.khronos.openxr.OpenXRRuntimeService\" />",
+        "</intent>",
+        "<intent>",
+        "<action android:name=\"org.khronos.openxr.OpenXRApiLayerService\" />",
+        "</intent>"};
     const auto joined = [](std::initializer_list<std::vector<std::string>> parts) {
         std::vector<std::string> all;
         for (const auto& part : parts) all.insert(all.end(), part.begin(), part.end());
@@ -2113,7 +2118,8 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
             "android:required=\"true\" />",
             "<uses-feature android:name=\"oculus.software.handtracking\" android:required=\"false\" />",
             "<uses-permission android:name=\"com.oculus.permission.HAND_TRACKING\" />",
-            "<meta-data android:name=\"com.oculus.supportedDevices\" android:value=\"quest2|questpro|quest3|quest3s|vrglasses\" />",
+            "<meta-data android:name=\"com.oculus.supportedDevices\" "
+            "android:value=\"quest2|questpro|quest3|quest3s|vrglasses\" />",
             "android:excludeFromRecents=\"true\"",
             "android:resizeableActivity=\"false\">",
             "android:theme=\"@android:style/Theme.Black.NoTitleBar.Fullscreen\"",
@@ -2144,7 +2150,8 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
     }
     SUBCASE("quest with eye gaze") {
         const HeadsetExport h = export_headset_game("quest", R"("xr": {"start": "auto", "eyeGaze": true})");
-        CHECK(h.manifest.find("<uses-feature android:name=\"oculus.software.eye_tracking\" android:required=\"false\" />") !=
+        CHECK(h.manifest.find(
+                  "<uses-feature android:name=\"oculus.software.eye_tracking\" android:required=\"false\" />") !=
               std::string::npos);
         CHECK(h.manifest.find("<uses-permission android:name=\"com.oculus.permission.EYE_TRACKING\" />") !=
               std::string::npos);
@@ -2153,7 +2160,8 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
         const std::vector<std::string> pico = {
             "<uses-feature android:name=\"android.hardware.vr.headtracking\" android:version=\"1\" "
             "android:required=\"false\" />",
-            "<meta-data android:name=\"pvr.app.type\" android:value=\"vr\" />", "android:screenOrientation=\"landscape\""};
+            "<meta-data android:name=\"pvr.app.type\" android:value=\"vr\" />",
+            "android:screenOrientation=\"landscape\""};
         const HeadsetExport h = export_headset_game("pico", start);
         CHECK(added(h) == joined({queries, permissions, features, pico}));
         CHECK(joined({lines_missing_in(base, xml_lines(h.manifest))}) == joined({rewritten}));
@@ -2226,8 +2234,8 @@ TEST_CASE("android export: the headset of factoria.json, the option that wins ov
 TEST_CASE("android export: what a headset's shop would refuse is a warning with its fix") {
     testing::TempDir tmp;
     FakeToolchain tc(tmp);
-    const std::string game = make_game(
-        tmp, R"("export": {"android": {"headset": "quest", "targetSdk": 35, "minSdk": 28, "permissions": [
+    const std::string game =
+        make_game(tmp, R"("export": {"android": {"headset": "quest", "targetSdk": 35, "minSdk": 28, "permissions": [
              "android.permission.INTERNET", "android.permission.READ_SMS",
              "android.permission.BIND_VPN_SERVICE"]}})");
     testing::write_all(stdfs::path(game) / "assets.json",
@@ -2239,7 +2247,10 @@ TEST_CASE("android export: what a headset's shop would refuse is a warning with 
     REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
     const auto& w = plan->warnings;
     CHECK(any_contains(w, "factoria.json#/xr/start"));
-    CHECK(any_contains(w, "factoria.json#/export/android/targetSdk: Meta's store takes immersive apps with targetSdk 34"));
+    CHECK(any_contains(w, "factoria.json#/xr/msaa: not set"));
+    CHECK(any_contains(w, "\"msaa\": 4, \"cpuLevel\": \"sustainedHigh\", \"gpuLevel\": \"sustainedHigh\""));
+    CHECK(any_contains(w,
+                       "factoria.json#/export/android/targetSdk: Meta's store takes immersive apps with targetSdk 34"));
     CHECK(any_contains(w, "factoria.json#/export/android/minSdk: Meta's store takes a minSdk from 29 to 34"));
     CHECK(any_contains(w, "permissions/1: Meta's store does not take android.permission.READ_SMS"));
     CHECK(any_contains(w, "permissions/2: Meta's store does not take android.permission.BIND_VPN_SERVICE"));
@@ -2253,16 +2264,18 @@ TEST_CASE("android export: what a headset's shop would refuse is a warning with 
     o.headset = "none";
     plan = plan_export(o);
     REQUIRE(plan.ok());
-    for (const char* text : {"Meta", "xr/start", "uncompressed", "network host"})
+    for (const char* text : {"Meta", "xr/start", "xr/msaa", "uncompressed", "network host"})
         CHECK_FALSE(any_contains(plan->warnings, text));
 
     // Android XR: Google Play's floor.
     testing::TempDir second;
     const std::string old = make_game(
-        second, R"("xr": {"start": "auto"}, "export": {"android": {"headset": "androidxr", "targetSdk": 33}})");
+        second,
+        R"("xr": {"start": "auto", "msaa": 1}, "export": {"android": {"headset": "androidxr", "targetSdk": 33}})");
     ExportOptions xr = options(old, tmp, "gradle");
     auto oldPlan = plan_export(xr);
     REQUIRE_MESSAGE(oldPlan.ok(), (oldPlan.ok() ? "" : oldPlan.error().to_string()));
     CHECK(any_contains(oldPlan->warnings, "Android XR apps for targetSdk 34"));
     CHECK_FALSE(any_contains(oldPlan->warnings, "xr/start"));
+    CHECK_FALSE(any_contains(oldPlan->warnings, "xr/msaa"));  // written, even as 1: the project's own choice
 }

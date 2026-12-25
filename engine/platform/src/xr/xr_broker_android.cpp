@@ -71,8 +71,8 @@ bool query(JNIEnv* env, const std::string& address, Cursor& cursor, std::string&
         env->GetMethodID(activityClass, "getContentResolver", "()Landroid/content/ContentResolver;");
     env->DeleteLocalRef(activityClass);
     jclass uriClass = env->FindClass("android/net/Uri");
-    jmethodID parse = uriClass ? env->GetStaticMethodID(uriClass, "parse", "(Ljava/lang/String;)Landroid/net/Uri;")
-                               : nullptr;
+    jmethodID parse =
+        uriClass ? env->GetStaticMethodID(uriClass, "parse", "(Ljava/lang/String;)Landroid/net/Uri;") : nullptr;
     jclass resolverClass = env->FindClass("android/content/ContentResolver");
     jmethodID ask = resolverClass ? env->GetMethodID(resolverClass, "query",
                                                      "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;"
@@ -95,9 +95,9 @@ bool query(JNIEnv* env, const std::string& address, Cursor& cursor, std::string&
     jobject uri = text ? env->CallStaticObjectMethod(uriClass, parse, text) : nullptr;
     jobject rows = nullptr;
     if (!env->ExceptionCheck() && resolver && uri)
-        rows = env->CallObjectMethod(resolver, ask, uri, static_cast<jobjectArray>(nullptr),
-                                     static_cast<jstring>(nullptr), static_cast<jobjectArray>(nullptr),
-                                     static_cast<jstring>(nullptr));
+        rows =
+            env->CallObjectMethod(resolver, ask, uri, static_cast<jobjectArray>(nullptr), static_cast<jstring>(nullptr),
+                                  static_cast<jobjectArray>(nullptr), static_cast<jstring>(nullptr));
     bool answered = true;
     if (env->ExceptionCheck()) {
         const JavaError thrown = android_take_exception(env);

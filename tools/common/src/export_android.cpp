@@ -459,7 +459,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                             ExportProtection& protection, ExportReport& report) {
     const AndroidExportSettings& s = p.settings.android;
     // A headset's screen is landscape whatever the game's orientation on a phone.
-    const std::string orient = !a.headset.empty()          ? "landscape"
+    const std::string orient = !a.headset.empty()            ? "landscape"
                                : p.orientation == "portrait" ? "sensorPortrait"
                                : p.orientation == "any"      ? "fullSensor"
                                                              : "sensorLandscape";
@@ -957,10 +957,11 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
     const std::string artifact = quote_path(generic(a.artifact));
     const std::string adb = adb_command(a);
     if (a.format == "apk") {
-        steps.push_back((a.headset.empty()
-                             ? "Install the app on a phone (USB debugging on) or a running emulator: "
-                             : "Install the app on the headset (developer mode on, docs/XR.md, \"Android headsets\"): ") +
-                        adb + " install -r " + artifact);
+        steps.push_back(
+            (a.headset.empty()
+                 ? "Install the app on a phone (USB debugging on) or a running emulator: "
+                 : "Install the app on the headset (developer mode on, docs/XR.md, \"Android headsets\"): ") +
+            adb + " install -r " + artifact);
         steps.push_back(std::string(a.headset.empty() ? "Start it from the launcher; the log is "
                                                       : "Start it from the headset's app library; the log is ") +
                         adb + " logcat -s factoria");

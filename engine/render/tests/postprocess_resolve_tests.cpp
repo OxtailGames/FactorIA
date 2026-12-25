@@ -709,6 +709,18 @@ TEST_CASE("features: the capabilities follow what each backend's GPU reports") {
     }
 }
 
+TEST_CASE("features: a headset takes images from the backends that have a binding for it") {
+    CHECK(supported(gpu_env(FeatureBackend::D3d11), "xr"));
+    CHECK(supported(gpu_env(FeatureBackend::Gl), "xr"));
+    std::string why;
+    CHECK_FALSE(supported(gpu_env(FeatureBackend::Metal), "xr", &why));
+    CHECK(why.find("takes no images") != std::string::npos);
+    CHECK_FALSE(supported(gpu_env(FeatureBackend::WebGl2), "xr"));
+    FeatureEnv vulkan = gpu_env(FeatureBackend::Headless);  // D3D12 and Vulkan are no column of the table
+    vulkan.gpuBackend = gpu::Backend::Vulkan;
+    CHECK(supported(vulkan, "xr"));
+}
+
 TEST_CASE("features: compute shaders exist on GL, D3D11 and Metal and never on GLES3 or WebGL2") {
     CHECK(supported(gpu_env(FeatureBackend::Gl, true, true, true, true), "computeShaders"));
     CHECK(supported(gpu_env(FeatureBackend::D3d11, true, true, true, true), "computeShaders"));

@@ -43,26 +43,94 @@ constexpr const char* kRuntimeQueries =
     "        </intent>";
 
 // Meta's published list of the permissions its store does not take (android.permission.<name>); every BIND_* too.
-constexpr const char* kQuestProhibited[] = {
-    "ACCEPT_HANDOVER", "ACCESS_BACKGROUND_LOCATION", "ACCESS_CHECKIN_PROPERTIES", "ACCESS_LOCATION_EXTRA_COMMANDS",
-    "ACCESS_NOTIFICATION_POLICY", "ACCOUNT_MANAGER", "ACTIVITY_RECOGNITION", "ADD_VOICEMAIL", "ANSWER_PHONE_CALLS",
-    "BLUETOOTH_PRIVILEGED", "BODY_SENSORS", "BROADCAST_PACKAGE_REMOVED", "BROADCAST_SMS", "BROADCAST_WAP_PUSH",
-    "CALL_PHONE", "CALL_PRIVILEGED", "CAPTURE_AUDIO_OUTPUT", "CHANGE_COMPONENT_ENABLED_STATE",
-    "CHANGE_CONFIGURATION", "CLEAR_APP_CACHE", "CONTROL_LOCATION_UPDATES", "DELETE_CACHE_FILES", "DELETE_PACKAGES",
-    "DIAGNOSTIC", "DUMP", "FACTORY_TEST", "GET_ACCOUNTS", "GET_ACCOUNTS_PRIVILEGED", "INSTALL_LOCATION_PROVIDER",
-    "INSTALL_PACKAGES", "INSTANT_APP_FOREGROUND_SERVICE", "LOADER_USAGE_STATS", "LOCATION_HARDWARE",
-    "MANAGE_DOCUMENTS", "MANAGE_MEDIA", "MANAGE_ONGOING_CALLS", "MASTER_CLEAR", "MEDIA_CONTENT_CONTROL",
-    "MODIFY_PHONE_STATE", "MOUNT_FORMAT_FILESYSTEMS", "MOUNT_UNMOUNT_FILESYSTEMS", "PACKAGE_USAGE_STATS",
-    "PROCESS_OUTGOING_CALLS", "QUERY_ALL_PACKAGES", "READ_CALENDAR", "READ_CALL_LOG", "READ_CONTACTS",
-    "READ_INPUT_STATE", "READ_LOGS", "READ_PHONE_NUMBERS", "READ_PHONE_STATE", "READ_PRECISE_PHONE_STATE",
-    "READ_SMS", "READ_VOICEMAIL", "REBOOT", "RECEIVE_MMS", "RECEIVE_SMS", "RECEIVE_WAP_PUSH",
-    "REQUEST_DELETE_PACKAGES", "REQUEST_INSTALL_PACKAGES", "SEND_RESPOND_VIA_MESSAGE", "SEND_SMS",
-    "SET_ALWAYS_FINISH", "SET_ANIMATION_SCALE", "SET_DEBUG_APP", "SET_PROCESS_LIMIT", "SET_TIME", "SET_TIME_ZONE",
-    "SIGNAL_PERSISTENT_PROCESSES", "SMS_FINANCIAL_TRANSACTIONS", "START_FOREGROUND_SERVICES_FROM_BACKGROUND",
-    "START_VIEW_PERMISSION_USAGE", "STATUS_BAR", "SYSTEM_ALERT_WINDOW", "UNINSTALL_SHORTCUT", "UPDATE_DEVICE_STATS",
-    "USB_CAMERA", "USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER", "USE_SIP", "UWB_RANGING", "WRITE_APN_SETTINGS",
-    "WRITE_CALENDAR", "WRITE_CALL_LOG", "WRITE_CONTACTS", "WRITE_GSERVICES", "WRITE_SECURE_SETTINGS",
-    "WRITE_SETTINGS", "WRITE_VOICEMAIL"};
+constexpr const char* kQuestProhibited[] = {"ACCEPT_HANDOVER",
+                                            "ACCESS_BACKGROUND_LOCATION",
+                                            "ACCESS_CHECKIN_PROPERTIES",
+                                            "ACCESS_LOCATION_EXTRA_COMMANDS",
+                                            "ACCESS_NOTIFICATION_POLICY",
+                                            "ACCOUNT_MANAGER",
+                                            "ACTIVITY_RECOGNITION",
+                                            "ADD_VOICEMAIL",
+                                            "ANSWER_PHONE_CALLS",
+                                            "BLUETOOTH_PRIVILEGED",
+                                            "BODY_SENSORS",
+                                            "BROADCAST_PACKAGE_REMOVED",
+                                            "BROADCAST_SMS",
+                                            "BROADCAST_WAP_PUSH",
+                                            "CALL_PHONE",
+                                            "CALL_PRIVILEGED",
+                                            "CAPTURE_AUDIO_OUTPUT",
+                                            "CHANGE_COMPONENT_ENABLED_STATE",
+                                            "CHANGE_CONFIGURATION",
+                                            "CLEAR_APP_CACHE",
+                                            "CONTROL_LOCATION_UPDATES",
+                                            "DELETE_CACHE_FILES",
+                                            "DELETE_PACKAGES",
+                                            "DIAGNOSTIC",
+                                            "DUMP",
+                                            "FACTORY_TEST",
+                                            "GET_ACCOUNTS",
+                                            "GET_ACCOUNTS_PRIVILEGED",
+                                            "INSTALL_LOCATION_PROVIDER",
+                                            "INSTALL_PACKAGES",
+                                            "INSTANT_APP_FOREGROUND_SERVICE",
+                                            "LOADER_USAGE_STATS",
+                                            "LOCATION_HARDWARE",
+                                            "MANAGE_DOCUMENTS",
+                                            "MANAGE_MEDIA",
+                                            "MANAGE_ONGOING_CALLS",
+                                            "MASTER_CLEAR",
+                                            "MEDIA_CONTENT_CONTROL",
+                                            "MODIFY_PHONE_STATE",
+                                            "MOUNT_FORMAT_FILESYSTEMS",
+                                            "MOUNT_UNMOUNT_FILESYSTEMS",
+                                            "PACKAGE_USAGE_STATS",
+                                            "PROCESS_OUTGOING_CALLS",
+                                            "QUERY_ALL_PACKAGES",
+                                            "READ_CALENDAR",
+                                            "READ_CALL_LOG",
+                                            "READ_CONTACTS",
+                                            "READ_INPUT_STATE",
+                                            "READ_LOGS",
+                                            "READ_PHONE_NUMBERS",
+                                            "READ_PHONE_STATE",
+                                            "READ_PRECISE_PHONE_STATE",
+                                            "READ_SMS",
+                                            "READ_VOICEMAIL",
+                                            "REBOOT",
+                                            "RECEIVE_MMS",
+                                            "RECEIVE_SMS",
+                                            "RECEIVE_WAP_PUSH",
+                                            "REQUEST_DELETE_PACKAGES",
+                                            "REQUEST_INSTALL_PACKAGES",
+                                            "SEND_RESPOND_VIA_MESSAGE",
+                                            "SEND_SMS",
+                                            "SET_ALWAYS_FINISH",
+                                            "SET_ANIMATION_SCALE",
+                                            "SET_DEBUG_APP",
+                                            "SET_PROCESS_LIMIT",
+                                            "SET_TIME",
+                                            "SET_TIME_ZONE",
+                                            "SIGNAL_PERSISTENT_PROCESSES",
+                                            "SMS_FINANCIAL_TRANSACTIONS",
+                                            "START_FOREGROUND_SERVICES_FROM_BACKGROUND",
+                                            "START_VIEW_PERMISSION_USAGE",
+                                            "STATUS_BAR",
+                                            "SYSTEM_ALERT_WINDOW",
+                                            "UNINSTALL_SHORTCUT",
+                                            "UPDATE_DEVICE_STATS",
+                                            "USB_CAMERA",
+                                            "USE_ICC_AUTH_WITH_DEVICE_IDENTIFIER",
+                                            "USE_SIP",
+                                            "UWB_RANGING",
+                                            "WRITE_APN_SETTINGS",
+                                            "WRITE_CALENDAR",
+                                            "WRITE_CALL_LOG",
+                                            "WRITE_CONTACTS",
+                                            "WRITE_GSERVICES",
+                                            "WRITE_SECURE_SETTINGS",
+                                            "WRITE_SETTINGS",
+                                            "WRITE_VOICEMAIL"};
 
 bool quest_prohibits(std::string_view permission) {
     constexpr std::string_view kPrefix = "android.permission.";
@@ -199,8 +267,8 @@ void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::stri
     const std::string internet = "android.permission.INTERNET";
     if (const auto at = std::find(s.permissions.begin(), s.permissions.end(), internet);
         !a.live && at != s.permissions.end()) {
-        const NetworkParse network = parse_network(
-            game.is_object() && game.contains(kNetworkKey) ? game[kNetworkKey] : Json());
+        const NetworkParse network =
+            parse_network(game.is_object() && game.contains(kNetworkKey) ? game[kNetworkKey] : Json());
         if (network.ok() && network.policy.hosts.empty())
             warnings.push_back("factoria.json#/export/android/permissions/" +
                                std::to_string(at - s.permissions.begin()) +
@@ -214,12 +282,20 @@ void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::stri
         std::string list;
         for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
         if (uncompressed > names.size()) list += " and " + std::to_string(uncompressed - names.size()) + " more";
-        warnings.push_back("assets.json: " + std::to_string(uncompressed) + " texture(s) ship uncompressed (import "
+        warnings.push_back("assets.json: " + std::to_string(uncompressed) +
+                           " texture(s) ship uncompressed (import "
                            "setting compression \"none\": " +
                            list +
                            "). A headset's GPU samples them as ASTC only when the export compresses them: set "
                            "\"auto\" or \"uastc\".");
     }
+
+    // The settings for these GPUs are proposed, never written: the game's author decides (docs/XR.md).
+    if (value("/xr/msaa").is_null())
+        warnings.push_back("factoria.json#/xr/msaa: not set, so a headset's edges are not smoothed. Proposed for a "
+                           "headset: \"xr\": {\"msaa\": 4, \"cpuLevel\": \"sustainedHigh\", \"gpuLevel\": "
+                           "\"sustainedHigh\"}, post effects off, and \"renderScale\" under 1 if frames are late. The "
+                           "export changes none of them; write \"msaa\": 1 to keep it off.");
 }
 
 }  // namespace fa::export_detail

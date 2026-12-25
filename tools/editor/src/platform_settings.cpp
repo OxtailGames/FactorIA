@@ -60,7 +60,8 @@ const std::vector<SettingsChoice>& android_formats() {
 const std::vector<SettingsChoice>& android_headsets_choices() {
     static const std::vector<SettingsChoice> list = {
         {"", "None (phones and tablets)", "The app for a phone or a tablet."},
-        {"quest", "Meta Quest", "An APK for Meta's headsets: 64-bit ARM, the manifest and SDK levels their store asks."},
+        {"quest", "Meta Quest",
+         "An APK for Meta's headsets: 64-bit ARM, the manifest and SDK levels their store asks."},
         {"pico", "Pico", "An APK for Pico's headsets: 64-bit ARM and their manifest entry."},
         {"androidxr", "Android XR", "An app for Android XR headsets."},
     };

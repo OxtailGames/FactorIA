@@ -5,9 +5,9 @@
 
 #include "headset_pacing.h"
 
+using fa::headset_tick;
 using fa::HeadsetFrames;
 using fa::HeadsetTick;
-using fa::headset_tick;
 
 TEST_CASE("headset pacing: without a session the loop is sokol_app's alone") {
     for (const bool resumed : {false, true})

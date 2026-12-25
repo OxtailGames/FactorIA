@@ -172,6 +172,7 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_VULKAN_DEVICE_CREATE_INFO_KHR = 1000090001,
     XR_TYPE_VULKAN_GRAPHICS_DEVICE_GET_INFO_KHR = 1000090003,
     XR_TYPE_MAX_ENUM = 0x7FFFFFFF,
+    XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB = 1000101000,
 };
 
 enum XrFormFactor : std::int32_t {
@@ -588,6 +589,37 @@ enum XrAndroidThreadTypeKHR : std::int32_t {
 using PFN_xrSetAndroidApplicationThreadKHR = XrResult(FA_XRAPI_PTR*)(XrSession, XrAndroidThreadTypeKHR, std::uint32_t);
 
 // ---------------------------------------------------------------------------
+// XR_FB_display_refresh_rate, XR_EXT_performance_settings
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME = "XR_FB_display_refresh_rate";
+inline constexpr const char* XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME = "XR_EXT_performance_settings";
+
+struct XrEventDataDisplayRefreshRateChangedFB {
+    XrStructureType type;
+    const void* next;
+    float fromDisplayRefreshRate;
+    float toDisplayRefreshRate;
+};
+using PFN_xrEnumerateDisplayRefreshRatesFB = XrResult(FA_XRAPI_PTR*)(XrSession, std::uint32_t, std::uint32_t*, float*);
+using PFN_xrGetDisplayRefreshRateFB = XrResult(FA_XRAPI_PTR*)(XrSession, float*);
+using PFN_xrRequestDisplayRefreshRateFB = XrResult(FA_XRAPI_PTR*)(XrSession, float);
+
+enum XrPerfSettingsDomainEXT : std::int32_t {
+    XR_PERF_SETTINGS_DOMAIN_CPU_EXT = 1,
+    XR_PERF_SETTINGS_DOMAIN_GPU_EXT = 2,
+    XR_PERF_SETTINGS_DOMAIN_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPerfSettingsLevelEXT : std::int32_t {
+    XR_PERF_SETTINGS_LEVEL_POWER_SAVINGS_EXT = 0,
+    XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT = 25,
+    XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT = 50,
+    XR_PERF_SETTINGS_LEVEL_BOOST_EXT = 75,
+    XR_PERF_SETTINGS_LEVEL_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+using PFN_xrPerfSettingsSetPerformanceLevelEXT = XrResult(FA_XRAPI_PTR*)(XrSession, XrPerfSettingsDomainEXT,
+                                                                         XrPerfSettingsLevelEXT);
+
+// ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
 namespace layout {
@@ -621,6 +653,7 @@ FA_XR_SIZE(XrEventDataBuffer, 4016, 4008);
 FA_XR_SIZE(XrEventDataSessionStateChanged, 40, 32);
 FA_XR_AT(XrEventDataSessionStateChanged, state, 24, 16);
 FA_XR_SIZE(XrEventDataInstanceLossPending, 24, 16);
+FA_XR_SIZE(XrEventDataDisplayRefreshRateChangedFB, 24, 16);
 FA_XR_SIZE(XrPosef, 28, 28);
 FA_XR_AT(XrPosef, position, 16, 16);
 FA_XR_SIZE(XrFovf, 16, 16);

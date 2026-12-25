@@ -827,3 +827,51 @@ TEST_CASE("xr session: names of the states") {
     CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
     CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
 }
+
+TEST_CASE("xr session: the refresh rate and the processor levels asked of the headset") {
+    Fake fake;
+    xr::SessionOptions options = fake.options();
+    xr::Session session;
+
+    SUBCASE("a runtime that has both extensions takes them") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        fake.runtime.extension("XR_EXT_performance_settings", 1);
+        options.refreshRate = 90.0f;
+        options.cpuLevel = "sustainedHigh";
+        options.gpuLevel = "boost";
+        REQUIRE(session.start(options).ok());
+        const xr::Info info = session.info();
+        CHECK(info.refreshRates == std::vector<float>{72.0f, 90.0f, 120.0f});
+        CHECK(info.refreshRate == 90.0f);
+        CHECK(info.performanceProblem.empty());
+        const std::string history = fake.runtime.history();
+        CHECK(history.find("level 1 50\n") != std::string::npos);
+        CHECK(history.find("level 2 75\n") != std::string::npos);
+    }
+    SUBCASE("nothing asked changes nothing, and the display's rates are told") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        fake.runtime.extension("XR_EXT_performance_settings", 1);
+        REQUIRE(session.start(options).ok());
+        CHECK(session.info().refreshRate == 72.0f);
+        CHECK(fake.runtime.calls("xrRequestDisplayRefreshRateFB") == 0);
+        CHECK(fake.runtime.calls("xrPerfSettingsSetPerformanceLevelEXT") == 0);
+    }
+    SUBCASE("a rate the display has not is said, and the session goes on") {
+        fake.runtime.extension("XR_FB_display_refresh_rate", 1);
+        options.refreshRate = 144.0f;
+        REQUIRE(session.start(options).ok());
+        const xr::Info info = session.info();
+        CHECK(info.performanceProblem.find("no refresh rate of 144 Hz (it has 72, 90, 120)") != std::string::npos);
+        CHECK(fake.runtime.calls("xrRequestDisplayRefreshRateFB") == 0);
+    }
+    SUBCASE("a runtime without them says which it lacks") {
+        options.refreshRate = 90.0f;
+        options.gpuLevel = "sustainedLow";
+        REQUIRE(session.start(options).ok());
+        const std::string problem = session.info().performanceProblem;
+        CHECK(problem.find("XR_FB_display_refresh_rate") != std::string::npos);
+        CHECK(problem.find("XR_EXT_performance_settings") != std::string::npos);
+        CHECK(problem.find("GPU level") != std::string::npos);
+        CHECK(problem.find("CPU level") == std::string::npos);
+    }
+}

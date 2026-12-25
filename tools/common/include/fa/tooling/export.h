@@ -133,14 +133,14 @@ struct ExportOptions {
                             // With neither: $FACTORIA_ENGINE_DIR set = source; else <factoria dir>/mobile when it
     // holds the players = prebuilt; else the build-time source root = source (docs/EXPORTING.md)
     std::string buildSourceRoot;  // the checkout factoria was built from ("" = FA_SOURCE_ROOT); only tests change it
-    std::string format;  // the kind of file a platform exports ("" = export.android.format of factoria.json, else the
-                         // platform's default). android: "apk" (default: built with Gradle), "aab" (the Google
-                         // Play bundle, built with Gradle) or "gradle" (only the Gradle project; nothing is built
-                         // and no JDK or SDK is needed). linux: "appimage" also writes the game as one AppImage file
-                         // (needs Linux x86_64 and `factoria setup appimage`); without it the folder is all there is.
-                         // windows: "msix" also writes <out>/<slug>-windows.msix, the Microsoft Store package, next to
-                         // the folder (any host; export.windows.format in factoria.json); "folder" is the default.
-                         // The other platforms have one format and ignore it
+    std::string format;   // the kind of file a platform exports ("" = export.android.format of factoria.json, else the
+                          // platform's default). android: "apk" (default: built with Gradle), "aab" (the Google
+                          // Play bundle, built with Gradle) or "gradle" (only the Gradle project; nothing is built
+                          // and no JDK or SDK is needed). linux: "appimage" also writes the game as one AppImage file
+                          // (needs Linux x86_64 and `factoria setup appimage`); without it the folder is all there is.
+                          // windows: "msix" also writes <out>/<slug>-windows.msix, the Microsoft Store package, next to
+                          // the folder (any host; export.windows.format in factoria.json); "folder" is the default.
+                          // The other platforms have one format and ignore it
     std::string headset;  // android: the headset the APK is made for ("" = export.android.headset of factoria.json;
                           // "none", "quest", "pico" or "androidxr", fa::android_headsets()). Ignored elsewhere
     std::uint32_t scriptCheckMaxAgeMs =
