@@ -136,3 +136,45 @@ TEST_CASE("xr canvas: a recording of fingers and triggers replays to the same st
     CHECK(on(room, "leftToggle"));
     CHECK(room.hash() == played);
 }
+
+TEST_CASE("world canvas: game.click reaches a widget through the camera, or says why it cannot") {
+    const std::string camera =
+        R"({"id":"camera","components":{"Transform":{"position":[0,1.2,0]},"Camera":{"projection":"perspective"}}})";
+    const auto sign = [](const std::string& id, const std::string& position, const std::string& more = "") {
+        return R"({"id":")" + id + R"(","components":{"Transform":{"position":)" + position +
+               R"(},"WorldCanvas":{"size":[0.3,0.2])" + more + R"(}},"children":[{"id":")" + id +
+               R"(Toggle","components":{"Toggle":{"anchor":[0.5,0.5],"label":"On","size":[240,120]}}}]})";
+    };
+    Room room(sign("front", "[0,1.2,-1]") + "," + sign("behind", "[0,1.2,1]") + "," + sign("aside", "[9,1.2,-1]") +
+                  "," + sign("far", "[0.6,1.2,-2]", R"(,"interactable":false)") + "," + sign("hidden", "[0,1.2,-2]"),
+              camera, {}, false);
+    const auto why = [&](const char* id) {
+        auto r = room.engine.commands().call("game.click", Json{{"id", id}});
+        INFO(id << " " << r.result.dump());
+        CHECK_FALSE(r.ok);
+        return r.error.dump();
+    };
+    CHECK(why("behindToggle").find("behind the camera") != std::string::npos);
+    CHECK(why("farToggle").find("interactable = false") != std::string::npos);
+    CHECK(why("hiddenToggle").find("'front' is in front of its WorldCanvas 'hidden'") != std::string::npos);
+    const Json clicked = room.call("game.click", Json{{"id", "frontToggle"}});
+    CHECK(clicked["widget"] == "frontToggle");
+    CHECK(on(room, "frontToggle"));
+    CHECK_FALSE(on(room, "behindToggle"));
+    CHECK(room.call("game.click", Json{{"id", "asideToggle"}})["widget"] == "asideToggle");  // off the screen's edge
+    CHECK(on(room, "asideToggle"));
+
+    stdfs::create_directories(room.dir / "tests");
+    room.put("tests/sign.test.js", R"JS(
+import { test, expect, game } from "factoria:test";
+test("a click by id on a panel of the world", () => {
+  game.click("frontToggle");
+  expect(game.find("frontToggle").get("Toggle").value).toBe(true);
+  expect(() => game.click("behindToggle")).toThrow(/behind the camera/);
+  expect(() => game.mouseMove("behindToggle")).toThrow(/has no place on the screen/);
+});
+)JS");
+    const Json run = room.call("project.test");
+    CHECK_MESSAGE(run["ok"].get<bool>(), run.dump(2));
+    CHECK(run["passed"].get<int>() == 1);
+}

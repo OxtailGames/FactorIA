@@ -14,6 +14,7 @@
 
 #include <array>
 #include <optional>
+#include <set>
 #include <vector>
 #include <functional>
 #include <map>
@@ -211,8 +212,9 @@ enum class UiKeyboardMode : std::uint8_t { Headset, Gamepad, Always, Off };
 struct UiKeyboardContext {
     UiKeyboardMode mode = UiKeyboardMode::Headset;
     std::optional<Mat4> head;  // the player's head in the world, while a headset draws the game
-    // The project's keyboards/<name>.json, if it has one.
+    // The project's keyboards/<name>.json, if it has one, and the names it has (for "did you mean").
     std::function<std::optional<std::string>(std::string_view name)> layout;
+    std::function<std::vector<std::string>()> layouts;
 };
 
 // Where a click on a widget of the game goes (UiSystem::click_aim).
@@ -494,6 +496,7 @@ private:
     Entity kbFocus_;    // the TextField the keyboard was last opened (or closed) for
     Entity kbPressed_;  // the TextField held down at the last update
     std::vector<KeyHold> kbHolds_;
+    std::set<std::string> kbWarned_;  // what is wrong with a layout file or name is said once
     Entity submitKey_;  // a key of a keyboard that ui_submit (a pad's A, Enter) holds down: it types on release
 
     // What a canvas pointer is doing, kept from one update() to the next.
@@ -518,6 +521,11 @@ private:
                                 const std::vector<ui_detail::Item>& items, const std::optional<UiCanvasPointer>& mouse);
     bool canvas_hovered(Entity e) const;
     bool canvas_held(Entity e) const;
+    // The widget at a screen point on the WorldCanvas that takes the pointer there (kNullEntity: the canvas has none
+    // there); nullopt when no canvas does.
+    std::optional<Entity> canvas_widget_at(const World& world, Vec2 screen, Entity ignore) const;
+    // click_aim() of a widget of a WorldCanvas: where the camera shows it, or why the pointer cannot reach it.
+    UiClickAim canvas_click_aim(const World& world, Entity e, Entity canvas, Vec2 designSize) const;
     // A press that drags a slider, as the screen pointer does; ui.change carries the pointer's name.
     void drag_slider(World& world, const ui_detail::Item& item, Vec2 at, Vec2 design, const std::string& pointer);
 

@@ -185,10 +185,12 @@ TEST_CASE("world canvas render: a ScrollList cuts its content in the canvas's ow
         g.renderer.set_render_scale(scale);
         w.get<Panel>(row)->color = scale < 1.0f ? Color{0.99f, 0, 0, 1} : kRed;  // the image is made again
         const Image img = g.render(w);
-        const auto at = [&](float x, float y) { return img.pixel(int(x * float(img.width)), int(y * float(img.height))); };
+        const auto at = [&](float x, float y) {
+            return img.pixel(int(x * float(img.width)), int(y * float(img.height)));
+        };
         CHECK(is_red(at(0.5f, 0.5f)));
-        CHECK(is_red(at(0.62f, 0.5f)));      // canvas x 640
-        CHECK(is_red(at(0.5f, 0.62f)));      // canvas y 440
+        CHECK(is_red(at(0.62f, 0.5f)));        // canvas x 640
+        CHECK(is_red(at(0.5f, 0.62f)));        // canvas y 440
         CHECK_FALSE(is_red(at(0.5f, 0.71f)));  // canvas y 540: under the list
         CHECK_FALSE(is_red(at(0.5f, 0.29f)));  // canvas y 60: over it
     }

@@ -1382,6 +1382,12 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
             if (!text.ok()) return std::nullopt;
             return std::move(text.value());
         };
+        keys.layouts = [] {
+            std::vector<std::string> names;
+            for (const std::string& path : fs::list("keyboards", false, ".json"))
+                names.push_back(path.substr(10, path.size() - 15));  // keyboards/<name>.json
+            return names;
+        };
         ui.set_keyboard_context(std::move(keys));
         ui.update(world, input, design_size(), float(dt), measure());
         // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps

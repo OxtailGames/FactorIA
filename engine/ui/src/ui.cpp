@@ -275,6 +275,7 @@ static std::string interactable_label(const World& w, Entity e, const Interactab
 
 Entity UiSystem::widget_at(const World& w, Vec2 design, Vec2 p, const VisualMeasure& measure, Entity ignore) const {
     if (const Entity e = ui_widget_at(w, design, p, ignore)) return e;
+    if (const std::optional<Entity> onCanvas = canvas_widget_at(w, p, ignore)) return *onCanvas;
     const Entity modal = ui_modal_panel(w);
     Entity best;
     bool any = false;
@@ -403,7 +404,7 @@ void UiSystem::reset() {
     canvasStates_.clear();
     canvasInput_.clear();
     mouseCanvas_ = kNullEntity;
-    kbFocus_ = kbPressed_ = kNullEntity;
+    kbFocus_ = kbPressed_ = submitKey_ = kNullEntity;
     kbHolds_.clear();
     motion_.clear();
     warnedCounterEasing_.clear();
@@ -974,8 +975,8 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     // count, so a script's input.showKeyboard() in between still works. A pad player gets the game's on-screen keyboard
     // instead (docs/MENUS.md), not the phone's.
     // The phone's (or the headset's) own keyboard stays down where the engine's one, or the scene's, serves the field.
-    const bool wantKeyboard = focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad &&
-                              !keyboard_serves(w, focus_);
+    const bool wantKeyboard =
+        focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad && !keyboard_serves(w, focus_);
     if (wantKeyboard != keyboardRaised_) {
         keyboardRaised_ = wantKeyboard;
         in.set_keyboard_shown(wantKeyboard);

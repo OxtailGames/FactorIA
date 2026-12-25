@@ -1201,8 +1201,12 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
                         throw CommandError("invalid_argument", "'" + id + "' cannot be clicked: " + why + ".",
                                            "ui.state lists the widgets you can click.");
                     if (canvas_of(I.world, e) != kNullEntity) {  // a WorldCanvas: through the camera
-                        if (const std::optional<Vec2> at = I.ui.click_aim(I.world, e, design, I.measure()).point)
-                            box = Rect{at->x, at->y, 0.0f, 0.0f};
+                        const UiClickAim aim = I.ui.click_aim(I.world, e, design, I.measure());
+                        if (!aim.point)
+                            throw CommandError("invalid_argument",
+                                               "'" + id + "' cannot be clicked: " + aim.problem + ".",
+                                               "ui.state lists the widgets you can click.");
+                        box = Rect{aim.point->x, aim.point->y, 0.0f, 0.0f};
                     } else {
                         box = ui_screen_rect(I.world, e, design, I.measure());
                     }

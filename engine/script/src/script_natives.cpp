@@ -2697,17 +2697,25 @@ NATIVE(
         if (!(clip->w > 0) || !(clip->h > 0) || !clip->overlaps(*r))
             return JS_NewString(ctx, "it is scrolled out of its ScrollList, so it is clipped away: scroll it into view "
                                      "first (ui.focus(widget) scrolls to it)");
+    if (UiSystem* U = I->host->ui(); U && canvas_of(W, e) != kNullEntity) {  // a WorldCanvas: through the camera
+        const UiClickAim aim = U->click_aim(W, e, design, script_measure(I, "ui.unclickable()"));
+        if (!aim.point && !aim.problem.empty()) return JS_NewString(ctx, aim.problem.c_str());
+    }
     return JS_NULL;
 }
 
 NATIVE(
-    uiAim) {  // (entity) -> [x, y] | null: where the mouse goes to click an Interactable (through a mesh that shows its page, if need be)
+    uiAim) {  // (entity) -> [x, y] | null | string: where the mouse goes to click an Interactable (through a mesh that shows its page, if need be) or a widget of a WorldCanvas; the string says why the latter has no place on the screen
     SETUP;
     ENTITY(e, 0);
     UiSystem* U = I->host->ui();
     if (!U || (!ui_is_interactable(W, e) && canvas_of(W, e) == kNullEntity)) return JS_NULL;
     const UiClickAim aim = U->click_aim(W, e, I->host->design_size(), script_measure(I, "game.click()"));
-    if (!aim.point) return JS_NULL;
+    if (!aim.point) {  // a canvas widget's rectangle is in the canvas's pixels: there is nothing to fall back to
+        if (canvas_of(W, e) != kNullEntity && ui_kind(W, e) != UiKind::None)
+            return JS_NewString(ctx, aim.problem.c_str());
+        return JS_NULL;
+    }
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, float_to_js(ctx, aim.point->x));
     JS_SetPropertyUint32(ctx, a, 1, float_to_js(ctx, aim.point->y));

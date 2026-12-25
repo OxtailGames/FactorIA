@@ -116,6 +116,7 @@ when the focus moves to another widget and, in `"gamepad"` mode, when the player
 
 Keys: shift (once for a capital, twice for caps lock), the symbols page, the caret arrows, Backspace (held, it
 repeats), Done (sends `ui.submit` and closes). A letter held for half a second shows its accented forms above the keys.
+Held means by a finger, a ray, the mouse button or a pad's A, which therefore types when it is let go.
 
 `TextField.keyboard` picks the layout: `en`, `es`, `fr`, `de`, `pt`, `it`, `email`, `numeric` or a name of yours. Empty
 means the game's language (`en` when there is no layout for it). A project adds a layout, or replaces one of the
@@ -128,8 +129,9 @@ engine's, with `keyboards/<name>.json` (`symbols.json` is the symbols page):
 ```
 
 At most 8 rows of 20 keys. A key is the text it types, or one of `{shift}`, `{symbols}`, `{letters}`, `{space}`,
-`{left}`, `{right}`, `{backspace}`, `{done}`, `{close}`. A file that is not a layout is reported in the log and the
-engine's own is used.
+`{left}`, `{right}`, `{backspace}`, `{done}`, `{close}`. A file that is not a layout is reported once in the log, with
+the line or the JSON pointer, and the engine's own of that name is used (else `en`). A name that no file has is
+reported once too, with the closest one. A file name is lowercase letters, digits, `_` and `-`, at most 32.
 
 A keyboard of your own is an entity with `VirtualKeyboard` and a `WorldCanvas` (or a `Panel`): the engine builds the
 keys below it, keeps it where you put it and opens no other one for the fields it serves (`target`, empty = any).
@@ -146,7 +148,9 @@ centred on its entity; Ctrl (Cmd) snaps to 5 cm, Esc cancels and the drag is one
 ## Layout checks
 
 The `overlap` and `offscreen` findings of `ui.check_layout` are measured on the surface a widget is on: the screen, or
-the pixels of its canvas. `game.click` (in a test and as a command) clicks a canvas widget through the camera.
+the pixels of its canvas. `game.click` (in a test and as a command) clicks a canvas widget through the camera, and says why when the pointer
+cannot reach it: behind the camera, seen from behind, behind another panel or a solid body, or
+`interactable = false`. `ui.widgetAt` and the `widget` that `game.click` answers see canvas widgets too.
 
 `ui.check_layout` and `factoria validate` (`project.validate`) check the interface of a scene with an `XROrigin`, as the
 player sees it from where the scene starts. The limits are rules of thumb, not standards of a device:

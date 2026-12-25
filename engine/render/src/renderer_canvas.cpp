@@ -274,8 +274,8 @@ void Renderer::Impl::add_on_top_canvases(World& world, Frame& fr, const std::vec
         const int segments = canvas_curve_radius(*c) > 0.0f ? kCurveSegments : 1;
         const Vec3 centre = model.transform_point(canvas_local_point(*c, Vec2{px.x * 0.5f, px.y * 0.5f}));
         // What the farther of two canvases is: the distance to the eye, or along the view of an orthographic camera.
-        const float depth = fr.cam.perspective ? length(centre - fr.cam.position)
-                                               : dot(centre - fr.cam.position, fr.cam.forward);
+        const float depth =
+            fr.cam.perspective ? length(centre - fr.cam.position) : dot(centre - fr.cam.position, fr.cam.forward);
         for (int i = 0; i < segments; ++i) {
             const float x0 = px.x * float(i) / float(segments), x1 = px.x * float(i + 1) / float(segments);
             const Vec2 mid{(x0 + x1) * 0.5f, px.y * 0.5f};

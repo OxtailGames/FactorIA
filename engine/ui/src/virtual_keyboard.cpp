@@ -5,10 +5,13 @@
 #include <algorithm>
 #include <cmath>
 #include <map>
+#include <set>
 
 #include "embedded_keyboards.h"
 #include "fa/core/det_math.h"
+#include "fa/core/json.h"
 #include "fa/core/log.h"
+#include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/platform/input.h"
 #include "fa/scene/components.h"
@@ -36,19 +39,31 @@ struct KeyLayout {
     std::map<std::string, std::string> labels;   // "{done}" -> what the key says
 };
 
-std::optional<KeyLayout> parse_layout(std::string_view text) {
-    const Json j = Json::parse(text, nullptr, false, true);
-    if (!j.is_object()) return std::nullopt;
-    const auto rows = j.find("rows");
-    if (rows == j.end() || !rows->is_array() || rows->empty() || rows->size() > kMaxRows) return std::nullopt;
+// A layout file (comments are allowed). nullopt: `problem` says what is wrong and where.
+std::optional<KeyLayout> parse_layout(std::string_view text, std::string& problem) {
+    const auto wrong = [&](std::string what) {
+        problem = std::move(what);
+        return std::nullopt;
+    };
+    if (json_nesting_overflow(text) >= 0) return wrong("nested too deeply");
+    Json j;
+    try {
+        j = Json::parse(text.begin(), text.end(), nullptr, true, true);
+    } catch (const Json::exception& e) {
+        return wrong(std::string("not valid JSON: ") + e.what());  // the library names the line and column
+    }
+    const auto rows = j.is_object() ? j.find("rows") : j.end();
+    if (!j.is_object() || rows == j.end() || !rows->is_array() || rows->empty() || rows->size() > kMaxRows)
+        return wrong("/rows: expected 1 to 8 rows of keys, as in {\"rows\": [[\"q\", \"w\"], [\"{done}\"]]}");
     KeyLayout out;
     for (const Json& row : *rows) {
-        if (!row.is_array() || row.empty() || row.size() > kMaxKeys) return std::nullopt;
+        const std::string at = "/rows/" + std::to_string(out.rows.size());
+        if (!row.is_array() || row.empty() || row.size() > kMaxKeys) return wrong(at + ": a row is 1 to 20 keys");
         std::vector<std::string> keys;
         for (const Json& key : row) {
-            if (!key.is_string()) return std::nullopt;
-            std::string token = key.get<std::string>();
-            if (token.empty() || token.size() > kMaxKeyBytes) return std::nullopt;
+            std::string token = key.is_string() ? key.get<std::string>() : std::string();
+            if (token.empty() || token.size() > kMaxKeyBytes)
+                return wrong(at + "/" + std::to_string(keys.size()) + ": a key is a string of 1 to 32 bytes");
             keys.push_back(std::move(token));
         }
         out.rows.push_back(std::move(keys));
@@ -73,21 +88,50 @@ bool layout_name_ok(std::string_view name) {
     });
 }
 
-// The project's file of that name, else the engine's own.
-std::optional<KeyLayout> load_layout(const UiKeyboardContext& context, const std::string& name) {
+std::vector<std::string> engine_layouts() {
+    std::vector<std::string> out;
+    for (const auto& file : ui_data::files()) {
+        const std::string_view path = file.path;  // keyboards/<name>.json
+        out.emplace_back(path.substr(10, path.size() - 15));
+    }
+    return out;
+}
+
+// The project's file of that name, else the engine's own; nullopt when there is neither that can be read. A broken file
+// of the project is said once.
+std::optional<KeyLayout> load_layout(const UiKeyboardContext& context, const std::string& name,
+                                     std::set<std::string>& warned) {
     if (!layout_name_ok(name)) return std::nullopt;
+    std::string problem, ignored;
     if (context.layout)
         if (const std::optional<std::string> own = context.layout(name)) {
-            if (std::optional<KeyLayout> parsed = parse_layout(*own)) return parsed;
-            log(LogLevel::Warn, "ui",
-                "keyboards/" + name +
-                    ".json: not a keyboard layout: {\"rows\": [[\"q\", ...], ...]} with at most 8 rows of "
-                    "20 keys (docs/UI_WORLD.md, \"Virtual keyboard\"). The engine's own is used.");
+            if (std::optional<KeyLayout> parsed = parse_layout(*own, problem)) return parsed;
+            if (own->empty()) problem = "empty, or larger than 64 KB";
         }
+    std::optional<KeyLayout> builtin;
     const std::string path = "keyboards/" + name + ".json";
     for (const auto& file : ui_data::files())
-        if (file.path == path) return parse_layout(file.data);
-    return std::nullopt;
+        if (file.path == path) builtin = parse_layout(file.data, ignored);
+    if (!problem.empty() && warned.insert(path + ": " + problem).second)
+        log(LogLevel::Warn, "ui",
+            path + ": " + problem + " (docs/UI_WORLD.md, \"Virtual keyboard\"). " +
+                (builtin ? "The engine's own '" + name + "' is used." : "Another layout is used."));
+    return builtin;
+}
+
+// A layout asked for by name that no file has: said once, with where it was asked for.
+void warn_unknown_layout(const UiKeyboardContext& context, const std::string& name, const std::string& where,
+                         std::set<std::string>& warned) {
+    if (layout_name_ok(name) && context.layout && context.layout(name)) return;  // broken, and already said
+    const std::string message = where + ": there is no keyboard layout '" + name + "'";
+    if (!warned.insert(message).second) return;
+    std::vector<std::string> names = engine_layouts();
+    if (context.layouts)
+        for (std::string& own : context.layouts()) names.push_back(std::move(own));
+    log(LogLevel::Warn, "ui",
+        message + ". " + did_you_mean(name, names) +
+            " A project adds keyboards/<name>.json, the name in lowercase letters, digits, _ and - (at most 32). "
+            "The 'en' layout is used.");
 }
 
 char32_t upper_of(char32_t c) {
@@ -271,11 +315,18 @@ void UiSystem::keyboard_show(World& w, Entity keyboard, Entity field) {
     std::optional<KeyLayout> layout;
     const auto load = [&]() -> const KeyLayout& {
         if (!layout) {
-            layout = load_layout(keyboard_, name);
-            if (!layout) layout = load_layout(keyboard_, "en");
+            layout = load_layout(keyboard_, name, kbWarned_);
+            if (!layout) {
+                if (!kb.layout.empty())
+                    warn_unknown_layout(keyboard_, name, "VirtualKeyboard '" + w.id_of(keyboard) + "' layout",
+                                        kbWarned_);
+                else if (tf && !tf->keyboard.empty())
+                    warn_unknown_layout(keyboard_, name, "TextField '" + w.id_of(field) + "' keyboard", kbWarned_);
+                layout = load_layout(keyboard_, "en", kbWarned_);  // a language with no layout of its own is no mistake
+            }
             if (!layout) layout = KeyLayout{};
             if (kb.symbols) {
-                const std::optional<KeyLayout> symbols = load_layout(keyboard_, "symbols");
+                const std::optional<KeyLayout> symbols = load_layout(keyboard_, "symbols", kbWarned_);
                 layout->rows = symbols ? symbols->rows : layout->rows;
             }
         }
@@ -415,6 +466,7 @@ void UiSystem::keyboard_open(World& w, Entity field, bool pad) {
         }
     if (keyboard) {
         VirtualKeyboard& kb = *w.get<VirtualKeyboard>(keyboard);
+        if (Panel* panel = w.get<Panel>(keyboard)) panel->modal = pad;  // on the screen: as whoever opens it needs
         if (kb.target == w.id_of(field)) return;
         kb = VirtualKeyboard{};
         kb.target = w.id_of(field);
@@ -441,7 +493,7 @@ void UiSystem::keyboard_open(World& w, Entity field, bool pad) {
         panel.anchor = {0.5f, 1.0f};  // the foot of the screen (anchor y = 0 is its top, pivot y = 0 the widget's foot)
         panel.pivot = {0.5f, 0.0f};
         panel.safeArea = true;  // above a phone's home indicator
-        panel.modal = pad;  // the d-pad and the stick walk the keys only; a mouse may still click elsewhere
+        panel.modal = pad;      // the d-pad and the stick walk the keys only; a mouse may still click elsewhere
     }
 }
 
@@ -534,7 +586,8 @@ void UiSystem::keyboard_step(World& w, Input& in, float dt, std::size_t eventsFr
                     hold.next += kRepeatSeconds;
                 } else if (!hold.used) {
                     // Only a key that has accents keeps the hold from typing on release.
-                    const std::optional<KeyLayout> layout = load_layout(keyboard_, built_layout(w, keyboard));
+                    const std::optional<KeyLayout> layout =
+                        load_layout(keyboard_, built_layout(w, keyboard), kbWarned_);
                     if (layout && layout->accents.contains(token) && kb.accents != token) {
                         kb.accents = token;
                         hold.used = true;

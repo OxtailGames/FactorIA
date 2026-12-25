@@ -27,6 +27,7 @@ void UiSystem::copy_state_from(const UiSystem& other) {
     kbFocus_ = other.kbFocus_;
     kbPressed_ = other.kbPressed_;
     kbHolds_ = other.kbHolds_;
+    submitKey_ = other.submitKey_;
     scrollToFocus_ = other.scrollToFocus_;
     clock_ = other.clock_;
     caretStart_ = other.caretStart_;

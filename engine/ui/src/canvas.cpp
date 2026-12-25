@@ -98,6 +98,71 @@ bool UiSystem::canvas_held(Entity e) const {
     return std::any_of(canvasStates_.begin(), canvasStates_.end(), [e](const CanvasState& s) { return s.press == e; });
 }
 
+std::optional<Entity> UiSystem::canvas_widget_at(const World& w, Vec2 screen, Entity ignore) const {
+    if (!canvasRay_ || !w.any<WorldCanvas>()) return std::nullopt;
+    const std::optional<UiCanvasRay> ray = canvasRay_(screen);
+    if (!ray) return std::nullopt;
+    const Pick pick = pick_canvas(w, *ray, kNullEntity);
+    if (!pick.canvas) return std::nullopt;
+    const Entity e = ui_canvas_widget_at(w, pick.canvas, pick.px, ignore);
+    if (const Entity modal = ui_modal_panel(w);
+        e && modal && !under(w, e, modal) && !ui_detail::keyboard_in_modal(w, e, modal))
+        return Entity{};  // a modal dialog of the screen takes the pointer from the canvases
+    return e;
+}
+
+UiClickAim UiSystem::canvas_click_aim(const World& w, Entity e, Entity canvas, Vec2 design) const {
+    UiClickAim out;
+    const std::string panel = "its WorldCanvas '" + w.id_of(canvas) + "'";
+    const WorldCanvas& c = *w.get<WorldCanvas>(canvas);
+    const std::optional<Rect> area = ui_rect(w, e, design);
+    if (!w.active_in_hierarchy(e)) {
+        out.problem = "it or one of its parents is inactive (active = false), so it is not drawn and takes no clicks";
+        return out;
+    }
+    if (!c.interactable) {
+        out.problem = panel + " has interactable = false, so it takes no pointer";
+        return out;
+    }
+    if (const Entity modal = ui_modal_panel(w);
+        modal && !under(w, e, modal) && !ui_detail::keyboard_in_modal(w, e, modal)) {
+        out.problem = "the modal Panel '" + w.id_of(modal) + "' is open and it is not inside it";
+        return out;
+    }
+    if (!area || !(area->w > 0) || !(area->h > 0)) {
+        out.problem = "it has no area (its size is 0), so it was never laid out";
+        return out;
+    }
+    const std::optional<Vec3> at = canvas_world_point(w, canvas, {area->x + area->w / 2, area->y + area->h / 2});
+    const Vec2 p = project_(*at, nullptr);
+    const std::optional<UiCanvasRay> ray = canvasRay_(p);
+    // A point behind a perspective camera projects too, mirrored: the ray through it goes the other way.
+    if (ray && !(dot(*at - ray->origin, ray->direction) > 0.0f)) {
+        out.problem = panel + " is behind the camera: turn the camera to it first";
+        return out;
+    }
+    // Off the edges of the screen is no obstacle, as for a widget of the screen: the pointer's ray still gets there.
+    if (!ray) {
+        out.problem = "the camera does not show that part of " + panel + ": turn the camera to it first";
+        return out;
+    }
+    const Pick pick = pick_canvas(w, *ray, kNullEntity);
+    if (pick.canvas == canvas) {
+        out.point = p;
+        return out;
+    }
+    const std::optional<CanvasHit> hit = canvas_raycast(w, canvas, ray->origin, ray->direction, 1.0e9f);
+    if (!hit || !hit->front)
+        out.problem = "the camera does not see the front of " + panel + ", and a canvas takes no pointer from behind";
+    else if (!c.onTop && hit->distance > ray->blockedAt + kInFront)
+        out.problem = "a solid body stands between the camera and " + panel;
+    else if (pick.canvas)
+        out.problem = "the WorldCanvas '" + w.id_of(pick.canvas) + "' is in front of " + panel;
+    else
+        out.problem = "the pointer does not reach " + panel;
+    return out;
+}
+
 // The mouse is always a pointer while the game has a canvas, on one or not, so a button held from elsewhere never
 // presses what it is dragged onto.
 std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Vec2 screen, bool overScreenUi,

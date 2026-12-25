@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "fa/core/features.h"
+#include "fa/core/log.h"
 #include "fa/scene/virtual_keyboard.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/ui/ui.h"
@@ -294,7 +295,8 @@ TEST_CASE("virtual keyboard: the keys work when the field is in a modal dialog, 
 }
 
 TEST_CASE("virtual keyboard: hands type into a field of a modal dialog") {
-    Room room(R"({"id":"dialog","components":{"Panel":{"modal":true,"anchor":[0.5,0.2],"size":[500,160],"layout":"column"}},
+    Room room(
+        R"({"id":"dialog","components":{"Panel":{"modal":true,"anchor":[0.5,0.2],"size":[500,160],"layout":"column"}},
         "children":[{"id":"name","components":{"TextField":{"autoFocus":true}}}]})");
     room.hands(R"({"right":{"position":[0.2,1.3,-0.4]},"left":{"position":[-0.2,1.3,-0.4]}})");
     room.frames(4);
@@ -367,6 +369,63 @@ TEST_CASE("virtual keyboard: a pad holds A on a key for its accents, and Backspa
     flat.pad("DpadRight");
     release();
     CHECK(flat.text().empty());
+}
+
+TEST_CASE("virtual keyboard: the one open for the mouse is modal when a pad takes it to another field") {
+    Flat flat("always");
+    flat.put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
+        {"id":"name","components":{"TextField":{"anchor":[0.3,0.8]}}},
+        {"id":"second","components":{"TextField":{"anchor":[0.7,0.8]}}}]})");
+    flat.start();
+    flat.click("name");
+    const Entity keyboard = the_keyboard(flat.world());
+    REQUIRE(keyboard != kNullEntity);
+    CHECK_FALSE(flat.world().get<Panel>(keyboard)->modal);
+    flat.pad("Y");
+    flat.engine.ui()->set_focus(flat.world(), flat.world().find("second"));
+    flat.frames(2);
+    REQUIRE(the_keyboard(flat.world()) == keyboard);
+    CHECK(flat.world().get<VirtualKeyboard>(keyboard)->target == "second");
+    CHECK(flat.world().get<Panel>(keyboard)->modal);
+}
+
+TEST_CASE("virtual keyboard: a layout name that no file has and a broken file are each said once") {
+    clear_recent_logs();
+    const auto said = [](const std::string& needle) {
+        int count = 0;
+        for (const LogEntry& entry : recent_logs(4096, LogLevel::Warn))
+            count += entry.message.find(needle) != std::string::npos ? 1 : 0;
+        return count;
+    };
+    Flat flat("always", "numric", false);
+    flat.put("keyboards/es.json", "{\"rows\": [[\"q\"],\n [\"w\", 5]]}");
+    flat.put("keyboards/broken.json", "{\"rows\": [[\"q\"],\n ]}");
+    flat.start();
+    for (int i = 0; i < 2; ++i) {
+        flat.click("name");
+        flat.click("vk:{done}");
+        flat.click("other");
+    }
+    CHECK(said("TextField 'name' keyboard: there is no keyboard layout 'numric'. Did you mean 'numeric'?") == 1);
+    flat.world().get<TextField>(flat.world().find("name"))->keyboard = "es";
+    for (int i = 0; i < 2; ++i) {
+        flat.click("name");
+        CHECK(key_named(flat.world(), "q") != kNullEntity);
+        flat.click("vk:{done}");
+        flat.click("other");
+    }
+    CHECK(said("keyboards/es.json: /rows/1/1: a key is a string of 1 to 32 bytes") == 1);
+    CHECK(said("The engine's own 'es' is used.") == 1);
+    flat.world().get<TextField>(flat.world().find("name"))->keyboard = "broken";
+    for (int i = 0; i < 2; ++i) {
+        flat.click("name");
+        flat.click("vk:{done}");
+        flat.click("other");
+    }
+    CHECK(said("keyboards/broken.json: not valid JSON") == 1);
+    CHECK(said("line 2") == 1);
+    CHECK(said("Another layout is used.") == 1);
+    CHECK(said("there is no keyboard layout 'broken'") == 0);
 }
 
 TEST_CASE("virtual keyboard: a project adds a layout, a bad one falls back, and \"off\" opens none") {
