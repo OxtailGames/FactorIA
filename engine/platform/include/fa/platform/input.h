@@ -461,6 +461,10 @@ public:
     // so a recording replays it. Each piece that comes, changes or goes is kept for take_room_events (at most 512).
     void on_xr_room(real_room::RoomPtr room);
     const real_room::RoomPtr& xr_room() const { return room_; }
+    // The game has used the room itself (game.xr.room(), a room event listener): the headset is asked for it, as for a
+    // RealRoom. Like anchor_request this is output: it is not recorded.
+    void want_room() { roomWanted_ = true; }
+    bool room_wanted() const { return roomWanted_; }
     std::vector<real_room::Change> take_room_events();
     // The game's anchors as the headset has them (fa/platform/anchors.h), in the tracking origin's space: game input
     // like the room, cleared when the session ends. What changed is kept for take_anchor_events (at most 256).
@@ -988,6 +992,7 @@ private:
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
     real_room::RoomPtr room_;
+    bool roomWanted_ = false;
     std::vector<real_room::Change> roomEvents_;
     anchors::SetPtr anchors_;
     std::vector<anchors::Change> anchorEvents_;

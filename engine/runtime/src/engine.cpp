@@ -1114,14 +1114,19 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         }
         // The headset: its frame begins here (a real one waits for the display) and its pose joins the input. A replay
         // and a step played again have theirs already.
-        if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
-            xr_frame_begin(dt, fixedSteps);
-        if (xrPlay) {  // a headset is asked for the room, and the player for the permission, only by a RealRoom
-            bool roomWanted = false;
+        // A headset is asked for the room, and the player for the permission, only by a game that uses it: an enabled
+        // RealRoom, game.xr.room() or a listener of the room's events.
+        const auto want_room = [&] {
+            if (!xrPlay) return;
+            bool roomWanted = input.room_wanted();
             for (Entity e : world.entities_with<RealRoom>())
                 roomWanted = roomWanted || std::as_const(world).get<RealRoom>(e)->enabled;
             xrPlay->set_room_wanted(roomWanted);
-        }
+        };
+        want_room();  // before the headset's frame, so a simulated room comes with it
+        if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
+            xr_frame_begin(dt, fixedSteps);
+        want_room();  // a headset whose session has just started
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();

@@ -3205,8 +3205,10 @@
           fn(ev);
         }, null);
       }
-      if (event === "roomAdded" || event === "roomChanged" || event === "roomRemoved")
+      if (event === "roomAdded" || event === "roomChanged" || event === "roomRemoved") {
+        N.xrWantRoom();
         return addListener(`app.${event}`, (data) => fn(xrPiece(data)), null);
+      }
       if (typeof event === "string" && event.startsWith("anchor") && APP_EVENTS.includes(event))
         return addListener(`app.${event}`, (data) => fn(Object.freeze({ name: data.name, error: data.error, entity: data.entity === null ? null : world.find(data.entity) })), null);
       if (event === "originShifted")

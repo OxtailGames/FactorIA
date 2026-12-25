@@ -3544,7 +3544,7 @@
       },
       {
        "sig": "room(): XrRoomPiece[] | null",
-       "doc": "The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, or one that does not know the room). Place things on them after game.on(\"roomAdded\") or at the start of a scene. docs/XR_MIXED_REALITY.md, \"The room\". Example: const table = game.xr.room()?.find((p) => p.label === \"table\");"
+       "doc": "The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, one that does not know the room, or the first frames: calling this, a room* listener or a RealRoom asks the headset, and the player, for it). Place things on them after game.on(\"roomAdded\") or at the start of a scene. docs/XR_MIXED_REALITY.md, \"The room\". Example: const table = game.xr.room()?.find((p) => p.label === \"table\");"
       },
       {
        "sig": "readonly anchors: XrAnchorsAPI",

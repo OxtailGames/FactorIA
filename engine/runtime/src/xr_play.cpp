@@ -566,6 +566,7 @@ void XrPlay::set_see_through(bool on) {
 
 void XrPlay::set_room_wanted(bool on) {
     wantedRoom_ = wantedRoom_ || on;
+    roomOn_ = on;
     if (session_) session_->set_room_wanted(on);
 }
 
@@ -837,9 +838,10 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
 }
 
 real_room::RoomPtr XrPlay::source_room() const {
-    if (simulated_)
-        return simulated_->access[static_cast<std::size_t>(xr::Need::Room)] == xr::Access::Granted ? simulated_->room
-                                                                                                   : nullptr;
+    if (simulated_)  // like a headset, it tells the room only to a game that asks for it
+        return roomOn_ && simulated_->access[static_cast<std::size_t>(xr::Need::Room)] == xr::Access::Granted
+                   ? simulated_->room
+                   : nullptr;
     return session_ ? session_->room() : nullptr;
 }
 

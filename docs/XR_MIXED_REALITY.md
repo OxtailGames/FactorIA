@@ -78,7 +78,8 @@ with `RealRoom` on the `XROrigin`, and each piece becomes an entity under the or
 ```
 
 Set `"xr": {"room": true}` in `factoria.json` for a game that uses the room: a browser is asked for it only then.
-A headset is asked when an enabled `RealRoom` first wants it, not at the start of the game.
+A headset is asked when the game first uses the room, not at the start of the game: an enabled `RealRoom`,
+`game.xr.room()` or a listener of a `room*` event. The simulated headset (`xr.simulate`) does the same.
 
 | Where the game runs | What the room holds |
 |---|---|
@@ -212,8 +213,9 @@ names what it cannot load (the player is somewhere else).
 
 ## Permissions
 
-The room and the anchors are the player's to give. A game asks for each when it first uses it, not before: the room when
-an enabled `RealRoom` first wants it, anchors at the first `create`, `load`, `save` or `remove`. The system's and the
+The room and the anchors are the player's to give. A game asks for each when it first uses it, not before: the room at
+the first enabled `RealRoom`, `game.xr.room()` or `room*` listener, anchors at the first `create`, `load`, `save` or
+`remove`. The system's and the
 browser's dialogs take no text of the game's, so a game says why in its own UI, in the player's language, and uses the
 feature after:
 

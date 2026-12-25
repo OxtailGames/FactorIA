@@ -45,7 +45,7 @@ public:
     bool can_see_through() const;
     std::string simulated_real_world() const;
     void set_see_through(bool on);
-    // Whether an enabled RealRoom asks for the player's room: a headset is asked only then.
+    // Whether the game uses the player's room now (an enabled RealRoom, game.xr.room()): a headset is asked only then.
     void set_room_wanted(bool on);
     void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
@@ -135,6 +135,7 @@ private:
     anchors::Book refusedAnchors_{0x80000000u};
     std::vector<anchors::Request> heldAnchors_;
     bool wantedRoom_ = false, wantedAnchors_ = false;  // the game has used it in this session
+    bool roomOn_ = false;                              // the game uses the room now
 };
 
 // What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the

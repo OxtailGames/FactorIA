@@ -1152,6 +1152,7 @@ void Input::reset_options() {
     xrEdges_ = {};
     xrEvents_.clear();
     room_.reset();
+    roomWanted_ = false;
     roomEvents_.clear();
     anchors_.reset();
     anchorEvents_.clear();

@@ -28,8 +28,8 @@ export default class Listener extends Behaviour {
         globalThis.game = game;
         globalThis.heard = [];
         game.on("xrPermission", (p) => globalThis.heard.push("permission " + p.feature + " " + p.state));
-        game.on("roomAdded", (p) => { if (p.id === "table") globalThis.heard.push("added table"); });
-        game.on("roomRemoved", (p) => { if (p.id === "table") globalThis.heard.push("removed table"); });
+        //ROOM game.on("roomAdded", (p) => { if (p.id === "table") globalThis.heard.push("added table"); });
+        //ROOM game.on("roomRemoved", (p) => { if (p.id === "table") globalThis.heard.push("removed table"); });
         game.on("anchorFound", (a) => globalThis.heard.push("found " + a.name));
         game.on("anchorFailed", (a) => globalThis.heard.push("failed " + a.name));
     }
@@ -49,7 +49,12 @@ struct PermissionGame {
                                    room + R"(},"children":[
               {"id":"head","components":{"Transform":{"position":[0,1.6,0]},"Camera":{"projection":"perspective"}}}]},
             {"id":"listener","components":{"Transform":{},"Script":{"path":"listener.js"}}}]})");
-        put("listener.js", kListener);
+        // A listener of the room's events asks for the room by itself: the game without a RealRoom has none.
+        std::string listener = kListener;
+        for (std::size_t at = listener.find("//ROOM "); realRoom && at != std::string::npos;
+             at = listener.find("//ROOM "))
+            listener.erase(at, 7);
+        put("listener.js", listener);
     }
     ~PermissionGame() {
         std::error_code ec;
@@ -156,6 +161,23 @@ TEST_CASE("xr permissions: what the game asks of its anchors waits for the playe
     call(e, "xr.simulate", {{"permissions", {{"anchors", "granted"}}}});
     frames(e, 3);
     CHECK(heard(e) == "found lamp, permission anchors granted");
+}
+
+TEST_CASE("xr permissions: without a RealRoom, the script's first use of the room asks for it") {
+    for (const char* use : {"game.xr.room()", "game.on('roomAdded', () => globalThis.heard.push('a piece'))"}) {
+        CAPTURE(std::string(use));
+        PermissionGame game(false);
+        PERMISSION_INIT(e, game);
+        headset(e, {{"room", "livingRoom"}});
+        CHECK(permission(e, "room") == "notAsked");  // nothing has used it: the simulated headset tells nothing
+        js(e, use);
+        frames(e, 3);
+        CHECK(permission(e, "room") == "granted");
+        CHECK(heard(e).find("permission room granted") != std::string::npos);
+        CHECK(js(e, "game.xr.room().length") == 11);
+        CHECK(js(e, "game.xr.room()[0].entity").is_null());
+        CHECK(pieces(e) == 0);
+    }
 }
 
 TEST_CASE("xr permissions: a headset without the feature says unavailable") {

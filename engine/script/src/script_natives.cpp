@@ -4006,8 +4006,15 @@ NATIVE(xrState) {
     return JS_NewStringLen(ctx, state.data(), state.size());
 }
 
+NATIVE(xrWantRoom) {  // the game listens for the room: the headset is asked for it
+    SETUP;
+    I->host->input().want_room();
+    return JS_UNDEFINED;
+}
+
 NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or null
     SETUP;
+    I->host->input().want_room();
     const real_room::RoomPtr& room = I->host->input().xr_room();
     if (!room) return JS_NULL;
     const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
@@ -7025,6 +7032,7 @@ const Reg kRegs[] = {
     R(inStopHaptics, 1),
     R(xrState, 0),
     R(xrRoom, 0),
+    R(xrWantRoom, 0),
     R(xrAnchors, 0),
     R(xrAnchorRequest, 9),
     R(xrPermission, 1),
