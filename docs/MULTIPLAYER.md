@@ -295,9 +295,11 @@ wall can still be hit: that is the price of judging for the shooter, so keep it 
 ## Headsets
 
 In a `replicate` session each player's headset drives only its own rig (`XROrigin` with `Networked`, given with
-`net.setOwner`), and a hand asks the server before it takes a networked `XRGrabbable`; while it holds it, the thing is
-that player's. `net.host`'s `grabReach` bounds how far from its own things a player may take one. A `rollback` or
-`lockstep` match has no headset. See docs/XR_INTERACTION.md, "Over the network".
+`net.setOwner`), and the player who owns it moves it: the server checks where it says it, its head and its hands are
+(`net.host`'s `rigMaxSpeed` and `rigMaxReach`) and tells the others. A hand asks the server before it takes a networked
+`XRGrabbable`; while it holds it, the thing is that player's, and `grabReach` bounds how far from its own things a
+player may take one. A `rollback` or `lockstep` match has no headset. A prefab and a script to copy, and what it costs:
+docs/XR_INTERACTION.md, "Over the network".
 
 ## Remote calls
 

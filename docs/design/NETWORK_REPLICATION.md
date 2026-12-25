@@ -16,6 +16,7 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_{input,history,predict,hits}.cpp` | peers' input, prediction, judging hits ([NETWORK_PREDICTION.md](NETWORK_PREDICTION.md)) |
 | `engine/runtime/src/net_{match,match_feed,desync,sync_test}.cpp` | rollback and lockstep, spectators, desyncs ([NETWORK_MATCH.md](NETWORK_MATCH.md)) |
 | `engine/runtime/src/net_resume.cpp` | the place kept for a lost connection, and coming back |
+| `engine/runtime/src/net_{grab,rig}.cpp` | XR hands: what they take, and where each player's headset and hands are |
 | `engine/runtime/src/net_migrate.cpp` | who takes the server's place, and taking it |
 | `engine/runtime/src/net_discovery.cpp` | relay rooms and LAN discovery as ways into a session |
 | `engine/runtime/src/net_lobby.cpp` | the engine's side of lobbies, and the session a lobby starts |
@@ -79,6 +80,9 @@ channel 1 the state.
 | `Heirs` | server | reliable | who takes its place, and for them what it takes ([host migration](#host-migration)) |
 | `Grab` | client | reliable; a pose unreliable, sequenced | generation, kind (ask, move, drop), net id; a move: sequence, whether it flies, pose; a drop: a pose if it moved (`net_grab.cpp`) |
 | `GrabRefused` | server | reliable | generation, net id: no. A yes is the entity's new owner |
+| `Rig` | client | unreliable, sequenced; "off" reliable | generation, epoch, sequence, net id of the origin, headset on; on: origin position (64-bit) and rotation, the parts (`net_rig.cpp`) |
+| `RigPose` | server | unreliable | generation, tick, net id, the parts: what the other players see |
+| `RigPlace` | server | reliable | generation, net id, epoch, position, rotation: where the owner's rig is now |
 
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
@@ -163,7 +167,7 @@ carries the same messages (`lobby.send` in, the event `lobby` out; the Steam plu
   numbers; entities it had hidden come back; networked entities it was never told of get new ids; everybody else gets
   an *away* place, the same one a reconnection uses, so the others resync by that road and no second protocol exists.
   What a hand had on loan (`Msg::Grab`) is its owner's again: what the heirs are told lists each such thing with that
-  owner, and is up to a quarter of a second old. A hand that still holds it asks the new server.
+  owner, and is sent as soon as something is lent. A hand that still holds it asks the new server.
   `Welcome` names the peer number of the host, which is how a client knows it changed (`netHost`).
 - **Telling a dead host from a dead line.** A client treats a timeout, or a server that closed without ending the
   session, as the host being gone; a polite `net.leave` says so, `end: true` does not. With direct connections the
@@ -174,6 +178,25 @@ carries the same messages (`lobby.send` in, the event `lobby` out; the Steam plu
 - **Not covered.** Rollback and lockstep matches (every machine has everything; `NetMatch::handover()` says what a new
   host would need); a direct session across routers that forward to one machine only; a partition with direct
   connections, which can leave two servers.
+
+## Headset rigs
+
+`net_rig.cpp`; the user's side is in [XR_INTERACTION.md](../XR_INTERACTION.md#over-the-network). A rig is an `XROrigin`
+with `Networked` whose owner is a client (or the host's own). Its owner simulates it: the server's values of the origin's
+position and rotation and of the parts are not written there, and it is not replayed by prediction. The *parts* are the
+head camera, the `XRTracked` entities and the `XRHand` wrists below the origin, one slot per role (head, each track and
+point, each wrist: 15), with bits for which exist and which are tracked, positions in the origin in millimetres
+(±32.767 m) and rotations as the smallest three of the quaternion.
+
+- The server writes what it accepts before its step, so its physics, scripts and reach checks see it, and marks the
+  origin `remote`. The origin then replicates as any `Transform`; the parts go in `RigPose`, when they change and once a
+  second, and are interpolated by server tick.
+- **Placement.** The server notes the origin's `Transform` as it left it. Another one at the next step is the game's: it
+  takes a new *epoch* and sends `RigPlace`, and a pose of an older epoch gives only its parts. On a predicted rig only a
+  step of more than 1 m is one. An owner asks for its epoch with epoch 0.
+- **Checks.** Finite and in range, a part within `rigMaxReach` of the origin, the origin within a budget that refills at
+  `rigMaxSpeed` and holds 1.5 s of it. A refused pose is a placement, warned about once per peer.
+- A migration needs nothing of its own: the new server has no rigs, and each owner asks again.
 
 ## Baselines and loss
 
@@ -199,8 +222,8 @@ client leaves the session.
 
 ## Hostile input
 
-A client sends only `Hello`, `Ready`, `Ack`, `View`, `Input`, `Call` and, of things in its XR hands, `Grab`; it sends
-state only through that one, for what the server has given it. A message of an impossible size, one that
+A client sends only `Hello`, `Ready`, `Ack`, `View`, `Input`, `Call` and, from a headset, `Grab` and `Rig`; it sends
+state only through those two, for what the server has given it or is its own rig (checked as above). A message of an impossible size, one that
 cannot be read, or one out of place counts against the peer, and 8 of them disconnect it. Calls are checked by the
 receiver (registered, permission, size, rate). Everything a client reads from a server is bounded too: spawn JSON is at
 most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_session` (`tools/fuzz/`).
@@ -208,8 +231,10 @@ most 64 KB, layouts and remotes are capped. Fuzz targets: `net_codec`, `net_sess
 `Grab` is judged by the server: only an entity with an enabled `XRGrabbable` (not one that is climbed) and
 `Networked`, not in a locked socket, free or passed on as `secondHand` allows, within `grabReach` of something the peer
 owns that is not itself in a hand; at most 8 at once and 20 asks a second. A pose counts only for a thing the peer has,
-with finite numbers, newer than the last, within reach while held and no farther than 50 m/s allows while flying;
-velocities are capped. Silence for 2 s, or a flight of 10 s, takes the thing back.
+with finite numbers, newer than the last, within reach while held and no farther than 50 m/s (and 5 m once) allows from
+where it was let go while flying; catching it again, or asking for it, needs it within reach. Velocities are capped.
+Silence for 2 s, or a flight of 10 s, takes the thing back. A leaver's grips end, and what another player has on loan
+from it becomes the server's (or goes, with `onOwnerLeft: despawn`).
 
 No path from the other machine leaves the project (`net_path_problem`: absolute, UNC, drive letter, URL scheme,
 backslash, `..`, NUL). The welcome's scene and a spawn's prefab are checked before they are opened; spawn JSON is loaded

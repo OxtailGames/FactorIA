@@ -44,7 +44,10 @@ struct Game {
             << R"({"format":"factoria.project/1","name":"Fuzz","id":"com.example.fuzz","mainScene":"scenes/a.scene.json"})";
         std::ofstream(dir / "scenes/a.scene.json", std::ios::binary)
             << R"({"format":"factoria.scene/1","entities":[)"
-               R"({"id":"crate","components":{"Transform":{},"Networked":{},"XRGrabbable":{}}}]})";
+               R"({"id":"crate","components":{"Transform":{},"Networked":{},"XRGrabbable":{}}},)"
+               R"({"id":"rig","components":{"Transform":{},"XROrigin":{},"Networked":{}},"children":[)"
+               R"({"id":"head","components":{"Transform":{},"Camera":{}}},)"
+               R"({"id":"hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"}}}]}]})";
         EngineConfig config;
         const std::u8string utf8 = dir.generic_u8string();
         config.projectDir.assign(utf8.begin(), utf8.end());
@@ -251,6 +254,9 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
             game.step();
             const Json peers = session.info()["peers"];
             if (peers.empty() || !peers[0]["joined"].get<bool>()) fa::fuzz::fail("the handshake did not join the peer");
+            // Its headset messages are heard only about a rig of its own.
+            if (!match && !session.set_owner(game.engine.world().find("rig"), peers[0]["id"].get<std::uint32_t>()))
+                fa::fuzz::fail("the peer was not given the rig");
         } else if (match)
             handshake_as_match_host(game, *mine, other, spectator);
         else
