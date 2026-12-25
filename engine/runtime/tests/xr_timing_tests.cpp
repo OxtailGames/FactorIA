@@ -9,6 +9,7 @@
 
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/internal/engine_impl.h"
 #include "fa/runtime/project.h"
 #include "fa/scene/world.h"
 #include "xr_timing.h"
@@ -94,6 +95,36 @@ TEST_CASE("xr timing: the dynamic foveation level follows the GPU's load and set
     CHECK(blind.dynamic_level() == 2);
     for (int i = 0; i < 200; ++i) blind.frame(shown(102 + i));
     CHECK(blind.dynamic_level() == 1);
+}
+
+TEST_CASE("xr timing: a simulated headset's dynamic foveation follows the GPU times it is given") {
+    const Project project(R"({"foveation":"dynamic"})");
+    EngineConfig c;
+    c.projectDir = project.dir.generic_string();
+    c.headless = true;
+    c.hotReload = false;
+    c.memoryStorage = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    REQUIRE(e.commands().call("xr.simulate", {{"size", {200, 200}}, {"refreshRate", 90}}).ok);
+    const auto run = [&](int frames) {
+        for (int i = 0; i < frames; ++i) e.frame(1.0 / 90.0);
+        return e.runtime_impl().xr_foveation_level();
+    };
+    CHECK(run(60) == 1);  // nothing says the load
+    e.set_dynamic_resolution_gpu_ms(10.5);
+    CHECK(run(120) == XrTiming::kMostLevel);
+    e.set_dynamic_resolution_gpu_ms(3.0);
+    CHECK(run(900) == 0);
+    // A display that gives no times has no frames to count or to miss.
+    XrTiming blind;
+    XrFrameSample untimed = shown(0);
+    untimed.displayTime = 0;
+    for (int i = 0; i < 100; ++i) blind.frame(untimed);
+    CHECK(blind.dynamic_level() == 1);
+    CHECK(blind.frames() == 0);
+    CHECK(blind.missed() == 0);
 }
 
 TEST_CASE("xr settings: foveation and a refresh rate of auto, and what is wrong with them") {

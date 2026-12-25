@@ -715,6 +715,7 @@ void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
         if (simulated_) {  // no display to miss a frame of, but its period is the budget
             XrFrameSample made;
             made.displayPeriod = data_.displayPeriod;
+            made.drawn = true;  // the eyes are drawn: a GPU time given to it moves the dynamic foveation
             timing_.frame(made);
         }
         return;

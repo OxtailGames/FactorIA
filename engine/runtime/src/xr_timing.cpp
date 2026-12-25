@@ -27,13 +27,16 @@ void XrTiming::frame(const XrFrameSample& s) {
     if (s.displayPeriod > 0) periodMs_ = double(s.displayPeriod) * 1.0e-6;
     smooth(waitMs_, s.waitMs);
     smooth(cpuMs_, s.cpuMs);
-    if (!s.drawn || s.displayTime <= 0 || s.displayPeriod <= 0) {
+    if (!s.drawn || s.displayPeriod <= 0) {
         lastDisplayTime_ = 0;  // nothing was due: the next drawn frame starts counting again
         return;
     }
-    ++frames_;
+    // Without a display time (a simulated headset, a runtime that does not say) no frame is counted or missed, and only
+    // a GPU time says the load.
+    const bool clocked = s.displayTime > 0;
+    if (clocked) ++frames_;
     bool late = false;
-    if (lastDisplayTime_ > 0 && s.displayTime > lastDisplayTime_) {
+    if (clocked && lastDisplayTime_ > 0 && s.displayTime > lastDisplayTime_) {
         // The runtime's prediction advances by one period per refresh, give or take a little.
         const i64 skipped = (s.displayTime - lastDisplayTime_ + s.displayPeriod / 2) / s.displayPeriod - 1;
         if (skipped > 0) {
@@ -41,7 +44,8 @@ void XrTiming::frame(const XrFrameSample& s) {
             late = true;
         }
     }
-    lastDisplayTime_ = s.displayTime;
+    lastDisplayTime_ = clocked ? s.displayTime : 0;
+    if (!clocked && !gpuMs_) return;
 
     // The level: the GPU's share of the budget where it is measured, else the missed frames.
     const double budget = budget_ms();
