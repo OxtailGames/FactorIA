@@ -3356,7 +3356,7 @@
       },
       {
        "sig": "on(event: \"netLeft\", fn: (e: { readonly peer: number }) => void): () => void",
-       "doc": "Multiplayer, on the server: a client left or was dropped."
+       "doc": "Multiplayer, on the server: a client left or was dropped. In a rollback or lockstep match it is raised on every machine, in the same step, with the number of the player."
       },
       {
         "sig": "on(event: \"netReconnecting\", fn: (e: { readonly peer: number }) => void): () => void",
@@ -3401,6 +3401,26 @@
       {
        "sig": "on(event: \"netRoom\", fn: (e: { readonly code: string }) => void): () => void",
        "doc": "Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join."
+      },
+      {
+       "sig": "on(event: \"netStart\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match begins (every player is there); player is this machine's own number, 0 to 3. Raised on every machine in the first step, so it must not change the world from player."
+      },
+      {
+       "sig": "on(event: \"netCommand\", fn: (e: { readonly player: number; readonly name: string; readonly args: any }) => void): () => void",
+       "doc": "Multiplayer: a command given with net.command, handed to every machine in the same step and in the same order. player gave it; args were written by that player's machine, so check them before use."
+      },
+      {
+       "sig": "on(event: \"netSample\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": raised on this machine only, outside the simulation, when it reads its own input for a step. Turn what only this machine knows (a click on a menu, a drag) into net.command here; do not change the world."
+      },
+      {
+       "sig": "on(event: \"netLagging\", fn: (e: { readonly player: number }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the match has been waiting a while for this player's input. Raised on this machine only: show it, do not change the world."
+      },
+      {
+       "sig": "on(event: \"netDesync\", fn: (e: { readonly reason: string }) => void): () => void",
+       "doc": "Multiplayer, mode \"rollback\" or \"lockstep\": the machines no longer have the same game; reason names the step and, when the machines still have it, the first entity, component and field that differ. With net.host desync \"stop\" (the default) the session ends next."
       },
       {
        "sig": "on(event: \"tampered\", fn: (e: { readonly kind: \"secure\" | \"speed\" | \"signature\"; readonly detail: string }) => void): () => void",
@@ -6449,16 +6469,16 @@
        "doc": "Enters the first public lobby that fits, or makes one. Two who ask at once meet."
       },
       {
-       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string } }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
-       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network."
+       "sig": "host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: \"replicate\" | \"rollback\" | \"lockstep\"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: \"stop\" | \"continue\"; spectatorDelay?: number; dropSeconds?: number }): { role: \"server\"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } }",
+       "doc": "Makes this game the server, like the command net.host (same options). address \"*\" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode \"rollback\" or \"lockstep\" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")."
       },
       {
        "sig": "discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>",
        "doc": "Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json."
       },
       {
-       "sig": "join(address: string | { relay: string; room: string }, options?: { serverKey?: string }): Promise<{ readonly peer: number }>",
-       "doc": "Joins a server (\"192.168.1.20:7777\", or { relay: \"wss://...\", room: \"ABC234\" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called."
+       "sig": "join(address: string | { relay: string; room: string }, options?: { serverKey?: string; spectate?: boolean; delay?: number }): Promise<{ readonly peer: number }>",
+       "doc": "Joins a server (\"192.168.1.20:7777\", or { relay: \"wss://...\", room: \"ABC234\" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on(\"netJoined\") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind."
       },
       {
        "sig": "leave(): void",
@@ -6507,6 +6527,10 @@
       {
        "sig": "call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void",
        "doc": "Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first)."
+      },
+      {
+       "sig": "command(name: string, args?: any): void",
+       "doc": "A command of the game in a rollback or lockstep match (a unit order, a build): JSON arguments of at most 1024 bytes, at most 4 per step, handed to every machine in the same step as game.on(\"netCommand\"). With no session it is raised at once, so the same code plays alone."
       },
       {
        "sig": "on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void",

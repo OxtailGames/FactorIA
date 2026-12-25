@@ -43,6 +43,9 @@ enum class Msg : std::uint8_t {
     ServerCall = 21,
     InputAck = 22,   // which input the server is at, and the state of what the client predicts
     SpawnKeys = 23,  // which of the entities about to be spawned the client has already made (net_predict.h)
+    // Of a rollback or lockstep match (net_match.h), both ways.
+    Match = 9,
+    MatchData = 24,
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };
 enum class SpawnKind : std::uint8_t { Roster = 0, ById = 1, Prefab = 2, Full = 3, Part = 4 };
@@ -227,10 +230,12 @@ struct Peer {
     std::size_t link = 0;
     PeerId remote = 0;
     bool hello = false;
-    bool ready = false;    // it has loaded the scene
-    bool joined = false;   // and has the whole world
-    bool closing = false;  // refused: dropped after a while
-    bool stuck = false;    // a reliable message could not be queued for it: dropped at once
+    bool ready = false;     // it has loaded the scene
+    bool joined = false;    // and has the whole world
+    bool closing = false;   // refused: dropped after a while
+    bool watching = false;  // a spectator of a match: no player, sent the inputs since the start
+    std::uint32_t watchDelayMs = 0;
+    bool stuck = false;  // a reliable message could not be queued for it: dropped at once
     std::uint64_t since = 0;
     std::uint32_t generation = 0;  // of the Welcome it has to answer
     std::int32_t team = 0;
@@ -365,6 +370,8 @@ struct ClientState {
     std::map<std::uint32_t, SpawnKey> spawnKeys;  // by net id: what the server is about to spawn that may be one
     std::uint64_t spawnSeq = 0;
     std::map<std::string, std::uint32_t> spawnOrdinals;  // of this step, by SpawnKey::what
+    bool spectate = false;                               // comes to watch a match
+    std::uint32_t delayMs = 0;
     bool helloSent = false;
     bool welcomed = false;
     bool awaitingScene = false;
@@ -453,6 +460,7 @@ struct Replication::State {
     std::unique_ptr<ServerState> server;
     std::unique_ptr<ClientState> client;
     std::unique_ptr<class ClientPrediction> prediction;  // of a client session
+    std::unique_ptr<class NetMatch> match;               // of a rollback or lockstep session, on both ends
     std::unique_ptr<Input> noInput;                      // what an entity of another player reads
     Input& no_input(const Input& local);                 // that, made when first asked for
     bool saidAwait = false;                              // input after an await was warned about
@@ -493,6 +501,10 @@ void server_message(Replication::State& s, std::size_t link, PeerId from, std::s
 void server_disconnected(Replication::State& s, std::size_t link, PeerId from, DisconnectReason reason);
 void server_left(Replication::State& s, std::uint32_t id);  // gone for good: its entities and NetEvent::Left
 void server_tick(Replication::State& s);
+// The host's part of a running match, once a frame: connections to close and players that are back.
+void server_match_frame(Replication::State& s, int steps);
+// Takes the peer off the server's list, after its connection was closed here.
+void server_remove(Replication::State& s, std::uint32_t id);
 void server_scene_loaded(Replication::State& s);
 NetRef server_ref(Replication::State& s, Entity e);
 void server_flush_calls(Replication::State& s, Peer& peer, bool final);

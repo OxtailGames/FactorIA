@@ -752,6 +752,12 @@ public:
     // until end_framed_frame(): no edge is seen by two frames, and none is lost when a frame runs several steps.
     void write_state(const InputState& state);
     void end_framed_frame();
+    // A match that runs on every machine (rollback, lockstep): while framed, input.player(i) reads what this gave player i
+    // (0..kMaxPlayers-1) instead of the one view above. make_framed() forgets it.
+    void write_player_state(int player, const InputState& state);
+    // The settings a game changes (players' devices and rebinds, the bindings, the dead zone, the cursor, text mode) taken
+    // from `other`: for a caller that ran a step on a framed copy and puts this object back.
+    void keep_settings_of(const Input& other);
     // A framed object answers as the view `other` is in right now: a fixed step's or the frame's.
     void view_as(const Input& other) { active_ = other.active_; }
 
@@ -936,7 +942,12 @@ private:
         std::uint8_t stepEdges = 0, frameEdges = 0;  // bit 0 pressed, bit 1 released
     };
     std::vector<FramedAction> framedActions_;
+    std::array<std::vector<FramedAction>, kMaxPlayers> framedPlayers_;
+    bool framedPlayersSet_ = false;
     const FramedAction* framed_action(std::string_view action) const;
+    // The action of player `player` in a framed object, and whether it has the edge `bit` in the view being read.
+    const FramedAction* framed_player_action(int player, std::string_view action) const;
+    bool framed_player_edge(int player, std::string_view action, unsigned bit) const;
     // Action overrides: only `true` entries are stored (setting false erases and
     // hands control back to the bindings).
     std::unordered_map<std::string, bool> overrides_;

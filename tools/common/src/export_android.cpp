@@ -18,6 +18,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/utf8.h"
 #include "fa/core/crypto.h"
+#include "fa/runtime/replication.h"  // kDataHashFile
 #include "fa/services/network.h"
 #include "fa/tooling/ads_release.h"
 #include "fa/tooling/play_auto.h"
@@ -656,6 +657,10 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (auto r = copy_game(p, files, assets); !r.ok()) return r;
         std::string index;
         for (auto& f : files) index += f + "\n";
+        if (!a.live) {
+            if (auto r = write_data_hash(p, assets); !r.ok()) return r;
+            index += std::string(net::kDataHashFile) + "\n";
+        }
         if (auto r = write_text(assets / "assets_index.txt", index); !r.ok()) return r;
     }
     report.format = a.format;

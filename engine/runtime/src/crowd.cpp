@@ -1025,7 +1025,7 @@ void CrowdSystem::update(World& world, double dt, const CrowdLimits& limits) {
         drawn.emplace_back(c, &st);
     }
     // The most agents a frame draws: past it the farthest are culled (ties: the later crowd, the later agent).
-    const int cap = std::clamp(limits.maxAgents, 0, kMaxCrowdAgents);
+    const int cap = std::clamp(limits.maxDrawn, 0, kMaxCrowdAgents);
     std::int64_t visible = 0;
     for (const auto& d : drawn) visible += d.second->visible;
     if (visible > cap) {  // cap < visible: the nth_element below has cap < size

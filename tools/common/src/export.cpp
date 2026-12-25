@@ -24,6 +24,8 @@
 #include "fa/core/asset_manifest.h"
 #include "fa/core/json.h"
 #include "fa/core/strings.h"
+#include "fa/runtime/replication.h"  // project_folder_data_hash
+#include "fa/scene/state_hash.h"
 #include "fa/tooling/ai_disclosure.h"
 #include "fa/tooling/credits.h"
 #include "fa/tooling/audio_doc.h"
@@ -114,6 +116,10 @@ Result<void> copy_game(const Project& p, const std::vector<std::string>& files, 
         if (ec) return err("export: cannot copy '" + f + "' to " + generic(to) + ": " + ec.message());
     }
     return {};
+}
+
+Result<void> write_data_hash(const Project& p, const stdfs::path& dest) {
+    return write_text(dest / net::kDataHashFile, state_hash_hex(net::project_folder_data_hash(p.dir)));
 }
 
 Result<void> write_text(const stdfs::path& path, const std::string& text, bool executable) {

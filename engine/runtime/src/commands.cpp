@@ -773,6 +773,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             if (!r.ok()) throw CommandError("failed", r.error().message, r.error().hint);
             if (I.watchSeeded) I.watched[path] = fs::modified_time(path);
             if (I.currentScene.empty()) I.currentScene = path;
+            if (path == I.currentScene) I.mark_world_saved();
             Json out = Json::object({{"saved", path}, {"entityCount", I.world.entity_count() - skip.count}});
             if (!expanded.empty()) {
                 Json list = Json::array();
@@ -2608,6 +2609,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"jobs.info", capability_sets::reads()},
             {"net.host", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.join", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.replay_save", capability_sets::edits_project()},
             {"net.call", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.set_owner", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.leave", capability_sets::changes_state()},
@@ -2627,6 +2629,8 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"net.info", capability_sets::reads()},
             {"net.stats", capability_sets::reads()},
             {"net.simulate", capability_sets::changes_state()},
+            {"net.command", capability_sets::changes_state()},
+            {"net.sync_test", CapabilitySet{Capability::Read, Capability::State}},
             {"game.render_stats", capability_sets::reads()},
             {"game.logs", capability_sets::reads()},
             {"ui.state", capability_sets::reads()},

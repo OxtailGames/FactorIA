@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:74b9c0a53dcf20bb -->
+<!-- follows README.md sha256:355ca5ecaccbbb16 -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -209,6 +209,7 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/SCRIPT_DEBUGGER.md](docs/design/SCRIPT_DEBUGGER.md): diseño del depurador de scripts y de su extensión de VS Code.
 - [docs/design/NETWORK_REPLICATION.md](docs/design/NETWORK_REPLICATION.md): diseño y mensajes de la replicación multijugador (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PREDICTION.md](docs/design/NETWORK_PREDICTION.md): diseño de la predicción en el cliente, la corrección y el juicio de impactos en el pasado (cómo usarla: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
+- [docs/design/NETWORK_MATCH.md](docs/design/NETWORK_MATCH.md): diseño de las partidas con rollback y lockstep, los espectadores y la prueba de sincronía (cómo usarlas: [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)).
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).
 

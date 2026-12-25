@@ -71,6 +71,7 @@ void Engine::Impl::apply_localization() {
 Result<std::string> Engine::Impl::switch_language(std::string_view requested) {
     const std::string previous = i18n.language();
     auto language = i18n.set_language(requested);
+    if (language.ok() && matchViewDepth > 0) localScreen.languageSet = true;  // a step of a match chose it: it stays
     if (!language.ok() || language.value() == previous) return language;
     apply_fallback_fonts();
     apply_localization();

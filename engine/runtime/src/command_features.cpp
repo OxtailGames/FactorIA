@@ -21,6 +21,7 @@ constexpr std::array kTable = {
     CommandFeature{"net.set_owner", Feature::DevCommands},
     CommandFeature{"net.simulate", Feature::DevCommands},
     CommandFeature{"net.stats", Feature::DevCommands},
+    CommandFeature{"net.sync_test", Feature::DevCommands},
     CommandFeature{"play.report", Feature::DevCommands},
     CommandFeature{"play.sessions", Feature::DevCommands},
     CommandFeature{"project.test", Feature::DevCommands},

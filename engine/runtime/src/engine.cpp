@@ -499,7 +499,14 @@ void Engine::Impl::apply_project_settings() {
     }
 }
 
+CrowdLimits Engine::Impl::crowd_limits() const {
+    CrowdLimits limits = CrowdLimits::from(graphicsLimits);
+    if (matchRunning) limits.maxAgents = CrowdLimits{}.maxAgents;
+    return limits;
+}
+
 Vec2 Engine::Impl::design_size() const {
+    if (matchViewDepth > 0) return {static_cast<float>(project.width), static_cast<float>(project.height)};
     if (renderer && renderer->initialized()) return {float(renderer->target_width()), float(renderer->target_height())};
     return {float(cfg.width > 0 ? cfg.width : project.width), float(cfg.height > 0 ? cfg.height : project.height)};
 }
@@ -509,8 +516,8 @@ CameraTarget Engine::Impl::camera_target() const {
     CameraTarget t;
     t.width = int(size.x);
     t.height = int(size.y);
-    t.designWidth = cfg.width > 0 ? cfg.width : project.width;
-    t.designHeight = cfg.height > 0 ? cfg.height : project.height;
+    t.designWidth = matchViewDepth == 0 && cfg.width > 0 ? cfg.width : project.width;
+    t.designHeight = matchViewDepth == 0 && cfg.height > 0 ? cfg.height : project.height;
     t.expand = project.scaleMode == ScaleMode::Expand;
     return t;
 }
@@ -518,7 +525,9 @@ CameraTarget Engine::Impl::camera_target() const {
 VisualMeasure Engine::Impl::measure() const {
     VisualMeasure m;
     m.textScale = self->text_scale();
-    if (renderer && renderer->initialized()) {
+    if (matchViewDepth > 0) {
+        m.textSize = [measurer = matchText.get()](const Text& t) { return measurer->measure_text(t); };
+    } else if (renderer && renderer->initialized()) {
         const Renderer* r = renderer.get();
         m.textSize = [r](const Text& t) { return r->measure_text(t); };
     } else {
@@ -631,7 +640,9 @@ void Engine::Impl::finish_scene_load(const LoadReport& report, const std::string
     netRoster = collect_net_roster(world);  // before the scripts add to the scene
     if (netSession) netSession->scene_loaded();
     scripts.on_scene_loaded();
-    if (loader) loader->scene_loaded();  // files read ahead for this load are dropped at the next one
+    mark_world_saved();
+    if (sceneFromJson) savedRevision = ~std::uint64_t{0};  // no file holds it
+    if (loader) loader->scene_loaded();                    // files read ahead for this load are dropped at the next one
     if (renderer) renderer->debug().clear();
     // The picture of the previous scene is outdated: the next screenshot / render_now must draw the new one, also when
     // no frame is stepped in between (game.load(...) then game.screenshot(...) in a test).
@@ -664,8 +675,9 @@ bool Engine::Impl::load_scene_json_impl(const Json& scene, std::string_view sour
 }
 
 void Engine::Impl::apply_scene_change() {
-    // Not in the middle of a correction's replay: its history is of this scene. The next frame changes it.
-    if (!hasPendingScene || (netSession && netSession->replaying())) return;
+    // Not in the middle of a correction's replay: its history is of this scene. The next frame changes it. A match
+    // changes it once every input of the step that asked is here.
+    if (!hasPendingScene || (netSession && (netSession->replaying() || netSession->holds_scene_change()))) return;
     if (sceneChangeAllow && !sceneChangeAllow(pendingScene)) {
         drop_pending_async_switch();
         return;
@@ -809,8 +821,14 @@ void Engine::Impl::draw(double dt, bool settled) {
     // this engine too (fa/core/load_trace.h).
     const LoadTrace::ReadingFor reading(traceOwner);
     apply_localization();  // entities created or keyed since the frame ended (a paused game, the editor) are drawn translated
+    // A match: the lists stay where its steps scrolled them, and the fingers on this screen find the touch controls.
+    std::vector<std::pair<Entity, float>> scrolls;
+    if (matchRunning) world.each<ScrollList>([&](Entity e, ScrollList& s) { scrolls.emplace_back(e, s.scroll); });
     ui.layout(world, design_size(), measure());  // what scripts changed this frame is drawn in place
-    if (input.force_touch()) ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
+    for (const auto& [e, scroll] : scrolls)
+        if (ScrollList* s = world.get<ScrollList>(e)) s->scroll = scroll;
+    if (input.force_touch() || matchRunning)
+        ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
     renderer->begin_frame();
     ++drawCount;
     renderer->render_world(world, float(dt));
@@ -982,8 +1000,14 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
     }
     if (profiled && rewind) rewind->frame_starts();
     frame_begin(dt, profiled, fixedSteps);
-    for (int i = 0; i < fixedSteps; ++i) simulate_step();
-    frame_end(dt, fixedSteps, profiled);
+    // A match that runs on every machine decides which steps this frame runs, and each takes with it what a frame
+    // otherwise does once (match_step): what is left is to draw.
+    if (profiled && netSession && netSession->match_steps(dt, fixedSteps)) {
+        frame_present(dt, fixedSteps, profiled);
+    } else {
+        for (int i = 0; i < fixedSteps; ++i) simulate_step();
+        frame_end(dt, fixedSteps, profiled);
+    }
     if (profiled && rewind) rewind->frame_ran();
 }
 
@@ -1029,12 +1053,34 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
             tick_background_loads();
         }
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
-        scripts.dispatch_platform();
+        // In a match, a handler that runs here runs on one machine: what it does to the world the others do not do.
+        std::uint64_t revision = 0;
+        std::size_t entities = 0;
+        bool changed = false;
+        const auto local_handlers = [&](auto&& dispatch) {
+            revision = world.revision();
+            entities = world.entity_count();
+            dispatch();
+            changed = changed || world.revision() != revision || world.entity_count() != entities;
+        };
+        local_handlers([&] { scripts.dispatch_platform(); });
         if (netSession) netSession->receive();
         if (netLobby) netLobby->receive();
-        scripts.dispatch_back();      // the Back button of this frame: input.onBack handlers, else quit
-        scripts.dispatch_gamepads();  // pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
+        // The Back button of this frame: input.onBack handlers, else quit.
+        local_handlers([&] { scripts.dispatch_back(); });
+        // Pads plugged in or out since the last frame: game.on("gamepadConnected" ...)
+        local_handlers([&] { scripts.dispatch_gamepads(); });
+        if (changed && netSession && netSession->match_running() && !warnedOutsideStep) {
+            warnedOutsideStep = true;
+            FA_WARN(
+                "net",
+                "a handler that runs outside the steps (suspend, focus, back, a gamepad, the answer of a store or a "
+                "promise) changed the world during a match: only this machine did, and the match will part. Keep "
+                "what it does to entities tagged \"local\", or send it with net.command (docs/MULTIPLAYER.md, "
+                "\"Games that run the same on every machine\")");
+        }
     }
+    if (netSession && netSession->match_running()) return;  // the two below are of each of its steps (match_step)
     // A Spline that shapes a Terrain moved or changed: its modifier applies again (M110). No Terrain without Feature::Terrain.
     if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
     // Hit-stop timers run in real time (they are what slows scripts.time_scale() below) and the effects learn the system's
@@ -1096,7 +1142,7 @@ void Engine::Impl::simulate_step() {
                 // The agents of the Crowds walk (fa/runtime/crowd.h); the graphics preset decides which are drawn how.
                 ProfSystemScope prof(ProfSystem::Physics);
                 if (feature_on(player_features(), Feature::Mesh3D))
-                    crowds.update(world, fixedDt * scale, CrowdLimits::from(graphicsLimits));
+                    crowds.update(world, fixedDt * scale, crowd_limits());
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);
@@ -1118,8 +1164,9 @@ void Engine::Impl::simulate_step() {
             }
             ProfSystemScope prof(ProfSystem::Animation);
             // Far or off-screen animators rebuild their pose less often (Animator.rateByDistance); the hint is presentation state.
-            update_animation_rates(world, AnimationRateLimits{graphicsLimits.animationFullRateDistance,
-                                                              graphicsLimits.animationBakedDistance, design_size()});
+            const render::QualityLimits rates = matchRunning ? render::QualityLimits{} : graphicsLimits;
+            update_animation_rates(world, AnimationRateLimits{rates.animationFullRateDistance,
+                                                              rates.animationBakedDistance, design_size()});
             update_animators(world,
                              float(fixedDt * scale));  // skeletal animation + its events, before they are dispatched
             if (feature_on(player_features(), Feature::Mesh3D))
@@ -1266,6 +1313,31 @@ void Engine::Impl::simulate_step() {
 void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // Render interpolation: the poses the steps left are the "after" poses; this frame is drawn interpAlpha of the way there.
     interp_update(world, interpAlpha, fixedSteps > 0);
+    frame_game(dt);
+    frame_present(dt, fixedSteps, profiled);
+}
+
+// A step of a match that runs on every machine: a fixed step and, with its time, what a frame does besides drawing, so
+// that nothing of the game depends on how many frames a machine draws or how long they take.
+void Engine::Impl::match_step() {
+    if (player_features().has(Feature::Terrain)) terrain_splines_refresh(world);
+    // What the step asks of a camera (the pointer in the world) is answered by the cameras as they are now, at the design
+    // size: not by the last picture this machine drew, at the size of its window.
+    CameraTarget view = camera_target();
+    view.width = view.designWidth;
+    view.height = view.designHeight;
+    view.expand = false;
+    cpuCameras.refresh(world, view);
+    // The reduce motion of one player's system would shorten a hit-stop on that machine only.
+    feel_begin_frame(world, fixedDt, false);
+    simulate_step();
+    interp_update(world, 1.0f, true);
+    frame_game(fixedDt);
+    world.flush();
+}
+
+// The part of a frame that changes the game.
+void Engine::Impl::frame_game(double dt) {
     // The UI reads this frame's input and sends its events, which scripts get right away. Real time: it works at time.scale 0.
     {
         ProfSystemScope prof(ProfSystem::Ui);
@@ -1310,6 +1382,10 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
     // drawing, so the poses the renderer reads belong to this frame. The lifetimes of spawned effects run on the game clock
     // (`time_scale()`: a hit-stop or a pause holds them).
     feel_update(world, dt * scripts.user_time_scale(), dt * scripts.time_scale());
+}
+
+// The end of a frame: drawn, and its bookkeeping.
+void Engine::Impl::frame_present(double dt, int fixedSteps, bool profiled) {
     interp_update(world, interpAlpha, false);  // what scripts moved since the steps is drawn where it is, not blended
     if (netSession && !resimulating) netSession->frame_ran(dt);  // what a correction moved is drawn fading to its place
     if (profiled && renderer) renderer->latency_mark(render::LatencyMarker::SimulationEnd);
@@ -1348,7 +1424,7 @@ void Engine::Impl::end_of_frame(double dt, bool simulated) {
     world.flush();
     apply_scene_change();
     if (!resimulating) watchTimer += dt;
-    if (watchTimer >= 0.25 && !resimulating) {
+    if (watchTimer >= 0.25 && !resimulating && !(netSession && netSession->match_running())) {
         watchTimer = 0.0;
         poll_hot_reload();
     }
@@ -1495,7 +1571,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // Where a world-space Interactable is on the screen: the renderer's camera for the pointer (perspective and viewports included),
     // the scene's orthographic cameras when there is no renderer.
     I.ui.set_world_projection([&I](Vec3 p, const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.matchViewDepth > 0 ? nullptr : I.renderer.get();
         if (r && r->initialized() && !r->cameras().empty()) {
             const Entity cam = pointer ? r->camera_at(*pointer) : kNullEntity;
             return r->world_to_screen(p, cam != kNullEntity && I.world.alive(cam) ? cam : kNullEntity);
@@ -1511,7 +1587,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // The culling mask (Camera.showTags / hideTags) of the camera that draws at the pointer: a world-space Interactable it does not draw
     // takes no pointer through it.
     I.ui.set_world_mask([&I](const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.matchViewDepth > 0 ? nullptr : I.renderer.get();
         Entity cam;
         if (r && r->initialized() && !r->cameras().empty()) {
             cam = pointer ? r->camera_at(*pointer) : r->cameras().front();
@@ -1529,7 +1605,7 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
     // Over a bar of the low-resolution picture (hud "native") nothing of the world is under the pointer (the projection itself stays the
     // plain extrapolated one: a drag that began on the picture keeps following the pointer).
     I.ui.set_world_blocked([&I](const Vec2* pointer) {
-        Renderer* r = I.renderer.get();
+        Renderer* r = I.matchViewDepth > 0 ? nullptr : I.renderer.get();
         return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
     });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
@@ -3450,9 +3526,12 @@ Json Engine::profile_frame_generation() {
 }
 
 void Engine::step_frames(int n) { step(n); }
-const TextMeasurer* Engine::text_measurer() const { return &impl_->cpuText; }
+const TextMeasurer* Engine::text_measurer() const {
+    return impl_->matchViewDepth > 0 ? impl_->matchText.get() : &impl_->cpuText;
+}
 const CameraSet* Engine::camera_set() const { return &impl_->cpuCameras; }
 void Engine::set_text_scale(float scale) {  // the callers (ui.textScale, ui.set_text_scale) check the range
+    if (impl_->matchViewDepth > 0) impl_->localScreen.textSet = true;
     ScriptHost::set_text_scale(scale);
     if (impl_->renderer)
         impl_->renderer->set_text_scale(scale);
@@ -3460,6 +3539,7 @@ void Engine::set_text_scale(float scale) {  // the callers (ui.textScale, ui.set
         impl_->cpuText.set_text_scale(scale);  // the CPU measurer only works when there is no renderer
 }
 void Engine::set_ui_scale(float scale) {  // the callers (ui.scale, ui.set_scale, the project default) check the range
+    if (impl_->matchViewDepth > 0) impl_->localScreen.uiSet = true;
     ScriptHost::set_ui_scale(scale);
     if (impl_->renderer) {
         impl_->renderer->set_ui_scale(scale);

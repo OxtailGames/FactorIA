@@ -434,6 +434,12 @@ public:
     // remembers it (and tells the world, whose layout and drawing read it); Engine hands it to the renderer too. A change sends
     // the game event `ui.scale` {value, previous}. It is not saved: the game stores its options.
     float ui_scale() const { return uiScale_; }
+    // Both at once for a moment that every machine of a match must see the same: no event, nothing handed to a renderer.
+    void put_scales(float text, float ui) {
+        textScale_ = text;
+        uiScale_ = ui;
+        world().set_ui_scale(ui);
+    }
     virtual void set_ui_scale(float scale) {
         const float previous = uiScale_;
         uiScale_ = scale;
@@ -689,6 +695,14 @@ public:
     // While a client plays steps again to apply a correction, the session delivers what arrived in them itself: what
     // the record of a snapshot holds of the network is dropped, and what is delivered goes straight to the scripts.
     void set_net_live(bool on);
+    // Every script module starts again from its first version, as a machine that has just started would have it.
+    void reset_modules();
+    // While on, the game runs a step every machine of a match runs: reading the real clock throws, and the camera
+    // conversions answer from the cameras as they were before the step, at the design size.
+    void set_in_match_step(bool on);
+    // While on, the game is one that is only watched (a spectator, a replay, net.sync_test): what it asks the platform
+    // (achievements, scores, purchases, ads, HTTP) is not sent and its promise stays pending.
+    void set_outside_muted(bool on);
     // How a script declared the call `name` about `e` (or about no entity): {from, perSecond, maxBytes}; null: nobody did.
     Json net_call_spec(std::string_view name, Entity e);
     // The net.call command: what `net.call` does in a script, with {name, args, to, entity, reliable}.
@@ -709,6 +723,9 @@ public:
     Result<void> check_load(std::string_view modulePath);
     TestReport run_tests(const std::vector<std::string>& files, std::string_view nameFilter = {});
     const std::vector<ScriptError>& errors() const;
+    // An error is logged and listed once: after this, one that was already reported counts as new again (net.sync_test,
+    // which must see what its own run throws).
+    void forget_logged_errors();
     void clear_errors();
     // Scene-load refresh: marks every loaded module whose file changed on disk (all of them with `force`), and the modules
     // importing them, for re-import on next use; reloads tools if affected; clears script errors. Behaviours are NOT
@@ -768,6 +785,10 @@ public:
     double time_scale() const;
     // `time.scale` alone, what scripts set and read (a hit-stop does not change it).
     double user_time_scale() const;
+    // A match starts at time.scale 1 on every machine and gives the game's back when it ends. take: the value to give
+    // back (the one from before a suspension that paused the game).
+    double take_time_scale();
+    void set_user_time_scale(double scale);
     // The operating system's "reduce motion" (a window: the system value; headless and tests: what game.setAccessibility set).
     bool system_reduce_motion() const;
 

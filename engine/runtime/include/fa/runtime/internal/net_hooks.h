@@ -30,6 +30,12 @@ public:
     virtual void frame_ran(double dt) = 0;                 // the frame's poses are about to be drawn
     virtual void input_frame_ended() = 0;                  // what the frame's readers saw of other devices is over
     virtual bool replaying() const = 0;                    // past frames are being played again
+
+    // A match that runs on every machine (rollback, lockstep; docs/design/NETWORK_MATCH.md).
+    // In place of a frame's fixed steps: false when no match runs and the frame runs them as usual.
+    virtual bool match_steps(double dt, int steps) = 0;
+    virtual bool match_running() const = 0;       // the fixed steps are the match's, on its inputs
+    virtual bool holds_scene_change() const = 0;  // not applied until every input before it is known
     // For input read after an `await`, where nothing says whose code runs: null when this machine's devices are right.
     virtual Input* input_after_await(Input& local) = 0;
     virtual void spawned(Entity e, Entity by) = 0;  // a script of `by` made `e`

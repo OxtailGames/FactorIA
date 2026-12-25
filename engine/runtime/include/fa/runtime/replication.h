@@ -10,10 +10,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
@@ -32,7 +34,45 @@ namespace fa::net {
 
 enum class SessionRole : std::uint8_t { Off, Server, Client };
 
+// How the machines of a session agree on the game.
+enum class SessionMode : std::uint8_t {
+    Replicate,  // the server simulates and tells the clients (docs/MULTIPLAYER.md)
+    Rollback,   // every machine runs the game on the players' inputs, predicting those not here yet
+    Lockstep,   // every machine runs a step when the inputs of all players for it are here
+};
+inline constexpr int kMaxInputDelay = 8;      // steps
+inline constexpr int kMaxMatchRollback = 16;  // steps
+inline constexpr std::size_t kMaxCommandsPerStep = 4;
+inline constexpr std::size_t kMaxCommandName = 64;
+inline constexpr std::size_t kMaxCommandBytes = 1024;  // of the arguments as JSON text
+
+// Of a session in Rollback or Lockstep (docs/design/NETWORK_MATCH.md).
+struct MatchOptions {
+    SessionMode mode = SessionMode::Replicate;
+    int players = 2;            // 2..kMaxPlayers: the host and players - 1 clients, one player each
+    int inputDelay = 2;         // steps between an input and the step it reaches, 0..8; Lockstep: the least
+    int maxRollback = 8;        // Rollback: how many steps may be taken back before the game waits, 1..16
+    std::uint64_t seed = 0;     // of the match's random numbers; 0 = the host picks one
+    bool stopOnDesync = true;   // false: the difference is reported and the game goes on
+    double dropSeconds = 10;    // a player nothing is heard from for this long is dropped
+    double spectatorDelay = 0;  // host: seconds a spectator sees the match late, at least
+};
+// The hash of what a game can load from the project `folder`, which the machines of a match compare before it starts.
+// Replays, recordings, feedback and what an export leaves out are not part of it. A release export puts it into its pack
+// as kDataHashFile, so that the exported game and the project it came from are the same game.
+std::uint64_t project_folder_data_hash(const std::filesystem::path& folder);
+inline constexpr const char* kDataHashFile = ".factoria-data-hash";
+inline constexpr std::size_t kMaxSpectators = 8;  // of a match, besides its players
+inline constexpr std::uint32_t kMaxSpectatorDelayMs = 600'000;
+
+// How a client comes into a session.
+struct JoinOptions {
+    bool spectate = false;  // a rollback or lockstep match: watch it, from its start, instead of playing
+    double delay = 0;       // spectate: seconds behind, at least (the host's spectatorDelay when that is more)
+};
+
 struct ServerOptions {
+    MatchOptions match;
     float radius = 0;                            // metres for relevance "distance" without its own; 0 = no limit
     std::size_t maxBytesPerSecond = 64u * 1024;  // state bytes per client
     int maxPeers = 32;
@@ -77,14 +117,38 @@ struct NetEvent {
         Owner,         // `entity` belongs to `peer` now
         Disconnected,  // the session ended; `text` says why. A server: nobody can reach it any more
         Room,          // server: the relay gave the room its code (`text`)
+        // Of a match (Rollback, Lockstep):
+        Start,    // it begins at step 0; `peer` is this machine's player number
+        Command,  // in the step it belongs to: player `peer` gave the command `text` with the JSON `data`
+        Desync,   // the machines do not agree any more; `text` says where
+        Lagging,  // the game waits for player `peer`
     };
     Type type = Type::Joined;
     std::uint32_t peer = 0;
     Entity entity = kNullEntity;  // destroyed right after the call for a spawned one that goes
     std::uint32_t netId = 0;
     std::string text;
+    std::string data;
 };
 using NetListener = std::function<void(const NetEvent&)>;
+
+// net.sync_test: a run that looks for what would make the machines of a match disagree.
+struct SyncTestOptions {
+    struct Input {
+        std::uint64_t step = 0;
+        int player = 0;
+        std::vector<std::pair<std::string, bool>> actions;  // held from this step on (false: let go)
+        std::string command;                                // given at this step; "" = none
+        std::string args;                                   // its JSON text
+    };
+    std::string scene;  // "" = the current one
+    int steps = 600;
+    std::uint64_t seed = 1;
+    int players = 2;
+    bool rollback = true;  // also take every step back and run it again
+    bool random = true;    // with no inputs: every player presses at random, from the seed; false: nobody presses
+    std::vector<Input> inputs;
+};
 
 class Replication : public SessionHooks {
 public:
@@ -99,7 +163,11 @@ public:
     Result<void> host(std::unique_ptr<Transport> transport, const ServerOptions& options = {});
     // Takes a connecting transport. The client loads the server's scene, is told the world, and is joined().
     // With `again`, a client whose connection is lost connects by itself for as long as the server keeps its place.
-    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {});
+    Result<void> join(std::unique_ptr<Transport> transport, TransportFactory again = {}, JoinOptions options = {});
+    // The match this engine plays or watches so far, as an input replay ({"frames": {}, "match": {...}}).
+    Result<Json> match_replay() const;
+    // Plays the "match" of one, without a session: the same project and engine as recorded it.
+    Result<void> play(const Json& match);
     void leave(std::string_view reason = "left");
 
     // Ways in besides an address (docs/NETWORKING_REALTIME.md).
@@ -148,6 +216,14 @@ public:
                       Entity entity = kNullEntity, bool reliable = true);
     void add_listener(NetListener listener);
 
+    // In a match (Rollback, Lockstep): `name` and `args` travel with this player's input, and every machine gets them in
+    // the same step, in player order, as NetEvent::Command.
+    Result<void> command(std::string_view name, const Json& args);
+    // The command net.sync_test. Loads the scene, runs it and loads the scene that was there again. Outside a session and
+    // outside scripts.
+    Result<Json> sync_test(const SyncTestOptions& options);
+    SessionMode mode() const;  // Replicate while no session runs
+
     // Peers, entities and the bytes each entity and field has cost (net.info).
     Json info() const;
     // The time the transports are given, in microseconds; by default the machine's clock (tests use their own).
@@ -165,6 +241,9 @@ public:
     void frame_ran(double dt) override;
     void input_frame_ended() override;
     bool replaying() const override;
+    bool match_steps(double dt, int steps) override;
+    bool match_running() const override;
+    bool holds_scene_change() const override;
     Input* input_after_await(Input& local) override;
     void spawned(Entity e, Entity by) override;
     // Whether `e` and its behaviours are predicted on this machine (Networked.predict).

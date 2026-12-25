@@ -16,6 +16,9 @@ void ScriptSystem::deliver_net(Json list) {
 }
 
 void ScriptSystem::set_net_live(bool on) { impl_->netLive = on; }
+void ScriptSystem::reset_modules() { impl_->reset_modules(); }
+void ScriptSystem::set_in_match_step(bool on) { impl_->inMatchStep = on; }
+void ScriptSystem::set_outside_muted(bool on) { impl_->outsideMuted = on; }
 
 Json ScriptSystem::net_call_spec(std::string_view name, Entity e) {
     Impl& I = *impl_;

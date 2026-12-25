@@ -1991,7 +1991,7 @@ NATIVE(musicCall) {
     } else if (m == "setIntensity") {
         return I->from_json(audio.music_set_intensity(W, e, num("intensity", 0.0f), q).to_json());
     } else if (m == "goToSection") {
-        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f));
+        auto c = audio.music_go_to_section(W, e, str("section"), q, num("fade", -1.0f), I->inMatchStep);
         if (!c) return throw_err(ctx, c.error().to_string());
         return I->from_json(c->to_json());
     } else if (m == "playStinger") {
@@ -2006,6 +2006,7 @@ NATIVE(musicCall) {
         s.duckAttack = num("duckAttack", 0.05f);
         s.duckHold = num("duckHold", -1.0f);
         s.duckRelease = num("duckRelease", 0.5f);
+        s.quietIfSilent = I->inMatchStep;
         r = audio.music_play_stinger(W, e, s);
     } else if (m == "crossfadeTo") {
         auto c = audio.music_crossfade_to(W, e, str("song"), str("section"), q, num("bars", -1.0f));
@@ -2076,7 +2077,7 @@ VisualMeasure script_measure(Impl* I, const char* what) {
     VisualMeasure m;
     m.textScale = I->host->text_scale();
     m.textSize = [I, what](const Text& t) {
-        Renderer* r = I->host->renderer();
+        Renderer* r = I->inMatchStep ? nullptr : I->host->renderer();  // a match: the engine's own measurer
         if (r && r->initialized()) return r->measure_text(t);
         if (const TextMeasurer* measurer = I->host->text_measurer()) return measurer->measure_text(t);
         static bool warned = false;
@@ -5080,8 +5081,12 @@ NATIVE(cameraAll) {
     return entities_array(ctx, rendering_cameras(W));
 }
 
+// The renderer whose cameras answer the conversions. None in a step of a match: the renderer's are those of the last
+// picture this machine drew, at its window's size, and every machine must get the same answer.
+Renderer* view_renderer(Impl* I) { return I->inMatchStep ? nullptr : I->host->renderer(); }
+
 Vec2 design_size(Impl* I) {
-    if (Renderer* r = I->host->renderer(); r && r->initialized())
+    if (Renderer* r = view_renderer(I); r && r->initialized())
         return {static_cast<float>(r->target_width()), static_cast<float>(r->target_height())};
     return I->host->design_size();
 }
@@ -5104,7 +5109,7 @@ NATIVE(worldToScreen) {
     Vec3 p{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1)),
            static_cast<float>(arg_num(ctx, argc, argv, 2))};
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec2 s = r->world_to_screen(p, camera);
         return array_of(ctx, {s.x, s.y});
     }
@@ -5123,7 +5128,7 @@ NATIVE(screenToWorld) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     float depth = static_cast<float>(arg_num(ctx, argc, argv, 2));
     const Entity camera = arg_camera(ctx, argc, argv, 3);
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         Vec3 w = r->screen_to_world(sp, depth, camera);
         return array_of(ctx, {w.x, w.y, w.z});
     }
@@ -5141,7 +5146,7 @@ NATIVE(screenRay) {
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
     const Entity camera = arg_camera(ctx, argc, argv, 2);
     Vec3 o, d;
-    if (Renderer* r = I->host->renderer(); r && r->initialized()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized()) {
         r->screen_ray(sp, o, d, camera);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->all().empty()) {
         cs->screen_ray(sp, o, d, camera);
@@ -5156,7 +5161,7 @@ NATIVE(screenRay) {
 NATIVE(cameraAt) {
     SETUP;
     Vec2 sp{static_cast<float>(arg_num(ctx, argc, argv, 0)), static_cast<float>(arg_num(ctx, argc, argv, 1))};
-    if (Renderer* r = I->host->renderer(); r && r->initialized() && !r->cameras().empty()) {
+    if (Renderer* r = view_renderer(I); r && r->initialized() && !r->cameras().empty()) {
         const Entity e = r->camera_at(sp);  // null over a bar of the low-resolution picture (hud "native")
         return ent_val(ctx, !e.is_null() && W.alive(e) ? e : kNullEntity);
     } else if (const CameraSet* cs = I->host->camera_set(); cs && !cs->cameras().empty()) {
@@ -5259,7 +5264,9 @@ NATIVE(platform) { return JS_NewString(ctx, FA_PLATFORM_NAME); }
 // tests and the editor give the defaults (or what game.setAccessibility set), so that output never depends on the machine.
 NATIVE(accessibility) {
     SETUP;
-    const AccessibilitySettings s = I->host->window() ? system_accessibility() : I->testAccessibility;
+    // In a step of a match the system's settings are not read: every machine must compute the same.
+    const AccessibilitySettings s =
+        I->host->window() && !I->inMatchStep ? system_accessibility() : I->testAccessibility;
     JSValue a = JS_NewArray(ctx);
     JS_SetPropertyUint32(ctx, a, 0, JS_NewFloat64(ctx, s.textScale));
     JS_SetPropertyUint32(ctx, a, 1, JS_NewBool(ctx, s.reduceMotion));
@@ -5271,7 +5278,8 @@ NATIVE(accessibility) {
 // The device the game runs on: the host's values (fixed ones headless) with what game.setDevice set in a test on top.
 NATIVE(deviceInfo) {
     SETUP;
-    Json d = I->host->device_info();
+    // In a step of a match: the fixed values of a headless run, the same on every machine.
+    Json d = I->inMatchStep ? I->host->ScriptHost::device_info() : I->host->device_info();
     for (auto it = I->testDevice.begin(); it != I->testDevice.end(); ++it) d[it.key()] = it.value();
     return I->from_json(d);
 }
@@ -6051,6 +6059,10 @@ NATIVE(platformStart) {  // (method, args) -> {id, answer?} | {mistake: {message
                           I->from_json(Json::object({{"message", "this run has no platform services"}, {"hint", ""}})));
         return o;
     }
+    if (I->outsideMuted) {  // no request has the id 0: the promise is never settled
+        JS_SetPropertyStr(ctx, o, "id", JS_NewInt32(ctx, 0));
+        return o;
+    }
     auto started = services->start(method, args);
     if (!started.ok()) {
         JS_SetPropertyStr(
@@ -6077,6 +6089,11 @@ NATIVE(platformInfo) {  // {backend, services, player: {id, name, signedIn}, pen
 NATIVE(netRole) {  // 0 off, 1 server, 2 client
     SETUP;
     return JS_NewInt32(ctx, static_cast<int>(I->host->net_role()));
+}
+
+NATIVE(inMatchStep) {
+    SETUP;
+    return JS_NewBool(ctx, I->inMatchStep);
 }
 
 NATIVE(netStatus) {
@@ -6415,10 +6432,12 @@ NATIVE(i18nInfo) {  // {enabled, language, defaultLanguage, languages, names, sy
             j["names"][code] = L->name(code);
         }
         // The player's languages only in a game with its own window: headless runs and tests must not depend on the machine.
-        if (I->host->window())
+        // None in a step of a match either: every machine must get the same answer.
+        if (!I->inMatchStep && I->host->window()) {
             for (const std::string& tag : system_languages()) j["systemLanguages"].push_back(tag);
-        else if (I->inTestRun)  // game.setSystemLanguages in a test
+        } else if (!I->inMatchStep && I->inTestRun) {  // game.setSystemLanguages in a test
             for (const std::string& tag : I->testSystemLanguages) j["systemLanguages"].push_back(tag);
+        }
     }
     return I->from_json(j);
 }
@@ -7148,6 +7167,7 @@ const Reg kRegs[] = {
     R(testAppReset, 0),
     R(netRole, 0),
     R(netStatus, 0),
+    R(inMatchStep, 0),
     R(netOwns, 1),
     R(netOwner, 1),
     R(netRequest, 3),

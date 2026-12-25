@@ -104,6 +104,25 @@
 
   // Determinism: Math.random uses the world RNG (seeded per run) instead of the wall clock.
   Math.random = () => N.rngFloat();
+  // In a step of a match that runs on every machine (and in net.sync_test) the machine's own clock is not the game's.
+  const RealDate = globalThis.Date;
+  const ownClock = (what) => {
+    if (N.inMatchStep())
+      throw new Error(`${what} reads this machine's clock, and every machine of a match that runs on all of them must compute the same: ` +
+        "count time with time.elapsed or the dt of onFixedUpdate (docs/MULTIPLAYER.md, \"Games that run the same on every machine\")");
+  };
+  const dateNow = () => { ownClock("Date.now()"); return RealDate.now(); };
+  globalThis.Date = new Proxy(RealDate, {
+    construct(target, args, newTarget) { if (args.length === 0) ownClock("new Date()"); return Reflect.construct(target, args, newTarget); },
+    apply(target, self, args) { ownClock("Date()"); return Reflect.apply(target, self, args); },
+    get(target, key, receiver) { return key === "now" ? dateNow : Reflect.get(target, key, receiver); },
+  });
+  RealDate.prototype.constructor = globalThis.Date;  // so new Date().constructor === Date still holds
+  if (globalThis.performance && typeof globalThis.performance.now === "function") {
+    const realPerformance = globalThis.performance, realNow = realPerformance.now.bind(realPerformance);
+    globalThis.performance = Object.freeze({ now: () => { ownClock("performance.now()"); return realNow(); },
+                                             get timeOrigin() { return realPerformance.timeOrigin; } });
+  }
 
   // =================================================================================================== vector values
   const Vec2Methods = {
@@ -2809,7 +2828,7 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
@@ -3043,6 +3062,11 @@
         netEmit("netOwner", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onOwnerChanged", [item.peer]);
       } else if (item.type === "room") netEmit("netRoom", { code: item.text });
+      else if (item.type === "start") netEmit("netStart", { player: item.peer });
+      else if (item.type === "sample") netEmit("netSample", { player: item.peer });
+      else if (item.type === "command") netCommandHeard(item);
+      else if (item.type === "lagging") netEmit("netLagging", { player: item.peer });
+      else if (item.type === "desync") netEmit("netDesync", { reason: item.text });
       else if (item.type === "discovered") {
         const resolve = netDiscoverWait;
         netDiscoverWait = null;
@@ -3052,6 +3076,12 @@
         netEmit("netDisconnected", { reason: item.text });
       } else if (item.type === "closed" && !item.stale) netJoinFailed("the session was left before the server answered");
     }
+  }
+  // A command of a rollback or lockstep match: its arguments were written by the machine of the player who gave it.
+  function netCommandHeard(item) {
+    let args = null;
+    try { args = JSON.parse(item.data); } catch (e) { /* not JSON: it says nothing */ }
+    netEmit("netCommand", { player: item.peer, name: item.text, args });
   }
   // The declarations of the call `name` about the entity `h`, for the session: { from, perSecond, maxBytes } or null.
   function netSpec(name, h) {
@@ -3075,7 +3105,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3084,7 +3114,7 @@
       return new Promise((resolve) => { netDiscoverWait = resolve; });
     },
     join(target, options) {
-      const o = netOptions(options, ["serverKey"], "net.join");
+      const o = netOptions(options, ["serverKey", "spectate", "delay"], "net.join");
       if (netJoinWait) throw new Error("net.join: a join is already waiting for its answer");
       netRequest("net.join", "join", plain({ server: target, ...o }), null);
       return new Promise((resolve, reject) => { netJoinWait = { resolve, reject }; });
@@ -3113,6 +3143,9 @@
       const off = addListener("net:" + name, handler, running.of ? running.of.entity.$h : null);
       for (const l of listeners.get("net:" + name)) if (!l.dead) l.spec = spec;
       return off;
+    },
+    command(name, args) {
+      netRequest("net.command", "command", { name, args: args === undefined ? null : plain(args) }, null);
     },
     call(name, args, options) {
       const o = netOptions(options, ["to", "entity", "reliable"], "net.call");
@@ -3263,6 +3296,7 @@
     // monotonic clock: it never goes back and a clock moved by more than a few minutes is noticed: status "jumped" or "wentBack", and the date does not follow it) or "validator" (a time the
     // project's validator signed). clock.status says how far to trust it.
     today(options) {
+      ownClock("game.today()");
       let source = "device";
       if (options !== undefined) {
         if (!isObj(options) || Array.isArray(options)) throw new Error(`game.today(options) expects an object like { source: "guarded" }, but got ${inspect(options)}`);
@@ -4934,6 +4968,14 @@
     return out;
   }
 
+  // The date the services keep with what they send or store, "YYYY-MM-DD" in UTC. game.today() refuses inside a step of a
+  // match; this one never reaches the game's state.
+  function svcToday() {
+    const t = N.today(0);
+    const pad = (n, w) => String(n).padStart(w, "0");
+    return `${pad(t[8], 4)}-${pad(t[9], 2)}-${pad(t[10], 2)}`;
+  }
+
   function analyticsFlush(why) {
     let cfg;
     try { cfg = analyticsCfg("analytics.flush()"); } catch (e) { return Promise.reject(e); }
@@ -4941,7 +4983,7 @@
     if (an.inflight) return an.inflight;
     const batch = an.queue.splice(0, AN_LIMITS.batch);
     const s = svcSettings();
-    const body = { game: s.id, version: s.version, sentOn: game.today().utc.iso,
+    const body = { game: s.id, version: s.version, sentOn: svcToday(),
                    events: batch.map((e) => ({ name: e.name, props: e.props, t: e.t })) };
     const copy = () => body.events.map((e) => ({ name: e.name, props: Object.assign({}, e.props), t: e.t }));
     const gen = anGen;
@@ -4993,7 +5035,7 @@
     setConsent(yes) {
       analyticsCfg("analytics.setConsent(yes)");
       if (typeof yes !== "boolean") throw new Error(`analytics.setConsent(yes) expects true or false, but got ${inspect(yes)}`);
-      N.storageSet(SVC_KEY_CONSENT, { consent: yes ? "granted" : "denied", on: game.today().utc.iso });
+      N.storageSet(SVC_KEY_CONSENT, { consent: yes ? "granted" : "denied", on: svcToday() });
       if (!yes) an.queue = [];
     },
     // event(name, props?): queues one event; true when queued, false when the player has not consented (nothing is kept).
@@ -5044,7 +5086,7 @@
       if (r.ok && r.text.length <= RC_LIMITS.bytes) { try { obj = r.json(); } catch (e) { obj = null; } }
       if (rcValid(obj)) {  // the whole answer or nothing: a bad answer never reaches the values
         rc.values = obj; rc.source = "remote";
-        N.storageSet(SVC_KEY_CONFIG, { values: obj, on: game.today().utc.iso });
+        N.storageSet(SVC_KEY_CONFIG, { values: obj, on: svcToday() });
       } else {
         console.warn(`remoteConfig: ${cfg.url} ${r.ok ? `did not answer a JSON object of at most ${RC_LIMITS.keys} keys and ${RC_LIMITS.bytes} bytes` : `answered status ${r.status}`}: keeping the ${rc.source} values`);
       }

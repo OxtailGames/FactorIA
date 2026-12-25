@@ -38,11 +38,13 @@ struct CrowdLimits {
     float fullDistance =
         100000.0f;  // metres from the camera up to which an agent is skinned by its own pose (animationFullRateDistance)
     float impostorDistance =
-        100000.0f;           // metres up to which an agent plays a baked clip, a card beyond (animatedImpostorDistance)
-    int maxAgents = 100000;  // the most agents of one Crowd (and the most drawn in a frame), maxCrowdAgents
+        100000.0f;  // metres up to which an agent plays a baked clip, a card beyond (animatedImpostorDistance)
+    int maxAgents =
+        100000;  // the most agents of one Crowd, maxCrowdAgents (a match lifts it: every machine has them all)
+    int maxDrawn = 100000;  // the most agents a frame draws, maxCrowdAgents
 
     static CrowdLimits from(const render::QualityLimits& q) {
-        return CrowdLimits{q.animationFullRateDistance, q.animatedImpostorDistance, q.maxCrowdAgents};
+        return CrowdLimits{q.animationFullRateDistance, q.animatedImpostorDistance, q.maxCrowdAgents, q.maxCrowdAgents};
     }
 };
 

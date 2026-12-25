@@ -153,6 +153,9 @@ reader:parse_server_key_exchange        dtls_handshake
 reader:parse_sctp_packet                sctp
 reader:SctpAssociation                  sctp
 reader:parse_signal                     signalling
+reader:start_message                    net_session
+reader:feed_message                     net_session
+reader:decode_record                    net_session
 reader:relay::decode                    relay_protocol
 reader:RelayServer                      relay
 reader:RelayTransport                   relay

@@ -57,7 +57,7 @@ Vec3 read_vec3(const Json& j, const std::string& pointer, const char* command, c
     return {v[0], v[1], v[2]};
 }
 
-CrowdLimits limits_of(Engine::Impl& I) { return CrowdLimits::from(I.graphicsLimits); }
+CrowdLimits limits_of(Engine::Impl& I) { return I.crowd_limits(); }
 
 }  // namespace
 

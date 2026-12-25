@@ -1,5 +1,6 @@
 // A replication session: its links, its events and its remote calls (fa/runtime/replication.h).
 #include "net_internal.h"
+#include "net_match.h"
 #include "net_predict.h"
 
 namespace fa::net {
@@ -93,6 +94,7 @@ void Replication::State::teardown() {
     }
     leaving = false;
     prediction.reset();  // the history it holds is of this session
+    match.reset();
     noInput.reset();
     if (role == SessionRole::Client) client_release(*this);
     if (server)
@@ -164,9 +166,39 @@ SessionRole Replication::role() const { return s_->role; }
 bool Replication::State::leaving_replay() const { return leaving && prediction && prediction->replaying(); }
 
 namespace {
+Error playing() {
+    return {"a recorded match is being played on this engine", "Call net.leave first, then host or join."};
+}
 Error asked_twice() {
     return {"a session is already about to start on this engine", "Call net.leave first, then net.join or net.host."};
 }
+}  // namespace
+
+namespace {
+
+// What a rollback or lockstep match needs of the options and of the game before it can be hosted.
+Result<void> match_possible(const Engine::Impl& game, const MatchOptions& m) {
+    if (m.players < 2 || m.players > kMaxPlayers)
+        return Error{"a match has 2 to " + std::to_string(kMaxPlayers) + " players, not " + std::to_string(m.players),
+                     "Set players to that; spectators join on top of them."};
+    if (m.inputDelay < 0 || m.inputDelay > kMaxInputDelay)
+        return Error{"inputDelay is 0 to " + std::to_string(kMaxInputDelay) + " steps", "2 suits most games."};
+    if (m.maxRollback < 1 || m.maxRollback > kMaxMatchRollback)
+        return Error{"maxRollback is 1 to " + std::to_string(kMaxMatchRollback) + " steps", "8 suits most games."};
+    if (game.sceneFromJson || game.currentScene.empty())
+        return Error{"a rollback or lockstep match starts from a scene file, and this world did not come from one",
+                     "Load one with scene.load (or set startScene) before net.host."};
+    return {};
+}
+
+bool same_match(const MatchOptions& a, const MatchOptions& b) {
+    return a.mode == b.mode &&
+           (a.mode == SessionMode::Replicate ||
+            (a.players == b.players && a.inputDelay == b.inputDelay && a.maxRollback == b.maxRollback &&
+             a.stopOnDesync == b.stopOnDesync && a.spectatorDelay == b.spectatorDelay &&
+             a.dropSeconds == b.dropSeconds && (b.seed == 0 || a.seed == b.seed)));
+}
+
 }  // namespace
 
 Result<void> Replication::host(std::unique_ptr<Transport> transport, const ServerOptions& options) {
@@ -185,11 +217,14 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
         const ServerOptions& first = s.server->hosted;
         if (options.radius != first.radius || options.maxPeers != first.maxPeers ||
             options.maxBytesPerSecond != first.maxBytesPerSecond || options.sendRate != first.sendRate ||
-            options.reconnectSeconds != first.reconnectSeconds)
+            options.reconnectSeconds != first.reconnectSeconds || !same_match(first.match, options.match))
             return Error{"this session already has other options (radius, maxPeers, bytes or sends a second, "
                          "reconnectSeconds)",
                          "Listen with the same options, or call net.leave first and host again."};
     }
+    if (s.role == SessionRole::Off && s.match) return playing();
+    if (s.role == SessionRole::Off && options.match.mode != SessionMode::Replicate)
+        if (auto ok = match_possible(s.game, options.match); !ok) return ok.error();
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
     if (s.role == SessionRole::Off) {
         s.server = std::make_unique<ServerState>();
@@ -198,17 +233,20 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
         s.server->nextNetId = static_cast<std::uint32_t>(s.game.netRoster.ids.size()) + 1;
         s.role = SessionRole::Server;
         s.lastDisconnect.clear();
+        if (options.match.mode != SessionMode::Replicate) s.match = std::make_unique<NetMatch>(s, options.match);
     }
     return {};
 }
 
-Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFactory again) {
+Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFactory again, JoinOptions options) {
     State& s = *s_;
+    if (s.role == SessionRole::Off && s.match) return playing();
     if (s.leaving_replay()) {
         if (s.afterReplay) return asked_twice();
         auto held = std::make_shared<std::unique_ptr<Transport>>(std::move(transport));
-        s.afterReplay = [this, held, again] {
-            if (auto ok = join(std::move(*held), again); !ok) FA_WARN("net", "net.join: {}", ok.error().message);
+        s.afterReplay = [this, held, again, options] {
+            if (auto ok = join(std::move(*held), again, options); !ok)
+                FA_WARN("net", "net.join: {}", ok.error().message);
         };
         return {};
     }
@@ -219,6 +257,9 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
     for (Json& event : s.scriptEvents) event["stale"] = true;
     s.again = std::move(again);
     s.client = std::make_unique<ClientState>();
+    s.client->spectate = options.spectate;
+    s.client->delayMs =
+        static_cast<std::uint32_t>(std::clamp(options.delay * 1000.0, 0.0, static_cast<double>(kMaxSpectatorDelayMs)));
     s.role = SessionRole::Client;
     s.lastDisconnect.clear();
     return {};
@@ -226,7 +267,7 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
 
 void Replication::leave(std::string_view reason) {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return;
+    if (s.role == SessionRole::Off && !s.match) return;
     s.leaveReason = std::string(reason);
     s.afterReplay = nullptr;  // a join or a host asked for before this leave
     if (s.processing)
@@ -237,18 +278,27 @@ void Replication::leave(std::string_view reason) {
 
 bool Replication::joined() const { return s_->client && s_->client->joined; }
 
-std::uint32_t Replication::local_peer() const { return s_->client ? s_->client->localPeer : 0; }
+std::uint32_t Replication::local_peer() const {
+    if (match_running()) return s_->match->local_peer();
+    return s_->client ? s_->client->localPeer : 0;
+}
 
 std::vector<std::uint32_t> Replication::peers() const {
+    if (match_running()) return s_->match->others();  // the same on every machine
     std::vector<std::uint32_t> out;
     if (s_->server)
         for (const auto& [id, peer] : s_->server->peers)
-            if (peer.hello && !peer.closing) out.push_back(id);
+            if (peer.hello && !peer.closing && !peer.watching) out.push_back(id);
     return out;
 }
 
 Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
     State& s = *s_;
+    if (s.match) {  // every machine runs this line: it is a value of the game's like any other
+        if (Networked* n = s.world().alive(e) ? s.world().get<Networked>(e) : nullptr)
+            n->owner = static_cast<std::int32_t>(peer);
+        return {};
+    }
     if (s.role == SessionRole::Client)
         return Error{"only the server gives entities away", "Ask the server with a remote call."};
     Networked* n = s.world().alive(e) ? s.world().get<Networked>(e) : nullptr;
@@ -262,6 +312,7 @@ Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
 }
 
 Result<void> Replication::set_team(std::uint32_t peer, std::int32_t team) {
+    if (s_->match) return {};
     if (!s_->server) return Error{"only the server puts peers in teams", "Ask the server with a remote call."};
     ServerState& server = *s_->server;
     const auto it = server.peers.find(peer);
@@ -296,7 +347,8 @@ void Replication::set_call_fallback(const CallSpec& spec, CallHandler handler) {
 Result<void> Replication::call(std::string_view name, const Json& args, CallTarget target, std::uint32_t peer,
                                Entity entity, bool reliable) {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return Error{"no session is running", "Call net.host or net.join first."};
+    if (s.role == SessionRole::Off && !match_running())
+        return Error{"no session is running", "Call net.host or net.join first."};
     if (name.empty() || name.size() > kMaxNetName)
         return Error{"a call needs a name of 1 to " + std::to_string(kMaxNetName) + " bytes", ""};
     const std::string text = args.dump(-1, ' ', false, Json::error_handler_t::replace);
@@ -309,6 +361,18 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
                      "Send less, or raise CallSpec::maxBytes where the call is registered."};
     const Delivery delivery = reliable ? Delivery::ReliableOrdered : Delivery::Unreliable;
     const std::string callName(name);
+    if (s.match && s.match->running()) {
+        // Every machine runs this line, so the call is run where it is made and nothing travels.
+        if (!s.match->in_step())
+            return Error{"in a rollback or lockstep match a call runs on every machine by itself, so it is made from "
+                         "inside a step",
+                         "Tell the others what this player chose with net.command, from game.on('netSample')."};
+        if (target != CallTarget::Peer && entry && entry->handler) {
+            const CallHandler handler = entry->handler;
+            handler(RemoteCall{callName, args, 0, entity});
+        }
+        return {};
+    }
     if (s.game.resimulating) return {};  // a step played again: the call left the first time
 
     if (s.role == SessionRole::Client) {
@@ -386,10 +450,16 @@ Json Replication::info() const {
     if (s.role == SessionRole::Server) {
         Json out = server_info(s);
         ways_info(s, out);
+        if (s.match) out["match"] = s.match->info();
         return out;
     }
-    if (s.role == SessionRole::Client) return client_info(s);
+    if (s.role == SessionRole::Client) {
+        Json out = client_info(s);
+        if (s.match) out["match"] = s.match->info();
+        return out;
+    }
     Json off = Json::object({{"role", "off"}});
+    if (s.match) off["match"] = s.match->info();
     if (!s.lastDisconnect.empty()) off["disconnected"] = s.lastDisconnect;
     return off;
 }
@@ -399,7 +469,7 @@ void Replication::receive() {
     ways_update(s);
     if (s.role == SessionRole::Off) return flush_scripts(s);  // what a session that has just ended still has to say
     s.processing = true;
-    if (s.role == SessionRole::Client) {
+    if (s.role == SessionRole::Client && !s.match) {
         if (!s.prediction) s.prediction = std::make_unique<ClientPrediction>(s);
         if (s.prediction->replaying()) {  // what arrived in this frame the first time, and nothing else
             s.prediction->replay_packets();
@@ -424,7 +494,7 @@ void Replication::receive() {
                 if (event.type == Event::Type::Connected) {
                     client_connected(s, event.peer);
                 } else if (event.type == Event::Type::Message) {
-                    s.prediction->packet(event.data);
+                    if (s.prediction) s.prediction->packet(event.data);
                     client_message(s, event.data);
                 } else if (client_dropped(s, event)) {
                     break;  // nothing more comes this way
@@ -445,6 +515,7 @@ void Replication::receive() {
 }
 
 void Replication::before_step() {
+    if (s_->match && s_->match->running()) return s_->match->before_step();
     if (s_->role == SessionRole::Server) return server_input_step(*s_);
     if (s_->role != SessionRole::Client) return;
     ++s_->tick;
@@ -457,6 +528,7 @@ void Replication::before_step() {
 }
 
 void Replication::after_step() {
+    if (s_->match && s_->match->running()) return;
     if (s_->role == SessionRole::Client && s_->prediction) return s_->prediction->after_step();
     if (s_->role != SessionRole::Server) return;
     ++s_->tick;
@@ -470,7 +542,7 @@ void Replication::after_step() {
 
 Input& Replication::input_for(Entity e, Input& local) {
     State& s = *s_;
-    if (s.role == SessionRole::Off) return local;
+    if (s.role == SessionRole::Off || (s.match && s.match->running())) return local;
     const Networked* n = networked_of(s.world(), e);
     if (!n || n->owner <= 0) return local;
     if (s.role == SessionRole::Server) {
@@ -504,17 +576,74 @@ Input& Replication::State::no_input(const Input& local) {
 
 void Replication::input_frame_ended() {
     State& s = *s_;
+    if (s.match && s.match->running()) return;
     if (s.role == SessionRole::Server)
         for (auto& [id, peer] : s.server->peers)
             if (peer.input) peer.input->devices.end_framed_frame();
     if (s.role == SessionRole::Client && s.client->input) s.client->input->devices.end_framed_frame();
 }
 
-bool Replication::replaying() const { return s_->prediction && s_->prediction->replaying(); }
+bool Replication::replaying() const {
+    return (s_->prediction && s_->prediction->replaying()) || (s_->match && s_->match->replaying());
+}
+
+bool Replication::match_steps(double /*dt*/, int steps) {
+    State& s = *s_;
+    if (!s.match || (s.role == SessionRole::Off && !s.match->from_file())) return false;
+    const bool nested = std::exchange(s.processing, true);
+    const bool ran = s.match->steps(steps);
+    // The server's steps do not run in a match, and with them what it does for its connections.
+    if (ran && s.role == SessionRole::Server && !s.leaving && s.match->running()) server_match_frame(s, steps);
+    s.processing = nested;
+    if (s.leaving && !nested) s.teardown();
+    flush_scripts(s);
+    return ran;
+}
+
+bool Replication::match_running() const { return s_->match && s_->match->running(); }
+
+bool Replication::holds_scene_change() const { return s_->match && s_->match->holds_scene_change(); }
+
+SessionMode Replication::mode() const { return s_->match ? s_->match->options().mode : SessionMode::Replicate; }
+
+Result<Json> Replication::match_replay() const {
+    if (!s_->match) return Error{"no rollback or lockstep match is running", "Save it while its session is on."};
+    return s_->match->replay();
+}
+
+Result<void> Replication::play(const Json& match) {
+    State& s = *s_;
+    if (s.role != SessionRole::Off || s.match)
+        return Error{"a session is already running on this engine", "Call net.leave first, then play the replay."};
+    auto playback = std::make_unique<NetMatch>(s, MatchOptions{}, true);
+    if (auto ok = playback->load(match); !ok) return ok.error();
+    s.match = std::move(playback);
+    return {};
+}
+
+Result<void> Replication::command(std::string_view name, const Json& args) {
+    State& s = *s_;
+    if (s.match) return s.match->command(name, args);
+    if (s.role != SessionRole::Off)
+        return Error{"net.command is for rollback and lockstep matches, and this session replicates",
+                     "Call the server with net.call."};
+    if (name.empty() || name.size() > kMaxCommandName)
+        return Error{"a command needs a name of 1 to " + std::to_string(kMaxCommandName) + " bytes", ""};
+    NetEvent event;
+    event.type = NetEvent::Type::Command;
+    event.text = std::string(name);
+    event.data = args.dump(-1, ' ', false, Json::error_handler_t::replace);
+    if (event.data.size() > kMaxCommandBytes)
+        return Error{"the arguments of '" + event.text + "' take " + std::to_string(event.data.size()) +
+                         " bytes, more than " + std::to_string(kMaxCommandBytes),
+                     "Send what was chosen (ids and a point), not the state."};
+    s.emit(event);  // no session: the game of one machine gives its own commands
+    return {};
+}
 
 Input* Replication::input_after_await(Input& local) {
     State& s = *s_;
-    if (s.role != SessionRole::Server) return nullptr;
+    if (s.role != SessionRole::Server || (s.match && s.match->running())) return nullptr;
     // Only when somebody else plays here: alone, this machine's devices are the only player's.
     bool others = false;
     for (const auto& [id, peer] : s.server->peers) others = others || peer.joined;
@@ -529,7 +658,7 @@ Input* Replication::input_after_await(Input& local) {
     return &s.no_input(local);
 }
 
-bool Replication::routes_input() const { return s_->role != SessionRole::Off; }
+bool Replication::routes_input() const { return s_->role != SessionRole::Off && !match_running(); }
 
 void Replication::frame_starts(double dt, int steps) {
     State& s = *s_;
@@ -552,6 +681,7 @@ void Replication::frame_ran(double dt) {
 
 void Replication::spawned(Entity e, Entity by) {
     State& s = *s_;
+    if (s.match) return;
     if (s.role == SessionRole::Server)
         server_spawned(s, e, by);
     else if (s.role == SessionRole::Client && s.prediction)
@@ -563,6 +693,7 @@ bool Replication::predicts(Entity e) const {
 }
 
 void Replication::scene_loaded() {
+    if (s_->match && s_->match->owns_scene()) return s_->match->scene_loaded();
     if (s_->role == SessionRole::Client && s_->prediction) s_->prediction->scene_loaded();
     State& s = *s_;
     if (s.role == SessionRole::Off) return;
