@@ -242,8 +242,8 @@ and an edited one is refused without the project's key, but the key is in the wa
 ### Headsets in the browser: `export.web.xr`
 
 A web export plays in a browser's headset (WebXR) with nothing more than the game's own `"xr": {"start": "auto"}`: the
-page shows an "Enter VR" button where the browser has a headset. [XR.md](../XR.md#on-the-web) has what the player does
-and the optional `export.web.xr` (the button's words and colours, `"mode": "ar"`, `framebufferScale`, `foveation`).
+page shows an "Enter VR" button where the browser has a headset. [XR.md](../XR.md#on-the-web) (repository only, not in
+the binary) has what the player does and the optional `export.web.xr` (the button's words and colours, `"mode": "ar"`, `framebufferScale`, `foveation`).
 
 What the place that serves the page has to do:
 

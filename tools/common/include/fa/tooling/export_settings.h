@@ -207,7 +207,7 @@ struct SteamExportSettings {
     bool operator==(const SteamExportSettings&) const = default;
 };
 
-// export.web.xr of factoria.json: the headset session of a web export (docs/XR.md, "In the browser"). What is not set
+// export.web.xr of factoria.json: the headset session of a web export (docs/XR.md, "On the web"). What is not set
 // keeps the player's own choice. The player reads it with fa::web_xr_rules (fa/core/web_host.h).
 struct WebXrExportSettings {
     std::string mode;                        // "vr" (the default) or "ar"

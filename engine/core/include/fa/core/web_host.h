@@ -93,7 +93,7 @@ struct WebAccessRules {
 };
 WebAccessRules web_access_rules(const Json& projectRaw);
 
-// export.web.xr of factoria.json: how the web player asks the browser for a headset (docs/XR.md, "In the browser").
+// export.web.xr of factoria.json: how the web player asks the browser for a headset (docs/XR.md, "On the web").
 struct WebXrRules {
     bool augmented = false;  // "mode": "ar", an immersive-ar session
     std::string buttonText;  // of the page's button; empty: "Enter VR" or "Enter AR"
