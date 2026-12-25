@@ -8,6 +8,7 @@
 #include "editor_internal.h"
 #include "fa/scene/camera_query.h"
 #include "fa/scene/follow_camera.h"
+#include "imgui_internal.h"  // ClearActiveID
 
 namespace fa::editor {
 
@@ -246,14 +247,13 @@ bool Editor::view_camera_place_game() {
          {"fields",
           Json::object({{"position", Json::array({round4(position.x), round4(position.y), round4(position.z)})},
                         {"rotation", Json::array({round4(angles.x), round4(angles.y), round4(angles.z)})}})}});
-    // The lens is written only when the view shows another one: orthoSize 0 (the design resolution) stays 0 otherwise.
+    // Only an orthographic size is ever written, and only when the view shows another one (orthoSize 0, the design
+    // resolution, stays 0 otherwise). The perspective fov is the game camera's already (view_camera_sync).
     Json lens = Json::object();
     if (ortho) {
         const double shown = view_camera_of_game(*r).halfHeight;
         if (std::fabs(view.halfHeight - shown) > shown * 0.001)
             lens["orthoSize"] = std::round(view.halfHeight * 1000.0) / 1000.0;
-    } else if (std::fabs(view.fov - camera.fov) > 0.001f) {
-        lens["fov"] = round4(view.fov);
     }
     std::string error;
     CommandResult moved = edit_command(key, "scene.set_component", transform, &error);
@@ -324,7 +324,13 @@ void Editor::view_camera_sync() {
         r->set_view(std::nullopt);
         return;
     }
+    // The free camera has no control of its own for the field of view or the far plane: a perspective fov follows the game
+    // camera's (the saved one is for a scene without such a camera), and the view reaches at least as far as it does.
+    const Entity game = game_camera();
+    const Camera* c = game.is_null() ? nullptr : world().get<Camera>(game);
+    if (c && c->projection == Projection::Perspective) v.camera.fov = c->fov;
     ViewCamera view = v.camera.view();
+    if (c) view.farPlane = std::max(view.farPlane, c->farPlane);
     view.hud = v.hud;
     view.cut = v.cut;
     r->set_view(view);
@@ -342,7 +348,7 @@ void Editor::view_camera_set_trackpad(bool on) {
 
 // The mouse and the keys of the viewport that move the camera. True while the camera owns the mouse: no tool, gizmo or
 // selection gets the click then.
-bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered) {
+bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over) {
     ViewportCameraUi& v = viewCam_;
     using Drag = ViewportCameraUi::Drag;
     if (play_ != PlayState::Edit) {
@@ -354,10 +360,16 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     const bool toolDrag = gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() ||
                           foliage_.stroke.active() || tilemap_.stroke.active || voxel_.tool.active() ||
-                          worldMap_.stroke.active() || spline_.drag.active || softTool_.drag.active || marquee_.pending;
+                          worldMap_.stroke.active() || spline_.drag.active || softTool_.drag.active || marquee_.pending ||
+                          jointDrag_.active || bone_.painting || bone_.ikDragging >= 0 || modeler_.paintArmed ||
+                          (modeler_.paint && modeler_.paint->stroking());  // Scene Paint and the Modeler's brush
     const bool flat = scene_is_2d();
 
-    if (v.drag == Drag::None && hovered && !popup && !toolDrag) {
+    // Every right click starts over, wherever it was: the menu of the viewport asks whether this one moved the camera.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) v.usedRight = false;
+
+    // `over`: the mouse is on the picture, a text field with the focus or not (`hovered` is false while one has it).
+    if (v.drag == Drag::None && over && !popup && !toolDrag) {
         // These tools give Alt+click a meaning of their own.
         const bool toolUsesAlt = voxel_tool_active() || tilemap_tool_active() || terrain_tool_active() ||
                                  spline_tool_active() || level_tool_active();
@@ -366,12 +378,11 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
         if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
             start = Drag::Look;
             button = ImGuiMouseButton_Right;
-            v.usedRight = false;
         } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) {
             start = Drag::Pan;
             button = ImGuiMouseButton_Middle;
-        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !typing) {
-            if (ImGui::IsKeyDown(ImGuiKey_Space))
+        } else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+            if (ImGui::IsKeyDown(ImGuiKey_Space) && !typing)  // a space typed into a field is text
                 start = Drag::Pan;
             else if (io.KeyAlt && !toolUsesAlt)
                 start = flat ? Drag::Pan : Drag::Orbit;
@@ -383,6 +394,9 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
             v.pressX = io.MousePos.x;
             v.pressY = io.MousePos.y;
             v.moved = false;
+            // The keys are the camera's from here on: a text field lets go of them.
+            ImGui::ClearActiveID();
+            ImGui::SetWindowFocus();
         }
     }
 

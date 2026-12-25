@@ -374,7 +374,8 @@ void Editor::draw_viewport() {
     const bool hovered = ImGui::IsItemHovered();
     vpHovered_ = hovered;
     // The free camera first: while it has the mouse, the menu, the tools and the selection do not.
-    const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered);
+    const bool cameraOwns = view_camera_input(*r, imgMin, sz, hovered,
+                                              ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem));
     const bool toolHover = hovered && !cameraOwns;
     viewport_context_menu(*r, imgMin, sz, hovered && !viewCam_.usedRight);
     // While the right button looks around, W A S D Q E fly: they are not the tools' keys.

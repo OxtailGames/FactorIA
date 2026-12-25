@@ -454,14 +454,16 @@ public:
     bool scene_is_2d();
     bool view_is_perspective();
     bool view_is_flat();  // orthographic and head on to the XY plane: where the 2D tools work
-    bool hud_shown() const { return !viewCam_.free || viewCam_.hud; }  // the game's HUD is in the picture
+    // The game's HUD is in the picture: always with the game's camera, which is also what shows outside Edit.
+    bool hud_shown() const { return play_ != PlayState::Edit || !viewCam_.free || viewCam_.hud; }
     // The viewport's own camera (editor_camera_ui.cpp).
     Entity game_camera();
     EditorCamera view_camera_of_game(Renderer& r);
     bool view_bounds(const std::vector<Entity>& entities, bool points, DVec3& lo, DVec3& hi);
     void view_camera_sync();  // before the engine draws: the renderer is given the view, or none
     void view_camera_follow_scene();
-    bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);  // true: the camera has the mouse
+    // True: the camera has the mouse. `over`: the mouse is on the picture even while a text field has the focus.
+    bool view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered, bool over);
     void view_camera_bar();
     void view_camera_set_free(bool on);
     void view_camera_begin_gesture(Renderer& r);
