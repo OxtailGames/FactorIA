@@ -94,6 +94,7 @@ std::vector<Item> controls(const World& w, Vec2 design, Entity modal) {
         if (modal) {
             inScope = false;
             for (Entity a = e; a && !inScope; a = w.parent(a)) inScope = a == modal;
+            inScope = inScope || ui_detail::keyboard_in_modal(w, e, modal);
         }
         out.push_back(ui_detail::widget_item(w, e, k, design, c->layer, c->interactable && inScope, inScope));
     }
@@ -207,7 +208,7 @@ Entity widget_on(const World& w, Entity canvas, Vec2 design, Vec2 p, Entity igno
     for (Entity e : w.entities()) {
         const UiKind k = ui_kind(w, e);
         if (k == UiKind::None || k == UiKind::Captions || !w.active_in_hierarchy(e)) continue;
-        if (modal && !within(w, e, modal)) continue;
+        if (modal && !within(w, e, modal) && !ui_detail::keyboard_in_modal(w, e, modal)) continue;
         if (canvases && canvas_of(w, e) != canvas) continue;
         if (ignore) {
             bool under = false;
@@ -530,7 +531,8 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
             it.canvas = it.world ? kNullEntity : canvas_of(w, it.e);
             if (!it.canvas) continue;
             const Entity canvasModal = modal ? modal : ui_detail::canvas_modal(w, it.canvas);
-            if (canvasModal && !within(w, it.e, canvasModal)) it.inScope = it.interactable = false;
+            if (canvasModal && !within(w, it.e, canvasModal) && !ui_detail::keyboard_in_modal(w, it.e, canvasModal))
+                it.inScope = it.interactable = false;
         }
     if (!press_ &&
         world_blocked(&mouse))  // over a bar of the low-resolution picture: the world takes no new hover or press

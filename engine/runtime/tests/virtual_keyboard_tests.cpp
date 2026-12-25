@@ -188,6 +188,20 @@ TEST_CASE("virtual keyboard: the mouse types on the flat one; layouts, accents a
     REQUIRE(keyboard != kNullEntity);
     CHECK_FALSE(flat.world().has<WorldCanvas>(keyboard));
     CHECK(flat.world().info(keyboard).scriptSpawned);
+    // The whole of it is on the screen, at the foot of it.
+    const Vec2 screen{1280, 720};
+    int keys = 0;
+    for (Entity e : flat.world().entities()) {
+        if (!flat.world().info(e).name.starts_with("vk:")) continue;
+        const std::optional<Rect> r = ui_rect(flat.world(), e, screen);
+        REQUIRE(r);
+        CHECK(r->x >= 0.0f);
+        CHECK(r->y >= screen.y * 0.4f);
+        CHECK(r->x + r->w <= screen.x);
+        CHECK(r->y + r->h <= screen.y);
+        ++keys;
+    }
+    CHECK(keys > 30);
     flat.click("vk:{shift}");
     CHECK(flat.key_text("a") == "A");
     flat.click("vk:ñ");
@@ -240,6 +254,54 @@ TEST_CASE("virtual keyboard: a pad walks it, B closes it, and a mouse gets it ou
     CHECK(the_keyboard(flat.world()) != kNullEntity);
     flat.click("other");
     CHECK(the_keyboard(flat.world()) == kNullEntity);
+}
+
+TEST_CASE("virtual keyboard: the keys work when the field is in a modal dialog, by mouse and by pad") {
+    // The dialog stands above the keyboard's own layer (900) in the second run.
+    for (const int layer : {200, 950}) {
+        for (const bool pad : {false, true}) {
+            CAPTURE(layer);
+            CAPTURE(pad);
+            Flat flat(pad ? "gamepad" : "always", "", pad);
+            flat.put("main.scene.json", R"({"format":"factoria.scene/1","entities":[
+                {"id":"dialog","components":{"Panel":{"modal":true,"anchor":[0.5,0.2],"size":[500,160],"layer":)" +
+                                            std::to_string(layer) + R"(,"layout":"column"}},"children":[
+                    {"id":"name","components":{"TextField":{"layer":)" +
+                                            std::to_string(layer + 1) + R"(,"autoFocus":)" + (pad ? "true" : "false") +
+                                            R"(}}}]}]})");
+            flat.start();
+            if (pad) {
+                flat.pad("A");
+                flat.pad("A");  // the first key has the focus
+                const Entity first = flat.engine.ui()->focused();
+                REQUIRE(flat.world().info(first).name.starts_with("vk:"));
+                CHECK(flat.text() == flat.world().info(first).name.substr(3));
+                flat.pad("DpadRight");
+                CHECK(flat.engine.ui()->focused() != first);
+                flat.pad("B");
+                CHECK(the_keyboard(flat.world()) == kNullEntity);
+                CHECK(flat.engine.ui()->focused() == flat.world().find("name"));
+            } else {
+                flat.click("name");
+                REQUIRE(the_keyboard(flat.world()) != kNullEntity);
+                flat.click("vk:h");
+                flat.click("vk:i");
+                CHECK(flat.text() == "hi");
+                CHECK(flat.engine.ui()->focused() == flat.world().find("name"));
+            }
+        }
+    }
+}
+
+TEST_CASE("virtual keyboard: hands type into a field of a modal dialog") {
+    Room room(R"({"id":"dialog","components":{"Panel":{"modal":true,"anchor":[0.5,0.2],"size":[500,160],"layout":"column"}},
+        "children":[{"id":"name","components":{"TextField":{"autoFocus":true}}}]})");
+    room.hands(R"({"right":{"position":[0.2,1.3,-0.4]},"left":{"position":[-0.2,1.3,-0.4]}})");
+    room.frames(4);
+    REQUIRE(the_keyboard(room.world()) != kNullEntity);
+    tap(room, "left", key_named(room.world(), "h"));
+    tap(room, "right", key_named(room.world(), "i"));
+    CHECK(typed(room) == "hi");
 }
 
 TEST_CASE("virtual keyboard: a project adds a layout, a bad one falls back, and \"off\" opens none") {

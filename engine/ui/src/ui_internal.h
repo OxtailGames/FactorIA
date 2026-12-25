@@ -48,6 +48,9 @@ struct Item {
 
 // The modal Panel that scopes the widgets of a canvas (kNullEntity: none), like ui_modal_panel() does for the screen.
 Entity canvas_modal(const World& w, Entity canvas);
+// A widget of a VirtualKeyboard that types into a TextField of the modal Panel `modal`: the keyboard stands outside it,
+// and its keys work like the rest of the modal.
+bool keyboard_in_modal(const World& w, Entity e, Entity modal);
 // Does a ScrollList have more content than it shows?
 bool scrollable(const World& w, Entity e, Vec2 design, const VisualMeasure& measure);
 

@@ -16,6 +16,7 @@
 #include "fa/scene/world_canvas.h"
 #include "fa/ui/ui.h"
 #include "text_edit.h"
+#include "ui_internal.h"
 
 namespace fa {
 
@@ -216,6 +217,23 @@ std::string field_preview(const TextField& tf) {
 
 bool UiSystem::keyboard_keeps_focus(const World& w, Entity e) { return keyboard_of(w, e) != kNullEntity; }
 
+bool ui_detail::keyboard_in_modal(const World& w, Entity e, Entity modal) {
+    const Entity keyboard = keyboard_of(w, e);
+    if (!keyboard) return false;
+    const std::string& target = w.get<VirtualKeyboard>(keyboard)->target;
+    Entity field = target.empty() ? kNullEntity : w.find(target);
+    if (target.empty())  // a keyboard of the scene with no target types into the focused field
+        for (Entity f : w.entities())
+            if (const TextField* tf = w.get<TextField>(f); tf && tf->focused) {
+                field = f;
+                break;
+            }
+    if (!field || !w.has<TextField>(field)) return false;
+    for (Entity a = field; a; a = w.parent(a))
+        if (a == modal) return true;
+    return false;
+}
+
 void UiSystem::keyboard_close(World& w, Entity keyboard, bool focusField) {
     const VirtualKeyboard kb = *w.get<VirtualKeyboard>(keyboard);
     if (!kb.automatic) return;
@@ -410,8 +428,9 @@ void UiSystem::keyboard_open(World& w, Entity field, bool pad) {
         canvas.onTop = true;  // never lost inside a wall
     } else {
         Panel& panel = row_panel(w, keyboard, UiLayout::Column);
-        panel.anchor = {0.5f, 0.0f};
+        panel.anchor = {0.5f, 1.0f};  // the foot of the screen (anchor y = 0 is its top, pivot y = 0 the widget's foot)
         panel.pivot = {0.5f, 0.0f};
+        panel.safeArea = true;  // above a phone's home indicator
         panel.modal = pad;  // the d-pad and the stick walk the keys only; a mouse may still click elsewhere
     }
 }
