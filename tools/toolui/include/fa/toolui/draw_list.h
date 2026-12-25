@@ -205,7 +205,9 @@ private:
     std::vector<Vec2> path_, inner_, outer_;
     std::vector<Vec2> sectionPoints_, sectionAcross_;  // of a stroke: a point and the vector across it
     std::vector<Vec2> ringA_, ringB_, ringC_, ringD_;
-    std::vector<std::uint32_t> ears_;
+    static constexpr int kShadowRings = 7;
+    std::array<std::vector<Vec2>, kShadowRings> shadowRings_;
+    std::vector<std::uint32_t> ears_, polygonLeft_;
     std::vector<render::UiDrawList> lists_;
     render::UiFrame frame_;
 };

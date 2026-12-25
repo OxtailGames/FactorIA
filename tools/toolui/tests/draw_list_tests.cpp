@@ -2,6 +2,7 @@
 
 #include <doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <limits>
@@ -181,6 +182,8 @@ TEST_CASE("draw list: borders") {
     SUBCASE("thinner than a pixel is fainter") {
         fresh(list).border({10, 10, 20, 20}, {}, kWhite, 0.5f);
         CHECK(draw(list).red(10, 15) == doctest::Approx(0.5).epsilon(0.01));
+        fresh(list).border({10, 10, 2, 2}, {}, kWhite, 0.25f);  // a box that is all border too
+        CHECK(draw(list).area() == doctest::Approx(1).epsilon(0.02));
     }
 }
 
@@ -433,8 +436,11 @@ TEST_CASE("draw list: zero sizes draw nothing and bad numbers are counted, never
     list.nine_slice(9, {16, 16}, {0, 0, 10, 10}, {nan});
     list.checkerboard({0, 0, 10, 10}, nan, kWhite, kWhite);
     list.rect({0, 0, 3e9f, 10}, kWhite);
+    list.push_clip({nan, 0, 10, 10});
+    list.rect({0, 0, 10, 10}, kWhite);
+    list.pop_clip();
     CHECK(list.vertex_count() == 0);
-    CHECK(list.dropped() == 16);
+    CHECK(list.dropped() == 17);
     CHECK(list.frame().listCount == 0);
 
     // A list that was never begun, a window of no size and a scale that makes no sense draw nothing wrong.
@@ -486,6 +492,18 @@ TEST_CASE("draw list: pictures, nine slices and checkerboards") {
         CHECK(c.red(8, 8) == 1);
         CHECK(c.red(39, 19) + c.green(39, 19) == 1);
         CHECK(c.red(0, 20) + c.green(0, 20) == 0);
+    }
+    SUBCASE("a checkerboard off the pixel grid has no gaps between its cells") {
+        for (const float cell : {8.75f, 7.5f, 1.25f}) {
+            CAPTURE(cell);
+            fresh(list).checkerboard({10.5f, 0.25f, 35, 35}, cell, kWhite, kWhite);
+            const Canvas c = draw(list);
+            float least = 1;
+            for (int y = 1; y < 35; ++y)
+                for (int x = 11; x < 45; ++x) least = std::min(least, c.red(x, y));
+            CHECK(least > 0.99f);
+            CHECK(c.area() == doctest::Approx(35 * 35).epsilon(0.01));
+        }
     }
     SUBCASE("a huge checkerboard with tiny cells stays bounded") {
         fresh(list, 4096, 4096).checkerboard({0, 0, 1e6f, 1e6f}, 1, kWhite, kWhite);

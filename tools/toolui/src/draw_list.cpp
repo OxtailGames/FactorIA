@@ -190,6 +190,8 @@ void DrawList::push_clip(const Rect& r) {
         box.y0 = pixel(r.y, outer.y0, outer.y1);
         box.x1 = pixel(r.x + r.w, box.x0, outer.x1);
         box.y1 = pixel(r.y + r.h, box.y0, outer.y1);
+    } else {
+        drop();  // the clip is empty: what is drawn inside does not show, and dropped() says something is wrong
     }
     l.clips.push_back(box);
 }
@@ -392,6 +394,7 @@ void DrawList::border(const Rect& r, const Radii& radii, Color color, float widt
     std::uint32_t packed = color.to_rgba8();
     if (width < 1.0f) {
         packed = with_alpha(packed, width);
+        color.a *= width;
         width = 1.0f;
     }
     if (2 * width >= std::min(r.w, r.h)) return rounded_rect(r, fitted, color);
@@ -445,12 +448,11 @@ void DrawList::shadow(const Rect& r, const Radii& radii, float blur, Vec2 offset
         return;
     // Outlines from half a blur inside the box to half a blur outside, fading with a smooth step. Outside, sharp corners
     // round off as a real shadow does.
-    constexpr int kRings = 7;
+    constexpr int kRings = kShadowRings;
     const float inside = std::min(half, std::min(box.w, box.h) * 0.5f);
     const Radii widest{fitted.topLeft + half, fitted.topRight + half, fitted.bottomRight + half,
                        fitted.bottomLeft + half};
     const Corners c = corners_for(widest);
-    std::array<std::vector<Vec2>, kRings> outline;
     std::array<std::span<const Vec2>, kRings> paths;
     std::array<std::uint32_t, kRings> colors{};
     for (int k = 0; k < kRings; ++k) {
@@ -458,8 +460,8 @@ void DrawList::shadow(const Rect& r, const Radii& radii, float blur, Vec2 offset
         const float d = -inside + t * (inside + half);
         const Radii rr{std::max(fitted.topLeft + d, 0.0f), std::max(fitted.topRight + d, 0.0f),
                        std::max(fitted.bottomRight + d, 0.0f), std::max(fitted.bottomLeft + d, 0.0f)};
-        rounded_path(inflate(box, d), rr, c, outline[std::size_t(k)]);
-        paths[std::size_t(k)] = outline[std::size_t(k)];
+        rounded_path(inflate(box, d), rr, c, shadowRings_[std::size_t(k)]);
+        paths[std::size_t(k)] = shadowRings_[std::size_t(k)];
         colors[std::size_t(k)] = with_alpha(packed, 1.0f - t * t * (3.0f - 2.0f * t));
     }
     ring(paths, colors, true);
@@ -630,7 +632,8 @@ void DrawList::fill_polygon(std::span<const Vec2> points, Color color) {
 
     // Ear clipping, walking the outline clockwise.
     ears_.clear();  // triples of indices into path_
-    std::vector<std::uint32_t> left(n);
+    std::vector<std::uint32_t>& left = polygonLeft_;
+    left.resize(n);
     for (std::size_t k = 0; k < n; ++k) left[k] = std::uint32_t(area > 0 ? k : n - 1 - k);
     const auto inside = [](Vec2 p, Vec2 a, Vec2 b, Vec2 c) {
         return turn(b - a, p - a) >= 0 && turn(c - b, p - b) >= 0 && turn(a - c, p - c) >= 0;
@@ -748,11 +751,18 @@ void DrawList::checkerboard(const Rect& r, float cell, Color a, Color b) {
     while (((x1 - x0) / cell + 2) * ((y1 - y0) / cell + 2) > kMostCells) cell *= 2;
     const int i0 = int(std::floor((x0 - r.x) / cell)), i1 = int(std::ceil((x1 - r.x) / cell));
     const int j0 = int(std::floor((y0 - r.y) / cell)), j1 = int(std::ceil((y1 - r.y) / cell));
+    // Two neighbours share a boundary on a whole pixel: two soft edges in one pixel would let the background through. Only
+    // the outside of the board is where the caller put it.
+    const auto boundary = [cell](int k, float from, float size) {
+        const float at = float(k) * cell;
+        if (k <= 0) return from;
+        return at >= size ? from + size : std::clamp(std::round(from + at), from, from + size);
+    };
     for (int j = j0; j < j1; ++j) {
+        const float upper = boundary(j, r.y, r.h), lower = boundary(j + 1, r.y, r.h);
         for (int i = i0; i < i1; ++i) {
-            const float left = r.x + float(i) * cell, upper = r.y + float(j) * cell;
-            rect({left, upper, std::min(cell, r.x + r.w - left), std::min(cell, r.y + r.h - upper)},
-                 ((i + j) & 1) ? b : a);
+            const float left = boundary(i, r.x, r.w), right = boundary(i + 1, r.x, r.w);
+            rect({left, upper, right - left, lower - upper}, ((i + j) & 1) ? b : a);
         }
     }
 }

@@ -116,6 +116,9 @@ public:
 
     // Empties the page when an icon found no room since the last call (never in the middle of a frame).
     void begin_frame();
+    // An icon found no room this frame and was not drawn: the next begin_frame() makes room, so a tool that draws only when
+    // something changes has to ask for another frame.
+    bool full() const { return full_; }
     // The icon at `side` x `side` pixels, rasterized the first time it is asked for.
     IconSlot slot(Icon icon, int side);
     // The icon centred in `box` (framebuffer pixels), `size` pixels wide, on whole pixels.

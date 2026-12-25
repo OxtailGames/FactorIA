@@ -115,9 +115,11 @@ TEST_CASE("icons: a full page empties at the next frame, never during one") {
     }
     CHECK(fitted > 8);
     REQUIRE_FALSE(last.valid());
+    CHECK(atlas.full());
     CHECK(atlas.cached() == std::size_t(fitted));
     CHECK(atlas.slot(Icon::Save, kMaxIconPixels).valid());  // what is there stays
     atlas.begin_frame();
+    CHECK_FALSE(atlas.full());
     CHECK(atlas.cached() == 0);
     CHECK(atlas.slot(Icon::Save, 16).valid());
     atlas.begin_frame();
