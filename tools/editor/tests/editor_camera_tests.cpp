@@ -2,9 +2,17 @@
 #include <doctest.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
+#include <map>
+#include <regex>
+#include <string>
 
 #include "editor_camera_model.h"
+#include "fa/core/fs.h"
+#include "fa_test_paths.h"
 #include "sidecar_name.h"
 
 using namespace fa;
@@ -186,4 +194,34 @@ TEST_CASE("editor camera: one file per scene, also for scenes with the same name
     CHECK(camera_file_name("scenes/a/main.scene.json") != camera_file_name("scenes/b/main.scene.json"));
     CHECK(camera_file_name("a_/b.json") != camera_file_name("a/_b.json"));
     CHECK(sidecar_name("con.scene.json").compare(0, 2, "_r") == 0);
+}
+
+TEST_CASE("editor camera: the editor asks the renderer about the picture it shows") {
+    // Renderer::world_to_screen, screen_ray and the like answer for the GAME's camera, also while the viewport looks through
+    // its own: an overlay or a tool that used one would be wrong in the free view. Each use that is meant is listed here with
+    // why; the autotest's sections drive the game's camera and are left out.
+    const std::map<std::string, std::pair<int, std::string>> meant = {
+        {"editor_camera_ui.cpp", {2, "what the game's camera shows, to start the free camera from it"}},
+    };
+    const std::regex logic(R"((\.|->)(world_to_screen|screen_to_world|screen_ray|in_front_of_camera|camera_at)\()");
+    std::map<std::string, int> found;
+    int files = 0;
+    const std::filesystem::path sources = fs::path_from_utf8(FA_REPO_ROOT) / "tools/editor/src";
+    for (const auto& entry : std::filesystem::directory_iterator(sources)) {
+        const std::string name = entry.path().filename().generic_string();
+        if (entry.path().extension() != ".cpp" || name.rfind("autotest", 0) == 0) continue;
+        std::ifstream in(entry.path(), std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        ++files;
+        const auto uses = std::distance(std::sregex_iterator(text.begin(), text.end(), logic), std::sregex_iterator());
+        if (uses > 0) found[name] = int(uses);
+    }
+    REQUIRE(files > 20);
+    for (const auto& [name, uses] : found) {
+        CAPTURE(name);
+        const auto it = meant.find(name);
+        REQUIRE_MESSAGE(it != meant.end(), name << " asks the renderer about the game's camera: use the view_* query");
+        CHECK(uses == it->second.first);
+    }
+    CHECK(found.size() == meant.size());
 }
