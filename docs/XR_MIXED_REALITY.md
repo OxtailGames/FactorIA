@@ -190,9 +190,11 @@ What keeps them:
 | Where | Anchors |
 |---|---|
 | A browser (WebXR) | with its anchors module; keeping them for later runs needs its persistent anchors, which headset browsers have. Without either, the request fails with `anchorFailed` |
+| A headset with OpenXR's `XR_FB_spatial_entity`, its storage and its query (Quest) | kept by the headset, also for later runs. Elsewhere the request fails with `anchorFailed` |
 | Simulated headset | all of the above |
 
-Only the simulated headset and a browser made in a test have run this: no real headset or browser has.
+Only the simulated headset, a browser made in a test and an OpenXR runtime made for the tests have run this: no real
+headset or browser has.
 
 In a test the simulated headset keeps them: it places what it saved at the same spot of its own space, and
 `xr.simulate {"anchors": ...}` plays what a real one does later:

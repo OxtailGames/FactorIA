@@ -67,6 +67,13 @@ struct Failure {
     int result = 0, skip = 0, count = 0;
 };
 
+// A spatial anchor's space, by its handle.
+struct FakeAnchor {
+    XrPosef pose{};
+    std::string uuid;  // its 16 bytes
+    bool locatable = false, storable = false;
+};
+
 struct State {
     // The script.
     std::map<std::string, int> options;
@@ -100,6 +107,10 @@ struct State {
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
     int frames = 0;                                // xrWaitFrame calls of this session
+
+    std::map<std::uint64_t, FakeAnchor> anchors;
+    std::map<std::string, XrPosef> savedAnchors;
+    std::map<std::uint64_t, std::string> anchorQueries;
 
     // What the test reads.
     std::string violations, history, applicationName;
@@ -285,6 +296,7 @@ XrFlags64 pose_flags() {
     return flags;
 }
 
+#include "fake_anchors.inl"
 #include "fake_input.inl"
 
 // The two-call idiom.
@@ -901,6 +913,7 @@ XrResult FA_XRAPI_CALL fakeDestroySpace(XrSpace space) {
     FA_XR_ENTER("xrDestroySpace");
     if (!find(to_id(space), Kind::Space, "xrDestroySpace")) return XR_ERROR_HANDLE_INVALID;
     g.objects.erase(to_id(space));
+    g.anchors.erase(to_id(space));
     return XR_SUCCESS;
 }
 
@@ -915,6 +928,10 @@ XrResult FA_XRAPI_CALL fakeLocateSpace(XrSpace space, XrSpace base, XrTime time,
         return XR_ERROR_TIME_INVALID;
     }
     if (g.lost) return lost_result();
+    if (const auto anchor = g.anchors.find(to_id(space)); anchor != g.anchors.end()) {
+        locate_anchor(anchor->second, *out);
+        return XR_SUCCESS;
+    }
     if (what->action != 0) {
         locate_action_space(*what, *out);
         return XR_SUCCESS;
@@ -1293,6 +1310,16 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
         give(planes, "xrGetPlaneDetectionStateEXT", &fakeGetPlaneDetectionState) ||
         give(planes, "xrGetPlaneDetectionsEXT", &fakeGetPlaneDetections) ||
         give(planes, "xrGetPlanePolygonBufferEXT", &fakeGetPlanePolygonBuffer))
+        return XR_SUCCESS;
+    const char* entity = XR_FB_SPATIAL_ENTITY_EXTENSION_NAME;
+    const char* storage = XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME;
+    const char* query = XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME;
+    if (give(entity, "xrCreateSpatialAnchorFB", &fakeCreateSpatialAnchor) ||
+        give(entity, "xrGetSpaceComponentStatusFB", &fakeGetSpaceComponentStatus) ||
+        give(entity, "xrSetSpaceComponentStatusFB", &fakeSetSpaceComponentStatus) ||
+        give(storage, "xrSaveSpaceFB", &fakeSaveSpace) || give(storage, "xrEraseSpaceFB", &fakeEraseSpace) ||
+        give(query, "xrQuerySpacesFB", &fakeQuerySpaces) ||
+        give(query, "xrRetrieveSpaceQueryResultsFB", &fakeRetrieveSpaceQueryResults))
         return XR_SUCCESS;
     const char* real = XR_FB_PASSTHROUGH_EXTENSION_NAME;
     if (give(real, "xrCreatePassthroughFB", &fakeCreatePassthrough) ||

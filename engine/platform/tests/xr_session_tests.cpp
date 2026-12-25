@@ -906,6 +906,161 @@ TEST_CASE("xr session: showing the real world by a blend mode, else by the passt
     }
 }
 
+TEST_CASE("xr session: anchors as XR_FB_spatial_entity keeps them") {
+    Fake fake;
+    fake.runtime.extension("XR_FB_spatial_entity", 1);
+    fake.runtime.extension("XR_FB_spatial_entity_storage", 1);
+    fake.runtime.extension("XR_FB_spatial_entity_query", 1);
+    xr::SessionOptions options = fake.options();
+    options.anchors = true;
+    xr::Session session;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            session.poll();
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            REQUIRE(frame.end().ok());
+        }
+    };
+    using Kind = anchors::Request::Kind;
+    using State = anchors::State;
+    const auto ask = [&](Kind kind, const char* name, const std::string& id = {}) {
+        anchors::Request r;
+        r.kind = kind;
+        r.name = name;
+        r.position = {0.25f, 1.0f, -0.5f};
+        r.id = id;
+        return session.anchor_request(r);
+    };
+    const auto of = [&](const char* name) {
+        const anchors::SetPtr set = session.anchors();
+        const anchors::Anchor* a = set ? set->find(name) : nullptr;
+        REQUIRE(a);
+        return *a;
+    };
+
+    SUBCASE("made, saved, found by its id in another session, and removed") {
+        fake.start(session, options);
+        frames(1);
+        CHECK(!session.anchors());  // nothing was asked of the headset
+        CHECK(fake.runtime.calls("xrCreateSpatialAnchorFB") == 0);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(near(of("door").position, {0.25f, 1.0f, -0.5f}));
+        CHECK(of("door").saved.empty());
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        CHECK(id.size() == 32);
+        CHECK(of("door").error.empty());
+        fake.runtime.set("anchorShift", 10);  // the tracking corrected itself
+        frames(1);
+        CHECK(near(of("door").position, {0.35f, 1.0f, -0.5f}));
+        fake.runtime.set("anchorsUnseen", 1);
+        frames(1);
+        CHECK(of("door").state == State::Lost);
+        CHECK(near(of("door").position, {0.35f, 1.0f, -0.5f}));  // where it was last seen
+        fake.runtime.set("anchorsUnseen", 0);
+        fake.runtime.set("anchorShift", 0);
+        session.close();
+
+        fake.start(session, options);
+        frames(1);
+        CHECK(!session.anchors());
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(of("door").saved == id);
+        CHECK(near(of("door").position, {0.25f, 1.0f, -0.5f}));
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(session.anchors()->anchors.empty());
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("an anchor that is not loaded is erased through a query, and a bad id is not found") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        session.close();
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", "not an id"));
+        frames(2);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("a runtime that refuses says so on the anchor") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(1);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "only a tracked anchor"));
+        fake.runtime.set("anchorRefused", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "xrCreateSpatialAnchorFB"));
+        fake.runtime.set("anchorRefused", 0);
+        fake.runtime.set("anchorSaveRefused", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(of("door").saved.empty());
+        CHECK(contains(of("door").error, "xrSaveSpaceFB"));
+        session.close();
+    }
+    SUBCASE("a place that is no number is not taken, and an answer for a replaced anchor is dropped") {
+        fake.start(session, options);
+        frames(1);
+        fake.runtime.set("badAnchor", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        REQUIRE(ask(Kind::Create, "door"));  // the first one's answer finds another anchor there
+        frames(3);
+        CHECK(of("door").state == State::Pending);
+        CHECK(fake.runtime.calls("xrCreateSpatialAnchorFB") == 2);
+        session.close();
+    }
+    SUBCASE("a session lost with anchors leaves no handle behind") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        fake.runtime.act("lossPending", 0);
+        session.poll();
+        session.close();
+    }
+    SUBCASE("a headset that keeps no anchors refuses the request") {
+        fake.runtime.set("anchors", 0);
+        fake.start(session, options);
+        frames(1);
+        CHECK(!ask(Kind::Create, "door"));
+        CHECK(!session.anchors());
+        session.close();
+    }
+    SUBCASE("a game without the setting never asks") {
+        options.anchors = false;
+        fake.start(session, options);
+        frames(1);
+        CHECK(!ask(Kind::Create, "door"));
+        session.close();
+    }
+}
+
 TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
     Fake fake;
     fake.runtime.extension("XR_EXT_plane_detection", 1);

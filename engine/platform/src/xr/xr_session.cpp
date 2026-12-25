@@ -18,6 +18,7 @@
 #include "xr/xr_input.h"
 #include "xr/xr_passthrough.h"
 #include "xr/xr_performance.h"
+#include "xr/xr_anchors_fb.h"
 #include "xr/xr_planes.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
@@ -251,6 +252,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     add_performance_extensions(request.optional);
     add_passthrough_extensions(request.optional);
     add_plane_extensions(request.optional);
+    add_anchor_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -366,6 +368,7 @@ public:
         data.shouldRender = frame_.shouldRender != 0;
         if (!locate(data)) return false;  // the session went away
         planes_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
+        anchors_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
         serial = serial_;
         return true;
     }
@@ -396,6 +399,8 @@ public:
     void set_passthrough(bool on) override { seeThrough_ = on; }
     void set_room_wanted(bool on) override { planes_.want(on); }
     room::RoomPtr room() const override { return planes_.room(); }
+    bool anchor_request(const anchors::Request& request) override { return anchors_.request(request); }
+    anchors::SetPtr anchors() const override { return anchors_.set(); }
 
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
@@ -448,6 +453,7 @@ private:
         apply_performance(*rt_, session_, options, info_);
         passthrough_.create(*rt_, system->id, info_);
         planes_.create(*rt_, system->id);
+        anchors_.create(*rt_, system->id, options.anchors);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -511,6 +517,8 @@ private:
                 query_bounds(*rt_, session_, spaceTypes_, info_);
                 publish();
             }
+        } else if (session_ != XrSession{}) {
+            anchors_.handle(*rt_, session_, buffer);
         }
     }
 
@@ -641,6 +649,7 @@ private:
                 input_.destroy(*rt_);
                 passthrough_.destroy(*rt_);
                 planes_.destroy(*rt_);
+                anchors_.destroy(*rt_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -718,6 +727,7 @@ private:
     SessionInput input_;
     SessionPassthrough passthrough_;
     SessionPlanes planes_;
+    SessionAnchors anchors_;
     bool seeThrough_ = false;  // of the frame being drawn
 };
 

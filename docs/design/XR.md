@@ -532,3 +532,14 @@ no state of its own that the simulation depends on: an entity says which piece a
 meshes of `MeshStore`, which no snapshot holds; `Engine::Impl::roomMeshes` says which piece each was made from, and the
 next step makes a stale one again. The entities are `streamedProxy`, as a streamed cell's: no save, scene file or
 network message holds them.
+
+## Anchors
+
+`fa::anchors` (`fa/platform/anchors.h`) splits them in two: the set a device keeps, which is simulation input
+(`Input::on_xr_anchors`, recorded whole when it changes), and the requests the game makes, which are output (drained at
+the end of a frame, not in a resimulation; a replay drops them). `from_json` checks what a page or a recording sends.
+
+The real keepers are `SessionAnchors` (`xr_anchors_fb.cpp`: `XR_FB_spatial_entity`, `_storage` and `_query`) and the
+page of a browser. In OpenXR every step answers with a later event: an anchor is created or queried by uuid, a
+component is switched on (locatable after a load, storable before a save), and a late answer for an anchor that was
+removed or replaced since is told apart by a serial and dropped, its space destroyed and what it saved erased.

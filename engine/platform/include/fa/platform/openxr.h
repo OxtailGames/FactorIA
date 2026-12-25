@@ -786,6 +786,181 @@ using PFN_xrGetPlanePolygonBufferEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEX
                                                                XrPlaneDetectorPolygonBufferEXT*);
 
 // ---------------------------------------------------------------------------
+// XR_FB_spatial_entity, XR_FB_spatial_entity_storage and XR_FB_spatial_entity_query: anchors a headset keeps.
+// ---------------------------------------------------------------------------
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_EXTENSION_NAME = "XR_FB_spatial_entity";
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME = "XR_FB_spatial_entity_storage";
+inline constexpr const char* XR_FB_SPATIAL_ENTITY_QUERY_EXTENSION_NAME = "XR_FB_spatial_entity_query";
+
+inline constexpr XrStructureType XR_TYPE_SPACE_COMPONENT_STATUS_FB = static_cast<XrStructureType>(1000113001);
+inline constexpr XrStructureType XR_TYPE_SPATIAL_ANCHOR_CREATE_INFO_FB = static_cast<XrStructureType>(1000113003);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_SPATIAL_ENTITY_PROPERTIES_FB = static_cast<XrStructureType>(1000113004);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPATIAL_ANCHOR_CREATE_COMPLETE_FB =
+    static_cast<XrStructureType>(1000113005);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_SET_STATUS_COMPLETE_FB =
+    static_cast<XrStructureType>(1000113006);
+inline constexpr XrStructureType XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB = static_cast<XrStructureType>(1000113007);
+inline constexpr XrStructureType XR_TYPE_SPACE_QUERY_INFO_FB = static_cast<XrStructureType>(1000156001);
+inline constexpr XrStructureType XR_TYPE_SPACE_QUERY_RESULTS_FB = static_cast<XrStructureType>(1000156002);
+inline constexpr XrStructureType XR_TYPE_SPACE_UUID_FILTER_INFO_FB = static_cast<XrStructureType>(1000156054);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB =
+    static_cast<XrStructureType>(1000156103);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB =
+    static_cast<XrStructureType>(1000156104);
+inline constexpr XrStructureType XR_TYPE_SPACE_SAVE_INFO_FB = static_cast<XrStructureType>(1000158000);
+inline constexpr XrStructureType XR_TYPE_SPACE_ERASE_INFO_FB = static_cast<XrStructureType>(1000158001);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_SAVE_COMPLETE_FB = static_cast<XrStructureType>(1000158106);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_ERASE_COMPLETE_FB = static_cast<XrStructureType>(1000158107);
+inline constexpr XrResult XR_ERROR_SPACE_COMPONENT_STATUS_ALREADY_SET_FB = static_cast<XrResult>(-1000113003);
+
+using XrAsyncRequestIdFB = std::uint64_t;
+inline constexpr std::size_t XR_UUID_SIZE = 16;
+struct XrUuidEXT {
+    std::uint8_t data[XR_UUID_SIZE];
+};
+
+enum XrSpaceComponentTypeFB : std::int32_t {
+    XR_SPACE_COMPONENT_TYPE_LOCATABLE_FB = 0,
+    XR_SPACE_COMPONENT_TYPE_STORABLE_FB = 1,
+};
+enum XrSpaceStorageLocationFB : std::int32_t { XR_SPACE_STORAGE_LOCATION_LOCAL_FB = 1 };
+enum XrSpacePersistenceModeFB : std::int32_t { XR_SPACE_PERSISTENCE_MODE_INDEFINITE_FB = 1 };
+enum XrSpaceQueryActionFB : std::int32_t { XR_SPACE_QUERY_ACTION_LOAD_FB = 0 };
+
+struct XrSystemSpatialEntityPropertiesFB {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrBool32 supportsSpatialEntity;
+};
+struct XrSpatialAnchorCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrPosef poseInSpace;
+    XrTime time;
+};
+struct XrSpaceComponentStatusSetInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpaceComponentTypeFB componentType;
+    XrBool32 enabled;
+    XrDuration timeout;
+};
+struct XrSpaceComponentStatusFB {
+    XrStructureType type;
+    void* next;
+    XrBool32 enabled;
+    XrBool32 changePending;
+};
+struct XrEventDataSpatialAnchorCreateCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+};
+struct XrEventDataSpaceSetStatusCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceComponentTypeFB componentType;
+    XrBool32 enabled;
+};
+struct XrSpaceSaveInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrSpaceStorageLocationFB location;
+    XrSpacePersistenceModeFB persistenceMode;
+};
+struct XrSpaceEraseInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrSpaceStorageLocationFB location;
+};
+struct XrEventDataSpaceSaveCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceStorageLocationFB location;
+};
+struct XrEventDataSpaceEraseCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+    XrSpace space;
+    XrUuidEXT uuid;
+    XrSpaceStorageLocationFB location;
+};
+struct XrSpaceQueryInfoBaseHeaderFB {
+    XrStructureType type;
+    const void* next;
+};
+struct XrSpaceFilterInfoBaseHeaderFB {
+    XrStructureType type;
+    const void* next;
+};
+struct XrSpaceUuidFilterInfoFB {
+    XrStructureType type;
+    const void* next;
+    std::uint32_t uuidCount;
+    XrUuidEXT* uuids;
+};
+struct XrSpaceQueryInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrSpaceQueryActionFB queryAction;
+    std::uint32_t maxResultCount;
+    XrDuration timeout;
+    const XrSpaceFilterInfoBaseHeaderFB* filter;
+    const XrSpaceFilterInfoBaseHeaderFB* excludeFilter;
+};
+struct XrSpaceQueryResultFB {
+    XrSpace space;
+    XrUuidEXT uuid;
+};
+struct XrSpaceQueryResultsFB {
+    XrStructureType type;
+    void* next;
+    std::uint32_t resultCapacityInput;
+    std::uint32_t resultCountOutput;
+    XrSpaceQueryResultFB* results;
+};
+struct XrEventDataSpaceQueryResultsAvailableFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+};
+struct XrEventDataSpaceQueryCompleteFB {
+    XrStructureType type;
+    const void* next;
+    XrAsyncRequestIdFB requestId;
+    XrResult result;
+};
+
+using PFN_xrCreateSpatialAnchorFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpatialAnchorCreateInfoFB*,
+                                                            XrAsyncRequestIdFB*);
+using PFN_xrGetSpaceComponentStatusFB = XrResult(FA_XRAPI_PTR*)(XrSpace, XrSpaceComponentTypeFB,
+                                                                XrSpaceComponentStatusFB*);
+using PFN_xrSetSpaceComponentStatusFB = XrResult(FA_XRAPI_PTR*)(XrSpace, const XrSpaceComponentStatusSetInfoFB*,
+                                                                XrAsyncRequestIdFB*);
+using PFN_xrSaveSpaceFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceSaveInfoFB*, XrAsyncRequestIdFB*);
+using PFN_xrEraseSpaceFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceEraseInfoFB*, XrAsyncRequestIdFB*);
+using PFN_xrQuerySpacesFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrSpaceQueryInfoBaseHeaderFB*,
+                                                    XrAsyncRequestIdFB*);
+using PFN_xrRetrieveSpaceQueryResultsFB = XrResult(FA_XRAPI_PTR*)(XrSession, XrAsyncRequestIdFB,
+                                                                  XrSpaceQueryResultsFB*);
+
+// ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
 namespace layout {
@@ -865,6 +1040,22 @@ FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
 FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
 FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
 FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrSystemSpatialEntityPropertiesFB, 24, 12);
+FA_XR_SIZE(XrSpatialAnchorCreateInfoFB, 64, 56);
+FA_XR_SIZE(XrSpaceComponentStatusSetInfoFB, 32, 24);
+FA_XR_SIZE(XrSpaceComponentStatusFB, 24, 16);
+FA_XR_SIZE(XrEventDataSpatialAnchorCreateCompleteFB, 56, 48);
+FA_XR_SIZE(XrEventDataSpaceSetStatusCompleteFB, 64, 56);
+FA_XR_SIZE(XrSpaceSaveInfoFB, 32, 24);
+FA_XR_SIZE(XrSpaceEraseInfoFB, 32, 24);
+FA_XR_SIZE(XrEventDataSpaceSaveCompleteFB, 64, 56);
+FA_XR_SIZE(XrEventDataSpaceEraseCompleteFB, 64, 56);
+FA_XR_SIZE(XrSpaceUuidFilterInfoFB, 32, 16);
+FA_XR_SIZE(XrSpaceQueryInfoFB, 48, 32);
+FA_XR_SIZE(XrSpaceQueryResultFB, 24, 24);
+FA_XR_SIZE(XrSpaceQueryResultsFB, 32, 20);
+FA_XR_SIZE(XrEventDataSpaceQueryResultsAvailableFB, 24, 16);
+FA_XR_SIZE(XrEventDataSpaceQueryCompleteFB, 32, 24);
 FA_XR_SIZE(XrSystemPlaneDetectionPropertiesEXT, 24, 16);
 FA_XR_SIZE(XrPlaneDetectorCreateInfoEXT, 24, 16);
 FA_XR_SIZE(XrPlaneDetectorBeginInfoEXT, 112, 88);

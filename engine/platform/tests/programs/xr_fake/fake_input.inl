@@ -522,6 +522,11 @@ void fill_system_chain(void* next) {
             if (g.enabled.count("XR_FB_passthrough") == 0) violation("chain_without_extension:passthrough");
             cameras->supportsPassthrough = option("passthroughCameras", 1) != 0 ? 1 : 0;
             next = const_cast<void*>(cameras->next);
+        } else if (type == XR_TYPE_SYSTEM_SPATIAL_ENTITY_PROPERTIES_FB) {
+            auto* kept = static_cast<XrSystemSpatialEntityPropertiesFB*>(next);
+            if (g.enabled.count("XR_FB_spatial_entity") == 0) violation("chain_without_extension:anchors");
+            kept->supportsSpatialEntity = option("anchors", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(kept->next);
         } else if (type == XR_TYPE_SYSTEM_PLANE_DETECTION_PROPERTIES_EXT) {
             auto* planes = static_cast<XrSystemPlaneDetectionPropertiesEXT*>(next);
             if (g.enabled.count("XR_EXT_plane_detection") == 0) violation("chain_without_extension:planes");
