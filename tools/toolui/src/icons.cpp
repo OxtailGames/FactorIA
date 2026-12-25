@@ -26,11 +26,9 @@ constexpr std::array<IconData, kIconCount> kIcons = {{
     {"pause", "M5.5 3.5 L5.5 12.5 M10.5 3.5 L10.5 12.5"},
     {"stop", "R 3.8 3.8 8.4 8.4 1.2"},
     {"step", "M3.5 3.5 L9.5 8 L3.5 12.5 Z M12.5 3.5 L12.5 12.5"},
-    {"save",
-     "M2.5 4 Q2.5 2.5 4 2.5 L11 2.5 L13.5 5 L13.5 12 Q13.5 13.5 12 13.5 L4 13.5 Q2.5 13.5 2.5 12 Z "
-     "M5 2.5 L5 5.8 L10 5.8 L10 2.5 M4.8 13.5 L4.8 9.5 L11.2 9.5 L11.2 13.5"},
-    {"folder",
-     "M2 4.5 Q2 3 3.5 3 L6 3 L7.8 5 L12.5 5 Q14 5 14 6.5 L14 11.5 Q14 13 12.5 13 L3.5 13 Q2 13 2 11.5 Z"},
+    {"save", "M2.5 4 Q2.5 2.5 4 2.5 L11 2.5 L13.5 5 L13.5 12 Q13.5 13.5 12 13.5 L4 13.5 Q2.5 13.5 2.5 12 Z "
+             "M5 2.5 L5 5.8 L10 5.8 L10 2.5 M4.8 13.5 L4.8 9.5 L11.2 9.5 L11.2 13.5"},
+    {"folder", "M2 4.5 Q2 3 3.5 3 L6 3 L7.8 5 L12.5 5 Q14 5 14 6.5 L14 11.5 Q14 13 12.5 13 L3.5 13 Q2 13 2 11.5 Z"},
     {"folder-open", "M2 12.5 L2 3.5 L6 3.5 L7.8 5.5 L12.2 5.5 L12.2 7.5 M2 12.5 L4.5 7.5 L14.4 7.5 L12 12.5 Z"},
     {"file", "M3.5 2 L9.5 2 L12.5 5 L12.5 14 L3.5 14 Z M9.5 2 L9.5 5 L12.5 5"},
     {"file-new", "M3.5 2 L9.5 2 L12.5 5 L12.5 14 L3.5 14 Z M9.5 2 L9.5 5 L12.5 5 M5.8 9.5 L10.2 9.5 M8 7.3 L8 11.7"},
@@ -40,13 +38,11 @@ constexpr std::array<IconData, kIconCount> kIcons = {{
     {"add", "M8 3 L8 13 M3 8 L13 8"},
     {"remove", "M3 8 L13 8"},
     {"close", "M4 4 L12 12 M12 4 L4 12"},
-    {"delete",
-     "M2.5 4.5 L13.5 4.5 M6 4.5 L6 2.5 L10 2.5 L10 4.5 M4 4.5 L4.8 13.5 L11.2 13.5 L12 4.5 "
-     "M6.5 7 L6.8 11 M9.5 7 L9.2 11"},
+    {"delete", "M2.5 4.5 L13.5 4.5 M6 4.5 L6 2.5 L10 2.5 L10 4.5 M4 4.5 L4.8 13.5 L11.2 13.5 L12 4.5 "
+               "M6.5 7 L6.8 11 M9.5 7 L9.2 11"},
     {"copy", "R 5.5 5.5 8 8 1.5 M10.5 3.5 Q10.5 2.5 9.5 2.5 L3.5 2.5 Q2.5 2.5 2.5 3.5 L2.5 9.5 Q2.5 10.5 3.5 10.5"},
-    {"duplicate",
-     "R 5.5 5.5 8 8 1.5 M10.5 3.5 Q10.5 2.5 9.5 2.5 L3.5 2.5 Q2.5 2.5 2.5 3.5 L2.5 9.5 Q2.5 10.5 3.5 10.5 "
-     "M9.5 7.5 L9.5 11.5 M7.5 9.5 L11.5 9.5"},
+    {"duplicate", "R 5.5 5.5 8 8 1.5 M10.5 3.5 Q10.5 2.5 9.5 2.5 L3.5 2.5 Q2.5 2.5 2.5 3.5 L2.5 9.5 Q2.5 10.5 3.5 10.5 "
+                  "M9.5 7.5 L9.5 11.5 M7.5 9.5 L11.5 9.5"},
     {"paste", "M5.5 3 L3.5 3 L3.5 14 L12.5 14 L12.5 3 L10.5 3 R 5.8 2 4.4 2.6 0.8 M6 8 L10 8 M6 11 L10 11"},
     {"cut", "O 4 4.5 2 O 4 11.5 2 M5.8 5.6 L14 11.5 M5.8 10.4 L14 4.5"},
     {"settings", "G 8 8 6.6 5 8 O 8 8 2.2"},
@@ -70,12 +66,10 @@ constexpr std::array<IconData, kIconCount> kIcons = {{
     {"script", "M5.5 4.5 L2 8 L5.5 11.5 M10.5 4.5 L14 8 L10.5 11.5 M9.2 3 L6.8 13"},
     {"scene", "M8 1.5 L14.5 4.8 L8 8.1 L1.5 4.8 Z M1.5 8 L8 11.3 L14.5 8 M1.5 11.2 L8 14.5 L14.5 11.2"},
     {"camera", "R 1.5 4 9 8 1.5 M10.5 7 L14.5 4.5 L14.5 11.5 L10.5 9"},
-    {"light",
-     "M6 11.2 L6 10 C2.2 7.8 3 2 8 2 C13 2 13.8 7.8 10 10 L10 11.2 Z M6.5 13.8 L9.5 13.8"},
+    {"light", "M6 11.2 L6 10 C2.2 7.8 3 2 8 2 C13 2 13.8 7.8 10 10 L10 11.2 Z M6.5 13.8 L9.5 13.8"},
     {"entity", "O 8 8 5.5 D 8 8 1.8"},
-    {"move",
-     "M8 1.5 L8 14.5 M1.5 8 L14.5 8 M6 3.5 L8 1.5 L10 3.5 M6 12.5 L8 14.5 L10 12.5 M3.5 6 L1.5 8 L3.5 10 "
-     "M12.5 6 L14.5 8 L12.5 10"},
+    {"move", "M8 1.5 L8 14.5 M1.5 8 L14.5 8 M6 3.5 L8 1.5 L10 3.5 M6 12.5 L8 14.5 L10 12.5 M3.5 6 L1.5 8 L3.5 10 "
+             "M12.5 6 L14.5 8 L12.5 10"},
     {"rotate", "A 8 8 5.5 -60 240 M2.6 2.5 L5.2 3.2 L4.5 5.9"},
     {"scale", "R 2 8 6 6 0.8 M7 9 L13.5 2.5 M9 2.5 L13.5 2.5 L13.5 7"},
     {"select", "M3.5 2.5 L13 7.2 L8.8 8.8 L7.2 13 Z"},
@@ -85,9 +79,8 @@ constexpr std::array<IconData, kIconCount> kIcons = {{
      "L10.5 14 M5.5 14 L3.5 14 Q2 14 2 12.5 L2 10.5 O 8 8 2.5"},
     {"export", "M8 10 L8 2 M5 5 L8 2 L11 5 M2.5 9.5 L2.5 13.5 L13.5 13.5 L13.5 9.5"},
     {"import", "M8 2 L8 10 M5 7 L8 10 L11 7 M2.5 9.5 L2.5 13.5 L13.5 13.5 L13.5 9.5"},
-    {"link",
-     "M6.2 9.8 L9.8 6.2 M7.2 4.6 L8.6 3.2 C10 1.8 11.8 1.8 13 3 C14.2 4.2 14.2 6 12.8 7.4 L11.4 8.8 "
-     "M8.8 11.4 L7.4 12.8 C6 14.2 4.2 14.2 3 13 C1.8 11.8 1.8 10 3.2 8.6 L4.6 7.2"},
+    {"link", "M6.2 9.8 L9.8 6.2 M7.2 4.6 L8.6 3.2 C10 1.8 11.8 1.8 13 3 C14.2 4.2 14.2 6 12.8 7.4 L11.4 8.8 "
+             "M8.8 11.4 L7.4 12.8 C6 14.2 4.2 14.2 3 13 C1.8 11.8 1.8 10 3.2 8.6 L4.6 7.2"},
     {"pin", "M5 2 L11 2 M6 2 L6 6.8 L4 9.8 L12 9.8 L10 6.8 L10 2 M8 9.8 L8 14.5"},
     {"more", "D 3.5 8 1.3 D 8 8 1.3 D 12.5 8 1.3"},
     {"menu", "M2.5 4 L13.5 4 M2.5 8 L13.5 8 M2.5 12 L13.5 12"},
@@ -137,8 +130,10 @@ std::vector<Segment> segments_of(const char* at, float half) {
         for (int k = 0; k <= n; ++k) {
             const float a = (from + (to - from) * float(k) / float(n)) * kDegrees;
             const Vec2 p = c + Vec2(std::cos(a), std::sin(a)) * r;
-            if (k == 0) pen = p;
-            else line_to(p);
+            if (k == 0)
+                pen = p;
+            else
+                line_to(p);
         }
     };
     for (skip(); *at; skip()) {
@@ -204,8 +199,10 @@ std::vector<Segment> segments_of(const char* at, float half) {
                 const float offset[4] = {-0.17f, 0.17f, 0.33f, 0.67f};
                 const float a = (float(k / 4) + offset[k % 4]) * step * kDegrees;
                 const Vec2 p = c + Vec2(std::cos(a), std::sin(a)) * (k % 4 < 2 ? outer : inner);
-                if (k == 0) pen = start = p;
-                else line_to(p);
+                if (k == 0)
+                    pen = start = p;
+                else
+                    line_to(p);
             }
             line_to(start);
         }
@@ -295,9 +292,9 @@ void IconAtlas::begin_frame() {
     if (full_) clear();
 }
 
-IconSlot IconAtlas::slot(Icon icon, int pixels) {
-    if (std::size_t(icon) >= kIconCount || pixels <= 0) return {};
-    const int size = std::min(pixels, kMaxIconPixels);
+IconSlot IconAtlas::slot(Icon icon, int side) {
+    if (std::size_t(icon) >= kIconCount || side <= 0) return {};
+    const int size = std::min(side, kMaxIconPixels);
     const std::uint32_t key = std::uint32_t(icon) * 256u + std::uint32_t(size);
     const auto found = std::lower_bound(slots_.begin(), slots_.end(), key,
                                         [](const auto& entry, std::uint32_t k) { return entry.first < k; });
@@ -320,11 +317,11 @@ IconSlot IconAtlas::slot(Icon icon, int pixels) {
             row[x * 4 + 3] = coverage[std::size_t(y) * std::size_t(size) + std::size_t(x)];
         }
     }
-    IconSlot slot;
+    IconSlot made;
     const float unit = 1.0f / float(kPageSize);
-    slot.uv0 = {float(shelfX_) * unit, float(shelfY_) * unit};
-    slot.uv1 = {float(shelfX_ + size) * unit, float(shelfY_ + size) * unit};
-    slot.pixels = size;
+    made.uv0 = {float(shelfX_) * unit, float(shelfY_) * unit};
+    made.uv1 = {float(shelfX_ + size) * unit, float(shelfY_ + size) * unit};
+    made.pixels = size;
     if (dirtyBottom_ <= dirtyTop_) {
         dirtyTop_ = shelfY_;
         dirtyBottom_ = shelfY_ + size;
@@ -334,8 +331,8 @@ IconSlot IconAtlas::slot(Icon icon, int pixels) {
     }
     shelfX_ += size + 1;
     shelfHeight_ = std::max(shelfHeight_, size);
-    slots_.insert(found, {key, slot});
-    return slot;
+    slots_.insert(found, {key, made});
+    return made;
 }
 
 void IconAtlas::draw(DrawList& list, Icon icon, const Rect& box, int size, const Color& color) {

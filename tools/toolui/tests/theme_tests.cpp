@@ -106,7 +106,8 @@ TEST_CASE("theme: JSON round trips and overrides only what it says") {
         CHECK(theme_to_json(back.value()) == theme_to_json(theme));
     }
     ThemeState state;
-    REQUIRE(state.load_json(R"({"base":"dark","name":"mine","colors":{"surface":"#102030","shadow":"#00000080"},
+    REQUIRE(state
+                .load_json(R"({"base":"dark","name":"mine","colors":{"surface":"#102030","shadow":"#00000080"},
                                 "fonts":{"body":14},"spaces":{"x8":9},"radii":{"large":10},"iconSize":20})")
                 .ok());
     const Theme& t = state.current();

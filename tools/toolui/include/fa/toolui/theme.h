@@ -97,8 +97,8 @@ public:
     const Theme& current() const { return dark() ? dark_ : light_; }
     bool dark() const { return followSystem_ ? systemDark_ : chosenDark_; }
     void set_follow_system(bool follow);
-    void set_system_dark(bool dark);
-    void set_dark(bool dark);  // the choice when not following the system
+    void set_system_dark(bool on);
+    void set_dark(bool on);  // the choice when not following the system
     // Reads a theme (theme_from_json) into the dark or the light slot, as its "base" says. On an error the themes stay
     // as they were. `source` names the file in the error.
     Result<void> load_json(std::string_view text, std::string_view source = "<theme>");

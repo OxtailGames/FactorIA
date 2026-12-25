@@ -9,7 +9,7 @@ if(TARGET fa_test_toolui)
     # fa_toolui_gallery: everything the helpers draw, dark and light at 1x and 2x, as PNG files (tests/programs/). It
     # reads the picture back with the painter's private headers, as the renderer's own tests do.
     add_executable(fa_toolui_gallery tests/programs/gallery.cpp)
-    target_link_libraries(fa_toolui_gallery PRIVATE fa_toolui fa_render fa_platform fa_core)
+    target_link_libraries(fa_toolui_gallery PRIVATE fa_toolui fa_render fa_platform fa_core fa_warnings)
     target_include_directories(fa_toolui_gallery PRIVATE "${PROJECT_SOURCE_DIR}/engine/render/src")
     add_test(NAME toolui_gallery
         COMMAND fa_toolui_gallery "${PROJECT_BINARY_DIR}/toolui_gallery"

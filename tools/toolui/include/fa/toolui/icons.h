@@ -16,15 +16,64 @@
 namespace fa::toolui {
 
 enum class Icon : std::uint8_t {
-    Play, Pause, Stop, Step,
-    Save, Folder, FolderOpen, File, FileNew,
-    Undo, Redo, Search, Add, Remove, Close, Delete, Copy, Duplicate, Paste, Cut,
-    Settings, Refresh, Check, Warning, Error, Info, Help,
-    Eye, EyeOff, Lock, Unlock,
-    ChevronRight, ChevronDown, ChevronUp, ChevronLeft,
-    Image, Sound, Model, Script, Scene, Camera, Light, Entity,
-    Move, Rotate, Scale, Select, Grid,
-    Screenshot, Export, Import, Link, Pin, More, Menu, Filter, Console, Assistant,
+    Play,
+    Pause,
+    Stop,
+    Step,
+    Save,
+    Folder,
+    FolderOpen,
+    File,
+    FileNew,
+    Undo,
+    Redo,
+    Search,
+    Add,
+    Remove,
+    Close,
+    Delete,
+    Copy,
+    Duplicate,
+    Paste,
+    Cut,
+    Settings,
+    Refresh,
+    Check,
+    Warning,
+    Error,
+    Info,
+    Help,
+    Eye,
+    EyeOff,
+    Lock,
+    Unlock,
+    ChevronRight,
+    ChevronDown,
+    ChevronUp,
+    ChevronLeft,
+    Image,
+    Sound,
+    Model,
+    Script,
+    Scene,
+    Camera,
+    Light,
+    Entity,
+    Move,
+    Rotate,
+    Scale,
+    Select,
+    Grid,
+    Screenshot,
+    Export,
+    Import,
+    Link,
+    Pin,
+    More,
+    Menu,
+    Filter,
+    Console,
+    Assistant,
     Count
 };
 inline constexpr std::size_t kIconCount = std::size_t(Icon::Count);
@@ -61,14 +110,14 @@ public:
     // The graphics context is gone and the texture with it: create() again. The icons stay rasterized.
     void device_lost();
     // The view the atlas is drawn with, for a user that owns the texture itself (tests).
-    void attach(std::uint32_t view) { view_ = view; }
+    void attach(std::uint32_t viewId) { view_ = viewId; }
     std::uint32_t view() const { return view_; }
     WhiteTexel white() const;
 
     // Empties the page when an icon found no room since the last call (never in the middle of a frame).
     void begin_frame();
-    // The icon at `pixels` x `pixels`, rasterized the first time it is asked for.
-    IconSlot slot(Icon icon, int pixels);
+    // The icon at `side` x `side` pixels, rasterized the first time it is asked for.
+    IconSlot slot(Icon icon, int side);
     // The icon centred in `box` (framebuffer pixels), `size` pixels wide, on whole pixels.
     void draw(DrawList& list, Icon icon, const Rect& box, int size, const Color& color);
 

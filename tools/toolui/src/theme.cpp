@@ -12,10 +12,9 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, kColorRoles> kRoleNames = {
-    "surface", "sunken",       "raised",     "hover", "pressed", "line",   "lineStrong",
-    "text",    "textDim",      "textOff",    "selected", "selectedLine", "onSelected",
-    "play",    "onPlay",       "danger",     "ok",    "focus",   "shadow", "checkerA",
-    "checkerB"};
+    "surface", "sunken",  "raised",  "hover",    "pressed",      "line",       "lineStrong",
+    "text",    "textDim", "textOff", "selected", "selectedLine", "onSelected", "play",
+    "onPlay",  "danger",  "ok",      "focus",    "shadow",       "checkerA",   "checkerB"};
 static_assert(!kRoleNames.back().empty(), "one name per colour role");
 
 constexpr std::array<std::string_view, 5> kFontKeys = {"small", "body", "strong", "title", "display"};
@@ -36,9 +35,7 @@ Theme built_in(const char* name, bool dark, const std::array<Rgb, kColorRoles>& 
 }
 
 float linear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
-float luminance(const Color& c) {
-    return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b);
-}
+float luminance(const Color& c) { return 0.2126f * linear(c.r) + 0.7152f * linear(c.g) + 0.0722f * linear(c.b); }
 // `top` as it looks on the opaque colour `under`.
 Color over(const Color& top, const Color& under) {
     const float a = std::clamp(top.a, 0.0f, 1.0f);
@@ -87,9 +84,12 @@ std::string pointer_token(const std::string& key) {
     std::string out;
     for (const char c : key) {
         if (out.size() >= 64) return out + "...";
-        if (c == '~') out += "~0";
-        else if (c == '/') out += "~1";
-        else out += c;
+        if (c == '~')
+            out += "~0";
+        else if (c == '/')
+            out += "~1";
+        else
+            out += c;
     }
     return out;
 }
@@ -141,52 +141,52 @@ std::optional<ColorRole> role_from_name(std::string_view name) {
 Theme Theme::graphite() {
     // In the order of ColorRole.
     return built_in("graphite", true,
-                    {{{0x1d1e20},          // surface
-                      {0x161719},          // sunken
-                      {0x27292c},          // raised
-                      {0x2f3135},          // hover
-                      {0x383b40},          // pressed
-                      {0x34363a},          // line
-                      {0x4a4d52},          // lineStrong
-                      {0xe4e5e7},          // text
-                      {0x9ea1a7},          // textDim
-                      {0x66696e},          // textOff
-                      {0xe5a53b},          // selected
-                      {0xe5a53b},          // selectedLine
-                      {0x17130a},          // onSelected
-                      {0xe4e5e7},          // play
-                      {0x17181a},          // onPlay
-                      {0xf07c71},          // danger
-                      {0x74c483},          // ok
-                      {0xcfd3d9},          // focus
-                      {0x000000, 0.45f},   // shadow
-                      {0x2a2b2e},          // checkerA
-                      {0x222326}}});       // checkerB
+                    {{{0x1d1e20},         // surface
+                      {0x161719},         // sunken
+                      {0x27292c},         // raised
+                      {0x2f3135},         // hover
+                      {0x383b40},         // pressed
+                      {0x34363a},         // line
+                      {0x4a4d52},         // lineStrong
+                      {0xe4e5e7},         // text
+                      {0x9ea1a7},         // textDim
+                      {0x66696e},         // textOff
+                      {0xe5a53b},         // selected
+                      {0xe5a53b},         // selectedLine
+                      {0x17130a},         // onSelected
+                      {0xe4e5e7},         // play
+                      {0x17181a},         // onPlay
+                      {0xf07c71},         // danger
+                      {0x74c483},         // ok
+                      {0xcfd3d9},         // focus
+                      {0x000000, 0.45f},  // shadow
+                      {0x2a2b2e},         // checkerA
+                      {0x222326}}});      // checkerB
 }
 
 Theme Theme::light() {
     return built_in("light", false,
-                    {{{0xf4f4f5},          // surface
-                      {0xffffff},          // sunken
-                      {0xffffff},          // raised
-                      {0xe8e9eb},          // hover
-                      {0xdcdee1},          // pressed
-                      {0xd8dadd},          // line
-                      {0xb9bcc1},          // lineStrong
-                      {0x1b1c1f},          // text
-                      {0x585c64},          // textDim
-                      {0x989ca3},          // textOff
-                      {0xf2b84b},          // selected
-                      {0x8f5a00},          // selectedLine
-                      {0x1b1c1f},          // onSelected
-                      {0x1b1c1f},          // play
-                      {0xf4f4f5},          // onPlay
-                      {0xa81f18},          // danger
-                      {0x1f6b2c},          // ok
-                      {0x3a3d43},          // focus
-                      {0x000000, 0.18f},   // shadow
-                      {0xffffff},          // checkerA
-                      {0xe2e3e6}}});       // checkerB
+                    {{{0xf4f4f5},         // surface
+                      {0xffffff},         // sunken
+                      {0xffffff},         // raised
+                      {0xe8e9eb},         // hover
+                      {0xdcdee1},         // pressed
+                      {0xd8dadd},         // line
+                      {0xb9bcc1},         // lineStrong
+                      {0x1b1c1f},         // text
+                      {0x585c64},         // textDim
+                      {0x989ca3},         // textOff
+                      {0xf2b84b},         // selected
+                      {0x8f5a00},         // selectedLine
+                      {0x1b1c1f},         // onSelected
+                      {0x1b1c1f},         // play
+                      {0xf4f4f5},         // onPlay
+                      {0xa81f18},         // danger
+                      {0x1f6b2c},         // ok
+                      {0x3a3d43},         // focus
+                      {0x000000, 0.18f},  // shadow
+                      {0xffffff},         // checkerA
+                      {0xe2e3e6}}});      // checkerB
 }
 
 int px(float logical, float scale) {
@@ -227,7 +227,8 @@ std::vector<std::string> theme_problems(const Theme& theme) {
 }
 
 Result<Theme> theme_from_json(const Json& json) {
-    if (!json.is_object()) return make_error("the theme is not an object", "write {\"base\": \"dark\", \"colors\": {}}");
+    if (!json.is_object())
+        return make_error("the theme is not an object", "write {\"base\": \"dark\", \"colors\": {}}");
     constexpr std::array<std::string_view, 10> kKeys = {"base",  "name",      "colors",     "fonts",    "spaces",
                                                         "radii", "lineWidth", "focusWidth", "iconSize", "shadowBlur"};
     for (const auto& [key, value] : json.items())
@@ -236,8 +237,8 @@ Result<Theme> theme_from_json(const Json& json) {
 
     Theme theme = Theme::graphite();
     if (const auto it = json.find("base"); it != json.end()) {
-        if (!it->is_string() || (it->get_ref<const std::string&>() != "dark" &&
-                                 it->get_ref<const std::string&>() != "light"))
+        if (!it->is_string() ||
+            (it->get_ref<const std::string&>() != "dark" && it->get_ref<const std::string&>() != "light"))
             return make_error("/base: not a base theme", "write \"dark\" or \"light\"");
         if (it->get_ref<const std::string&>() == "light") theme = Theme::light();
     }
@@ -247,8 +248,7 @@ Result<Theme> theme_from_json(const Json& json) {
         theme.name = it->get<std::string>();
     }
     if (const auto it = json.find("colors"); it != json.end()) {
-        if (!it->is_object())
-            return make_error("/colors: expected an object", "write {\"surface\": \"#1d1e20\"}");
+        if (!it->is_object()) return make_error("/colors: expected an object", "write {\"surface\": \"#1d1e20\"}");
         for (const auto& [key, value] : it->items()) {
             const auto role = role_from_name(key);
             if (!role) return unknown_key("/colors", key, kRoleNames);
@@ -286,8 +286,7 @@ Json theme_to_json(const Theme& theme) {
     out["base"] = theme.dark ? "dark" : "light";
     out["name"] = theme.name;
     Json colors = Json::object();
-    for (std::size_t i = 0; i < kColorRoles; ++i)
-        colors[std::string(kRoleNames[i])] = color_text(theme.colors[i]);
+    for (std::size_t i = 0; i < kColorRoles; ++i) colors[std::string(kRoleNames[i])] = color_text(theme.colors[i]);
     out["colors"] = std::move(colors);
     const auto scale = [](const auto& keys, const auto& values) {
         Json o = Json::object();
@@ -314,15 +313,15 @@ void ThemeState::set_follow_system(bool follow) {
     changed(was);
 }
 
-void ThemeState::set_system_dark(bool dark_now) {
+void ThemeState::set_system_dark(bool on) {
     const bool was = dark();
-    systemDark_ = dark_now;
+    systemDark_ = on;
     changed(was);
 }
 
-void ThemeState::set_dark(bool dark_now) {
+void ThemeState::set_dark(bool on) {
     const bool was = dark();
-    chosenDark_ = dark_now;
+    chosenDark_ = on;
     changed(was);
 }
 
@@ -333,8 +332,7 @@ Result<void> ThemeState::load_json(std::string_view text, std::string_view sourc
     auto json = parse_json(text, source);
     if (!json) return json.error();
     auto theme = theme_from_json(json.value());
-    if (!theme)
-        return make_error(std::string(source) + ": " + theme.error().message, theme.error().hint);
+    if (!theme) return make_error(std::string(source) + ": " + theme.error().message, theme.error().hint);
     Theme& slot = theme.value().dark ? dark_ : light_;
     const bool shown = theme.value().dark == dark();
     slot = std::move(theme).value();

@@ -157,10 +157,10 @@ float display_size(int pixels, float scale) {
 
 }  // namespace
 
-void DrawList::begin(const DrawSize& size, const WhiteTexel& white) {
-    size_.width = std::clamp(size.width, 0, int(kMaxCoordinate));
-    size_.height = std::clamp(size.height, 0, int(kMaxCoordinate));
-    size_.scale = std::isfinite(size.scale) && size.scale >= 0.25f && size.scale <= 16.0f ? size.scale : 1.0f;
+void DrawList::begin(const DrawSize& window, const WhiteTexel& white) {
+    size_.width = std::clamp(window.width, 0, int(kMaxCoordinate));
+    size_.height = std::clamp(window.height, 0, int(kMaxCoordinate));
+    size_.scale = std::isfinite(window.scale) && window.scale >= 0.25f && window.scale <= 16.0f ? window.scale : 1.0f;
     white_ = white;
     layer_ = Layer::Content;
     for (LayerData& l : layers_) {
@@ -170,6 +170,8 @@ void DrawList::begin(const DrawSize& size, const WhiteTexel& white) {
         l.clips.assign(1, ClipBox{0, 0, size_.width, size_.height});
         l.lastClip = {};
         l.firstVertex = 0;
+        l.lastPage = -1;
+        l.paged.clear();
     }
     totalVertices_ = 0;
     dropped_ = 0;
@@ -213,17 +215,19 @@ bool DrawList::overlaps_clip(float x0, float y0, float x1, float y1) const {
     return !c.empty() && x1 > float(c.x0) && x0 < float(c.x1) && y1 > float(c.y0) && y0 < float(c.y1);
 }
 
-bool DrawList::reserve(std::uint32_t view, bool nearest, std::size_t vertices, std::size_t indices, Span& out) {
+bool DrawList::reserve(std::uint32_t view, bool nearest, std::size_t vertexRoom, std::size_t indexRoom, Span& out,
+                       int page) {
     LayerData& l = current();
     if (l.clips.empty() || top().empty()) return false;
-    if (vertices > kMaxCommandVertices || totalVertices_ + vertices > kMaxVertices) {
+    if (vertexRoom > kMaxCommandVertices || totalVertices_ + vertexRoom > kMaxVertices) {
         drop();
         return false;
     }
     const ClipBox& box = top();
     const float inverse = 1.0f / size_.scale;
-    if (l.commands.empty() || l.commands.back().view != view || l.commands.back().nearest != nearest ||
-        !(l.lastClip == box) || l.vertices.size() - l.firstVertex + vertices > kMaxCommandVertices) {
+    if (l.commands.empty() || l.lastPage != page || (page < 0 && l.commands.back().view != view) ||
+        l.commands.back().nearest != nearest || !(l.lastClip == box) ||
+        l.vertices.size() - l.firstVertex + vertexRoom > kMaxCommandVertices) {
         render::UiDrawCommand c;
         c.view = view;
         c.nearest = nearest;
@@ -234,16 +238,18 @@ bool DrawList::reserve(std::uint32_t view, bool nearest, std::size_t vertices, s
         c.clipMaxY = (float(box.y1) + 0.5f) * inverse;
         c.indexOffset = std::uint32_t(l.indices.size());
         c.vertexOffset = std::uint32_t(l.vertices.size());
+        if (page >= 0) l.paged.push_back({l.commands.size(), page});
         l.commands.push_back(c);
+        l.lastPage = page;
         l.lastClip = box;
         l.firstVertex = l.vertices.size();
     }
     const std::size_t v = l.vertices.size();
     const std::size_t i = l.indices.size();
-    l.vertices.resize(v + vertices);
-    l.indices.resize(i + indices);
-    l.commands.back().indexCount += std::uint32_t(indices);
-    totalVertices_ += vertices;
+    l.vertices.resize(v + vertexRoom);
+    l.indices.resize(i + indexRoom);
+    l.commands.back().indexCount += std::uint32_t(indexRoom);
+    totalVertices_ += vertexRoom;
     out.v = l.vertices.data() + v;
     out.i = l.indices.data() + i;
     out.base = std::uint16_t(v - l.firstVertex);
@@ -280,15 +286,15 @@ void DrawList::fill_path(std::span<const Vec2> inner, std::span<const Vec2> oute
         put(s, k, inner[k], uv, color);
         put(s, n + k, outer[k], uv, clear);
     }
-    std::size_t at = 0;
+    std::size_t cursor = 0;
     for (std::size_t k = 2; k < n; ++k) {
-        s.i[at++] = s.base;
-        s.i[at++] = std::uint16_t(s.base + k - 1);
-        s.i[at++] = std::uint16_t(s.base + k);
+        s.i[cursor++] = s.base;
+        s.i[cursor++] = std::uint16_t(s.base + k - 1);
+        s.i[cursor++] = std::uint16_t(s.base + k);
     }
-    for (std::size_t k = 0; k < n; ++k, at += 6) {
+    for (std::size_t k = 0; k < n; ++k, cursor += 6) {
         const std::size_t next = (k + 1) % n;
-        quad_indices(s, at, k, n + k, n + next, next);
+        quad_indices(s, cursor, k, n + k, n + next, next);
     }
 }
 
@@ -305,18 +311,18 @@ void DrawList::ring(std::span<const std::span<const Vec2>> paths, std::span<cons
     const Vec2 uv(white_.u, white_.v);
     for (std::size_t p = 0; p < count; ++p)
         for (std::size_t k = 0; k < n; ++k) put(s, p * n + k, paths[p][k], uv, colors[p]);
-    std::size_t at = 0;
+    std::size_t cursor = 0;
     if (fillFirst) {
         for (std::size_t k = 2; k < n; ++k) {
-            s.i[at++] = s.base;
-            s.i[at++] = std::uint16_t(s.base + k - 1);
-            s.i[at++] = std::uint16_t(s.base + k);
+            s.i[cursor++] = s.base;
+            s.i[cursor++] = std::uint16_t(s.base + k - 1);
+            s.i[cursor++] = std::uint16_t(s.base + k);
         }
     }
     for (std::size_t p = 0; p + 1 < count; ++p) {
-        for (std::size_t k = 0; k < n; ++k, at += 6) {
+        for (std::size_t k = 0; k < n; ++k, cursor += 6) {
             const std::size_t next = (k + 1) % n;
-            quad_indices(s, at, p * n + k, (p + 1) * n + k, (p + 1) * n + next, p * n + next);
+            quad_indices(s, cursor, p * n + k, (p + 1) * n + k, (p + 1) * n + next, p * n + next);
         }
     }
 }
@@ -531,8 +537,7 @@ void DrawList::stroke(std::vector<Vec2>& points, std::uint32_t color, float widt
         for (std::size_t k = 0; k <= n; ++k) {
             const Vec2 p = points[k % n];
             sectionPoints_.push_back(p);
-            sectionAcross_.push_back(
-                miter(normal_of(points[(k + n - 1) % n], p), normal_of(p, points[(k + 1) % n])));
+            sectionAcross_.push_back(miter(normal_of(points[(k + n - 1) % n], p), normal_of(p, points[(k + 1) % n])));
         }
     } else {
         const auto end_fringe = [](Vec2 a, Vec2 b) {  // half a pixel along a->b, or half the segment if shorter
@@ -572,10 +577,10 @@ void DrawList::stroke_run(std::size_t first, std::size_t count, std::uint32_t co
     const std::uint32_t clear = color & 0x00FFFFFFu;
     const std::size_t sections = sectionPoints_.size();
     for (std::size_t k = 0; k < count; ++k) {
-        const std::size_t at = first + k;
-        const bool inked = closed || (at != 0 && at + 1 != sections);
-        const Vec2 p = sectionPoints_[at];
-        const Vec2 m = sectionAcross_[at];
+        const std::size_t section = first + k;
+        const bool inked = closed || (section != 0 && section + 1 != sections);
+        const Vec2 p = sectionPoints_[section];
+        const Vec2 m = sectionAcross_[section];
         put(s, k * 4 + 0, p - m * outer, uv, clear);
         put(s, k * 4 + 1, p - m * core, uv, inked ? color : clear);
         put(s, k * 4 + 2, p + m * core, uv, inked ? color : clear);
@@ -630,11 +635,11 @@ void DrawList::fill_polygon(std::span<const Vec2> points, Color color) {
     const auto inside = [](Vec2 p, Vec2 a, Vec2 b, Vec2 c) {
         return turn(b - a, p - a) >= 0 && turn(c - b, p - b) >= 0 && turn(a - c, p - c) >= 0;
     };
-    std::size_t at = 0;
+    std::size_t cursor = 0;
     std::size_t misses = 0;
     while (left.size() > 3 && misses < left.size()) {
         const std::size_t m = left.size();
-        const std::uint32_t ia = left[(at + m - 1) % m], ib = left[at % m], ic = left[(at + 1) % m];
+        const std::uint32_t ia = left[(cursor + m - 1) % m], ib = left[cursor % m], ic = left[(cursor + 1) % m];
         const Vec2 a = path_[ia], b = path_[ib], c = path_[ic];
         bool ear = turn(b - a, c - b) > 0;
         for (std::size_t k = 0; ear && k < m; ++k) {
@@ -646,11 +651,11 @@ void DrawList::fill_polygon(std::span<const Vec2> points, Color color) {
         }
         if (ear) {
             ears_.insert(ears_.end(), {ia, ib, ic});
-            left.erase(left.begin() + std::ptrdiff_t(at % m));
-            at = at % m == 0 ? 0 : at % m - 1;
+            left.erase(left.begin() + std::ptrdiff_t(cursor % m));
+            cursor = cursor % m == 0 ? 0 : cursor % m - 1;
             misses = 0;
         } else {
-            at = (at + 1) % m;
+            cursor = (cursor + 1) % m;
             ++misses;
         }
     }
@@ -676,11 +681,17 @@ void DrawList::fill_polygon(std::span<const Vec2> points, Color color) {
 }
 
 void DrawList::quad(std::uint32_t view, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color, bool nearest) {
+    textured(view, -1, min, max, uv0, uv1, color, nearest);
+}
+
+void DrawList::textured(std::uint32_t view, int page, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color,
+                        bool nearest) {
     if (!in_range(min) || !in_range(max) || !in_range(uv0) || !in_range(uv1)) return drop();
-    if (view == 0 || max.x <= min.x || max.y <= min.y || transparent(color)) return;
+    if (view != 0) page = -1;
+    if ((view == 0 && page < 0) || max.x <= min.x || max.y <= min.y || transparent(color)) return;
     if (!overlaps_clip(min.x, min.y, max.x, max.y)) return;
     Span s;
-    if (!reserve(view, nearest, 4, 6, s)) return;
+    if (!reserve(view, nearest, 4, 6, s, page)) return;
     put(s, 0, min, uv0, color);
     put(s, 1, {max.x, min.y}, {uv1.x, uv0.y}, color);
     put(s, 2, max, uv1, color);

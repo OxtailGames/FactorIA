@@ -80,8 +80,7 @@ TEST_CASE("icons: the atlas caches by size and shares its commands with the shap
     const int ty = int(white.v * IconAtlas::kPageSize);
     for (int y = ty - 1; y <= ty; ++y)
         for (int x = tx - 1; x <= tx; ++x)
-            for (int c = 0; c < 4; ++c)
-                REQUIRE(atlas.pixels()[(y * IconAtlas::kPageSize + x) * 4 + c] == 255);
+            for (int c = 0; c < 4; ++c) REQUIRE(atlas.pixels()[(y * IconAtlas::kPageSize + x) * 4 + c] == 255);
     // The slot holds the icon's coverage as alpha.
     const std::vector<std::uint8_t> coverage = rasterize_icon(Icon::Play, 16);
     const int sx = int(play.uv0.x * IconAtlas::kPageSize + 0.5f);

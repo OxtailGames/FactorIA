@@ -76,11 +76,11 @@ public:
     static constexpr float kMaxCoordinate = 1048576.0f;                // pixels, either sign
 
     // Forgets the last frame and starts one. Layer Content, the clip is the whole window in every layer.
-    void begin(const DrawSize& size, const WhiteTexel& white);
+    void begin(const DrawSize& window, const WhiteTexel& white);
     const DrawSize& size() const { return size_; }
 
     // Where the next shapes go. Each layer has a clip stack of its own, so a popup is not cut by the panel it came from.
-    void set_layer(Layer layer) { layer_ = layer; }
+    void set_layer(Layer which) { layer_ = which; }
     Layer layer() const { return layer_; }
     // Cuts what follows to `r` and to the clip around it, on whole pixels. An empty result drops everything until its
     // pop_clip(). pop_clip() past the first push does nothing.
@@ -108,7 +108,8 @@ public:
     void fill_polygon(std::span<const Vec2> points, Color color);
 
     // A picture in `r`, from uv0 (top left) to uv1 (bottom right), times `tint`. `nearest` for pixel art.
-    void image(std::uint32_t view, const Rect& r, Vec2 uv0, Vec2 uv1, Color tint = Color::white(), bool nearest = false);
+    void image(std::uint32_t view, const Rect& r, Vec2 uv0, Vec2 uv1, Color tint = Color::white(),
+               bool nearest = false);
     // A picture of `textureSize` texels whose border of `insets` texels keeps its size (times `insetScale`) while the
     // middle stretches. Insets that do not fit `r` shrink together.
     void nine_slice(std::uint32_t view, Vec2 textureSize, const Rect& r, const EdgeInsets& insets,
@@ -118,13 +119,20 @@ public:
     void checkerboard(const Rect& r, float cell, Color a, Color b);
     // A soft shadow under a box, `blur` pixels wide, moved by `offset`: for what floats (menus, popups, dialogs).
     void shadow(const Rect& r, const Radii& radii, float blur, Vec2 offset, Color color);
-    // A textured quad per glyph. `view_of(page)` is the picture of a page (render::UiGlyphAtlas::view); a quad of a
-    // page without a picture draws nothing.
+    // A textured quad per glyph. `view_of(page)` is the picture of a page (render::UiGlyphAtlas::view). A page that has
+    // no picture yet (a text atlas makes it when it is flushed) is remembered: resolve_pages() after the flush.
     template <class Quad, class ViewOf>
     void glyphs(std::span<const Quad> quads, ViewOf&& view_of) {
         for (const Quad& q : quads) {
-            quad(view_of(q.page), Vec2(q.x0, q.y0), Vec2(q.x1, q.y1), Vec2(q.u0, q.v0), Vec2(q.u1, q.v1), q.color);
+            textured(view_of(q.page), q.page, Vec2(q.x0, q.y0), Vec2(q.x1, q.y1), Vec2(q.u0, q.v0), Vec2(q.u1, q.v1),
+                     q.color, false);
         }
+    }
+    // Gives the glyphs of pages that had no picture their picture, before frame(). What still has none is not drawn.
+    template <class ViewOf>
+    void resolve_pages(ViewOf&& view_of) {
+        for (LayerData& l : layers_)
+            for (const PagedCommand& p : l.paged) l.commands[p.command].view = view_of(p.page);
     }
     // One textured quad from `min` to `max` with a packed colour (as render::UiVertex::color): the glyphs' and icons'.
     void quad(std::uint32_t view, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color, bool nearest = false);
@@ -134,9 +142,9 @@ public:
     const render::UiFrame& frame(std::span<const render::UiDrawList> others = {}, Layer below = Layer::Content);
 
     // What one layer holds, for tests and tools. Positions of the vertices are in display units (pixels / scale).
-    const std::vector<render::UiVertex>& vertices(Layer layer) const { return at(layer).vertices; }
-    const std::vector<std::uint16_t>& indices(Layer layer) const { return at(layer).indices; }
-    const std::vector<render::UiDrawCommand>& commands(Layer layer) const { return at(layer).commands; }
+    const std::vector<render::UiVertex>& vertices(Layer which) const { return at(which).vertices; }
+    const std::vector<std::uint16_t>& indices(Layer which) const { return at(which).indices; }
+    const std::vector<render::UiDrawCommand>& commands(Layer which) const { return at(which).commands; }
     std::size_t vertex_count() const;
     std::size_t index_count() const;
     std::size_t command_count() const;
@@ -148,13 +156,19 @@ private:
         bool empty() const { return x1 <= x0 || y1 <= y0; }
         bool operator==(const ClipBox&) const = default;
     };
+    struct PagedCommand {
+        std::size_t command = 0;
+        int page = 0;
+    };
     struct LayerData {
         std::vector<render::UiVertex> vertices;
         std::vector<std::uint16_t> indices;
         std::vector<render::UiDrawCommand> commands;
-        std::vector<ClipBox> clips;    // the stack; the first is the window
-        ClipBox lastClip;              // the clip of the last command
-        std::size_t firstVertex = 0;   // of the last command
+        std::vector<ClipBox> clips;   // the stack; the first is the window
+        ClipBox lastClip;             // the clip of the last command
+        std::size_t firstVertex = 0;  // of the last command
+        int lastPage = -1;            // the page the last command waits for a picture of, -1 when it has one
+        std::vector<PagedCommand> paged;
     };
     // Room for a shape in the current command (or a new one): the caller writes exactly `vertices` and `indices`.
     struct Span {
@@ -164,12 +178,16 @@ private:
         float inverse = 1.0f;    // 1 / scale
     };
 
-    const LayerData& at(Layer layer) const { return layers_[std::size_t(layer)]; }
+    const LayerData& at(Layer which) const { return layers_[std::size_t(which)]; }
     LayerData& current() { return layers_[std::size_t(layer_)]; }
     const ClipBox& top() const { return at(layer_).clips.back(); }
     // False when the box lies outside the clip (nothing to do).
     bool overlaps_clip(float x0, float y0, float x1, float y1) const;
-    bool reserve(std::uint32_t view, bool nearest, std::size_t vertices, std::size_t indices, Span& out);
+    bool reserve(std::uint32_t view, bool nearest, std::size_t vertexRoom, std::size_t indexRoom, Span& out,
+                 int page = -1);
+    // quad(), for a picture that may come later: with `view` 0 and a `page` of 0 or more.
+    void textured(std::uint32_t view, int page, Vec2 min, Vec2 max, Vec2 uv0, Vec2 uv1, std::uint32_t color,
+                  bool nearest);
     void drop() { ++dropped_; }
 
     void fill_path(std::span<const Vec2> inner, std::span<const Vec2> outer, std::uint32_t color);

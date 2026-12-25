@@ -79,7 +79,7 @@ struct Scene {
     DrawList& list;
     IconAtlas& icons;
     Labels& labels;
-    std::uint32_t picture = 0, frame = 0;  // a small picture and a nine-slice frame
+    std::uint32_t picture = 0, panel = 0;  // a small picture and a nine-slice panel
 
     float p(float logical) const { return std::floor(logical * scale + 0.5f); }
     Rect box(float x, float y, float w, float h) const { return {p(x), p(y), p(x + w) - p(x), p(y + h) - p(y)}; }
@@ -133,8 +133,8 @@ struct Scene {
 
         list.rect(box(0, 37, 190, 190), c(ColorRole::Sunken));
         list.rect({p(190), p(37), line(), p(190)}, c(ColorRole::Line));
-        const std::pair<Icon, const char*> rows[] = {{Icon::Scene, "Level"},     {Icon::Camera, "Main camera"},
-                                                     {Icon::Light, "Sun"},       {Icon::Model, "Player"},
+        const std::pair<Icon, const char*> rows[] = {{Icon::Scene, "Level"},      {Icon::Camera, "Main camera"},
+                                                     {Icon::Light, "Sun"},        {Icon::Model, "Player"},
                                                      {Icon::Script, "player.js"}, {Icon::Sound, "jump.wav"}};
         float y = 42;
         int row = 0;
@@ -143,8 +143,10 @@ struct Scene {
             if (selected) list.rect(box(0, y, 190, 24), c(ColorRole::Selected));
             if (row == 1) list.rect(box(0, y, 190, 24), c(ColorRole::Hover));
             const ColorRole ink = selected ? ColorRole::OnSelected : ColorRole::Text;
-            if (row > 0) icon(Icon::ChevronRight, 10, y + 4, selected ? ink : ColorRole::TextDim);
-            else icon(Icon::ChevronDown, 10, y + 4, ColorRole::TextDim);
+            if (row > 0)
+                icon(Icon::ChevronRight, 10, y + 4, selected ? ink : ColorRole::TextDim);
+            else
+                icon(Icon::ChevronDown, 10, y + 4, ColorRole::TextDim);
             icon(which, row > 0 ? 30.0f : 28.0f, y + 4, ink);
             text(row > 0 ? 52 : 50, y + 16, name, FontStep::Body, ink);
             y += 24;
@@ -173,8 +175,8 @@ struct Scene {
         text(left + 304, 90, "Saved", FontStep::Body, ColorRole::Ok);
         text(left + 362, 90, "Disabled", FontStep::Body, ColorRole::TextOff);
         float ty = 122;
-        for (const FontStep step : {FontStep::Small, FontStep::Body, FontStep::Strong, FontStep::Title,
-                                    FontStep::Display}) {
+        for (const FontStep step :
+             {FontStep::Small, FontStep::Body, FontStep::Strong, FontStep::Title, FontStep::Display}) {
             text(left, ty, std::to_string(int(theme.font(step))) + " px  Position 12.50", step,
                  step == FontStep::Small ? ColorRole::TextDim : ColorRole::Text);
             ty += theme.font(step) + 8;
@@ -212,8 +214,7 @@ struct Scene {
         list.border(box(x, y, 36, 26), {}, dim, line());
         list.border(box(x + 44, y, 36, 26), Radii(p(8)), dim, line());
         list.border(box(x + 88, y, 36, 26), Radii(p(13)), ink, p(2));
-        for (int i = 0; i < 7; ++i)
-            list.line(at(x + 134, y + 13), at(x + 164, y + float(i) * 4.5f), ink, p(1));
+        for (int i = 0; i < 7; ++i) list.line(at(x + 134, y + 13), at(x + 164, y + float(i) * 4.5f), ink, p(1));
         list.line(at(x + 172, y + 0.5f), at(x + 232, y + 0.5f), ink, line());
         list.line(at(x + 172, y + 6), at(x + 232, y + 6), ink, 0.5f);
         const Vec2 zig[5] = {at(x + 172, y + 24), at(x + 187, y + 12), at(x + 202, y + 24), at(x + 217, y + 12),
@@ -237,7 +238,7 @@ struct Scene {
         // A picture (nearest and smoothed), a nine-slice frame, a checkerboard and a clip.
         list.image(picture, box(x, y, 40, 40), {0, 0}, {1, 1}, {1, 1, 1, 1}, true);
         list.image(picture, box(x + 46, y, 40, 40), {0, 0}, {1, 1});
-        list.nine_slice(frame, {24, 24}, box(x + 92, y, 70, 40), {8, 8, 8, 8}, scale, c(ColorRole::TextDim));
+        list.nine_slice(panel, {24, 24}, box(x + 92, y, 70, 40), {8, 8, 8, 8}, scale, c(ColorRole::TextDim));
         list.checkerboard(box(x + 168, y, 40, 40), p(8), c(ColorRole::CheckerA), c(ColorRole::CheckerB));
         list.push_clip(box(x + 214, y, 30, 40));
         list.circle(at(x + 214, y + 20), p(26), c(ColorRole::Pressed));
@@ -323,11 +324,11 @@ int run(const std::filesystem::path& out) {
     std::vector<std::uint8_t> art(16 * 16 * 4, 255);
     for (int y = 0; y < 16; ++y)
         for (int x = 0; x < 16; ++x) {
-            std::uint8_t* px_ = &art[std::size_t(y * 16 + x) * 4];
+            std::uint8_t* texel = &art[std::size_t(y * 16 + x) * 4];
             const bool in = std::abs(2 * x - 15) + std::abs(2 * y - 15) < 16;
-            px_[0] = std::uint8_t(in ? 230 : 60 + x * 8);
-            px_[1] = std::uint8_t(in ? 230 : 90 + y * 6);
-            px_[2] = std::uint8_t(in ? 235 : 160);
+            texel[0] = std::uint8_t(in ? 230 : 60 + x * 8);
+            texel[1] = std::uint8_t(in ? 230 : 90 + y * 6);
+            texel[2] = std::uint8_t(in ? 235 : 160);
         }
     std::vector<std::uint8_t> border(24 * 24 * 4, 255);
     for (int y = 0; y < 24; ++y)
@@ -335,8 +336,7 @@ int run(const std::filesystem::path& out) {
             const float dx = std::max({7.5f - float(x), float(x) - 15.5f, 0.0f});
             const float dy = std::max({7.5f - float(y), float(y) - 15.5f, 0.0f});
             const float d = std::sqrt(dx * dx + dy * dy);
-            border[std::size_t(y * 24 + x) * 4 + 3] =
-                std::uint8_t(d <= 8.0f && d > 5.0f ? 255 : d <= 5.0f ? 40 : 0);
+            border[std::size_t(y * 24 + x) * 4 + 3] = std::uint8_t(d <= 8.0f && d > 5.0f ? 255 : d <= 5.0f ? 40 : 0);
         }
     const render::UiTexture artTexture = painter->make_texture(16, 16, art.data(), &error);
     const render::UiTexture frameTexture = painter->make_texture(24, 24, border.data(), &error);
@@ -359,7 +359,7 @@ int run(const std::filesystem::path& out) {
             const render::UiFrame& frame = list.frame();
             if (!painter->upload(frame, &error)) return fail("upload", error);
 
-                        gpu::ImageDesc id;
+            gpu::ImageDesc id;
             id.usage.colorAttachment = true;
             id.width = width;
             id.height = height;

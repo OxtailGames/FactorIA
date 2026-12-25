@@ -92,6 +92,7 @@ engine/            runtime modules (ship inside every game)
 player/            factoria_player — minimal runtime for exported games; it links fa_runtime and never fa_authoring or fa_live (the configure fails otherwise). factoria_player_dev is the same player plus the live link (player/live/, docs/LIVE_EDITS.md)
 tools/             developer tools (desktop only)
   authoring/       fa_authoring the commands only developer tools use (the scene file commands `prefab.save` and `scene.format`; `anim.*`, `skin.*` and `bones.*` editing and viewing (`anim.pose`, `anim.filmstrip`, `anim.list`); the vfx review commands `vfx.check`, `vfx.budget`, `vfx.filmstrip`; the `mesh.*` tools including `mesh.save`; `scene.import_ascii` and `scene.ascii_edit`); registered into every Engine by `fa::authoring::install()` (the CLI, editor and tests call it), not in the player
+  toolui/          fa_toolui   the base of the tools' own interface: drawing helpers over render::UiPainter, the theme as data, outline icons; it uses fa_core, fa_platform and fa_render only, never ImGui, a World or the editor, and players never link it (the configure fails otherwise)
   common/          fa_tooling  scaffolding, validation, ENGINE_FEEDBACK, embedded docs, API export, export (platform settings, icons, exe icon patcher, texture compression with the Basis Universal encoder, atlas packing), setup (one-click install of the JDK, Android SDK, players, CMake), palette lock, AI-content disclosure, the server of the live link (`project.live`: the only listener of the link; loopback unless asked, both sides prove a per-project token, every message authenticated) and putting the development app on a phone, emulator or simulator (`devices.deploy`: export, install, pairing and launch through `adb`, `simctl` and `devicectl`)
   mcp/             fa_mcp      Model Context Protocol server (stdio; loopback HTTP for the editor)
   dap/             fa_dap      Debug Adapter Protocol server of the script debugger (framing, launch validation, DapServer); `factoria dap` runs it
@@ -115,6 +116,8 @@ scripts/           build, test, CI and packaging scripts for each operating syst
 feedback/          how the feedback of the examples is collected and triaged (the roadmap is kept outside the repository, in `private/` of a maintainer's checkout)
 external/          vendored third-party code (do not edit)
 ```
+
+The tools' own drawing, theme and icons are described in [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
 
 Module dependency order (a module may only include modules above it):
 

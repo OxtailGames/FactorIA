@@ -108,8 +108,8 @@ TEST_CASE("draw list: antialiased shapes cover their area") {
         const float cut = (400 + 1600 + 100) * (1 - kHalfTurn / 4);
         const Canvas c = draw(list);
         CHECK(c.area() == doctest::Approx(8000 - cut).epsilon(0.005));
-        CHECK(c.red(8, 8) == 0);                          // the top left corner is round
-        CHECK(c.red(107, 8) == doctest::Approx(1));       // the top right one is sharp
+        CHECK(c.red(8, 8) == 0);                     // the top left corner is round
+        CHECK(c.red(107, 8) == doctest::Approx(1));  // the top right one is sharp
         CHECK(c.red(58, 48) == doctest::Approx(1));
     }
     SUBCASE("radii larger than the box shrink together") {
@@ -317,7 +317,7 @@ TEST_CASE("draw list: layers are drawn in order, with another producer's lists b
         CHECK(frame.lists[int(below) + 1].vertices == theirs.vertices);
     }
     const Canvas between = raster(list.frame({&theirs, 1}, Layer::Content));
-    CHECK(between.blue(5, 5) == 1);   // the tooltip covers theirs
+    CHECK(between.blue(5, 5) == 1);  // the tooltip covers theirs
     CHECK(between.red(5, 5) == 0);
     CHECK(between.green(25, 5) == 1);  // theirs covers the content
     CHECK(between.red(25, 5) == 1);
@@ -527,6 +527,30 @@ TEST_CASE("draw list: glyph quads are placed in pixels on their page") {
     CHECK(v[0].y == 10);
     CHECK(v[6].u == 0.2f);
     CHECK(v[5].color == 0xFF00FF00u);
+}
+
+TEST_CASE("draw list: glyphs of a page without a picture get it after the flush") {
+    DrawList list;
+    list.begin({64, 64, 1.0f}, WhiteTexel{});  // no atlas yet: shapes have view 0 too and still keep their own command
+    const GlyphQuad quads[3] = {{0, 0, 8, 8, 0, 0, 1, 1, 0xFFFFFFFFu, 0},
+                                {8, 0, 16, 8, 0, 0, 1, 1, 0xFFFFFFFFu, 0},
+                                {16, 0, 24, 8, 0, 0, 1, 1, 0xFFFFFFFFu, 1}};
+    list.rect({0, 20, 4, 4}, kWhite);
+    list.glyphs(std::span<const GlyphQuad>(quads), [](int) { return std::uint32_t(0); });
+    list.rect({0, 30, 4, 4}, kWhite);
+    REQUIRE(list.command_count() == 4);
+    list.resolve_pages([](int page) { return std::uint32_t(page == 0 ? 30 : 0); });
+    const auto& commands = list.commands(Layer::Content);
+    CHECK(commands[0].view == 0);
+    CHECK(commands[1].view == 30);
+    CHECK(commands[1].indexCount == 12);
+    CHECK(commands[2].view == 0);  // still no picture: the painter skips it
+    CHECK(commands[3].view == 0);
+    check_indices(list.frame());
+    // The next frame starts with nothing waiting.
+    fresh(list).rect({0, 0, 4, 4}, kWhite);
+    list.resolve_pages([](int) { return std::uint32_t(99); });
+    CHECK(list.commands(Layer::Content)[0].view == kTexel.view);
 }
 
 TEST_CASE("draw list: a hundred thousand rectangles") {
