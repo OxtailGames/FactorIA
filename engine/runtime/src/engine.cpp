@@ -1634,14 +1634,12 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             release_window(why);  // the renderer destroyed its swapchain: the window is free again
             return why;
         };
-        if (!I.windowed) {
+        if (const char* why = Renderer::context_refusal()) {
             // Before making a headless context: it would take the thread from the one the other engine draws with.
-            if (const char* why = Renderer::context_refusal()) {
-                gerr = why;
-            } else {
-                I.gpu = std::make_unique<HeadlessGpu>();
-                ok = I.gpu->init(&gerr);
-            }
+            gerr = why;
+        } else if (!I.windowed) {
+            I.gpu = std::make_unique<HeadlessGpu>();
+            ok = I.gpu->init(&gerr);
         } else {
             ok = true;
         }

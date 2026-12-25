@@ -456,8 +456,9 @@ public:
     // sg_setup() with the same limits init() uses. False + message when the device is not usable. False when a context is open.
     static bool open_context(const GfxEnvironment& env, std::string* error);
     static bool context_open();
-    // Why a new renderer cannot have the process's graphics context: another one opened it for itself and still lives.
-    // Null when it can.
+    // Why a second engine cannot draw in this process now: a renderer opened the graphics context for itself, and the
+    // context goes when that one shuts down, under whoever still draws with it. Null when it can. Engine::init asks;
+    // init() does not, since a renderer may share the context of another that outlives it (tests of the renderer do).
     static const char* context_refusal();
     // sg_shutdown() when a context is open and no renderer owns it (a start that failed before the renderer existed, or the
     // end of a player). A renderer whose init() found the context open leaves it open in shutdown(): whoever opened it closes it.

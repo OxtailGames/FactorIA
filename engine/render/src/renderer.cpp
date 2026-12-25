@@ -639,12 +639,6 @@ bool Renderer::init(const RendererDesc& desc, const GfxEnvironment& env, std::st
         // A context that was already open is never this renderer's to close, whether the caller said so (adoptContext)
         // or not (a player, a test or another Renderer opened it): only a context this call opens is closed by shutdown.
         im.adopted = gpu::context_open();
-        // Another renderer's context goes when that one shuts down, under whoever still draws with it.
-        if (const char* why = context_refusal()) {
-            if (error) *error = why;
-            impl_.reset();
-            return false;
-        }
         if (!im.adopted && !gpu::open_context(env)) {
             if (error) *error = "sg_setup failed: the graphics device is not usable (see the 'sg' log lines).";
             impl_.reset();
