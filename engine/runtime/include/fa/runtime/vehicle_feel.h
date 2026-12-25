@@ -31,7 +31,7 @@ public:
 private:
     static constexpr std::size_t kLoops = 7;  // 4 engine loops, squeal, gravel, wind
     struct Loop {
-        std::uint64_t voice = 0;
+        std::uint32_t voice = 0;  // an audio VoiceId (0 = silent)
         std::string clip;
         double retryAt = 0.0;
         double silentSince = -1.0;  // the time it fell silent, -1 while it sounds
