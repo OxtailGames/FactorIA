@@ -764,7 +764,7 @@ struct Renderer::Impl {
     bool viewCapturing = false;
     std::optional<CameraInfo> viewShown;  // the editor's view as last built: what its view_* questions are asked of
     std::uint64_t shotSerial = 0, viewCutDrawn = 0, viewCuts = 0;
-    const ViewCamera* drawn_view() const;                        // the view this frame draws, or null
+    const ViewCamera* drawn_view() const;  // the view this frame draws, or null
     CameraInfo build_view_camera(World& world, const ViewCamera& view);
     // A new point of view restarts what is kept from frame to frame. Returns the scene generation the LOD fades compare.
     std::uint64_t cut_view_histories(const World& world);

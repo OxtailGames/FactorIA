@@ -27,14 +27,15 @@ struct EditorCamera {
     double distance = 10.0;          // perspective
     double halfHeight = 360.0;       // orthographic
     bool orthographic = true;
-    float fov = 60.0f;  // vertical degrees
+    float fov = 60.0f;   // vertical degrees
     float speed = 5.0f;  // flying, world units per second
 
     // The basis of the picture.
     Vec3 forward() const;
     Vec3 right() const;
     Vec3 up() const;
-    DVec3 eye() const;  // perspective: distance behind the pivot; orthographic: the pivot (the depth range is around it)
+    DVec3
+    eye() const;  // perspective: distance behind the pivot; orthographic: the pivot (the depth range is around it)
     Quat rotation() const;
     ViewCamera view() const;
 

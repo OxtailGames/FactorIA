@@ -217,7 +217,8 @@ ViewCamera parse_view(const Json& view) {
         out.farPlane = static_cast<float>(std::max(1000.0, height * 4.0));
         return out;
     }
-    if (!view.contains("from") || !view.contains("to")) bad_view("/view", "view needs from and to, or center and height");
+    if (!view.contains("from") || !view.contains("to"))
+        bad_view("/view", "view needs from and to, or center and height");
     const DVec3 from = view_point(view, "from", 3), to = view_point(view, "to", 3);
     const double dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
     const double distance = std::sqrt(dx * dx + dy * dy + dz * dz);
@@ -265,11 +266,14 @@ void register_shot_commands(Engine& engine, Engine::Impl& I) {
              "{\"frames\":48,\"everyFrames\":4,\"region\":[400,200,480,300]}. `view` looks from another place without "
              "touching the game's camera." FA_COMMAND_DETAILS
              "`view` draws this picture (or every tile of the filmstrip) from a camera of its own: {from: [x,y,z], to: "
-             "[x,y,z], fov?} looks from `from` at `to` in perspective (fov: vertical degrees, default 60), {center: [x,y], "
+             "[x,y,z], fov?} looks from `from` at `to` in perspective (fov: vertical degrees, default 60), {center: "
+             "[x,y], "
              "height} frames that rectangle of the XY plane head on (2D). The points are scene coordinates: a root "
-             "entity's Transform position (with a floating origin, the absolute position). The scene, the game's Camera, "
+             "entity's Transform position (with a floating origin, the absolute position). The scene, the game's "
+             "Camera, "
              "what scripts see and the state hash stay as they are; clear colour, post processing, studio and "
-             "showTags/hideTags are the game camera's. The HUD and the touch controls are left out unless `hud` is true. "
+             "showTags/hideTags are the game camera's. The HUD and the touch controls are left out unless `hud` is "
+             "true. "
              "Not with `eye`.\n"
              "`keep` (1 to 32 characters of a-z 0-9 _ -) keeps the picture as `.factoria/screenshots/keep_<name>.png` "
              "(the result has `path` and `kept`): nobody deletes it after showing it and it needs no writeProject, so "

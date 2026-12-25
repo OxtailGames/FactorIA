@@ -1,4 +1,4 @@
-// Autotest section CM: the viewport's own camera (editor_camera_ui.cpp, docs/EDITOR_CAMERA.md). Turned on with the
+// Autotest section CM: the viewport's own camera (editor_camera_ui.cpp, docs/editor/EDITOR_CAMERA.md). Turned on with the
 // button over the picture, orbited with Alt+drag, looked from the top; an object the game's camera cannot see is clicked and
 // framed; Play shows the game's camera and Stop gives the view back; "Put game camera here" is one Undo step. Nothing but that
 // button changes the scene or marks it unsaved.
@@ -124,8 +124,7 @@ void Editor::at_section_CM(AtScript& at) {
         at_check(game_json() == m->camera && !dirty() && undo_depth() == m->undo0,
                  "...without touching the game's camera, the undo history or the saved state");
         at_check(selection_peek().ids().empty(), "...and without selecting anything");
-        at_check(fs::exists(camera_file_name(scenePath_)),
-                 "the place of the camera is kept under .factoria/");
+        at_check(fs::exists(camera_file_name(scenePath_)), "the place of the camera is kept under .factoria/");
     });
 
     // ---- from the top, an object the game's camera cannot see is clicked and framed
@@ -139,7 +138,8 @@ void Editor::at_section_CM(AtScript& at) {
     step(3, [] {});
     click("viewport:camera-frame-scene");
     step(4, [this, m, panel_of] {
-        at_check(!engine_->renderer()->in_front_of_camera(Vec3{3, 0.5f, 14}), "the game's camera does not see the cube behind it");
+        at_check(!engine_->renderer()->in_front_of_camera(Vec3{3, 0.5f, 14}),
+                 "the game's camera does not see the cube behind it");
         m->from = panel_of(Vec3{3, 1.0f, 14});
         inject_mouse(SAPP_EVENTTYPE_MOUSE_MOVE, m->from);
     });

@@ -173,7 +173,8 @@ when the open scene has a `StreamedWorld` whose index can be read, in Edit mode:
 - **Load around the view** loads the cells within N cells of the camera (the drag box, 0 to 8; 0 is the cell under the
   camera), nearest first. One click loads at most 64 cells and says how many more were in range; at most 256 cells are
   loaded at once. **Unload clean** unloads every loaded cell without unsaved changes. **Read the index again** reads the
-  index file again (a tool changed it); the loaded cells stay loaded.
+  index file again (a tool changed it); the loaded cells stay loaded. With the [free camera](EDITOR_CAMERA.md) on, "the
+  camera" is the middle of its view, and **Follow the view** (off by default) does this each time the view stops moving.
 - **Save cells** writes each unsaved cell to its own file, and the index only when a cell was added or a saved cell's
   height range (3D: follows its entities, up or down) or listed `sizeBytes` changed; the toolbar's Save and Ctrl+S do
   the same, together with the open scene. Deleting the root of a cell with unsaved changes keeps it unsaved and empty

@@ -22,8 +22,8 @@ namespace {
 
 // The point of the pivot's plane under a place of the picture (-1..1, +y up).
 DVec3 under(const EditorCamera& c, float nx, float ny, float aspect) {
-    const double half = c.orthographic ? c.halfHeight
-                                       : c.distance * std::tan(double(c.fov) * 3.14159265358979323846 / 360.0);
+    const double half =
+        c.orthographic ? c.halfHeight : c.distance * std::tan(double(c.fov) * 3.14159265358979323846 / 360.0);
     const Vec3 r = c.right(), u = c.up();
     const double x = double(nx) * half * double(aspect), y = double(ny) * half;
     return {c.pivot.x + double(r.x) * x + double(u.x) * y, c.pivot.y + double(r.y) * x + double(u.y) * y,

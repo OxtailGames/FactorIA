@@ -1137,9 +1137,9 @@ public:
     // loads / unloads / selects them, and the viewport draws their grid (cells_overlay) in the colours of the list. Edit mode only: Play
     // streams by distance and the editor's cells are put back at Stop.
     struct CellsUi {
-        int radiusCells = 1;              // "Load around": how many cells out from the camera's cell
-        bool overlay = true;              // draw the grid in the viewport
-        bool follow = false;              // load around the free camera each time it stops
+        int radiusCells = 1;  // "Load around": how many cells out from the camera's cell
+        bool overlay = true;  // draw the grid in the viewport
+        bool follow = false;  // load around the free camera each time it stops
 
         std::int32_t askI = 0, askJ = 0;  // the dirty cell the "unload?" question is about
         bool ask = false;

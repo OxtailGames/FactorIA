@@ -461,7 +461,8 @@ void Editor::draw_bone_tools_panel() {
         return;
     }
     if (!view_is_flat()) {
-        ImGui::TextWrapped("The bone tools draw in the 2D view: look at the scene head on with an orthographic camera.");
+        ImGui::TextWrapped(
+            "The bone tools draw in the 2D view: look at the scene head on with an orthographic camera.");
         draw_bone_autorig();  // rig2d.create writes a prefab and needs no camera
         if (!bone_.error.empty()) ImGui::TextColored(ImVec4(1, 0.45f, 0.4f, 1), "%s", bone_.error.c_str());
         ImGui::End();

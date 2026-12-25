@@ -64,8 +64,8 @@ ViewCamera EditorCamera::view() const {
     v.fov = fov;
     v.halfHeight = float(halfHeight);
     v.nearPlane = float(std::clamp(distance * 0.005, 0.01, 1.0));
-    v.farPlane = float(orthographic ? std::max({1000.0, halfHeight * 8.0, distance * 4.0})
-                                    : std::max(1000.0, distance * 8.0));
+    v.farPlane =
+        float(orthographic ? std::max({1000.0, halfHeight * 8.0, distance * 4.0}) : std::max(1000.0, distance * 8.0));
     return v;
 }
 
@@ -129,8 +129,7 @@ void EditorCamera::zoom_at(float notches, float nx, float ny, float aspect) {
     const DVec3 under =
         plus(plus(pivot, right(), double(nx) * half * double(std::max(aspect, 0.0f))), up(), double(ny) * half);
     const double k = after / before;
-    pivot = {under.x + (pivot.x - under.x) * k, under.y + (pivot.y - under.y) * k,
-             under.z + (pivot.z - under.z) * k};
+    pivot = {under.x + (pivot.x - under.x) * k, under.y + (pivot.y - under.y) * k, under.z + (pivot.z - under.z) * k};
     size = after;
 }
 
@@ -175,8 +174,7 @@ void EditorCamera::set_preset(CameraPreset which) {
         to_perspective(*this);
         return;
     }
-    if (!orthographic)
-        halfHeight = std::clamp(distance * tan_half(fov), kMinHalfHeight, kMaxHalfHeight);
+    if (!orthographic) halfHeight = std::clamp(distance * tan_half(fov), kMinHalfHeight, kMaxHalfHeight);
     orthographic = true;
     yaw = which == CameraPreset::Side ? 90.0f : 0.0f;
     pitch = which == CameraPreset::Top ? -90.0f : 0.0f;

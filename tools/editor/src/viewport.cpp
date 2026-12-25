@@ -70,7 +70,6 @@ DebugView Editor::viewport_view_shown() {
     return engine_->renderer()->debug_view();  // one an AI set with render.debug_view shows in the viewport too
 }
 
-
 // What the engine's bounds code cannot know by itself: texture files and the renderer's text layout. With these the
 // editor measures exactly what `entity.bounds()` measures in a script.
 VisualMeasure Editor::visual_measure() {
@@ -282,8 +281,7 @@ std::vector<std::string> Editor::marquee_hits(Vec2 a, Vec2 b) {
         std::vector<Vec2> pts;
         std::array<Vec3, 4> bbQuad;
         // Both what a click tests: the billboard quad and the mesh box (an entity with both is covered by both).
-        const bool quad =
-            !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view(shown), bbQuad);
+        const bool quad = !ortho && w.has<Billboard>(e) && billboard_quad(w, e, measure, billboard_view(shown), bbQuad);
         const bool box = !ortho && (w.has<MeshRenderer>(e) || w.has<GeometryCache>(e));
         if (quad || box) {
             if (!mask.draws(w, e)) continue;

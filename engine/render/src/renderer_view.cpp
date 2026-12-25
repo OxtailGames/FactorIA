@@ -53,7 +53,8 @@ std::uint64_t Renderer::Impl::cut_view_histories(const World& world) {
     if (key != viewCutDrawn) {
         viewCutDrawn = key;
         ++viewCuts;
-        postSerial += 2;  // a gap: no history (motion vectors, temporal passes) takes the frame before as its previous one
+        postSerial +=
+            2;  // a gap: no history (motion vectors, temporal passes) takes the frame before as its previous one
         autoExposures.clear();
         hizCams.clear();
     }
@@ -105,14 +106,14 @@ void Renderer::view_screen_ray(Vec2 s, Vec3& origin, Vec3& dir, Entity camera) c
     origin = {};
     dir = kForward;
     if (!impl_) return;
-    view_geometry(&s, camera).screen_ray(impl_->pointer_to_view(s), Vec2{float(impl_->targetW), float(impl_->targetH)}, origin,
-                                 dir);
+    view_geometry(&s, camera)
+        .screen_ray(impl_->pointer_to_view(s), Vec2{float(impl_->targetW), float(impl_->targetH)}, origin, dir);
 }
 
 Vec3 Renderer::view_screen_to_world(Vec2 s, float depth, Entity camera) const {
     if (!impl_) return {};
-    return view_geometry(&s, camera).screen_to_world(impl_->pointer_to_view(s),
-                                             Vec2{float(impl_->targetW), float(impl_->targetH)}, depth);
+    return view_geometry(&s, camera)
+        .screen_to_world(impl_->pointer_to_view(s), Vec2{float(impl_->targetW), float(impl_->targetH)}, depth);
 }
 
 Entity Renderer::view_camera_at(Vec2 s) const {

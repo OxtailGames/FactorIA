@@ -288,7 +288,8 @@ TEST_CASE("game.screenshot view: the picture is taken from there and nothing of 
 
     // The red button at (20, -30), one world unit per pixel: from the game camera at x = 40 it is left of the centre, in a
     // view centred on it it is in the middle.
-    const Json out = call(r.e, Json{{"path", "shots/from.png"}, {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
+    const Json out = call(
+        r.e, Json{{"path", "shots/from.png"}, {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
     CHECK(out["width"].get<int>() == 320);
     const auto seen = load_image((r.dir / "shots/from.png").generic_string());
     REQUIRE(seen.ok());
@@ -298,9 +299,7 @@ TEST_CASE("game.screenshot view: the picture is taken from there and nothing of 
     CHECK(white(pixel(game, 20, 20)));
 
     call(r.e, Json{{"path", "shots/hud.png"},
-                                               {"view", Json{{"center", Json::array({20, -30})},
-                                                             {"height", 180},
-                                                             {"hud", true}}}});
+                   {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}, {"hud", true}}}});
     const auto withHud = load_image((r.dir / "shots/hud.png").generic_string());
     REQUIRE(withHud.ok());
     CHECK(white(pixel(*withHud, 20, 20)));
@@ -312,9 +311,9 @@ TEST_CASE("game.screenshot view: the picture is taken from there and nothing of 
 
     // A filmstrip uses the view for every tile and leaves the game as many frames further as without it.
     const std::uint64_t frame = r.e.frame_index();
-    const Json sheet = call(r.e, Json{{"frames", 4},
-                                {"everyFrames", 2},
-                                {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
+    const Json sheet = call(
+        r.e,
+        Json{{"frames", 4}, {"everyFrames", 2}, {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
     CHECK(sheet["tiles"].size() == 3);
     CHECK(r.e.frame_index() == frame + 4);
     CHECK(r.shot().rgba == game.rgba);
@@ -324,14 +323,14 @@ TEST_CASE("game.screenshot view: a 3D scene from another side, and the errors na
     Rig r(kScene3D);
     const std::uint64_t hash = world_state_hash(r.e.world()).hash;
     call(r.e, Json{{"path", "shots/side.png"},
-                             {"view", Json{{"from", Json::array({5, 0, 0})}, {"to", Json::array({0, 0, 0})}, {"fov", 40}}}});
+                   {"view", Json{{"from", Json::array({5, 0, 0})}, {"to", Json::array({0, 0, 0})}, {"fov", 40}}}});
     const auto side = load_image((r.dir / "shots/side.png").generic_string());
     REQUIRE(side.ok());
-    CHECK(white(pixel(*side, 160, 90)));  // the unlit cube is in the middle
+    CHECK(white(pixel(*side, 160, 90)));       // the unlit cube is in the middle
     CHECK_FALSE(white(pixel(*side, 10, 10)));  // and the sky around it
     // Straight down has no yaw and must still draw.
     call(r.e, Json{{"path", "shots/top.png"},
-                             {"view", Json{{"from", Json::array({0, 5, 0})}, {"to", Json::array({0, 0, 0})}}}});
+                   {"view", Json{{"from", Json::array({0, 5, 0})}, {"to", Json::array({0, 0, 0})}}}});
     const auto top = load_image((r.dir / "shots/top.png").generic_string());
     REQUIRE(top.ok());
     CHECK(white(pixel(*top, 160, 90)));

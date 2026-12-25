@@ -1,4 +1,4 @@
-// The viewport's own camera (docs/EDITOR_CAMERA.md): while the scene is edited the viewport can look from another place than the
+// The viewport's own camera (docs/editor/EDITOR_CAMERA.md): while the scene is edited the viewport can look from another place than the
 // game's camera. The scene is never changed to do it: the renderer is given the view (Renderer::set_view), and everything the
 // editor asks of the picture goes through the renderer's view_* queries. The one thing here that edits the scene is "Put game
 // camera here".
@@ -183,8 +183,7 @@ void Editor::view_camera_frame(bool selectionOnly) {
     if (!view_bounds(chosen, !whole, lo, hi) && !view_bounds(chosen, true, lo, hi)) return;
     view_camera_begin_gesture(*r);
     // A thing with no size (an empty entity) is framed at a readable distance, not from on top of it.
-    const double least =
-        scene_is_2d() ? std::max(8.0, double(view_camera_of_game(*r).halfHeight) * 0.15) : 0.5;
+    const double least = scene_is_2d() ? std::max(8.0, double(view_camera_of_game(*r).halfHeight) * 0.15) : 0.5;
     viewCam_.camera.frame(lo, hi, float(r->target_width()) / float(r->target_height()), least);
     ++viewCam_.cut;
     view_camera_touched();
@@ -244,8 +243,9 @@ bool Editor::view_camera_place_game() {
     const Json transform = Json::object(
         {{"id", id},
          {"component", "Transform"},
-         {"fields", Json::object({{"position", Json::array({round4(position.x), round4(position.y), round4(position.z)})},
-                                {"rotation", Json::array({round4(angles.x), round4(angles.y), round4(angles.z)})}})}});
+         {"fields",
+          Json::object({{"position", Json::array({round4(position.x), round4(position.y), round4(position.z)})},
+                        {"rotation", Json::array({round4(angles.x), round4(angles.y), round4(angles.z)})}})}});
     // The lens is written only when the view shows another one: orthoSize 0 (the design resolution) stays 0 otherwise.
     Json lens = Json::object();
     if (ortho) {
@@ -354,8 +354,7 @@ bool Editor::view_camera_input(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hov
     const bool popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     const bool toolDrag = gizmoDrag_.active || level_.gesture.active || terrain_.stroke.active() ||
                           foliage_.stroke.active() || tilemap_.stroke.active || voxel_.tool.active() ||
-                          worldMap_.stroke.active() || spline_.drag.active || softTool_.drag.active ||
-                          marquee_.pending;
+                          worldMap_.stroke.active() || spline_.drag.active || softTool_.drag.active || marquee_.pending;
     const bool flat = scene_is_2d();
 
     if (v.drag == Drag::None && hovered && !popup && !toolDrag) {
@@ -487,27 +486,28 @@ void Editor::view_camera_bar() {
     const bool on = editing && v.free;
     ImGui::BeginDisabled(!editing);
     if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.45f, 0.10f, 1.0f));
-    if (ImGui::SmallButton(on ? "Free camera###view_camera" : "Game camera###view_camera")) view_camera_set_free(!v.free);
+    if (ImGui::SmallButton(on ? "Free camera###view_camera" : "Game camera###view_camera"))
+        view_camera_set_free(!v.free);
     if (on) ImGui::PopStyleColor();
     at_track("viewport:camera");
     ImGui::EndDisabled();
     ImGui::SetItemTooltip(
         "%s",
         !editing ? "Play, paused too, always shows the game's camera. Stop gives the free camera back."
-        : v.free ? "You are looking through the editor's own camera. Click to go back to the game's."
-                 : "You are looking through the game's camera. Click for the editor's own, or just move:\n"
-                   "right drag looks (WASD and Q/E fly, Shift faster, wheel sets the speed), middle drag or Space+drag\n"
-                   "pans, Alt+drag orbits, the wheel zooms at the pointer, F frames the selection.");
+        : v.free
+            ? "You are looking through the editor's own camera. Click to go back to the game's."
+            : "You are looking through the game's camera. Click for the editor's own, or just move:\n"
+              "right drag looks (WASD and Q/E fly, Shift faster, wheel sets the speed), middle drag or Space+drag\n"
+              "pans, Alt+drag orbits, the wheel zooms at the pointer, F frames the selection.");
     if (on) {
         fit_same_line("Put game camera here");
         if (ImGui::SmallButton("Put game camera here")) view_camera_place_game();
         at_track("viewport:camera-place");
         const Entity game = game_camera();
-        ImGui::SetItemTooltip(
-            "Move the game's camera to where you are looking (one Undo step)%s",
-            !game.is_null() && world().has<FollowCamera>(game)
-                ? ".\nIt has a FollowCamera: when you Play it moves back to its target."
-                : "");
+        ImGui::SetItemTooltip("Move the game's camera to where you are looking (one Undo step)%s",
+                              !game.is_null() && world().has<FollowCamera>(game)
+                                  ? ".\nIt has a FollowCamera: when you Play it moves back to its target."
+                                  : "");
     }
     if (!editing) return;
     fit_same_line("View");
@@ -516,8 +516,7 @@ void Editor::view_camera_bar() {
     ImGui::SetItemTooltip("Front, side, top, perspective, framing and what the free camera draws");
     if (!ImGui::BeginPopup("##view_camera_menu")) return;
     if (!scene_is_2d()) {
-        for (CameraPreset p :
-             {CameraPreset::Perspective, CameraPreset::Front, CameraPreset::Side, CameraPreset::Top}) {
+        for (CameraPreset p : {CameraPreset::Perspective, CameraPreset::Front, CameraPreset::Side, CameraPreset::Top}) {
             if (ImGui::MenuItem(preset_name(p), nullptr, v.free && v.camera.preset() == p)) view_camera_preset(p);
             at_track((std::string("viewport:camera-") + preset_name(p)).c_str());
         }

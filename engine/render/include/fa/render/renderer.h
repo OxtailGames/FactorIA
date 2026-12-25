@@ -878,7 +878,8 @@ public:
     bool view_in_front(Vec3 worldPos, Entity camera = kNullEntity) const;
     Vec3 view_screen_to_world(Vec2 screenPos, float depth = 0.0f, Entity camera = kNullEntity) const;
     void view_screen_ray(Vec2 screenPos, Vec3& origin, Vec3& dir, Entity camera = kNullEntity) const;
-    Entity view_camera_at(Vec2 screenPos) const;  // the Camera entity whose settings the picture at the point is drawn with
+    Entity
+    view_camera_at(Vec2 screenPos) const;  // the Camera entity whose settings the picture at the point is drawn with
     // The spaces. DESIGN pixels are the window of the game at its design size: where the pointer, the UI and the HUD live. The VIEW is the
     // picture the cameras draw, also counted in design pixels (0..design width/height, top-left origin: what the queries above take and give
     // once they have mapped the pointer). They are the same space unless render.lowRes with hud "native" shows the low-resolution picture
