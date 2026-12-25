@@ -47,11 +47,11 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
 Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
     if (const NodeIndex over = ui.blocking_modal(index); over != kNoNode) {
-        const bool menu = ui.node(over).role == Role::Menu;
-        return cannot(ui, node.id,
-                      std::string(menu ? "the menu '" : "the dialog '") + std::string(ui.node(over).id) + "' is open",
-                      menu ? "Choose from it or close it first (Escape, or a press outside it)."
-                           : "Answer it or close it first: only what is in it can be used.");
+        const Role role = ui.node(over).role;
+        const std::string what = role == Role::Dialog ? "the dialog " : role == Role::Menu ? "the menu " : "";
+        return cannot(ui, node.id, what + "'" + std::string(ui.node(over).id) + "' is open",
+                      role == Role::Dialog ? "Answer it or close it first: only what is in it can be used."
+                                           : "Choose from it or close it first (Escape, or a press outside it).");
     }
     if (!node.enabled)
         return cannot(ui, node.id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),

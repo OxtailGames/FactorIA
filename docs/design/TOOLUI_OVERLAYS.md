@@ -34,3 +34,33 @@ context_menu(ui, "rowMenu", {.target = ui.child_id("row"), .name = "row.menu"_k,
 - Limits: 2,000 items in a menu and submenus 8 deep.
 - From data, the kind `menuButton` (its table is in [the widgets](TOOLUI_WIDGETS.md#properties-of-each-kind)) tells
   `choose` with the same path.
+
+## The drop-down
+
+```cpp
+DropDownResult quality = drop_down(ui, "quality", {.name = "quality"_k, .options = options, .value = value});
+if (quality.changed) value = quality.value;
+```
+
+- The box shows the chosen option; `""` is "None", a value no option has is shown as "Missing: old value", and `mixed`
+  as "Mixed". `allowNone` puts "None" in the list.
+- Up and Down on the closed box go to the previous or next value without opening it. Enter, Space, Alt+Down or a press
+  open the list.
+- Under 10 options: the keys move the focus along the list and typing finds an option. From 10 on the list has a search
+  field, which keeps the focus while Up, Down, Page Up and Page Down move the highlight and Enter chooses.
+- Options of one `group` stand under its name; while something is searched the groups give way to the best answers.
+- Only the rows that can be seen are declared, so 5,000 options cost what 12 do.
+- A change is one edit of the box's id (`Ui::take_edits`), for Undo.
+
+## The search box
+
+```cpp
+std::vector<SearchEntry> entries = menu_search_entries(menu_bar, ui.input_settings().mac);
+SearchBoxResult find = search_box(ui, "find", {.name = "find"_k, .entries = entries, .recent = &recent});
+if (!find.chosen.empty()) run(find.chosen);
+```
+
+A search field with the results under it as you type, or with Down or a press on it. The keyboard stays in the field.
+`search_order` is the ranking, a pure function: the name is what was typed, starts with it, has its words at the start
+of words, has them anywhere, has its letters in order, or the words are in the detail (`search_rank`); among equals the
+one used last comes first, and the entries of one section stay together. With nothing typed the recent ones are on top.

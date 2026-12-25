@@ -5,6 +5,12 @@
     "clear": "Borrar",
     "reset": "Restablecer",
     "nameWidth": "Ancho de la columna de nombres",
+    "none": "Ninguno",
+    "missing": "Falta: {value}",
+    "mixed": "Varios",
+    "search": "Buscar",
+    "noResults": "Sin resultados",
+    "recent": "Recientes",
     "splitter": "Separar",
     "error": {
       "title": "Aquí hay algo que no se ha podido mostrar",

@@ -5,6 +5,12 @@
     "clear": "Clear",
     "reset": "Reset",
     "nameWidth": "Name column width",
+    "none": "None",
+    "missing": "Missing: {value}",
+    "mixed": "Mixed",
+    "search": "Search",
+    "noResults": "No results",
+    "recent": "Recent",
     "splitter": "Split",
     "error": {
       "title": "Something here could not be shown",

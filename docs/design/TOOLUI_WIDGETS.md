@@ -13,7 +13,7 @@ to one never edits another:
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
-| `menus` | menu, menu button, context menu ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `menus` | menu, menu button, context menu, drop-down, search box ([what opens over the window](TOOLUI_OVERLAYS.md)) |
 | `lists`, `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
@@ -329,3 +329,14 @@ A button that opens a menu; choosing tells "choose" with the ids from the top on
 |---|---|---|---|
 | `items` | menuItems | none | What the menu holds: items with an id and a label, "-" for a line, "items" for a submenu. |
 | `icon` | icon | none | An icon before the name. |
+
+### `dropDown`
+
+A box with the chosen option that opens the list of them; from 10 options on the list is searched in.
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `choices` | choices | none | The options: an id, or an id with a name. |
+| `value` | string | `""` | The id of the chosen one. |
+| `mixed` | bool | `false` | The things edited have different values. |
+| `allowNone` | bool | `false` | "None" is one of the choices. |

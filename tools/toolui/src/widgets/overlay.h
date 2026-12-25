@@ -24,6 +24,9 @@ struct TypeAhead {
     std::string_view add(std::string_view text, double now, bool& again);
 };
 
+// The data kind of the drop-down (register_menus_kinds adds it).
+void register_drop_down_kind(KindTable& table);
+
 // A small square that shows an icon, or nothing when there is none: the leading column of a row.
 void icon_cell(Ui& ui, std::string_view key, std::optional<Icon> icon, ColorRole ink = ColorRole::Text);
 // A line of text in a row, in one of the inks.

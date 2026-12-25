@@ -16,7 +16,7 @@ void collect_at_names(const std::vector<Item>& items, std::vector<std::string>& 
     }
 }
 
-void collect_actions(const std::vector<Item>& items, const std::string& key, const std::string& path,
+void collect_actions(std::span<const Item> items, const std::string& key, const std::string& path,
                      std::vector<ActionRef>& out, int depth) {
     for (const Item& i : items) {
         if (i.is_separator()) continue;
@@ -112,7 +112,7 @@ std::vector<std::string> at_names(const std::vector<Item>& items) {
     return out;
 }
 
-std::vector<ActionRef> actions(const std::vector<Item>& items) {
+std::vector<ActionRef> actions(std::span<const Item> items) {
     std::vector<ActionRef> out;
     collect_actions(items, {}, {}, out, 0);
     return out;

@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -82,7 +83,7 @@ struct ActionRef {
 };
 // Every Action of the tree, in order; an action of a menu that is off is listed (ask the item). Lazy menus are not
 // opened. The pointers are into `items`.
-std::vector<ActionRef> actions(const std::vector<Item>& items);
+std::vector<ActionRef> actions(std::span<const Item> items);
 // A key as it is written in an id ("/" and "%" as %2F and %25).
 std::string escaped_key(std::string_view key);
 

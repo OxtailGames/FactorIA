@@ -643,6 +643,7 @@ void register_menus_kinds(KindTable& table) {
          {"icon", PropType::Icon, 0, 0, "", "", "An icon before the name."}},
         "A button that opens a menu; choosing tells \"choose\" with the ids from the top one, \"file/export\".",
         declare_menu_button));
+    widget::register_drop_down_kind(table);
 }
 
 }  // namespace fa::toolui
