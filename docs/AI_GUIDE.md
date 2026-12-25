@@ -32,7 +32,7 @@ Read a section with `docs_read {"name":"ai-guide","heading":"<title>"}` (CLI: `f
 - Streamed worlds: a scene cut into cells -- anchors, ids, saving [tools]
 - 7. Component cheat-sheet -- common ones [tools]
 - 8. Scripts: behaviours and the JavaScript API -- lifecycle, events [scripts]
-- 9. Recipes -- copy-ready, 9.1 to 9.34 [scripts]
+- 9. Recipes -- copy-ready [scripts]
 - 9.1 Platformer character [scripts]
 - 9.2 Top-down movement [scripts]
 - 9.3 Spawning prefabs and entities [scripts]

@@ -4,7 +4,7 @@
 [English](README.md) | **Español**
 
 > La versión en inglés es la referencia: si esta traducción difiere de ella, prevalece la versión en inglés. Traducción
-> del [README en inglés](README.md), al día en la versión 0.80.
+> del [README en inglés](README.md), al día en la versión 0.81.
 
 Motor de juegos 2D/3D en C++20, hecho para que las IAs puedan crear juegos.
 
@@ -32,15 +32,16 @@ Se compila para Windows, macOS, Linux, iOS y Android desde un único código fue
 
 ## Estado
 
-Versión 0.80 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
-centro de IA y el editor funcionan, y los 11 juegos de ejemplo de `examples/` (contados el 2026-11-09) los crearon agentes
+Versión 0.81 (CHANGELOG.md dice qué añadió cada versión). Los módulos del motor, la CLI `factoria`, el servidor MCP, el
+centro de IA y el editor funcionan, y los 13 juegos de ejemplo de `examples/` (contados el 2026-12-25) los crearon agentes
 de IA a través de la interfaz pública; sus tests se ejecutan con la batería de tests en una compilación Release
 (`ctest -L example`). Seis son juegos de referencia: Lantern Keep (un plataformas 2D con menús, ranuras de guardado,
 servicios de tienda, opciones de accesibilidad y cuatro idiomas), Clockwork Courier (un juego 3D pensado primero para el
 móvil), Burrow Brigade (cooperativo 2D en el mismo sofá para hasta cuatro jugadores, para escritorio y Steam), Tidewater
 Market (un juego de gestión isométrico para web y escritorio), Larkspur Lodge (una aventura narrativa en 3D) y
 Kindlewatch (un pequeño juego 3D cuyos recursos se hicieron todos con los comandos del propio motor). Los demás son más
-pequeños: Block Push, Ember Descent, Gem Roller, Neon Swarm y Sky Hopper. El README de cada ejemplo dice qué enseña.
+pequeños: Block Push, Ember Descent, Gem Roller, Neon Swarm y Sky Hopper, y dos para la red: Gem Scrum (un servidor y sus
+jugadores) y Push Duel (rollback). El README de cada ejemplo dice qué enseña.
 
 La integración continua compila y prueba cada pull request y cada push a `main` en Linux, Windows (MSVC) y macOS, compila
 la app para el simulador de iOS y la biblioteca y el APK de Android, y las ejecuta en el simulador de iOS y en un emulador

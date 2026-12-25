@@ -383,9 +383,10 @@ TEST_CASE("relay: a player who starts over in a full room gets in, and one who c
 TEST_CASE("relay: a player who comes back is not refused for what others behind its router tried") {
     World w;
     RelayConfig config;
-    config.maxTriesPerMinute = 3;
+    config.maxTriesPerMinute = 4;
     w.start(config);
-    Raw host(w, "10.1.0.1:4000"), player(w, "10.2.0.1:4000");
+    // One address for all: two of them share a limit one time in 256, by the relay's random secret.
+    Raw host(w, "10.2.0.1:3999"), player(w, "10.2.0.1:4000");
     const relay::Message made = host.ask(relay::Type::Create, "", 1);
     REQUIRE(made.type == relay::Type::Welcome);
     REQUIRE(player.ask(relay::Type::Join, made.code, 2).type == relay::Type::Welcome);
