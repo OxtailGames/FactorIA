@@ -17,7 +17,7 @@
 #include "fa/core/math.h"
 #include "fa/core/types.h"
 
-namespace fa::room {
+namespace fa::real_room {
 
 enum class Label : u8 {
     Unknown,
@@ -109,4 +109,4 @@ struct Change {
 };
 std::vector<Change> changes(const RoomPtr& previous, const RoomPtr& next);
 
-}  // namespace fa::room
+}  // namespace fa::real_room

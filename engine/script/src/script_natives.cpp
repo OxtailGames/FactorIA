@@ -4008,7 +4008,7 @@ NATIVE(xrState) {
 
 NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or null
     SETUP;
-    const room::RoomPtr& room = I->host->input().xr_room();
+    const real_room::RoomPtr& room = I->host->input().xr_room();
     if (!room) return JS_NULL;
     const XrSpaceOfWorld space = xr_space(W, I->host->input().xr_tracking());
     std::map<std::string, std::string> entities;  // piece id -> entity id
@@ -4016,14 +4016,14 @@ NATIVE(xrRoom) {  // the pieces of the player's room as this step knows them, or
         if (std::as_const(W).info(e).streamedProxy && !W.pending_destroy(e))
             entities.emplace(std::as_const(W).get<RealPiece>(e)->piece, W.id_of(e));
     Json pieces = Json::array();
-    for (const room::PiecePtr& p : room->pieces) {
+    for (const real_room::PiecePtr& p : room->pieces) {
         const Quat q = normalize(space.turn * p->orientation);
         const auto it = entities.find(p->id);
         pieces.push_back({{"id", p->id},
-                          {"label", std::string(room::to_string(p->label))},
+                          {"label", std::string(real_room::to_string(p->label))},
                           {"position", xr_vec(space.place.transform_point(p->position))},
                           {"rotation", xr_vec(q.to_euler_deg())},
-                          {"size", xr_vec(room::extents(*p))},
+                          {"size", xr_vec(real_room::extents(*p))},
                           {"entity", it != entities.end() ? Json(it->second) : Json()}});
     }
     return I->from_json(pieces);

@@ -1045,17 +1045,17 @@ void Input::on_xr_tracking(const xr::Tracking& tracking) {
     }
 }
 
-void Input::on_xr_room(room::RoomPtr room) {
+void Input::on_xr_room(real_room::RoomPtr room) {
     if (room == room_) return;
     if (InputObserver* o = tap()) o->observe_xr_room(room_, room);
-    for (room::Change& change : room::changes(room_, room)) {
+    for (real_room::Change& change : real_room::changes(room_, room)) {
         if (roomEvents_.size() >= 512) roomEvents_.erase(roomEvents_.begin());
         roomEvents_.push_back(std::move(change));
     }
     room_ = std::move(room);
 }
 
-std::vector<room::Change> Input::take_room_events() { return std::exchange(roomEvents_, {}); }
+std::vector<real_room::Change> Input::take_room_events() { return std::exchange(roomEvents_, {}); }
 
 void Input::on_xr_anchors(anchors::SetPtr set) {
     if (set == anchors_) return;

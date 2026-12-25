@@ -362,7 +362,7 @@ struct XrPlay::Simulated {
     bool controls = true;
     std::vector<Key> path;  // the first key is where the path started
     u64 pathStart = 0;
-    room::RoomPtr room;  // null: nothing is said of the room
+    real_room::RoomPtr room;  // null: nothing is said of the room
     anchors::Simulated anchors;
 };
 
@@ -836,7 +836,7 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
     }
 }
 
-room::RoomPtr XrPlay::source_room() const {
+real_room::RoomPtr XrPlay::source_room() const {
     if (simulated_)
         return simulated_->access[static_cast<std::size_t>(xr::Need::Room)] == xr::Access::Granted ? simulated_->room
                                                                                                    : nullptr;
@@ -966,7 +966,7 @@ Json XrPlay::describe() const {
                                       {"width", info.imageWidth},
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
-    if (const room::RoomPtr room = source_room()) out["room"] = Json::object({{"pieces", room->pieces.size()}});
+    if (const real_room::RoomPtr room = source_room()) out["room"] = Json::object({{"pieces", room->pieces.size()}});
     if (const anchors::SetPtr set = source_anchors(); set && !set->anchors.empty())
         out["anchors"] = set->anchors.size();
     for (std::size_t n = 0; n < tracking_.access.size(); ++n)

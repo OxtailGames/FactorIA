@@ -22,7 +22,7 @@ public:
     // Once per frame of a running session; `base` is the space the pieces are told in.
     void update(const Runtime& rt, openxr::XrSession session, openxr::XrSpace base, openxr::XrTime time);
     // Null until the first answer, and while nobody wants it.
-    const room::RoomPtr& room() const { return room_; }
+    const real_room::RoomPtr& room() const { return room_; }
     bool supported() const { return supported_; }
     bool refused() const { return refused_; }  // the player, or the system, said no
     void destroy(const Runtime& rt);           // before xrDestroySession
@@ -39,7 +39,7 @@ private:
     openxr::XrPlaneDetectorEXT detector_{};
     openxr::XrTime nextAt_ = 0;
     bool supported_ = false, wanted_ = false, pending_ = false, refused_ = false;
-    room::RoomPtr room_;
+    real_room::RoomPtr room_;
 };
 
 }  // namespace fa::xr

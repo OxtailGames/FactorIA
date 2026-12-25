@@ -316,7 +316,7 @@ public:
     // What the game knows of the headset changed (on_xr_tracking).
     virtual void observe_xr(const xr::Tracking&) {}
     // What the game knows of the real room changed (on_xr_room).
-    virtual void observe_xr_room(const room::RoomPtr& /*previous*/, const room::RoomPtr& /*next*/) {}
+    virtual void observe_xr_room(const real_room::RoomPtr& /*previous*/, const real_room::RoomPtr& /*next*/) {}
     // What the headset says of the game's anchors changed (on_xr_anchors).
     virtual void observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& /*next*/) {}
 };
@@ -459,9 +459,9 @@ public:
     // The player's real room, in the tracking origin's space (fa/platform/room.h); null while nothing is known of it,
     // which a session that ends or is lost goes back to. Game input like the tracking: the simulation reads it here,
     // so a recording replays it. Each piece that comes, changes or goes is kept for take_room_events (at most 512).
-    void on_xr_room(room::RoomPtr room);
-    const room::RoomPtr& xr_room() const { return room_; }
-    std::vector<room::Change> take_room_events();
+    void on_xr_room(real_room::RoomPtr room);
+    const real_room::RoomPtr& xr_room() const { return room_; }
+    std::vector<real_room::Change> take_room_events();
     // The game's anchors as the headset has them (fa/platform/anchors.h), in the tracking origin's space: game input
     // like the room, cleared when the session ends. What changed is kept for take_anchor_events (at most 256).
     void on_xr_anchors(anchors::SetPtr set);
@@ -987,8 +987,8 @@ private:
     std::array<Pad, kMaxGamepads + 1> pads_;
     std::vector<GamepadEvent> padEvents_;
     xr::Tracking xr_;
-    room::RoomPtr room_;
-    std::vector<room::Change> roomEvents_;
+    real_room::RoomPtr room_;
+    std::vector<real_room::Change> roomEvents_;
     anchors::SetPtr anchors_;
     std::vector<anchors::Change> anchorEvents_;
     std::vector<anchors::Request> anchorRequests_;

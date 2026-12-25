@@ -1079,16 +1079,16 @@ TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
         CHECK(!session.room());
         session.set_room_wanted(true);
         frames(4);  // asked, pending, done
-        const room::RoomPtr first = session.room();
+        const real_room::RoomPtr first = session.room();
         REQUIRE(first);
         REQUIRE(first->pieces.size() == 3);
-        const room::Piece* floor = first->find("plane-1");
-        const room::Piece* table = first->find("plane-2");
-        const room::Piece* wall = first->find("plane-3");
+        const real_room::Piece* floor = first->find("plane-1");
+        const real_room::Piece* table = first->find("plane-2");
+        const real_room::Piece* wall = first->find("plane-3");
         REQUIRE((floor && table && wall));
-        CHECK(floor->label == room::Label::Floor);
-        CHECK(table->label == room::Label::Table);
-        CHECK(wall->label == room::Label::Wall);
+        CHECK(floor->label == real_room::Label::Floor);
+        CHECK(table->label == real_room::Label::Table);
+        CHECK(wall->label == real_room::Label::Wall);
         CHECK(table->size.x == doctest::Approx(1.2f));
         CHECK(table->size.z == doctest::Approx(0.8f));
         CHECK(near(table->position, {0, 0.75f, -0.8f}));

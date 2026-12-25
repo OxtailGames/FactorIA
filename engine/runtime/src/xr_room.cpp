@@ -16,17 +16,17 @@ namespace {
     throw CommandError("invalid_argument", "xr.simulate: " + message, hint);
 }
 
-std::vector<room::Piece> read_pieces(const Json& list, const std::string& pointer) {
-    Result<std::vector<room::Piece>> pieces = room::pieces_from_json(list, pointer);
+std::vector<real_room::Piece> read_pieces(const Json& list, const std::string& pointer) {
+    Result<std::vector<real_room::Piece>> pieces = real_room::pieces_from_json(list, pointer);
     if (!pieces) refuse_room(pieces.error().message, pieces.error().hint);
     return std::move(pieces).value();
 }
 
 // A preset, "none", or a .json file of the project: {"pieces": [...]}.
-room::RoomPtr named_room(const std::string& name) {
+real_room::RoomPtr named_room(const std::string& name) {
     if (name == "none") return nullptr;
-    if (room::RoomPtr made = room::preset(name)) return made;
-    std::vector<std::string> names = room::preset_names();
+    if (real_room::RoomPtr made = real_room::preset(name)) return made;
+    std::vector<std::string> names = real_room::preset_names();
     names.push_back("none");
     if (!name.ends_with(".json"))
         refuse_room("there is no room '" + name.substr(0, 60) + "'",
@@ -39,49 +39,49 @@ room::RoomPtr named_room(const std::string& name) {
     if (!file->is_object() || !file->contains("pieces"))
         refuse_room(name.substr(0, 200) + " must be {\"pieces\": [...]}",
                     "See docs/XR_MIXED_REALITY.md, \"The room\".");
-    return room::update(nullptr, read_pieces((*file)["pieces"], name.substr(0, 200) + "#/pieces"));
+    return real_room::update(nullptr, read_pieces((*file)["pieces"], name.substr(0, 200) + "#/pieces"));
 }
 
 }  // namespace
 
-room::RoomPtr xr_simulated_room(const Json& value, const room::RoomPtr& current) {
+real_room::RoomPtr xr_simulated_room(const Json& value, const real_room::RoomPtr& current) {
     if (value.is_null()) return nullptr;
     if (value.is_string()) return named_room(value.get<std::string>());
     const bool whole = value.contains("pieces"), edit = value.contains("set") || value.contains("remove");
     if (!whole && !edit) return current;  // only the size of the play area
     if (whole && edit)
         refuse_room("'room.pieces' is the whole room, 'set' and 'remove' change it", "Give one of the two.");
-    if (whole) return room::update(current, read_pieces(value["pieces"], "/room/pieces"));
+    if (whole) return real_room::update(current, read_pieces(value["pieces"], "/room/pieces"));
 
-    std::vector<room::Piece> next;
+    std::vector<real_room::Piece> next;
     if (current)
-        for (const room::PiecePtr& p : current->pieces) next.push_back(*p);
+        for (const real_room::PiecePtr& p : current->pieces) next.push_back(*p);
     if (auto it = value.find("remove"); it != value.end()) {
         if (!it->is_array()) refuse_room("/room/remove must be a list of ids", R"({"remove": ["table"]})");
         for (const Json& id : *it) {
             const std::string wanted = id.is_string() ? id.get<std::string>() : id.dump().substr(0, 40);
-            if (std::erase_if(next, [&](const room::Piece& p) { return p.id == wanted; }) == 0) {
+            if (std::erase_if(next, [&](const real_room::Piece& p) { return p.id == wanted; }) == 0) {
                 std::vector<std::string> ids;
-                for (const room::Piece& p : next) ids.push_back(p.id);
+                for (const real_room::Piece& p : next) ids.push_back(p.id);
                 refuse_room("/room/remove: the room has no piece '" + wanted.substr(0, 60) + "'",
                             did_you_mean(wanted, ids));
             }
         }
     }
     if (auto it = value.find("set"); it != value.end()) {
-        for (room::Piece& p : read_pieces(*it, "/room/set")) {
-            std::erase_if(next, [&](const room::Piece& before) { return before.id == p.id; });
+        for (real_room::Piece& p : read_pieces(*it, "/room/set")) {
+            std::erase_if(next, [&](const real_room::Piece& before) { return before.id == p.id; });
             next.push_back(std::move(p));
         }
-        if (next.size() > room::kMaxPieces)
+        if (next.size() > real_room::kMaxPieces)
             refuse_room("/room/set: the room would have more than 256 pieces", "Remove some first.");
     }
-    return room::update(current, std::move(next));
+    return real_room::update(current, std::move(next));
 }
 
 void XrPlay::feed_room(Input& input, xr::SessionState state) {
     if (state == xr::SessionState::Off || state == xr::SessionState::Lost || state == xr::SessionState::Error) return;
-    const room::RoomPtr source = source_room();
+    const real_room::RoomPtr source = source_room();
     if (source != roomSource_ || roomRecentred_ != recentred_) {
         roomSource_ = source;
         roomRecentred_ = recentred_;
@@ -89,14 +89,14 @@ void XrPlay::feed_room(Input& input, xr::SessionState state) {
             roomShown_ = source;
         } else {
             const Quat back = Quat::from_euler_deg({0, -heading_, 0});
-            std::vector<room::Piece> moved;
+            std::vector<real_room::Piece> moved;
             moved.reserve(source->pieces.size());
-            for (const room::PiecePtr& p : source->pieces) {
+            for (const real_room::PiecePtr& p : source->pieces) {
                 moved.push_back(*p);
                 moved.back().position = back.rotate(p->position - centre_);
                 moved.back().orientation = normalize(back * p->orientation);
             }
-            roomShown_ = room::update(roomShown_, std::move(moved));
+            roomShown_ = real_room::update(roomShown_, std::move(moved));
         }
     }
     input.on_xr_room(roomShown_);

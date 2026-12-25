@@ -26,9 +26,9 @@ constexpr const char* kNavName = "RoomNavMesh";
 bool starts_default(const std::string& made) { return made.starts_with("default"); }
 
 // What RealRoom asks for a label: a prefab's path, or "default" and what the engine gives it.
-std::string made_of(const RealRoom& cfg, room::Label label) {
+std::string made_of(const RealRoom& cfg, real_room::Label label) {
     if (cfg.prefabs.is_object())
-        for (const std::string& key : {std::string(room::to_string(label)), std::string("*")}) {
+        for (const std::string& key : {std::string(real_room::to_string(label)), std::string("*")}) {
             const auto it = cfg.prefabs.find(key);
             if (it != cfg.prefabs.end() && it->is_string() && !it->get_ref<const std::string&>().empty())
                 return it->get<std::string>();
@@ -41,7 +41,7 @@ std::string made_of(const RealRoom& cfg, room::Label label) {
 
 void warn_unknown_labels(const RealRoom& cfg) {
     if (!cfg.prefabs.is_object()) return;
-    std::vector<std::string> names = room::label_names();
+    std::vector<std::string> names = real_room::label_names();
     names.push_back("*");
     for (auto it = cfg.prefabs.begin(); it != cfg.prefabs.end(); ++it)
         if (std::find(names.begin(), names.end(), it.key()) == names.end())
@@ -50,17 +50,17 @@ void warn_unknown_labels(const RealRoom& cfg) {
 }
 
 // Seats, beds and storage fill the space below their surface; a table is a thin top.
-bool fills_below(room::Label label) {
-    return label == room::Label::Seat || label == room::Label::Bed || label == room::Label::Storage;
+bool fills_below(real_room::Label label) {
+    return label == real_room::Label::Seat || label == real_room::Label::Bed || label == real_room::Label::Storage;
 }
 
-bool takes_shadows(room::Label label) {
-    return fills_below(label) || label == room::Label::Floor || label == room::Label::Table ||
-           label == room::Label::Mesh;
+bool takes_shadows(real_room::Label label) {
+    return fills_below(label) || label == real_room::Label::Floor || label == real_room::Label::Table ||
+           label == real_room::Label::Mesh;
 }
 
 // A four point outline along the local axes: a box collider is exactly it.
-bool rectangle(const room::Piece& p) {
+bool rectangle(const real_room::Piece& p) {
     if (p.polygon.size() != 4) return false;
     Vec2 low = p.polygon.front(), high = low;
     for (const Vec2& v : p.polygon) {
@@ -80,7 +80,7 @@ void push(std::vector<float>& out, Vec3 v) {
 }
 
 // The surface of a piece as a mesh in its local space; with `depth`, also the sides down to that far below it.
-MeshInput piece_mesh(const room::Piece& p, float depth) {
+MeshInput piece_mesh(const real_room::Piece& p, float depth) {
     MeshInput in;
     in.hasIndices = true;
     if (p.mesh()) {
@@ -125,7 +125,7 @@ void destroy_piece(World& world, Entity e, XrRoomMeshes& cache) {
     world.destroy(e);
 }
 
-Entity make_piece(World& world, Entity origin, const RealRoom& cfg, const room::Piece& p) {
+Entity make_piece(World& world, Entity origin, const RealRoom& cfg, const real_room::Piece& p) {
     const std::string made = made_of(cfg, p.label);
     const std::string id = "room-" + p.id;
     Entity e = kNullEntity;
@@ -133,17 +133,17 @@ Entity make_piece(World& world, Entity origin, const RealRoom& cfg, const room::
         LoadReport report;
         e = instantiate_prefab(world, made, origin, report, Json{{"id", id}});
         if (e == kNullEntity)
-            FA_WARN("xr", "RealRoom: the prefab for '{}' could not be made: {}", room::to_string(p.label),
+            FA_WARN("xr", "RealRoom: the prefab for '{}' could not be made: {}", real_room::to_string(p.label),
                     report.messages.empty() ? made + " is not a prefab" : report.messages.front().to_string());
     }
     if (e == kNullEntity) {
-        e = world.create(room::to_string(p.label), id);
+        e = world.create(real_room::to_string(p.label), id);
         world.set_parent(e, origin);
     }
     world.info(e).streamedProxy = true;  // never saved, never sent
     RealPiece& piece = world.add<RealPiece>(e);
     piece.piece = p.id;
-    piece.label = std::string(room::to_string(p.label));
+    piece.label = std::string(real_room::to_string(p.label));
     piece.made = made;
     piece.version = 0;  // shape_piece sets it
     return e;
@@ -151,7 +151,7 @@ Entity make_piece(World& world, Entity origin, const RealRoom& cfg, const room::
 
 // The hidden mesh of a default piece, when it needs one: no snapshot holds it, so it is made again whenever the one in
 // the store is of another piece than the room's (a rewind).
-void keep_mesh(World& world, Entity e, const RealRoom& cfg, const room::PiecePtr& p, XrRoomMeshes& cache) {
+void keep_mesh(World& world, Entity e, const RealRoom& cfg, const real_room::PiecePtr& p, XrRoomMeshes& cache) {
     if (!cfg.occluders && !(cfg.colliders && (p->mesh() || !rectangle(*p)))) return;
     const std::string id = MeshStore::keyed_id(e.index);
     const auto made = cache.find(e.index);
@@ -165,9 +165,9 @@ void keep_mesh(World& world, Entity e, const RealRoom& cfg, const room::PiecePtr
 }
 
 // What a new or changed piece looks like now.
-void shape_piece(World& world, Entity e, const RealRoom& cfg, const room::Piece& p) {
+void shape_piece(World& world, Entity e, const RealRoom& cfg, const real_room::Piece& p) {
     RealPiece& piece = world.add<RealPiece>(e);
-    piece.size = room::extents(p);
+    piece.size = real_room::extents(p);
     piece.polygon = Json::array();
     for (const Vec2& v : p.polygon) piece.polygon.push_back(Json::array({v.x, v.y}));
     piece.version = static_cast<std::int32_t>(std::min<u32>(p.version, 0x7fffffffu));
@@ -189,8 +189,8 @@ void shape_piece(World& world, Entity e, const RealRoom& cfg, const room::Piece&
     Collider3D& collider = world.add<Collider3D>(e);
     if (box) {
         float thick = 0.1f;
-        if (p.label == room::Label::Floor) thick = 0.5f;
-        if (p.label == room::Label::Table) thick = p.size.y > 0 ? std::min(p.size.y, 0.05f) : 0.05f;
+        if (p.label == real_room::Label::Floor) thick = 0.5f;
+        if (p.label == real_room::Label::Table) thick = p.size.y > 0 ? std::min(p.size.y, 0.05f) : 0.05f;
         if (filled) thick = p.size.y;
         Vec2 middle{};
         for (const Vec2& v : p.polygon) middle = {middle.x + v.x * 0.25f, middle.y + v.y * 0.25f};
@@ -215,7 +215,7 @@ void place(World& world, Entity e, Vec3 position, Vec3 rotation) {
 }
 
 // The NavMesh3D over the room: a root entity (its bounds are world metres), covering every piece.
-void keep_nav(World& world, const RealRoom* cfg, Entity origin, const room::RoomPtr& room, float up) {
+void keep_nav(World& world, const RealRoom* cfg, Entity origin, const real_room::RoomPtr& room, float up) {
     const World& read = world;
     Entity nav = kNullEntity;
     for (Entity e : read.entities_with<NavMesh3D>())
@@ -227,8 +227,8 @@ void keep_nav(World& world, const RealRoom* cfg, Entity origin, const room::Room
     const Mat4 toWorld = world.world_matrix(origin) * Mat4::translate(Vec3{0, up, 0});
     Vec3 low{}, high{};
     bool first = true;
-    for (const room::PiecePtr& p : room->pieces) {
-        const float reach = length(room::extents(*p)) * 0.5f;
+    for (const real_room::PiecePtr& p : room->pieces) {
+        const float reach = length(real_room::extents(*p)) * 0.5f;
         for (int corner = 0; corner < 8; ++corner) {
             const Vec3 local =
                 p->position + Vec3{corner & 1 ? reach : -reach, corner & 2 ? 0.0f : -0.5f, corner & 4 ? reach : -reach};
@@ -263,7 +263,8 @@ Entity room_piece_entity(const World& world, std::string_view piece) {
     return kNullEntity;
 }
 
-void update_room_entities(World& world, const room::RoomPtr& room, const xr::Tracking& tracking, XrRoomMeshes& cache) {
+void update_room_entities(World& world, const real_room::RoomPtr& room, const xr::Tracking& tracking,
+                          XrRoomMeshes& cache) {
     const World& read = world;
     if (!read.any<RealRoom>() && !read.any<RealPiece>()) return;
     const Entity origin = xr_active_origin(world);
@@ -277,8 +278,8 @@ void update_room_entities(World& world, const room::RoomPtr& room, const xr::Tra
     for (Entity e : read.entities_with<RealPiece>()) {
         if (!read.info(e).streamedProxy || read.pending_destroy(e)) continue;
         const RealPiece& piece = *read.get<RealPiece>(e);
-        const room::Piece* wanted = on ? room->find(piece.piece) : nullptr;
-        if (!wanted || read.parent(e) != origin || piece.label != room::to_string(wanted->label) ||
+        const real_room::Piece* wanted = on ? room->find(piece.piece) : nullptr;
+        if (!wanted || read.parent(e) != origin || piece.label != real_room::to_string(wanted->label) ||
             piece.made != made_of(cfg, wanted->label) || !there.emplace(piece.piece, e).second)
             gone.push_back(e);
     }
@@ -291,7 +292,7 @@ void update_room_entities(World& world, const room::RoomPtr& room, const xr::Tra
           : 0.0f;
     if (on) {
         bool warned = false;
-        for (const room::PiecePtr& p : room->pieces) {
+        for (const real_room::PiecePtr& p : room->pieces) {
             const auto it = there.find(p->id);
             Entity e = it != there.end() ? it->second : kNullEntity;
             if (e == kNullEntity) {

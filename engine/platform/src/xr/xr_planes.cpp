@@ -15,15 +15,15 @@ constexpr XrDuration kAskEvery = 1'000'000'000;  // a room changes slowly, and a
 
 // The specification's plane lies in the XY of its pose with +Z for a normal; a piece of the room lies in its XZ with
 // +Y. A quarter turn about X takes one to the other.
-room::Piece piece_of(const XrPlaneDetectorLocationEXT& at) {
-    room::Piece p;
+real_room::Piece piece_of(const XrPlaneDetectorLocationEXT& at) {
+    real_room::Piece p;
     p.id = std::format("plane-{}", at.planeId);
     switch (at.semanticType) {
-        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_CEILING_EXT: p.label = room::Label::Ceiling; break;
-        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_FLOOR_EXT: p.label = room::Label::Floor; break;
-        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_WALL_EXT: p.label = room::Label::Wall; break;
-        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_PLATFORM_EXT: p.label = room::Label::Table; break;
-        default: p.label = room::Label::Unknown; break;
+        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_CEILING_EXT: p.label = real_room::Label::Ceiling; break;
+        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_FLOOR_EXT: p.label = real_room::Label::Floor; break;
+        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_WALL_EXT: p.label = real_room::Label::Wall; break;
+        case XR_PLANE_DETECTOR_SEMANTIC_TYPE_PLATFORM_EXT: p.label = real_room::Label::Table; break;
+        default: p.label = real_room::Label::Unknown; break;
     }
     const XrQuaternionf& q = at.pose.orientation;
     p.position = {at.pose.position.x, at.pose.position.y, at.pose.position.z};
@@ -89,7 +89,7 @@ void SessionPlanes::update(const Runtime& rt, XrSession session, XrSpace base, X
         info.type = XR_TYPE_PLANE_DETECTOR_BEGIN_INFO_EXT;
         info.baseSpace = base;
         info.time = time;
-        info.maxPlanes = static_cast<std::uint32_t>(room::kMaxPieces);
+        info.maxPlanes = static_cast<std::uint32_t>(real_room::kMaxPieces);
         info.minArea = 0.01f;
         info.boundingBoxPose.orientation = {0, 0, 0, 1};
         info.boundingBoxExtent = {40.0f, 20.0f, 40.0f};
@@ -124,7 +124,7 @@ void SessionPlanes::read(const Runtime& rt, XrSpace base, XrTime time) {
         return;
     }
     // More than a detector was asked for is a runtime's mistake: nothing is read rather than a huge list made.
-    if (list.planeLocationCountOutput > 4 * room::kMaxPieces) return;
+    if (list.planeLocationCountOutput > 4 * real_room::kMaxPieces) return;
     XrPlaneDetectorLocationEXT blank{};
     blank.type = XR_TYPE_PLANE_DETECTOR_LOCATION_EXT;
     std::vector<XrPlaneDetectorLocationEXT> found(list.planeLocationCountOutput, blank);
@@ -138,15 +138,15 @@ void SessionPlanes::read(const Runtime& rt, XrSpace base, XrTime time) {
     found.resize(std::min<std::size_t>(found.size(), list.planeLocationCountOutput));
 
     constexpr XrFlags64 kLocated = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
-    std::vector<room::Piece> pieces;
+    std::vector<real_room::Piece> pieces;
     for (const XrPlaneDetectorLocationEXT& at : found) {
-        if ((at.locationFlags & kLocated) != kLocated || pieces.size() >= room::kMaxPieces) continue;
-        room::Piece piece = piece_of(at);
+        if ((at.locationFlags & kLocated) != kLocated || pieces.size() >= real_room::kMaxPieces) continue;
+        real_room::Piece piece = piece_of(at);
         // The first polygon is the outline; holes are not kept.
         XrPlaneDetectorPolygonBufferEXT outline{};
         outline.type = XR_TYPE_PLANE_DETECTOR_POLYGON_BUFFER_EXT;
         if (at.polygonBufferCount > 0 && succeeded(polygon_(detector_, at.planeId, 0, &outline)) &&
-            outline.vertexCountOutput >= 3 && outline.vertexCountOutput <= room::kMaxPolygonPoints) {
+            outline.vertexCountOutput >= 3 && outline.vertexCountOutput <= real_room::kMaxPolygonPoints) {
             std::vector<XrVector2f> points(outline.vertexCountOutput);
             outline.vertexCapacityInput = outline.vertexCountOutput;
             outline.vertices = points.data();
@@ -157,7 +157,7 @@ void SessionPlanes::read(const Runtime& rt, XrSpace base, XrTime time) {
         }
         pieces.push_back(std::move(piece));
     }
-    room_ = room::update(room_, std::move(pieces));
+    room_ = real_room::update(room_, std::move(pieces));
 }
 
 void SessionPlanes::destroy(const Runtime&) {

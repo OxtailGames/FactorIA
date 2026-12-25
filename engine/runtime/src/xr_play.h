@@ -91,9 +91,9 @@ private:
     void haptics(const std::vector<HapticRequest>& requests);
     // The room of this frame, recentred, into `input` (xr_room.cpp).
     void feed_room(Input& input, xr::SessionState state);
-    room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
-    xr::Access access(xr::Need need);   // NotAsked until the game uses it
-    void pass_anchors();                // what the game asked goes on once the player has answered
+    real_room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
+    xr::Access access(xr::Need need);        // NotAsked until the game uses it
+    void pass_anchors();                     // what the game asked goes on once the player has answered
     void feed_anchors(Input& input, xr::SessionState state);
     anchors::SetPtr source_anchors() const;
     struct Simulated;
@@ -127,7 +127,7 @@ private:
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
     bool restoreVsync_ = false;
     bool paced_ = false;
-    room::RoomPtr roomSource_, roomShown_;  // source_room() as last seen, and recentred
+    real_room::RoomPtr roomSource_, roomShown_;  // source_room() as last seen, and recentred
     u32 roomRecentred_ = 0;
     anchors::SetPtr anchorSource_, anchorShown_;  // as last seen, and recentred
     u32 anchorRecentred_ = 0;
@@ -138,7 +138,7 @@ private:
 
 // What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the
 // project, {"pieces"} or {"set", "remove"}. CommandError when it is wrong.
-room::RoomPtr xr_simulated_room(const Json& value, const room::RoomPtr& current);
+real_room::RoomPtr xr_simulated_room(const Json& value, const real_room::RoomPtr& current);
 
 // Where the head is in the space of an XROrigin with these settings (metres, before the origin's own transform):
 // the height of a standing game is added where the runtime has no floor or no position.

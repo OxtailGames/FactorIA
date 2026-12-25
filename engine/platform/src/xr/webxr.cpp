@@ -487,7 +487,7 @@ public:
         roomWanted_ = on;
         if (!on) room_.reset();
     }
-    room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
+    real_room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
 
     // A browser asks as the session starts, and gives no feature it lacks or the player refused.
     Access access(Need need) override {
@@ -558,7 +558,7 @@ private:
     std::shared_ptr<Page> page_;
     std::vector<double> numbers_;
     bool roomWanted_ = false;
-    room::RoomPtr room_;
+    real_room::RoomPtr room_;
     bool keepsAnchors_ = false;
     bool asksRoom_ = false;
     std::vector<anchors::Request> asks_;
@@ -600,12 +600,13 @@ private:
         if (!said.is_object()) return;
         const auto list = said.find("pieces");
         if (list == said.end() || !list->is_array()) return;
-        std::vector<room::Piece> pieces;
-        for (std::size_t i = 0; i < list->size() && pieces.size() < room::kMaxPieces; ++i) {
-            Result<std::vector<room::Piece>> one = room::pieces_from_json(Json::array({(*list)[i]}), "/pieces");
+        std::vector<real_room::Piece> pieces;
+        for (std::size_t i = 0; i < list->size() && pieces.size() < real_room::kMaxPieces; ++i) {
+            Result<std::vector<real_room::Piece>> one =
+                real_room::pieces_from_json(Json::array({(*list)[i]}), "/pieces");
             if (one.ok() && !one.value().empty()) pieces.push_back(std::move(one.value().front()));
         }
-        room_ = room::update(room_, std::move(pieces));
+        room_ = real_room::update(room_, std::move(pieces));
     }
     Status status_;
     SessionState state_ = SessionState::Off;

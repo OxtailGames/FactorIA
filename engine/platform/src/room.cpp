@@ -7,7 +7,7 @@
 
 #include "fa/core/strings.h"
 
-namespace fa::room {
+namespace fa::real_room {
 
 namespace {
 
@@ -462,4 +462,4 @@ std::vector<Change> changes(const RoomPtr& previous, const RoomPtr& next) {
     return out;
 }
 
-}  // namespace fa::room
+}  // namespace fa::real_room

@@ -409,7 +409,7 @@ public:
         return Access::Granted;  // a desktop runtime asks the player itself, and refuses the calls if they say no
 #endif
     }
-    room::RoomPtr room() const override { return planes_.room(); }
+    real_room::RoomPtr room() const override { return planes_.room(); }
     bool anchor_request(const anchors::Request& request) override { return anchors_.request(request); }
     anchors::SetPtr anchors() const override { return anchors_.set(); }
 
@@ -826,7 +826,7 @@ void Session::set_room_wanted(bool on) {
     if (backend_) backend_->set_room_wanted(on);
 }
 
-room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
+real_room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
 
 bool Session::anchor_request(const anchors::Request& request) { return backend_ && backend_->anchor_request(request); }
 

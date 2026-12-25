@@ -543,7 +543,7 @@ void apply_replay_entry(Engine::Impl& I, const Json& entry, std::vector<std::str
     }
     if (entry.contains("room")) {
         // The player's room from this frame on, as what changed of it (docs/design/XR.md, "The room").
-        const Result<room::RoomPtr> next = room::apply_delta(I.input.xr_room(), entry["room"], "/room");
+        const Result<real_room::RoomPtr> next = real_room::apply_delta(I.input.xr_room(), entry["room"], "/room");
         if (next)
             I.input.on_xr_room(next.value());
         else

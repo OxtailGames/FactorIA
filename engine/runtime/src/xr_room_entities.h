@@ -12,12 +12,13 @@ namespace fa {
 
 // What is not in a World snapshot: which piece each entity's hidden mesh was made from, by entity index. It is only
 // ever compared with the room of the step, so a stale or empty one costs a mesh made again and nothing else.
-using XrRoomMeshes = std::map<std::uint32_t, room::PiecePtr>;
+using XrRoomMeshes = std::map<std::uint32_t, real_room::PiecePtr>;
 
 // Once per step, before the physics sync: makes, moves and destroys the entities so that they are `room`, as the
 // active origin's RealRoom asks. Everything it needs is in the world and its arguments, so a rewound or replayed step
 // does the same.
-void update_room_entities(World& world, const room::RoomPtr& room, const xr::Tracking& tracking, XrRoomMeshes& meshes);
+void update_room_entities(World& world, const real_room::RoomPtr& room, const xr::Tracking& tracking,
+                          XrRoomMeshes& meshes);
 
 // The entity of a piece of the room, or kNullEntity.
 Entity room_piece_entity(const World& world, std::string_view piece);

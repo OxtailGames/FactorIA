@@ -9,7 +9,7 @@
 #include "fa/platform/room.h"
 
 using namespace fa;
-using namespace fa::room;
+using namespace fa::real_room;
 
 namespace {
 

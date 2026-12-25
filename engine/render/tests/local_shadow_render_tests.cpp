@@ -49,7 +49,7 @@ int differing(const Image& a, const Image& b, int y0, int y1, float t = 0.04f) {
 }
 
 // A floor, a back wall and two pillars lit by one lamp. Nothing else lights the scene, so the shadows are what the picture shows.
-void lamp_room(World& w) {
+void room(World& w) {
     add_camera(w, {0, 4, 9}, {0, 0.5f, 0});
     w.settings().ambientLight = Color{0.05f, 0.05f, 0.06f, 1};
     add_mesh(w, "plane", {0, 0, 0}, Color::hex(0xc8c8c8), {16, 1, 16});
@@ -65,7 +65,7 @@ TEST_CASE("local shadows: a spot light's shadow is drawn from one tile of the at
     REQUIRE(g.ok);
     if (!g.renderer.supports("spotShadows")) return;
     World w;
-    lamp_room(w);
+    room(w);
     const Entity lamp = add_local(w, LightType::Spot, {0, 6, 2}, {-90, 0, 0}, 14);
     w.get<Light>(lamp)->spotAngle = 55;
     const Image shadowed = g.render(w);
@@ -86,7 +86,7 @@ TEST_CASE("local shadows: a point light's shadows are drawn from six faces of th
     REQUIRE(g.ok);
     if (!g.renderer.supports("pointShadows")) return;
     World w;
-    lamp_room(w);
+    room(w);
     const Entity lamp = add_local(w, LightType::Point, {0.5f, 3.2f, 0.5f}, {0, 0, 0}, 12);
     const Image shadowed = g.render(w);
     const RenderStats with = g.renderer.stats();
@@ -110,7 +110,7 @@ TEST_CASE("local shadows: hard, PCF and PCSS filters differ, and the shadow dist
     REQUIRE(g.ok);
     if (!g.renderer.supports("spotShadows")) return;
     World w;
-    lamp_room(w);
+    room(w);
     const Entity lamp = add_local(w, LightType::Spot, {0, 6, 2}, {-90, 0, 0}, 14);
     Light* light = w.get<Light>(lamp);
     light->spotAngle = 55;
@@ -139,7 +139,7 @@ TEST_CASE(
     REQUIRE(g.ok);
     if (!g.renderer.supports("pointShadows")) return;
     World w;
-    lamp_room(w);
+    room(w);
     // A lamp far from everything (its range reaches no caster) that asks for shadows.
     const Entity far = add_local(w, LightType::Point, {60, 3, 60}, {0, 0, 0}, 6);
     const Image asked = g.render(w);
@@ -164,7 +164,7 @@ TEST_CASE("local shadows: more lights than the atlas holds lose their shadows in
     REQUIRE(g.ok);
     if (!g.renderer.supports("pointShadows")) return;
     World w;
-    lamp_room(w);
+    room(w);
     w.settings().shadowAtlasSize = 512;  // eight faces of 128... far fewer than the 16 lamps (96 faces) ask for
     for (int i = 0; i < 16; ++i) {
         const float x = -7.5f + float(i), z = (i % 2) ? 3.0f : -2.0f;

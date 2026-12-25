@@ -399,7 +399,7 @@ TEST_CASE("webxr: the planes and meshes of the page are the room, when the game 
     CHECK(!session.room());
     session.set_room_wanted(true);
     frame();
-    const room::RoomPtr first = session.room();
+    const real_room::RoomPtr first = session.room();
     REQUIRE(first);
     REQUIRE(first->pieces.size() == 2);  // the two that are wrong are left out, each on its own
     CHECK(first->find("plane-1")->size.x == doctest::Approx(1.2f));

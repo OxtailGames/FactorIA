@@ -86,8 +86,8 @@ public:
     void load_units(std::uint64_t frame, int units);
     // What the game knows of a headset from `frame` on ("xr" of the replay entry).
     void xr_tracking(std::uint64_t frame, const xr::Tracking& tracking);
-    // The frame's "room" entry: what changes the player's room from what it was before the frame (room::delta_to_json).
-    void xr_room(std::uint64_t frame, const room::RoomPtr& previous, const room::RoomPtr& next);
+    // The frame's "room" entry: what changes the player's room from what it was before the frame (real_room::delta_to_json).
+    void xr_room(std::uint64_t frame, const real_room::RoomPtr& previous, const real_room::RoomPtr& next);
     // The frame's "anchors" entry: every anchor as the headset has it from this frame on (anchors::to_json).
     void xr_anchors(std::uint64_t frame, const anchors::SetPtr& set);
     // Everything held is let go (focus lost, Pause, Input::release_all): keys, mouse buttons, fingers, pads.
@@ -110,7 +110,7 @@ public:
     void observe_touch_end(std::uint64_t id) override;
     void observe_gamepad_connected(int index, bool connected) override;
     void observe_xr(const xr::Tracking& tracking) override;
-    void observe_xr_room(const room::RoomPtr& previous, const room::RoomPtr& next) override;
+    void observe_xr_room(const real_room::RoomPtr& previous, const real_room::RoomPtr& next) override;
     void observe_xr_anchors(const anchors::SetPtr& previous, const anchors::SetPtr& next) override;
     void observe_gamepad_button(int index, GamepadButton b, bool down) override;
     void observe_gamepad_axis(int index, GamepadAxis a, float value) override;
@@ -121,7 +121,7 @@ public:
     void clipboard_read(const std::string& text);
 
 private:
-    room::RoomPtr roomBase_;  // the room before the frame of roomFrame_
+    real_room::RoomPtr roomBase_;  // the room before the frame of roomFrame_
     std::uint64_t roomFrame_ = ~std::uint64_t{0};
     xr::Tracking xrLast_;  // the last one recorded
     struct Pad {

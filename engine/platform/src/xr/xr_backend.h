@@ -30,7 +30,7 @@ public:
     virtual void relabel(const std::string&) {}
     virtual void set_passthrough(bool) {}  // a browser composites an AR layer by its alpha with nothing to say
     virtual void set_room_wanted(bool) {}
-    virtual room::RoomPtr room() const { return nullptr; }
+    virtual real_room::RoomPtr room() const { return nullptr; }
     virtual Access access(Need) { return Access::Granted; }
     virtual bool anchor_request(const anchors::Request&) { return false; }
     virtual anchors::SetPtr anchors() const { return nullptr; }

@@ -448,12 +448,12 @@ void InputRecorder::xr_tracking(std::uint64_t frame, const xr::Tracking& trackin
     xrLast_ = tracking;
 }
 
-void InputRecorder::xr_room(std::uint64_t frame, const room::RoomPtr& previous, const room::RoomPtr& next) {
+void InputRecorder::xr_room(std::uint64_t frame, const real_room::RoomPtr& previous, const real_room::RoomPtr& next) {
     if (roomFrame_ != frame) {
         roomFrame_ = frame;
         roomBase_ = previous;
     }
-    Json delta = room::delta_to_json(roomBase_, next);
+    Json delta = real_room::delta_to_json(roomBase_, next);
     if (delta.empty())
         entry(frame).erase("room");
     else
@@ -518,7 +518,7 @@ void InputRecorder::observe_gamepad_connected(int index, bool connected) {
 void InputRecorder::observe_xr(const xr::Tracking& tracking) {
     if (active_) xr_tracking(now(), tracking);
 }
-void InputRecorder::observe_xr_room(const room::RoomPtr& previous, const room::RoomPtr& next) {
+void InputRecorder::observe_xr_room(const real_room::RoomPtr& previous, const real_room::RoomPtr& next) {
     if (active_) xr_room(now(), previous, next);
 }
 void InputRecorder::observe_xr_anchors(const anchors::SetPtr& /*previous*/, const anchors::SetPtr& next) {
