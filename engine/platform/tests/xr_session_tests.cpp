@@ -1195,6 +1195,20 @@ TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
         CHECK(session.state() == xr::SessionState::Focused);
         session.close();
     }
+    SUBCASE("a headset that lost its place for a moment is asked again") {
+        fake.runtime.set("planesNotLocatable", 1);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(100);
+        CHECK(!session.room());
+        CHECK(session.access(xr::Need::Room) != xr::Access::Unavailable);
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") >= 2);
+        fake.runtime.set("planesNotLocatable", 0);
+        frames(100);
+        CHECK(session.room());
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 1);
+        session.close();
+    }
     SUBCASE("a system that finds no planes is never asked") {
         fake.runtime.set("planes", 0);
         fake.start(session);

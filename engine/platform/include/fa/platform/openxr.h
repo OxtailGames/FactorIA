@@ -686,6 +686,7 @@ inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_LOCATION_EXT = static_ca
 inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_POLYGON_BUFFER_EXT = static_cast<XrStructureType>(1000429006);
 inline constexpr XrStructureType XR_TYPE_SYSTEM_PLANE_DETECTION_PROPERTIES_EXT =
     static_cast<XrStructureType>(1000429007);
+inline constexpr XrResult XR_ERROR_SPACE_NOT_LOCATABLE_EXT = static_cast<XrResult>(-1000429000);
 inline constexpr XrResult XR_ERROR_PLANE_DETECTION_PERMISSION_DENIED_EXT = static_cast<XrResult>(-1000429001);
 #if UINTPTR_MAX > 0xffffffffu
 using XrPlaneDetectorEXT = struct XrPlaneDetectorEXT_T*;

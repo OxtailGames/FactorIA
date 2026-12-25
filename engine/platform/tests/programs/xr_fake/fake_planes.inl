@@ -1,6 +1,7 @@
 // XR_EXT_plane_detection, part of fake_runtime.cpp: a floor, a table and a wall. Options: "planes" 0 (the system finds
 // none), "planesRefused" (the player said no), "planesPending" (answers that are not ready yet, 1), "tableWidth" (cm),
-// "planesReported" (the count it claims), "planeVertices" (the outline size it claims), "badPlane" (a NaN pose).
+// "planesReported" (the count it claims), "planeVertices" (the outline size it claims), "badPlane" (a NaN pose),
+// "planesNotLocatable" (a detection cannot be begun: the headset lost its place).
 
 int g_planePending = 0;
 
@@ -28,6 +29,7 @@ XrResult FA_XRAPI_CALL fakeBeginPlaneDetection(XrPlaneDetectorEXT detector, cons
     if (!find(to_id(detector), Kind::PlaneDetector, "xrBeginPlaneDetectionEXT")) return XR_ERROR_HANDLE_INVALID;
     typed(info->type, XR_TYPE_PLANE_DETECTOR_BEGIN_INFO_EXT, "XrPlaneDetectorBeginInfoEXT");
     if (!find(to_id(info->baseSpace), Kind::Space, "xrBeginPlaneDetectionEXT")) return XR_ERROR_HANDLE_INVALID;
+    if (option("planesNotLocatable", 0) != 0) return XR_ERROR_SPACE_NOT_LOCATABLE_EXT;
     g_planePending = option("planesPending", 1);
     g.history += "planes asked\n";
     return XR_SUCCESS;

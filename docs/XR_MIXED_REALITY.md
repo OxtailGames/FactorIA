@@ -90,6 +90,11 @@ A headset is asked when the game first uses the room, not at the start of the ga
 
 These sources are tested only with the simulated runtime and a simulated browser, not on a headset.
 
+**A Quest headset**: the room the player sets up there is described through `XR_FB_scene`, and the engine does not read
+it that way yet. It reads a room only through `XR_EXT_plane_detection`; whether a Quest offers that extension has not been
+checked on a headset. Where it does not, a Quest game has no room: `"room"` is `"unavailable"`, the player is not asked,
+and the permission the export declares for it goes unused.
+
 A piece has an id, a label (`floor`, `ceiling`, `wall`, `table`, `seat`, `bed`, `storage`, `door`, `window`, `screen`,
 `lamp`, `plant`, `art`, `mesh` for scanned triangles, `unknown`), a pose whose local +Y is the normal of its surface, a
 size and either an outline or a mesh.
@@ -249,7 +254,7 @@ system's settings, turns the feature on. `xr.info` lists the states under `permi
 
 | Where | How the player is asked |
 |---|---|
-| Quest | a dialog for the room (`com.oculus.permission.USE_SCENE`); anchors are granted at install |
+| Quest | anchors are granted at install. The room has a dialog (`com.oculus.permission.USE_SCENE`) only where the headset offers a way the engine reads it (above) |
 | Android XR | a dialog (`android.permission.SCENE_UNDERSTANDING_COARSE`) for both |
 | A headset browser | when the session starts, for what the `xr` settings of `factoria.json` turn on; a "no" is `"unavailable"` |
 | Desktop OpenXR | the runtime asks by itself, if it asks at all |

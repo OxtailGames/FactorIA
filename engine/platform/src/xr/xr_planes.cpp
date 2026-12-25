@@ -65,6 +65,12 @@ void SessionPlanes::update(const Runtime& rt, XrSession session, XrSpace base, X
         return;
     }
     const auto failed = [&](const char* call, XrResult r) {
+        // The headset lost its place for a moment, or the frame's time is no longer one it knows: asked again later.
+        if (r == XR_ERROR_SPACE_NOT_LOCATABLE_EXT || r == XR_ERROR_TIME_INVALID) {
+            pending_ = false;
+            nextAt_ = time + kAskEvery;
+            return;
+        }
         if (r == XR_ERROR_PLANE_DETECTION_PERMISSION_DENIED_EXT) {
             refused_ = true;
         } else {
