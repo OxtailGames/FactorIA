@@ -94,10 +94,21 @@ bool UiGlyphAtlas::place(int width, int height, int& page, int& x, int& y) {
         y = shelf.y;
         shelf.x += w;
     };
-    // A shelf of about the glyph's height, then a new shelf, then a new page, then any shelf that is tall enough.
+    // A shelf of about the glyph's height, then an emptied one cut to size, then a new shelf, then a new page, then any
+    // shelf that is tall enough.
     for (std::size_t p = 0; p < pages_.size(); ++p)
         for (Shelf& s : pages_[p].shelves)
             if (s.height >= h && s.height <= h + h / 4 + 2 && s.x + w <= size) return take(p, s), true;
+    for (std::size_t p = 0; p < pages_.size(); ++p) {
+        std::vector<Shelf>& shelves = pages_[p].shelves;
+        for (std::size_t s = 0; s < shelves.size(); ++s) {
+            if (shelves[s].x != 0 || shelves[s].height < h) continue;
+            const Shelf rest{shelves[s].y + h, shelves[s].height - h, 0};
+            shelves[s].height = h;
+            if (rest.height > 0) shelves.insert(shelves.begin() + std::ptrdiff_t(s) + 1, rest);
+            return take(p, shelves[s]), true;
+        }
+    }
     for (std::size_t p = 0; p <= pages_.size(); ++p) {
         if (p == pages_.size()) {
             if (int(pages_.size()) >= options_.maxPages) break;

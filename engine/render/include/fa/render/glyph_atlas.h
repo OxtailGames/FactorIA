@@ -42,8 +42,9 @@ public:
     struct Options {
         int pageSize = 1024;  // pixels a side of one picture
         int maxPages = 8;     // pictures are added as they are needed, never resized
-        // Where between two pixels a glyph may start: 1 = on whole pixels. The baseline is always on a whole pixel.
-        int subpixelPhases = 4;
+        // Where between two pixels a glyph may start: 1 = on whole pixels (spacing turns uneven at 13 px), 3 = thirds
+        // (as good as finer steps to the eye). The baseline is always on a whole pixel.
+        int subpixelPhases = 3;
     };
 
     UiGlyphAtlas() : UiGlyphAtlas(Options{}) {}

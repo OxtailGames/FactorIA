@@ -1,0 +1,245 @@
+// The glyph atlas of UiPainter clients (fa/render/glyph_atlas.h): the quads it gives for a layout, colour spans, the
+// subpixel positions, growth and eviction, and the pictures it keeps in a painter (on a RecordingDevice, without a GPU).
+#include "test_util.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "fa/render/glyph_atlas.h"
+#include "gpu/device.h"
+#include "gpu/recording_device.h"
+#include "ui_painter_internal.h"
+
+using namespace fa::render;
+
+namespace {
+
+constexpr std::uint32_t kWhite = 0xFFFFFFFFu, kRed = 0xFF0000FFu, kGreen = 0xFF00FF00u;
+
+UiTextStyle atlas_style(float size) {
+    UiTextStyle s;
+    s.size = size;
+    return s;
+}
+
+// The coverage under a quad, row by row, as the painter will sample it at 1:1.
+std::vector<std::uint8_t> coverage(const UiGlyphAtlas& atlas, const UiGlyphQuad& q) {
+    const int page = atlas.options().pageSize;
+    const std::vector<std::uint8_t>& rgba = atlas.pixels(q.page);
+    const int x = int(std::lround(q.u0 * float(page))), y = int(std::lround(q.v0 * float(page)));
+    std::vector<std::uint8_t> out;
+    for (int row = 0; row < int(q.y1 - q.y0); ++row)
+        for (int col = 0; col < int(q.x1 - q.x0); ++col)
+            out.push_back(rgba[(std::size_t(y + row) * std::size_t(page) + std::size_t(x + col)) * 4 + 3]);
+    return out;
+}
+
+long ink(const std::vector<std::uint8_t>& pixels) {
+    long sum = 0;
+    for (const std::uint8_t p : pixels) sum += p;
+    return sum;
+}
+
+}  // namespace
+
+TEST_CASE("glyph atlas: whole pixel quads, each glyph rasterized once per subpixel position") {
+    UiGlyphAtlas atlas;
+    const UiTextLayout l = layout_text("abba", atlas_style(16.0f));
+    std::vector<UiGlyphQuad> quads;
+    atlas.add(l, 10.0f, 20.3f, kWhite, quads);
+    REQUIRE(quads.size() == 4);
+    CHECK(atlas.pages() == 1);
+    for (const UiGlyphQuad& q : quads) {
+        CHECK(q.x0 == std::floor(q.x0));
+        CHECK(q.y0 == std::floor(q.y0));
+        CHECK(q.x1 > q.x0);
+        CHECK(q.y1 > q.y0);
+        CHECK(q.u1 > q.u0);
+        CHECK(q.u1 <= 1.0f);
+        CHECK(q.v1 <= 1.0f);
+        CHECK(q.color == kWhite);
+        CHECK(ink(coverage(atlas, q)) > 0);
+    }
+    CHECK(quads[0].x0 < quads[1].x0);
+    CHECK(quads[2].x0 < quads[3].x0);
+    CHECK(coverage(atlas, quads[1]).size() > 0);
+
+    // The same text at the same place again: nothing new is rasterized.
+    const std::size_t made = atlas.rasterized(), held = atlas.glyphs();
+    std::vector<UiGlyphQuad> again;
+    atlas.add(l, 10.0f, 20.3f, kWhite, again);
+    CHECK(atlas.rasterized() == made);
+    CHECK(atlas.glyphs() == held);
+    CHECK(again[3].u0 == quads[3].u0);
+
+    // Two whole pixels to the right: the same pictures, two pixels further.
+    std::vector<UiGlyphQuad> moved;
+    atlas.add(l, 12.0f, 20.3f, kWhite, moved);
+    CHECK(atlas.rasterized() == made);
+    CHECK(moved[0].x0 == quads[0].x0 + 2.0f);
+
+    // A quarter of a pixel further: another subpixel position, so other pictures; with one position, the same ones.
+    std::vector<UiGlyphQuad> shifted;
+    atlas.add(l, 10.25f, 20.3f, kWhite, shifted);
+    CHECK(atlas.rasterized() > made);
+    UiGlyphAtlas::Options one;
+    one.subpixelPhases = 1;
+    UiGlyphAtlas whole(one);
+    std::vector<UiGlyphQuad> a, b;
+    whole.add(layout_text("a", atlas_style(16.0f)), 3.0f, 0.0f, kWhite, a);
+    whole.add(layout_text("a", atlas_style(16.0f)), 3.25f, 0.0f, kWhite, b);
+    CHECK(whole.rasterized() == 1);
+    CHECK(a[0].x0 == b[0].x0);
+
+    // Spaces draw nothing, and coordinates that are no numbers draw nothing at all.
+    std::vector<UiGlyphQuad> none;
+    atlas.add(layout_text("   ", atlas_style(16.0f)), 0.0f, 0.0f, kWhite, none);
+    atlas.add(l, std::nanf(""), 0.0f, kWhite, none);
+    CHECK(none.empty());
+}
+
+TEST_CASE("glyph atlas: synthetic bold is heavier than the face") {
+    UiGlyphAtlas atlas;
+    UiTextStyle bold = atlas_style(20.0f);
+    bold.bold = true;
+    std::vector<UiGlyphQuad> thin, thick;
+    atlas.add(layout_text("l", atlas_style(20.0f)), 0.0f, 0.0f, kWhite, thin);
+    atlas.add(layout_text("l", bold), 0.0f, 0.0f, kWhite, thick);
+    REQUIRE(thin.size() == 1);
+    REQUIRE(thick.size() == 1);
+    CHECK(thick[0].x1 - thick[0].x0 > thin[0].x1 - thin[0].x0);
+    CHECK(ink(coverage(atlas, thick[0])) > ink(coverage(atlas, thin[0])));
+}
+
+TEST_CASE("glyph atlas: colour spans colour the quads and cut a ligature between its letters") {
+    UiGlyphAtlas atlas;
+    const UiTextLayout l = layout_text("x fi", atlas_style(32.0f));
+    REQUIRE(l.glyphs().size() == 3);  // x, space, the fi ligature
+    std::vector<UiGlyphQuad> plain;
+    atlas.add(l, 0.0f, 0.0f, kWhite, plain);
+    REQUIRE(plain.size() == 2);
+
+    const std::vector<UiColorSpan> spans = {{0, 1, kRed}, {3, 4, kGreen}};
+    std::vector<UiGlyphQuad> colored;
+    atlas.add(l, 0.0f, 0.0f, kWhite, colored, &spans);
+    REQUIRE(colored.size() == 3);
+    CHECK(colored[0].color == kRed);
+    CHECK(colored[1].color == kWhite);  // the "f"
+    CHECK(colored[2].color == kGreen);  // the "i"
+    // The two slices are the ligature's quad, cut once.
+    CHECK(colored[1].x0 == plain[1].x0);
+    CHECK(colored[2].x1 == plain[1].x1);
+    CHECK(colored[1].x1 == colored[2].x0);
+    CHECK(colored[1].u0 == plain[1].u0);
+    CHECK(colored[2].u1 == doctest::Approx(plain[1].u1));
+    CHECK(colored[1].u1 == doctest::Approx(colored[2].u0));
+    CHECK(colored[1].x1 == doctest::Approx(l.x_of(3)).epsilon(0.05));
+
+    // A span over the whole ligature leaves it whole.
+    const std::vector<UiColorSpan> both = {{2, 4, kRed}};
+    std::vector<UiGlyphQuad> one;
+    atlas.add(l, 0.0f, 0.0f, kWhite, one, &both);
+    REQUIRE(one.size() == 2);
+    CHECK(one[1].color == kRed);
+}
+
+TEST_CASE("glyph atlas: lines outside the clip rectangle are skipped") {
+    UiGlyphAtlas atlas;
+    std::string rows;
+    for (int i = 0; i < 1000; ++i) rows += "row\n";
+    const UiTextLayout l = layout_text(rows, atlas_style(12.0f));
+    REQUIRE(l.lines().size() > 900);
+    const fa::Rect clip{0.0f, 0.0f, 200.0f, 140.0f};
+    std::vector<UiGlyphQuad> quads;
+    atlas.add(l, 0.0f, 0.0f, kWhite, quads, nullptr, &clip);
+    CHECK(quads.size() >= 27);
+    CHECK(quads.size() < 60);
+}
+
+TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes room at the next frame") {
+    UiGlyphAtlas::Options small;
+    small.pageSize = 64;
+    small.maxPages = 2;
+    small.subpixelPhases = 1;
+    UiGlyphAtlas atlas(small);
+    atlas.begin_frame();
+    std::vector<UiGlyphQuad> first;
+    atlas.add(layout_text("A", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, first);
+    REQUIRE(first.size() == 1);
+    const std::vector<std::uint8_t> pictureOfA = coverage(atlas, first[0]);
+
+    std::vector<UiGlyphQuad> many;
+    atlas.add(layout_text("BCDEFGHIJKLMNOPQRSTUVWXYZ", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, many);
+    CHECK(atlas.pages() == 2);
+    CHECK(atlas.dropped() > 0);
+    CHECK(many.size() < 25);
+    // Nothing leaves in the middle of a frame: what was given still shows what it showed.
+    CHECK(coverage(atlas, first[0]) == pictureOfA);
+
+    // Next frame: what the last one did not use would go, but it used every glyph it has, so nothing does. A frame after
+    // that which finds no room asks for it, and the next one gets it.
+    atlas.begin_frame();
+    CHECK(coverage(atlas, first[0]) == pictureOfA);
+    atlas.begin_frame();
+    std::vector<UiGlyphQuad> later;
+    atlas.add(layout_text("XYZ", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
+    CHECK(later.size() < 3);  // still full
+    atlas.begin_frame();
+    const std::size_t dropped = atlas.dropped();
+    later.clear();
+    atlas.add(layout_text("XYZ", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
+    CHECK(later.size() == 3);
+    CHECK(atlas.dropped() == dropped);
+
+    // Reused room holds nothing of the old glyphs: a narrow letter where wide ones were.
+    std::vector<UiGlyphQuad> narrow;
+    atlas.add(layout_text("i", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, narrow);
+    REQUIRE(narrow.size() == 1);
+    UiGlyphAtlas fresh;
+    std::vector<UiGlyphQuad> reference;
+    fresh.add(layout_text("i", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, reference);
+    CHECK(coverage(atlas, narrow[0]) == coverage(fresh, reference[0]));
+
+    // A glyph larger than a page is dropped, not written outside it.
+    std::vector<UiGlyphQuad> huge;
+    atlas.add(layout_text("W", atlas_style(400.0f)), 0.0f, 0.0f, kWhite, huge);
+    CHECK(huge.empty());
+}
+
+TEST_CASE("glyph atlas: its pictures live in the painter and are made again after a lost device") {
+    fa::test::Gfx& g = fa::test::gfx();
+    REQUIRE(g.ok);
+    fa::gpu::RecordingDevice dev;
+    std::string error;
+    std::unique_ptr<UiPainter> painter = make_ui_painter_on(dev, &error);
+    REQUIRE_MESSAGE(painter != nullptr, error);
+
+    UiGlyphAtlas atlas;
+    std::vector<UiGlyphQuad> quads;
+    atlas.add(layout_text("hi", atlas_style(14.0f)), 0.0f, 0.0f, kWhite, quads);
+    CHECK(atlas.view(0) == 0);  // not in a picture yet
+    CHECK(atlas.flush(*painter, &error));
+    const std::uint32_t view = atlas.view(0);
+    CHECK(view != 0);
+    CHECK(atlas.view(1) == 0);
+    CHECK(atlas.view(-1) == 0);
+    CHECK(atlas.flush(*painter, &error));  // nothing new: nothing to do
+    CHECK(atlas.view(0) == view);
+    atlas.add(layout_text("ho", atlas_style(14.0f)), 0.0f, 0.0f, kWhite, quads);
+    CHECK(atlas.flush(*painter, &error));
+    CHECK(atlas.view(0) == view);
+
+    // The device is lost: the pictures are forgotten (they died with it) and the next flush makes them again.
+    atlas.device_lost();
+    CHECK(atlas.view(0) == 0);
+    CHECK(atlas.flush(*painter, &error));
+    CHECK(atlas.view(0) != 0);
+    CHECK(atlas.view(0) != view);
+
+    atlas.release(*painter);
+    CHECK(atlas.view(0) == 0);
+    CHECK(dev.errors().empty());
+}
