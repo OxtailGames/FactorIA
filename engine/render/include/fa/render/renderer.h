@@ -448,7 +448,7 @@ int debug_draw_bones(DebugDraw& draw, const World& world, Entity root, Color col
 
 // ---- Two eyes (XR; docs/design/XR.md) -----------------------------------------------------------------------------------------
 namespace render {
-// How the two eyes are drawn (docs/design/XR.md, "Both eyes in one pass"). Auto and One draw both in one pass wherever the
+// How the two eyes are drawn (docs/design/XR.md, "One pass for both eyes"). Auto and One draw both in one pass wherever the
 // backend and the camera allow it, else in two; Two always draws them one after the other. RenderStats says which one a frame
 // used and why.
 enum class StereoPasses { Auto, One, Two };
