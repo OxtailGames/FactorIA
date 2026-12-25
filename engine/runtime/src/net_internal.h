@@ -314,7 +314,7 @@ struct Peer {
     Bucket allCalls;  // every call it sends, whatever its name
     Bucket grabAsks;  // Msg::Grab
     Bucket grabMoves;
-    Bucket rigMessages;  // Msg::Rig
+    Bucket rigMessages;       // Msg::Rig
     bool warnedGrab = false;  // told why it may take nothing
     int violations = 0;
     std::uint64_t refusedCalls = 0;

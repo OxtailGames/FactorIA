@@ -292,16 +292,14 @@ void NetRig::before_step() {
         const DVec3 shift = read.origin() - rig.origin;
         const bool shifted = read.parent(rig.e) == kNullEntity && (shift.x != 0 || shift.y != 0 || shift.z != 0);
         Vec3 was = rig.written.position;
-        if (shifted)
-            was -= Vec3{static_cast<float>(shift.x), static_cast<float>(shift.y), static_cast<float>(shift.z)};
+        if (shifted) was -= Vec3{static_cast<float>(shift.x), static_cast<float>(shift.y), static_cast<float>(shift.z)};
         // Moved or given another parent by something here since it was last written: a server script places it, and
         // that wins.
         const bool placed =
             space_id(read, space_of(read, rig.e)) != rig.space ||
-            (predicted
-                 ? length(now.position - was) > kRigPredictedJump
-                 : (shifted ? length(now.position - was) > kRigRebaseNoise : !same_vec(now.position, was)) ||
-                       !same_vec(now.rotation, rig.written.rotation));
+            (predicted ? length(now.position - was) > kRigPredictedJump
+                       : (shifted ? length(now.position - was) > kRigRebaseNoise : !same_vec(now.position, was)) ||
+                             !same_vec(now.rotation, rig.written.rotation));
         // With the headset off too: what its player says when it is back on is measured from there.
         if (placed) {
             rebase(rig);
