@@ -197,6 +197,49 @@ TEST_CASE("world canvas render: a ScrollList cuts its content in the canvas's ow
     g.renderer.set_render_scale(1.0f);
 }
 
+TEST_CASE(
+    "world canvas render: a ScrollList of the screen is cut at its rectangle in a headset's window, at any scale") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    const Entity head = eyes(w);
+    const Entity list = make(w, "list");  // of the 320 x 180 window: x 60..260, y 50..130
+    ScrollList& s = w.add<ScrollList>(list);
+    s.anchor = {0.5f, 0.5f};
+    s.size = {200, 80};
+    s.color = Color{0, 0, 0, 0};
+    s.padding = {0, 0, 0, 0};
+    const Entity row = make(w, "row");
+    w.set_parent(row, list);
+    Panel& box = w.add<Panel>(row);
+    box.size = {200, 160};
+    box.anchor = {0.5f, 0.5f};
+    box.color = kRed;
+    render::StereoView v;
+    v.head = head;
+    v.width = v.height = 128;
+    for (render::StereoEye& eye : v.eyes) {
+        eye.left = eye.down = radians(-45.0f);
+        eye.right = eye.up = radians(45.0f);
+    }
+    for (const float scale : {1.0f, 0.5f}) {
+        CAPTURE(scale);
+        g.renderer.set_render_scale(scale);
+        g.renderer.set_stereo(&v);
+        const Image img = g.render(w);
+        const auto at = [&](float x, float y) {
+            return img.pixel(int(x * float(img.width)), int(y * float(img.height)));
+        };
+        CHECK(is_red(at(0.5f, 0.5f)));
+        CHECK(is_red(at(0.75f, 0.5f)));        // x 240
+        CHECK(is_red(at(0.5f, 0.68f)));        // y 122
+        CHECK_FALSE(is_red(at(0.5f, 0.78f)));  // y 140: under the list
+        CHECK_FALSE(is_red(at(0.5f, 0.22f)));  // y 40: over it
+    }
+    g.renderer.set_stereo(nullptr);
+    g.renderer.set_render_scale(1.0f);
+}
+
 TEST_CASE("world canvas render: a capture without the screen's items keeps the panels in the world") {
     Gfx& g = gfx();
     REQUIRE(g.ok);

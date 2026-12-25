@@ -306,7 +306,7 @@ TEST_CASE("virtual keyboard: hands type into a field of a modal dialog") {
     CHECK(typed(room) == "hi");
 }
 
-TEST_CASE("virtual keyboard: the device's own keyboard comes up where no keyboard of the game serves the field") {
+TEST_CASE("virtual keyboard: a headset's own keyboard comes up where no keyboard of the game serves the field") {
     // A headset: the game's keyboard by default, the headset's own with the engine's off.
     for (const bool off : {false, true}) {
         CAPTURE(off);
@@ -318,7 +318,9 @@ TEST_CASE("virtual keyboard: the device's own keyboard comes up where no keyboar
         CHECK(room.engine.input().keyboard_shown() == off);
         CHECK((the_keyboard(room.world()) == kNullEntity) == off);
     }
-    // A platform with a keyboard of its own for pad players is not asked while the game's one serves.
+}
+
+TEST_CASE("virtual keyboard: a platform's keyboard for pad players is not asked while the game's one serves") {
     for (const bool always : {false, true}) {
         CAPTURE(always);
         Flat flat(always ? "always" : "off", "", true);

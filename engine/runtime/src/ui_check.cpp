@@ -292,8 +292,17 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                                                "script has time to show it.");
                         const Rect box = clip ? ui_intersect(*r, *clip) : *r;
                         Vec2 at{box.x + box.w / 2, box.y + box.h / 2};
-                        if (canvas_of(I.world, e) != kNullEntity)  // its rectangle is in the canvas's pixels
-                            at = I.ui.click_aim(I.world, e, screen, I.measure()).point.value_or(at);
+                        if (canvas_of(I.world, e) != kNullEntity) {  // its rectangle is in the canvas's pixels
+                            const UiClickAim aim = I.ui.click_aim(I.world, e, screen, I.measure());
+                            if (!aim.point)
+                                throw CommandError(
+                                    "invalid_state",
+                                    where + ": click: '" + name + "' (" + path_of(I.world, e) +
+                                        ") cannot be clicked: " + aim.problem + ".",
+                                    "Move the camera so the pointer reaches the widget, or add {\"frames\": n} "
+                                    "so what covers it has time to leave.");
+                            at = *aim.point;
+                        }
                         I.input.on_mouse_move(at);
                         I.input.on_mouse_button(MouseButton::Left, true);
                         engine.step(1);

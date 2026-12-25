@@ -7307,13 +7307,14 @@ void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* 
     const JobEnv saved = job_env();
     set_job_env(ctx.env);
     const bool linear = ctx.fr.linear, over = ctx.fr.displayOverLinear;
-    // A clip rectangle (a ScrollList) of an image of its own is in that image's pixels, whatever size the game is rendered at.
+    // A clip rectangle (a ScrollList) is in the pixels the items were laid out in: those of a WorldCanvas's own image, or
+    // the design size for the window's picture of a headset. `into` may be larger or smaller than that.
     const int savedW = physW, savedH = physH;
     const float savedScale = renderScale;
     if (!panel) {
         physW = into.w;
         physH = into.h;
-        renderScale = 1.0f;
+        renderScale = float(into.w) / float(std::max(1, targetW));
     }
     ctx.fr.displayOverLinear = linear;  // `into` holds display values, as in hud_pass after a final pass
     ctx.fr.linear = false;
