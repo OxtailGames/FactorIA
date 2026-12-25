@@ -158,6 +158,34 @@ Menus and settings screens are components (`Panel`, `Button`, `Toggle`, `Slider`
   list. A ScrollList's descendants (widgets and every other screen-space item) carry a clip rectangle that `draw_group` applies as a scissor;
   batches only merge with an equal clip.
 
+## Text for tools (`fa/render/text_layout.h`, `glyph_atlas.h`)
+
+A client of `UiPainter` draws and measures text without a `World`, with the shaper the games use (there is no second
+one). A game does not need any of this: it has the `Text` component and `FontSet`.
+- **Fonts.** `UiFont` is a face with a fallback chain: the embedded font (also the default, and always at the end of the
+  chain), an engine font, a file or bytes. `UiFont::system(role)` is the interface or monospaced face of the system,
+  read from the system's own files at run time, never copied or shipped. The paths are `system_font_candidates`
+  (`fa/platform/system_fonts.h`): macOS `SFNS.ttf` and Menlo, Windows Segoe UI Variable or Segoe UI and Consolas, Linux
+  the first of a short list of well-known families in the standard font folders (no fontconfig). A file that is
+  missing, unreadable or refused by the parser leaves the embedded font, with one log line. Tests use the embedded
+  font only. Variable fonts draw their default instance (the rasterizer applies no variations): no weight axis, so bold
+  is a bold file when there is one and a smeared regular otherwise (`SFNS.ttf`).
+- **Layout.** `layout_text(utf8, style, box)` gives positioned glyphs, lines, graphemes and caret stops: one line or
+  wrapped, elided with "…" at the end or in the middle (paths keep the file name), bidirectional, `tnum` figures (or
+  padded to the widest figure), letter spacing. Carets, `x_of`, `byte_at` and selections work on UTF-8 byte offsets and
+  never fall inside a grapheme; a ligature's letters share its width. Sizes are in the units of the output: a client
+  lays out at its size times the framebuffer's scale and divides the positions by it.
+- **Colour spans** (code highlighting) are byte ranges given to the atlas, not to the layout, so colour never changes
+  shaping: ligatures stay, and a quad whose letters have different colours is cut between them.
+- **`UiTextCache`** keeps layouts by text, style and box, so a list of 100,000 rows shapes the visible ones only.
+- **`UiGlyphAtlas`** rasterizes each glyph once per size and third of a pixel (baselines on whole pixels) into pages of
+  updatable `UiPainter` textures and returns quads. It adds pages as needed, drops old rows only in `begin_frame`
+  (a glyph that does not fit in a frame is missing from that frame only, and there is room in the next one), and makes
+  its textures again after `device_lost`. Colour emoji are not supported, as in the engine.
+
+The pure editing model of a text field (caret, selection, words, grapheme clusters) is `fa/core/text_edit.h`, shared by
+the `TextField` of games and by tools.
+
 ## Platform services
 Achievements, stats, leaderboards, cloud saves, purchases, the store overlay, rich presence, integrity tokens and ads are
 ONE request interface, `fa_services` (`fa/services/platform.h`), so a game is written once and a backend decides what answers. A
