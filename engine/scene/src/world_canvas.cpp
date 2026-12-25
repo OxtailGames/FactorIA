@@ -163,14 +163,14 @@ float canvas_ray_limit(const World& w, Vec3 origin, Vec3 unitDir, float maxDista
 }
 
 float canvas_texel_size(float pixelsPerMetre, float distance, float fovDegrees, float viewportHeight) {
-    const float tanHalf = std::tan(radians(std::clamp(fovDegrees, 1.0f, 179.0f)) * 0.5f);
+    const float tanHalf = det::tan(radians(std::clamp(fovDegrees, 1.0f, 179.0f)) * 0.5f);
     const float perMetre = viewportHeight / (2.0f * std::max(distance, 0.01f) * tanHalf);
     return perMetre / std::max(pixelsPerMetre, 1.0f);
 }
 
 float canvas_mip_level(float pixelsPerMetre, float distance, float fovDegrees, float viewportHeight) {
     const float size = canvas_texel_size(pixelsPerMetre, distance, fovDegrees, viewportHeight);
-    return size > 0.0f && size < 1.0f ? -std::log2(size) : 0.0f;
+    return size > 0.0f && size < 1.0f ? -det::log2(size) : 0.0f;
 }
 
 void register_world_canvas_components(TypeRegistry& r) {

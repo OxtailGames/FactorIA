@@ -281,7 +281,7 @@ Available templates:
 - `retro-2d`: a 2D project with a console-like look: a 320x240 picture in whole pixels, a 16-colour palette and pixel-art sprites; a CRT screen is one line away (its README explains each setting).
 - `retro-3d`: a 3D project with the look of an early 3D console: a 320x240 picture, vertex snapping, affine textures, nearest filtering, 15-bit colour and linear fog.
 - `diorama`: a 3D scene seen from above at an angle with a narrow lens, tilt-shift blur, a sun with shadows that moves through the day and 2D sprites standing in it as billboards that cast shadows (its README explains each piece).
-- `xr-room`: a small room for a headset with things to grab, a drawer, a lever, a socket, a settings panel in the world and teleport; it also plays on a flat screen with the mouse and keyboard ([XR.md](XR.md)).
+- `xr-room`: a small room for a headset with things to grab, a drawer, a lever, a socket, a settings panel in the world and teleport; it also plays on a flat screen with the mouse and keyboard ([Headsets](XR.md)).
 
 `factoria templates` lists the available templates with their descriptions.
 

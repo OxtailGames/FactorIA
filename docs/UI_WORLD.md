@@ -86,7 +86,7 @@ Each hand is a pointer of its own, `"left"` or `"right"`, with no component to a
   repeat these presses.
 
 A hand that holds something (`XRGrabber.held`) neither points nor pokes. Without a headset (`xr.stop`) none of this
-runs; `xr.simulate` drives it all in a test ([XR.md](XR.md), "Testing without a headset").
+runs; `xr.simulate` drives it all in a test ([Headsets](XR.md), "Testing without a headset").
 
 ## Virtual keyboard
 
