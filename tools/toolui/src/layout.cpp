@@ -30,6 +30,14 @@ int asked_px(float logical, float scale) {
     return size_px(logical, scale);
 }
 
+bool scrolls_down(const Node& n) {
+    return n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both;
+}
+
+bool scrolls_sideways(const Node& n) {
+    return n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both;
+}
+
 bool in_flow(const Node& n) {
     return n.shown && !n.overlay;
 }
@@ -208,24 +216,26 @@ struct Pass {
         minWidth += padX;
         height += padY;
         minHeight += padY;
-        // A scroll area can be smaller than what it holds.
-        if (n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both) minWidth = 0;
-        if (n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both) minHeight = 0;
+        const bool sideways = scrolls_sideways(n), down = scrolls_down(n);
+        if (sideways) minWidth = 0;
+        if (down) minHeight = 0;
         m.contentWidth = saturate_px(width);
         m.contentHeight = saturate_px(height);
 
-        const auto resolve = [&](float asked, float least, float most, int content, int contentMin, int& pref,
-                                 int& min, int& explicitMin, int& max) {
+        // A size that was asked for is kept: what gives way takes its size from its content. A scroll area is made to be
+        // smaller than what it holds.
+        const auto resolve = [&](float asked, float least, float most, bool scrolls, int content, int contentMin,
+                                 int& pref, int& min, int& explicitMin, int& max) {
             const int fixed = asked_px(asked, scale);
             explicitMin = std::max(0, asked_px(least, scale));
             const int limit = asked_px(most, scale);
             max = std::max(limit < 0 ? kMaxPx : limit, explicitMin);  // a minimum wins over a maximum
             pref = std::clamp(fixed >= 0 ? fixed : content, explicitMin, max);
-            min = std::min({contentMin, fixed >= 0 ? fixed : contentMin, pref});
+            min = scrolls ? 0 : fixed >= 0 ? pref : std::min(contentMin, pref);
         };
-        resolve(n.layout.width, n.layout.minWidth, n.layout.maxWidth, m.contentWidth, saturate_px(minWidth),
+        resolve(n.layout.width, n.layout.minWidth, n.layout.maxWidth, sideways, m.contentWidth, saturate_px(minWidth),
                 m.prefWidth, m.minWidth, m.explicitMinWidth, m.maxWidth);
-        resolve(n.layout.height, n.layout.minHeight, n.layout.maxHeight, m.contentHeight, saturate_px(minHeight),
+        resolve(n.layout.height, n.layout.minHeight, n.layout.maxHeight, down, m.contentHeight, saturate_px(minHeight),
                 m.prefHeight, m.minHeight, m.explicitMinHeight, m.maxHeight);
         m.heightByWidth = byWidth && asked_px(n.layout.height, scale) < 0;
     }
@@ -345,8 +355,7 @@ struct Pass {
         long long x = static_cast<long long>(n.rect.x) + pad_x(n), y = static_cast<long long>(n.rect.y) + pad_y(n);
         int width = std::max(0, rw - 2 * pad_x(n)), height = std::max(0, rh - 2 * pad_y(n));
         if (n.layout.scroll != ScrollAxis::None) {
-            const bool sideways = n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both;
-            const bool down = n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both;
+            const bool sideways = scrolls_sideways(n), down = scrolls_down(n);
             if (sideways) width = std::max(width, n.metrics.contentWidth - 2 * pad_x(n));
             if (down) height = std::max(height, content_height(i, width));
             const int allWidth = sideways ? width + 2 * pad_x(n) : rw;
@@ -521,12 +530,10 @@ void Ui::layout() {
         if (where.matchWidth) width = std::clamp(std::max(width, int(anchor.w)), m.explicitMinWidth, m.maxWidth);
         width = std::min(width, screenWidth);
         // What can shrink to the room there is: a scroll area, itself or among its children.
-        bool scrollsDown = n.layout.scroll == ScrollAxis::Y || n.layout.scroll == ScrollAxis::Both;
-        bool scrollsSideways = n.layout.scroll == ScrollAxis::X || n.layout.scroll == ScrollAxis::Both;
+        bool shrinksDown = scrolls_down(n), shrinksSideways = scrolls_sideways(n);
         for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes_[c].nextSibling) {
-            const ScrollAxis axis = nodes_[c].layout.scroll;
-            scrollsDown = scrollsDown || axis == ScrollAxis::Y || axis == ScrollAxis::Both;
-            scrollsSideways = scrollsSideways || axis == ScrollAxis::X || axis == ScrollAxis::Both;
+            shrinksDown = shrinksDown || scrolls_down(nodes_[c]);
+            shrinksSideways = shrinksSideways || scrolls_sideways(nodes_[c]);
         }
         int height = std::min(pass.height_at(i, width), screenHeight);
         const int ax = int(anchor.x), ay = int(anchor.y), aw = int(anchor.w), ah = int(anchor.h);
@@ -542,7 +549,7 @@ void Ui::layout() {
             if (side == Side::Below && height > below && above > below) side = Side::Above;
             if (side == Side::Above && height > above && below > above) side = Side::Below;
             const int room = side == Side::Below ? below : above;
-            if (scrollsDown && room > 0) height = std::min(height, room);
+            if (shrinksDown && room > 0) height = std::min(height, room);
             x = along(ax, aw, width);
             y = side == Side::Below ? ay + ah + gapPx : ay - gapPx - height;
         } else if (side == Side::Right || side == Side::Left) {
@@ -550,7 +557,7 @@ void Ui::layout() {
             if (side == Side::Right && width > right && left > right) side = Side::Left;
             if (side == Side::Left && width > left && right > left) side = Side::Right;
             const int room = side == Side::Right ? right : left;
-            if (scrollsSideways && room > 0) width = std::min(width, room);
+            if (shrinksSideways && room > 0) width = std::min(width, room);
             height = std::min(pass.height_at(i, width), screenHeight);
             x = side == Side::Right ? ax + aw + gapPx : ax - gapPx - width;
             y = along(ay, ah, height);

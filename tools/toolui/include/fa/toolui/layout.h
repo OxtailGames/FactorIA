@@ -29,7 +29,9 @@ inline constexpr float kAuto = -1.0f;  // a size that comes from the content, or
 struct Layout {
     Direction direction = Direction::Column;  // of the node's children
     float width = kAuto, height = kAuto;      // logical units
-    float minWidth = kAuto, minHeight = kAuto;  // kAuto: as small as the content allows
+    // The smallest size it shrinks to. kAuto: a size asked for above is kept; without one, as small as the content
+    // allows (a text a couple of characters, a scroll area nothing).
+    float minWidth = kAuto, minHeight = kAuto;
     float maxWidth = kAuto, maxHeight = kAuto;  // kAuto: no limit
     float grow = 0.0f;    // share of the free space it takes, against the other growing items
     float shrink = 1.0f;  // share of the missing space it gives up (weighted by its size), down to its minimum

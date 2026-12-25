@@ -4,7 +4,6 @@
 // model and painting are built on the nodes this leaves (flags, rect, clip, layer and order).
 #pragma once
 
-#include <any>
 #include <cstddef>
 #include <cstdint>
 #include <memory>

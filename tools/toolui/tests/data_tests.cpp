@@ -1,0 +1,211 @@
+// The tree from data: the same nodes as from code, the property tables and what is said about a wrong tree.
+#include <string>
+
+#include "toolui_test_support.h"
+
+using namespace fa;
+using namespace fa::toolui;
+using namespace toolui_test;
+
+namespace {
+
+Json tree(const char* text) {
+    auto parsed = parse_json_lenient(text);
+    return parsed;
+}
+
+}  // namespace
+
+TEST_CASE("toolui data: a tree from data is the tree the code declares") {
+    Window code;
+    code.build([](Ui& ui) {
+        Layout column;
+        column.gap = Space::X8;
+        column.padding(Space::X12);
+        ui.column("panel", column, literal_text("Models"));
+        ui.text("title", literal_text("Models"), [] {
+            TextLook look;
+            look.font = FontStep::Title;
+            look.bold = true;
+            return look;
+        }());
+        Layout row;
+        row.gap = Space::X4;
+        ui.row("bar", row);
+        ui.spacer("push");
+        ui.text("count", literal_text("3 models"));
+        ui.close();
+        ui.close();
+    });
+    Window data;
+    data.build([](Ui& ui) {
+        build_from_data(ui, tree(R"({"kind": "column", "id": "panel", "name": "Models",
+            "props": {"gap": 8, "padding": 12}, "children": [
+              {"kind": "text", "id": "title", "props": {"text": "Models", "font": "title", "bold": true}},
+              {"kind": "row", "id": "bar", "props": {"gap": 4}, "children": [
+                {"kind": "spacer", "id": "push"},
+                {"kind": "text", "id": "count", "props": {"text": "3 models"}}]}]})"));
+    });
+    CHECK(data.first_error() == "");
+    CHECK(registry_json(data.ui).dump() == registry_json(code.ui).dump());
+    REQUIRE(data.ui.nodes().size() == code.ui.nodes().size());
+    for (std::size_t i = 0; i < data.ui.nodes().size(); ++i) {
+        const Node& a = data.ui.nodes()[i];
+        const Node& b = code.ui.nodes()[i];
+        CHECK(a.id == b.id);
+        CHECK(a.kind == b.kind);
+        CHECK_RECT(a.rect, b.rect.x, b.rect.y, b.rect.w, b.rect.h);
+    }
+}
+
+TEST_CASE("toolui data: a wrong node is one error node in its place, with a pointer and a suggestion") {
+    struct Case {
+        const char* node;
+        const char* pointer;
+        const char* said;
+    };
+    const Case cases[] = {
+        {R"({"kind": "colum", "id": "bad"})", "/children/1/kind", "column"},
+        {R"({"kind": "row", "id": "bad", "props": {"gapp": 4}})", "/children/1/props/gapp", "gap"},
+        {R"({"kind": "row", "id": "bad", "props": {"gap": 5}})", "/children/1/props/gap", "0, 2, 4, 6, 8"},
+        {R"({"kind": "row", "id": "bad", "props": {"gap": "4"}})", "/children/1/props/gap", "a number"},
+        {R"({"kind": "row", "id": "bad", "props": {"width": -3}})", "/children/1/props/width", "from 0 to"},
+        {R"({"kind": "row", "id": "bad", "props": {"align": "centre"}})", "/children/1/props/align", "center"},
+        {R"({"kind": "row", "id": "bad", "props": {"wrap": 1}})", "/children/1/props/wrap", "true or false"},
+        {R"({"kind": "row", "id": "bad", "props": []})", "/children/1/props", "object"},
+        {R"({"kind": "row", "id": "bad", "children": {}})", "/children/1/children", "list"},
+        {R"({"kind": "text", "id": "bad", "children": []})", "/children/1/children", "no children"},
+        {R"({"kind": "text", "id": "bad", "props": {"text": 4}})", "/children/1/props/text", "a text"},
+        {R"({"kind": "text", "id": "bad", "props": {"text": {"es": "x"}}})", "/children/1/props/text", "\"en\""},
+        {R"({"kind": "text", "id": "bad", "props": {"maxLines": 1.5}})", "/children/1/props/maxLines",
+         "whole number"},
+        {R"({"kind": "text", "id": "bad", "name": []})", "/children/1/name", "a text"},
+        {R"({"kind": "text", "id": "bad", "prop": {}})", "/children/1/prop", "props"},
+        {R"({"id": "bad"})", "/children/1/kind", "kind"},
+    };
+    for (const Case& c : cases) {
+        CAPTURE(c.node);
+        Window w;
+        Json root = tree(R"({"kind": "column", "id": "c", "children": [
+            {"kind": "text", "id": "before", "props": {"text": "before"}}, null,
+            {"kind": "text", "id": "after", "props": {"text": "after"}}]})");
+        root["children"][1] = tree(c.node);
+        w.build([&](Ui& ui) { build_from_data(ui, root); });
+        REQUIRE(w.ui.errors().size() == 1);
+        const UiError& error = w.ui.errors()[0];
+        CHECK(error.pointer == c.pointer);
+        CHECK_MESSAGE((error.message + " " + error.hint).find(c.said) != std::string::npos, error.to_string());
+        CHECK(error.window == "test");
+        CHECK(error.path == "test/c/bad");
+        CHECK(w.at("c/bad").role == Role::Alert);
+        CHECK(w.at("c/before").text == "before");
+        CHECK(w.at("c/after").text == "after");
+        CHECK(w.at("c/after").rect.y > w.at("c/bad").rect.y);
+    }
+}
+
+TEST_CASE("toolui data: a node without an id or that is not an object is named by its place") {
+    Window w;
+    w.build([](Ui& ui) {
+        build_from_data(ui, tree(R"({"kind": "column", "id": "c", "children": [7, {"kind": "text"},
+            {"kind": "text", "id": "twice"}, {"kind": "text", "id": "twice"}]})"));
+    });
+    REQUIRE(w.ui.errors().size() == 3);
+    CHECK(w.ui.errors()[0].path == "test/c/#0");
+    CHECK(w.ui.errors()[1].pointer == "/children/1/id");
+    CHECK(w.ui.errors()[2].message.find("duplicate id") != std::string::npos);
+    CHECK(w.ui.errors()[2].path == "test/c/twice");
+}
+
+TEST_CASE("toolui data: texts by language follow the language; ids do not change") {
+    Window w;
+    const Json root = tree(R"({"kind": "text", "id": "t", "props": {"text": {"en": "Play", "es": "Jugar"}}})");
+    w.build([&](Ui& ui) { build_from_data(ui, root); });
+    CHECK(w.at("t").name == "Play");
+    REQUIRE(w.strings.set_language("es"));
+    w.build([&](Ui& ui) { build_from_data(ui, root); });
+    CHECK(w.at("t").name == "Jugar");
+}
+
+TEST_CASE("toolui data: every kind and property is described, and the table is what validates") {
+    const Json described = KindTable::core().describe();
+    REQUIRE(described.size() == 6);
+    for (const Json& kind : described) {
+        CAPTURE(kind.value("kind", ""));
+        CHECK_FALSE(kind.value("doc", "").empty());
+        for (const Json& prop : kind["props"]) {
+            CAPTURE(prop.value("name", ""));
+            CHECK_FALSE(prop.value("doc", "").empty());
+            CHECK_FALSE(prop.value("type", "").empty());
+        }
+        // Each default the table states is one it accepts.
+        Window w;
+        Json node = {{"kind", kind["kind"]}, {"id", "n"}, {"props", Json::object()}};
+        for (const Json& prop : kind["props"])
+            if (prop.contains("default")) node["props"][prop["name"].get<std::string>()] = prop["default"];
+        w.build([&](Ui& ui) { build_from_data(ui, node); });
+        CHECK(w.first_error() == "");
+    }
+}
+
+TEST_CASE("toolui data: an added kind is validated and built like the others") {
+    KindTable kinds = KindTable::core();
+    KindSpec chip;
+    chip.name = "chip";
+    chip.role = Role::Button;
+    chip.doc = "A test kind.";
+    chip.props = {{"count", PropType::Integer, 0, 9, "", "0", "A count."}};
+    chip.apply = [](const Props& props, NodeDesc& desc) {
+        desc.value = props.value("count", 0);
+        desc.layout.width = 20;
+        desc.layout.height = 20;
+    };
+    kinds.add(chip);
+    Window w;
+    w.build([&](Ui& ui) {
+        build_from_data(ui, tree(R"({"kind": "chip", "id": "c", "name": "Chip", "props": {"count": 3}})"), kinds);
+    });
+    CHECK(w.first_error() == "");
+    CHECK(w.at("c").role == Role::Button);
+    CHECK(w.at("c").value == 3);
+    w.build([&](Ui& ui) {
+        build_from_data(ui, tree(R"({"kind": "chip", "id": "c", "props": {"count": 99}})"), kinds);
+    });
+    CHECK(w.at("c").role == Role::Alert);
+}
+
+TEST_CASE("toolui data: a hostile tree meets the limits") {
+    SUBCASE("deep") {
+        Json root = {{"kind", "text"}, {"id", "leaf"}};
+        for (int i = 0; i < 500; ++i) root = {{"kind", "column"}, {"id", "c"}, {"children", Json::array({root})}};
+        Window w;
+        w.build([&](Ui& ui) { build_from_data(ui, root); });
+        CHECK(w.ui.error_count() == 1);
+        CHECK(w.first_error().find("deeper") != std::string::npos);
+    }
+    SUBCASE("wide") {
+        Json children = Json::array();
+        for (int i = 0; i < 40000; ++i) children.push_back({{"kind", "spacer"}, {"id", std::to_string(i)}});
+        const Json root = {{"kind", "column"}, {"id", "c"}, {"children", std::move(children)}};
+        Window w;
+        w.build([&](Ui& ui) { build_from_data(ui, root); });
+        CHECK(w.ui.nodes().size() == kMaxNodes);
+        CHECK(w.ui.error_count() == 1);
+    }
+    SUBCASE("long texts") {
+        const Json root = {{"kind", "text"}, {"id", "t"}, {"props", {{"text", std::string(2 << 20, 'x')}}}};
+        Window w;
+        w.build([&](Ui& ui) { build_from_data(ui, root); });
+        CHECK(w.at("t").role == Role::Alert);
+        CHECK(w.at("t").text.size() < 1024);
+    }
+    SUBCASE("many errors") {
+        Json children = Json::array();
+        for (int i = 0; i < 500; ++i) children.push_back(i);
+        const Json root = {{"kind", "column"}, {"id", "c"}, {"children", std::move(children)}};
+        Window w;
+        w.build([&](Ui& ui) { build_from_data(ui, root); });
+        CHECK(w.ui.errors().size() == kMaxErrors);
+        CHECK(w.ui.error_count() == 500);
+    }
+}
