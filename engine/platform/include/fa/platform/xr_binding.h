@@ -65,8 +65,7 @@ public:
     virtual bool reads_depth() const { return false; }
     // The session made a depth swapchain of `width` by `height` with a layer per eye: what the renderer reads of each
     // of its images, in the order of the enumeration. Empty: it cannot be read. Kept until depth_closing.
-    virtual std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width,
-                                                              int height) {
+    virtual std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width, int height) {
         (void)enumerate;
         (void)width;
         (void)height;

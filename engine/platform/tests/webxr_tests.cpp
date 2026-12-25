@@ -577,7 +577,7 @@ TEST_CASE("webxr: the depth and the light are read only when they are wanted, fr
     CHECK(seen.light.ambient.y == doctest::Approx(2 * real_light::kShAverage));
     REQUIRE(seen.light.hasMain);
     CHECK(seen.light.toMain.x == doctest::Approx(-1.0));  // the probe's space is turned a quarter
-    CHECK(seen.light.mainColor.z == 16.0f);                // what a page says is bounded
+    CHECK(seen.light.mainColor.z == 16.0f);               // what a page says is bounded
     CHECK(frame().depth.picture->serial != seen.depth.picture->serial);
 
     // A picture that says more than it holds, and a browser that hands the depth to the GPU alone.
@@ -588,4 +588,3 @@ TEST_CASE("webxr: the depth and the light are read only when they are wanted, fr
     CHECK_FALSE(session.info().environmentDepth);
     session.close();
 }
-

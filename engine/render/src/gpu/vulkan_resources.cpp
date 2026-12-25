@@ -528,9 +528,9 @@ Image VulkanDevice::import_image(const ImageImport& import) {
     } else {
         t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
         t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        t->states.assign(
-            1, SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+        t->states.assign(1, SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                     VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                                     VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
     }
     ImageRecord rec;
     rec.tracked = std::move(t);

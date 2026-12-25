@@ -16,8 +16,7 @@ void add_depth_extensions(std::vector<std::string>& extensions) {
 
 void SessionDepth::create(const Runtime& rt, XrSystemId system, const GraphicsBinding& binding, Info& info) {
     supported_ = false;
-    if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME) ==
-            rt.enabled.end() ||
+    if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME) == rt.enabled.end() ||
         !binding.reads_depth())
         return;
     // The extension says that the runtime knows how, not that this headset measures: the system does.
@@ -33,16 +32,16 @@ void SessionDepth::create(const Runtime& rt, XrSystemId system, const GraphicsBi
 }
 
 bool SessionDepth::start(Runtime& rt, XrSession session, GraphicsBinding& binding) {
-    const auto create = reinterpret_cast<PFN_xrCreateEnvironmentDepthProviderMETA>(
-        rt.lookup("xrCreateEnvironmentDepthProviderMETA"));
-    const auto createChain = reinterpret_cast<PFN_xrCreateEnvironmentDepthSwapchainMETA>(
-        rt.lookup("xrCreateEnvironmentDepthSwapchainMETA"));
+    const auto create =
+        reinterpret_cast<PFN_xrCreateEnvironmentDepthProviderMETA>(rt.lookup("xrCreateEnvironmentDepthProviderMETA"));
+    const auto createChain =
+        reinterpret_cast<PFN_xrCreateEnvironmentDepthSwapchainMETA>(rt.lookup("xrCreateEnvironmentDepthSwapchainMETA"));
     const auto state = reinterpret_cast<PFN_xrGetEnvironmentDepthSwapchainStateMETA>(
         rt.lookup("xrGetEnvironmentDepthSwapchainStateMETA"));
     const auto enumerate = reinterpret_cast<PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA>(
         rt.lookup("xrEnumerateEnvironmentDepthSwapchainImagesMETA"));
-    const auto run = reinterpret_cast<PFN_xrStartEnvironmentDepthProviderMETA>(
-        rt.lookup("xrStartEnvironmentDepthProviderMETA"));
+    const auto run =
+        reinterpret_cast<PFN_xrStartEnvironmentDepthProviderMETA>(rt.lookup("xrStartEnvironmentDepthProviderMETA"));
     if (!create || !createChain || !state || !enumerate || !run) {
         give_up(rt, binding, "the runtime misses functions of XR_META_environment_depth");
         return false;
@@ -66,8 +65,8 @@ bool SessionDepth::start(Runtime& rt, XrSession session, GraphicsBinding& bindin
         }
         XrEnvironmentDepthSwapchainStateMETA size{XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_STATE_META, nullptr, 0, 0};
         r = state(swapchain_, &size);
-        if (!succeeded(r) || size.width == 0 || size.height == 0 ||
-            size.width > std::uint32_t(real_depth::kMaxSide) || size.height > std::uint32_t(real_depth::kMaxSide)) {
+        if (!succeeded(r) || size.width == 0 || size.height == 0 || size.width > std::uint32_t(real_depth::kMaxSide) ||
+            size.height > std::uint32_t(real_depth::kMaxSide)) {
             give_up(rt, binding, "the runtime gives no size for its depth images");
             return false;
         }
@@ -110,8 +109,8 @@ void SessionDepth::update(Runtime& rt, XrSession session, XrSpace origin, XrTime
     if (handRemoval_ && handsKept_ != hands) {
         if (const auto set = reinterpret_cast<PFN_xrSetEnvironmentDepthHandRemovalMETA>(
                 rt.lookup("xrSetEnvironmentDepthHandRemovalMETA"))) {
-            const XrEnvironmentDepthHandRemovalSetInfoMETA info{
-                XR_TYPE_ENVIRONMENT_DEPTH_HAND_REMOVAL_SET_INFO_META, nullptr, hands ? 0u : 1u};
+            const XrEnvironmentDepthHandRemovalSetInfoMETA info{XR_TYPE_ENVIRONMENT_DEPTH_HAND_REMOVAL_SET_INFO_META,
+                                                                nullptr, hands ? 0u : 1u};
             const XrResult r = set(provider_, &info);
             if (!succeeded(r)) FA_WARN("xr", "{}", rt.failure("xrSetEnvironmentDepthHandRemovalMETA", r).message);
         }

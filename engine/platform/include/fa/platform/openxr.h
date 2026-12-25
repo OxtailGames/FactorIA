@@ -759,12 +759,14 @@ using PFN_xrStopEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnviron
 using PFN_xrCreateEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(
     XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthSwapchainCreateInfoMETA*, XrEnvironmentDepthSwapchainMETA*);
 using PFN_xrDestroyEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA);
-using PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA =
-    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA, std::uint32_t, std::uint32_t*, XrSwapchainImageBaseHeader*);
-using PFN_xrGetEnvironmentDepthSwapchainStateMETA =
-    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA, XrEnvironmentDepthSwapchainStateMETA*);
-using PFN_xrAcquireEnvironmentDepthImageMETA = XrResult(FA_XRAPI_PTR*)(
-    XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthImageAcquireInfoMETA*, XrEnvironmentDepthImageMETA*);
+using PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA,
+                                                                                   std::uint32_t, std::uint32_t*,
+                                                                                   XrSwapchainImageBaseHeader*);
+using PFN_xrGetEnvironmentDepthSwapchainStateMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA,
+                                                                            XrEnvironmentDepthSwapchainStateMETA*);
+using PFN_xrAcquireEnvironmentDepthImageMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA,
+                                                                       const XrEnvironmentDepthImageAcquireInfoMETA*,
+                                                                       XrEnvironmentDepthImageMETA*);
 using PFN_xrSetEnvironmentDepthHandRemovalMETA =
     XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthHandRemovalSetInfoMETA*);
 

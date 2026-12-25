@@ -35,7 +35,7 @@ struct Picture {
     std::vector<float> meters;
     NativeImage image;                // the headset's own image instead
     float nearZ = 0.0f, farZ = 0.0f;  // of `image`'s projection (farZ <= nearZ: no far plane)
-    std::uint64_t serial = 0;  // another number for other contents
+    std::uint64_t serial = 0;         // another number for other contents
 };
 
 // Where a picture was measured from, and its lens (radians from the forward axis, left and down negative).

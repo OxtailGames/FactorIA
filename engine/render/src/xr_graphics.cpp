@@ -696,8 +696,8 @@ private:
             return depth_handles_as<openxr::XrSwapchainImageVulkanKHR>(enumerate,
                                                                        openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR);
         if (api_ == XrApi::OpenGLES)
-            return depth_handles_as<openxr::XrSwapchainImageOpenGLESKHR>(
-                enumerate, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR);
+            return depth_handles_as<openxr::XrSwapchainImageOpenGLESKHR>(enumerate,
+                                                                         openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR);
         return depth_handles_as<openxr::XrSwapchainImageOpenGLKHR>(enumerate,
                                                                    openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR);
     }

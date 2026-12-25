@@ -38,7 +38,18 @@ constexpr XrTime kStartTime = 1'000'000'000;
 constexpr float kEyeHeight = 1.6f;
 constexpr std::uint32_t kImages = 3;
 
-enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker, PlaneDetector, DepthProvider, DepthSwapchain };
+enum class Kind {
+    Instance,
+    Session,
+    Space,
+    Swapchain,
+    ActionSet,
+    Action,
+    HandTracker,
+    PlaneDetector,
+    DepthProvider,
+    DepthSwapchain
+};
 
 struct Object {
     Kind kind = Kind::Instance;

@@ -690,7 +690,8 @@ std::vector<FeatureDef> build_table() {
          nullptr},
         // What a headset or a browser measures of the room in mixed reality (docs/XR_MIXED_REALITY.md).
         {"environmentDepth", "",
-         "Real things in front of virtual ones: in mixed reality the eyes lose what is behind the depth measured of the "
+         "Real things in front of virtual ones: in mixed reality the eyes lose what is behind the depth measured of "
+         "the "
          "surroundings (XROrigin.realOcclusion). A browser's depth and the simulated headset's are drawn on every GPU "
          "backend; a headset's own (XR_META_environment_depth) on OpenGL, OpenGL ES and Vulkan, not on Direct3D. "
          "xr.info environmentDepth says whether there is a depth now. Tested only with the simulated runtime.",
