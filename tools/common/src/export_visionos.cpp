@@ -68,6 +68,11 @@ std::string build_script(const Project& p, const ExportOptions& o, const MobileS
          "cmake; do if command -v \"$c\" >/dev/null 2>&1; then CMAKE=\"$c\"; break; fi; done\nfi\n";
     s += "[ -n \"$CMAKE\" ] || { echo \"CMake 3.28+ not found: run \\`factoria setup cmake\\` (or install CMake), or "
          "set FACTORIA_CMAKE\" >&2; exit 1; }\n";
+    s += "CMAKE_FOUND=\"$(\"$CMAKE\" --version | sed -n '1s/[^0-9]*\\([0-9]*\\.[0-9]*\\).*/\\1/p')\"\n";
+    s +=
+        "[ \"${CMAKE_FOUND%%.*}\" -gt 3 ] || { [ \"${CMAKE_FOUND%%.*}\" -eq 3 ] && [ \"${CMAKE_FOUND#*.}\" -ge 28 ]; } "
+        "|| { echo \"$CMAKE is CMake $CMAKE_FOUND and visionOS needs 3.28 or newer: update it (\\`factoria setup cmake "
+        "--force\\` installs a recent one), or set FACTORIA_CMAKE to a newer one\" >&2; exit 1; }\n";
     s += "ENGINE_DIR=\"${FACTORIA_ENGINE_DIR:-" + generic(setup.engine) + "}\"\n";
     s += "SYSROOT=xros\nBUILD=0\nRUN=0\nXCODE_ARGS=()\n";
     s += "while [ $# -gt 0 ]; do\n  case \"$1\" in\n    --simulator) SYSROOT=xrsimulator ;;\n    --build) BUILD=1 ;;\n"
@@ -166,9 +171,9 @@ Result<void> export_visionos(const ExportOptions& o, const Project& p, const Mob
     const bool protectedPack = protection->active();
     if (protectedPack) {
         const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
-        if (auto r = pack_project(p, files, outRoot / kVisionosPackFile,
-                                  outRoot.parent_path() / (slug + "-visionos.scriptmap.json"), report,
-                                  &protection.value());
+        if (auto r =
+                pack_project(p, files, outRoot / kVisionosPackFile,
+                             outRoot.parent_path() / (slug + "-visionos.scriptmap.json"), report, &protection.value());
             !r.ok())
             return r;
         auto slot = ios_player_slot_blob(*protection);
@@ -201,12 +206,12 @@ Result<void> export_visionos(const ExportOptions& o, const Project& p, const Mob
     const IosExportSettings& ios = p.settings.ios;
     const bool hasIcon = !icon.empty();
     if (hasIcon)
-        if (auto r = write_visionos_app_icon(outRoot / "Assets.xcassets", icon,
-                                             icon_color_from_hex(ios.iconBackground));
+        if (auto r =
+                write_visionos_app_icon(outRoot / "Assets.xcassets", icon, icon_color_from_hex(ios.iconBackground));
             !r.ok())
             return r;
-    if (auto r = write_text(outRoot / kVisionosPrivacyManifestFile,
-                            ios_privacy_manifest(app_privacy_settings(p, report)));
+    if (auto r =
+            write_text(outRoot / kVisionosPrivacyManifestFile, ios_privacy_manifest(app_privacy_settings(p, report)));
         !r.ok())
         return r;
 
@@ -222,8 +227,9 @@ Result<void> export_visionos(const ExportOptions& o, const Project& p, const Mob
                 "shown where nothing wrote depth, so without it the game is hidden behind the room. Set depthLayer to "
                 "\"auto\" or immersion to \"full\"");
     } else if (immersion == "mixed") {
-        report.warnings.push_back("factoria.json#/export/visionos/immersion applies to a game for the headset: xr.start "
-                                  "is \"off\", so the app opens a window");
+        report.warnings.push_back(
+            "factoria.json#/export/visionos/immersion applies to a game for the headset: xr.start "
+            "is \"off\", so the app opens a window");
     }
 
     std::string team;

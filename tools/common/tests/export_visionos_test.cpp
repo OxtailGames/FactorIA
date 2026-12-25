@@ -66,9 +66,7 @@ void write_icon(const std::string& proj) {
 }
 
 #if !defined(_WIN32)
-bool valid_shell(const stdfs::path& script) {
-    return std::system(("bash -n '" + script.string() + "'").c_str()) == 0;
-}
+bool valid_shell(const stdfs::path& script) { return std::system(("bash -n '" + script.string() + "'").c_str()) == 0; }
 #endif
 
 }  // namespace
@@ -158,6 +156,43 @@ TEST_CASE("export visionos: a headset game opens an immersive space in the immer
     CHECK(any_contains(r->nextSteps, "immersive space (mixed, xr.start auto)"));
 }
 
+TEST_CASE("export visionos: the pictures are compressed as on iOS") {
+    testing::TempDir tmp;
+    const std::string proj = make_game(tmp);
+    auto r = export_project(visionos_options(proj, tmp));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    std::size_t pictures = 0;
+    for (const auto& entry : stdfs::recursive_directory_iterator(stdfs::path(r->outputDir) / "game"))
+        pictures += entry.path().extension() == ".ktx2" ? 1 : 0;
+    CHECK(pictures > 0);
+}
+
+#if !defined(_WIN32)
+TEST_CASE("export visionos: the script refuses a CMake older than visionOS needs, and says which it found") {
+    testing::TempDir tmp;
+    const std::string proj = make_game(tmp);
+    auto r = export_project(visionos_options(proj, tmp));
+    REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
+    auto run = [&](const std::string& version) {
+        const stdfs::path cmake = stdfs::path(tmp.str()) / ("cmake-" + version), log = tmp.sub("log.txt");
+        testing::write_all(cmake, "#!/bin/sh\necho 'cmake version " + version + "'\n");
+        stdfs::permissions(cmake, stdfs::perms::owner_all);
+        // An engine folder that is not there: a CMake that will do stops at the next check instead.
+        const std::string command = "FACTORIA_ENGINE_DIR=/nowhere FACTORIA_CMAKE='" + cmake.string() + "' bash '" +
+                                    (stdfs::path(r->outputDir) / "build_visionos.sh").string() + "' 2> '" +
+                                    log.string() + "'";
+        CHECK(std::system(command.c_str()) != 0);
+        return testing::read_all(log);
+    };
+    for (const char* old : {"3.24.1", "3.27.9", "2.8.12"}) {
+        const std::string said = run(old);
+        CHECK_MESSAGE(contains(said, "visionOS needs 3.28"), said);
+        CHECK_MESSAGE(contains(said, std::string(old).substr(0, 3)), said);
+    }
+    for (const char* good : {"3.28.0", "3.31.6", "4.1.2-rc1"}) CHECK(contains(run(good), "engine not found"));
+}
+#endif
+
 TEST_CASE("export visionos: what the app cannot have is said, one warning each") {
     testing::TempDir tmp;
     const std::string proj = make_game(
@@ -204,6 +239,7 @@ TEST_CASE("export visionos: a missing id, a checkout without the visionOS player
     auto missing = export_project(o);
     REQUIRE_FALSE(missing.ok());
     CHECK(contains(missing.error().message, "platforms/visionos/Info.plist.in"));
+    CHECK(contains(missing.error().hint, "no prebuilt visionOS players"));  // no advice to use what does not exist
 
     const stdfs::path file = stdfs::path(proj) / "factoria.json";
     auto project = parse_json(testing::read_all(file), "factoria.json");
@@ -214,13 +250,12 @@ TEST_CASE("export visionos: a missing id, a checkout without the visionOS player
     REQUIRE_FALSE(noId.ok());
     CHECK(contains(noId.error().message, "#/id: missing"));
 
-    const ExportSettingsParse wrong =
-        parse_export_settings(Json::object({{"export", Json::object({{"visionos", Json::object({{"immersion", "half"}})}})}}));
+    const ExportSettingsParse wrong = parse_export_settings(
+        Json::object({{"export", Json::object({{"visionos", Json::object({{"immersion", "half"}})}})}}));
     REQUIRE_FALSE(wrong.errors.empty());
     CHECK(contains(wrong.errors.front().to_string(), "/export/visionos/immersion"));
-    const ExportSettingsParse typo =
-        parse_export_settings(Json::object({{"export", Json::object({{"visionos", Json::object({{"imersion", "full"}})}})}}));
-    CHECK(std::any_of(typo.warnings.begin(), typo.warnings.end(), [](const ExportSettingsIssue& i) {
-        return contains(i.to_string(), "immersion");
-    }));
+    const ExportSettingsParse typo = parse_export_settings(
+        Json::object({{"export", Json::object({{"visionos", Json::object({{"imersion", "full"}})}})}}));
+    CHECK(std::any_of(typo.warnings.begin(), typo.warnings.end(),
+                      [](const ExportSettingsIssue& i) { return contains(i.to_string(), "immersion"); }));
 }

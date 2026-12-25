@@ -378,8 +378,8 @@ Command make_export_command() {
         {"no-install-button", "",
          "playable: no small Install button after the first touch (the end card keeps its own)."},
         {"engine-root", "DIR",
-         "Android/iOS: compile the engine from this source checkout (\"source\" mode; default: $FACTORIA_ENGINE_DIR, "
-         "else the prebuilt players, else the build-time source root)."},
+         "Android/iOS/visionOS: compile the engine from this source checkout (\"source\" mode; default: "
+         "$FACTORIA_ENGINE_DIR, else the prebuilt players (visionOS has none), else the build-time source root)."},
         {"mobile-dir", "DIR",
          "Android/iOS: the prebuilt players (\"prebuilt\" mode; default: the mobile/ folder next to factoria)."},
         {"player", "PATH",

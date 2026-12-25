@@ -90,14 +90,16 @@ SetupComponent xcode_status(const SetupContext& ctx) {
     c.canInstall = true;
     const XcodeFacts f = look_at_xcode(ctx);
     if (!f.developerDir.empty()) c.paths.emplace_back("developerDir", f.developerDir);
+    // A platform of its own, which an iOS game does not need: it never changes the state.
+    const std::string vision =
+        f.vision
+            ? " The visionOS platform is installed."
+            : " The visionOS platform is not installed: an export for Apple Vision Pro needs it (Xcode > Settings > "
+              "Components > visionOS, several GB).";
     if (f.fullXcode && !f.version.empty() && f.iphoneos && f.simulator) {
         c.state = "installed";
         c.details = f.version + " with the iOS and iOS Simulator platforms (developer folder " + f.developerDir + ").";
-        // A platform of its own, which an iOS game does not need: it never changes the state.
-        c.details += f.vision
-                         ? " The visionOS platform is installed too."
-                         : " The visionOS platform is not: an export for Apple Vision Pro needs it (Xcode > Settings "
-                           "> Components > visionOS, several GB).";
+        c.details += vision;
         return c;
     }
     if (!f.fullXcode) {
@@ -128,7 +130,7 @@ SetupComponent xcode_status(const SetupContext& ctx) {
         c.problems.push_back("Open Xcode once so it finishes its setup, then check again.");
     } else {
         c.details = f.version + " is installed but its iOS " + std::string(f.iphoneos ? "Simulator " : "") +
-                    "platform is missing.";
+                    "platform is missing." + vision;
         c.problems.push_back("Install the iOS platform: Xcode > Settings > Components, or `xcodebuild "
                              "-downloadPlatform iOS` in Terminal (several GB).");
     }

@@ -619,7 +619,7 @@ Result<void> check_ios_player_slot(const std::filesystem::path& dir, const std::
 // assets/hero.png.ktx2: the engine loads such a twin in place of the original), add files or drop them.
 struct ExportAssets {
     Project& project;
-    const std::string& platform;      // linux | windows | macos | android | ios | web
+    const std::string& platform;      // linux | windows | macos | android | ios | visionos | web
     std::vector<std::string>& files;  // shipped project-relative paths (sorted again after the steps)
     stdfs::path cacheDir;       // <project>/.factoria/export-cache/<platform>: converted files, kept between exports
     Json manifest;              // the assets.json that ships: import settings, no provenance; steps may add to it
@@ -627,7 +627,7 @@ struct ExportAssets {
     const SetupContext& setup;  // how sokol-shdc is found and started (convert_shaders)
     bool vulkan =
         false;  // ExportOptions::vulkan: convert_shaders adds the spirv_vk twin where the platform can run Vulkan
-    bool mobile() const { return platform == "android" || platform == "ios"; }
+    bool mobile() const { return platform == "android" || platform == "ios" || platform == "visionos"; }
     // Devices whose GPUs may sample only 2048 px on a side (GLES3 phones, and browsers, which run on them too): atlas pages stay
     // that small. The web otherwise ships PNGs like the desktop: WebGL2 guarantees no compressed texture format.
     bool small_textures() const { return mobile() || platform == "web"; }

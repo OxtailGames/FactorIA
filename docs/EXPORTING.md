@@ -74,7 +74,8 @@ current rules before you submit.
 ## Apple Vision Pro
 
 `--platform visionos` (also `xros`, `visionpro`) writes the game and `build_visionos.sh`, which configures an Xcode
-project from a FactorIA source checkout with the game inside. There are no prebuilt players: name the checkout with
+project from a FactorIA source checkout with the game inside. It is an export of the command line and of
+`project.export`: the editor's Export window does not list it. There are no prebuilt players: name the checkout with
 `--engine-root` or `FACTORIA_ENGINE_DIR` (a `factoria` built from source finds its own). Building needs a Mac, Xcode with
 the visionOS platform (Xcode > Settings > Components; `factoria setup xcode` says whether it is there) and CMake 3.28 or
 newer. **The visionOS player has been compiled

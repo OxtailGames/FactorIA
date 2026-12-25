@@ -2098,7 +2098,7 @@ TEST_CASE("setup xcode: a complete Xcode is installed; nothing is run to install
     CHECK(status.state == "installed");
     CHECK(status.details.find("Xcode 27.1") != std::string::npos);
     // visionOS is a platform of its own: its absence says how to get it and leaves the state alone.
-    CHECK(status.details.find("visionOS platform is not") != std::string::npos);
+    CHECK(status.details.find("visionOS platform is not installed") != std::string::npos);
     CHECK(status.details.find("Settings > Components") != std::string::npos);
     w.sdks += "\nvisionOS SDKs:\n\tvisionOS 27.1    -sdk xros27.1\n";
     CHECK(setup_status(c, "xcode").components[0].details.find("visionOS platform is installed") != std::string::npos);

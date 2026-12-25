@@ -965,14 +965,18 @@ bool ios_libs_present(const stdfs::path& libs) {
     return true;
 }
 
-Result<stdfs::path> engine_checkout(const std::string& root, const char* need, const std::string& requestedBy) {
+Result<stdfs::path> engine_checkout(const std::string& root, const char* need, const std::string& requestedBy,
+                                    bool prebuilt = true) {
     std::error_code ec;
     stdfs::path r = stdfs::weakly_canonical(root, ec);
     if (!stdfs::exists(r / "CMakeLists.txt", ec) || !stdfs::exists(r / need, ec))
         return err("export: engine checkout not found at '" + generic(r) + "' (missing " + need +
                        (requestedBy.empty() ? "" : "; requested with " + requestedBy) + ")",
-                   "point it at the FactorIA repository folder (the one with CMakeLists.txt and platforms/), or leave "
-                   "--engine-root and $FACTORIA_ENGINE_DIR unset to use the prebuilt players of the FactorIA download");
+                   std::string("point it at the FactorIA repository folder (the one with CMakeLists.txt and "
+                               "platforms/)") +
+                       (prebuilt ? ", or leave --engine-root and $FACTORIA_ENGINE_DIR unset to use the prebuilt "
+                                   "players of the FactorIA download"
+                                 : ": there are no prebuilt visionOS players, the engine is compiled from it"));
     return r;
 }
 
@@ -985,7 +989,7 @@ Result<MobileSetup> resolve_visionos(const ExportOptions& o) {
     }
     MobileSetup s;
     if (!root.empty()) {
-        auto engine = engine_checkout(root, kNeed, via);
+        auto engine = engine_checkout(root, kNeed, via, false);
         if (!engine.ok()) return engine.error();
         s.engine = *engine;
         return s;
