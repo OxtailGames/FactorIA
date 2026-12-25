@@ -242,9 +242,9 @@ TEST_CASE("list: mixed heights keep their places while scrolling") {
         list(ui, "l", {.name = literal_text("Mixed"), .model = &model, .layout = toolui_test::sized(200, 240)});
     });
     s.frame();
-    CHECK(s.at("l/view/rows/k0").rect.h == 48);
+    CHECK(s.at("l/view/rows/k0").rect.h == 48.0f);
     CHECK(s.at("l/view/rows/k1").rect.h == 24);
-    CHECK(s.at("l/view/rows/k1").rect.y - s.at("l/view/rows/k0").rect.y == 48);
+    CHECK(s.at("l/view/rows/k1").rect.y - s.at("l/view/rows/k0").rect.y == 48.0f);
     const fa::Vec2 at = toolui_test::middle(s, "l/view/rows");
     float last = s.at("l/view/rows/k4").rect.y;
     // Every step moves what stays by what the wheel moved, never by more.
@@ -785,8 +785,8 @@ TEST_CASE("table: the grip resizes, Escape gives it back, a double click fits") 
     toolui_test::click(t.stage, grip);
     toolui_test::click(t.stage, grip);
     t.build();
-    CHECK(t.state.width["name"] > 60);
-    CHECK(t.state.width["name"] < 150);
+    CHECK(t.state.width["name"] > 60.0f);
+    CHECK(t.state.width["name"] < 150.0f);
     CHECK(registry_set(t.stage.ui, "test/" + grip, 222));
     t.build();
     CHECK(t.state.width["name"] == 222);
