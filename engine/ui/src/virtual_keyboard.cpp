@@ -22,8 +22,8 @@ namespace fa {
 namespace {
 
 constexpr float kKeyUnit = 56.0f, kKeyGap = 6.0f, kKeyHeight = 56.0f, kPadding = 16.0f;
-constexpr float kHoldSeconds = 0.45f;    // a key held this long shows its accents, and Backspace starts to repeat
-constexpr float kRepeatSeconds = 0.07f;  // of Backspace while it stays held
+constexpr float kHoldSeconds = 0.45f;       // a key held this long shows its accents, and Backspace starts to repeat
+constexpr float kRepeatSeconds = 0.07f;     // of Backspace while it stays held
 constexpr float kPixelsPerMetre = 1400.0f;  // of the keyboard in the world: a key is 4 cm
 constexpr float kAhead = 0.5f, kBelow = 0.35f, kTilt = 35.0f;  // where it opens, from the player's eyes
 constexpr std::size_t kMaxRows = 8, kMaxKeys = 20, kMaxKeyBytes = 32, kMaxAccentEntries = 64, kMaxAccentBytes = 96;
@@ -78,9 +78,10 @@ std::optional<KeyLayout> load_layout(const UiKeyboardContext& context, const std
     if (context.layout)
         if (const std::optional<std::string> own = context.layout(name)) {
             if (std::optional<KeyLayout> parsed = parse_layout(*own)) return parsed;
-            log(LogLevel::Warn, "ui", "keyboards/" + name +
-                               ".json: not a keyboard layout: {\"rows\": [[\"q\", ...], ...]} with at most 8 rows of "
-                               "20 keys (docs/UI_WORLD.md, \"Virtual keyboard\"). The engine's own is used.");
+            log(LogLevel::Warn, "ui",
+                "keyboards/" + name +
+                    ".json: not a keyboard layout: {\"rows\": [[\"q\", ...], ...]} with at most 8 rows of "
+                    "20 keys (docs/UI_WORLD.md, \"Virtual keyboard\"). The engine's own is used.");
         }
     const std::string path = "keyboards/" + name + ".json";
     for (const auto& file : ui_data::files())
@@ -90,8 +91,7 @@ std::optional<KeyLayout> load_layout(const UiKeyboardContext& context, const std
 
 char32_t upper_of(char32_t c) {
     if (c >= U'a' && c <= U'z') return c - 32;
-    if ((c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) ||
-        (c >= 0x430 && c <= 0x44F))
+    if ((c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x3B1 && c <= 0x3C9 && c != 0x3C2) || (c >= 0x430 && c <= 0x44F))
         return c - 32;
     if (c >= 0x450 && c <= 0x45F) return c - 80;
     if (c == 0xFF) return 0x178;
@@ -118,8 +118,8 @@ std::string label_of(const std::string& token, const KeyLayout& layout, const Vi
     const std::string asked = token == "{shift}" && kb.shift == 2 ? "{caps}" : token;
     if (const auto found = layout.labels.find(asked); found != layout.labels.end()) return found->second;
     static const std::pair<const char*, const char*> kNames[] = {
-        {"{shift}", "Shift"}, {"{caps}", "CAPS"},  {"{backspace}", "Del"}, {"{space}", "Space"}, {"{left}", "<"},
-        {"{right}", ">"},     {"{done}", "Done"},  {"{close}", "Close"},   {"{symbols}", "123"}, {"{letters}", "ABC"}};
+        {"{shift}", "Shift"}, {"{caps}", "CAPS"}, {"{backspace}", "Del"}, {"{space}", "Space"}, {"{left}", "<"},
+        {"{right}", ">"},     {"{done}", "Done"}, {"{close}", "Close"},   {"{symbols}", "123"}, {"{letters}", "ABC"}};
     for (const auto& [name, label] : kNames)
         if (asked == name) return label;
     return token;
@@ -441,7 +441,8 @@ void UiSystem::keyboard_step(World& w, Input& in, float dt, std::size_t eventsFr
         kbPressed_ = tf.pressed ? field : kNullEntity;
         const bool arrived = field != kbFocus_;
         kbFocus_ = field;
-        if (allowed && tf.interactable && (arrived || pressedNow || asked)) keyboard_open(w, field, in.last_device() == InputDevice::Gamepad);
+        if (allowed && tf.interactable && (arrived || pressedNow || asked))
+            keyboard_open(w, field, in.last_device() == InputDevice::Gamepad);
     } else {
         kbPressed_ = kNullEntity;
     }
@@ -472,9 +473,10 @@ void UiSystem::keyboard_step(World& w, Input& in, float dt, std::size_t eventsFr
         const Entity key = events[i].source;
         if (!key || !w.alive(key) || w.pending_destroy(key)) continue;
         const Entity keyboard = keyboard_of(w, key);
-        if (!keyboard || w.pending_destroy(keyboard) || !std::string_view(w.info(key).name).starts_with("vk:")) continue;
-        const bool held = std::any_of(kbHolds_.begin(), kbHolds_.end(),
-                                      [key](const KeyHold& h) { return h.key == key && h.used; });
+        if (!keyboard || w.pending_destroy(keyboard) || !std::string_view(w.info(key).name).starts_with("vk:"))
+            continue;
+        const bool held =
+            std::any_of(kbHolds_.begin(), kbHolds_.end(), [key](const KeyHold& h) { return h.key == key && h.used; });
         if (held) continue;  // the hold already did what this key does
         const std::string target = w.get<VirtualKeyboard>(keyboard)->target;
         const std::string token = w.info(key).name.substr(3);

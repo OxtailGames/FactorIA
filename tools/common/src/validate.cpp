@@ -41,6 +41,7 @@
 #include "fa/scene/weather.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_origin.h"
+#include "fa/ui/xr_layout.h"
 #include "fa/services/network.h"
 #include "fa/services/platform.h"
 #include "fa/tooling/ads_release.h"
@@ -847,6 +848,18 @@ void check_rich_text_use(Ctx& c, const std::string& file, const std::string& poi
 void check_xr_origins(Ctx& c, const std::string& file, const World& world) {
     for (const XrOriginProblem& p : xr_origin_problems(world))
         c.warn(file, "", "Entity '" + p.entity + "': " + p.message, p.hint);
+}
+
+// The interface of a headset scene: text too small to read, targets too small to hit (fa/ui/xr_layout.h).
+void check_xr_ui(Ctx& c, const std::string& file, World& world) {
+    if (!world.any<XROrigin>()) return;
+    Vec2 design{1280, 720};
+    if (c.projectFileRead)
+        if (auto project = load_project(c.dir); project.ok()) design = {float(project->width), float(project->height)};
+    UiSystem ui;
+    ui.layout(world, design, {});
+    for (const XrUiFinding& f : xr_ui_findings(world, design))
+        c.warn(file, "", "Entity '" + f.entity + "': " + f.message, f.fix + " (docs/UI_WORLD.md, \"Layout checks\").");
 }
 
 // Vehicles against the rest of the scene and the project (fa/scene/vehicle.h): wheels without a vehicle, a suspension too
@@ -1849,6 +1862,7 @@ ValidationReport validate_project(const std::string& projectDir, const ValidateO
             check_start_overlaps(c, rel, world);
             check_vehicles(c, rel, world, false);
             check_xr_origins(c, rel, world);
+            check_xr_ui(c, rel, world);
             auto text = tooling_detail::read_file(stdfs::path(c.dir) / rel);
             if (!text) continue;
             auto parsed = parse_json(*text, rel);

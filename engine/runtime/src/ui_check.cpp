@@ -2,6 +2,7 @@
 // do not fit. The test for "does not fit" is the engine's own (ui.state's `overflowed`, fa/scene/text_fit.h), not a second one;
 // this file adds the loop, the overlap and off-screen checks and the report. docs/LOCALIZATION.md says when to run it.
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <set>
 
@@ -9,6 +10,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/strings.h"
 #include "fa/ui/ui.h"
+#include "fa/ui/xr_layout.h"
 
 namespace fa {
 
@@ -95,7 +97,14 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
          "RELOADS scenes: afterwards the running scene is loaded again and the language, text size, "
          "interface scale and pseudo mode are restored, but the game state is lost, so run it on a fresh "
          "game or session. Refused while a frame runs. The warnings, errors and scripts of each load behave "
-         "as in scene.load. With `current: true` it does not load anything: it measures the scene that runs, "
+         "as in scene.load. A scene with an XROrigin (a headset game) also gets the headset rules, once, from "
+         "where the player starts: `xrTextSize` (text under about 1 degree tall at the distance it is read, a "
+         "rule of thumb: 20 pixels of a headset), `xrTargetSize` (a widget of a WorldCanvas under 2 cm within "
+         "reach, or under 1.5 degrees further), `xrDistance` (a canvas under 0.35 m from the eyes), "
+         "`xrOutOfView` and `xrHud` (screen-space UI the eyes never see, XROrigin.uiDistance 0, or see too "
+         "close); those issues carry {scene, kind, entity, path, value, message, fix} and no cases "
+         "(docs/UI_WORLD.md, \"Layout checks\"). With `current: true` it does not load anything: it measures the scene "
+         "that runs, "
          "with the panels a test or the player has opened, in every language, text size and interface scale "
          "of the cases (it steps a few frames per case so the layout settles, then puts the language, text "
          "size and scale back; the game state is kept), and `scenes` and `steps` are not allowed. A test "
@@ -209,6 +218,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
 
             std::vector<Issue> issues;
             Json checked = Json::array(), skipped = Json::array(), loadProblems = Json::array();
+            Json headsetIssues = Json::array();
             std::map<std::string, Item> now;  // the visible items of the case being checked, by id
             auto describe = [&](const std::string& id) {
                 Json j = Json::object({{"entity", id}});
@@ -330,6 +340,18 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                     restore();
                     throw;
                 }
+                // The headset rules (fa/ui/xr_layout.h) look at the scene as the player finds it, not at each case.
+                I.ui.layout(I.world, screen, I.measure(), false);
+                for (const XrUiFinding& f : xr_ui_findings(I.world, screen)) {
+                    const Entity e = I.world.find_by_id(f.entity);
+                    headsetIssues.push_back(Json::object({{"scene", scene},
+                                                          {"kind", f.kind},
+                                                          {"entity", f.entity},
+                                                          {"path", e ? path_of(I.world, e) : std::string()},
+                                                          {"value", std::round(double(f.value) * 100.0) / 100.0},
+                                                          {"message", f.message},
+                                                          {"fix", f.fix}}));
+                }
                 int uiItems = 0;
                 Json caseList = Json::array();
                 for (const Case& c : cases) {
@@ -429,6 +451,7 @@ void register_ui_check_commands(Engine& engine, Engine::Impl& I) {
                 j["cases"] = i.cases;
                 out.push_back(std::move(j));
             }
+            for (Json& j : headsetIssues) out.push_back(std::move(j));
             Json result = Json::object({{"ok", out.empty()},
                                         {"checked", checked},
                                         {"skipped", skipped},

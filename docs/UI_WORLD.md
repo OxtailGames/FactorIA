@@ -129,3 +129,18 @@ engine's own is used.
 A keyboard of your own is an entity with `VirtualKeyboard` and a `WorldCanvas` (or a `Panel`): the engine builds the
 keys below it, keeps it where you put it and opens no other one for the fields it serves (`target`, empty = any).
 A scene without fields or keyboards pays nothing for any of this.
+
+## Layout checks
+
+`ui.check_layout` and `factoria validate` (`project.validate`) check the interface of a scene with an `XROrigin`, as the
+player sees it from where the scene starts. The limits are rules of thumb, not standards of a device:
+
+| Finding | When | Where the number comes from |
+| --- | --- | --- |
+| `xrTextSize` | text under 1 degree tall where it is read | about 20 pixels of a headset that shows about 20 per degree |
+| `xrTargetSize` | a `WorldCanvas` widget under 2 cm within 0.7 m, or under 1.5 degrees further | a finger tip; a hand's ray shakes about half a degree |
+| `xrDistance` | a canvas under 0.35 m from the eyes | hard to focus on |
+| `xrOutOfView` | head-locked past 30 degrees aside, 20 up or 30 down; fixed past 30 up or 50 down | where the neck is at ease |
+| `xrHud` | screen-space UI with `XROrigin.uiDistance` 0 (the eyes never see it) or under 0.75 m | |
+
+Each finding names the entity, the value and the fix.

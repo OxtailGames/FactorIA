@@ -49,9 +49,7 @@ void tap(Room& room, const std::string& side, Entity e) {
     room.move(side, front, 3, "", 2);
 }
 
-std::string typed(Room& room, const char* id = "name") {
-    return room.get<TextField>(id).text;
-}
+std::string typed(Room& room, const char* id = "name") { return room.get<TextField>(id).text; }
 
 Entity the_keyboard(World& w) {
     for (Entity e : w.entities())

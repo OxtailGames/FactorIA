@@ -76,6 +76,7 @@ Not on the eyes:
   in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns. UI that stands somewhere
   in the room, and that hands can point at and touch, is a `WorldCanvas` ([UI_WORLD.md](UI_WORLD.md)). A focused
   `TextField` opens the engine's own keyboard there ([UI_WORLD.md](UI_WORLD.md), "Virtual keyboard").
+  `ui.check_layout` and `factoria validate` report text and targets too small to read or hit ("Layout checks" there).
 - Depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts,
   because the two pictures would not agree. `XROrigin.screenEffects: true` draws them anyway.
 - Ray tracing and path tracing, occlusion culling (hierarchical, `Occluder`, portals and areas), upscalers, the display

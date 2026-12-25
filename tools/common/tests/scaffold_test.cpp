@@ -299,3 +299,22 @@ TEST_CASE("scaffold: the retro templates start with the looks their README expla
         CHECK(readme.find("What each setting does") != std::string::npos);
     }
 }
+
+TEST_CASE("validate: a headset scene is warned about text too small to read in the room") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "3d-empty").ok());
+    const std::string path = tmp.sub("game/scenes/main.scene.json");
+    REQUIRE(save_json_file(path, Json::parse(R"({"format":"factoria.scene/1","entities":[
+        {"id":"player","components":{"Transform":{},"XROrigin":{}},"children":[
+            {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}}]},
+        {"id":"sign","components":{"Transform":{"position":[0,1.6,-3]},"WorldCanvas":{"size":[0.4,0.3]}},"children":[
+            {"id":"words","components":{"Text":{"space":"screen","text":"Exit","fontSize":14}}}]}]})"))
+                .ok());
+    const auto report = validate_project(tmp.sub("game"));
+    for (auto& e : report.errors) MESSAGE(e.to_string());
+    CHECK(report.ok);
+    bool found = false;
+    for (const auto& w : report.warnings)
+        found = found || (w.message.find("Entity 'words'") == 0 && w.hint.find("fontSize") != std::string::npos);
+    CHECK(found);
+}
