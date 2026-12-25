@@ -21,6 +21,7 @@ namespace {
 constexpr std::uint64_t kRigKeptSamples = 64;
 constexpr float kRigPredictedJump = 1.0f;  // metres a step: less, on a predicted rig, is its twin of the client's move
 constexpr double kRigTeleportSeconds = 1.5;  // what may be saved up of rigMaxSpeed, for a teleport
+constexpr float kRigRebaseNoise = 1e-3f;     // metres: what a shift of the floating origin may round away
 constexpr float kRootTwo = 1.41421356f;
 constexpr int kRigTurnSteps = 1023;  // each way of zero, in 11 bits
 constexpr double kRigFlood = 3.0;    // times what a rig sends in a second: past it, its messages are dropped
@@ -161,6 +162,7 @@ void NetRig::rebase(ServerRig& rig) {
     rig.space = space_id(world, space);
     std::tie(rig.at, rig.rotation) = pose_in(world, rig.e, space);
     rig.written = *world.get<Transform>(rig.e);
+    rig.origin = world.origin();
 }
 
 void NetRig::place_again(ServerRig& rig) {
@@ -286,13 +288,20 @@ void NetRig::before_step() {
         }
         const Transform& now = *read.get<Transform>(rig.e);
         const bool predicted = read.get<Networked>(rig.e)->predict;
+        // A shift of the floating origin moves every root: that is not the game moving this one.
+        const DVec3 shift = read.origin() - rig.origin;
+        const bool shifted = read.parent(rig.e) == kNullEntity && (shift.x != 0 || shift.y != 0 || shift.z != 0);
+        Vec3 was = rig.written.position;
+        if (shifted)
+            was -= Vec3{static_cast<float>(shift.x), static_cast<float>(shift.y), static_cast<float>(shift.z)};
         // Moved or given another parent by something here since it was last written: a server script places it, and
         // that wins.
         const bool placed =
             space_id(read, space_of(read, rig.e)) != rig.space ||
             (predicted
-                 ? length(now.position - rig.written.position) > kRigPredictedJump
-                 : !same_vec(now.position, rig.written.position) || !same_vec(now.rotation, rig.written.rotation));
+                 ? length(now.position - was) > kRigPredictedJump
+                 : (shifted ? length(now.position - was) > kRigRebaseNoise : !same_vec(now.position, was)) ||
+                       !same_vec(now.rotation, rig.written.rotation));
         // With the headset off too: what its player says when it is back on is measured from there.
         if (placed) {
             rebase(rig);
@@ -306,6 +315,7 @@ void NetRig::before_step() {
             rig.news = true;
         }
         rig.written = *read.get<Transform>(rig.e);
+        rig.origin = read.origin();
         const bool remote = !rig.off;  // the physics here follows the player
         if (read.get<Networked>(rig.e)->remote != remote) world.get<Networked>(rig.e)->remote = remote;
         ++it;

@@ -54,6 +54,7 @@ private:
         DVec3 at;                 // where the server has the origin, in that
         Quat rotation;
         Transform written;  // the origin's, as this class left it: another one is the server's placement
+        DVec3 origin;       // the world's floating origin when it did
         XrRigPose parts;
         bool fresh = false;  // `at`, `rotation` and `parts` are to be written
         bool placeDue = false;

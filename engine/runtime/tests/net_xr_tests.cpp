@@ -1123,3 +1123,19 @@ TEST_CASE("net xr: a rig on something that moves is told from there, and nothing
     ride(30);
     CHECK(apart(on_it(server), kept + Vec3{1, 0, 0}) < 0.02f);
 }
+
+TEST_CASE("net xr: a shift of the server's floating origin does not put a rig back") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    // The player has gone two metres that the server has not heard of when its world is shifted.
+    client.world().get<Transform>(client.find("guest"))->position.x += 2;
+    server.world().rebase({512, 0, 0});
+    game.step(30);
+    CHECK(client.where("guest").x == doctest::Approx(2).epsilon(0.01));
+    CHECK(server.world().absolute_position(server.find("guest")).x == doctest::Approx(2).epsilon(0.01));
+    // And what the server's game moves after it is still a placement.
+    server.world().get<Transform>(server.find("guest"))->position.z += 3;
+    game.step(30);
+    CHECK(client.where("guest").z == doctest::Approx(3).epsilon(0.01));
+}
