@@ -242,6 +242,18 @@ where no mesh was drawn (`xr_depth.glsl`); `copy_depth` writes it into the runti
 player's scale (`StereoView::unitsPerMetre`). The depth swapchains are made at the first frame that has a depth; a
 runtime that refuses them is not asked again in that session, and the pictures go on without.
 
+**Motion (not made).** A layer that lets the runtime synthesize every other frame (`XR_FB_space_warp`, which the
+specification marks deprecated by `XR_EXT_frame_synthesis`) takes, per eye, the motion of each pixel's surface as
+current minus previous normalized device coordinates, x, y and z, camera and objects together, with a depth image. The
+engine's velocity image cannot give it: it is RG16F (`uvPrev - uvCurr`), so how far a moving object came closer or
+went away is in no image, and a pixel no object wrote holds a sentinel (the camera's own motion would be rebuilt from
+the depth, which is only a shader). It needs a third channel: `mesh_common.glsl` carries clip x, y and w of both
+frames and would carry z too, `quad_motion.glsl` likewise, and every pipeline that writes the image would need a second
+variant for an RGBA16F target. Also needed: velocity asked for the eyes' jobs, the runtime's recommended image size
+(`XrSystemSpaceWarpPropertiesFB`), `appSpaceDeltaPose` from how `XrPlay::tracking_to_origin` changed since the frame
+before, and a check on a headset of the Y direction each graphics API's device coordinates have, which the
+specification's pages do not settle. No setting, extension or `render.supports` row exists for it.
+
 ### A frame
 
 With a new picture: acquire and wait both eyes, copy, submit, release, and send one projection layer with the pose and
