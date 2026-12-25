@@ -29,6 +29,8 @@ public:
     virtual bool asking() const { return false; }   // of pending(): the browser is already asking the player
     virtual void relabel(const std::string&) {}
     virtual void set_passthrough(bool) {}  // a browser composites an AR layer by its alpha with nothing to say
+    virtual void set_room_wanted(bool) {}
+    virtual room::RoomPtr room() const { return nullptr; }
 };
 
 }  // namespace fa::xr::detail

@@ -734,14 +734,16 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",
-                                               "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
+        const std::vector<std::string> keys = {
+            "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",  "room",
+            "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
-                return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
-                                  did_you_mean(e.key(), keys) +
-                                      " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
-                                      "renderScale, refreshRate, cpuLevel and gpuLevel.");
+                return make_error(
+                    at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
+                    did_you_mean(e.key(), keys) +
+                        " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, room, msaa, "
+                        "renderScale, refreshRate, cpuLevel and gpuLevel.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -755,6 +757,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "pauseUnfocused", "/xr", s.xr.pauseUnfocused));
         FA_TRY(read_bool(*it, "handsAsControllers", "/xr", s.xr.handsAsControllers));
         FA_TRY(read_bool(*it, "eyeGaze", "/xr", s.xr.eyeGaze));
+        FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1278,6 +1281,10 @@ constexpr const char* kSchemaText =
         "eyeGaze": {
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
+        },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
         },
         "stereo": {
           "type": "string",

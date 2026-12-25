@@ -393,3 +393,37 @@ test('vibration goes to the controller of that hand, and stops', async () => {
     await tick();
     assert.deepEqual(calls, [['pulse', 0.5, 20], ['reset']]);
 });
+
+test('the planes and meshes of a frame are told as the engine\'s room, once per change', async () => {
+    const world = makeWorld();
+    await world.enter({optional: ['plane-detection', 'mesh-detection']});
+    const table = {
+        planeSpace: {pose: transform(0, 0.75, -1)}, lastChangedTime: 1, semanticLabel: 'desk',
+        polygon: [{x: -0.6, y: 0, z: -0.4}, {x: 0.6, y: 0, z: -0.4}, {x: 0, y: 0, z: 0.4}],
+    };
+    const scanned = {
+        meshSpace: {pose: transform(1, 0, 0)}, lastChangedTime: 1, semanticLabel: 'global mesh',
+        vertices: new Float32Array([0, 0, 0, 1, 0, 0, 0, 0, 1]), indices: new Uint32Array([0, 2, 1]),
+    };
+    const told = [];
+    const env = world.env;
+    env['frame'] = (release) => { if (!release) told.push(world.page.room()); };
+    const run = (time, planes, meshes) => {
+        world.session.run({
+            ...xrFrame(), detectedPlanes: planes, detectedMeshes: meshes,
+            getPose: (space) => (space.pose ? {transform: space.pose} : null),
+        }, time);
+        return told.at(-1);
+    };
+    const first = JSON.parse(run(1000, new Set([table]), new Set([scanned])));
+    assert.deepEqual(first.pieces.map((p) => [p.id, p.label]), [['plane-1', 'table'], ['mesh-2', 'mesh']]);
+    assert.deepEqual(first.pieces[0].position, [0, 0.75, -1]);
+    assert.deepEqual(first.pieces[0].polygon, [[-0.6, -0.4], [0.6, -0.4], [0, 0.4]]);
+    assert.deepEqual(first.pieces[1].mesh, {vertices: [0, 0, 0, 1, 0, 0, 0, 0, 1], indices: [0, 2, 1]});
+    assert.equal(run(2000, new Set([table]), new Set([scanned])), '');  // nothing changed
+    table.lastChangedTime = 2;
+    assert.equal(run(2100, new Set([table]), new Set([scanned])), '');  // looked at twice a second at most
+    assert.equal(JSON.parse(run(3000, new Set([table]), new Set([scanned]))).pieces[0].id, 'plane-1');
+    assert.deepEqual(JSON.parse(run(4000, new Set(), new Set())), {pieces: []});
+    assert.equal(run(5000, undefined, undefined), '');  // a browser that was not granted either
+});

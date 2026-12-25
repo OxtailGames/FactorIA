@@ -300,6 +300,9 @@ struct XrEventDataInstanceLossPending {
 struct XrQuaternionf {
     float x, y, z, w;
 };
+struct XrVector2f {
+    float x, y;
+};
 struct XrVector3f {
     float x, y, z;
 };
@@ -673,6 +676,115 @@ using PFN_xrDestroyPassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLay
 using PFN_xrPassthroughLayerPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
 using PFN_xrPassthroughLayerResumeFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
 
+// XR_EXT_plane_detection: the flat surfaces of the player's room, asked for and answered some frames later.
+inline constexpr const char* XR_EXT_PLANE_DETECTION_EXTENSION_NAME = "XR_EXT_plane_detection";
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_CREATE_INFO_EXT = static_cast<XrStructureType>(1000429001);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_BEGIN_INFO_EXT = static_cast<XrStructureType>(1000429002);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_GET_INFO_EXT = static_cast<XrStructureType>(1000429003);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_LOCATIONS_EXT = static_cast<XrStructureType>(1000429004);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_LOCATION_EXT = static_cast<XrStructureType>(1000429005);
+inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_POLYGON_BUFFER_EXT = static_cast<XrStructureType>(1000429006);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_PLANE_DETECTION_PROPERTIES_EXT =
+    static_cast<XrStructureType>(1000429007);
+inline constexpr XrResult XR_ERROR_PLANE_DETECTION_PERMISSION_DENIED_EXT = static_cast<XrResult>(-1000429001);
+#if UINTPTR_MAX > 0xffffffffu
+using XrPlaneDetectorEXT = struct XrPlaneDetectorEXT_T*;
+#else
+using XrPlaneDetectorEXT = std::uint64_t;
+#endif
+inline constexpr XrFlags64 XR_PLANE_DETECTION_CAPABILITY_PLANE_DETECTION_BIT_EXT = 1;
+inline constexpr XrFlags64 XR_PLANE_DETECTOR_ENABLE_CONTOUR_BIT_EXT = 1;
+enum XrPlaneDetectorOrientationEXT : std::int32_t {
+    XR_PLANE_DETECTOR_ORIENTATION_HORIZONTAL_UPWARD_EXT = 0,
+    XR_PLANE_DETECTOR_ORIENTATION_HORIZONTAL_DOWNWARD_EXT = 1,
+    XR_PLANE_DETECTOR_ORIENTATION_VERTICAL_EXT = 2,
+    XR_PLANE_DETECTOR_ORIENTATION_ARBITRARY_EXT = 3,
+    XR_PLANE_DETECTOR_ORIENTATION_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPlaneDetectorSemanticTypeEXT : std::int32_t {
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_UNDEFINED_EXT = 0,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_CEILING_EXT = 1,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_FLOOR_EXT = 2,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_WALL_EXT = 3,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_PLATFORM_EXT = 4,
+    XR_PLANE_DETECTOR_SEMANTIC_TYPE_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+enum XrPlaneDetectionStateEXT : std::int32_t {
+    XR_PLANE_DETECTION_STATE_NONE_EXT = 0,
+    XR_PLANE_DETECTION_STATE_PENDING_EXT = 1,
+    XR_PLANE_DETECTION_STATE_DONE_EXT = 2,
+    XR_PLANE_DETECTION_STATE_ERROR_EXT = 3,
+    XR_PLANE_DETECTION_STATE_FATAL_EXT = 4,
+    XR_PLANE_DETECTION_STATE_MAX_ENUM_EXT = 0x7FFFFFFF,
+};
+struct XrSystemPlaneDetectionPropertiesEXT {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrFlags64 supportedFeatures;
+};
+struct XrPlaneDetectorCreateInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+};
+struct XrExtent3DfEXT {
+    float width, height, depth;
+};
+struct XrPlaneDetectorBeginInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrSpace baseSpace;
+    XrTime time;
+    std::uint32_t orientationCount;
+    const XrPlaneDetectorOrientationEXT* orientations;
+    std::uint32_t semanticTypeCount;
+    const XrPlaneDetectorSemanticTypeEXT* semanticTypes;
+    std::uint32_t maxPlanes;
+    float minArea;
+    XrPosef boundingBoxPose;
+    XrExtent3DfEXT boundingBoxExtent;
+};
+struct XrPlaneDetectorGetInfoEXT {
+    XrStructureType type;
+    const void* next;
+    XrSpace baseSpace;
+    XrTime time;
+};
+struct XrPlaneDetectorLocationEXT {
+    XrStructureType type;
+    void* next;
+    std::uint64_t planeId;
+    XrFlags64 locationFlags;
+    XrPosef pose;  // the plane lies in its XY, +Z is the normal
+    XrExtent2Df extents;
+    XrPlaneDetectorOrientationEXT orientation;
+    XrPlaneDetectorSemanticTypeEXT semanticType;
+    std::uint32_t polygonBufferCount;
+};
+struct XrPlaneDetectorLocationsEXT {
+    XrStructureType type;
+    void* next;
+    std::uint32_t planeLocationCapacityInput;
+    std::uint32_t planeLocationCountOutput;
+    XrPlaneDetectorLocationEXT* planeLocations;
+};
+struct XrPlaneDetectorPolygonBufferEXT {
+    XrStructureType type;
+    void* next;
+    std::uint32_t vertexCapacityInput;
+    std::uint32_t vertexCountOutput;
+    XrVector2f* vertices;
+};
+using PFN_xrCreatePlaneDetectorEXT = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPlaneDetectorCreateInfoEXT*,
+                                                             XrPlaneDetectorEXT*);
+using PFN_xrDestroyPlaneDetectorEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT);
+using PFN_xrBeginPlaneDetectionEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, const XrPlaneDetectorBeginInfoEXT*);
+using PFN_xrGetPlaneDetectionStateEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, XrPlaneDetectionStateEXT*);
+using PFN_xrGetPlaneDetectionsEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, const XrPlaneDetectorGetInfoEXT*,
+                                                            XrPlaneDetectorLocationsEXT*);
+using PFN_xrGetPlanePolygonBufferEXT = XrResult(FA_XRAPI_PTR*)(XrPlaneDetectorEXT, std::uint64_t, std::uint32_t,
+                                                               XrPlaneDetectorPolygonBufferEXT*);
+
 // ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
@@ -753,6 +865,13 @@ FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
 FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
 FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
 FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrSystemPlaneDetectionPropertiesEXT, 24, 16);
+FA_XR_SIZE(XrPlaneDetectorCreateInfoEXT, 24, 16);
+FA_XR_SIZE(XrPlaneDetectorBeginInfoEXT, 112, 88);
+FA_XR_SIZE(XrPlaneDetectorGetInfoEXT, 32, 24);
+FA_XR_SIZE(XrPlaneDetectorLocationEXT, 80, 72);
+FA_XR_SIZE(XrPlaneDetectorLocationsEXT, 32, 20);
+FA_XR_SIZE(XrPlaneDetectorPolygonBufferEXT, 32, 20);
 FA_XR_SIZE(XrSystemPassthroughPropertiesFB, 24, 12);
 FA_XR_SIZE(XrPassthroughCreateInfoFB, 24, 16);
 FA_XR_SIZE(XrPassthroughLayerCreateInfoFB, 40, 32);

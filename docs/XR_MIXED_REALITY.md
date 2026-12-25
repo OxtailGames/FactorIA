@@ -77,7 +77,17 @@ with `RealRoom` on the `XROrigin`, and each piece becomes an entity under the or
 {"id": "player", "components": {"Transform": {}, "XROrigin": {"background": "passthrough"}, "RealRoom": {}}}
 ```
 
-No headset or headset browser reports a room to the engine yet: today it is `xr.simulate` that says what the room is.
+Set `"xr": {"room": true}` in `factoria.json` for a game that uses the room: a browser is asked for it only then.
+A headset is asked when an enabled `RealRoom` first wants it, not at the start of the game.
+
+| Where the game runs | What the room holds |
+|---|---|
+| OpenXR headset with `XR_EXT_plane_detection` | floor, ceiling, walls and table tops (a "platform" is a `table`), with their outlines; asked again about once a second |
+| Headset browser with WebXR plane or mesh detection | planes and scanned meshes, with the labels the browser gives |
+| `XR_FB_scene`, `XR_EXT_spatial_*` only, or no detection at all | nothing: `game.xr.room()` stays empty |
+| No headset (`xr.simulate`) | what you say, below |
+
+These sources are tested only with the simulated runtime and a simulated browser, not on a headset.
 
 A piece has an id, a label (`floor`, `ceiling`, `wall`, `table`, `seat`, `bed`, `storage`, `door`, `window`, `screen`,
 `lamp`, `plant`, `art`, `mesh` for scanned triangles, `unknown`), a pose whose local +Y is the normal of its surface, a

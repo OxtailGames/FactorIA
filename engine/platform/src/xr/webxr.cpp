@@ -367,6 +367,11 @@ public:
         if (options.origin != OriginSpace::Local) optional.push_back("local-floor");
         if (options.origin == OriginSpace::Stage) optional.push_back("bounded-floor");
         if (options.handTracking) optional.push_back("hand-tracking");
+        if (options.room) {
+            optional.push_back("plane-detection");
+            optional.push_back("mesh-detection");
+        }
+        room_.reset();
         const Json request = Json::object(
             {{"id", id_},
              {"mode", augmented_ ? "immersive-ar" : "immersive-vr"},
@@ -462,10 +467,17 @@ public:
         handTracking_ = handTracking_ || hands;
         seenFrame_ = true;
         serial = ++serial_;
+        if (roomWanted_) read_room(page_->room());
         return true;
     }
 
     Result<void> end_frame(u64) override { return {}; }  // the browser shows the frame when its callback returns
+
+    void set_room_wanted(bool on) override {
+        roomWanted_ = on;
+        if (!on) room_.reset();
+    }
+    room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
 
     void haptic(Hand hand, float amplitude, float seconds, float) override {
         if (!open_ || state_ != SessionState::Focused || !(amplitude > 0)) return;
@@ -514,6 +526,24 @@ public:
 private:
     std::shared_ptr<Page> page_;
     std::vector<double> numbers_;
+    bool roomWanted_ = false;
+    room::RoomPtr room_;
+
+    // What the page says of the room. Each piece is checked on its own: one that is wrong does not lose the others.
+    void read_room(const std::string& text) {
+        constexpr std::size_t kMaxText = 32u * 1024u * 1024u;
+        if (text.empty() || text.size() > kMaxText) return;
+        const Json said = Json::parse(text, nullptr, false);
+        if (!said.is_object()) return;
+        const auto list = said.find("pieces");
+        if (list == said.end() || !list->is_array()) return;
+        std::vector<room::Piece> pieces;
+        for (std::size_t i = 0; i < list->size() && pieces.size() < room::kMaxPieces; ++i) {
+            Result<std::vector<room::Piece>> one = room::pieces_from_json(Json::array({(*list)[i]}), "/pieces");
+            if (one.ok() && !one.value().empty()) pieces.push_back(std::move(one.value().front()));
+        }
+        room_ = room::update(room_, std::move(pieces));
+    }
     Status status_;
     SessionState state_ = SessionState::Off;
     Error error_;

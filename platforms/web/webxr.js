@@ -24,6 +24,7 @@ function faWebXr(env) {
     const SOURCE = 4 + 2 * BUTTONS + 1 + 4 + 2 * POSE + FA_XR_JOINTS.length * (POSE + 1);
     const HEAD_AT = 11, VIEWS_AT = HEAD_AT + POSE, SOURCES_AT = VIEWS_AT + 2 * VIEW;
     const SIZE = SOURCES_AT + SOURCES * SOURCE;
+    const MAX_PIECES = 256, MAX_OUTLINE = 256, MAX_VERTICES = 65535, MAX_INDICES = 3 * 131072;
 
     const support = {'immersive-vr': 'unknown', 'immersive-ar': 'unknown'};
     let asked = false;
@@ -399,6 +400,63 @@ function faWebXr(env) {
         return SIZE;
     }
 
+    // What a browser calls the surfaces and things of the room, against the engine's labels.
+    const LABELS = {
+        'floor': 'floor', 'ceiling': 'ceiling', 'wall': 'wall', 'table': 'table', 'desk': 'table', 'couch': 'seat',
+        'chair': 'seat', 'bed': 'bed', 'shelf': 'storage', 'storage': 'storage', 'door': 'door', 'door frame': 'door',
+        'window': 'window', 'window frame': 'window', 'screen': 'screen', 'lamp': 'lamp', 'plant': 'plant',
+        'wall art': 'art', 'global mesh': 'mesh'
+    };
+
+    // The room of the frame being given, as the engine's JSON ({"pieces": [...]}), when it changed; "" otherwise. Planes
+    // and meshes have no names of their own, so each gets a number the first time it is seen.
+    function room() {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || (!f.detectedPlanes && !f.detectedMeshes)) return '';
+        if (mine.roomAt !== undefined && mine.time - mine.roomAt < 500) return '';
+        mine.roomAt = mine.time;
+        mine.ids = mine.ids || new WeakMap();
+        const found = [];
+        let key = '';
+        const look = (set, mesh) => {
+            for (const thing of set || []) {
+                if (found.length >= MAX_PIECES) break;
+                const at = f.getPose(mesh ? thing.meshSpace : thing.planeSpace, mine.refSpace);
+                if (!at) continue;
+                if (!mine.ids.has(thing)) mine.ids.set(thing, (mesh ? 'mesh-' : 'plane-') + (mine.named = (mine.named || 0) + 1));
+                const p = at.transform.position, q = at.transform.orientation;
+                const piece = {
+                    'id': mine.ids.get(thing),
+                    'label': LABELS[thing.semanticLabel] || (mesh ? 'mesh' : 'unknown'),
+                    'position': [p.x, p.y, p.z],
+                    'orientation': [q.x, q.y, q.z, q.w]
+                };
+                key += piece['id'] + ' ' + thing.lastChangedTime + ' ' +
+                    piece['position'].concat(piece['orientation']).map((n) => Math.round(n * 100)).join(',') + ';';
+                found.push({piece, thing, mesh});
+            }
+        };
+        look(f.detectedPlanes, false);
+        look(f.detectedMeshes, true);
+        if (key === mine.roomKey) return '';
+        mine.roomKey = key;
+        const pieces = [];
+        for (const {piece, thing, mesh} of found) {
+            if (mesh) {
+                const count = thing.vertices.length / 3;
+                if (count < 3 || count > MAX_VERTICES || thing.indices.length > MAX_INDICES) continue;
+                piece['mesh'] = {'vertices': Array.from(thing.vertices), 'indices': Array.from(thing.indices)};
+            } else {
+                const outline = Array.from(thing.polygon || [], (v) => [v.x, v.z]);
+                if (outline.length < 3 || outline.length > MAX_OUTLINE) continue;
+                piece['polygon'] = outline;
+            }
+            pieces.push(piece);
+        }
+        return JSON.stringify({'pieces': pieces});
+    }
+
     function haptic(hand, amplitude, ms) {
         const session = now.session;
         if (!session) return;
@@ -440,6 +498,6 @@ function faWebXr(env) {
     ask();
     return {
         'prepare': prepare, 'request': request, 'end': stop, 'status': status, 'frame': frame, 'haptic': haptic,
-        'relabel': relabel
+        'relabel': relabel, 'room': room
     };
 }

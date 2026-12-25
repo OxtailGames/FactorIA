@@ -45,6 +45,8 @@ public:
     bool can_see_through() const;
     std::string simulated_real_world() const;
     void set_see_through(bool on);
+    // Whether an enabled RealRoom asks for the player's room: a headset is asked only then.
+    void set_room_wanted(bool on);
     void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }

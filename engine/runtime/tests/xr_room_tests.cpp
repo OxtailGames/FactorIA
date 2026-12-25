@@ -48,7 +48,7 @@ struct RoomGame {
                       const std::string& background = "scene", const std::string& project = "") {
         put("factoria.json", R"({"format":"factoria.project/1","name":"Room","id":"com.example.room",
               "mainScene":"main.scene.json","display":{"width":200,"height":200},"physics":{"fixedHz":60},
-              "xr":{"stereo":"auto"})" +
+              "xr":{"stereo":"auto","room":true})" +
                                  (project.empty() ? std::string() : "," + project) + "}");
         std::string scene = R"({"format":"factoria.scene/1","entities":[
             {"id":"player","components":{"Transform":{},"XROrigin":{"background":")" +
@@ -272,15 +272,16 @@ TEST_CASE("xr room: a scanned mesh and an outline that is not a rectangle collid
     RoomGame game("{}", kBall);
     ROOM_INIT(e, game);
     // A triangle of table top under the ball, and a sloped patch of scan.
-    report(e, Json{{"pieces",
-                  Json::array({{{"id", "corner"},
-                                {"label", "table"},
-                                {"position", {0, 0.45, -1.2}},
-                                {"polygon", {{-0.6, -0.6}, {0.9, 0.0}, {-0.6, 0.6}}}},
-                               {{"id", "scan"},
-                                {"label", "mesh"},
-                                {"position", {3, 0, 0}},
-                                {"mesh", {{"vertices", {-1, 0, -1, -1, 0, 1, 1, 0.5, 0}}, {"indices", {0, 1, 2}}}}}})}});
+    report(e,
+           Json{{"pieces",
+                 Json::array({{{"id", "corner"},
+                               {"label", "table"},
+                               {"position", {0, 0.45, -1.2}},
+                               {"polygon", {{-0.6, -0.6}, {0.9, 0.0}, {-0.6, 0.6}}}},
+                              {{"id", "scan"},
+                               {"label", "mesh"},
+                               {"position", {3, 0, 0}},
+                               {"mesh", {{"vertices", {-1, 0, -1, -1, 0, 1, 1, 0.5, 0}}, {"indices", {0, 1, 2}}}}}})}});
     const Entity corner = piece(e, "corner"), scan = piece(e, "scan");
     CHECK(of<Collider3D>(e, corner).shape == ColliderShape3D::Mesh);
     CHECK(of<Collider3D>(e, scan).shape == ColliderShape3D::Mesh);

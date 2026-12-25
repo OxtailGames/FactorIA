@@ -57,6 +57,12 @@ struct FakePage final : web::Page {
     }
     void end() override { ++ended; }
     std::string status() override { return said.dump(); }
+    std::string roomSays;
+    int roomAsked = 0;
+    std::string room() override {
+        ++roomAsked;
+        return std::exchange(roomSays, "");  // told once, as the page does
+    }
     std::size_t frame(double* out, std::size_t capacity) override {
         if (silent || capacity < numbers.size()) return 0;
         std::copy(numbers.begin(), numbers.end(), out);
@@ -352,4 +358,52 @@ TEST_CASE("webxr: a page with no headset says what to do") {
     here.page->said = Json::parse(R"({"secure": "yes", "phase": 7, "width": "wide", "profiles": 3})");
     Session session;
     CHECK_FALSE(session.start({}));
+}
+
+TEST_CASE("webxr: the planes and meshes of the page are the room, when the game wants it") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    options.room = true;
+    REQUIRE(session.start(options).ok());
+    const auto has = [&](const char* feature) {
+        const Json& optional = page.asked.at("optional");
+        return std::find(optional.begin(), optional.end(), Json(feature)) != optional.end();
+    };
+    CHECK(has("plane-detection"));
+    CHECK(has("mesh-detection"));
+    page.said["phase"] = "running";
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        REQUIRE(f.end().ok());
+    };
+    page.roomSays = R"({"pieces": [
+        {"id": "plane-1", "label": "table", "position": [0, 0.75, -1],
+         "polygon": [[-0.6, -0.4], [0.6, -0.4], [0.6, 0.4], [-0.6, 0.4]]},
+        {"id": "plane-2", "label": "no such thing", "position": [0, 0, 0], "size": [1, 0, 1]},
+        {"id": "mesh-3", "label": "mesh", "position": [0, 0, 0],
+         "mesh": {"vertices": [0,0,0, 1,0,0, 0,0,1], "indices": [0,2,1]}},
+        {"id": "mesh-4", "label": "mesh", "position": [0, 0, 0],
+         "mesh": {"vertices": [0,0,0, 1,0,0, 0,0,1], "indices": [0,2,7]}}]})";
+    frame();
+    CHECK(page.roomAsked == 0);  // nothing is read for a game that did not ask
+    CHECK(!session.room());
+    session.set_room_wanted(true);
+    frame();
+    const room::RoomPtr first = session.room();
+    REQUIRE(first);
+    REQUIRE(first->pieces.size() == 2);  // the two that are wrong are left out, each on its own
+    CHECK(first->find("plane-1")->size.x == doctest::Approx(1.2f));
+    CHECK(first->find("mesh-3")->mesh());
+    frame();
+    CHECK(session.room() == first);  // "": nothing new
+    page.roomSays = "not JSON";
+    frame();
+    CHECK(session.room() == first);
+    session.set_room_wanted(false);
+    CHECK(!session.room());
+    session.close();
 }

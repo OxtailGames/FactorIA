@@ -38,7 +38,7 @@ constexpr XrTime kStartTime = 1'000'000'000;
 constexpr float kEyeHeight = 1.6f;
 constexpr std::uint32_t kImages = 3;
 
-enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker };
+enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker, PlaneDetector };
 
 struct Object {
     Kind kind = Kind::Instance;
@@ -176,6 +176,8 @@ bool typed(XrStructureType type, XrStructureType wanted, const char* what) {
 }
 
 XrResult lost_result() { return g.instanceLost ? XR_ERROR_INSTANCE_LOST : XR_ERROR_SESSION_LOST; }
+
+#include "fake_planes.inl"
 
 // ---------------------------------------------------------------------------
 // Events and session states
@@ -1284,6 +1286,14 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
     const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     const char* gles = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
+    const char* planes = XR_EXT_PLANE_DETECTION_EXTENSION_NAME;
+    if (give(planes, "xrCreatePlaneDetectorEXT", &fakeCreatePlaneDetector) ||
+        give(planes, "xrDestroyPlaneDetectorEXT", &fakeDestroyPlaneDetector) ||
+        give(planes, "xrBeginPlaneDetectionEXT", &fakeBeginPlaneDetection) ||
+        give(planes, "xrGetPlaneDetectionStateEXT", &fakeGetPlaneDetectionState) ||
+        give(planes, "xrGetPlaneDetectionsEXT", &fakeGetPlaneDetections) ||
+        give(planes, "xrGetPlanePolygonBufferEXT", &fakeGetPlanePolygonBuffer))
+        return XR_SUCCESS;
     const char* real = XR_FB_PASSTHROUGH_EXTENSION_NAME;
     if (give(real, "xrCreatePassthroughFB", &fakeCreatePassthrough) ||
         give(real, "xrDestroyPassthroughFB", &fakeDestroyPassthrough) ||

@@ -18,6 +18,7 @@
 #include "xr/xr_input.h"
 #include "xr/xr_passthrough.h"
 #include "xr/xr_performance.h"
+#include "xr/xr_planes.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
 
@@ -249,6 +250,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     SessionInput::add_extensions(options, request.optional);
     add_performance_extensions(request.optional);
     add_passthrough_extensions(request.optional);
+    add_plane_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -363,6 +365,7 @@ public:
         data.displayPeriod = frame_.predictedDisplayPeriod;
         data.shouldRender = frame_.shouldRender != 0;
         if (!locate(data)) return false;  // the session went away
+        planes_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
         serial = serial_;
         return true;
     }
@@ -391,6 +394,8 @@ public:
     }
 
     void set_passthrough(bool on) override { seeThrough_ = on; }
+    void set_room_wanted(bool on) override { planes_.want(on); }
+    room::RoomPtr room() const override { return planes_.room(); }
 
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
@@ -442,6 +447,7 @@ private:
         input_.create(*rt_, session_, system->id, options, info_);
         apply_performance(*rt_, session_, options, info_);
         passthrough_.create(*rt_, system->id, info_);
+        planes_.create(*rt_, system->id);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -634,6 +640,7 @@ private:
             if (session_ != XrSession{}) {
                 input_.destroy(*rt_);
                 passthrough_.destroy(*rt_);
+                planes_.destroy(*rt_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -710,6 +717,7 @@ private:
     std::vector<const XrCompositionLayerBaseHeader*> layers_;
     SessionInput input_;
     SessionPassthrough passthrough_;
+    SessionPlanes planes_;
     bool seeThrough_ = false;  // of the frame being drawn
 };
 
@@ -789,6 +797,12 @@ bool Session::asking() const { return backend_ && backend_->asking(); }
 void Session::set_passthrough(bool on) {
     if (backend_) backend_->set_passthrough(on);
 }
+
+void Session::set_room_wanted(bool on) {
+    if (backend_) backend_->set_room_wanted(on);
+}
+
+room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
 
 void Session::relabel(const std::string& buttonText) {
     if (backend_) backend_->relabel(buttonText);

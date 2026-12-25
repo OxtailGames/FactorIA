@@ -1115,6 +1115,12 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         // and a step played again have theirs already.
         if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
             xr_frame_begin(dt, fixedSteps);
+        if (xrPlay) {  // a headset is asked for the room, and the player for the permission, only by a RealRoom
+            bool roomWanted = false;
+            for (Entity e : world.entities_with<RealRoom>())
+                roomWanted = roomWanted || std::as_const(world).get<RealRoom>(e)->enabled;
+            xrPlay->set_room_wanted(roomWanted);
+        }
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         scripts.dispatch_platform();

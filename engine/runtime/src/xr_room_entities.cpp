@@ -230,8 +230,8 @@ void keep_nav(World& world, const RealRoom* cfg, Entity origin, const room::Room
     for (const room::PiecePtr& p : room->pieces) {
         const float reach = length(room::extents(*p)) * 0.5f;
         for (int corner = 0; corner < 8; ++corner) {
-            const Vec3 local = p->position + Vec3{corner & 1 ? reach : -reach, corner & 2 ? 0.0f : -0.5f,
-                                                  corner & 4 ? reach : -reach};
+            const Vec3 local =
+                p->position + Vec3{corner & 1 ? reach : -reach, corner & 2 ? 0.0f : -0.5f, corner & 4 ? reach : -reach};
             const Vec3 at = toWorld.transform_point(local);
             if (first) low = high = at;
             first = false;
@@ -258,7 +258,8 @@ void keep_nav(World& world, const RealRoom* cfg, Entity origin, const room::Room
 
 Entity room_piece_entity(const World& world, std::string_view piece) {
     for (Entity e : world.entities_with<RealPiece>())
-        if (world.info(e).streamedProxy && !world.pending_destroy(e) && world.get<RealPiece>(e)->piece == piece) return e;
+        if (world.info(e).streamedProxy && !world.pending_destroy(e) && world.get<RealPiece>(e)->piece == piece)
+            return e;
     return kNullEntity;
 }
 
@@ -286,7 +287,8 @@ void update_room_entities(World& world, const room::RoomPtr& room, const xr::Tra
 
     const XROrigin* o = on ? read.get<XROrigin>(origin) : nullptr;
     const float up =
-        o ? (o->space != XrSpace::Local && !tracking.floorOrigin ? o->heightWithoutFloor : 0.0f) + o->heightOffset : 0.0f;
+        o ? (o->space != XrSpace::Local && !tracking.floorOrigin ? o->heightWithoutFloor : 0.0f) + o->heightOffset
+          : 0.0f;
     if (on) {
         bool warned = false;
         for (const room::PiecePtr& p : room->pieces) {

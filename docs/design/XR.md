@@ -518,6 +518,10 @@ or a mesh, in the tracking origin's space. `sanitize` drops what is broken and c
 allocated from it; `update` keeps a piece that moved less than a centimetre as it was and returns the previous `RoomPtr`
 when nothing changed, so a still room costs a pointer comparison. A source is the session's (`XrPlay::source_room`).
 
+The real sources are `SessionPlanes` (`xr_planes.cpp`, `XR_EXT_plane_detection`: one detector, begun at most once a
+second and read when it says done) and the page of a browser (`web::Page::room`, the room as JSON when it changed).
+Both are asked only while `set_room_wanted` is on, which the engine sets from the enabled `RealRoom`s.
+
 It reaches the simulation by the same rule as tracking: `XrPlay::feed_room` recentres it and calls `Input::on_xr_room`,
 the recorder writes the frame's difference (`"room": {set, removed}` or `{gone}`), a replay applies it, and the rewind
 ring keeps it with the rest of `Input`. Nothing else reads the device.

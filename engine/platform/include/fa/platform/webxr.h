@@ -53,6 +53,9 @@ public:
     virtual std::string status() = 0;
     // Writes the numbers of the frame the browser is giving now; 0 outside one (or when `capacity` is too small).
     virtual std::size_t frame(double* out, std::size_t capacity) = 0;
+    // The room of the frame being given, as JSON ({"pieces": [...]}, fa/platform/room.h), when it changed since the
+    // last call; "" otherwise, and where the browser finds no planes or meshes.
+    virtual std::string room() { return ""; }
     virtual void haptic(int hand, double amplitude, double milliseconds) = 0;  // amplitude 0: stops
     virtual void relabel(const std::string& buttonText) = 0;
 };

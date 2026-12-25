@@ -906,6 +906,103 @@ TEST_CASE("xr session: showing the real world by a blend mode, else by the passt
     }
 }
 
+TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
+    Fake fake;
+    fake.runtime.extension("XR_EXT_plane_detection", 1);
+    xr::Session session;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            REQUIRE(frame.end().ok());
+        }
+    };
+    SUBCASE("asked only when wanted, then about once a second, and forgotten when not wanted any more") {
+        fake.start(session);
+        frames(3);
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 0);  // nothing asks the player
+        CHECK(!session.room());
+        session.set_room_wanted(true);
+        frames(4);  // asked, pending, done
+        const room::RoomPtr first = session.room();
+        REQUIRE(first);
+        REQUIRE(first->pieces.size() == 3);
+        const room::Piece* floor = first->find("plane-1");
+        const room::Piece* table = first->find("plane-2");
+        const room::Piece* wall = first->find("plane-3");
+        REQUIRE((floor && table && wall));
+        CHECK(floor->label == room::Label::Floor);
+        CHECK(table->label == room::Label::Table);
+        CHECK(wall->label == room::Label::Wall);
+        CHECK(table->size.x == doctest::Approx(1.2f));
+        CHECK(table->size.z == doctest::Approx(0.8f));
+        CHECK(near(table->position, {0, 0.75f, -0.8f}));
+        // The normal is the piece's +Y: up for the flat ones, towards the player for the wall ahead.
+        CHECK(near(table->orientation.rotate({0, 1, 0}), {0, 1, 0}));
+        CHECK(near(wall->orientation.rotate({0, 1, 0}), {0, 0, 1}));
+        REQUIRE(table->polygon.size() == 3);
+        CHECK(near({table->polygon[2].x, 0, table->polygon[2].y}, {0, 0, -0.4f}));  // the runtime's +Y is -Z here
+        const int asked = fake.runtime.calls("xrBeginPlaneDetectionEXT");
+        frames(30);  // a third of a second
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") == asked);
+        fake.runtime.set("tableWidth", 160);
+        frames(100);
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") > asked);
+        REQUIRE(session.room()->find("plane-2"));
+        CHECK(session.room()->find("plane-2")->size.x == doctest::Approx(1.6f));
+        session.set_room_wanted(false);
+        frames(1);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrDestroyPlaneDetectorEXT") == 1);
+        session.close();
+    }
+    SUBCASE("a player who says no leaves the game without a room, and is not asked again") {
+        fake.runtime.set("planesRefused", 1);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(10);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 1);
+        CHECK(session.state() == xr::SessionState::Focused);
+        session.close();
+    }
+    SUBCASE("a system that finds no planes is never asked") {
+        fake.runtime.set("planes", 0);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(3);
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 0);
+        session.close();
+    }
+    SUBCASE("what a runtime claims is checked before anything is made of it") {
+        session.set_room_wanted(true);
+        fake.runtime.set("badPlane", 1);
+        fake.runtime.set("planeVertices", 100000000);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(4);
+        REQUIRE(session.room());
+        CHECK(session.room()->pieces.size() == 2);              // the table with no number is left out
+        CHECK(session.room()->pieces[0]->polygon.size() == 4);  // its rectangle, not a claimed outline
+        fake.runtime.set("planesReported", 100000000);
+        fake.runtime.set("tableWidth", 160);
+        frames(100);
+        CHECK(session.room()->pieces.size() == 2);  // the last good answer stays
+        session.close();
+    }
+    SUBCASE("closing destroys the detector, and a failing runtime ends the reading quietly") {
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(4);
+        fake.runtime.fail("xrBeginPlaneDetectionEXT", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1);
+        frames(100);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrDestroyPlaneDetectorEXT") == 1);
+        CHECK(session.state() == xr::SessionState::Focused);
+        session.close();
+    }
+}
+
 TEST_CASE("xr session: the refresh rate and the processor levels asked of the headset") {
     Fake fake;
     xr::SessionOptions options = fake.options();

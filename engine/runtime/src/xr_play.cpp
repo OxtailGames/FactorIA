@@ -494,6 +494,10 @@ void XrPlay::set_see_through(bool on) {
     if (session_) session_->set_passthrough(on);
 }
 
+void XrPlay::set_room_wanted(bool on) {
+    if (session_) session_->set_room_wanted(on);
+}
+
 void XrPlay::stop() {
     stopping_ = true;
     if (session_) session_->stop();
@@ -751,7 +755,10 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
     }
 }
 
-room::RoomPtr XrPlay::source_room() const { return simulated_ ? simulated_->room : nullptr; }
+room::RoomPtr XrPlay::source_room() const {
+    if (simulated_) return simulated_->room;
+    return session_ ? session_->room() : nullptr;
+}
 
 std::optional<xr::Tracking> XrPlay::frame_tracking() const {
     if (simulated_ || data_.eyeCount == 0 || !data_.head.orientationValid) return std::nullopt;
@@ -1126,6 +1133,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
                                                    : xr::OriginSpace::Floor;
     }
     options.eyeGaze = project.xr.eyeGaze;
+    options.room = project.xr.room;
     options.refreshRate = static_cast<float>(project.xr.refreshRate);
     options.cpuLevel = project.xr.cpuLevel;
     options.gpuLevel = project.xr.gpuLevel;

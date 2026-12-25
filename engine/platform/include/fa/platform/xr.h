@@ -29,6 +29,7 @@
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"  // SessionState, Pose, Tracking
 
 namespace fa::xr {
@@ -146,6 +147,7 @@ struct SessionOptions {
     // Null: a session without images (XR_MND_headless), which only the runtimes that offer it can make.
     std::shared_ptr<GraphicsBinding> graphics;
     bool handTracking = true;  // follow bare hands where the headset can
+    bool room = false;         // the game uses the player's room: a browser is asked for planes and meshes
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // What to ask of the headset once the session exists, where its runtime has the extension (docs/XR.md). 0 and ""
     // leave the runtime's choice.
@@ -236,6 +238,11 @@ public:
     // Whether the frame being drawn shows the real world behind its images (Info::passthrough says how the headset
     // can): their alpha, premultiplied, then says where. Read when the frame ends.
     void set_passthrough(bool on);
+
+    // Whether the game wants the player's room (fa/platform/room.h). A headset that can tell it is asked from then on,
+    // which is when a system asks the player for the permission; room() is null until it answers, and where it cannot.
+    void set_room_wanted(bool on);
+    room::RoomPtr room() const;
 
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
