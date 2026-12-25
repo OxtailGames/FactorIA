@@ -127,8 +127,8 @@ The room is input, like the head: a recording (`game.record`, `input.record`) ho
 plays with the same result with no headset, and `play.restore` puts back the room of that moment until the next live
 frame brings the headset's. So **a recording of a game played with a room holds its geometry**: where the walls and the
 furniture are. A scene save and a save game hold none of it, the engine writes none of it to logs, reports or network
-messages, and a leaderboard's replay proof is refused for a run that holds a room (submit with `{ proof: "limits" }`), so it is
-never sent.
+messages, and a leaderboard's replay proof is refused for a run that holds a room or anchors (submit with
+`{ proof: "limits" }`), so neither is sent.
 
 ### A room for the tests
 
@@ -262,9 +262,11 @@ on a headset.
 
 ## What recordings and saves contain
 
-A recording of a game with anchors holds their names and poses at each change, and plays with no headset; a rewind puts
-back that moment's. It holds what the player answered to the permissions too. A save holds only the names and what the headset calls them (the simulated headset's names include
-the place). None of it goes into logs, reports or network messages by the engine's own doing.
+A recording of a game with anchors holds, at each change, their names and poses and what the headset calls the saved
+ones, and plays with no headset; a rewind puts back that moment's. It holds what the player answered to the permissions
+too. A save holds only the names and what the headset calls them (the simulated headset's names include the place). None
+of it goes into logs, reports or network messages by the engine's own doing, and a leaderboard's replay proof refuses a
+recording that holds anchors or the room.
 
 The room is above, "Recordings, replays and rewind". The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so
 no screenshot, recording, replay, save or network message holds it.

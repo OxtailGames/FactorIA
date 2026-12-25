@@ -2062,11 +2062,11 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
                     return ev;
                 }
                 ev.recording = impl->recorder.input();
-                if (ev.recording.contains("frames") && replay_has_room(ev.recording["frames"])) {
+                if (ev.recording.contains("frames") && replay_has_real_world(ev.recording["frames"])) {
                     ev.recording = Json::object();
                     ev.error =
-                        "the run's recording holds the shape of the player's real room, which is not sent anywhere; "
-                        "submit with { proof: \"limits\" }";
+                        "the run's recording holds what was found of the player's real room (its shape or the game's "
+                        "anchors), which is not sent anywhere; submit with { proof: \"limits\" }";
                     return ev;
                 }
                 ev.frames = impl->recorder.frame_count();

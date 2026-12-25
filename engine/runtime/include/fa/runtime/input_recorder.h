@@ -41,8 +41,9 @@ Json xr_tracking_to_json(const xr::Tracking& tracking, const xr::Tracking& befor
 bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& error);
 // Whether the "frames" object of a replay has any "xr" entry (Engine::set_replay_headset).
 bool replay_has_xr(const Json& frames);
-// Some frame holds what the player's real room looks like: such a recording stays on the machine that made it.
-bool replay_has_room(const Json& frames);
+// Some frame holds what the headset found of the player's real room (its shape, or the game's anchors and what it calls
+// the saved ones): such a recording stays on the machine that made it.
+bool replay_has_real_world(const Json& frames);
 
 class InputRecorder final : public InputObserver {
 public:

@@ -11,6 +11,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/json.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/input_recorder.h"
 #include "fa/scene/components.h"
 #include "fa/scene/real_world.h"
 #include "fa/scene/world.h"
@@ -277,6 +278,9 @@ TEST_CASE("xr anchors: a recording plays them again with no headset") {
     REQUIRE(recorded.ok());
     const Json& entries = recorded.value().at("frames");
     const Json& timing = recorded.value().at("timing");
+    // A leaderboard's replay proof never sends such a recording; one with the headset alone holds nothing of the room.
+    CHECK(replay_has_real_world(entries));
+    CHECK_FALSE(replay_has_real_world(Json{{"5", entries.at("5")}}));
     std::vector<std::string> problems;
     for (int i = 0; i < count; ++i) {
         const std::string key = std::to_string(i);

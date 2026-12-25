@@ -188,10 +188,10 @@ bool replay_has_xr(const Json& frames) {
     return false;
 }
 
-bool replay_has_room(const Json& frames) {
+bool replay_has_real_world(const Json& frames) {
     if (!frames.is_object()) return false;
     for (const Json& entry : frames)
-        if (entry.is_object() && entry.contains("room")) return true;
+        if (entry.is_object() && (entry.contains("room") || entry.contains("anchors"))) return true;
     return false;
 }
 
