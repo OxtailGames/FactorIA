@@ -2,13 +2,18 @@
 
 `tools/toolui` (`fa_toolui`, namespace `fa::toolui`) is the interface of the developer tools. A window is a **tree of
 nodes** that the code, or a piece of data, describes; the toolkit lays it out in whole pixels, routes the pointer and
-the keyboard to it, keeps what has to last and says what is on screen. Drawing, theme and icons are in
-[TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
+the keyboard to it, keeps what has to last and says what is on screen.
 
 What is here: the tree, the tree from data, layout, texts, input and focus, draw on demand, the reports of edits and a
 registry that reads and acts. What is **not** here yet: the widgets and the painting of a tree. The host of a window
 gives the toolkit plain values (events, the time in seconds, a wake-up callback) and does what it answers: the toolkit
 opens no window and reads no clock.
+
+## Pages
+
+- [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
+- [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
+  memory, size), how it is measured, and the numbers before and after draw on demand.
 
 ## Why it is not `engine/ui`
 
