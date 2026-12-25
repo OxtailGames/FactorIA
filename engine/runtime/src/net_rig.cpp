@@ -327,7 +327,7 @@ void NetRig::send() {
     hostShown_ = true;
     hostDue_ = s_.tick + steps_between(s_.tick_rate(), n->rate);
     XrRigPose parts = xr_read_rig(world, origin);
-    if (!on || !tracking.head.orientationValid) parts.known &= static_cast<std::uint16_t>(~1u);
+    if (!on || !tracking.head.orientationValid) parts.known = static_cast<std::uint16_t>(parts.known & ~1u);
     tell(n->netId, s_.server->self, parts);
 }
 
@@ -405,7 +405,7 @@ void NetRig::after_step() {
     }
     wait_ = static_cast<int>(steps_between(s_.tick_rate(), rate)) - 1;
     XrRigPose parts = xr_read_rig(world, origin);
-    if (!tracking.head.orientationValid) parts.known &= static_cast<std::uint16_t>(~1u);
+    if (!tracking.head.orientationValid) parts.known = static_cast<std::uint16_t>(parts.known & ~1u);
     BitWriter out;
     begin(out, netId_, true);
     write_at(out, world.to_absolute(world.world_position(origin)));
