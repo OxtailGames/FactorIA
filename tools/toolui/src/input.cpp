@@ -119,6 +119,12 @@ NodeIndex Ui::target_at(float x, float y) const {
     return target_of(hit);
 }
 
+NodeIndex Ui::node_at(float x, float y) const { return building_ ? kNoNode : top_at({x, y}); }
+
+bool Ui::pointer_down() const { return io_->captured; }
+
+void Ui::end_gesture() { io_->lastClick.clear(); }
+
 // ---- Keeping track ----------------------------------------------------------------------------------------------------
 
 void Ui::note(const Node& node, const char* event, const Json& value) {

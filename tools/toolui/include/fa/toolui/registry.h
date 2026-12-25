@@ -1,16 +1,18 @@
-// What is on screen, as data (docs/design/TOOLUI.md, "The registry"): the autotest and agents read a window through it.
-// Read only; pressing and typing are the input handling's. Ids never depend on the language; names and texts do.
+// What is on screen, as data, and what can be done to it (docs/design/TOOLUI.md, "The registry"): the autotest and agents
+// read and use a window through it. Ids never depend on the language; names and texts do.
 #pragma once
 
 #include <string_view>
 
 #include "fa/core/json.h"
+#include "fa/core/types.h"
 #include "fa/toolui/tree.h"
 
 namespace fa::toolui {
 
 // {"id", "role", "name", "value" (when it holds one), "rect": [x, y, width, height] in pixels of the framebuffer,
-// "enabled", "reason" (when off), "shown" (something of it can be seen), "focused"}, the keys always in this order.
+// "enabled", "reason" (when off), "shown" (something of it can be seen), "focused", "actions" (when there are any:
+// "press", "menu", "type", "set")}, the keys always in this order.
 Json registry_node(const Node& node);
 
 // The nodes with a role, in the order they were declared.
@@ -20,5 +22,19 @@ Json registry_json(const Ui& ui);
 Json registry_find(const Ui& ui, std::string_view id);
 // Every node with this role ("button") and name; an empty list for a role no node has.
 Json registry_find(const Ui& ui, std::string_view role, std::string_view name);
+
+// ---- Actions ----
+// Each one feeds the events a person would cause, on the nodes of the last build, so a node that is covered, off, hidden
+// or behind a dialog cannot be acted on: the error says what is in the way. Build the window again after each.
+
+// Presses a node; `times` 2 is a double click. The secondary button asks for its context menu.
+Result<InputResult> registry_press(Ui& ui, std::string_view id, PointerButton button = PointerButton::Primary,
+                                   int times = 1);
+// Types into a text node, pressing it first when it has not the keyboard.
+Result<InputResult> registry_type(Ui& ui, std::string_view id, std::string_view text);
+// Gives a value to a node that takes one.
+Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value);
+// Scrolls the areas around a node until it can be seen.
+Result<void> registry_scroll_to(Ui& ui, std::string_view id);
 
 }  // namespace fa::toolui

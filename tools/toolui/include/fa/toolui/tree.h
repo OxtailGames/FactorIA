@@ -253,6 +253,10 @@ public:
     std::string keyboard_owner() const;
     // The node an event at that point of the framebuffer would act on; kNoNode: none.
     NodeIndex target_at(float x, float y) const;
+    NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
+    bool pointer_down() const;                  // a button is held
+    // The next press is a gesture of its own: no double click with the one before.
+    void end_gesture();
     bool focus_visible() const;
     TextInputState text_input() const;
     // Of the node that has the keyboard: where its caret is, pixels of the framebuffer (the input method's window).
