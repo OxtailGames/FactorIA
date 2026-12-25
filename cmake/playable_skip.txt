@@ -210,6 +210,13 @@ case: voxel components: the defaults are stored as nothing, and a scene keeps th
 case: level components: LevelGeometry is reflected, every field with a doc string
 case: level components: the defaults are stored as nothing, and a scene keeps the values it was given
 
+# test_world_canvas.cpp: the WorldCanvas is drawn as a mesh (Feature::Mesh3D), and every case puts one in a world
+file: test_world_canvas.cpp
+
+# ---- engine ui (engine/ui/tests)
+# test_ui_canvas.cpp: every case builds a WorldCanvas (Feature::Mesh3D)
+file: test_ui_canvas.cpp
+
 # ---- engine physics (engine/physics/tests)
 # test_determinism.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_determinism.cpp
@@ -661,3 +668,9 @@ file: xr_origin_tests.cpp
 file: xr_stereo_tests.cpp
 # xr_images_tests.cpp: the headset's images are Feature::XR, which a playable has not
 file: xr_images_tests.cpp
+# xr_canvas_tests.cpp, xr_layout_tests.cpp: headsets are Feature::XR, which a playable has not
+file: xr_canvas_tests.cpp
+file: xr_layout_tests.cpp
+# virtual_keyboard_tests.cpp: the two cases that type on the keyboard in a headset (the flat ones run)
+case: virtual keyboard: two hands type on it by touching it, in the world
+case: virtual keyboard: a ray types too, and a recording of it replays to the same state
