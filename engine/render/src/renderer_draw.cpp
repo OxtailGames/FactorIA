@@ -7107,6 +7107,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         bool fogDrawn = false;
         // The path tracer's picture over the opaque one (premultiplied: where its primary rays missed or the raster has something nearer, the
         // raster stays). It has its own occlusion, so the ambient occlusion below is not applied over it; the fog is.
+        // These cover what is already drawn, edges of meshes included: in a pass drawn at a shading rate (foveation) they
+        // are shaded at every pixel, or blocks of them would leave stair-stepped halos round silhouettes.
+        const bool rated = ctx.shadingRate.id != 0;
+        if (rated) cl.set_full_rate(true);
         bool pathTraceDrawn = false;
         const gpu::Pipeline keepOver = ctx.pathTrace.img && ctx.pathTrace.img->ran && ctx.pathTrace.img->texture.id
                                            ? gpu.blit_keep_over_pipeline(mp.format)
@@ -7146,6 +7150,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 fogDrawn = true;
             }
         }
+        if (rated) cl.set_full_rate(false);
         // Planned with its prepass, but the prepass image or the draw failed: the scene's own fog was already switched off for this
         // camera, so the opaque meshes show none. Said once (a frame later the plan is made again and may succeed).
         if (ctx.postPlan.fogFx.fog && !fogDrawn && !fogMissingWarned) {

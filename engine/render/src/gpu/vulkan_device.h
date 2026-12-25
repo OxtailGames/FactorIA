@@ -801,10 +801,11 @@ struct PipelineState {
     std::uint32_t stencilRef = 0;
     TargetFormat format{};
     // A render pipeline on a device with a shading rate attachment: the same pipeline made for a pass that has one
-    // (another render pass, to Vulkan). Made on first use in such a pass; null with `error` when it cannot be.
-    std::function<std::shared_ptr<const PipelineObject>(std::string& error)> makeShadingRate;
+    // (another render pass, to Vulkan), shading at the image's rate or, with `full`, at every pixel. Each made on
+    // first use in such a pass; null with `error` when it cannot be.
+    std::function<std::shared_ptr<const PipelineObject>(bool full, std::string& error)> makeShadingRate;
     mutable std::mutex shadingRateMutex;
-    mutable std::shared_ptr<const PipelineObject> shadingRateObject;
+    mutable std::shared_ptr<const PipelineObject> shadingRateObject[2];  // [1]: at every pixel (set_full_rate)
     int colorCount = 0;
     std::string label;
 };
@@ -852,6 +853,7 @@ public:
     void set_viewport(int x, int y, int width, int height, bool originTopLeft) override;
     void set_viewport_f(float x, float y, float width, float height, bool originTopLeft) override;
     void set_scissor(int x, int y, int width, int height, bool originTopLeft) override;
+    void set_full_rate(bool full) override;
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
@@ -917,6 +919,9 @@ private:
     std::string accel_command_problem(std::string& fix) const;
     // Forgets the pipeline, uniforms and bindings (a new pass or pipeline).
     void reset_bind_state();
+    // The VkPipeline of a render or compute pipeline for the open pass: its variant where the pass has a shading rate
+    // attachment (at the image's rate, or at every pixel after set_full_rate); null with `error` set.
+    VkPipeline pass_pipeline(const PipelineState& st, std::string& error);
     // A command of the open pass needs mips [mip, mip + mipCount) of layers [layer, layer + layerCount) of `t` in
     // `state`. In a render pass the needs are merged and applied before the pass begins (no barrier can go inside
     // one); in a compute pass they are kept for every dispatch. False with `error` set when the render pass already
@@ -1008,6 +1013,7 @@ private:
     TargetFormat passFormat_{};
     int passColors_ = 0;
     bool passShadingRate_ = false;  // the pass has a shading rate attachment: pipelines bind their variant for it
+    bool fullRate_ = false;         // set_full_rate: the variant that shades every pixel
     std::uint32_t passWidth_ = 0, passHeight_ = 0;
     bool viewportEmpty_ = false;            // the viewport has no area: draws are skipped
     VkCommandBuffer rec_ = VK_NULL_HANDLE;  // the render pass's secondary command buffer (null outside one)

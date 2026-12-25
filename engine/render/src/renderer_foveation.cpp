@@ -1,6 +1,8 @@
 // The shading rate image of the eyes' passes (Features::shadingRateImage: Vulkan and D3D12). Only the passes that shade
 // the eyes' scene take it; shadows, the depth and normal prepass, the effects that read neighbouring pixels (ambient
 // occlusion, reflections, the post stack), the screen-space panel and the copies to the eyes' images are at every pixel.
+// The full-screen draws inside a scene pass (the path tracer's picture, the ambient occlusion applied over the opaque
+// meshes, the camera's fog) turn the rate off for themselves (CommandList::set_full_rate).
 #include "renderer_impl.h"
 
 #include "foveation.h"

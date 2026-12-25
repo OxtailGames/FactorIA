@@ -21,6 +21,7 @@ const char* command_kind_name(CommandKind kind) {
         case CommandKind::SetUniforms: return "set_uniforms";
         case CommandKind::SetViewport: return "set_viewport";
         case CommandKind::SetScissor: return "set_scissor";
+        case CommandKind::SetFullRate: return "set_full_rate";
         case CommandKind::Draw: return "draw";
         case CommandKind::Dispatch: return "dispatch";
         case CommandKind::WriteBuffer: return "write_buffer";
@@ -1972,6 +1973,12 @@ void RecordingCommandList::set_scissor(int x, int y, int width, int height, bool
            "set_scissor " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(width) + " " +
                std::to_string(height));
     require_pass("set_scissor", PassState::Render);
+}
+
+void RecordingCommandList::set_full_rate(bool full) {
+    std::lock_guard<std::mutex> lock(device_.mutex_);
+    record(CommandKind::SetFullRate, 0, {full ? 1 : 0}, full ? "set_full_rate 1" : "set_full_rate 0");
+    require_pass("set_full_rate", PassState::Render);
 }
 
 void RecordingCommandList::draw(int base, int count, int instances) { draw_ex(base, count, instances, 0, 0); }

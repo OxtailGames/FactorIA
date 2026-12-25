@@ -1391,7 +1391,7 @@ Pipeline VulkanDevice::make_pipeline(const PipelineDesc& desc) {
                     // and names are the shader's, its layout the layout's, both held by the state that holds this.
                     std::shared_ptr<GraphicsBuild> build = std::move(g);
                     const std::uint32_t texel = std::uint32_t(limits_.shadingRateTile);
-                    st->makeShadingRate = [this, build, key, texel](std::string& why) {
+                    st->makeShadingRate = [this, build, key, texel](bool full, std::string& why) {
                         RenderPassKey rated = build->pass;
                         rated.shadingRateTexel = texel;
                         const VkRenderPass renderPass = render_pass(rated, why);
@@ -1400,11 +1400,13 @@ Pipeline VulkanDevice::make_pipeline(const PipelineDesc& desc) {
                         rate.sType = VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR;
                         rate.fragmentSize = {1, 1};
                         rate.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
-                        rate.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
+                        rate.combinerOps[1] = full ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR
+                                                   : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR;
                         VkGraphicsPipelineCreateInfo info = build->info;
                         info.pNext = &rate;
                         info.renderPass = renderPass;
-                        return pipeline_object("rated" + key.substr(key.find('|')), &info, nullptr, why);
+                        return pipeline_object((full ? "ratedfull" : "rated") + key.substr(key.find('|')), &info,
+                                               nullptr, why);
                     };
                 }
             }

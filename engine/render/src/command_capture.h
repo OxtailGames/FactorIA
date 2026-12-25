@@ -36,6 +36,7 @@ public:
     void set_viewport(int x, int y, int width, int height, bool originTopLeft = true) override;
     void set_viewport_f(float x, float y, float width, float height, bool originTopLeft = true) override;
     void set_scissor(int x, int y, int width, int height, bool originTopLeft = true) override;
+    void set_full_rate(bool full) override;
     void draw(int base, int count, int instances = 1) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
@@ -75,6 +76,7 @@ private:
         SetViewport,
         SetViewportF,
         SetScissor,
+        SetFullRate,
         Draw,
         DrawEx,
         Dispatch,

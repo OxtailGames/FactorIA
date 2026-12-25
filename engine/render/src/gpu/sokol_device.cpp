@@ -1261,6 +1261,9 @@ void SokolCommandList::set_scissor(int x, int y, int width, int height, bool ori
     sg_apply_scissor_rect(x, y, width, height, originTopLeft);
 }
 
+// sokol_gfx draws no pass at a shading rate (Features::shadingRateImage is off).
+void SokolCommandList::set_full_rate(bool) {}
+
 void SokolCommandList::draw(int base, int count, int instances) {
     device_.check_thread("CommandList::draw");
     sg_draw(base, count, instances);

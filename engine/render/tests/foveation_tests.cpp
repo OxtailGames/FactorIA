@@ -197,3 +197,67 @@ TEST_CASE("foveation: only the eyes' scene passes are drawn at a rate, and only 
     CHECK(plain.passes("shading-rate").empty());
     CHECK(plain.renderer.stats().foveation == 0);
 }
+
+TEST_CASE("foveation: what is drawn over the whole opaque picture inside a scene pass is shaded at every pixel") {
+    World world;
+    const Entity camera = world.create("head");
+    world.add<Camera>(camera).projection = Projection::Perspective;
+    const Entity box = world.create("box");
+    world.add<Transform>(box).position = {0, 0, -3};
+    world.add<MeshRenderer>(box);
+    const Entity glass = world.create("glass");  // blended: drawn after the full-screen effects, at the rate again
+    world.add<Transform>(glass).position = {0.4f, 0, -2};
+    world.add<MeshRenderer>(glass).color.a = 0.5f;
+    const Entity effects = world.create("effects");
+    PostProcess& post = world.add<PostProcess>(effects);
+    post.ssaoEnabled = true;
+    post.fogEnabled = true;
+
+    render::StereoView eyes;
+    eyes.head = camera;
+    eyes.width = 320;
+    eyes.height = 256;
+    eyes.passes = render::StereoPasses::Two;
+    eyes.foveation = 2;
+    for (int i = 0; i < 2; ++i) eyes.eyes[std::size_t(i)] = eye_of(-45, 45, 45, -45);
+
+    Rig rig(true);
+    rig.renderer.set_stereo(&eyes);
+    rig.frame(world);
+    rig.dev->clear_commands();
+    rig.frame(world);
+    INFO(rig.dev->stream_text());
+
+    int rated = 0, atRate = 0, atFull = 0, afterFull = 0;
+    bool inRated = false, full = false, hadFull = false;
+    std::vector<std::string> fullPipelines;
+    std::string pipeline;
+    for (const gpu::RecordedCommand& c : rig.dev->commands()) {
+        if (c.kind == gpu::CommandKind::BeginPass) {
+            inRated = c.text.find("shading-rate") != std::string::npos;
+            rated += inRated ? 1 : 0;
+            full = hadFull = false;
+        } else if (c.kind == gpu::CommandKind::EndPass) {
+            inRated = false;
+        } else if (c.kind == gpu::CommandKind::SetFullRate) {
+            CHECK(inRated);  // never asked for in a pass without a rate
+            full = !c.text.empty() && c.text.back() == '1';
+            hadFull = hadFull || full;
+        } else if (c.kind == gpu::CommandKind::SetPipeline) {
+            pipeline = c.text;
+        } else if (c.kind == gpu::CommandKind::Draw && inRated) {
+            if (full)
+                fullPipelines.push_back(pipeline);
+            else
+                (hadFull ? afterFull : atRate) += 1;
+            atFull += full ? 1 : 0;
+        }
+    }
+    CHECK(rated == 2);
+    CHECK(atFull == 4);     // the ambient occlusion and the fog, for each eye
+    CHECK(atRate >= 2);     // the opaque box of each eye
+    CHECK(afterFull >= 2);  // and the blended one, after the switch back
+    for (const std::string& name : fullPipelines)
+        CHECK_MESSAGE((name.find("ssao") != std::string::npos || name.find("fog") != std::string::npos), name);
+    CHECK(rig.dev->errors().empty());
+}

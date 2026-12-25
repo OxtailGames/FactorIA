@@ -173,6 +173,7 @@ void VulkanCommandList::clear_pass_state() {
     passFormat_ = {};
     passColors_ = 0;
     passShadingRate_ = false;
+    fullRate_ = false;
     passWidth_ = passHeight_ = 0;
     viewportEmpty_ = false;
     rec_ = VK_NULL_HANDLE;
@@ -713,6 +714,34 @@ void VulkanCommandList::end_pass() {
 // Pipelines, bindings, uniforms
 // ---------------------------------------------------------------------------------------------------------------------
 
+VkPipeline VulkanCommandList::pass_pipeline(const PipelineState& st, std::string& error) {
+    if (st.compute || !passShadingRate_ || !st.makeShadingRate) return st.pipeline;
+    // Under the state's own lock: several lists may bind it at once and each variant is made once.
+    std::lock_guard<std::mutex> lock(st.shadingRateMutex);
+    std::shared_ptr<const PipelineObject>& variant = st.shadingRateObject[fullRate_ ? 1 : 0];
+    if (!variant) variant = st.makeShadingRate(fullRate_, error);
+    return variant ? variant->pipeline : VK_NULL_HANDLE;
+}
+
+void VulkanCommandList::set_full_rate(bool full) {
+    FA_VK_REQUIRE_OPEN("set_full_rate");
+    if (passState_ != PassState::Render) {
+        fail("set_full_rate", "outside a render pass (hint: begin_pass() first)");
+        return;
+    }
+    if (fullRate_ == full) return;
+    fullRate_ = full;
+    if (passFailed_ || drawsFailed_ || !passShadingRate_ || !pipeline_) return;
+    std::string error;
+    const VkPipeline bound = pass_pipeline(*pipeline_, error);
+    if (!bound) {
+        drawsFailed_ = true;
+        fail("set_full_rate", "pipeline '" + pipeline_->label + "' cannot draw into this pass: " + error);
+        return;
+    }
+    device_.fn_.vkCmdBindPipeline(recording(), VK_PIPELINE_BIND_POINT_GRAPHICS, bound);
+}
+
 void VulkanCommandList::set_pipeline(Pipeline pipeline) {
     FA_VK_REQUIRE_OPEN("set_pipeline");
     if (passState_ == PassState::None) {
@@ -743,13 +772,7 @@ void VulkanCommandList::set_pipeline(Pipeline pipeline) {
     const VkFunctions& f = device_.fn_;
     const VkCommandBuffer c = recording();
     const VkPipelineBindPoint point = st->compute ? VK_PIPELINE_BIND_POINT_COMPUTE : VK_PIPELINE_BIND_POINT_GRAPHICS;
-    VkPipeline bound = st->pipeline;
-    if (!st->compute && passShadingRate_ && st->makeShadingRate) {
-        // Under the state's own lock: several lists may bind it at once and the variant is made once.
-        std::lock_guard<std::mutex> lock(st->shadingRateMutex);
-        if (!st->shadingRateObject) st->shadingRateObject = st->makeShadingRate(error);
-        bound = st->shadingRateObject ? st->shadingRateObject->pipeline : VK_NULL_HANDLE;
-    }
+    const VkPipeline bound = pass_pipeline(*st, error);
     if (!bound) {
         drawsFailed_ = true;
         fail("set_pipeline", "pipeline '" + st->label + "' cannot draw into a pass with a shading rate: " + error);

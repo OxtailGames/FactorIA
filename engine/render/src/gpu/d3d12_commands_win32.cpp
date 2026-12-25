@@ -912,6 +912,20 @@ void D3d12CommandList::set_viewport_f(float x, float y, float width, float heigh
     apply_viewport("set_viewport_f", x, y, width, height, originTopLeft);
 }
 
+void D3d12CommandList::set_full_rate(bool full) {
+    FA_D3D12_REQUIRE_OPEN("set_full_rate");
+    if (passState_ != PassState::Render) {
+        fail("set_full_rate", "outside a render pass (hint: begin_pass() first)");
+        return;
+    }
+    if (!passShadingRate_) return;
+    // Passthrough twice keeps the draws' own 1x1; override lets the image's tiles replace it again.
+    const D3D12_SHADING_RATE_COMBINER combiners[2] = {D3D12_SHADING_RATE_COMBINER_PASSTHROUGH,
+                                                      full ? D3D12_SHADING_RATE_COMBINER_PASSTHROUGH
+                                                           : D3D12_SHADING_RATE_COMBINER_OVERRIDE};
+    list5_->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
+}
+
 void D3d12CommandList::set_scissor(int x, int y, int width, int height, bool originTopLeft) {
     FA_D3D12_REQUIRE_OPEN("set_scissor");
     if (passState_ != PassState::Render) {

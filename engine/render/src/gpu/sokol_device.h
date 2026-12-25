@@ -108,6 +108,7 @@ public:
     void set_viewport(int x, int y, int width, int height, bool originTopLeft) override;
     void set_viewport_f(float x, float y, float width, float height, bool originTopLeft) override;
     void set_scissor(int x, int y, int width, int height, bool originTopLeft) override;
+    void set_full_rate(bool full) override;
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
