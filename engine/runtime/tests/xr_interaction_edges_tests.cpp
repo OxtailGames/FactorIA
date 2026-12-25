@@ -100,6 +100,53 @@ TEST_CASE("xr interaction: a socket on a dynamic body does not push the body tha
     CHECK(length(room.where("mag") - room.where("well")) < 0.01f);
 }
 
+TEST_CASE("xr interaction: taking a thing out of a socket does not push the body that carried it") {
+    const std::string gun = R"({"id":"gun","components":{"Transform":{"position":[0.2,1,-0.4]},
+        "Collider3D":{"size":[0.1,0.1,0.3]},"RigidBody3D":{"mass":2,"gravityScale":0},"XRGrabbable":{}},"children":[
+        {"id":"well","components":{"Transform":{"position":[0,-0.08,0]},"XRSocket":{"radius":0.1}}}]})";
+    Room room(gun + "," + box("mag", "[0.2,0.92,-0.4]", "[0.05,0.15,0.05]", 0.3f));
+    room.frames(30);
+    REQUIRE(room.get<XRSocket>("well").holds == room.find("mag"));
+    const Vec3 at = room.where("gun");
+    room.move("left", {0.2f, 0.88f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"left":{"position":[0.2,0.88,-0.4],"grip":1}})");
+    room.frames(10);
+    REQUIRE(room.held("leftHand") == room.find("mag"));
+    CHECK(room.get<XRSocket>("well").holds == kNullEntity);
+    CHECK(length(room.where("gun") - at) < 0.005f);
+    CHECK(room.get<XRSocket>("well").released == room.find("mag"));
+    room.move("left", {0.2f, 0.4f, -0.4f}, 60, R"("grip":1)", 5);
+    CHECK(room.get<XRSocket>("well").released == kNullEntity);
+    CHECK(length(room.where("gun") - at) < 0.005f);
+}
+
+TEST_CASE("xr interaction: a hand without a pose holds no more than its strength, and coming back is not a swing") {
+    const auto height_after = [](float mass) {
+        Room room(box("box", "[0.2,1,-0.4]", "[0.2,0.2,0.2]", mass, "{}"));
+        room.hands(R"({"right":{"grip":1}})");
+        room.frames(2);
+        REQUIRE(room.held("rightHand") == room.find("box"));
+        room.hands(R"({"right":false})");
+        room.frames(20);
+        CHECK(room.held("rightHand") == room.find("box"));
+        return room.where("box").y;
+    };
+    CHECK(height_after(1.0f) > 0.95f);
+    CHECK(height_after(1000.0f) < 0.7f);
+
+    Room room(box("box", "[0.2,1,-0.4]", "[0.2,0.2,0.2]", 1.0f, "{}"));
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(2);
+    room.hands(R"({"right":false})");
+    room.frames(5);
+    room.hands(R"({"right":{"position":[0.5,1,-0.4],"grip":1}})");
+    room.frames(1);
+    room.hands(R"({"right":{"position":[0.5,1,-0.4],"grip":0}})");
+    room.frames(1);
+    REQUIRE(room.held("rightHand") == kNullEntity);
+    CHECK(std::fabs(room.get<RigidBody3D>("box").velocity.x) < 6.0f);
+}
+
 TEST_CASE("xr interaction: a mechanism goes to the value the scene says, and stops its motor when switched off") {
     Room room(jointed("lever", "[0.5,1,-0.5]", "[0.06,0.4,0.06]", 1.0f,
                       R"({"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,
@@ -502,6 +549,30 @@ TEST_CASE("xr interaction: the arc goes past what the teleporting hand carries")
     REQUIRE(aim.aiming);
     CHECK(aim.aimValid);
     CHECK(aim.aimPoint.z == doctest::Approx(-1.95f).epsilon(0.1));
+}
+
+TEST_CASE("xr interaction: a door or a climbing hold in the other hand still stops the arc") {
+    const std::string at = "[0,1.1,-1]", size = "[2,2,0.05]";
+    for (const std::string& closed :
+         {jointed(
+              "door", at, size, 20.0f,
+              R"({"type":"hinge","anchor":[-1,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,"upperLimit":90})",
+              "{}"),
+          fixed("door", at, size, R"(,"XRGrabbable":{"mode":"climb"})")}) {
+        CAPTURE(closed);
+        Room room(closed, walking_player("{}"));
+        stand(room);
+        room.move("left", {-0.2f, 1.2f, -0.95f}, 20, R"("grip":0)", 2);
+        room.hands(R"({"left":{"grip":1}})");
+        room.frames(2);
+        REQUIRE(room.held("leftHand") == room.find("door"));
+        room.hands(kAim);
+        room.frames(3);
+        REQUIRE(room.held("leftHand") == room.find("door"));
+        REQUIRE(room.get<XRLocomotion>("player").aiming);
+        CHECK_FALSE(room.get<XRLocomotion>("player").aimValid);
+        CHECK(room.get<XRLocomotion>("player").aimPoint.z > -1.1f);
+    }
 }
 
 TEST_CASE("xr interaction: toggle takes and lets go on presses, and a child of a turned, scaled parent is carried") {

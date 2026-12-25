@@ -76,6 +76,8 @@ float radius_of(const World& world, Entity e);
 // `travelled` along it; below 0 = not there or beside it.
 float finger_depth(const World& world, Entity e, Vec3 axis, float travelled, Vec3 point);
 bool is_below(const World& world, Entity e, Entity ancestor);
+// Whether `thing` is still inside the shape of `body` (a capsule, or the ball around its collider).
+bool overlaps(const World& world, Entity body, Entity thing);
 
 // A behaviour callback on `self` and the game event "xr.<name>" for game.on.
 void notify(World& world, const char* method, const char* name, Entity self, Entity other, Json value = Json());

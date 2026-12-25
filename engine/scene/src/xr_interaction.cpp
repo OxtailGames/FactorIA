@@ -132,6 +132,10 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .read_only()
         .field("captured", &XRSocket::captured,
                "The thing fromPosition was taken from: a `holds` written by a script moves in from where it is.")
+        .read_only()
+        .field("released", &XRSocket::released,
+               "A thing just taken out that still overlaps what carries the socket: they pass through each other until "
+               "they part.")
         .read_only();
 
     r.add<XRMechanism>(

@@ -41,7 +41,7 @@ The grip button, a pinch or a fist takes what is within `radius` of the hand, el
 `distance` and `angle` with nothing in front (a far thing comes to the hand, or with the grabber's `farGrab: "hold"` is
 moved from where it is). `action` names an input action to use instead; `toggle` takes with one press and lets go with
 the next, for a player who cannot hold a button down. A hand whose pose is lost keeps what it holds, and the thing
-stays where it is until the hand is back. A grabber the game disables (or whose entity it deactivates) lets go without
+stays where it is until the hand is back (a body too heavy for `strength` sinks, as it does in a tracked hand). A grabber the game disables (or whose entity it deactivates) lets go without
 a throw.
 
 - A thing with a dynamic `RigidBody3D` is pulled by a limited force and torque (`strength`, `torque`): it stops at
@@ -68,7 +68,7 @@ and a scene may start with something already in it; writing it brings the thing 
 not a list takes nothing (`factoria validate` says so).
 
 What is in a socket does not collide with what carries the socket (a gun's magazine and the gun, a belt's knife and the
-player) nor with whoever holds that.
+player) nor with whoever holds that; taken out, it still passes through them until it is clear of them.
 
 ## Mechanisms
 

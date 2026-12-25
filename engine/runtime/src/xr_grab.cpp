@@ -66,24 +66,6 @@ bool pulled(const World& world, Entity e) {
 // The moment of inertia a torque works against: a solid ball of the shape's radius, never next to nothing.
 float inertia_of(float mass, float radius) { return std::max(mass * radius * radius * 0.4f, 0.0005f * mass + 1e-6f); }
 
-// Whether `thing` is still inside the body of who held it (a capsule, else a collider).
-bool overlaps(const World& world, Entity body, Entity thing) {
-    if (const CharacterController3D* c = world.get<CharacterController3D>(body)) {
-        const Vec3 scale = world_scale(world, body);
-        const float radius = c->radius * std::max(scale.x, scale.z);
-        const float half = std::max(c->height * scale.y * 0.5f - radius, 0.0f);
-        const Vec3 centre = world.world_position(body) + world_rotation(world, body).rotate(c->center * scale);
-        const int points = 2 + static_cast<int>(std::min(std::ceil(half * 8.0f / std::max(radius, 0.01f)), 64.0f));
-        for (int i = 0; i < points; ++i) {
-            const float along = -half + 2.0f * half * static_cast<float>(i) / static_cast<float>(points - 1);
-            if (distance_to(world, thing, centre + Vec3{0, along, 0}) <= radius + 0.01f) return true;
-        }
-        return false;
-    }
-    if (!world.get<Collider3D>(body)) return false;
-    return distance_to(world, thing, centre_of(world, body)) <= radius_of(world, body);
-}
-
 std::vector<Entity> things(const World& world) {
     std::vector<Entity> out = world.entities_with<XRGrabbable>();
     for (Entity e : world.entities_with<XRMechanism>())
@@ -409,8 +391,20 @@ void hold(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& han
         return;
     }
     if (is_mechanism(world, thing) || (flags(m) & kSecond)) return;
-    if (!hand.present) {  // kept where it is until the hand is back
-        stay_put(frame, thing);
+    if (!hand.present) {  // kept where it is until the hand is back, as far as the hand is strong enough
+        if (pulled(world, thing)) {
+            const RigidBody3D& rb = *std::as_const(world).get<RigidBody3D>(thing);
+            const Vec3 rise = world.settings().gravity3D * (-rb.gravityScale * dt);
+            const float mass = std::max(rb.mass, 0.001f);
+            const float turn =
+                std::max(g.torque, 0.0f) / inertia_of(mass, radius_of(world, thing)) * dt * (180.0f / kPi);
+            RigidBody3D& slowed = *world.get<RigidBody3D>(thing);
+            slowed.velocity += capped(rise - slowed.velocity, std::max(g.strength, 0.0f) / mass * dt);
+            slowed.angularVelocity += capped(-slowed.angularVelocity, turn);
+        } else {
+            stay_put(frame, thing);
+        }
+        m[kHasPrevious] = 0.0f, m[kCount] = 0.0f;  // where it comes back is not a swing, and the last one is over
         return;
     }
     if (flags(m) & kRegrip) {
@@ -522,6 +516,24 @@ bool lost_pose(const World& world, Entity e) {
 }
 
 }  // namespace
+
+// Whether `thing` is still inside the body of who held it (a capsule, else a collider).
+bool overlaps(const World& world, Entity body, Entity thing) {
+    if (const CharacterController3D* c = world.get<CharacterController3D>(body)) {
+        const Vec3 scale = world_scale(world, body);
+        const float radius = c->radius * std::max(scale.x, scale.z);
+        const float half = std::max(c->height * scale.y * 0.5f - radius, 0.0f);
+        const Vec3 centre = world.world_position(body) + world_rotation(world, body).rotate(c->center * scale);
+        const int points = 2 + static_cast<int>(std::min(std::ceil(half * 8.0f / std::max(radius, 0.01f)), 64.0f));
+        for (int i = 0; i < points; ++i) {
+            const float along = -half + 2.0f * half * static_cast<float>(i) / static_cast<float>(points - 1);
+            if (distance_to(world, thing, centre + Vec3{0, along, 0}) <= radius + 0.01f) return true;
+        }
+        return false;
+    }
+    if (!world.get<Collider3D>(body)) return false;
+    return distance_to(world, thing, centre_of(world, body)) <= radius_of(world, body);
+}
 
 Entity holder_of(const World& world, Entity thing, Entity except) {
     Entity found = kNullEntity;

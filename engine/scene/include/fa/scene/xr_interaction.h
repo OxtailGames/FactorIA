@@ -84,6 +84,8 @@ struct XRSocket {
     Vec3 fromPosition{0, 0, 0};
     Vec3 fromRotation{0, 0, 0};
     Entity captured = kNullEntity;  // the thing `from*` were taken from; another one in `holds` was written
+    Entity released =
+        kNullEntity;  // just taken out and still inside what carries the socket: they pass until they part
 };
 
 enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, Dial };

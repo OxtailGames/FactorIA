@@ -53,7 +53,13 @@ void turn_about_head(World& world, Entity origin, float yawDegrees) {
     set_world_pose(world, origin, {head.x + arm.x, at.y, head.z + arm.z}, turn * world_rotation(world, origin));
 }
 
-// Whether `e` goes along with the player: it hangs from the origin, a hand of theirs holds it, or it sits in a
+// Whether a hand that holds `e` takes it along: a door or a climbing hold stays where it is.
+bool goes_with_hand(const World& world, Entity e) {
+    const XRGrabbable* g = world.get<XRGrabbable>(e);
+    return !world.get<XRMechanism>(e) && !(g && g->mode == XrGrabMode::Climb);
+}
+
+// Whether `e` goes along with the player: it hangs from the origin, a hand of theirs carries it, or it sits in a
 // socket of something that does.
 bool carried(const Frame& frame, Entity e, Entity origin) {
     const World& world = frame.ctx.world;
@@ -62,7 +68,9 @@ bool carried(const Frame& frame, Entity e, Entity origin) {
         Entity socket = kNullEntity;
         for (Entity a = e; a != kNullEntity; a = world.parent(a)) {
             for (const auto& [grabber, hand] : frame.hands)
-                if (holds(*world.get<XRGrabber>(grabber), a) && is_below(world, grabber, origin)) return true;
+                if (holds(*world.get<XRGrabber>(grabber), a) && is_below(world, grabber, origin) &&
+                    goes_with_hand(world, a))
+                    return true;
             if (socket != kNullEntity) continue;
             for (Entity s : world.entities_with<XRSocket>())
                 if (world.get<XRSocket>(s)->holds == a) socket = s;
@@ -227,7 +235,10 @@ void follow_head(Frame& frame, XRLocomotion& l, Entity origin) {
     const Vec3 follow = turn.rotate(Vec3{head.x - before.x, 0.0f, head.z - before.z} * scale);
     if (length(follow) < 1e-4f && !l.blocked) return;
     const auto result = frame.ctx.physics.move_character(world, origin, follow);
-    if (!result) return;
+    if (!result) {  // no body to stop: nothing is in its way
+        clear_black(world, l, 0.15f);
+        return;
+    }
     const Vec3 moved = flat(result->moved);
     world.set_world_position(origin, at);  // the head has moved already: only the capsule follows
     const Vec3 rest = follow - moved;
@@ -293,9 +304,10 @@ void step_locomotion(Frame& frame) {
         l.turnBy = 0.0f;
     }
     const Vec2 turnStick = stick_of(frame, l.turnHand);
+    const bool stickAims = l.aiming && l.turnHand == l.teleportHand;
     if (l.turn == XrTurn::Snap) {
         const bool pushed = std::fabs(turnStick.x) > 0.7f && std::fabs(turnStick.y) < 0.5f;
-        if (l.aiming) {
+        if (stickAims) {
             l.turnLatched = true;  // the same stick aims: no turn until it is let go afterwards
         } else if (pushed && !l.turnLatched) {
             turn_about_head(world, origin, turnStick.x > 0.0f ? -l.snapAngle : l.snapAngle);
@@ -303,7 +315,7 @@ void step_locomotion(Frame& frame) {
         } else if (l.turnLatched && std::fabs(turnStick.x) < 0.3f) {
             l.turnLatched = false;
         }
-    } else if (l.turn == XrTurn::Smooth && std::fabs(turnStick.x) > 0.15f && !l.aiming) {
+    } else if (l.turn == XrTurn::Smooth && std::fabs(turnStick.x) > 0.15f && !stickAims) {
         turn_about_head(world, origin, -turnStick.x * l.turnSpeed * dt);
         turned = std::fabs(turnStick.x) * l.turnSpeed;
     }

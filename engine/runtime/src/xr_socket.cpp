@@ -39,6 +39,7 @@ void empty_socket(World& world, Entity socket, XRSocket& s) {
     s.captured = kNullEntity;
     s.progress = 0.0f;
     if (!world.alive(thing)) return;
+    s.released = thing;  // step_sockets keeps it apart from the carriers until it is out of them
     notify(world, "onUnsocket", "unsocket", socket, thing);
     notify(world, "onUnsocket", "unsocket", thing, socket);
 }
@@ -50,20 +51,20 @@ void show_preview(World& world, Entity preview, bool on) {
 
 // What is in a socket passes through whatever carries the socket (a gun's magazine and the gun, a belt's knife and
 // the player) and through who holds that: they would push each other apart for ever.
-void pass_carriers(Frame& frame, Entity socket, Entity thing) {
-    const World& world = frame.ctx.world;
+std::vector<Entity> carriers_of(const World& world, Entity socket, Entity thing) {
+    std::vector<Entity> out;
     int budget = 32;
     for (Entity p = socket; p != kNullEntity && budget > 0; --budget) {
-        if (p != thing &&
-            (world.get<RigidBody3D>(p) || world.get<Collider3D>(p) || world.get<CharacterController3D>(p)))
-            frame.ignored.emplace_back(p, thing);
+        const Collider3D* shape = world.get<Collider3D>(p);  // a trigger pushes nothing and has to go on noticing it
+        if (p != thing && ((shape && !shape->isTrigger) || world.get<CharacterController3D>(p))) out.push_back(p);
         for (Entity g : world.entities_with<XRGrabber>())
-            if (holds(*world.get<XRGrabber>(g), p)) frame.ignored.emplace_back(body_of(world, g), thing);
+            if (holds(*world.get<XRGrabber>(g), p)) out.push_back(body_of(world, g));
         Entity next = world.parent(p);
         for (Entity other : world.entities_with<XRSocket>())  // p may itself sit in a socket (a gun in a holster)
             if (other != socket && world.get<XRSocket>(other)->holds == p) next = other;
         p = next;
     }
+    return out;
 }
 
 }  // namespace
@@ -124,7 +125,7 @@ void step_sockets(Frame& frame) {
                 moved.velocity = still;
                 moved.angularVelocity = {};
             }
-            pass_carriers(frame, socket, thing);
+            for (Entity carrier : carriers_of(read, socket, thing)) frame.ignored.emplace_back(carrier, thing);
             show_preview(world, mine.preview, false);
             continue;
         }
@@ -157,6 +158,19 @@ void step_sockets(Frame& frame) {
         taken.push_back(nearest);
         notify(world, "onSocket", "socket", socket, nearest);
         notify(world, "onSocket", "socket", nearest, socket);
+    }
+    // Taken out while still inside the carrier: the two would push each other away at once.
+    for (Entity socket : sockets) {
+        const XRSocket* s = read.get<XRSocket>(socket);
+        if (!s || s->released == kNullEntity) continue;
+        const Entity thing = s->released;
+        bool inside = false;
+        if (thing != s->holds && read.alive(thing)) {
+            const std::vector<Entity> carriers = carriers_of(read, socket, thing);
+            for (Entity carrier : carriers) inside = inside || overlaps(read, carrier, thing);
+            for (std::size_t i = 0; inside && i < carriers.size(); ++i) frame.ignored.emplace_back(carriers[i], thing);
+        }
+        if (!inside) world.get<XRSocket>(socket)->released = kNullEntity;
     }
 }
 
