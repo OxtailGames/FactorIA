@@ -14,8 +14,8 @@ namespace {
 
 struct FieldState {
     text_edit::State edit;
-    std::string seen;    // the caller's value at the last build
-    std::string before;  // what it held when the typing began
+    std::string seen;            // the caller's value at the last build
+    std::string before;          // what it held when the typing began
     bool active = false;         // the keyboard was in it
     bool editing = false;        // typed in and neither committed nor cancelled
     bool keepSelection = false;  // the press that gave it the keyboard selects all: its click moves nothing
@@ -52,11 +52,12 @@ std::int32_t index_under(const Ui& ui, const std::string& id, const std::string&
     const PlacedText placed = ui.last_text(textId);
     if (!placed.layout) return 0;
     const Rect rect = ui.last_rect(id);
-    const std::size_t byte = placed.layout
-                                 ->byte_at(rect.x + point.x * ui.scale() - placed.origin.x,
-                                           rect.y + point.y * ui.scale() - placed.origin.y)
-                                 .byte;
-    if (password) return std::int32_t(std::min<std::size_t>(byte / kDot.size(), std::size_t(text_edit::length(state.edit))));
+    const std::size_t byte =
+        placed.layout
+            ->byte_at(rect.x + point.x * ui.scale() - placed.origin.x, rect.y + point.y * ui.scale() - placed.origin.y)
+            .byte;
+    if (password)
+        return std::int32_t(std::min<std::size_t>(byte / kDot.size(), std::size_t(text_edit::length(state.edit))));
     return text_edit::snap_to_boundary(state.edit.text, index_of(state.edit.text, byte));
 }
 

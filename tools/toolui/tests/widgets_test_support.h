@@ -52,9 +52,7 @@ struct Stage : Window {
         ui.feed(fa::toolui::InputEvent::up(to.x, to.y));
         frame();
     }
-    std::uint8_t mod() const {
-        return ui.input_settings().mac ? fa::toolui::mods::kSuper : fa::toolui::mods::kCtrl;
-    }
+    std::uint8_t mod() const { return ui.input_settings().mac ? fa::toolui::mods::kSuper : fa::toolui::mods::kCtrl; }
     bool has(const std::string& id) { return ui.find("test/" + id) != nullptr; }
 };
 

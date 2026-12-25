@@ -2,12 +2,10 @@
 
 `tools/toolui` (`fa_toolui`, namespace `fa::toolui`) is the interface of the developer tools. A window is a **tree of
 nodes** that the code, or a piece of data, describes; the toolkit lays it out in whole pixels, routes the pointer and
-the keyboard to it, keeps what has to last and says what is on screen. Drawing, theme and icons are in
-[TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
+the keyboard to it, keeps what has to last and says what is on screen. The widgets are in
+[TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md); drawing, theme and icons in [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
 
-What is here: the tree, the tree from data, layout, texts, input and focus, draw on demand, the reports of edits and a
-registry that reads and acts. What is **not** here yet: the widgets and the painting of a tree. The host of a window
-gives the toolkit plain values (events, the time in seconds, a wake-up callback) and does what it answers: the toolkit
+The host of a window gives the toolkit plain values (events, the time in seconds, a wake-up callback) and does what it answers: the toolkit
 opens no window and reads no clock.
 
 ## Why it is not `engine/ui`
@@ -160,13 +158,14 @@ the tables. `generation()` changes with the language, so a window knows it has t
 ```
 
 A node has only `kind`, `id`, `name`, `props` and `children`. A text is a string or `{"en": ..., "es": ...}` (`en`
-required). The core kinds are `row`, `column`, `scroll`, `overlay`, `text` and `spacer`. Each has one table of its
+required). The core kinds are `row`, `column`, `scroll`, `overlay`, `text` and `spacer`; the widgets add theirs
+([TOOLUI_WIDGETS.md](TOOLUI_WIDGETS.md)). Each kind has one table of its
 properties (name, type, limits, default, doc) in `KindTable`, which is what validates a tree, suggests the name that was
 meant and, through `describe()`, gives typings and docs their source. A tool adds its own kinds with `KindTable::add`.
 
 | Properties | |
 |------------|---|
-| every kind | `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight`, `grow`, `shrink`, `alignSelf`, `enabled`, `reason`, `shown`, `selected` |
+| every kind | `width`, `height`, `minWidth`, `minHeight`, `maxWidth`, `maxHeight`, `grow`, `shrink`, `alignSelf`, `enabled`, `reason`, `tooltip`, `shown`, `selected` |
 | `row`, `column`, `scroll`, `overlay` | `gap`, `padding`, `paddingX`, `paddingY` (0, 2, 4, 6, 8, 12, 16, 24), `align`, `justify`, `wrap` |
 | `scroll` | `axis` (`y`, `x`, `both`), `direction` (`column`, `row`) |
 | `overlay` | `anchor`, `side`, `anchorAlign`, `offset`, `matchWidth`, `direction` |

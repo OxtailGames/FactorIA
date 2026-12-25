@@ -318,6 +318,21 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             break;
         }
         case PropType::Choices: return check_choices(value, name);
+        case PropType::Icon: {
+            if (!value.is_string()) return wrong_type("the name of an icon");
+            const std::string written = value.get<std::string>();
+            if (!icon_from_name(written))
+                return Problem{"there is no icon '" + clipped(written, 64) + "'. " +
+                                   did_you_mean(clipped(written, 64), icon_names()),
+                               "The icons are listed in docs/design/TOOLUI_DRAWING.md."};
+            break;
+        }
+        case PropType::Shortcut: {
+            if (!value.is_string()) return wrong_type("a string such as \"Mod+S\"");
+            const Result<Shortcut> shortcut = parse_shortcut(value.get<std::string>());
+            if (!shortcut.ok()) return Problem{shortcut.error().message, shortcut.error().hint};
+            break;
+        }
         case PropType::Number:
         case PropType::Integer: {
             if (!value.is_number()) return wrong_type("a number");
@@ -405,7 +420,7 @@ struct Builder {
                 const std::string name = clipped(item.key(), 64);
                 return fail("the kind '" + spec->name + "' has no property '" + name + "'. " +
                                 did_you_mean(name, prop_names(*spec)),
-                            "The properties of each kind are in docs/design/TOOLUI.md.",
+                            "The properties of each kind are in docs/design/TOOLUI.md and TOOLUI_WIDGETS.md.",
                             "/props/" + pointer_of(item.key()));
             }
             if (const auto problem = check_value(*property, item.value()))
@@ -493,8 +508,8 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 8> kNames{"bool", "number", "integer", "string",
-                                                     "text", "enum",   "space",   "choices"};
+    constexpr std::array<std::string_view, 10> kNames{"bool", "number", "integer", "string", "text",
+                                                      "enum", "space",  "choices", "icon",   "shortcut"};
     return kNames[std::size_t(type)];
 }
 

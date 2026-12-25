@@ -215,8 +215,12 @@ TEST_CASE("toolui widgets: a field that is off says why, and a refused value is 
 TEST_CASE("toolui widgets: a text field from data is the one from code") {
     toolui_test::check_same_as_data(
         [](Ui& ui) {
-            text_field(ui, "f", {.name = literal_text("Name"), .value = "tree", .placeholder = literal_text("Find"),
-                                 .error = literal_text("No"), .search = true});
+            text_field(ui, "f",
+                       {.name = literal_text("Name"),
+                        .value = "tree",
+                        .placeholder = literal_text("Find"),
+                        .error = literal_text("No"),
+                        .search = true});
         },
         R"({"id": "f", "kind": "textField", "name": "Name",
             "props": {"value": "tree", "placeholder": "Find", "error": "No", "search": true}})");

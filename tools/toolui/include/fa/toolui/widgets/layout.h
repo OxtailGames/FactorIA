@@ -38,7 +38,7 @@ FormRowResult form_row(Ui& ui, std::string_view key, const FormRowProps& props, 
 
 struct SectionProps {
     Text name;
-    bool defaultOpen = true;  // until the user says otherwise; the state is kept by id
+    bool defaultOpen = true;   // until the user says otherwise; the state is kept by id
     std::optional<bool> open;  // or said by the caller at every build, which then follows `changed`
     Text tooltip;
     bool enabled = true;

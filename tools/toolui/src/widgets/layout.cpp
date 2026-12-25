@@ -278,7 +278,7 @@ WidgetResult scroll_area_begin(Ui& ui, std::string_view key, const ScrollAreaPro
     desc.name = props.name;
     desc.layout.scroll = props.axis;
     desc.layout.gap = Space::X4;
-    desc.layout.paddingX = Space::X8;  // the bar is drawn over the right edge
+    desc.layout.paddingX = Space::X8;                               // the bar is drawn over the right edge
     desc.layout.grow = props.layout.height == kAuto ? 1.0f : 0.0f;  // what is left, unless given a height
     if (props.focusable) {
         desc.input.focus = desc.input.arrows = desc.input.click = true;
@@ -439,8 +439,8 @@ void declare_scroll_area(DataNode& node) {
 void declare_splitter(DataNode& node) {
     SplitterProps props;
     props.name = node.name;
-    props.direction = widget::choice_prop(node.props, "direction", "row|column", 0) == 0 ? Direction::Row
-                                                                                       : Direction::Column;
+    props.direction =
+        widget::choice_prop(node.props, "direction", "row|column", 0) == 0 ? Direction::Row : Direction::Column;
     props.size = float(widget::number_prop(node.props, "size", double(props.size)));
     props.min = float(widget::number_prop(node.props, "min", double(props.min)));
     props.minOther = float(widget::number_prop(node.props, "minOther", double(props.minOther)));

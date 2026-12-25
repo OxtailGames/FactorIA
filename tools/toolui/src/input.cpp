@@ -1097,7 +1097,8 @@ void Ui::set_event(const InputEvent& event, InputResult& out) {
         return;
     }
     // A part of a widget (an option of a group) passes the value to the widget it is in.
-    while (target != kNoNode && !nodes_[target].input.set) target = nodes_[target].overlay ? kNoNode : nodes_[target].parent;
+    while (target != kNoNode && !nodes_[target].input.set)
+        target = nodes_[target].overlay ? kNoNode : nodes_[target].parent;
     if (target == kNoNode || !nodes_[target].enabled) return;
     const Node& n = nodes_[target];
     const Json value = clean_value(event.value);

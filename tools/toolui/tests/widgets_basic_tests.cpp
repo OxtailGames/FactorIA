@@ -31,8 +31,9 @@ TEST_CASE("toolui widgets: a label cut short says the whole text, a link is pres
     Stage s([&](Ui& ui) {
         label(ui, "long", {.text = literal_text(kLong), .layout = narrow(80)});
         link = label(ui, "link", {.text = literal_text("Open"), .link = true});
-        off = label(ui, "off", {.text = literal_text("Open"), .link = true, .enabled = false,
-                                .reason = literal_text("No project")});
+        off =
+            label(ui, "off",
+                  {.text = literal_text("Open"), .link = true, .enabled = false, .reason = literal_text("No project")});
         label(ui, "pick", {.text = literal_text("alpha beta"), .selectable = true});
     });
     CHECK(s.ui.tooltip_of(NodeIndex(&s.at("long") - &s.ui.node(0))) == kLong);
@@ -62,8 +63,9 @@ TEST_CASE("toolui widgets: a label cut short says the whole text, a link is pres
 TEST_CASE("toolui widgets: a button by pointer, keyboard, shortcut and registry, and why it is off") {
     ToggleResult save, off;
     Stage s([&](Ui& ui) {
-        save = button(ui, "save", {.name = literal_text("Save"), .icon = Icon::Save,
-                                   .shortcut = {.key = UiKey::S, .primary = true}});
+        save =
+            button(ui, "save",
+                   {.name = literal_text("Save"), .icon = Icon::Save, .shortcut = {.key = UiKey::S, .primary = true}});
         off = button(ui, "off", {.name = literal_text("Undo"), .enabled = false, .reason = literal_text("Nothing")});
     });
     CHECK(s.at("save").role == Role::Button);
@@ -114,8 +116,8 @@ TEST_CASE("toolui widgets: a button keeps only its icon when the names are hidde
 TEST_CASE("toolui widgets: a toggle stays on and each press is one step of Undo") {
     bool on = false;
     Stage s([&](Ui& ui) {
-        const ToggleResult r = button(ui, "snap", {.name = literal_text("Snap"), .style = ButtonStyle::Toggle,
-                                                   .on = on});
+        const ToggleResult r =
+            button(ui, "snap", {.name = literal_text("Snap"), .style = ButtonStyle::Toggle, .on = on});
         on = r.on;
     });
     s.click_on("snap");
@@ -212,9 +214,9 @@ TEST_CASE("toolui widgets: long names at a narrow width are cut, not pushed out"
         checkbox(ui, "k", {.name = literal_text(kLong)});
         toggle_switch(ui, "s", {.name = literal_text(kLong)});
         radio_group(ui, "r", {.name = literal_text("R"), .choices = {{"a", literal_text(kLong), {}, true, {}}}});
-        segmented(ui, "g", {.name = literal_text("G"),
-                            .choices = {{"a", literal_text(kLong), {}, true, {}},
-                                        {"b", literal_text(kLong), {}, true, {}}}});
+        segmented(ui, "g",
+                  {.name = literal_text("G"),
+                   .choices = {{"a", literal_text(kLong), {}, true, {}}, {"b", literal_text(kLong), {}, true, {}}}});
         heading(ui, "h", {.text = literal_text(kLong)});
         separator(ui, "line");
         ui.close();
@@ -237,8 +239,12 @@ TEST_CASE("toolui widgets: the basic ones from data are the ones from code") {
             label(ui, "l", {.text = literal_text("Name"), .dim = true});
             heading(ui, "h", {.text = literal_text("Part")});
             separator(ui, "s");
-            button(ui, "b", {.name = literal_text("Delete"), .icon = Icon::Delete, .style = ButtonStyle::Danger,
-                             .enabled = false, .reason = literal_text("Nothing")});
+            button(ui, "b",
+                   {.name = literal_text("Delete"),
+                    .icon = Icon::Delete,
+                    .style = ButtonStyle::Danger,
+                    .enabled = false,
+                    .reason = literal_text("Nothing")});
             checkbox(ui, "k", {.name = literal_text("Visible"), .value = CheckState::Mixed});
             toggle_switch(ui, "w", {.name = literal_text("Shadows"), .value = true, .tooltip = literal_text("All")});
             radio_group(ui, "r", {.name = literal_text("Tool"), .choices = three(), .value = "size"});
@@ -283,4 +289,24 @@ TEST_CASE("toolui widgets: a widget from data keeps what the user chose until th
     data = on;
     s.frame();
     CHECK(s.at("w").value == true);
+}
+
+TEST_CASE("toolui widgets: a button from data has its keys, and a wrong icon or shortcut says what was meant") {
+    const char* data = R"({"id": "c", "kind": "column", "children": [
+        {"id": "s", "kind": "button", "name": "Save", "props": {"icon": "save", "shortcut": "Mod+S"}}]})";
+    Stage s([&](Ui& ui) { build_from_data(ui, Json::parse(data)); });
+    s.press(UiKey::S, s.mod());
+    const std::vector<UiEvent> events = s.ui.take_events();
+    REQUIRE(events.size() == 1);
+    CHECK(events[0].id == "test/c/s");
+    CHECK(events[0].event == "press");
+
+    data = R"({"id": "c", "kind": "column", "children": [
+        {"id": "i", "kind": "button", "name": "A", "props": {"icon": "delet"}},
+        {"id": "k", "kind": "button", "name": "B", "props": {"shortcut": "Mod+Nothing"}}]})";
+    s.frame();
+    REQUIRE(s.ui.errors().size() == 2);
+    CHECK(s.ui.errors()[0].pointer == "/children/0/props/icon");
+    CHECK(s.ui.errors()[0].message.find("delete") != std::string::npos);
+    CHECK(s.ui.errors()[1].pointer == "/children/1/props/shortcut");
 }

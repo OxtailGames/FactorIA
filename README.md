@@ -207,6 +207,7 @@ Read [CLAUDE.md](CLAUDE.md) and [docs/design/ARCHITECTURE.md](docs/design/ARCHIT
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): wire format and rules of the real-time transport over UDP (using it: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): how the engine talks to an OpenXR runtime: discovery, the session, frames and graphics bindings (using it: [docs/XR.md](docs/XR.md)).
 - [docs/design/TOOLUI.md](docs/design/TOOLUI.md): how to write a panel of the developer tools' own interface: the node tree, layout, texts and the registry.
+- [docs/design/TOOLUI_WIDGETS.md](docs/design/TOOLUI_WIDGETS.md): the widgets of that interface: what they all do the same way and the properties of each one.
 - [docs/design/TOOLUI_DRAWING.md](docs/design/TOOLUI_DRAWING.md): the base of the developer tools' own interface: drawing helpers, theme as data and icons.
 - [CHANGELOG.md](CHANGELOG.md): what shipped in each version (the roadmap is kept outside this repository).
 

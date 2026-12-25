@@ -14,12 +14,12 @@ namespace fa::toolui {
 inline constexpr std::size_t kMaxFieldText = 4096;
 
 struct TextFieldProps {
-    Text name;          // what it is, for the registry and for tools: a form shows it next to the field
-    std::string value;  // what it holds; while it is being typed in, the field keeps its own text
-    Text placeholder;   // shown while it is empty
-    Text error;         // why the value is refused: shown under the field, which is marked
-    bool search = false;    // a magnifier, and a button that clears it
-    bool password = false;  // dots instead of the characters; neither copied nor listed by the registry
+    Text name;                  // what it is, for the registry and for tools: a form shows it next to the field
+    std::string value;          // what it holds; while it is being typed in, the field keeps its own text
+    Text placeholder;           // shown while it is empty
+    Text error;                 // why the value is refused: shown under the field, which is marked
+    bool search = false;        // a magnifier, and a button that clears it
+    bool password = false;      // dots instead of the characters; neither copied nor listed by the registry
     std::size_t maxLength = 0;  // in characters; 0: kMaxFieldText
     Text tooltip;
     bool enabled = true;

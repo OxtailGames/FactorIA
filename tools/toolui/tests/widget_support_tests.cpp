@@ -1,7 +1,14 @@
 // What the core gives the widgets: previews, tooltips, scroll bars, groups and kinds that declare themselves.
 #include <doctest.h>
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
 #include "fa/platform/clipboard.h"
+#include "fa_test_paths.h"
 #include "input_test_support.h"
 
 using namespace fa::toolui;
@@ -152,4 +159,37 @@ TEST_CASE("toolui: a kind that declares itself is built from data as the code bu
     CHECK(w.at("p/first").fromData);
     CHECK(w.at("p/c").fromData);
     CHECK_FALSE(w.ui.declaring_data());
+}
+
+// The tables of docs/design/TOOLUI_WIDGETS.md are the ones of the code: one that differs fails with the text to write.
+TEST_CASE("toolui: the property tables in the docs of the widgets are the ones of the code") {
+    std::ifstream in(std::filesystem::path(FA_REPO_ROOT) / "docs" / "design" / "TOOLUI_WIDGETS.md", std::ios::binary);
+    std::string doc((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    doc.erase(std::remove(doc.begin(), doc.end(), '\r'), doc.end());
+    REQUIRE_FALSE(doc.empty());
+    int widgets = 0;
+    for (const std::string& name : KindTable::standard().names()) {
+        if (KindTable::core().find(name)) continue;
+        ++widgets;
+        const KindSpec& kind = *KindTable::standard().find(name);
+        std::string table = "### `" + name + "`\n\n" + kind.doc + "\n\n";
+        table += "| Property | Type | Default | What it is |\n|---|---|---|---|\n";
+        for (const PropSpec& prop : kind.props) {
+            std::string type(prop_type_name(prop.type));
+            if (prop.type == PropType::Enum) {
+                type += ":";
+                std::string choices(prop.choices);
+                for (std::size_t from = 0; from <= choices.size();) {
+                    const std::size_t bar = std::min(choices.find('|', from), choices.size());
+                    type += (from == 0 ? " `" : ", `") + choices.substr(from, bar - from) + "`";
+                    from = bar + 1;
+                }
+            }
+            const std::string fallback = prop.fallback.empty() ? "none" : "`" + std::string(prop.fallback) + "`";
+            table += "| `" + std::string(prop.name) + "` | " + type + " | " + fallback + " | " + std::string(prop.doc) +
+                     " |\n";
+        }
+        CHECK_MESSAGE(doc.find(table) != std::string::npos, "TOOLUI_WIDGETS.md must have:\n" << table);
+    }
+    CHECK(widgets > 10);
 }

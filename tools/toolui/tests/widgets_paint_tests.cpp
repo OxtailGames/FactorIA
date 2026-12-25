@@ -36,16 +36,16 @@ struct Drawn {
 // Every widget in a column, all of them selected, on or filled.
 void everything(Ui& ui, bool enabled) {
     const Text why = literal_text("Not now");
-    button(ui, "b", {.name = literal_text("Snap"), .style = ButtonStyle::Toggle, .on = true, .enabled = enabled,
-                     .reason = why});
+    button(ui, "b",
+           {.name = literal_text("Snap"), .style = ButtonStyle::Toggle, .on = true, .enabled = enabled, .reason = why});
     checkbox(ui, "k", {.name = literal_text("Visible"), .value = CheckState::On, .enabled = enabled, .reason = why});
     checkbox(ui, "m", {.name = literal_text("Some"), .value = CheckState::Mixed, .enabled = enabled, .reason = why});
     toggle_switch(ui, "w", {.name = literal_text("Shadows"), .value = true, .enabled = enabled, .reason = why});
     const std::vector<Choice> two = {{"a", literal_text("A"), {}, true, {}}, {"b", literal_text("B"), {}, true, {}}};
     radio_group(ui, "r", {.name = literal_text("R"), .choices = two, .value = "a", .enabled = enabled, .reason = why});
     segmented(ui, "g", {.name = literal_text("G"), .choices = two, .value = "a", .enabled = enabled, .reason = why});
-    text_field(ui, "f", {.name = literal_text("F"), .value = "text", .search = true, .enabled = enabled,
-                         .reason = why});
+    text_field(ui, "f",
+               {.name = literal_text("F"), .value = "text", .search = true, .enabled = enabled, .reason = why});
 }
 
 }  // namespace

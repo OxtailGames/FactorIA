@@ -215,8 +215,8 @@ struct Painter {
                 r.y += at.y;
                 list.rect(r, color(ColorRole::Selected));
             }
-            spans.push_back({std::size_t(decor.selectFrom), std::size_t(decor.selectTo),
-                             color(ColorRole::OnSelected).to_rgba8()});
+            spans.push_back(
+                {std::size_t(decor.selectFrom), std::size_t(decor.selectTo), color(ColorRole::OnSelected).to_rgba8()});
         }
         scratch.clear();
         glyphs.add(*node.textLayout, at.x, at.y, drawn.to_rgba8(), scratch, spans.empty() ? nullptr : &spans);

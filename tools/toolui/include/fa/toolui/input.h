@@ -220,7 +220,7 @@ struct Interaction {
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;
     bool groupAtSelected = false;  // Tab enters the group at its selected node, not where it was last
-    Shortcut shortcut;  // presses the node from the keyboard
+    Shortcut shortcut;             // presses the node from the keyboard
 };
 
 // One key or piece of text that reached a node, in the order it arrived.

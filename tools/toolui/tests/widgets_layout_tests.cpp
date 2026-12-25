@@ -13,8 +13,10 @@ TEST_CASE("toolui widgets: a form row has its name, its control, the mark of a c
     FormRowResult row;
     Stage s([&](Ui& ui) {
         row = form_row(ui, "a", {.name = literal_text("Gravity"), .changed = changed, .resettable = true}, [&] {
-            text_field(ui, "f", {.name = literal_text("Gravity"), .value = "9.8",
-                                 .error = refused ? literal_text("Too strong") : Text()});
+            text_field(ui, "f",
+                       {.name = literal_text("Gravity"),
+                        .value = "9.8",
+                        .error = refused ? literal_text("Too strong") : Text()});
         });
         form_row(ui, "b", {.name = literal_text("Wind"), .resettable = true},
                  [&] { text_field(ui, "f", {.name = literal_text("Wind")}); });
@@ -201,10 +203,7 @@ TEST_CASE("toolui widgets: a splitter is dragged, moved by arrows, kept in its l
 }
 
 TEST_CASE("toolui widgets: a splitter one over the other") {
-    Stage s([&](Ui& ui) {
-        splitter(
-            ui, "p", {.direction = Direction::Column, .size = 100}, [&] {}, [&] {});
-    });
+    Stage s([&](Ui& ui) { splitter(ui, "p", {.direction = Direction::Column, .size = 100}, [&] {}, [&] {}); });
     CHECK(s.at("p/first").rect.h == 100.0f);
     CHECK(s.at("p/handle").rect.h == 8.0f);
     s.focus("p/handle");
@@ -217,9 +216,8 @@ TEST_CASE("toolui widgets: the layout ones from data are the ones from code") {
         [](Ui& ui) {
             scroll_area(ui, "a", {.name = literal_text("All")}, [&] {
                 section(ui, "s", {.name = literal_text("Part")}, [&] {
-                    form_row(ui, "r", {.name = literal_text("Speed"), .changed = true, .resettable = true}, [&] {
-                        toggle_switch(ui, "w", {.name = literal_text("Speed")});
-                    });
+                    form_row(ui, "r", {.name = literal_text("Speed"), .changed = true, .resettable = true},
+                             [&] { toggle_switch(ui, "w", {.name = literal_text("Speed")}); });
                 });
                 splitter(
                     ui, "p", {.direction = Direction::Column, .size = 100},

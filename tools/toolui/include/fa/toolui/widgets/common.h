@@ -17,7 +17,7 @@ struct WidgetResult {
     bool committed = false;  // an edit ended with a new value
     bool cancelled = false;  // an edit was given up (Escape): the value is the one it had before
     bool hovered = false;
-    bool focused = false;    // the keyboard is in it
+    bool focused = false;  // the keyboard is in it
     NodeIndex node = kNoNode;
 };
 

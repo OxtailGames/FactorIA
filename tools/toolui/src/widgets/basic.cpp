@@ -434,8 +434,8 @@ void declare_label(DataNode& node) {
     props.wrap = widget::bool_prop(node.props, "wrap", false);
     props.dim = widget::bool_prop(node.props, "dim", false);
     props.bold = widget::bool_prop(node.props, "bold", false);
-    props.font = FontStep(
-        widget::choice_prop(node.props, "font", "small|body|strong|title|display", int(FontStep::Body)));
+    props.font =
+        FontStep(widget::choice_prop(node.props, "font", "small|body|strong|title|display", int(FontStep::Body)));
     widget::common_from_data(props, node);
     label(node.ui, node.key, props);
 }
@@ -460,6 +460,8 @@ void declare_button(DataNode& node) {
     props.icon = icon_from_name(widget::text_prop(node.props, "icon"));
     props.style = ButtonStyle(widget::choice_prop(node.props, "style", "plain|primary|toggle|danger", 0));
     props.compactable = widget::bool_prop(node.props, "compactable", false);
+    if (const std::string keys = widget::text_prop(node.props, "shortcut"); !keys.empty())
+        props.shortcut = parse_shortcut(keys).value_or(Shortcut{});  // the table has checked it
     widget::common_from_data(props, node);
     bool& on = widget::data_value(node.ui, node.ui.child_id(node.key), widget::bool_prop(node.props, "on", false));
     props.on = on;
@@ -504,7 +506,12 @@ void declare_segmented(DataNode& node) { declare_choice(node, true); }
 }  // namespace
 
 void register_basic_kinds(KindTable& table) {
-    const PropSpec choices{"choices", PropType::Choices, 0, 0, "", "",
+    const PropSpec choices{"choices",
+                           PropType::Choices,
+                           0,
+                           0,
+                           "",
+                           "",
                            "The options: an id each, or {\"id\", \"name\", \"icon\", \"enabled\", \"reason\"}."};
     const PropSpec chosen{"value", PropType::String, 0, 0, "", "", "The id of the chosen option."};
     table.add(widget::widget_kind(
@@ -521,30 +528,28 @@ void register_basic_kinds(KindTable& table) {
     table.add(widget::widget_kind("heading", Role::Text, false,
                                   {{"text", PropType::Text, 0, 0, "", "", "What it says."}}, "The title of a part.",
                                   declare_heading));
-    table.add(widget::widget_kind(
-        "separator", Role::Separator, false,
-        {{"vertical", PropType::Bool, 0, 0, "", "false", "Between the items of a row."}}, "A thin line.",
-        declare_separator));
+    table.add(widget::widget_kind("separator", Role::Separator, false,
+                                  {{"vertical", PropType::Bool, 0, 0, "", "false", "Between the items of a row."}},
+                                  "A thin line.", declare_separator));
     table.add(widget::widget_kind(
         "button", Role::Button, false,
-        {{"icon", PropType::String, 0, 0, "", "", "The name of an icon before its name."},
+        {{"icon", PropType::Icon, 0, 0, "", "", "The name of an icon before its name."},
          {"style", PropType::Enum, 0, 0, "plain|primary|toggle|danger", "\"plain\"",
           "primary is for Play alone; toggle stays on; danger destroys something."},
          {"on", PropType::Bool, 0, 0, "", "false", "Of a toggle."},
-         {"compactable", PropType::Bool, 0, 0, "", "false",
-          "Only its icon when the user hides the names of buttons."}},
+         {"compactable", PropType::Bool, 0, 0, "", "false", "Only its icon when the user hides the names of buttons."},
+         {"shortcut", PropType::Shortcut, 0, 0, "", "", "Keys that press it, such as Mod+S."}},
         "A button, called by its \"name\".", declare_button));
     table.add(widget::widget_kind(
         "checkbox", Role::Checkbox, false,
         {{"value", PropType::Enum, 0, 0, "off|on|mixed", "\"off\"", "mixed: some of what it stands for are on."}},
         "A box that is on or off, called by its \"name\".", declare_checkbox));
-    table.add(widget::widget_kind("switch", Role::Toggle, false,
-                                  {{"value", PropType::Bool, 0, 0, "", "false", "On."}},
+    table.add(widget::widget_kind("switch", Role::Toggle, false, {{"value", PropType::Bool, 0, 0, "", "false", "On."}},
                                   "A switch, called by its \"name\".", declare_switch));
     table.add(widget::widget_kind("radioGroup", Role::Group, false, {choices, chosen},
                                   "One of several, one under the other.", declare_radio_group));
-    table.add(widget::widget_kind("segmented", Role::Group, false, {choices, chosen},
-                                  "One of several, side by side.", declare_segmented));
+    table.add(widget::widget_kind("segmented", Role::Group, false, {choices, chosen}, "One of several, side by side.",
+                                  declare_segmented));
 }
 
 }  // namespace fa::toolui

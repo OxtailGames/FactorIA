@@ -106,7 +106,7 @@ struct NodeDesc {
     Text text;   // drawn inside it
     TextLook look;
     bool enabled = true;
-    Text reason;  // why it is disabled: what a tooltip shows
+    Text reason;   // why it is disabled: what a tooltip shows
     Text tooltip;  // what a tooltip says about it (Ui::tooltip_of)
     Decor decor;   // how it is painted
     bool shown = true;
@@ -242,7 +242,9 @@ public:
     void pop_scope() {
         if (!scopes_.empty()) scopes_.pop_back();
     }
-    std::string_view scope() const { return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back()); }
+    std::string_view scope() const {
+        return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back());
+    }
     // Which way the open node lays out its children (Column while there is none).
     Direction direction() const;
     // While on, every node declared says it came from data (build_from_data).
@@ -374,7 +376,7 @@ private:
         bool keep = false;
         bool fromData = false, foreign = false;
         Rect lastRect;
-        Vec2 scroll;  // logical
+        Vec2 scroll;             // logical
         float textShift = 0.0f;  // of a text with a caret, pixels
         PlacedText placed;
         std::vector<Slot> slots;
@@ -395,7 +397,7 @@ private:
     void add_error(std::string path, std::string pointer, std::string message, std::string hint);
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
-    void lay_out();  // layout.cpp
+    void lay_out();       // layout.cpp
     void place_carets();  // the shift of the texts with a caret and the input method's rectangle
     std::uint8_t preview_of(std::string_view id) const;
     // input.cpp: around a build, and the pieces of the routing.

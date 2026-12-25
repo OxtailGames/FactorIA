@@ -230,8 +230,9 @@ std::vector<std::string> theme_problems(const Theme& theme) {
 Result<Theme> theme_from_json(const Json& json) {
     if (!json.is_object())
         return make_error("the theme is not an object", "write {\"base\": \"dark\", \"colors\": {}}");
-    constexpr std::array<std::string_view, 11> kKeys = {"base",  "name",      "colors",     "fonts",    "spaces", "sizes",
-                                                        "radii", "lineWidth", "focusWidth", "iconSize", "shadowBlur"};
+    constexpr std::array<std::string_view, 11> kKeys = {"base",       "name",     "colors",    "fonts",
+                                                        "spaces",     "sizes",    "radii",     "lineWidth",
+                                                        "focusWidth", "iconSize", "shadowBlur"};
     for (const auto& [key, value] : json.items())
         if (std::find(kKeys.begin(), kKeys.end(), std::string_view(key)) == kKeys.end())
             return unknown_key("", key, kKeys);

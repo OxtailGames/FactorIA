@@ -49,8 +49,11 @@ NodeDesc row_of(Space gap = Space::X8) {
 }
 
 void caption(Ui& ui, std::string_view key, const char* text, float width = kAuto, float height = kAuto) {
-    label(ui, key, {.text = literal_text(text), .dim = true, .font = FontStep::Small,
-                    .layout = {.width = width, .height = height}});
+    label(ui, key,
+          {.text = literal_text(text),
+           .dim = true,
+           .font = FontStep::Small,
+           .layout = {.width = width, .height = height}});
 }
 
 // A row of the grid: `declare` puts one widget, keyed "w", in each cell. `part` is what of it shows the state.
@@ -93,8 +96,13 @@ void grid(Ui& ui) {
     const auto pressable = [&](const char* key, const char* caption, const char* text, Icon icon, ButtonStyle style,
                                bool on) {
         states(ui, key, caption, [&, text, icon, style, on](const Cell& c) {
-            button(ui, "w", {.name = c.name(text), .icon = icon, .style = style, .on = on, .enabled = c.enabled(),
-                             .reason = c.reason()});
+            button(ui, "w",
+                   {.name = c.name(text),
+                    .icon = icon,
+                    .style = style,
+                    .on = on,
+                    .enabled = c.enabled(),
+                    .reason = c.reason()});
         });
     };
     pressable("button", "Button", "Save", Icon::Save, ButtonStyle::Plain, false);
@@ -107,40 +115,52 @@ void grid(Ui& ui) {
     for (const auto& [key, value] : boxes) {
         const CheckState state = value;
         states(ui, key, "Checkbox", [&, state](const Cell& c) {
-            checkbox(ui, "w", {.name = c.name("Visible"), .value = state, .enabled = c.enabled(),
-                               .reason = c.reason()});
+            checkbox(ui, "w",
+                     {.name = c.name("Visible"), .value = state, .enabled = c.enabled(), .reason = c.reason()});
         });
     }
     for (const bool on : {false, true}) {
         states(ui, on ? "switched" : "switch", "Switch", [&, on](const Cell& c) {
-            toggle_switch(ui, "w", {.name = c.name("Shadows"), .value = on, .enabled = c.enabled(),
-                                    .reason = c.reason()});
+            toggle_switch(ui, "w",
+                          {.name = c.name("Shadows"), .value = on, .enabled = c.enabled(), .reason = c.reason()});
         });
     }
     states(
         ui, "radio", "Radio",
         [&](const Cell& c) {
-            radio_group(ui, "w", {.name = literal_text("Space"), .choices = two(c, "World", "Local"), .value = "a",
-                                  .enabled = c.enabled(), .reason = c.reason()});
+            radio_group(ui, "w",
+                        {.name = literal_text("Space"),
+                         .choices = two(c, "World", "Local"),
+                         .value = "a",
+                         .enabled = c.enabled(),
+                         .reason = c.reason()});
         },
         "/b");
     states(
         ui, "segmented", "Segmented",
         [&](const Cell& c) {
-            segmented(ui, "w", {.name = literal_text("Tool"), .choices = two(c, "Move", "Turn"), .value = "a",
-                                .enabled = c.enabled(), .reason = c.reason()});
+            segmented(ui, "w",
+                      {.name = literal_text("Tool"),
+                       .choices = two(c, "Move", "Turn"),
+                       .value = "a",
+                       .enabled = c.enabled(),
+                       .reason = c.reason()});
         },
         "/b");
     const auto field = [&](const char* key, const char* caption, const char* value, bool search, bool password) {
         states(
             ui, key, caption,
             [&, value, search, password](const Cell& c) {
-                text_field(ui, "w", {.name = literal_text("Name"),
-                                     .value = c.column == kLong ? kTooLong : value,
-                                     .placeholder = literal_text(search ? "Search" : "Name"),
-                                     .error = c.column == kError ? literal_text("Already taken") : Text(),
-                                     .search = search, .password = password, .enabled = c.enabled(),
-                                     .reason = c.reason(), .layout = {.width = kCell}});
+                text_field(ui, "w",
+                           {.name = literal_text("Name"),
+                            .value = c.column == kLong ? kTooLong : value,
+                            .placeholder = literal_text(search ? "Search" : "Name"),
+                            .error = c.column == kError ? literal_text("Already taken") : Text(),
+                            .search = search,
+                            .password = password,
+                            .enabled = c.enabled(),
+                            .reason = c.reason(),
+                            .layout = {.width = kCell}});
             },
             "", true);
     };
@@ -161,11 +181,16 @@ void rows(Ui& ui) {
         if (key == "edge") ui.set_preview(ui.child_id(key) + "/handle", preview::kFocused);
         const bool off = key == "off";
         form_row(ui, key,
-                 {.name = literal_text(key == "long" ? kTooLong : "Speed"), .changed = key != "rest",
-                  .resettable = true, .enabled = !off, .reason = off ? literal_text("Locked") : Text()},
+                 {.name = literal_text(key == "long" ? kTooLong : "Speed"),
+                  .changed = key != "rest",
+                  .resettable = true,
+                  .enabled = !off,
+                  .reason = off ? literal_text("Locked") : Text()},
                  [&] {
-                     text_field(ui, "v", {.name = literal_text("Speed"), .value = "12.5",
-                                          .error = key == "error" ? literal_text("Above the limit of 10") : Text()});
+                     text_field(ui, "v",
+                                {.name = literal_text("Speed"),
+                                 .value = "12.5",
+                                 .error = key == "error" ? literal_text("Above the limit of 10") : Text()});
                  });
     }
     ui.close();
@@ -181,7 +206,9 @@ void sections(Ui& ui) {
         if (key == "focused") ui.set_preview(ui.child_id(key) + "/header", preview::kFocused);
         const bool off = key == "off";
         section(ui, key,
-                {.name = literal_text(off ? kTooLong : "Physics"), .defaultOpen = key == "open", .enabled = !off,
+                {.name = literal_text(off ? kTooLong : "Physics"),
+                 .defaultOpen = key == "open",
+                 .enabled = !off,
                  .reason = off ? literal_text("No body") : Text()},
                 [&] {
                     checkbox(ui, "a", {.name = literal_text("Gravity"), .value = CheckState::On});

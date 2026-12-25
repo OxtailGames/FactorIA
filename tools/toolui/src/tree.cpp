@@ -16,11 +16,10 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(Role::Count)> kRoleNames{
-    "none",       "window",    "group", "text",     "button",   "toggle",   "checkbox", "slider",
-    "textField",  "textArea",  "list",  "listItem", "tree",     "treeItem", "table",    "row",
-    "cell",       "tabList",   "tab",   "menu",     "menuItem", "comboBox", "dialog",   "tooltip",
-    "scrollArea", "separator", "image", "link",     "progress", "canvas",   "alert",
-    "radio",      "splitter"};
+    "none",     "window",   "group",    "text",     "button",   "toggle",  "checkbox",   "slider",    "textField",
+    "textArea", "list",     "listItem", "tree",     "treeItem", "table",   "row",        "cell",      "tabList",
+    "tab",      "menu",     "menuItem", "comboBox", "dialog",   "tooltip", "scrollArea", "separator", "image",
+    "link",     "progress", "canvas",   "alert",    "radio",    "splitter"};
 
 constexpr std::size_t kMaxErrorName = 512;  // bytes of a message shown in an error node
 
@@ -329,7 +328,8 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
             return add_node(retained_.find(path_)->first, entry, desc);
         }();
         const Node& n = nodes_[index];
-        bytes = n.text.size() + n.reason.size() + n.tooltip.size() + value_bytes(n.value, room, 0) + (n.name == n.text ? 0 : n.name.size());
+        bytes = n.text.size() + n.reason.size() + n.tooltip.size() + value_bytes(n.value, room, 0) +
+                (n.name == n.text ? 0 : n.name.size());
         if (bytes <= room) {
             textBytes_ += bytes;
             return index;
@@ -532,7 +532,8 @@ Vec2 text_origin(const Node& node, const Theme& theme, float scale) {
     const auto pad = [&](const std::optional<Space>& step) {
         return step ? float(px(theme.space(*step), scale)) : 0.0f;
     };
-    const float height = node.textLayout ? std::ceil(node.textLayout->height()) : std::ceil(theme.font(node.look.font) * scale * 1.2f);
+    const float height =
+        node.textLayout ? std::ceil(node.textLayout->height()) : std::ceil(theme.font(node.look.font) * scale * 1.2f);
     return {node.rect.x + pad(node.layout.paddingX) - node.textShift,
             node.rect.y + std::floor((node.rect.h - height) * 0.5f)};
 }
