@@ -187,8 +187,11 @@ TEST_CASE("xr anchors: what is saved is in the save data and is found again afte
     CHECK(state_of(e) == "none");
     CHECK(js(e, "game.xr.anchors.load('poster')").get<bool>());
     frames(e, 3);
-    CHECK(heard(e) == "anchorFound poster Poster, anchorSaved poster Poster");
+    CHECK(heard(e) == "anchorFound poster Poster");
     CHECK_AT(poster(e), 9, 1.5, -2);
+    CHECK(js(e, "game.xr.anchors.load('poster')").get<bool>());  // one that is here already is answered too
+    frames(e, 3);
+    CHECK(heard(e) == "anchorFound poster Poster");
 
     // Another room: the headset cannot place it. The save keeps it for when it can.
     call(e, "xr.stop");
@@ -203,6 +206,38 @@ TEST_CASE("xr anchors: what is saved is in the save data and is found again afte
     CHECK(js(e, "game.xr.anchors.saved().length").get<int>() == 1);
     js(e, "game.xr.anchors.remove('poster')");
     CHECK(js(e, "game.xr.anchors.saved().length").get<int>() == 0);
+}
+
+TEST_CASE("xr anchors: a game that asks twice hears twice, and removing what is not there is answered") {
+    AnchorGame game;
+    ANCHOR_INIT(e, game);
+    headset(e);
+    const auto ask = [&](const char* code) {
+        js(e, code);
+        frames(e, 3);
+        return heard(e);
+    };
+    CHECK(ask("game.xr.anchors.create('poster', {position: [9, 1.5, -2]})") == "anchorFound poster Poster");
+    CHECK(ask("game.xr.anchors.create('poster', {position: [8, 1.5, -2]})") == "anchorFound poster Poster");
+    CHECK(ask("game.xr.anchors.save('poster')") == "anchorSaved poster Poster");
+    CHECK(ask("game.xr.anchors.save('poster')") == "anchorSaved poster Poster");
+    CHECK(ask("game.xr.anchors.save('nobody')") == "anchorFailed nobody");
+    CHECK(ask("game.xr.anchors.save('nobody')") == "anchorFailed nobody");
+    CHECK(ask("game.xr.anchors.remove('nothing')") == "anchorRemoved nothing");
+    for (int i = 0; i < 62; ++i) js(e, "game.xr.anchors.create('a" + std::to_string(i) + "', {position: [0, 1, 0]})");
+    frames(e, 3);
+    heard(e);
+    REQUIRE(js(e, "game.xr.anchors.list().length").get<int>() == 64);
+    CHECK(ask("game.xr.anchors.create('more', {position: [0, 1, 0]})") == "anchorFailed more");
+    CHECK(js(e, "game.xr.anchors.list().length").get<int>() == 64);
+
+    // A headset that was not allowed them answers each time as well.
+    call(e, "xr.simulate", {{"permissions", {{"anchors", "refused"}}}});
+    frames(e, 3);
+    heard(e);
+    CHECK(ask("game.xr.anchors.create('late', {position: [0, 1, 0]})") == "anchorFailed late");
+    CHECK(ask("game.xr.anchors.create('late', {position: [0, 1, 0]})") == "anchorFailed late");
+    CHECK(ask("game.xr.anchors.remove('late')") == "anchorRemoved late");
 }
 
 TEST_CASE("xr anchors: a session that is lost loses them and removes nothing") {

@@ -465,6 +465,16 @@ TEST_CASE("webxr: anchors go to the page inside a frame and come back checked") 
         CHECK(session.anchors() == first);
     }
     CHECK(page.anchorAsks.back().empty());  // nothing asked since
+    // The page's answers that change nothing else come through too: a number on the anchor, or a reply.
+    page.anchorsSay = R"({"anchors": [{"name": "poster", "state": "tracked", "position": [0, 1, -2],
+                                      "rotation": [0, 0, 0, 1], "saved": "uuid-1", "answers": {"saved": 7}}],
+                          "replies": [{"number": 8, "name": "nothing", "removed": true}]})";
+    frame();
+    const auto answered = anchors::changes(first, session.anchors());
+    REQUIRE(answered.size() == 2);
+    CHECK(answered[0].kind == anchors::Change::Kind::Saved);
+    CHECK(answered[1].kind == anchors::Change::Kind::Removed);
+    CHECK(answered[1].name == "nothing");
     session.close();
     CHECK(!session.anchors());
 }

@@ -3368,7 +3368,7 @@
      "members": [
       {
        "sig": "create(name: string, pose: { position: Vec3Like; rotation?: Vec3Like }): void",
-       "doc": "Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows. It takes factoria.json \"xr\": {\"anchors\": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, \"Anchors\". Example: game.xr.anchors.create(\"poster\", { position: [0, 1.5, -2] });"
+       "doc": "Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows, also when it was there already (with 64 anchors a new name fails). It takes factoria.json \"xr\": {\"anchors\": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, \"Anchors\". Example: game.xr.anchors.create(\"poster\", { position: [0, 1.5, -2] });"
       },
       {
        "sig": "save(name: string): void",
@@ -3380,7 +3380,7 @@
       },
       {
        "sig": "remove(name: string): void",
-       "doc": "The headset and the save data forget it: anchorRemoved follows."
+       "doc": "The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here."
       },
       {
        "sig": "get(name: string): XrAnchor | null",

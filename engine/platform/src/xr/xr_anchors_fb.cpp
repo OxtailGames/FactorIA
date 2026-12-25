@@ -96,11 +96,21 @@ SessionAnchors::Entry* SessionAnchors::current(const std::string& name, std::uin
 }
 
 void SessionAnchors::say(const std::string& name, const std::string& error, bool failed) {
+    if (const anchors::Anchor* there = book_.find(name); there && failed) {
+        anchors::Anchor a = *there;
+        a.state = anchors::State::Failed;
+        book_.put(std::move(a));
+    }
+    book_.fail(name, error);
+}
+
+void SessionAnchors::not_found(const std::string& name) {
     const anchors::Anchor* there = book_.find(name);
-    anchors::Anchor a = there ? *there : anchors::Anchor{name, anchors::State::Failed, {}, {}, {}, {}};
-    a.error = error;
-    if (failed) a.state = anchors::State::Failed;
+    if (!there) return;
+    anchors::Anchor a = *there;
+    a.state = anchors::State::NotFound;
     book_.put(std::move(a));
+    book_.answer(name, anchors::Answer::NotFound);
 }
 
 void SessionAnchors::drop(const Runtime& rt, const std::string& name) {
@@ -124,7 +134,10 @@ void SessionAnchors::ask(const Runtime& rt, XrSession session, XrSpace base, XrT
             book_.erase(name);
             const Vec3 p = load ? Vec3{} : request.position;
             const Quat q = load ? Quat{} : request.orientation;
-            if (!book_.put({name, anchors::State::Pending, p, q, {}, {}})) return;  // the engine holds no more
+            if (!book_.put({name, anchors::State::Pending, p, q, {}, {}, {}})) {
+                book_.refuse(name, anchors::full_error());
+                return;
+            }
             entries_.push_back({name, XrSpace{}, {}, false, ++serial_});
             if (load) {
                 query(rt, session, {Step::Load, name, serial_, request.id, XrSpace{}, false});
@@ -164,7 +177,7 @@ void SessionAnchors::ask(const Runtime& rt, XrSession session, XrSpace base, XrT
                 }
             }
             drop(rt, name);
-            book_.erase(name);
+            book_.remove(name);
             return;
         }
     }
@@ -173,12 +186,15 @@ void SessionAnchors::ask(const Runtime& rt, XrSession session, XrSpace base, XrT
 void SessionAnchors::query(const Runtime& rt, XrSession session, Flight flight) {
     XrUuidEXT uuid{};
     const bool load = flight.step == Step::Load;
-    if (!from_hex(flight.id, uuid) || flights_.size() >= kMaxFlights) {
-        if (const anchors::Anchor* a = load ? book_.find(flight.name) : nullptr) {
-            anchors::Anchor lost = *a;
-            lost.state = anchors::State::NotFound;
-            book_.put(std::move(lost));
-        }
+    if (!from_hex(flight.id, uuid)) {
+        if (load) not_found(flight.name);
+        return;
+    }
+    if (flights_.size() >= kMaxFlights) {
+        if (load)
+            say(flight.name, "the headset is still busy with earlier anchor requests", true);
+        else
+            FA_WARN("xr", "a saved anchor was not erased: the headset is still busy with earlier requests");
         return;
     }
     XrSpaceUuidFilterInfoFB filter{};
@@ -194,7 +210,10 @@ void SessionAnchors::query(const Runtime& rt, XrSession session, Flight flight) 
     XrAsyncRequestIdFB id = 0;
     if (const XrResult r = query_(session, reinterpret_cast<const XrSpaceQueryInfoBaseHeaderFB*>(&info), &id);
         !succeeded(r)) {
-        if (load) say(flight.name, rt.failure("xrQuerySpacesFB", r).message, true);
+        if (load)
+            say(flight.name, rt.failure("xrQuerySpacesFB", r).message, true);
+        else
+            FA_WARN("xr", "{}", rt.failure("xrQuerySpacesFB", r).message);
     } else {
         flights_[id] = std::move(flight);
     }
@@ -208,8 +227,17 @@ void SessionAnchors::results(const Runtime& rt, XrSession session, XrAsyncReques
     list.type = XR_TYPE_SPACE_QUERY_RESULTS_FB;
     list.resultCapacityInput = 1;  // one uuid was asked for
     list.results = &result;
-    if (const XrResult r = retrieve_(session, request, &list); !succeeded(r) || list.resultCountOutput == 0) return;
     Flight& flight = found->second;
+    if (const XrResult r = retrieve_(session, request, &list); !succeeded(r)) {
+        // Not "not found": the anchor may well be there.
+        if (flight.step == Step::Load && current(flight.name, flight.serial))
+            say(flight.name, rt.failure("xrRetrieveSpaceQueryResultsFB", r).message, true);
+        else
+            FA_WARN("xr", "{}", rt.failure("xrRetrieveSpaceQueryResultsFB", r).message);
+        flights_.erase(found);
+        return;
+    }
+    if (list.resultCountOutput == 0) return;
     if (hex(result.uuid) != flight.id) {
         rt.api.xrDestroySpace(result.space);
         return;
@@ -270,13 +298,43 @@ void SessionAnchors::save(const Runtime& rt, XrSession session, const Entry& ent
 }
 
 void SessionAnchors::erase(const Runtime& rt, XrSession session, XrSpace space) {
+    // Erasing takes a storable space, and one the headset has just loaded is not that until it is told to be.
+    XrSpaceComponentStatusFB status{};
+    status.type = XR_TYPE_SPACE_COMPONENT_STATUS_FB;
+    const bool read = succeeded(status_(space, XR_SPACE_COMPONENT_TYPE_STORABLE_FB, &status));
+    if (read && status.enabled && !status.changePending) {
+        erase_now(rt, session, space);
+        return;
+    }
+    if (!read || !status.changePending) {
+        XrSpaceComponentStatusSetInfoFB info{};
+        info.type = XR_TYPE_SPACE_COMPONENT_STATUS_SET_INFO_FB;
+        info.componentType = XR_SPACE_COMPONENT_TYPE_STORABLE_FB;
+        info.enabled = 1;
+        info.timeout = kPatience;
+        XrAsyncRequestIdFB id = 0;
+        const XrResult r = setStatus_(space, &info, &id);
+        if (r == XR_ERROR_SPACE_COMPONENT_STATUS_ALREADY_SET_FB) {
+            erase_now(rt, session, space);
+            return;
+        }
+        if (!succeeded(r)) {
+            FA_WARN("xr", "a saved anchor was not erased: {}", rt.failure("xrSetSpaceComponentStatusFB", r).message);
+            rt.api.xrDestroySpace(space);
+            return;
+        }
+    }
+    erasing_.push_back(space);
+}
+
+void SessionAnchors::erase_now(const Runtime& rt, XrSession session, XrSpace space) {
     XrSpaceEraseInfoFB info{};
     info.type = XR_TYPE_SPACE_ERASE_INFO_FB;
     info.space = space;
     info.location = XR_SPACE_STORAGE_LOCATION_LOCAL_FB;
     XrAsyncRequestIdFB id = 0;
     if (const XrResult r = erase_(session, &info, &id); !succeeded(r)) {
-        FA_WARN("xr", "{}", rt.failure("xrEraseSpaceFB", r).message);
+        FA_WARN("xr", "a saved anchor was not erased: {}", rt.failure("xrEraseSpaceFB", r).message);
         rt.api.xrDestroySpace(space);
     } else {
         flights_[id] = {Step::Erase, {}, 0, {}, space, false};
@@ -308,7 +366,20 @@ void SessionAnchors::handle(const Runtime& rt, XrSession session, const XrEventD
         }
     } else if (buffer.type == XR_TYPE_EVENT_DATA_SPACE_SET_STATUS_COMPLETE_FB) {
         const auto event = event_of<XrEventDataSpaceSetStatusCompleteFB>(buffer);
-        if (!take(event.requestId, flight)) return;
+        const bool asked = take(event.requestId, flight);
+        const auto waiting = std::find(erasing_.begin(), erasing_.end(), event.space);
+        if (waiting != erasing_.end() && event.componentType == XR_SPACE_COMPONENT_TYPE_STORABLE_FB) {
+            erasing_.erase(waiting);
+            if (succeeded(event.result)) {
+                erase_now(rt, session, event.space);
+            } else {
+                FA_WARN("xr", "a saved anchor was not erased: {}",
+                        rt.failure("xrSetSpaceComponentStatusFB", event.result).message);
+                rt.api.xrDestroySpace(event.space);
+            }
+            return;
+        }
+        if (!asked) return;
         Entry* e = current(flight.name, flight.serial);
         if (!e) return;
         if (!succeeded(event.result))
@@ -333,22 +404,28 @@ void SessionAnchors::handle(const Runtime& rt, XrSession session, const XrEventD
             kept.saved = e->uuid;
             kept.error.clear();
             book_.put(std::move(kept));
+            book_.answer(e->name, anchors::Answer::Saved);
             if (!flight.id.empty() && flight.id != e->uuid)
                 query(rt, session, {Step::Forget, {}, 0, flight.id, XrSpace{}, false});
         }
     } else if (buffer.type == XR_TYPE_EVENT_DATA_SPACE_ERASE_COMPLETE_FB) {
         const auto event = event_of<XrEventDataSpaceEraseCompleteFB>(buffer);
-        if (take(event.requestId, flight) && flight.space != XrSpace{}) rt.api.xrDestroySpace(flight.space);
+        if (!take(event.requestId, flight) || flight.space == XrSpace{}) return;
+        if (!succeeded(event.result))
+            FA_WARN("xr", "a saved anchor was not erased: {}", rt.failure("xrEraseSpaceFB", event.result).message);
+        rt.api.xrDestroySpace(flight.space);
     } else if (buffer.type == XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB) {
         results(rt, session, event_of<XrEventDataSpaceQueryResultsAvailableFB>(buffer).requestId);
     } else if (buffer.type == XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB) {
         const auto event = event_of<XrEventDataSpaceQueryCompleteFB>(buffer);
-        if (!take(event.requestId, flight) || flight.step != Step::Load || flight.found) return;
-        const anchors::Anchor* a = current(flight.name, flight.serial) ? book_.find(flight.name) : nullptr;
-        if (!a) return;
-        anchors::Anchor none = *a;
-        none.state = anchors::State::NotFound;
-        book_.put(std::move(none));
+        if (!take(event.requestId, flight)) return;
+        if (flight.step == Step::Forget && !succeeded(event.result))
+            FA_WARN("xr", "a saved anchor was not erased: {}", rt.failure("xrQuerySpacesFB", event.result).message);
+        if (flight.step != Step::Load || flight.found || !current(flight.name, flight.serial)) return;
+        if (succeeded(event.result))
+            not_found(flight.name);
+        else
+            say(flight.name, rt.failure("xrQuerySpacesFB", event.result).message, true);
     }
 }
 
@@ -377,7 +454,10 @@ void SessionAnchors::update(const Runtime& rt, XrSession session, XrSpace base, 
         } else if (a.state == anchors::State::Tracked) {
             a.state = anchors::State::Lost;
         }
+        // Found once when it first has a place; a tracked one that comes back is told by its state.
+        const bool arrived = seen && there->state != anchors::State::Tracked && there->state != anchors::State::Lost;
         book_.put(std::move(a));
+        if (arrived) book_.answer(e.name, anchors::Answer::Found);
     }
 }
 
@@ -386,10 +466,12 @@ void SessionAnchors::destroy(const Runtime& rt) {
         if (e.space != XrSpace{}) rt.api.xrDestroySpace(e.space);
     for (const auto& [id, flight] : flights_)
         if (flight.space != XrSpace{}) rt.api.xrDestroySpace(flight.space);
+    for (const XrSpace space : erasing_) rt.api.xrDestroySpace(space);
+    erasing_.clear();
     entries_.clear();
     flights_.clear();
     asks_.clear();
-    book_ = anchors::Book{};
+    book_.reset();
     supported_ = false;
 }
 

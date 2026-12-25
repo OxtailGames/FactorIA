@@ -165,10 +165,14 @@ A request takes effect with the next frames; the answer is an event (and `game.x
 
 | Call | Answer |
 |---|---|
-| `create(name, {position, rotation?})` | `anchorFound`; an anchor of that name moves there |
+| `create(name, {position, rotation?})` | `anchorFound`; an anchor of that name moves there. `anchorFailed` for a new name when there are 64 already |
 | `save(name)` | `anchorSaved`, or `anchorFailed` when it is not tracked |
 | `load(name)` | returns false when the save data has no such anchor; else `anchorFound` or `anchorNotFound` |
-| `remove(name)` | `anchorRemoved`; the headset and the save data forget it |
+| `remove(name)` | `anchorRemoved`, also when there is no anchor of that name here; the headset and the save data forget it |
+
+Each request is answered, also one that changes nothing: saving again an anchor that has not moved, loading one that is
+here already, the same failure a second time. Only requests of one kind about one anchor made in the same frame may be
+answered once.
 
 `anchorLost` says the headset does not see where it is (the pose stays the last one), and `anchorFailed` carries `error`.
 Events give `{name, entity, error}`; `get(name)` and `list()` give `{name, state, position, rotation, saved, error,

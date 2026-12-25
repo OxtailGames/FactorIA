@@ -1001,6 +1001,79 @@ TEST_CASE("xr session: anchors as XR_FB_spatial_entity keeps them") {
         CHECK(of("door").state == State::NotFound);
         session.close();
     }
+    SUBCASE("every request is answered, with the events the simulated headset gives") {
+        fake.start(session, options);
+        frames(1);
+        anchors::SetPtr last;
+        const auto after = [&](Kind kind, const char* name, const std::string& id = {}) {
+            REQUIRE(ask(kind, name, id));
+            frames(4);
+            constexpr const char* kKinds[] = {"found", "lost", "saved", "notFound", "failed", "removed"};
+            std::string out;
+            for (const anchors::Change& c : anchors::changes(last, session.anchors())) {
+                if (!out.empty()) out += ", ";
+                out += std::string(kKinds[static_cast<std::size_t>(c.kind)]) + " " + c.name;
+            }
+            last = session.anchors();
+            return out;
+        };
+        CHECK(after(Kind::Create, "door") == "found door");
+        CHECK(after(Kind::Create, "door") == "found door");
+        CHECK(after(Kind::Save, "door") == "saved door");
+        CHECK(after(Kind::Save, "door") == "saved door");
+        const std::string id = of("door").saved;
+        CHECK(after(Kind::Load, "door", id) == "found door");
+        CHECK(after(Kind::Load, "lamp", std::string(32, '0')) == "notFound lamp");
+        CHECK(after(Kind::Load, "lamp", std::string(32, '0')) == "notFound lamp");
+        CHECK(after(Kind::Save, "lamp") == "failed lamp");
+        CHECK(after(Kind::Save, "lamp") == "failed lamp");
+        CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+        CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+        CHECK(after(Kind::Remove, "lamp") == "removed lamp");
+        for (std::size_t i = 1; i < anchors::kMaxAnchors; ++i)
+            REQUIRE(ask(Kind::Create, std::to_string(i).c_str()));
+        frames(3);
+        last = session.anchors();
+        REQUIRE(last->anchors.size() == anchors::kMaxAnchors);
+        CHECK(after(Kind::Create, "more") == "failed more");
+        CHECK(contains(last->replies.back().error, "already 64 anchors"));
+        CHECK(after(Kind::Load, "more", id) == "failed more");
+        CHECK(after(Kind::Save, "more") == "failed more");
+        CHECK(last->anchors.size() == anchors::kMaxAnchors);
+        session.close();
+    }
+    SUBCASE("a saved anchor loaded in this session is erased once it is storable") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        session.close();
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        REQUIRE(of("door").state == State::Tracked);
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("a query the headset fails is a failure, not an anchor that is not there") {
+        fake.start(session, options);
+        frames(1);
+        fake.runtime.set("anchorQueryFails", 1);
+        REQUIRE(ask(Kind::Load, "door", std::string(32, '0')));
+        frames(4);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "xrQuerySpacesFB"));
+        session.close();
+    }
     SUBCASE("a runtime that refuses says so on the anchor") {
         fake.start(session, options);
         frames(1);

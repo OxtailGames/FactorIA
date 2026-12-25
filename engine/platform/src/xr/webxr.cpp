@@ -584,9 +584,8 @@ private:
         if (text.empty() || text.size() > kMaxText) return;
         const Json said = Json::parse(text, nullptr, false);
         if (!said.is_object()) return;
-        const auto list = said.find("anchors");
-        if (list == said.end()) return;
-        const Result<anchors::SetPtr> read = anchors::from_json(*list, "/anchors");
+        if (!said.contains("anchors")) return;
+        const Result<anchors::SetPtr> read = anchors::from_json(said, "");
         if (read.ok()) anchors_ = read.value();
     }
 

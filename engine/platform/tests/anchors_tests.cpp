@@ -71,4 +71,90 @@ TEST_CASE("anchors: a book holds at most 64 and publishes the same set while not
     book.erase("0");
     CHECK(book.set() != full);
     CHECK(book.put(more));
+    book.reset();
+    CHECK(!book.set());
+}
+
+namespace {
+
+// What the game hears of the changes since it last looked, "found door, saved door".
+struct Heard {
+    SetPtr last;
+    std::string operator()(const SetPtr& next) {
+        constexpr const char* kKinds[] = {"found", "lost", "saved", "notFound", "failed", "removed"};
+        std::string out;
+        for (const Change& c : changes(last, next)) {
+            if (!out.empty()) out += ", ";
+            out += std::string(kKinds[static_cast<std::size_t>(c.kind)]) + " " + c.name;
+        }
+        last = next;
+        return out;
+    }
+};
+
+Request request(Request::Kind kind, const char* name, const std::string& id = {}) {
+    Request r;
+    r.kind = kind;
+    r.name = name;
+    r.id = id;
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("anchors: every request is answered, also one that changes nothing else") {
+    using Kind = Request::Kind;
+    Simulated headset;
+    Heard heard;
+    const auto after = [&](Kind kind, const char* name, const std::string& id = {}) {
+        headset.apply(request(kind, name, id));
+        return heard(headset.set());
+    };
+    CHECK(after(Kind::Create, "door") == "found door");
+    CHECK(after(Kind::Create, "door") == "found door");  // one that is tracked already
+    CHECK(after(Kind::Save, "door") == "saved door");
+    CHECK(after(Kind::Save, "door") == "saved door");  // not moved since
+    const std::string id = headset.set()->find("door")->saved;
+    CHECK(after(Kind::Load, "door", id) == "found door");  // loaded already: found, and saved says nothing
+    CHECK(after(Kind::Load, "lamp", "sim:nothing") == "notFound lamp");
+    CHECK(after(Kind::Load, "lamp", "sim:nothing") == "notFound lamp");
+    CHECK(after(Kind::Save, "lamp") == "failed lamp");
+    CHECK(after(Kind::Save, "lamp") == "failed lamp");  // the same refusal again
+    CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+    CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+    CHECK(after(Kind::Remove, "lamp") == "removed lamp");
+
+    for (std::size_t i = 1; i < kMaxAnchors; ++i) after(Kind::Create, std::to_string(i).c_str());
+    REQUIRE(headset.set()->anchors.size() == kMaxAnchors);
+    CHECK(after(Kind::Create, "more") == "failed more");
+    CHECK(headset.set()->replies.back().error.find("already 64 anchors") != std::string::npos);
+    CHECK(after(Kind::Create, "more") == "failed more");
+    CHECK(after(Kind::Load, "more", id) == "failed more");
+    CHECK(after(Kind::Save, "more") == "failed more");
+    CHECK(headset.set()->anchors.size() == kMaxAnchors);
+    CHECK_FALSE(headset.set()->find("more"));
+
+    // The answers are part of what a recording holds: read back, they are the same set.
+    auto read = anchors::from_json(to_json(headset.set()), "");
+    REQUIRE(read.ok());
+    CHECK(read.value()->anchors == headset.set()->anchors);
+    CHECK(read.value()->replies == headset.set()->replies);
+    CHECK(Heard{headset.set()}(read.value()).empty());
+
+    for (std::size_t i = 0; i < 2 * kMaxReplies; ++i) headset.apply(request(Kind::Remove, "nothing"));
+    CHECK(headset.set()->replies.size() == kMaxReplies);
+}
+
+TEST_CASE("anchors: a reply that is wrong is refused") {
+    const auto with = [](const Json& replies) {
+        return error_of(Json{{"anchors", Json::array()}, {"replies", replies}});
+    };
+    CHECK(with(Json::array({{{"number", 1}, {"name", "door"}, {"removed", true}}})).empty());
+    CHECK(with(Json(1)).find("/xr/anchors/replies") != std::string::npos);
+    CHECK(with(Json::array({1})).find("/replies/0") != std::string::npos);
+    CHECK(with(Json::array({{{"name", "door"}}})).find("/replies/0") != std::string::npos);
+    CHECK(with(Json::array({{{"number", 1e30}, {"name", "door"}}})).find("/replies/0") != std::string::npos);
+    Json many = Json::array();
+    for (std::size_t i = 0; i <= kMaxReplies; ++i) many.push_back({{"number", i + 1}, {"name", "door"}});
+    CHECK(with(many).find("at most 64") != std::string::npos);
 }

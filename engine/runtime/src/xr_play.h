@@ -131,7 +131,8 @@ private:
     u32 roomRecentred_ = 0;
     anchors::SetPtr anchorSource_, anchorShown_;  // as last seen, and recentred
     u32 anchorRecentred_ = 0;
-    anchors::Book refusedAnchors_;  // what a headset that keeps no anchors answers
+    // What a headset that keeps no anchors answers; its numbers are apart from those of the source's own book.
+    anchors::Book refusedAnchors_{0x80000000u};
     std::vector<anchors::Request> heldAnchors_;
     bool wantedRoom_ = false, wantedAnchors_ = false;  // the game has used it in this session
 };

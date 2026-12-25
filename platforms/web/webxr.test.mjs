@@ -485,3 +485,79 @@ test('anchors are made, followed, kept and loaded through the browser', async ()
     now = await run([ask('create', 'other')]);
     assert.deepEqual([now[0].state, now[0].error], ['failed', 'this browser cannot make anchors']);
 });
+
+test('every anchor request is answered, also one that changes nothing', async () => {
+    const world = makeWorld();
+    world.env.win.XRRigidTransform = class { constructor(position, orientation) { Object.assign(this, {position, orientation}); } };
+    await world.enter({optional: ['anchors']});
+    const handle = (at) => ({
+        anchorSpace: {pose: at}, delete() {},
+        requestPersistentHandle: () => Promise.resolve('uuid-1'),
+    });
+    Object.assign(world.session, {
+        enabledFeatures: ['anchors'],
+        restorePersistentAnchor: () => Promise.reject(new Error('unknown')),
+        deletePersistentAnchor: () => Promise.resolve(),
+    });
+    const tracked = new Set();
+    let asks = '', last = {anchors: []};
+    world.env['frame'] = (release) => {
+        if (release) return;
+        const said = world.page.anchors(asks);
+        asks = '';
+        if (said) last = JSON.parse(said);
+    };
+    const run = async (...ask) => {
+        asks = ask.length ? JSON.stringify(ask) : '';
+        for (let i = 0; i < 3; ++i) {
+            world.session.run({
+                ...xrFrame(), trackedAnchors: tracked, getPose: (space) => (space.pose ? {transform: space.pose} : null),
+                createAnchor: (at) => {
+                    const made = handle(transform(at.position.x, at.position.y, at.position.z));
+                    tracked.add(made);
+                    return Promise.resolve(made);
+                },
+            });
+            await tick();
+        }
+        return last;
+    };
+    const ask = (verb, name, more) => ({do: verb, name, position: [0, 1, -2], rotation: [0, 0, 0, 1], id: '', ...more});
+    const answers = (name) => last.anchors.find((a) => a.name === name).answers;
+
+    await run(ask('create', 'door'));
+    const made = answers('door').found;
+    assert.ok(made > 0);
+    await run(ask('create', 'door'));  // one that is tracked already
+    assert.ok(answers('door').found > made);
+    await run(ask('save', 'door'));
+    const saved = answers('door').saved;
+    await run(ask('save', 'door'));  // not moved since
+    assert.ok(answers('door').saved > saved);
+
+    await run(ask('load', 'lamp', {id: 'uuid-9'}));
+    const missing = answers('lamp').notFound;
+    await run(ask('load', 'lamp', {id: 'uuid-9'}));
+    assert.ok(answers('lamp').notFound > missing);
+    await run(ask('save', 'lamp'));
+    const failed = answers('lamp').failed;
+    await run(ask('save', 'lamp'));  // the same refusal again
+    assert.ok(answers('lamp').failed > failed);
+
+    await run(ask('remove', 'nothing'));
+    assert.deepEqual(last.replies.map((r) => [r.name, r.removed]), [['nothing', true]]);
+
+    for (let i = 2; i < 64; ++i) await run(ask('create', 'a' + i));
+    assert.equal(last.anchors.length, 64);
+    await run(ask('create', 'one more'));
+    await run(ask('load', 'one more', {id: 'uuid-1'}));
+    await run(ask('save', 'one more'));
+    assert.equal(last.anchors.length, 64);
+    assert.deepEqual(last.replies.slice(1).map((r) => [r.name, r.error]), [
+        ['one more', 'there are already 64 anchors: remove one (game.xr.anchors.remove)'],
+        ['one more', 'there are already 64 anchors: remove one (game.xr.anchors.remove)'],
+        ['one more', 'only a tracked anchor can be saved'],
+    ]);
+    const numbers = last.replies.map((r) => r.number);
+    assert.equal(new Set(numbers).size, numbers.length);
+});

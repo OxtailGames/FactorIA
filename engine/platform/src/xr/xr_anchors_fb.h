@@ -52,13 +52,16 @@ private:
     void query(const Runtime& rt, openxr::XrSession session, Flight flight);
     void results(const Runtime& rt, openxr::XrSession session, openxr::XrAsyncRequestIdFB request);
     void save(const Runtime& rt, openxr::XrSession session, const Entry& entry, std::string before);
+    // Owns `space` from here: makes it storable if it is not, erases what is kept of it and destroys it.
     void erase(const Runtime& rt, openxr::XrSession session, openxr::XrSpace space);
+    void erase_now(const Runtime& rt, openxr::XrSession session, openxr::XrSpace space);
     // True when the component is on now; else it was asked for (`then` follows) or the anchor failed.
     bool enable(const Runtime& rt, Entry& entry, openxr::XrSpaceComponentTypeFB component, Flight then);
     void drop(const Runtime& rt, const std::string& name);  // its space goes; what is saved stays
     Entry* current(const std::string& name, std::uint32_t serial);
     Entry* entry_of(const std::string& name);
     void say(const std::string& name, const std::string& error, bool failed);
+    void not_found(const std::string& name);
 
     openxr::PFN_xrCreateSpatialAnchorFB createAnchor_ = nullptr;
     openxr::PFN_xrGetSpaceComponentStatusFB status_ = nullptr;
@@ -72,6 +75,7 @@ private:
     std::vector<Entry> entries_;
     std::map<openxr::XrAsyncRequestIdFB, Flight> flights_;
     std::vector<anchors::Request> asks_;
+    std::vector<openxr::XrSpace> erasing_;  // to be erased once they are storable
     anchors::Book book_;
 };
 

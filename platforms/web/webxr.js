@@ -25,6 +25,7 @@ function faWebXr(env) {
     const HEAD_AT = 11, VIEWS_AT = HEAD_AT + POSE, SOURCES_AT = VIEWS_AT + 2 * VIEW;
     const SIZE = SOURCES_AT + SOURCES * SOURCE;
     const MAX_ANCHORS = 64;
+    const MAX_REPLIES = 64;
     const MAX_PIECES = 256, MAX_OUTLINE = 256, MAX_VERTICES = 65535, MAX_INDICES = 3 * 131072;
 
     const support = {'immersive-vr': 'unknown', 'immersive-ar': 'unknown'};
@@ -468,6 +469,16 @@ function faWebXr(env) {
         if (kept && mine.session.deletePersistentAnchor) mine.session.deletePersistentAnchor(kept).catch(() => {});
     }
 
+    // Every request is answered with a number that only grows, on the anchor or, where there is none, as a reply: what
+    // the engine reads then changes even when nothing else did.
+    let lastAnswer = 0;
+    const answer = (entry, what) => { entry.answers[what] = ++lastAnswer; };
+    function reply(mine, said) {
+        said['number'] = ++lastAnswer;
+        if (mine.replies.length >= MAX_REPLIES) mine.replies.shift();
+        mine.replies.push(said);
+    }
+
     // One thing the game asked. An answer that comes late, for an anchor that was replaced since, is dropped.
     function askAnchor(mine, f, r) {
         const name = r['name'], old = mine.anchors.get(name), kept = r['id'] || (old && old.saved) || '';
@@ -475,14 +486,21 @@ function faWebXr(env) {
         if (verb === 'remove') {
             forget(mine, old, kept);
             mine.anchors.delete(name);
+            reply(mine, {'name': name, 'removed': true});
             return;
         }
+        const full = !old && mine.anchors.size >= MAX_ANCHORS;
         if (verb === 'save') {
-            const entry = old || {state: 'failed', p: [0, 0, 0], q: [0, 0, 0, 1], saved: '', error: ''};
+            const unseen = 'only a tracked anchor can be saved';
+            if (full) {
+                reply(mine, {'name': name, 'error': unseen});
+                return;
+            }
+            const entry = old || {state: 'failed', p: [0, 0, 0], q: [0, 0, 0, 1], saved: '', error: '', answers: {}};
             if (!old) mine.anchors.set(name, entry);
+            const refuse = (why) => { entry.error = why; answer(entry, 'failed'); };
             if (entry.state !== 'tracked' || !entry.handle || !entry.handle.requestPersistentHandle) {
-                entry.error = entry.state === 'tracked' ? 'this browser cannot keep anchors for later'
-                                                        : 'only a tracked anchor can be saved';
+                refuse(entry.state === 'tracked' ? 'this browser cannot keep anchors for later' : unseen);
                 return;
             }
             entry.handle.requestPersistentHandle().then(
@@ -493,16 +511,29 @@ function faWebXr(env) {
                     }
                     entry.saved = String(uuid);
                     entry.error = '';
+                    answer(entry, 'saved');
                     if (kept && kept !== entry.saved) forget(mine, null, kept);
                 },
-                (e) => { entry.error = 'the browser did not keep the anchor: ' + text(e); });
+                (e) => refuse('the browser did not keep the anchor: ' + text(e)));
             return;
         }
-        if (!old && mine.anchors.size >= MAX_ANCHORS) return;
+        if (full) {
+            reply(mine, {'name': name,
+                'error': 'there are already ' + MAX_ANCHORS + ' anchors: remove one (game.xr.anchors.remove)'});
+            return;
+        }
         if (old) forget(mine, old, '');
-        const entry = {state: 'pending', p: r['position'], q: r['rotation'], saved: verb === 'load' ? r['id'] : '', error: ''};
+        const entry = {
+            state: 'pending', p: r['position'], q: r['rotation'], saved: verb === 'load' ? r['id'] : '', error: '',
+            answers: {},
+        };
         mine.anchors.set(name, entry);
-        const fail = (state, why) => { entry.state = state; entry.error = why; entry.saved = ''; };
+        const fail = (state, why) => {
+            entry.state = state;
+            entry.error = why;
+            entry.saved = '';
+            answer(entry, state);  // 'failed' or 'notFound'
+        };
         const can = verb === 'load' ? !!mine.session.restorePersistentAnchor : !!f.createAnchor;
         if (!can || !granted(mine.session, 'anchors')) {
             fail('failed', verb === 'load' ? 'this browser cannot load anchors' : 'this browser cannot make anchors');
@@ -532,12 +563,13 @@ function faWebXr(env) {
     }
 
     // Inside a frame: does what `asks` (JSON, "" for nothing) says, and tells the anchors when they are not as last
-    // told: {"anchors": [...]}, else "".
+    // told: {"anchors": [...], "replies"?: [...]}, else "".
     function anchors(asks) {
         const mine = now;
         const f = mine.current;
         if (!f || mine.phase !== 'running') return '';
         mine.anchors = mine.anchors || new Map();
+        mine.replies = mine.replies || [];
         if (asks) for (const r of JSON.parse(asks)) askAnchor(mine, f, r);
         const round = (n) => Math.round(n * 10000) / 10000;
         const list = [];
@@ -549,6 +581,7 @@ function faWebXr(env) {
                     const p = at.transform.position, q = at.transform.orientation;
                     a.p = [round(p.x), round(p.y), round(p.z)];
                     a.q = [round(q.x), round(q.y), round(q.z), round(q.w)];
+                    if (a.state !== 'tracked' && a.state !== 'lost') answer(a, 'found');
                     a.state = 'tracked';
                 } else if (a.state === 'tracked') {
                     a.state = 'lost';
@@ -557,9 +590,12 @@ function faWebXr(env) {
             const told = {'name': name, 'state': a.state, 'position': a.p, 'rotation': a.q};
             if (a.saved && a.state !== 'pending') told['saved'] = a.saved;
             if (a.error) told['error'] = a.error;
+            if (Object.keys(a.answers).length) told['answers'] = a.answers;
             list.push(told);
         }
-        const json = JSON.stringify({'anchors': list});
+        const all = {'anchors': list};
+        if (mine.replies.length) all['replies'] = mine.replies;
+        const json = JSON.stringify(all);
         if (json === (mine.anchorsSaid || '{"anchors":[]}')) return '';
         mine.anchorsSaid = json;
         return json;
