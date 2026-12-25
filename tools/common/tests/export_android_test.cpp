@@ -2050,8 +2050,10 @@ std::vector<std::string> lines_missing_in(const std::vector<std::string>& from, 
 }
 
 struct HeadsetExport {
-    std::string manifest, gradle, properties;
+    std::string manifest, gradle, properties;  // "\r\n" read as "\n": a Windows checkout has the templates with CRLF
     std::vector<std::string> warnings;
+    std::string folder;                         // the name of the output folder
+    bool armPlayer = false, x86Player = false;  // which prebuilt players the project took
 };
 
 HeadsetExport export_headset_game(const std::string& headset, const std::string& members) {
@@ -2063,8 +2065,14 @@ HeadsetExport export_headset_game(const std::string& headset, const std::string&
     REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
     CHECK(r->headset == (headset == "none" ? "" : headset));
     const stdfs::path root = r->outputDir;
-    return {testing::read_all(root / "app/src/main/AndroidManifest.xml"), testing::read_all(root / "app/build.gradle"),
-            testing::read_all(root / "gradle.properties"), r->warnings};
+    const stdfs::path libs = root / "app/src/main/jniLibs";
+    return {testing::read_text(root / "app/src/main/AndroidManifest.xml"),
+            testing::read_text(root / "app/build.gradle"),
+            testing::read_text(root / "gradle.properties"),
+            r->warnings,
+            root.filename().generic_string(),
+            stdfs::exists(libs / "arm64-v8a" / "libfactoria_player.so"),
+            stdfs::exists(libs / "x86_64" / "libfactoria_player.so")};
 }
 
 }  // namespace
@@ -2081,6 +2089,9 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
     CHECK(phone.gradle.find("minSdk 26") != std::string::npos);
     CHECK(phone.gradle.find("targetSdk 36") != std::string::npos);
     CHECK(phone.gradle.find("compileSdk 36") != std::string::npos);
+    CHECK(phone.folder == "space-dodge-android");
+    CHECK(phone.armPlayer);
+    CHECK(phone.x86Player);
 
     const std::vector<std::string> queries = {
         "<provider android:authorities=\"org.khronos.openxr.runtime_broker;org.khronos.openxr.system_runtime_broker\" "
@@ -2140,6 +2151,10 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
         CHECK(h.gradle.find("targetSdk 34") != std::string::npos);
         CHECK(h.gradle.find("compileSdk 36") != std::string::npos);
         CHECK(h.properties.find("factoria.compileSdk=36") != std::string::npos);
+        // Its own folder, so the phone's export of the same project keeps its APK; no x86_64 player.
+        CHECK(h.folder == "space-dodge-android-quest");
+        CHECK(h.armPlayer);
+        CHECK_FALSE(h.x86Player);
         // Where each new element lands.
         const std::size_t application = h.manifest.find("<application");
         CHECK(h.manifest.find("org.khronos.openxr.runtime_broker") < h.manifest.find("</queries>"));
@@ -2168,6 +2183,20 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
         CHECK(h.gradle.find("abiFilters 'arm64-v8a'\n") != std::string::npos);
         CHECK(h.gradle.find("minSdk 26") != std::string::npos);
         CHECK(h.gradle.find("targetSdk 36") != std::string::npos);
+        CHECK(h.folder == "space-dodge-android-pico");
+        CHECK_FALSE(h.x86Player);
+        CHECK_FALSE(any_contains(h.warnings, "xr/eyeGaze"));
+
+        const HeadsetExport gaze = export_headset_game("pico", R"("xr": {"start": "auto", "eyeGaze": true})");
+        CHECK(gaze.manifest.find("eye") == std::string::npos);
+        CHECK(any_contains(gaze.warnings, "factoria.json#/xr/eyeGaze"));
+    }
+    SUBCASE("a level factoria.json writes is kept, even the engine's default") {
+        const HeadsetExport h =
+            export_headset_game("quest", R"("xr": {"start": "auto"}, "export": {"android": {"targetSdk": 36}})");
+        CHECK(h.gradle.find("targetSdk 36") != std::string::npos);
+        CHECK(h.gradle.find("minSdk 32") != std::string::npos);
+        CHECK(any_contains(h.warnings, "factoria.json#/export/android/targetSdk: Meta's store takes"));
     }
     SUBCASE("androidxr") {
         const std::vector<std::string> xr = {
@@ -2186,6 +2215,8 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
         CHECK(joined({lines_missing_in(base, xml_lines(h.manifest))}) == joined({rewritten}));
         CHECK(h.manifest.find("headtracking") == std::string::npos);
         CHECK(h.gradle.find("abiFilters 'arm64-v8a', 'x86_64'") != std::string::npos);
+        CHECK(h.folder == "space-dodge-android-androidxr");
+        CHECK(h.x86Player);
         CHECK(h.manifest.find("PROPERTY_XR_ACTIVITY_START_MODE") > h.manifest.find("<application"));
         CHECK(h.manifest.find("PROPERTY_XR_ACTIVITY_START_MODE") < h.manifest.find("<activity"));
 
@@ -2204,11 +2235,26 @@ TEST_CASE("android export: the headset of factoria.json, the option that wins ov
     REQUIRE_MESSAGE(plan.ok(), (plan.ok() ? "" : plan.error().to_string()));
     CHECK(plan->headset == "quest");
     CHECK(plan->to_json()["headset"] == "quest");
+    CHECK(stdfs::path(plan->outputDir).filename().generic_string() == "space-dodge-android-quest");
 
     o.headset = "Pico";  // the option wins, and its case does not matter
     plan = plan_export(o);
     REQUIRE(plan.ok());
     CHECK(plan->headset == "pico");
+    CHECK(stdfs::path(plan->outputDir).filename().generic_string() == "space-dodge-android-pico");
+
+    // A live export of a headset keeps its manifest and adds what the link needs.
+    for (const char* abi : {"arm64-v8a", "x86_64"})
+        testing::write_all(stdfs::path(o.mobileDir) / "android" / "jniLibs" / abi / "libfactoria_player_dev.so",
+                           std::string("fake dev ") + abi);
+    o.live = true;
+    auto live = export_project(o);
+    REQUIRE_MESSAGE(live.ok(), (live.ok() ? "" : live.error().to_string()));
+    const std::string manifest = testing::read_text(stdfs::path(live->outputDir) / "app/src/main/AndroidManifest.xml");
+    CHECK(manifest.find("android.permission.INTERNET") != std::string::npos);
+    CHECK(manifest.find("org.khronos.openxr.permission.OPENXR_SYSTEM") != std::string::npos);
+    CHECK(manifest.find("pvr.app.type") != std::string::npos);
+    o.live = false;
 
     o.headset = "none";
     plan = plan_export(o);

@@ -23,14 +23,14 @@ void tell(Info& info, const std::string& problem) {
 std::string hertz(float rate) { return std::to_string(static_cast<long>(std::lround(rate))); }
 
 void refresh_rate(Runtime& rt, XrSession session, float wanted, Info& info) {
-    const bool enabled = std::find(rt.enabled.begin(), rt.enabled.end(), XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) !=
-                         rt.enabled.end();
+    const bool enabled =
+        std::find(rt.enabled.begin(), rt.enabled.end(), XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME) != rt.enabled.end();
     PFN_xrEnumerateDisplayRefreshRatesFB enumerate = nullptr;
     PFN_xrGetDisplayRefreshRateFB get = nullptr;
     PFN_xrRequestDisplayRefreshRateFB request = nullptr;
     if (enabled) {
-        enumerate = reinterpret_cast<PFN_xrEnumerateDisplayRefreshRatesFB>(
-            rt.lookup("xrEnumerateDisplayRefreshRatesFB"));
+        enumerate =
+            reinterpret_cast<PFN_xrEnumerateDisplayRefreshRatesFB>(rt.lookup("xrEnumerateDisplayRefreshRatesFB"));
         get = reinterpret_cast<PFN_xrGetDisplayRefreshRateFB>(rt.lookup("xrGetDisplayRefreshRateFB"));
         request = reinterpret_cast<PFN_xrRequestDisplayRefreshRateFB>(rt.lookup("xrRequestDisplayRefreshRateFB"));
     }
@@ -81,8 +81,7 @@ void level(Runtime& rt, XrSession session, XrPerfSettingsDomainEXT domain, const
     else
         return tell(info, std::string("there is no ") + what + " level '" + wanted + "'");
     PFN_xrPerfSettingsSetPerformanceLevelEXT set = nullptr;
-    if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME) !=
-        rt.enabled.end())
+    if (std::find(rt.enabled.begin(), rt.enabled.end(), XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME) != rt.enabled.end())
         set = reinterpret_cast<PFN_xrPerfSettingsSetPerformanceLevelEXT>(
             rt.lookup("xrPerfSettingsSetPerformanceLevelEXT"));
     if (!set)

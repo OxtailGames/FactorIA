@@ -1193,7 +1193,13 @@ Result<Plan> make_plan(const ExportOptions& requested, bool forExport = false, b
     const stdfs::path outParent = options.outDir.empty() ? p.dir / "build" / "export" : stdfs::path(options.outDir);
     plan.outParent = stdfs::weakly_canonical(stdfs::absolute(outParent, ec), ec);
     const std::string slug = slugify(p.name, '-').empty() ? "game" : slugify(p.name, '-');
-    plan.outRoot = plan.outParent / (slug + "-" + (plan.playable ? std::string("playable") : plan.platform));
+    std::string folder = plan.playable ? std::string("playable") : plan.platform;
+    // Each headset's app has a folder of its own: with one folder, an export would delete the app of the other.
+    if (folder == "android")
+        if (const std::string headset = export_detail::android_headset_of(options, p.settings.android);
+            std::find(android_headsets().begin(), android_headsets().end(), headset) != android_headsets().end())
+            folder += "-" + headset;
+    plan.outRoot = plan.outParent / (slug + "-" + folder);
     if (is_inside(p.dir, plan.outRoot) || plan.outRoot == p.dir)
         return err("export: output folder '" + generic(plan.outRoot) + "' would contain the project",
                    "choose another --out folder");
@@ -1986,7 +1992,8 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
         "engine is compiled from a source checkout, chosen by $FACTORIA_ENGINE_DIR or when factoria runs "
         "from a development build); with no players and no checkout the error says what to do. A failed "
         "Gradle build is an error that quotes what went wrong and where the log is "
-        "(<out>/<slug>-android/build.log); the Gradle project stays on disk. linux with `format` "
+        "(<out>/<slug>-android/build.log, <slug>-android-<headset>/build.log for a headset); the Gradle project stays "
+        "on disk. linux with `format` "
         "\"appimage\" also builds the whole game as one <out>/<slug>-linux/<slug>-x86_64.AppImage (reported "
         "as `artifact`; needs Linux x86_64 or WSL and the tools of `setup.install` component appimage; the "
         "folder export stays). web: <slug>-web/ holds index.html (the loading page), factoria_player.js and "

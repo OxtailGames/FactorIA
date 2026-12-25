@@ -11,7 +11,8 @@
 //                     app/src/main/assets/ plus assets_index.txt (the file list the engine VFS needs to enumerate files
 //                     inside an APK: one project-relative path per line). Unless the format is "gradle", the export then
 //                     runs the project's Gradle wrapper and leaves the finished app next to the project:
-//                     <out>/<slug>-android/<slug>[-debug].apk or .aab (ExportReport::artifact)
+//                     <out>/<slug>-android/<slug>[-debug].apk or .aab (ExportReport::artifact). A headset's app
+//                     (ExportOptions::headset) goes to <out>/<slug>-android-<headset>/ as <slug>-<headset>[-debug]
 //   ios             : <out>/<slug>-ios/{game/..., build_ios.sh, ...}  the script configures the Xcode project with
 //                     CMake (-DFA_GAME_PROJECT_DIR=game ...) using the same settings as the `ios` preset
 //   web             : <out>/<slug>-web/{index.html, favicon.png (from the icon), factoria_player.js, factoria_player.wasm, game.pak, FACTORIA_NOTICES.txt} and,

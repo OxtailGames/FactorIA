@@ -218,13 +218,16 @@ HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze) {
     return m;
 }
 
-HeadsetSdk headset_sdk(const std::string& headset, const AndroidExportSettings& s) {
+HeadsetSdk headset_sdk(const std::string& headset, const AndroidExportSettings& s, const Json& game) {
     HeadsetSdk sdk{s.minSdk, s.targetSdk};
     if (headset != "quest") return sdk;
-    const AndroidExportSettings defaults;
-    if (s.minSdk == defaults.minSdk) sdk.minSdk = 32;
-    if (s.targetSdk == defaults.targetSdk) sdk.targetSdk = 34;
-    sdk.minSdk = std::min(sdk.minSdk, sdk.targetSdk);
+    const auto written = [&](const char* pointer) {
+        return game.is_object() && game.contains(Json::json_pointer(pointer));
+    };
+    const bool minWritten = written("/export/android/minSdk");
+    // A written minSdk above the shop's level raises the target with it: an app cannot target less than it needs.
+    if (!written("/export/android/targetSdk")) sdk.targetSdk = std::max(34, minWritten ? s.minSdk : 0);
+    if (!minWritten) sdk.minSdk = std::min(32, sdk.targetSdk);
     return sdk;
 }
 
@@ -242,9 +245,9 @@ void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::stri
         if (a.targetSdk != s.targetSdk || a.minSdk != s.minSdk)
             warnings.push_back("This Quest build uses targetSdk " + std::to_string(a.targetSdk) + " and minSdk " +
                                std::to_string(a.minSdk) +
-                               ", what Meta's store asks, where the project keeps the default levels. Write "
-                               "export.android.targetSdk or minSdk with other values to choose them.");
-        if (a.targetSdk != 34)
+                               ", what Meta's store asks, in place of the engine's defaults. Write "
+                               "export.android.targetSdk and minSdk to choose them.");
+        if (a.targetSdk != 34 && !value("/export/android/targetSdk").is_null())
             warnings.push_back("factoria.json#/export/android/targetSdk: Meta's store takes immersive apps with "
                                "targetSdk 34, and this one has " +
                                std::to_string(a.targetSdk) + ". Set it to 34, or remove the key.");
@@ -258,6 +261,10 @@ void check_headset(const AndroidPlan& a, const Project& p, std::vector<std::stri
                                    ": Meta's store does not take " + s.permissions[i] + ". Remove it.");
         if (a.format == "aab")
             warnings.push_back("Meta's store takes an APK, not an Android App Bundle: export with --format apk.");
+    } else if (a.headset == "pico" && value("/xr/eyeGaze") == Json(true)) {
+        warnings.push_back("factoria.json#/xr/eyeGaze: this export writes no eye-tracking entry in a Pico app's "
+                           "manifest, so the headset may give no gaze. Test it on the headset, and leave the game "
+                           "playable without it.");
     } else if (a.headset == "androidxr" && a.targetSdk < 34) {
         warnings.push_back("factoria.json#/export/android/targetSdk: Google Play asks Android XR apps for targetSdk 34 "
                            "or higher, and this one has " +

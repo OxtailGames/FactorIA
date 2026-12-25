@@ -464,7 +464,7 @@ void android_tab(Editor& ed, PlatformSettings& ps, const SettingsProblems& probl
 
         form.row("Headset", "factoria.json: export.android.headset. The headset the app is made for: its manifest, "
                             "processors, SDK levels and the checks of its shop (docs/EXPORTING.md, Android headsets). "
-                            "The game starts the headset with xr.start \"auto\".");
+                            "For the game to start in the headset, factoria.json needs \"xr\": {\"start\": \"auto\"}.");
         const SettingsChoice* headset = find_choice(android_headsets_choices(), a.headset);
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
         if (ImGui::BeginCombo("##headset", headset ? headset->label : a.headset.c_str())) {

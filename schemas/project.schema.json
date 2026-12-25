@@ -2662,6 +2662,17 @@
               },
               "description": "Extra <uses-permission> entries of the manifest, for permissions the game's scripts or features need (the engine itself needs none). Default: none."
             },
+            "headset": {
+              "type": "string",
+              "enum": [
+                "none",
+                "quest",
+                "pico",
+                "androidxr"
+              ],
+              "default": "none",
+              "description": "The headset the app is made for: its manifest, processors, SDK levels and shop checks, and its own export folder (build/export/<game>-android-<headset>). none = phones and tablets. The --headset option wins over it. A quest build takes minSdk 32 and targetSdk 34 where those are not written (docs/EXPORTING.md, \"Android headsets\")."
+            },
             "vulkanPlayer": {
               "type": "boolean",
               "default": true,

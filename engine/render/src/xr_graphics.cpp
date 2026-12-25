@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -182,6 +183,8 @@ public:
 
     std::optional<XrLuid> adapter_luid() const override { return luid_; }
 
+    void set_first_size_scale(double scale) override { firstScale_ = scale; }
+
     void attach(Renderer* renderer) override {
         if (renderer_ && renderer_ != renderer) {
             destroy_images();
@@ -327,8 +330,13 @@ public:
         submitted_ = 0;
         failures_ = 0;
         stale_ = false;
-        return make_swapchains(std::min(side(views[0].recommendedImageRectWidth), maxWidth_),
-                               std::min(side(views[0].recommendedImageRectHeight), maxHeight_));
+        // Rounded as XrPlay::eye_size rounds the size the eyes are drawn at.
+        const auto first = [this, &side](std::uint32_t px, int most) {
+            const double scaled = std::round(static_cast<double>(std::min(px, 8192u)) * firstScale_);
+            return std::min(side(static_cast<std::uint32_t>(std::clamp(scaled, 1.0, 8192.0))), most);
+        };
+        return make_swapchains(first(views[0].recommendedImageRectWidth, maxWidth_),
+                               first(views[0].recommendedImageRectHeight, maxHeight_));
     }
 
     void layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
@@ -735,6 +743,7 @@ private:
     Format format_{};
     std::string gpuName_;
     int width_ = 0, height_ = 0, maxWidth_ = 0, maxHeight_ = 0;
+    double firstScale_ = 1.0;      // set_first_size_scale
     std::uint64_t submitted_ = 0;  // the eye pictures the images hold (EyePictures::serial)
     bool stale_ = false;           // the swapchains are remade before the next images
     int failures_ = 0;             // frames in a row whose images could not be had

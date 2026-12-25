@@ -293,7 +293,9 @@ of this is done by FactorIA.
 `publish.googleplay` uploads the release bundle with `fastlane supply --aab <aab> --track <track> --release_status
 <draft|completed> --package_name <id> --json_key <service account key>`. The bundle is the one `factoria export --platform
 android --format aab --release` writes (`build/export/<game-slug>-android/<game-slug>.aab`), or `artifact`. It runs on any
-computer that has fastlane.
+computer that has fastlane. With `export.android.headset` `androidxr` in `factoria.json` it looks for the Android XR app's
+bundle instead, `build/export/<game-slug>-android-androidxr/<game-slug>-androidxr.aab`
+([Android headsets](../EXPORTING.md#android-headsets)).
 
 - **A debug-signed bundle is refused.** Google Play rejects it, so `publish.googleplay` fails before anything is sent when
   the file is a `-debug.aab`, or when `export.android.signing.keystore` is not set in `factoria.json` (the release export

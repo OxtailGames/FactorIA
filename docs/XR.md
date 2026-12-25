@@ -401,7 +401,7 @@ simulated runtime. If you have one of these headsets, what happens on it is what
 4. Install and watch the log. The export prints both commands with their full paths:
 
    ```bash
-   adb install -r build/export/<game>-android/<game>-quest-debug.apk
+   adb install -r build/export/<game>-android-quest/<game>-quest-debug.apk
    adb logcat -s factoria
    ```
 
@@ -411,7 +411,8 @@ simulated runtime. If you have one of these headsets, what happens on it is what
 
 What happens inside: the app asks the headset's runtime broker for the runtime, draws with Vulkan (OpenGL ES where
 Vulkan cannot start), and paces its frames by the headset instead of the screen. The same game exported without
-`--headset` is the phone app it was: the two are different apps of one project, each with its own export.
+`--headset` is the phone app it was: each export has its own folder, and both have the same application id and version
+code ([Exporting](EXPORTING.md#android-headsets)).
 
 ### Sending what happened
 

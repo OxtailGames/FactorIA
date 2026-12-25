@@ -50,6 +50,7 @@ struct Game {
         macosBuild;  // "id" of factoria.json (the bundle id and the Android package), the iOS and macOS CFBundleVersion
     int androidVersionCode = 0;
     bool androidKeystore = false;  // export.android.signing.keystore is set: a release bundle is signed with it
+    std::string androidHeadset;    // export.android.headset ("" = phones): it names the export's folder and bundle
     PublishSettings settings;
     std::vector<std::string> warnings;
 };
@@ -85,6 +86,7 @@ Result<Game> load_game(const std::string& projectDir, const std::string& store) 
         g.macosBuild = exp.settings.macos_build_number();
         g.androidVersionCode = exp.settings.android_version_code();
         g.androidKeystore = !exp.settings.android.signing.keystore.empty();
+        g.androidHeadset = exp.settings.android.headset;
     }
 
     PublishSettingsParse settings = parse_publish_settings(*parsed);
@@ -257,14 +259,30 @@ Result<stdfs::path> find_mobile_artifact(const Store& store, const Game& g, cons
                        "docs/EXPORTING.md, \"App Store Connect\"), save it as " +
                            generic(outParent / (g.slug + ext)) + ", or pass `artifact` with its path.");
     } else {
-        file = outParent / (g.slug + "-android") / (g.slug + ext);
-        if (!is_file(file) && is_file(outParent / (g.slug + "-android") / (g.slug + "-debug" + ext)))
-            file = outParent / (g.slug + "-android") / (g.slug + "-debug" + ext);
-        if (!is_file(file))
-            return err(who + "there is no bundle to upload: " + generic(file) + " does not exist",
-                       "Build the release bundle first: factoria export --platform android --format aab --release "
-                       "(project.export {\"platform\":\"android\",\"format\":\"aab\",\"release\":true}), "
-                       "which writes it there. Or pass `artifact` with the path of another .aab.");
+        // Google Play takes two apps of a project: the phone's and Android XR's (export_android.cpp names them). The
+        // one export.android.headset makes by default is the one looked for; Quest and Pico have other shops.
+        const bool xr = g.androidHeadset == "androidxr";
+        const auto bundle = [&](const std::string& suffix) {
+            return outParent / (g.slug + "-android" + suffix) / (g.slug + suffix + ext);
+        };
+        const std::string suffix = xr ? "-androidxr" : "";
+        file = bundle(suffix);
+        const stdfs::path debug = outParent / (g.slug + "-android" + suffix) / (g.slug + suffix + "-debug" + ext);
+        if (!is_file(file) && is_file(debug)) file = debug;
+        if (!is_file(file)) {
+            const bool otherShop = g.androidHeadset == "quest" || g.androidHeadset == "pico";
+            const std::string flag = otherShop ? " --headset none" : "";
+            const std::string argument = otherShop ? ",\"headset\":\"none\"" : "";
+            std::string hint = "Build the release bundle first: factoria export --platform android --format aab "
+                               "--release" +
+                               flag + " (project.export {\"platform\":\"android\",\"format\":\"aab\",\"release\":true" +
+                               argument +
+                               "}), which writes it there. Or pass `artifact` with the path of another .aab.";
+            if (const stdfs::path other = bundle(xr ? "" : "-androidxr"); is_file(other))
+                hint += std::string(" The ") + (xr ? "phone's" : "Android XR") + " bundle exists: pass `artifact` " +
+                        generic(other) + " to upload that one.";
+            return err(who + "there is no bundle to upload: " + generic(file) + " does not exist", hint);
+        }
     }
     if (file.extension() != ext) {
         const bool apk = file.extension() == ".apk";
@@ -677,7 +695,8 @@ CommandInfo store_command(const std::string& store) {
                   "Connect > Export); `factoria export --platform ios` only writes the Xcode project."
                 : "The .aab to upload, relative to the project. Default: "
                   "build/export/<game-slug>-android/<game-slug>.aab, which `factoria export --platform android "
-                  "--format aab --release` writes.";
+                  "--format aab --release` writes; with export.android.headset 'androidxr', "
+                  "build/export/<game-slug>-android-androidxr/<game-slug>-androidxr.aab.";
         props = replace_all(props, "@ARTIFACT@", doc);
         props = replace_all(
             props, "@PLATFORMS@",
@@ -796,7 +815,8 @@ CommandInfo store_command(const std::string& store) {
             "Runs `fastlane supply --aab <aab> --track <track> --release_status <draft|completed> "
             "--package_name <id of factoria.json> --json_key <service account key>` on the bundle `factoria "
             "export --platform android --format aab --release` writes "
-            "(build/export/<game-slug>-android/<game-slug>.aab), or on `artifact`. A bundle signed with the "
+            "(build/export/<game-slug>-android/<game-slug>.aab; for export.android.headset \"androidxr\", "
+            "<game-slug>-android-androidxr/<game-slug>-androidxr.aab), or on `artifact`. A bundle signed with the "
             "debug key (no export.android.signing keystore, or a -debug.aab) is refused: Google Play rejects "
             "it. Needs: id (the package name), optionally factoria.json publish.googleplay {track (default "
             "internal), releaseStatus (draft, the default, or completed), changelogs: {\"en-US\": "

@@ -1016,6 +1016,7 @@ Result<void> Engine::Impl::xr_start() {
     if (renderer && xrImagesApi) {
         if (!xrGraphics) xrGraphics = render::make_xr_graphics(*xrImagesApi);
         xrGraphics->attach(renderer.get());
+        xrGraphics->set_first_size_scale(project.xr.renderScale);
         options.graphics = xrGraphics;
         options.prepared = std::move(xrPrepared);
     }

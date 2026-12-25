@@ -506,6 +506,23 @@ TEST_CASE(
 #endif
 }
 
+TEST_CASE("export --headset: the headset's app in its own folder, and a typo teaches") {
+    PathsFixture f;
+    for (const char* abi : {"arm64-v8a", "x86_64"})
+        PathsFixture::write(f.root / "mobile" / "android" / "jniLibs" / abi / "libfactoria_player.so", "fake player");
+    auto typo = run({"export", f.project.string(), "--platform", "android", "--headset", "quset"});
+    CHECK(typo.code == 2);
+    CHECK(typo.err.find("Unknown headset 'quset'") != std::string::npos);
+    CHECK(typo.err.find("quest") != std::string::npos);  // did you mean
+
+    auto r = run({"export", f.project.string(), "--platform", "android", "--format", "gradle", "--headset", "Quest",
+                  "--mobile-dir", (f.root / "mobile").string(), "--out", (f.root / "out").string(), "--json"});
+    REQUIRE_MESSAGE(r.code == 0, (r.out + r.err));
+    const fa::Json j = fa::Json::parse(r.out, nullptr, false);
+    REQUIRE_MESSAGE(j.is_object(), r.out);
+    CHECK(r.out.find("-android-quest") != std::string::npos);
+}
+
 TEST_CASE("run output options are relative to the current directory and the report prints the absolute path") {
     PathsFixture f;
     auto r = run({"run", f.project.string(), "--headless", "--frames", "3", "--state-out", "out/state.json", "--json"});

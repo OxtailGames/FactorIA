@@ -235,6 +235,11 @@ void choose_cmake(const ExportOptions& o, AndroidPlan& a) {
 
 }  // namespace
 
+std::string android_headset_of(const ExportOptions& o, const AndroidExportSettings& s) {
+    const std::string headset = o.headset.empty() ? s.headset : lower(o.headset);
+    return headset == "none" ? std::string() : headset;
+}
+
 Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const stdfs::path& outRoot,
                                  std::vector<std::string>& warnings, bool decodeIcons) {
     AndroidPlan a;
@@ -243,12 +248,11 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
     a.live = o.live;
 
     // ---- headset ----
-    a.headset = o.headset.empty() ? s.headset : lower(o.headset);
-    if (a.headset == "none") a.headset.clear();
+    a.headset = android_headset_of(o, s);
     if (!a.headset.empty() &&
         std::find(android_headsets().begin(), android_headsets().end(), a.headset) == android_headsets().end())
         return err("export: unknown headset '" + o.headset + "'", did_you_mean(a.headset, android_headsets()));
-    const HeadsetSdk sdk = headset_sdk(a.headset, s);
+    const HeadsetSdk sdk = headset_sdk(a.headset, s, project_json(p));
     a.minSdk = sdk.minSdk;
     a.targetSdk = sdk.targetSdk;
     a.compileSdk = std::max(s.targetSdk, sdk.targetSdk);
@@ -672,7 +676,9 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     if (protection.active()) {
         // One game.pak, stored uncompressed in the APK (noCompress "pak" in app/build.gradle): the player maps it from the
         // APK's file. No loose game files and no assets_index.txt: the pack lists itself.
-        const stdfs::path mapFile = outRoot.parent_path() / (slug_of(p) + "-android.scriptmap.json");
+        // Named after the output folder, so the phone's export and a headset's keep one map each.
+        stdfs::path mapFile = outRoot;
+        mapFile += ".scriptmap.json";
         // The certificate Gradle will sign the APK with goes into the pack, under its signature (a pack that is not signed
         // would be as easy to edit as the player: nothing is recorded then).
         if (protection.sign) {
@@ -950,8 +956,9 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
         const std::uintmax_t size = stdfs::file_size(a.artifact, ec);
         if (!ec && size > kLimit)
             report.warnings.push_back("The APK has " + std::to_string(size / 1000000u) +
-                                      " MB and Meta's store takes less than 1 GB: ship less, or compress the textures "
-                                      "and the audio (export.textures, export.audio).");
+                                      " MB and Meta's store takes less than 1 GB: ship less, or set import settings in "
+                                      "assets.json that make files smaller (textures: \"compression\": \"etc1s\"; WAV "
+                                      "audio: \"convert\": \"qoa\").");
     }
 
     const std::string artifact = quote_path(generic(a.artifact));
