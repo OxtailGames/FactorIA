@@ -269,6 +269,7 @@ void send_rig(Node& node, std::uint64_t epoch, std::uint64_t seq, std::uint32_t 
     out.varuint(seq);
     out.varuint(netId);
     out.flag(true);  // the headset is on
+    out.varuint(0);  // from the world
     for (const float v : {at.x, at.y, at.z}) out.f64(v);
     write_rig_rotation(out, Quat{});
     write_rig_parts(out, XrRigPose{});
@@ -1078,4 +1079,47 @@ TEST_CASE("net xr: what a client puts on its own belt goes with it, without wait
     game.step(60);
     CHECK(client.where("guest").z != doctest::Approx(0));
     CHECK(differ(client, server, "ball") < 0.05f);
+}
+
+TEST_CASE("net xr: a rig on something that moves is told from there, and nothing of the ride counts against it") {
+    // The rig sits under a part of the lift that has no Networked of its own.
+    Pair game("{}", {}, false, false,
+              R"(,{"id":"lift","components":{"Transform":{},
+                  "Networked":{"fields":["Transform.position"],"relevance":"always"}},
+                  "children":[{"id":"seat","components":{"Transform":{"position":[0,1,0]}}}]})");
+    Node& server = *game.server;
+    Node& client = *game.client;
+    server.world().set_parent(server.find("guest"), server.find("seat"), true);
+    game.step(30);
+    REQUIRE(client.world().parent(client.find("guest")) == client.find("seat"));
+    const auto on_it = [](Node& node) {
+        return std::as_const(node.world()).get<Transform>(node.find("guest"))->position;
+    };
+    CHECK(apart(on_it(client), {0, -1, 0}) < 0.02f);
+    // 30 m/s: more than rigMaxSpeed, and the client is shown it a while late.
+    const auto ride = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            server.world().get<Transform>(server.find("lift"))->position.x += 0.5f;
+            game.step();
+        }
+    };
+    give_legs(client);
+    ride(120);
+    stick(client, 1);
+    ride(60);
+    stick(client, 0);
+    ride(120);
+    CHECK(apart(on_it(client), {0, -1, 0}) > 0.5f);  // it walked
+    CHECK(apart(on_it(server), on_it(client)) < 0.02f);
+
+    // Put under nothing by its own game only: what it says is not taken until the two agree again.
+    const Vec3 kept = on_it(server);
+    client.world().set_parent(client.find("guest"), kNullEntity, true);
+    client.world().get<Transform>(client.find("guest"))->position.z += 2;
+    ride(30);
+    CHECK(apart(on_it(server), kept) < 0.02f);
+    client.world().set_parent(client.find("guest"), client.find("seat"), false);
+    client.world().get<Transform>(client.find("guest"))->position = kept + Vec3{1, 0, 0};
+    ride(30);
+    CHECK(apart(on_it(server), kept + Vec3{1, 0, 0}) < 0.02f);
 }

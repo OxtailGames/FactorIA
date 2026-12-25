@@ -218,6 +218,12 @@ interpolate them like any networked `Transform`. A player who joins late is told
   said before. A script that moves it in every step carries the player, whose head and hands go on being heard. On a
   rig with `predict`, only a jump of more than a metre in one step counts, since the server's smaller moves are the twin
   of the player's own; `predict` changes nothing else for a rig.
+- A rig under another entity (a seat in a vehicle, a lift) is told, checked and written from its nearest ancestor with
+  `Networked`, in that one's turn: the ride does not count against `rigMaxSpeed`, and the others see the player on it
+  wherever they have it. The server's game is what parents a rig (`setParent` in a server script); a pose from under
+  another parent than the server has it under is not taken, and not held against the player, until the two agree. An
+  ancestor without `Networked` cannot be named: a rig with no other is told in world coordinates, which is right while
+  its ancestors stand still. One that moves carries nobody there, so give it a `Networked`.
 - A headset taken off stops the hands being tracked (`XRTracked.whenLost`), and the rig stays where it is.
 - Not sent: buttons, sticks, triggers, fingers (a hand of capsules shows as open) and the gaze's direction, unless an
   `XRTracked` follows the gaze. What the others should see of them goes in script fields.

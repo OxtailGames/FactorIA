@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 #include "engine_impl.h"
@@ -36,6 +37,35 @@ bool same_vec(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y &&
 double between(const DVec3& a, const DVec3& b) {
     const double x = a.x - b.x, y = a.y - b.y, z = a.z - b.z;
     return std::sqrt(x * x + y * y + z * z);
+}
+
+// What a rig's pose is told in: the nearest ancestor that every machine knows by its net id; null: the world.
+Entity space_of(const World& world, Entity rig) {
+    for (Entity p = world.parent(rig); p != kNullEntity; p = world.parent(p))
+        if (const Networked* n = world.get<Networked>(p); n && n->netId != 0) return p;
+    return kNullEntity;
+}
+
+std::uint32_t space_id(const World& world, Entity space) {
+    return space == kNullEntity ? 0u : world.get<Networked>(space)->netId;
+}
+
+// Where `e` is from `space`, in its turn and in metres (its scale does not count); absolute without one.
+std::pair<DVec3, Quat> pose_in(const World& world, Entity e, Entity space) {
+    const Vec3 at = world.world_position(e);
+    const Quat rotation = xrkit::world_rotation(world, e);
+    if (space == kNullEntity) return {world.to_absolute(at), rotation};
+    const Quat back = xrkit::world_rotation(world, space).conjugate();
+    const Vec3 off = back.rotate(at - world.world_position(space));
+    return {DVec3{off.x, off.y, off.z}, normalize(back * rotation)};
+}
+
+void set_pose_in(World& world, Entity e, Entity space, const DVec3& at, Quat rotation) {
+    if (space == kNullEntity) return xrkit::set_world_pose(world, e, world.to_local(at), rotation);
+    const Quat frame = xrkit::world_rotation(world, space);
+    const Vec3 off{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+    xrkit::set_world_pose(world, e, std::as_const(world).world_position(space) + frame.rotate(off),
+                          normalize(frame * rotation));
 }
 
 void write_at(BitWriter& out, const DVec3& at) {
@@ -127,8 +157,9 @@ bool NetRig::rig_of(Entity e, std::uint32_t owner) const {
 
 void NetRig::rebase(ServerRig& rig) {
     const World& world = s_.world();
-    rig.at = world.to_absolute(world.world_position(rig.e));
-    rig.rotation = xrkit::world_rotation(world, rig.e);
+    const Entity space = space_of(world, rig.e);
+    rig.space = space_id(world, space);
+    std::tie(rig.at, rig.rotation) = pose_in(world, rig.e, space);
     rig.written = *world.get<Transform>(rig.e);
 }
 
@@ -151,7 +182,9 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
     DVec3 at;
     Quat rotation;
     XrRigPose parts;
+    std::uint32_t space = 0;  // the net id of what the pose is from; 0: the world
     if (on) {
+        space = static_cast<std::uint32_t>(in.count(0xffffffffu));
         if (!read_at(in, at)) return false;
         rotation = read_rig_rotation(in);
         read_rig_parts(in, parts);
@@ -206,7 +239,8 @@ bool NetRig::on_rig(Peer& peer, BitReader& in) {
             if ((parts.known & (1u << i)) != 0 &&
                 !(length(parts.position[static_cast<std::size_t>(i)]) <= options.rigMaxReach))
                 refused = "the head or a hand is too far from the origin";
-    if (stale) {
+    // Nor is a pose from another parent than the server has it under: one of the two has not caught up.
+    if (stale || space != rig.space) {
         if (refused) return true;
         rig.parts = parts;
         rig.fresh = true;
@@ -252,10 +286,13 @@ void NetRig::before_step() {
         }
         const Transform& now = *read.get<Transform>(rig.e);
         const bool predicted = read.get<Networked>(rig.e)->predict;
-        // Moved by something here since it was last written: a server script places it, and that wins.
+        // Moved or given another parent by something here since it was last written: a server script places it, and
+        // that wins.
         const bool placed =
-            predicted ? length(now.position - rig.written.position) > kRigPredictedJump
-                      : !same_vec(now.position, rig.written.position) || !same_vec(now.rotation, rig.written.rotation);
+            space_id(read, space_of(read, rig.e)) != rig.space ||
+            (predicted
+                 ? length(now.position - rig.written.position) > kRigPredictedJump
+                 : !same_vec(now.position, rig.written.position) || !same_vec(now.rotation, rig.written.rotation));
         // With the headset off too: what its player says when it is back on is measured from there.
         if (placed) {
             rebase(rig);
@@ -264,7 +301,7 @@ void NetRig::before_step() {
         }
         if (rig.fresh) {
             rig.fresh = false;
-            if (!rig.off) xrkit::set_world_pose(world, rig.e, world.to_local(rig.at), rig.rotation);
+            if (!rig.off) set_pose_in(world, rig.e, space_of(read, rig.e), rig.at, rig.rotation);
             xr_write_rig(world, rig.e, rig.parts);
             rig.news = true;
         }
@@ -304,8 +341,11 @@ void NetRig::send() {
                 out.varuint(s_.server->generation);
                 out.varuint(netId);
                 out.varuint(rig.epoch);
-                write_at(out, world.to_absolute(world.world_position(rig.e)));
-                write_rig_rotation(out, xrkit::world_rotation(world, rig.e));
+                const Entity space = space_of(read, rig.e);
+                const auto [at, rotation] = pose_in(read, rig.e, space);
+                out.varuint(space_id(read, space));
+                write_at(out, at);
+                write_rig_rotation(out, rotation);
                 if (!s_.send(s_.links[peer->second.link], peer->second.remote, out, Delivery::ReliableOrdered,
                              kWorldChannel))
                     peer->second.stuck = true;
@@ -409,8 +449,11 @@ void NetRig::after_step() {
     if (!tracking.head.orientationValid) parts.known = static_cast<std::uint16_t>(parts.known & ~1u);
     BitWriter out;
     begin(out, netId_, true);
-    write_at(out, world.to_absolute(world.world_position(origin)));
-    write_rig_rotation(out, xrkit::world_rotation(world, origin));
+    const Entity space = space_of(read, origin);
+    const auto [at, rotation] = pose_in(read, origin, space);
+    out.varuint(space_id(read, space));
+    write_at(out, at);
+    write_rig_rotation(out, rotation);
     write_rig_parts(out, parts);
     s_.send(s_.links.front(), c.server, out, Delivery::Unreliable, kStateChannel);
 }
@@ -419,6 +462,7 @@ bool NetRig::on_place(BitReader& in) {
     const auto generation = static_cast<std::uint32_t>(in.varuint());
     const auto netId = static_cast<std::uint32_t>(in.count(0xffffffffu));
     const std::uint64_t epoch = in.varuint();
+    const auto space = static_cast<std::uint32_t>(in.count(0xffffffffu));
     DVec3 at;
     if (!read_at(in, at)) return false;
     const Quat rotation = read_rig_rotation(in);
@@ -426,10 +470,15 @@ bool NetRig::on_place(BitReader& in) {
     ClientState& c = *s_.client;
     if (!c.ready || generation != c.generation || netId_ == 0 || netId != netId_) return true;
     if (epoch <= epoch_ && !replaying()) return true;  // had already; a step played again had it taken back
-    epoch_ = std::max(epoch_, epoch);
     World& world = s_.world();
-    if (const Entity origin = origin_of(netId); origin != kNullEntity)
-        xrkit::set_world_pose(world, origin, world.to_local(at), rotation);
+    const Entity origin = origin_of(netId);
+    // Under another parent here than on the server: not taken, and asked for again until the two agree.
+    if (origin != kNullEntity && space_id(world, space_of(world, origin)) != space) {
+        epoch_ = 0;
+        return true;
+    }
+    epoch_ = std::max(epoch_, epoch);
+    if (origin != kNullEntity) set_pose_in(world, origin, space_of(world, origin), at, rotation);
     return true;
 }
 

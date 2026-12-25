@@ -191,8 +191,12 @@ point, each wrist: 15), with bits for which exist and which are tracked, positio
 - The server writes what it accepts before its step, so its physics, scripts and reach checks see it, and marks the
   origin `remote`. The origin then replicates as any `Transform`; the parts go in `RigPose`, when they change and once a
   second, and are interpolated by server tick.
+- **Space.** The origin's pose goes, is measured and is written from its nearest ancestor with a net id, in that one's
+  turn and in metres (not scaled), else in the world (absolute). `Rig` and `RigPlace` name it. A pose from another space
+  than the server has the rig in gives only its parts; a client does not take a placement from another than its own and
+  asks again.
 - **Placement.** The server notes the origin's `Transform` as it left it. Another one at the next step is the game's: it
-  takes a new *epoch* and sends `RigPlace`, and a pose of an older epoch gives only its parts. On a predicted rig only a
+  takes a new *epoch* and sends `RigPlace`, and a pose of an older epoch gives only its parts. So is another space. On a predicted rig only a
   step of more than 1 m is one. An owner asks for its epoch with epoch 0.
 - **Checks.** Finite and in range, a part within `rigMaxReach` of the origin, the origin within a budget that refills at
   `rigMaxSpeed` and holds 1.5 s of it. A refused pose is a placement, warned about once per peer.

@@ -50,7 +50,8 @@ private:
         std::uint64_t seq = 0;    // of the newest message heard
         std::uint64_t heard = 0;  // the tick of the newest pose taken
         double budget = 0;        // metres it may still move at once
-        DVec3 at;                 // absolute, where the server has the origin
+        std::uint32_t space = 0;  // the net id of what `at` and `rotation` are from (its nearest such parent); 0: world
+        DVec3 at;                 // where the server has the origin, in that
         Quat rotation;
         Transform written;  // the origin's, as this class left it: another one is the server's placement
         XrRigPose parts;
