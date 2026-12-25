@@ -22,6 +22,9 @@ the real world shows through them, unbent and untinted, and only their reflectio
 ray traced translucency on, an eye that sees the real world refracts on screen instead. A `Water` with nothing under it
 is as deep as it gets and covers the real world; over a real floor give it a `RealSurface` to be shallow on.
 
+The eyes need a picture with an alpha. A GPU that cannot render to RGBA16F draws a linear scene in 8 bits while the
+real world shows, instead of its usual format without alpha.
+
 A multiplicative material or particle has nothing to multiply where only the real world is: it has no effect there.
 
 ### A hole, and shadows on the real floor

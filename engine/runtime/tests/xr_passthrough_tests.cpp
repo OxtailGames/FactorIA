@@ -66,6 +66,23 @@ Json call(Engine& e, const char* command, const Json& args = Json::object()) {
     return r.result;
 }
 
+// FA_SCENE_FORMAT, which a renderer reads when it starts, for one test.
+struct SceneFormat {
+    static void set(const char* value) {
+#ifdef _WIN32
+        _putenv_s("FA_SCENE_FORMAT", value);
+#else
+        if (*value) setenv("FA_SCENE_FORMAT", value, 1);
+        else unsetenv("FA_SCENE_FORMAT");
+#endif
+    }
+    std::string old = std::getenv("FA_SCENE_FORMAT") ? std::getenv("FA_SCENE_FORMAT") : "";
+    explicit SceneFormat(const char* value) { set(value); }
+    ~SceneFormat() { set(old.c_str()); }
+    SceneFormat(const SceneFormat&) = delete;
+    SceneFormat& operator=(const SceneFormat&) = delete;
+};
+
 struct Shot {
     Image left, right, window;
 };
@@ -263,6 +280,17 @@ TEST_CASE("xr passthrough: glass and water let the real world through where noth
         REQUIRE(shoot(pool, shot, down, 8));
         CHECK(at(shot.left, 100, 100).a >= 253);  // over a floor of the scene it covers all of it
     }
+}
+
+TEST_CASE("xr passthrough: a linear scene whose usual format has no alpha still says what it covers") {
+    // What a GPU that cannot render to RGBA16F draws a linear scene in: R11G11B10, read as covered everywhere.
+    const SceneFormat hook("r11g11b10");
+    const Room room("passthrough", card(), R"({"colorSpace":"linear"})");
+    Shot shot;
+    if (!shoot(room, shot, {{"realWorld", "#406080"}})) return;
+    CHECK(at(shot.left, 100, 100).a == 255);
+    CHECK_PX(at(shot.left, 5, 5), 0, 0, 0, 0, 1);
+    CHECK_PX(at(shot.window, 50, 5), 0x40, 0x60, 0x80, 255, 3);
 }
 
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
