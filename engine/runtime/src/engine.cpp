@@ -1366,6 +1366,23 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         // Text a plugin's platform keyboard returned (api->submit_text), for the field that took it.
         for (const std::string& typed : plugin_take_submitted_text()) ui.submit_text(world, typed);
         ui.set_canvas_pointers(xr_canvas_pointers(world, input, physics, ui, float(dt)));
+        UiKeyboardContext keys;
+        keys.mode = project.uiVirtualKeyboard == "always"    ? UiKeyboardMode::Always
+                    : project.uiVirtualKeyboard == "gamepad" ? UiKeyboardMode::Gamepad
+                    : project.uiVirtualKeyboard == "off"     ? UiKeyboardMode::Off
+                                                             : UiKeyboardMode::Headset;
+        if (const xr::Tracking& t = input.xr_tracking(); t.state != xr::SessionState::Off && t.head.orientationValid)
+            keys.head = xr_world_from_tracking(world, t) * Mat4::translate(t.head.position) *
+                        Mat4::from_quat(t.head.orientation);
+        keys.layout = [](std::string_view name) -> std::optional<std::string> {
+            const std::string path = "keyboards/" + std::string(name) + ".json";
+            if (!fs::exists(path)) return std::nullopt;
+            if (fs::file_size(path) > 65536) return std::string();  // no layout is that big: said as a broken one
+            Result<std::string> text = fs::read_text(path);
+            if (!text.ok()) return std::nullopt;
+            return std::move(text.value());
+        };
+        ui.set_keyboard_context(std::move(keys));
         ui.update(world, input, design_size(), float(dt), measure());
         // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps
         // typing at time.scale 0. Its events are dispatched with the UI's just below.

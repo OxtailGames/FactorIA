@@ -183,7 +183,8 @@ struct ProjectSettings {
     Json inputSchemes = Json::
         object();  // "input.schemes": the key sets local players can use (Input::set_key_schemes checks them at start)
     bool uiMirrorRtl =
-        true;              // "ui": {"mirrorRtl"}: mirror the screen-space UI in a right-to-left language (ui.mirrorRtl)
+        true;  // "ui": {"mirrorRtl"}: mirror the screen-space UI in a right-to-left language (ui.mirrorRtl)
+    std::string uiVirtualKeyboard = "headset";  // "ui": {"virtualKeyboard"}: headset | gamepad | always | off
     float uiScale = 1.0f;  // "ui": {"scale"}: the interface scale a run starts with (ui.scale, 0.5 .. 3; ui_rect.h)
     UiTooltipSettings
         uiTooltip;  // "ui": {"tooltipDelay", "tooltipOnTouch", "tooltip"}: when a tooltip shows and how it looks (ui_tooltip.h)

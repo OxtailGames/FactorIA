@@ -87,3 +87,45 @@ Each hand is a pointer of its own, `"left"` or `"right"`, with no component to a
 
 A hand that holds something (`XRGrabber.held`) neither points nor pokes. Without a headset (`xr.stop`) none of this
 runs; `xr.simulate` drives it all in a test ([XR.md](XR.md), "Testing without a headset").
+
+## Virtual keyboard
+
+The engine has an on-screen keyboard made of its own widgets. It types into a `TextField` with the same editing as a
+real keyboard (caret, `maxLength`, password fields) and the same `ui.change` and `ui.submit` events. Its keys are
+pressed like any button: by the mouse, a finger tip, a ray or the focus of a pad, two hands at once. All of that is
+recorded input, so a replay types the same text.
+
+`factoria.json` says when the engine opens one by itself for a focused field:
+
+| `"ui": {"virtualKeyboard": ...}` | It opens |
+| --- | --- |
+| `"headset"` (default) | with a headset on (or `xr.simulate`): a `WorldCanvas` 0.5 m ahead and 0.35 m below the eyes |
+| `"gamepad"` | also in a flat game whose last input was a gamepad, when the platform has no keyboard of its own |
+| `"always"` | for every focused field |
+| `"off"` | never |
+
+The default leaves a flat game as it was: opening one for a pad is a choice. In a flat game it is a `Panel` at the
+bottom of the screen; opened by a pad the focus goes to the keys, the d-pad and the stick walk them and A presses.
+B or Escape, or the Close key, take it away and give the focus back to the field. It also goes when the field does,
+when the focus moves to another widget and, in `"gamepad"` mode, when the player uses the mouse or keyboard again.
+
+Keys: shift (once for a capital, twice for caps lock), the symbols page, the caret arrows, Backspace (held, it
+repeats), Done (sends `ui.submit` and closes). A letter held for half a second shows its accented forms above the keys.
+
+`TextField.keyboard` picks the layout: `en`, `es`, `fr`, `de`, `pt`, `it`, `email`, `numeric` or a name of yours. Empty
+means the game's language (`en` when there is no layout for it). A project adds a layout, or replaces one of the
+engine's, with `keyboards/<name>.json` (`symbols.json` is the symbols page):
+
+```json
+{"rows": [["1", "2", "3"], ["4", "5", "6"], ["7", "8", "9"], ["{backspace}", "0", "{done}"]],
+ "accents": {"1": "¹"},
+ "labels": {"{done}": "OK"}}
+```
+
+At most 8 rows of 20 keys. A key is the text it types, or one of `{shift}`, `{symbols}`, `{letters}`, `{space}`,
+`{left}`, `{right}`, `{backspace}`, `{done}`, `{close}`. A file that is not a layout is reported in the log and the
+engine's own is used.
+
+A keyboard of your own is an entity with `VirtualKeyboard` and a `WorldCanvas` (or a `Panel`): the engine builds the
+keys below it, keeps it where you put it and opens no other one for the fields it serves (`target`, empty = any).
+A scene without fields or keyboards pays nothing for any of this.

@@ -255,7 +255,7 @@ void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const Vi
             if (s.list) s.scrollStart = w.get<ScrollList>(s.list)->scroll;
             if (hover) {
                 s.press = hover;
-                set_focus(w, hover);
+                if (!keyboard_keeps_focus(w, hover)) set_focus(w, hover);
                 if (custom_alive(hover)) emit_pointer(w, "ui.press", hover, s.name);
             }
         }

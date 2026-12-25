@@ -402,6 +402,8 @@ void UiSystem::reset() {
     canvasStates_.clear();
     canvasInput_.clear();
     mouseCanvas_ = kNullEntity;
+    kbFocus_ = kbPressed_ = kNullEntity;
+    kbHolds_.clear();
     motion_.clear();
     warnedCounterEasing_.clear();
     release_platform_keyboard(nullptr);
@@ -509,6 +511,7 @@ void UiSystem::sync_touch_controls(World& w, Input& in, Vec2 design) { touch_con
 void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMeasure& measure) {
     imeUpdate_ = ++g_imeUpdates;
     layout(w, design, measure);
+    const std::size_t eventsBefore = w.events().game.size();  // the virtual keyboard reads this update's own
     touch_controls(w, in, design);
     clock_ += dt;
     const Entity modal = ui_modal_panel(w);
@@ -761,7 +764,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         press_ = hover_;
         const Item* hit = find(hover_);
         pressSurface_ = hit && hit->surface && surface ? surface->pin : UiSurfacePin{};
-        set_focus(w, hover_);
+        if (!keyboard_keeps_focus(w, hover_)) set_focus(w, hover_);  // a key types where the focus is
         if (is_custom(w, hover_)) emit(w, "ui.press", hover_);
     }
     // A press on a TextField puts the caret there (a double click selects a word, a triple click all), a drag selects.
@@ -961,11 +964,14 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     // ---- the phone's keyboard follows a TextField's focus: up when one gets it, down when it goes. Only the changes
     // count, so a script's input.showKeyboard() in between still works. A pad player gets the game's on-screen keyboard
     // instead (docs/MENUS.md), not the phone's.
-    const bool wantKeyboard = focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad;
+    // The phone's (or the headset's) own keyboard stays down where the engine's one serves the field.
+    const bool wantKeyboard = focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad &&
+                              !keyboard_.head && keyboard_.mode != UiKeyboardMode::Always;
     if (wantKeyboard != keyboardRaised_) {
         keyboardRaised_ = wantKeyboard;
         in.set_keyboard_shown(wantKeyboard);
     }
+    keyboard_step(w, in, dt, eventsBefore);
 }
 
 // ----------------------------------------------------------------------------------------------------------- state --

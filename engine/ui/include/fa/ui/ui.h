@@ -204,6 +204,17 @@ struct UiCanvasPointer {
 };
 using UiCanvasRayFn = std::function<std::optional<UiCanvasRay>(Vec2 screen)>;
 
+// When the engine's virtual keyboard opens by itself for a focused TextField (factoria.json ui.virtualKeyboard).
+enum class UiKeyboardMode : std::uint8_t { Headset, Gamepad, Always, Off };
+
+// What the virtual keyboard needs to know and fa_ui cannot find out: the runtime sets it before every update().
+struct UiKeyboardContext {
+    UiKeyboardMode mode = UiKeyboardMode::Headset;
+    std::optional<Mat4> head;  // the player's head in the world, while a headset draws the game
+    // The project's keyboards/<name>.json, if it has one.
+    std::function<std::optional<std::string>(std::string_view name)> layout;
+};
+
 // Where a click on a widget of the game goes (UiSystem::click_aim).
 struct UiClickAim {
     std::optional<Vec2> point;  // design pixels; nullopt when the widget cannot be clicked, `problem` says why
@@ -293,6 +304,9 @@ public:
     // True when the wheel of the last update() scrolled a ScrollList under the pointer: Input::mouse_wheel() reads 0 for
     // the rest of that frame, so scripts and the game do not also zoom or scroll with it.
     bool wheel_consumed() const { return wheelConsumed_; }
+
+    // ---- The virtual keyboard (fa/scene/virtual_keyboard.h): update() opens, draws and types with it.
+    void set_keyboard_context(UiKeyboardContext context) { keyboard_ = std::move(context); }
 
     // ---- WorldCanvas pointers. The mouse (or the virtual pointer) is followed through set_canvas_ray; a headset's rays
     // and finger tips are given here before update(), and stay until given again.
@@ -461,6 +475,23 @@ private:
         warnedBaked_;  // laid-out children whose position looks baked by an older engine, already reported
     std::unordered_set<u64>
         placed_;  // what the running layout pass gave a layout offset (the rest is cleared at its end)
+
+    // ---- The virtual keyboard (virtual_keyboard.cpp).
+    struct KeyHold {
+        Entity key;
+        float time = 0.0f, next = 0.0f;  // seconds held, and when the hold does something
+        bool used = false;               // it did: the release types nothing
+    };
+    void keyboard_step(World& world, Input& input, float dt, std::size_t eventsFrom);
+    void keyboard_open(World& world, Entity field, bool pad);
+    void keyboard_close(World& world, Entity keyboard, bool focusField);
+    void keyboard_show(World& world, Entity keyboard, Entity field);
+    void keyboard_key(World& world, Entity keyboard, Entity field, const std::string& token);
+    static bool keyboard_keeps_focus(const World& world, Entity e);  // e is part of a keyboard: a press keeps the focus
+    UiKeyboardContext keyboard_;
+    Entity kbFocus_;    // the TextField the keyboard was last opened (or closed) for
+    Entity kbPressed_;  // the TextField held down at the last update
+    std::vector<KeyHold> kbHolds_;
 
     // What a canvas pointer is doing, kept from one update() to the next.
     struct CanvasState {

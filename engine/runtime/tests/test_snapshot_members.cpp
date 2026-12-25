@@ -236,7 +236,8 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
         "imeCaretValid_ chartHover_ chartHoverSeries_ chartHoverIndex_ viewDrag_ viewLast_ drag_ dragCand_ "
         "dragCandFrom_ dropRules_ worldDrop_ dragImage_ lastDragPos_ lastDragTarget_ lastDragAccepts_ lastPointer_ "
         "manualAt_ scriptTooltips_ worldTooltip_ tooltipRest_ tooltipDelay_ tooltipShown_ tooltipManual_ "
-        "tooltipAnchor_ tooltipTarget_ tooltipManualContent_ canvasStates_ canvasInput_ mouseCanvas_";
+        "tooltipAnchor_ tooltipTarget_ tooltipManualContent_ canvasStates_ canvasInput_ "
+        "mouseCanvas_ kbFocus_ kbPressed_ kbHolds_";
     // Both sides of each assignment: the member of this one and the same one of the other.
     const std::string copy = function_of(code_of("engine/ui/src/ui_state.cpp"), "void UiSystem::copy_state_from(");
     check_named(copy, "UiSystem::copy_state_from", "other.", carried);
@@ -249,7 +250,7 @@ TEST_CASE("snapshot members: the UI's interaction state and the audio") {
                  {{"captured (copy_state_from)", carried},
                   {"left: hooks and what the host gave",
                    "project_ mask_ blocked_ surface_ pageAim_ textInput_ designToWindow_ clipboard_ dropHooks_ "
-                   "tooltipHooks_ i18n_ canvasRay_"},
+                   "tooltipHooks_ i18n_ canvasRay_ keyboard_"},
                   {"left: who holds the platform's keyboard and input method now",
                    "imeUpdate_ imeField_ platformField_ askedField_ keyboardRaised_"},
                   {"left: warnings said once",

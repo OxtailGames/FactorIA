@@ -30,6 +30,7 @@
 #include "fa/scene/spline_mesh.h"
 #include "fa/scene/voxel_grid.h"
 #include "fa/scene/weather.h"
+#include "fa/scene/virtual_keyboard.h"
 #include "fa/scene/world_canvas.h"
 #include "fa/scene/xr_interaction.h"
 #include "fa/scene/xr_origin.h"
@@ -5987,6 +5988,10 @@ static void register_audio_to_ui(TypeRegistry& r) {
         ui_control_fields(field)
             .field("text", &TextField::text, "The text, UTF-8. Scripts may write it; no event is sent for a write.")
             .field("placeholder", &TextField::placeholder, "Hint drawn at half alpha while `text` is empty.")
+            .field("keyboard", &TextField::keyboard,
+                   "Layout of the virtual keyboard for this field: \"\" (the game's language), \"numeric\", "
+                   "\"email\", a language (\"fr\") or a file of the project, keyboards/<name>.json "
+                   "(docs/UI_WORLD.md, \"Virtual keyboard\").")
             .field("maxLength", &TextField::maxLength, "Longest text, in characters (code points). 0 = unlimited.")
             .range(0, 1000000)
             .field("password", &TextField::password,
@@ -6653,6 +6658,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_hover_components(r, fs);          // fa/scene/hover.h (M122): HoverCushion needs Physics3D
     register_aircraft_components(r, fs);       // fa/scene/aircraft.h (M122): AeroSurface, Rotor, Aircraft
     register_networked_components(r);          // fa/scene/networked.h (M123)
+    register_virtual_keyboard_component(r);    // fa/scene/virtual_keyboard.h (M124)
     if (feature_on(fs, Feature::Mesh3D))
         register_world_canvas_components(r);  // fa/scene/world_canvas.h (M124): drawn as a mesh
     if (feature_on(fs, Feature::XR)) {

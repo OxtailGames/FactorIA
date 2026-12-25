@@ -20,13 +20,9 @@ std::string panel(const std::string& id, float x) {
            id + R"(Toggle","components":{"Toggle":{"anchor":[0.5,0.5],"label":"On","size":[240,120]}}}]})";
 }
 
-std::string panels() {
-    return panel("left", -0.25f) + "," + panel("right", 0.25f);
-}
+std::string panels() { return panel("left", -0.25f) + "," + panel("right", 0.25f); }
 
-bool on(Room& room, const char* id) {
-    return room.get<Toggle>(id).value;
-}
+bool on(Room& room, const char* id) { return room.get<Toggle>(id).value; }
 
 std::string at(float x, float z, const std::string& more = "") {
     return R"({"position":[)" + std::to_string(x) + ",1.2," + std::to_string(z) + "]" +
@@ -34,9 +30,7 @@ std::string at(float x, float z, const std::string& more = "") {
 }
 
 // The right hand's finger (a controller's is where it points from) goes to `z` over a few steps.
-void push(Room& room, const char* side, float x, float z) {
-    room.move(side, {x, 1.2f, z}, 6, "", 2);
-}
+void push(Room& room, const char* side, float x, float z) { room.move(side, {x, 1.2f, z}, 6, "", 2); }
 
 }  // namespace
 
