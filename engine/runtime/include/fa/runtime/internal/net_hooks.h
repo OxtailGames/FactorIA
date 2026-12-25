@@ -10,6 +10,8 @@ class Input;
 
 namespace fa::net {
 
+class NetPlaySession;  // fa/runtime/net_play.h
+
 class ReceiveHook {
 public:
     virtual ~ReceiveHook() = default;

@@ -10,6 +10,8 @@
 #include "fa/core/command.h"
 #include "fa/core/log.h"
 #include "fa/core/reflect.h"
+#include "fa/core/strings.h"
+#include "fa/scene/serialize.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
 #include "fa/script/script.h"
@@ -380,6 +382,104 @@ std::string NetPlaySession::desync() const {
         }
     }
     return {};
+}
+
+namespace {
+
+Result<NetPlayOptions> test_options(const Json& args) {
+    NetPlayOptions options;
+    options.clients = 1;
+    static const std::vector<std::string> names = {"clients", "mode", "delayMs", "jitterMs", "loss", "seed"};
+    for (const auto& [key, value] : args.items()) {
+        if (key == "op" || value.is_null()) continue;
+        if (std::find(names.begin(), names.end(), key) == names.end())
+            return make_error(
+                std::format("net.testSession: '{}' is not an option. {}", key, did_you_mean(key, names)),
+                "It takes clients, mode, delayMs, jitterMs, loss and seed.");
+        if (key == "mode") {
+            if (!value.is_string()) return make_error("net.testSession: /mode: must be a string");
+            options.mode = value.get<std::string>();
+            continue;
+        }
+        if (!value.is_number()) return make_error(std::format("net.testSession: /{}: must be a number", key));
+        const double number = value.get<double>();
+        if (key == "clients") {
+            if (!(number >= 1 && number <= kNetPlayMaxClients) || number != std::floor(number))
+                return make_error(std::format("net.testSession: /clients: must be a whole number from 1 to {}",
+                                              kNetPlayMaxClients),
+                                  "The server plays too: 1 client is a game of two.");
+            options.clients = static_cast<int>(number);
+        } else if (key == "seed") {
+            options.seed = static_cast<std::uint64_t>(std::clamp(number, 0.0, 9e15));
+        } else {
+            (key == "delayMs" ? options.delayMs : key == "jitterMs" ? options.jitterMs : options.loss) = number;
+        }
+    }
+    if (auto ok = net_play_options_error(options); !ok)
+        return make_error("net.testSession: " + ok.error().message, ok.error().hint);
+    return options;
+}
+
+}  // namespace
+
+Result<Json> net_play_test(Engine& server, const Json& args) {
+    std::shared_ptr<NetPlaySession>& session = server.runtime_impl().testPlay;
+    const std::string op = args.value("op", std::string());
+    if (op == "start") {
+        if (session) return make_error("a test session is already open", "Call close() on it: a test has one.");
+        auto options = test_options(args);
+        if (!options) return options.error();
+        auto made = NetPlaySession::start(server, *options);
+        if (!made) return made.error();
+        session = std::move(made.value());
+        return Json(nullptr);
+    }
+    if (op == "close") {
+        session.reset();
+        return Json(nullptr);
+    }
+    if (!session) return make_error("the test session is closed", "Make another one with net.testSession().");
+    if (op == "hosted") return Json(Replication::of(server).role() != SessionRole::Off);
+    if (op == "connect") {
+        if (auto ok = session->connect(nullptr); !ok) {
+            session.reset();
+            return ok.error();
+        }
+        return session->describe();
+    }
+    if (op == "step") {
+        for (int who = 1; who <= session->clients(); ++who)
+            session->run_as(who, [&] { session->client(who).step_frames(1); });
+        session->advance(server.fixed_dt());
+        session->sample();
+        return Json(nullptr);
+    }
+    if (op == "differences") return session->differences();
+
+    const Json number = args.value("client", Json(nullptr));
+    const double which = number.is_number() ? number.get<double>() : -1.0;
+    const int lowest = op == "status" ? 0 : 1;
+    if (!(which >= lowest && which <= session->clients()) || which != std::floor(which))
+        return make_error(std::format("client {} is not in this session", number.dump()),
+                          std::format("Its clients are 1 to {}.", session->clients()));
+    const int who = static_cast<int>(which);
+    if (op == "status") return session->status(who);
+    Engine& engine = session->client(who);
+    if (op == "press" || op == "release") {
+        const std::string action = args.value("action", std::string());
+        if (!engine.input().has_action(action))
+            return make_error(std::format("unknown input action '{}'", action),
+                              did_you_mean(action, engine.input().action_names()));
+        engine.input().set_action_override(action, op == "press");
+        return Json(nullptr);
+    }
+    if (op == "get") {
+        const std::string id = args.value("entity", std::string());
+        const Entity e = engine.world().find(id);
+        if (!engine.world().alive(e)) return Json(nullptr);
+        return entity_to_json(engine.world(), e);
+    }
+    return make_error(std::format("net.testSession has no operation '{}'", op));
 }
 
 }  // namespace fa::net

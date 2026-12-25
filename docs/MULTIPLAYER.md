@@ -709,3 +709,63 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - Past about 16 MB of received values, a client keeps only the newest of each entity, and movement is less smooth. Past
   256 MB it leaves the session.
 - No UDP in a browser: `net.host` and `net.join` are left out of the playable web player.
+
+## Playing with several
+
+Two machines are not needed to play a multiplayer game. `play.auto` and the project's tests run a server and its clients
+in one process, over links in memory: no socket is opened.
+
+```bash
+factoria call play.auto '{"clients": 2, "seconds": 60, "net": {"delayMs": 60, "jitterMs": 10, "loss": 0.02}}'
+```
+
+`clients` (1 to 8) is how many players join: the engine that runs is the server, which plays too. `net` makes each link
+bad, one way and in each direction. `speed`, `seed`, `scene` and `seconds` mean what they mean for one player
+([DEBUGGING.md](DEBUGGING.md#let-the-game-play-itself)).
+
+- **Hosting.** The game's own `net.host` is used, with its mode: the run takes the connections, so `address`, `relay`,
+  `lan` and `port` open nothing. A game that does not call it in its first frames (it hosts from a menu button, say) is
+  hosted by the run, in the `mode` argument or `replicate`, and a note of the session says so. `net.join` and
+  `net.discover` answer with an error during such a run.
+- **The bots.** Each machine runs `scripts/autoplay.js` with its own `bot.client` (0 the server, 1 and up the clients)
+  and its own seed; without a hook, the explorer. The server's bot ends the run.
+- **What is written.** The session folder is the server's; each client has its own timeline in `client-<n>`. Script
+  errors of a client are listed with `client <n>: ` in front. Only the server takes pictures. The log is one for the
+  whole process, so the server's session lists the lines of every machine.
+- **What the result adds.** `net` (clients, mode, the conditions, the server's connection), `clients` (one entry each:
+  `joined`, `rttMs`, how it ended, problems, script errors, warnings logged), `differences` and `netProblems`.
+- **Differences** (replicate). When the run ends, the input is released, the network turns good, and after three seconds
+  each client's replicated values are compared with what the server held in its last second: `{client, entity, field,
+  serverValue, clientValue}`, or `missing` / `extra` for an entity. Entities the server does not send to that client
+  (relevance) are not compared.
+- **Rollback and lockstep** (at most 3 clients) compare the state of the machines while they play: a difference is a
+  `desync:` line of `netProblems` that says the step, entity and field
+  ([Games that run the same on every machine](#games-that-run-the-same-on-every-machine)).
+
+The clients load the project and the scene the server is in from their files, without graphics. With `device`,
+`clients` is refused: the bot plays the one game on the device.
+
+### In a test
+
+```js
+import { net, world } from "factoria";
+import { test, expect } from "factoria:test";
+
+test("a client sees the door open", () => {
+  const session = net.testSession({ clients: 2, delayMs: 60 });
+  session.step(30);
+  session.client(1).press("interact");
+  session.step(2);
+  session.client(1).release("interact");
+  session.step(60);
+  expect(session.client(2).get("door").components.Transform.position[1]).toBeGreaterThan(100);
+  expect(session.differences()).toEqual([]);
+});
+```
+
+`net.testSession(options)` takes `clients` (1), `mode`, `delayMs`, `jitterMs`, `loss` and `seed`, and works only inside
+a test. `session.step(frames)` steps the server and every client; `game.step` steps the server alone. `client(n)` has
+`press`, `release`, `get(entity)` (the entity as that client's world has it, or null) and `status`;
+`session.server` is the server's status. `differences()` compares with the last 60 stepped frames of the server, so give
+the clients some steps without input first. The session closes with its test. An error a client logs fails the test
+like the server's.

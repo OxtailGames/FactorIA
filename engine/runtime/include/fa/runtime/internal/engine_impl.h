@@ -426,6 +426,7 @@ struct Engine::Impl {
     NetRoster netRoster;         // of the scene as it was loaded
     std::unique_ptr<net::SessionHooks> netSession;  // net::Replication, once somebody asked for it
     std::unique_ptr<net::ReceiveHook> netLobby;     // net::LobbyClient, likewise
+    std::shared_ptr<net::NetPlaySession> testPlay;  // net.testSession of the running test; closed with it
     std::atomic<bool> playWorld{false};  // Engine::play_world(): the editor's Play session runs in this world
     // The current scene is the project's mainScene, loaded at start because no start scene was given (no EngineConfig::scene),
     // and no scene was loaded since. scene.import_ascii refuses `save` without `path` then: see tools/authoring/src/level_commands.cpp.

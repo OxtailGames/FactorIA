@@ -10,6 +10,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/play_auto.h"
 #include "fa/runtime/play_run.h"
+#include "fa/script/script.h"
 #include "script_arena_env.h"
 
 using namespace fa;
@@ -186,4 +187,56 @@ TEST_CASE("net play: options that cannot be right are refused before anything st
     CHECK(message(alone).find("/clients") == 0);
     CHECK(message(players(0)).empty());
     CHECK(message(players(3)).empty());
+}
+
+TEST_CASE("net.testSession: a test steps a server and two clients, plays one of them and compares their worlds") {
+    SharedProject project(R"(
+import { Behaviour, input, net } from "factoria";
+export default class Block extends Behaviour {
+  onFixedUpdate() {
+    if (net.role !== "client") this.entity.position.x += 1;
+  }
+}
+)");
+    project.put("tests/together.test.js", R"(
+import { net } from "factoria";
+import { test, expect } from "factoria:test";
+test("two clients", () => {
+  const session = net.testSession({ clients: 2, delayMs: 30 });
+  session.step(60);
+  expect(session.server.joined).toBe(true);
+  expect(session.client(1).status.joined).toBe(true);
+  expect(session.client(2).get("block")).not.toBe(null);
+  expect(session.client(1).get("nothing")).toBe(null);
+  session.client(1).press("jump");
+  session.step(10);
+  session.client(1).release("jump");
+  session.step(30);
+  expect(session.client(1).get("block").components.Transform.position[0]).toBeGreaterThan(20);
+  expect(session.differences()).toEqual([]);
+  expect(() => session.client(3).status).toThrow("client 3 is not in this session");
+  expect(() => session.client(1).press("fly")).toThrow("unknown input action");
+});
+test("the session of the test before is closed", () => {
+  expect(net.role).toBe("off");
+  const session = net.testSession();
+  session.step(5);
+  session.close();
+  expect(net.role).toBe("off");
+  expect(() => session.step(1)).toThrow("closed");
+});
+test("options that cannot be right", () => {
+  expect(() => net.testSession({ clients: 9 })).toThrow("/clients");
+  expect(() => net.testSession({ lag: 5 })).toThrow("not an option");
+  expect(() => net.testSession({ loss: 2 })).toThrow("/net/loss");
+  expect(net.role).toBe("off");
+});
+)");
+    Engine engine;
+    std::string error;
+    REQUIRE_MESSAGE(engine.init(project.config(), nullptr, &error), error);
+    const TestReport report = engine.scripts().run_tests({"tests/together.test.js"});
+    CAPTURE(report.to_json().dump(2));
+    CHECK(report.passed == 3);
+    CHECK(report.failed == 0);
 }

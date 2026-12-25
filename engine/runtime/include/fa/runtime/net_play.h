@@ -44,6 +44,12 @@ struct NetPlayOptions {
 // What is wrong with the options, with a JSON pointer: before anything is started.
 Result<void> net_play_options_error(const NetPlayOptions& options);
 
+// What net.testSession of a game's tests asks for, on the engine that runs the test: {op, ...}. One session per engine.
+// op: "start" {clients, mode?, delayMs?, jitterMs?, loss?, seed?}, "hosted", "connect", "step" (the clients take one
+// fixed step each, after the server's), "press"/"release" {client, action}, "get" {client, entity}, "status" {client},
+// "differences", "close".
+Result<Json> net_play_test(Engine& server, const Json& args);
+
 class NetPlaySession {
 public:
     // Makes the client engines for `server`, an initialized engine that is in no session: they load its project and the
