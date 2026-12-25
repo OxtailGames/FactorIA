@@ -18,7 +18,7 @@ namespace fa::net {
 namespace {
 
 constexpr std::uint64_t kRigKeptSamples = 64;
-constexpr float kRigPredictedJump = 1.0f;   // metres a step: less, on a predicted rig, is its twin of the client's move
+constexpr float kRigPredictedJump = 1.0f;  // metres a step: less, on a predicted rig, is its twin of the client's move
 constexpr double kRigTeleportSeconds = 1.5;  // what may be saved up of rigMaxSpeed, for a teleport
 constexpr float kRootTwo = 1.41421356f;
 constexpr int kRigTurnSteps = 1023;  // each way of zero, in 11 bits
@@ -241,9 +241,9 @@ void NetRig::before_step() {
         const Transform& now = *read.get<Transform>(rig.e);
         const bool predicted = read.get<Networked>(rig.e)->predict;
         // Moved by something here since it was last written: a server script places it, and that wins.
-        const bool placed = predicted ? length(now.position - rig.written.position) > kRigPredictedJump
-                                      : !same_vec(now.position, rig.written.position) ||
-                                            !same_vec(now.rotation, rig.written.rotation);
+        const bool placed =
+            predicted ? length(now.position - rig.written.position) > kRigPredictedJump
+                      : !same_vec(now.position, rig.written.position) || !same_vec(now.rotation, rig.written.rotation);
         if (!rig.off && placed) {
             rebase(rig);
             place_again(rig);

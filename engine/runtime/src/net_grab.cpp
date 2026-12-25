@@ -190,7 +190,7 @@ void NetGrab::server_ask(Peer& peer, std::uint32_t netId, Entity e) {
     if (!peer.ready || peer.watching || !shared(world, e) || xrkit::kept_by_socket(world, e))
         return refuse(peer, netId);
     auto it = grips_.find(e.bits());
-    if (it != grips_.end() && it->second.peer == peer.id) {  // caught again, its own throw
+    if (it != grips_.end() && it->second.peer == peer.id) {              // caught again, its own throw
         if (it->second.flying && !within_reach(peer.id, {}, e, true)) {  // a hand reaches no further in the air
             end_grip(it, true);
             return refuse(peer, netId);
@@ -367,7 +367,7 @@ void NetGrab::drop_peer(std::uint32_t peer, bool leaves) {
         const auto next = std::next(it);
         if (grip.peer == peer) {
             end_grip(it, !leaves || grip.before != gone);  // the server's (0) is given back to it too
-        } else if (leaves && grip.before == gone) {  // it was the leaver's, and another player has it
+        } else if (leaves && grip.before == gone) {        // it was the leaver's, and another player has it
             grip.before = 0;
             const Networked* n = world.alive(grip.e) ? std::as_const(world).get<Networked>(grip.e) : nullptr;
             if (n && n->onOwnerLeft == NetOwnerLeft::Despawn) {

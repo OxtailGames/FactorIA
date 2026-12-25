@@ -407,11 +407,30 @@ std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
 
 Json net::host_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
-    check_args_known(a, {"port",        "address",     "radius",           "grabReach",   "rigMaxSpeed",
-                         "rigMaxReach", "maxPeers",    "kilobytesPerSecond", "sendRate",  "relay",
-                         "token",       "code",        "lan",              "reconnectSeconds", "mode",
-                         "players",     "inputDelay",  "maxRollback",      "seed",        "desync",
-                         "spectatorDelay", "dropSeconds", "migration"},
+    check_args_known(a,
+                     {"port",
+                      "address",
+                      "radius",
+                      "grabReach",
+                      "rigMaxSpeed",
+                      "rigMaxReach",
+                      "maxPeers",
+                      "kilobytesPerSecond",
+                      "sendRate",
+                      "relay",
+                      "token",
+                      "code",
+                      "lan",
+                      "reconnectSeconds",
+                      "mode",
+                      "players",
+                      "inputDelay",
+                      "maxRollback",
+                      "seed",
+                      "desync",
+                      "spectatorDelay",
+                      "dropSeconds",
+                      "migration"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");

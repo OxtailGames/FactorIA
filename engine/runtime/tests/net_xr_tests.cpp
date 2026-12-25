@@ -48,8 +48,7 @@ std::string rig_of(const std::string& name, bool traced = false, bool shared = f
       {{"id":"{0}Head","components":{{"Transform":{{}},"Camera":{{"projection":"perspective"}}}}}},
       {{"id":"{0}Right","components":{{"Transform":{{}},"XRTracked":{{"track":"rightHand"}},"XRGrabber":{{}}{2}}}}},
       {{"id":"{0}Left","components":{{"Transform":{{}},"XRTracked":{{"track":"leftHand"}},"XRGrabber":{{}}}}}}]}})",
-        name, traced ? R"(,"predict":true)" : "",
-        shared ? R"(,"Networked":{"relevance":"always"})" : "");
+        name, traced ? R"(,"predict":true)" : "", shared ? R"(,"Networked":{"relevance":"always"})" : "");
 }
 
 // A player's rig as a game's server spawns one, and the script that does (docs/XR_INTERACTION.md).
@@ -150,11 +149,11 @@ struct Machines {
         const std::string pawn = traced ? R"(,{"id":"pawn","components":{"Transform":{},"Script":{"path":"trace.js"},
               "Networked":{"relevance":"always","predict":true}}})"
                                         : "";
-        put("main.scene.json", std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
+        put("main.scene.json",
+            std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
               {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}{}]}})",
-                                           rig_of("host"), rig_of("guest", traced, shared),
-                                           thing("ball", "[0.2,1,-0.3]", grabbable, noted), thing("rock", "[20,1,0]"),
-                                           pawn + more));
+                        rig_of("host"), rig_of("guest", traced, shared),
+                        thing("ball", "[0.2,1,-0.3]", grabbable, noted), thing("rock", "[20,1,0]"), pawn + more));
         server = start();
         client = start();
     }
@@ -790,7 +789,8 @@ TEST_CASE("net xr: a client with a headset walks and teleports, and the others s
         last = now;
     }
     stick(client, 0);
-    client.call("xr.simulate", Json::parse(R"({"position":[0.3,1.7,0],"hands":{"right":{"position":[0.4,1.3,-0.2]}}})"));
+    client.call("xr.simulate",
+                Json::parse(R"({"position":[0.3,1.7,0],"hands":{"right":{"position":[0.4,1.3,-0.2]}}})"));
     game.step(30);
     REQUIRE(client.where("guest").z < -1.0f);
     CHECK(differ(client, server, "guest") < 0.02f);
@@ -867,8 +867,8 @@ TEST_CASE("net xr: a pose the server cannot take is put back, unless the host se
         // A hand thirty metres from its own origin.
         client.call("xr.simulate", Json::parse(R"({"hands":{"right":{"position":[0.2,1,-30]}}})"));
         game.step(30);
-        CHECK(apart(server.where("guestRight"), before) == (limited ? doctest::Approx(0).epsilon(0.01)
-                                                                    : doctest::Approx(29.7).epsilon(0.01)));
+        CHECK(apart(server.where("guestRight"), before) ==
+              (limited ? doctest::Approx(0).epsilon(0.01) : doctest::Approx(29.7).epsilon(0.01)));
         client.call("xr.simulate", Json::parse(R"({"hands":{"right":{"position":[0.2,1,-0.3]}}})"));
         game.step(30);
         CHECK(differ(client, server, "guestRight") < 0.02f);
@@ -932,8 +932,7 @@ TEST_CASE("net xr: a hand with a Networked of its own stays with its rig's playe
 }
 
 TEST_CASE("net xr: a headset taken off is seen by the others, and can be put on again") {
-    Pair game("{}", {}, false, false,
-              "", false);
+    Pair game("{}", {}, false, false, "", false);
     Node& server = *game.server;
     Node& client = *game.client;
     client.call("xr.simulate", Json::parse(R"({"state":"quit"})"));

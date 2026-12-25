@@ -9,7 +9,7 @@ namespace {
 
 // Of a thing another machine places (a session): how far beyond the radius, and for how long, it is shown before the
 // socket forgets it. What it is shown at trails what the socket is on by the round trip.
-constexpr float kAwayReach = 1.0f;     // metres
+constexpr float kAwayReach = 1.0f;  // metres
 constexpr float kAwaySeconds = 0.5f;
 
 std::vector<Entity> sockets_of(const World& world) {

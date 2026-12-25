@@ -84,7 +84,7 @@ private:
     std::uint32_t netId_ = 0;  // the rig this machine says; 0: none
     std::uint64_t epoch_ = 0;  // 0: the server has not said where it is yet
     std::uint64_t seq_ = 0;
-    int wait_ = 0;                                         // steps until the next message
+    int wait_ = 0;                                        // steps until the next message
     std::map<std::uint32_t, std::deque<Sample>> others_;  // by net id
 };
 
