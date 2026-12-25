@@ -63,7 +63,9 @@ void send_welcome(State& s, Peer& peer) {
         out.str(engine_version());
         out.bits(s.match->data_hash(), 64);
     }
+    out.varuint(server.self);  // who the server is now (host migration)
     send_to(s, peer, out, Delivery::ReliableOrdered, kWorldChannel);
+    peer.heirsSent.clear();
     s.links[peer.link].transport->admit(peer.remote);  // a player now: a web one is offered its data channel
 }
 
@@ -84,6 +86,8 @@ void refuse(State& s, Peer& peer, const std::string& why,
     peer.since = s.tick;
 }
 
+}  // namespace
+
 void release_ownership(State& s, std::uint32_t id) {
     std::vector<Entity> owned;
     s.world().each<Networked>([&](Entity e, Networked& n) {
@@ -99,6 +103,8 @@ void release_ownership(State& s, std::uint32_t id) {
             s.emit({NetEvent::Type::Owner, 0, e, n->netId, {}});
     }
 }
+
+namespace {
 
 void remove_peer(State& s, std::uint32_t id) {
     ServerState& server = *s.server;
@@ -141,6 +147,7 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
     const std::uint32_t seen = resuming ? static_cast<std::uint32_t>(in.count(0xffffffffu)) : 0;
     const bool watching = in.flag();
     const std::uint32_t delayMs = watching ? static_cast<std::uint32_t>(in.count(kMaxSpectatorDelayMs)) : 0;
+    read_heir_hello(peer, in);
     if (!in.ok()) return violation(s, peer, "a hello cut short");
     std::sort(theirs.components.begin(), theirs.components.end(),
               [](const SchemaComponent& a, const SchemaComponent& b) { return a.name < b.name; });
@@ -160,8 +167,12 @@ void on_hello(State& s, Peer& peer, BitReader& in) {
                       signatures);
     }
     if (resuming) {
+        const bool canHost = peer.canHost;
+        const auto key = peer.key;
         Peer* back = server_resume(s, peer.id, former, secret, seen);  // `peer` is gone when it is taken
         if (!back) return refuse(s, peer, "the server does not keep a place for this client any more");
+        back->canHost = canHost;
+        back->key = key;
         return send_welcome(s, *back);
     }
     int connected = static_cast<int>(s.server->away.size());
@@ -629,7 +640,8 @@ struct View {
 };
 
 bool relevant(const View& view, const Peer& peer, const ServerEntity& ent, bool was) {
-    if (ent.owner == static_cast<std::int32_t>(peer.id)) return true;
+    // The first heir of a "full" migration is told of everything, to have it all if it takes the server's place.
+    if (peer.everything || ent.owner == static_cast<std::int32_t>(peer.id)) return true;
     switch (ent.relevance) {
         case NetRelevance::Always: return true;
         case NetRelevance::Owner: return false;
@@ -1262,6 +1274,7 @@ void server_tick(State& s) {
             for (const DVec3& point : view_of(s, away.peer, 0).focus) session.points.push_back(point);
         s.game.streamer->set_session(std::move(session));
     }
+    server_heirs(s);
     if (s.tick % static_cast<std::uint64_t>(sendEvery) != 0) return;
     drop_refused(s);
     if (s.match) return join_match(s);  // no world is sent: a client that has the scene is in
@@ -1416,6 +1429,8 @@ Json server_info(State& s) {
     }
     Json out = Json::object(
         {{"role", "server"}, {"tick", s.tick}, {"peers", std::move(peers)}, {"entities", std::move(entities)}});
+    if (server.options.migration != Migration::Off)
+        out["migration"] = migration_info(server.options.migration, server.heirs, server.self);
     if (!server.away.empty()) {  // whose place is kept
         Json waiting = Json::array();
         for (const auto& [id, away] : server.away) waiting.push_back(id);

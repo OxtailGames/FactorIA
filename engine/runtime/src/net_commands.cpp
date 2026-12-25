@@ -2,6 +2,7 @@
 // real-time connections are doing and a bad network on purpose (fa::net::NetHub, fa/platform/net/hub.h;
 // docs/NETWORKING_REALTIME.md).
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <thread>
@@ -289,6 +290,105 @@ double search_seconds(const Json& a) {
     return number_arg(a, "seconds", kMaxSearchSeconds, "net.discover");
 }
 
+// The project's network policy; defaults when it cannot be read (the project's own load says why).
+NetworkPolicy network_policy(const Engine::Impl& I) {
+    const Json& raw = I.project.raw;
+    const auto policy = load_network(raw.is_object() && raw.contains(kNetworkKey) ? raw[kNetworkKey] : Json());
+    return policy.ok() ? policy.value() : NetworkPolicy{};
+}
+
+net::Migration migration_mode(const std::string& name) {
+    return name == "full" ? net::Migration::Full : name == "known" ? net::Migration::Known : net::Migration::Off;
+}
+
+// What a client needs to go on when the host leaves (host migration): how to take its room or its port, and how to
+// reach whoever does. `key` is the one the client pinned, `member` what it is at the relay.
+std::shared_ptr<const net::MigrationRoad> migration_road(net::Replication& session, const JoinTarget& target,
+                                                         const std::optional<crypto::Ed25519PublicKey>& key,
+                                                         const std::array<u8, 16>& member,
+                                                         const net::UdpConfig& config) {
+    auto road = std::make_shared<net::MigrationRoad>();
+    road->relayed = !target.relay.empty();
+    if (road->relayed) {
+        net::RelayOptions through;
+        through.server = target.relay;
+        through.code = target.room;
+        through.member = member;
+        road->claim = [&session, through, config, dialer = session.relay_dialer()](int maxPeers)
+            -> Result<net::ClaimedWay> {
+            const auto identity = session.identity();
+            if (!identity) return identity.error();
+            net::RelayOptions room = through;
+            room.maxPeers = maxPeers;
+            net::UdpConfig serving = config;
+            serving.maxConnections = maxPeers;
+            auto made = net::host_via_relay(room, identity.value(), serving, dialer);
+            if (!made) return made.error();
+            net::ClaimedWay way;
+            way.relay = made.value().get();
+            way.relayServer = room.server;
+            way.transport = std::move(made.value());
+            return way;
+        };
+        road->reach = [through, config, key, dialer = session.relay_dialer()](
+                          const net::MigrationHeir&, const std::vector<crypto::Ed25519PublicKey>& heirKeys)
+            -> Result<std::unique_ptr<net::Transport>> {
+            net::UdpConfig heard = config;
+            if (key) heard.acceptKeys = heirKeys;  // a pinned key: that host, or one it named
+            auto made = net::join_via_relay(through, key, heard, dialer);
+            if (!made) return made.error();
+            return std::unique_ptr<net::Transport>(std::move(made.value()));
+        };
+        return road;
+    }
+#if defined(__EMSCRIPTEN__)
+    return nullptr;  // a page cannot listen: only a room can change hands
+#else
+    if (target.server.find("://") != std::string::npos) return nullptr;
+    // The next host listens on the port this one had.
+    u16 port = kDefaultPort;
+    bool loopback = target.server.starts_with("localhost");
+    if (const auto parsed = net::Address::parse(target.server, kDefaultPort)) {
+        port = parsed->port;
+        loopback = parsed->is_loopback();
+    } else if (const std::size_t colon = target.server.rfind(':'); colon != std::string::npos) {
+        std::from_chars(target.server.data() + colon + 1, target.server.data() + target.server.size(), port);
+    }
+    road->claim = [&session, config, port, loopback](int maxPeers) -> Result<net::ClaimedWay> {
+        const auto identity = session.identity();
+        if (!identity) return identity.error();
+        std::vector<net::Address> addresses;
+        if (loopback) {
+            auto here = net::Address::parse("127.0.0.1", port);
+            if (!here) return here.error();
+            addresses = {here.value()};
+        } else {
+            addresses = {net::Address::any(net::Address::Family::IPv4, port),
+                         net::Address::any(net::Address::Family::IPv6, port)};
+        }
+        net::UdpConfig serving = config;
+        serving.maxConnections = maxPeers;
+        auto made = net::listen_udp(addresses, identity.value(), serving);
+        if (!made) return made.error();
+        net::ClaimedWay way;
+        way.transport = std::move(made.value());
+        way.port = port;
+        return way;
+    };
+    road->reach = [config, port](const net::MigrationHeir& heir, const std::vector<crypto::Ed25519PublicKey>&)
+        -> Result<std::unique_ptr<net::Transport>> {
+        auto address = net::Address::parse(heir.address, port);
+        if (!address) return address.error();
+        if (!heir.key) return Error{"the next host has no key to be known by", ""};
+        address->port = port;
+        auto made = net::connect_udp(address->to_string(), heir.key, config);
+        if (!made) return made.error();
+        return std::unique_ptr<net::Transport>(std::move(made.value()));
+    };
+    return road;
+#endif
+}
+
 std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
     const Engine::Impl& I = engine.runtime_impl();
     check_lan_allowed(I, "net.discover");
@@ -305,7 +405,7 @@ Json net::host_session(Engine& engine, const Json& a) {
     check_args_known(a,
                      {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
                       "code", "lan", "reconnectSeconds", "mode", "players", "inputDelay", "maxRollback", "seed",
-                      "desync", "spectatorDelay", "dropSeconds"},
+                      "desync", "spectatorDelay", "dropSeconds", "migration"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");
@@ -361,6 +461,16 @@ Json net::host_session(Engine& engine, const Json& a) {
                            "net.host: maxPeers " + std::to_string(options.maxPeers) + " does not let in the " +
                                std::to_string(options.match.players - 1) + " other players of the match.",
                            "Raise maxPeers or lower players.");
+    if (const std::string wanted = text_arg(a, "migration", "", "net.host"); !wanted.empty()) {
+        if (wanted != "off" && wanted != "known" && wanted != "full")
+            throw CommandError("invalid_argument", "net.host: migration: \"" + wanted + "\" is not a way to migrate.",
+                               "Pass \"off\", \"known\" or \"full\".");
+        options.migration = migration_mode(wanted);
+    } else if (!session.hosted_options()) {
+        // The project's choice; a dedicated server's place is not for a player unless it says so.
+        const bool offered = options.match.mode == net::SessionMode::Replicate && !I.cfg.dedicatedServer;
+        options.migration = offered ? migration_mode(network_policy(I).migration) : net::Migration::Off;
+    }
 
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
     const bool listens =
@@ -475,8 +585,13 @@ Json net::join_session(Engine& engine, const Json& a) {
         key = parsed.value();
     }
     net::Replication& session = net::Replication::of(engine);
+    // What this player is at a relay, the same on every connection: a host that leaves names its heirs by it.
+    std::array<u8, 16> member{};
+    if (!target.relay.empty())
+        if (const auto made = crypto::random_bytes(std::span<u8>(member)); !made) failed("net.join", made.error());
+    if (!how.spectate) how.road = migration_road(session, target, key, member, udp_config(I));
     // Kept by the session: a client whose connection is lost connects the same way again.
-    const net::TransportFactory connect = [target, key, config = udp_config(I),
+    const net::TransportFactory connect = [target, key, member, config = udp_config(I),
                                            dialer =
                                                session.relay_dialer()]() -> Result<std::unique_ptr<net::Transport>> {
         if (target.relay.empty()) {
@@ -487,6 +602,7 @@ Json net::join_session(Engine& engine, const Json& a) {
         net::RelayOptions through;
         through.server = target.relay;
         through.code = target.room;
+        through.member = member;
         auto made = net::join_via_relay(through, key, config, dialer);
         if (!made) return made.error();
         return std::unique_ptr<net::Transport>(std::move(made.value()));
@@ -596,6 +712,7 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
                "maxPeers":{"type":"integer","minimum":1,"maximum":256,"description":"Clients at once; default 32."},
                "kilobytesPerSecond":{"type":"integer","minimum":1,"maximum":100000,"description":"State sent to each client at most; default 64."},
                "sendRate":{"type":"integer","minimum":1,"maximum":120,"description":"State packets per second at most; default 30."},
+               "migration":{"type":"string","enum":["off","known","full"],"description":"Whether a player takes the server's place when it leaves or dies (mode replicate): with what that player was told (known), or with everything, the first in line being told of it all (full). Default: network.migration of factoria.json; off on a dedicated server."},
                "reconnectSeconds":{"type":"integer","minimum":0,"maximum":600,"description":"How long the place of a client whose connection was lost is kept, with its peer number and its entities; it connects again by itself. Default 20; 0 = not at all."},
                "relay":{"type":"string","description":"A relay to open a room on (net.serve_relay): \"host:port\" (UDP), \"ws://host:port\" or \"wss://host\". Without port or address the room is the only way in."},
                "token":{"type":"string","description":"The relay's secret, when it asks for one to make a room."},
@@ -686,14 +803,21 @@ void register_session_commands(Engine& engine, Engine::Impl& I) {
         });
 
     I.commands.add({"net.leave", "Ends the multiplayer session of this engine, as server or client.",
-                    "Returns {left}: false when no session was running. A server's clients are disconnected. Example: "
-                    "net.leave {}",
-                    parse_schema(R"({"type":"object","properties":{}})"), false, "net"},
+                    "Returns {left}: false when no session was running. A server's clients are disconnected, or go on "
+                    "with one of them as server when it was hosted with migration. Example: net.leave {}",
+                    parse_schema(R"({"type":"object","properties":{
+                        "end":{"type":"boolean","description":"A server with host migration: end the session for everyone instead of handing it over. Default false."}}})"),
+                    false, "net"},
                    [&engine](const Json& a) {
-                       check_args_known(a, {}, "net.leave");
+                       check_args_known(a, {"end"}, "net.leave");
+                       const auto end = a.is_object() ? a.find("end") : a.end();
+                       if (a.is_object() && end != a.end() && !end->is_boolean())
+                           throw CommandError("invalid_argument", "net.leave: end: true or false.",
+                                              "Leave it out to hand the session over.");
+                       const bool forAll = a.is_object() && end != a.end() && end->get<bool>();
                        net::Replication* session = net::Replication::find(engine);
                        const bool running = session && session->role() != net::SessionRole::Off;
-                       if (running) session->leave();
+                       if (running) session->leave(forAll ? "the host ended the match" : "left", forAll);
                        return Json::object({{"left", running}});
                    });
 

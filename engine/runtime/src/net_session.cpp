@@ -93,6 +93,7 @@ void Replication::State::teardown() {
         return;
     }
     leaving = false;
+    if (role == SessionRole::Server) server_goodbye(*this, leaveReason);  // to whoever takes this server's place
     prediction.reset();  // the history it holds is of this session
     match.reset();
     noInput.reset();
@@ -111,6 +112,9 @@ void Replication::State::teardown() {
     server.reset();
     client.reset();
     again = {};
+    road.reset();
+    takeover.reset();
+    hostDue = endForAll = false;
     lanHost.reset();
     identity.reset();
     listenPort = 0;
@@ -217,12 +221,16 @@ Result<void> Replication::host(std::unique_ptr<Transport> transport, const Serve
         const ServerOptions& first = s.server->hosted;
         if (options.radius != first.radius || options.maxPeers != first.maxPeers ||
             options.maxBytesPerSecond != first.maxBytesPerSecond || options.sendRate != first.sendRate ||
-            options.reconnectSeconds != first.reconnectSeconds || !same_match(first.match, options.match))
+            options.reconnectSeconds != first.reconnectSeconds || options.migration != first.migration ||
+            !same_match(first.match, options.match))
             return Error{"this session already has other options (radius, maxPeers, bytes or sends a second, "
-                         "reconnectSeconds)",
+                         "reconnectSeconds, migration)",
                          "Listen with the same options, or call net.leave first and host again."};
     }
     if (s.role == SessionRole::Off && s.match) return playing();
+    if (options.migration != Migration::Off && options.match.mode != SessionMode::Replicate)
+        return Error{"a rollback or lockstep match has no host migration: its host runs the match for everyone",
+                     "Leave \"migration\" off for this session, or host it with mode \"replicate\"."};
     if (s.role == SessionRole::Off && options.match.mode != SessionMode::Replicate)
         if (auto ok = match_possible(s.game, options.match); !ok) return ok.error();
     if (auto added = s.add_link(std::move(transport)); !added) return added.error();
@@ -256,6 +264,7 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
     // What the last session still has to tell the scripts is no answer to this join (a leave and a join in one frame).
     for (Json& event : s.scriptEvents) event["stale"] = true;
     s.again = std::move(again);
+    s.road = options.spectate ? nullptr : std::move(options.road);
     s.client = std::make_unique<ClientState>();
     s.client->spectate = options.spectate;
     s.client->delayMs =
@@ -265,10 +274,11 @@ Result<void> Replication::join(std::unique_ptr<Transport> transport, TransportFa
     return {};
 }
 
-void Replication::leave(std::string_view reason) {
+void Replication::leave(std::string_view reason, bool end) {
     State& s = *s_;
     if (s.role == SessionRole::Off && !s.match) return;
     s.leaveReason = std::string(reason);
+    s.endForAll = end;
     s.afterReplay = nullptr;  // a join or a host asked for before this leave
     if (s.processing)
         s.leaving = true;  // the links are being read: they go when that ends
@@ -280,6 +290,7 @@ bool Replication::joined() const { return s_->client && s_->client->joined; }
 
 std::uint32_t Replication::local_peer() const {
     if (match_running()) return s_->match->local_peer();
+    if (s_->server) return s_->server->self;  // 0 unless this machine took another host's place
     return s_->client ? s_->client->localPeer : 0;
 }
 
@@ -303,7 +314,8 @@ Result<void> Replication::set_owner(Entity e, std::uint32_t peer) {
         return Error{"only the server gives entities away", "Ask the server with a remote call."};
     Networked* n = s.world().alive(e) ? s.world().get<Networked>(e) : nullptr;
     if (!n) return Error{"the entity has no Networked component", "Add Networked to it (or to its prefab)."};
-    if (peer != 0 && !(s.server && (s.server->peers.count(peer) || s.server->away.count(peer))))
+    if (peer != 0 &&
+        !(s.server && (peer == s.server->self || s.server->peers.count(peer) || s.server->away.count(peer))))
         return Error{"there is no peer " + std::to_string(peer), "Replication::peers() lists them; 0 is the server."};
     if (n->owner == static_cast<std::int32_t>(peer)) return {};
     n->owner = static_cast<std::int32_t>(peer);
@@ -401,12 +413,15 @@ Result<void> Replication::call(std::string_view name, const Json& args, CallTarg
     if (target == CallTarget::Owner) {
         const Networked* n = s.world().alive(entity) ? s.world().get<Networked>(entity) : nullptr;
         if (!n) return Error{"a call to the owner needs an entity with Networked", "Pass the entity."};
-        if (n->owner == 0) {
+        peer = static_cast<std::uint32_t>(n->owner);
+        if (peer == 0) peer = server.self;  // the server's own
+    }
+    // A call to this machine's own peer number (0, or what a host that took over had) runs here.
+    if (target == CallTarget::Owner || (target == CallTarget::Peer && peer != 0))
+        if (peer == server.self) {
             if (entry) s.run_call(*entry, callName, args, 0, entity);
             return {};
         }
-        peer = static_cast<std::uint32_t>(n->owner);
-    }
     if (target != CallTarget::All && !server.away.count(peer)) {  // one that is away gets it when it is back
         const auto found = server.peers.find(peer);
         if (found == server.peers.end())
@@ -534,6 +549,8 @@ void Replication::after_step() {
     ++s_->tick;
     s_->processing = true;
     s_->server->hits.record(s_->world(), s_->tick, s_->tick_rate());
+    if (std::exchange(s_->hostDue, false))  // the first step as the server, after another one left
+        s_->emit({NetEvent::Type::Host, s_->server->self, kNullEntity, 0, {}});
     server_tick(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
@@ -546,6 +563,7 @@ Input& Replication::input_for(Entity e, Input& local) {
     const Networked* n = networked_of(s.world(), e);
     if (!n || n->owner <= 0) return local;
     if (s.role == SessionRole::Server) {
+        if (n->owner == static_cast<std::int32_t>(s.server->self)) return local;
         const auto it = s.server->peers.find(static_cast<std::uint32_t>(n->owner));
         if (it != s.server->peers.end() && it->second.input) {
             it->second.input->devices.view_as(local);  // a fixed step's edges, or the frame's

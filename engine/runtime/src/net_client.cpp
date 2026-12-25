@@ -652,11 +652,14 @@ bool on_welcome(State& s, BitReader& in) {
     const ResumeToken secret = seconds > 0 ? read_token(in) : ResumeToken{};
     if (!in.ok() || (!scene.empty() && !safe_path(scene))) return false;
     if (!read_match(s, in)) return false;
+    const auto host = static_cast<std::uint32_t>(in.count(0x7fffffff));  // the server's own peer number
+    if (!in.ok()) return false;
     if (s.leaving) return true;
     if (std::abs(step - s.game.fixedDt) > 1e-9) {
         stop(s, "the server's fixed step is not this client's: both need the same project settings");
         return true;
     }
+    client_host_answered(s, host);
     // In a running match the game is here and goes on: only the inputs that are missing travel again.
     const bool resumed = c.resume.reconnecting && s.match && s.match->running();
     // Back after a lost connection: what the old one left here goes, and the world is told again from the start.
@@ -670,6 +673,7 @@ bool on_welcome(State& s, BitReader& in) {
     c.looseScene = looseScene;
     c.welcomed = true;
     c.ready = c.joined = false;
+    c.hasWorld = resumed;
     c.layouts.clear();
     c.remotes.clear();
     c.goneIds.clear();
@@ -758,6 +762,7 @@ void client_connected(State& s, PeerId peer) {
     client_write_secret(c, out);
     out.flag(c.spectate);
     if (c.spectate) out.varuint(c.delayMs);
+    write_heir_hello(s, out);
     send_to_server(s, out, Delivery::ReliableOrdered, kWorldChannel);
 }
 
@@ -780,10 +785,13 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
         case Msg::Joined:
             ok = true;
             if (c.ready && !c.joined) {
-                c.joined = true;
+                c.joined = c.hasWorld = true;
                 s.emit({client_joined(c), c.localPeer, kNullEntity, 0, {}});
+                if (std::exchange(c.hostChanged, false))
+                    s.emit({NetEvent::Type::Host, c.host, kNullEntity, 0, {}});
             }
             break;
+        case Msg::Heirs: client_heirs(s, in, ok); break;
         case Msg::ServerCall: ok = on_server_call(s, in); break;
         case Msg::InputAck: ok = !c.ready || !s.prediction || s.prediction->on_input_ack(in); break;
         case Msg::SpawnKeys: ok = !c.ready || !s.prediction || s.prediction->on_spawn_keys(in); break;
@@ -866,6 +874,12 @@ void client_scene_loaded(State& s) {
     if (!c.awaitingScene) stop(s, "this client loaded another scene");
 }
 
+void client_apply_newest(State& s) {
+    client_stop_predicting(s);
+    s.client->unpredictable = true;  // what the server said last is the state, for the entities of this peer too
+    for (auto& [netId, r] : s.client->remotes) apply(s, r, kNow);
+}
+
 void client_stop_predicting(State& s) {
     ClientState& c = *s.client;
     World& world = s.world();
@@ -937,6 +951,7 @@ Json client_info(State& s) {
         info["path"] =
             stats && stats->dataChannel ? std::string("webrtc") : std::string(s.links.front().transport->kind());
     if (s.prediction) info["prediction"] = s.prediction->info();
+    if (c.heirs.mode != Migration::Off) info["migration"] = migration_info(c.heirs.mode, c.heirs.heirs, c.host);
     return info;
 }
 

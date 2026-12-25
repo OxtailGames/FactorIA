@@ -914,7 +914,8 @@ private:
     }
 
     void accepted(const wire::Handshake& m) {
-        if (serverKey_ && m.identity != *serverKey_) {
+        if (serverKey_ && m.identity != *serverKey_ &&
+            std::find(config_.acceptKeys.begin(), config_.acceptKeys.end(), m.identity) == config_.acceptKeys.end()) {
             fail(DisconnectReason::BadServer,
                  "the server's key is " + crypto::hex_encode(m.identity) + ", not the one expected");
             return;

@@ -117,6 +117,12 @@ void encode(const Message& m, std::vector<u8>& out) {
             w.bytes(m.token);
             w.bytes(m.nonce);
             break;
+        case Type::Heirs:
+            w.u64_(m.session);
+            w.u32_(m.list);
+            w.u8_(u8(std::min(m.heirs.size(), kMaxHeirs)));
+            for (std::size_t i = 0; i < m.heirs.size() && i < kMaxHeirs; ++i) w.bytes(m.heirs[i]);
+            break;
         case Type::Data: break;
     }
 }
@@ -125,9 +131,10 @@ bool decode(std::span<const u8> bytes, Message& m) {
     wire::Reader r{bytes};
     if (r.u8_() != kMagic0 || r.u8_() != kMagic1 || r.u8_() != kVersion) return false;
     const u8 type = r.u8_();
-    if (!r.ok || type < u8(Type::Hello) || type > u8(Type::PunchAck)) return false;
+    if (!r.ok || type < u8(Type::Hello) || type > u8(Type::Heirs)) return false;
     m.type = Type(type);
     m.peers.clear();
+    m.heirs.clear();
     m.code.clear();
     m.payload = {};
     switch (m.type) {
@@ -194,6 +201,18 @@ bool decode(std::span<const u8> bytes, Message& m) {
             r.into(m.token);
             r.into(m.nonce);
             break;
+        case Type::Heirs: {
+            m.session = r.u64_();
+            m.list = r.u32_();
+            const std::size_t count = r.u8_();
+            if (count > kMaxHeirs) return false;
+            for (std::size_t i = 0; i < count && r.ok; ++i) {
+                Id id{};
+                r.into(id);
+                m.heirs.push_back(id);
+            }
+            break;
+        }
     }
     // A code is shown to people: only its own letters.
     if (!m.code.empty() && normal_code(m.code) != m.code) return false;

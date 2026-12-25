@@ -38,8 +38,10 @@ void write_token(BitWriter& out, const ResumeToken& token) {
     for (const std::uint8_t byte : token) out.u8(byte);
 }
 
+}  // namespace
+
 // The link of a client that is connecting again goes; what it knows of the world stays until the server answers.
-void drop_link(State& s) {
+void client_drop_link(State& s) {
     for (const Link& link : s.links) {
         link.transport->close("reconnecting");
         link.transport->update(s.now());
@@ -47,8 +49,6 @@ void drop_link(State& s) {
     }
     s.links.clear();
 }
-
-}  // namespace
 
 ResumeToken read_token(BitReader& in) {
     ResumeToken token{};
@@ -60,8 +60,10 @@ ResumeToken read_token(BitReader& in) {
 
 void server_new_secret(State& s, Peer& peer) {
     peer.resume.seconds = 0;
-    if (s.server->options.reconnectSeconds > 0 && make_token(peer.resume.token))
-        peer.resume.seconds = static_cast<std::uint32_t>(s.server->options.reconnectSeconds);
+    int seconds = s.server->options.reconnectSeconds;
+    // With host migration every player has a secret: it is how the next server knows it.
+    if (s.server->options.migration != Migration::Off) seconds = std::max(seconds, kHeirPlaceSeconds);
+    if (seconds > 0 && make_token(peer.resume.token)) peer.resume.seconds = static_cast<std::uint32_t>(seconds);
 }
 
 void server_write_secret(const Peer& peer, BitWriter& out) {
@@ -162,12 +164,18 @@ Peer* server_resume(State& s, std::uint32_t fresh, std::uint32_t id, const Resum
         if (it->second.hello && !it->second.closing && it->second.resume.joinedOnce) old = &it->second;
     }
     if (!old || old->resume.seconds == 0) return nullptr;
-    const bool current = matches(token, old->resume.token);
-    if (!current && !(old->resume.previous && matches(token, *old->resume.previous))) return nullptr;
+    // One taken over from another server is known by the hash of its secret.
+    const ResumeToken proof = old->resume.hashed ? token_hash(token) : token;
+    const bool current = matches(proof, old->resume.token);
+    if (!current && !(old->resume.previous && matches(proof, *old->resume.previous))) return nullptr;
     ResumeToken next{};
     if (!make_token(next)) return nullptr;
     // Until the client shows it has the new secret, the one it used still serves: the answer may be lost on the way.
-    if (current) old->resume.previous = old->resume.token;
+    if (old->resume.hashed)
+        old->resume.previous = token;
+    else if (current)
+        old->resume.previous = old->resume.token;
+    old->resume.hashed = false;
     old->resume.token = next;
     // One that had not finished coming back was said to be reconnecting already.
     const bool wasReturning = std::exchange(old->resume.returning, true);
@@ -243,11 +251,12 @@ bool client_dropped(State& s, const Event& event) {
     ClientState& c = *s.client;
     ClientResume& r = c.resume;
     if (r.seconds == 0 || !s.again || !c.rejected.empty() || (s.match && !s.match->can_reconnect())) return false;
+    const bool gone = host_gone(s, event);
     const bool lostLink = event.reason == DisconnectReason::Timeout;
     // While it connects again, a server that cannot be reached yet is asked again; one that closed is not.
     const bool trying = r.reconnecting && !c.welcomed &&
                         (event.reason == DisconnectReason::Failed || event.reason == DisconnectReason::ServerFull);
-    if (!r.joinedOnce || !(lostLink || trying)) return false;
+    if (!r.joinedOnce || !(lostLink || trying || gone)) return false;
     const bool first = !r.reconnecting;  // no Reconnecting again before there has been a Reconnected
     const bool afresh = first || c.welcomed;
     r.why = event.text.empty() ? std::string(reason_name(event.reason)) : event.text;
@@ -269,6 +278,7 @@ bool client_dropped(State& s, const Event& event) {
     c.lastPacketTick = 0;
     c.viewDue = c.hasView;
     client_stop_predicting(s);
+    if (!s.takeover && s.road && !c.heirs.heirs.empty()) client_host_lost(s, gone && !lostLink);
     if (first) s.emit({NetEvent::Type::Reconnecting, c.localPeer, kNullEntity, 0, {}});
     return true;
 }
@@ -277,15 +287,22 @@ void client_resume_update(State& s) {
     ClientState& c = *s.client;
     ClientResume& r = c.resume;
     if (r.dropped) {
-        drop_link(s);
+        client_drop_link(s);
         r.dropped = false;
     }
     // Once the server has answered, the connection's own timeouts are what watch it.
     if (!r.reconnecting || c.welcomed) return;
     const std::uint64_t step = waited(r.clockUs, s.now());
-    if (step >= r.leftUs) return s.lost("could not connect again in " + std::to_string(r.seconds) + " s: " + r.why);
+    if (step >= r.leftUs) {
+        if (s.takeover) return s.lost("the host is gone and nobody took its place: " + r.why);
+        return s.lost("could not connect again in " + std::to_string(r.seconds) + " s: " + r.why);
+    }
     r.leftUs -= step;
     r.waitUs -= std::min(r.waitUs, step);
+    if (s.takeover) {
+        client_migrate_update(s, step);
+        if (s.role != SessionRole::Client) return;  // this machine is the server now
+    }
     if (!s.links.empty() || r.waitUs > 0) return;
     auto transport = s.again();
     Result<void> added = transport.ok() ? s.add_link(std::move(transport.value())) : Result<void>(transport.error());

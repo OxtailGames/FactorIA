@@ -24,6 +24,7 @@ std::string_view event_name(NetEvent::Type type) {
         case NetEvent::Type::Left: return "left";
         case NetEvent::Type::Reconnecting: return "reconnecting";
         case NetEvent::Type::Reconnected: return "reconnected";
+        case NetEvent::Type::Host: return "host";
         case NetEvent::Type::Spawned: return "spawned";
         case NetEvent::Type::Despawned: return "despawned";
         case NetEvent::Type::Irrelevant: return "irrelevant";
@@ -51,6 +52,8 @@ void attach_scripts(Replication::State& s) {
                           {"id", here ? s.world().id_of(event.entity) : std::string()},
                           {"text", event.text},
                           {"data", event.data}}));
+        if (event.type == NetEvent::Type::Host)  // whether the server is this machine now
+            s.scriptEvents.back()["local"] = s.role == SessionRole::Server;
     });
 }
 
@@ -191,7 +194,9 @@ bool Engine::net_owns(Entity e) const {
     const World& w = const_cast<Engine&>(*this).world();
     const Networked* n = w.alive(e) ? w.get<Networked>(e) : nullptr;
     if (!n) return true;
-    if (session->role() == net::SessionRole::Server) return n->owner == 0;
+    // A server that took another host's place also has what it owned as a client.
+    if (session->role() == net::SessionRole::Server)
+        return n->owner == 0 || n->owner == static_cast<std::int32_t>(session->local_peer());
     return session->local_peer() != 0 && n->owner == static_cast<std::int32_t>(session->local_peer());
 }
 
@@ -249,7 +254,8 @@ Result<Json> Engine::net_request(std::string_view op, const Json& args, Entity e
         return Json(nullptr);
     };
     if (op == "leave") {
-        if (session) session->leave();
+        const bool forAll = args.is_object() && args.contains("end") && args["end"] == true;
+        if (session) session->leave(forAll ? "the host ended the match" : "left", forAll);
         return Json::object({{"left", session != nullptr}});
     }
     if (op == "info") {

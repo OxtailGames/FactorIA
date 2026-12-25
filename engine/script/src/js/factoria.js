@@ -2828,7 +2828,7 @@
   // The session is the engine's (fa/runtime/replication.h): here are who may call what, the handlers and the events.
   // Offline and on the server a call for the server runs at once, so one code base plays alone, hosted and joined.
   const NET_ROLES = ["off", "server", "client"];
-  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
+  const NET_EVENTS = ["netJoined", "netLeft", "netReconnecting", "netReconnected", "netHost", "netSpawn", "netDespawn", "netOwner", "netDisconnected", "netRoom", "netLobby", "netLobbyChat", "netLobbyLeft", "netLobbyStarted", "netStart", "netSample", "netCommand", "netLagging", "netDesync"];
   const RUNS_ON = ["everywhere", "server", "owner"];
   const CALL_FROM = ["server", "owner", "any"];
   const CALL_TO = ["server", "owner", "all"];
@@ -3053,6 +3053,7 @@
       } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
       else if (item.type === "reconnecting") netEmit("netReconnecting", { peer: item.peer });
       else if (item.type === "reconnected") netEmit("netReconnected", { peer: item.peer });
+      else if (item.type === "host") netEmit("netHost", { peer: item.peer, wasLocal: item.local === true });
       else if (item.type === "spawned") {
         netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onSpawnRemote", []);
@@ -3105,7 +3106,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");
@@ -3119,8 +3120,8 @@
       netRequest("net.join", "join", plain({ server: target, ...o }), null);
       return new Promise((resolve, reject) => { netJoinWait = { resolve, reject }; });
     },
-    leave() {
-      netRequest("net.leave", "leave", {}, null);
+    leave(options) {
+      netRequest("net.leave", "leave", plain(netOptions(options, ["end"], "net.leave")), null);
       netJoinFailed("net.leave was called before the server answered");
     },
     get role() { return NET_ROLES[netRole()]; },

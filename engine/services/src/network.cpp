@@ -197,13 +197,13 @@ NetworkParse parse_network(const Json& section) {
     const std::vector<std::string> known = {"hosts",      "purpose",         "lan",
                                             "lanPurpose", "lanIosMulticast", "lobbies",
                                             "relay",      "prediction",      "predictionHistoryMB",
-                                            "webrtc",     "iceServers"};
+                                            "webrtc",     "iceServers",      "migration"};
     for (auto it = section.begin(); it != section.end(); ++it) {
         if (std::find(known.begin(), known.end(), it.key()) != known.end()) continue;
         p.issue("/network/" + it.key(),
                 "unknown key " + in_quotes(it.key()) +
                     "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", "
-                    "\"lobbies\", \"relay\", \"prediction\", \"predictionHistoryMB\", \"webrtc\" and \"iceServers\"",
+                    "\"lobbies\", \"relay\", \"prediction\", \"predictionHistoryMB\", \"webrtc\", \"iceServers\" and \"migration\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {
@@ -284,11 +284,23 @@ NetworkParse parse_network(const Json& section) {
             p.out.policy.webrtc = value == "auto";
     }
     if (auto it = section.find("iceServers"); it != section.end()) parse_ice_servers(p, *it);
+    if (auto it = section.find("migration"); it != section.end()) {
+        const std::string value = it->is_string() ? it->get<std::string>() : std::string();
+        if (value != "off" && value != "known" && value != "full")
+            p.issue("/network/migration",
+                    "must be \"off\", \"known\" or \"full\", got " +
+                        (it->is_string() ? in_quotes(value) : describe_json_value(*it)),
+                    "\"known\": when the host goes, another player goes on with what it knows of the match; \"full\": "
+                    "that player is told of everything all along; \"off\" (the default): the match ends. " +
+                        did_you_mean(value, std::vector<std::string>{"off", "known", "full"}));
+        else
+            p.out.policy.migration = value;
+    }
     auto hosts = section.find("hosts");
     if (hosts == section.end()) {
         // A game whose network is its players needs no list of web hosts.
         if (p.out.policy.lan || section.contains("lobbies") || section.contains("relay") ||
-            section.contains("webrtc") || section.contains("iceServers"))
+            section.contains("webrtc") || section.contains("iceServers") || section.contains("migration"))
             return std::move(p.out);
         // Only settings of prediction, or a game whose players meet through a platform: no host of its own.
         if ((section.contains("prediction") || section.contains("predictionHistoryMB")) && !section.contains("purpose"))

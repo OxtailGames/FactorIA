@@ -82,6 +82,12 @@ private:
         u16 nextSlot = 1;
         u32 lists = 0;  // how many lists of clients its host was sent
         Bucket bytes;
+        // Who may take the room over (relay::Type::Heirs). A room with heirs outlives its host: `host` is 0 until one of
+        // them comes, and the room is closed when none does.
+        std::vector<net::relay::Id> heirs;
+        u32 heirList = 0;  // the highest number of a list the host sent
+        net::relay::Id hostMember{};
+        u64 vacantSinceUs = 0;
     };
 
     RelayServer(const RelayConfig& config, std::vector<std::unique_ptr<net::DatagramSocket>> entrances,
@@ -98,6 +104,7 @@ private:
     bool may_try(const net::Address& from);
     bool others_send(const Room& room, const Session& but) const;
     void remove(u64 id);
+    bool may_claim(const Room& room, const net::relay::Id& member) const;
     void close_room(const std::string& code);
     bool punching(const Session& host, const Session& client) const;
     net::relay::Id cookie(std::size_t entrance, const net::Address& from, const net::relay::Id& nonce, u32 slot) const;
