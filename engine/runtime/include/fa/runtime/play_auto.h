@@ -56,7 +56,8 @@ struct PlayAutoOptions {
     // net.clients > 0: several players. The engine of the run is the server and that many client engines join it in this
     // process (fa/runtime/net_play.h), each with its own bot and timeline (<session>/client-<n>).
     net::NetPlayOptions net;
-    int client = 0;  // which player a bot is (bot.client): 0 the server or the only one, 1.. the clients (set by the run)
+    int client =
+        0;  // which player a bot is (bot.client): 0 the server or the only one, 1.. the clients (set by the run)
 };
 
 // Plays the project of `config` (its projectDir, scene, language...; the determinism settings are forced: headless, no audio

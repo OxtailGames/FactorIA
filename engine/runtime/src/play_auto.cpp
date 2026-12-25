@@ -1248,7 +1248,8 @@ struct ScratchPictures : PlayPictures {
 
 // The clients of a run with several players: their engines (NetPlaySession), one bot and one timeline each.
 struct NetRun {
-    static constexpr int kSettleSteps = 180;  // after the last input, on a clean network, before the worlds are compared
+    static constexpr int kSettleSteps =
+        180;  // after the last input, on a clean network, before the worlds are compared
 
     std::unique_ptr<net::NetPlaySession> session;
     std::vector<std::unique_ptr<PlayRun>> bots;  // destroyed before the session: they hold its engines

@@ -22,11 +22,11 @@ namespace {
 
 namespace stdfs = std::filesystem;
 
-constexpr std::size_t kMaxFiles = 4000;                 // of each kind
-constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;    // a larger script is generated code
+constexpr std::size_t kMaxFiles = 4000;               // of each kind
+constexpr std::uintmax_t kMaxScriptBytes = 1u << 20;  // a larger script is generated code
 constexpr std::uintmax_t kMaxSceneBytes = 16u << 20;
-constexpr std::size_t kMaxNodes = 100000;               // entities of all the files
-constexpr double kEnoughSamples = 60;                   // frames before a field's behaviour says anything
+constexpr std::size_t kMaxNodes = 100000;  // entities of all the files
+constexpr double kEnoughSamples = 60;      // frames before a field's behaviour says anything
 constexpr std::size_t kNone = std::string::npos;
 
 // In the order they are listed: what breaks the game before what only costs.
@@ -75,7 +75,8 @@ Files project_files(const stdfs::path& root) {
         const std::string name = fs::path_to_utf8(it->path().filename());
         if (it->is_directory(kind)) {
             const bool top = it.depth() == 0;
-            if (name.starts_with('.') || name == "node_modules" || (top && (name == "build" || name == "tools" || name == "tests")))
+            if (name.starts_with('.') || name == "node_modules" ||
+                (top && (name == "build" || name == "tools" || name == "tests")))
                 it.disable_recursion_pending();
             continue;
         }
@@ -197,7 +198,8 @@ std::size_t closing(const std::string& bare, std::size_t open) {
 }
 
 // Every place where `word` stands as a whole word.
-std::vector<std::size_t> words(const std::string& s, std::string_view word, std::size_t from = 0, std::size_t to = kNone) {
+std::vector<std::size_t> words(const std::string& s, std::string_view word, std::size_t from = 0,
+                               std::size_t to = kNone) {
     std::vector<std::size_t> out;
     for (std::size_t i = s.find(word, from); i != kNone && i < to; i = s.find(word, i + 1)) {
         if (i > 0 && ident_char(s[i - 1])) continue;
@@ -220,8 +222,9 @@ struct ScriptFile {
     std::string path;
     fa::MaskedJs js;
     int line_at(std::size_t offset) const {
-        return 1 + static_cast<int>(std::count(js.code.begin(),
-                                               js.code.begin() + static_cast<std::ptrdiff_t>(std::min(offset, js.code.size())), '\n'));
+        return 1 + static_cast<int>(std::count(
+                       js.code.begin(), js.code.begin() + static_cast<std::ptrdiff_t>(std::min(offset, js.code.size())),
+                       '\n'));
     }
 };
 
@@ -430,8 +433,7 @@ std::size_t hook_write(const ScriptFile& s, const std::string& field) {
     const std::string component = field.substr(0, dot), name = field.substr(dot + 1);
     std::vector<std::string> targets;
     if (component == "Script") targets = {"this." + name};
-    if (component == "Transform")
-        targets = {"this.entity." + name, "this.entity.get(Transform)." + name};
+    if (component == "Transform") targets = {"this.entity." + name, "this.entity.get(Transform)." + name};
     for (const char* hook : {"onUpdate", "onFixedUpdate", "onLateUpdate"}) {
         for (const Range body : methods(s, hook)) {
             for (const std::string& target : targets) {
@@ -440,7 +442,8 @@ std::size_t hook_write(const ScriptFile& s, const std::string& field) {
                     std::size_t end = at + target.size();
                     if (end < bare.size() && ident_char(bare[end])) continue;
                     if (end + 1 < bare.size() && bare[end] == '.' &&
-                        (bare[end + 1] == 'x' || bare[end + 1] == 'y' || bare[end + 1] == 'z' || bare[end + 1] == 'w') &&
+                        (bare[end + 1] == 'x' || bare[end + 1] == 'y' || bare[end + 1] == 'z' ||
+                         bare[end + 1] == 'w') &&
                         (end + 2 >= bare.size() || !ident_char(bare[end + 2])))
                         end += 2;
                     if (written_at(bare, end)) return at;
@@ -539,7 +542,8 @@ struct Check {
                 add({"foreignWrite", s->path, "", field,
                      "it writes the replicated " + field + " of " + node.id +
                          " on every machine: a client's value is overwritten by the server's, and jumps",
-                     "Start the hook with `if (!net.isServer) return;`, or give the class `static runsOn = \"server\"`.",
+                     "Start the hook with `if (!net.isServer) return;`, or give the class `static runsOn = "
+                     "\"server\"`.",
                      s->line_at(at)});
             }
         }
@@ -555,7 +559,8 @@ struct Check {
                 if (path.empty() || Loader::net_unsafe(path)) continue;
                 std::vector<Node> made;
                 loader.walk(Json::object({{"prefab", path}}), path, 0, made);
-                const bool shown = std::any_of(made.begin(), made.end(), [](const Node& n) { return drawn(n.components); });
+                const bool shown =
+                    std::any_of(made.begin(), made.end(), [](const Node& n) { return drawn(n.components); });
                 const bool sent = std::any_of(made.begin(), made.end(),
                                               [](const Node& n) { return member(n.components, "Networked"); });
                 if (!shown || sent) continue;
@@ -654,8 +659,8 @@ struct Check {
                      std::format("it costs {:.0f} bytes a second for each client (budget {:.0f}); {} is the largest "
                                  "part",
                                  each, budget, heaviest),
-                     "Lower Networked.rate, give the field a coarser Networked.precision, or send less of it.", 0, false,
-                     name});
+                     "Lower Networked.rate, give the field a coarser Networked.precision, or send less of it.", 0,
+                     false, name});
         }
         const auto listed = [](const std::vector<Where>& where) {
             std::string out;
@@ -727,16 +732,14 @@ Result<Json> net_check(const std::string& projectDir, const NetCheckOptions& opt
     check.spawns();
 
     std::vector<std::string> notes;
-    const bool multiplayer =
-        std::any_of(check.nodes.begin(), check.nodes.end(),
-                    [](const Node& n) { return member(n.components, "Networked"); }) ||
-        std::any_of(check.scripts.begin(), check.scripts.end(),
-                    [](const ScriptFile& s) { return !words(s.js.bare, "net").empty(); });
+    const bool multiplayer = std::any_of(check.nodes.begin(), check.nodes.end(),
+                                         [](const Node& n) { return member(n.components, "Networked"); }) ||
+                             std::any_of(check.scripts.begin(), check.scripts.end(),
+                                         [](const ScriptFile& s) { return !words(s.js.bare, "net").empty(); });
     if (!multiplayer) notes.push_back("This project has no Networked component and no script that uses `net`.");
 
-    Json checked = Json::object({{"scenes", files.scenes.size()},
-                                 {"prefabs", files.prefabs.size()},
-                                 {"scripts", files.scripts.size()}});
+    Json checked = Json::object(
+        {{"scenes", files.scenes.size()}, {"prefabs", files.prefabs.size()}, {"scripts", files.scripts.size()}});
     if (!options.session.empty()) {
         const std::string& name = options.session;
         if (name.find_first_of("/\\:") != kNone || name == "." || name == "..")

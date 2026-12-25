@@ -34,12 +34,12 @@ inline constexpr double kNetPlayMaxLoss = 0.9;
 inline constexpr std::size_t kNetPlayHistory = 60;  // server values kept per field, to compare a client with
 
 struct NetPlayOptions {
-    int clients = 0;          // 1..kNetPlayMaxClients
-    std::string mode;         // "replicate", "rollback" or "lockstep", for a game that does not call net.host itself
-    double delayMs = 0;       // one way, on every link, in each direction
-    double jitterMs = 0;      // the delay varies by up to this
-    double loss = 0;          // 0..kNetPlayMaxLoss
-    std::uint64_t seed = 1;   // of the delays and losses
+    int clients = 0;         // 1..kNetPlayMaxClients
+    std::string mode;        // "replicate", "rollback" or "lockstep", for a game that does not call net.host itself
+    double delayMs = 0;      // one way, on every link, in each direction
+    double jitterMs = 0;     // the delay varies by up to this
+    double loss = 0;         // 0..kNetPlayMaxLoss
+    std::uint64_t seed = 1;  // of the delays and losses
 };
 
 // What is wrong with the options, with a JSON pointer: before anything is started.
@@ -120,7 +120,7 @@ private:
 
     Engine& server_;
     std::map<std::pair<std::uint32_t, std::size_t>, Watched> watched_;  // by net id and field
-    std::set<std::string> loaded_;  // drawn entities the server had before the run
+    std::set<std::string> loaded_;                                      // drawn entities the server had before the run
     std::vector<Json> played_;  // each client's round trip when the network was made good for the quiet end
     NetPlayOptions options_;
     std::vector<std::unique_ptr<Engine>> clients_;

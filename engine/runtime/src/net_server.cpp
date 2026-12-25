@@ -1381,8 +1381,8 @@ Json server_info(State& s) {
             transport = s.links[p.link].name;
         }
         if (p.watching) {
-            peers.push_back(Json::object(
-                {{"id", id}, {"spectator", true}, {"transport", transport}, {"connection", p.remote}}));
+            peers.push_back(
+                Json::object({{"id", id}, {"spectator", true}, {"transport", transport}, {"connection", p.remote}}));
             continue;
         }
         peers.push_back(Json::object({{"id", id},

@@ -20,12 +20,10 @@ Json server_reading(double tick, double sent, double positionBytes, double healt
     Json boss = Json::object(
         {{"netId", 2}, {"id", "boss"}, {"owner", 0}, {"bytes", positionBytes + healthBytes}, {"fields", fields}});
     Json ant = Json::object({{"netId", 1}, {"id", "ant"}, {"owner", 1}, {"bytes", 10}, {"fields", Json::array()}});
-    Json peer = Json::object(
-        {{"id", 1}, {"stateBytes", sent / 2}, {"ackMs", 40}, {"transport", "net"}, {"connection", 7}});
-    return Json::object({{"role", "server"},
-                         {"tick", tick},
-                         {"peers", Json::array({peer})},
-                         {"entities", Json::array({ant, boss})}});
+    Json peer =
+        Json::object({{"id", 1}, {"stateBytes", sent / 2}, {"ackMs", 40}, {"transport", "net"}, {"connection", 7}});
+    return Json::object(
+        {{"role", "server"}, {"tick", tick}, {"peers", Json::array({peer})}, {"entities", Json::array({ant, boss})}});
 }
 
 Json wire_reading(double sent, double received) {

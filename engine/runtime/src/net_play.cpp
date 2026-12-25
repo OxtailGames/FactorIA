@@ -154,9 +154,7 @@ Result<void> net_play_options_error(const NetPlayOptions& o) {
 }
 
 NetPlaySession::NetPlaySession(Engine& server, const NetPlayOptions& options)
-    : server_(server),
-      options_(options),
-      clockUs_(std::make_shared<std::uint64_t>(1'000'000)),
+    : server_(server), options_(options), clockUs_(std::make_shared<std::uint64_t>(1'000'000)),
       logged_(static_cast<std::size_t>(options.clients) + 1) {}
 
 Result<std::unique_ptr<NetPlaySession>> NetPlaySession::start(Engine& server, const NetPlayOptions& options) {
@@ -413,8 +411,7 @@ Json NetPlaySession::differences(std::size_t perClient) const {
             if (told == peer->second.entities.end() || !told->second.relevant) continue;  // not this client's to see
             const auto remote = them.client->remotes.find(netId);
             if (remote == them.client->remotes.end() || !engine.world().alive(remote->second.e)) {
-                add(Json::object(
-                    {{"client", who}, {"entity", server_.world().id_of(entity.e)}, {"missing", true}}));
+                add(Json::object({{"client", who}, {"entity", server_.world().id_of(entity.e)}, {"missing", true}}));
                 continue;
             }
             for (std::size_t i = 0; i < entity.fields.size(); ++i) {
@@ -498,9 +495,8 @@ Result<NetPlayOptions> test_options(const Json& args) {
     for (const auto& [key, value] : args.items()) {
         if (key == "op" || value.is_null()) continue;
         if (std::find(names.begin(), names.end(), key) == names.end())
-            return make_error(
-                std::format("net.testSession: '{}' is not an option. {}", key, did_you_mean(key, names)),
-                "It takes clients, mode, delayMs, jitterMs, loss and seed.");
+            return make_error(std::format("net.testSession: '{}' is not an option. {}", key, did_you_mean(key, names)),
+                              "It takes clients, mode, delayMs, jitterMs, loss and seed.");
         if (key == "mode") {
             if (!value.is_string()) return make_error("net.testSession: /mode: must be a string");
             options.mode = value.get<std::string>();
@@ -510,9 +506,9 @@ Result<NetPlayOptions> test_options(const Json& args) {
         const double number = value.get<double>();
         if (key == "clients") {
             if (!(number >= 1 && number <= kNetPlayMaxClients) || number != std::floor(number))
-                return make_error(std::format("net.testSession: /clients: must be a whole number from 1 to {}",
-                                              kNetPlayMaxClients),
-                                  "The server plays too: 1 client is a game of two.");
+                return make_error(
+                    std::format("net.testSession: /clients: must be a whole number from 1 to {}", kNetPlayMaxClients),
+                    "The server plays too: 1 client is a game of two.");
             options.clients = static_cast<int>(number);
         } else if (key == "seed") {
             options.seed = static_cast<std::uint64_t>(std::clamp(number, 0.0, 9e15));

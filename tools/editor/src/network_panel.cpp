@@ -138,8 +138,7 @@ void Editor::draw_profiler_network(ImGuiTableFlags flags) {
     if (!ImGui::BeginTable(fields ? "##netfields" : "##netentities", names + 2, sortable, size)) return;
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("entity", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSortDescending);
-    if (fields)
-        ImGui::TableSetupColumn("field", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort);
+    if (fields) ImGui::TableSetupColumn("field", ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_NoSort);
     const ImGuiTableColumnFlags number = ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoSortAscending |
                                          ImGuiTableColumnFlags_PreferSortDescending;
     ImGui::TableSetupColumn("per second", number | ImGuiTableColumnFlags_DefaultSort, 90);

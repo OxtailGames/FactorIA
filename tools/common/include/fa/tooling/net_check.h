@@ -13,9 +13,9 @@ namespace fa {
 class CommandRegistry;
 
 struct NetCheckOptions {
-    std::string session;                      // a play.auto {clients} session's name; empty = the files only
-    double budgetBytesPerSecond = 2048;       // of one entity, sent to one client
-    std::size_t maxFindings = 200;            // the rest is counted, not listed
+    std::string session;                 // a play.auto {clients} session's name; empty = the files only
+    double budgetBytesPerSecond = 2048;  // of one entity, sent to one client
+    std::size_t maxFindings = 200;       // the rest is counted, not listed
 };
 
 // {findings: [{kind, severity, file?, line?, entity?, field?, why, fix}], total, checked: {scenes, prefabs, scripts,

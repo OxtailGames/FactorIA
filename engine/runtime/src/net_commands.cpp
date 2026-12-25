@@ -367,16 +367,14 @@ Json net::host_session(Engine& engine, const Json& a) {
         // no socket, room or announcement is opened.
         const bool replicate = options.match.mode == net::SessionMode::Replicate;
         const int players = session.harness_players();
-        const Json asked =
-            Json::object({{"mode", object && a.contains("mode") ? a["mode"] : Json("replicate")},
-                          {"players", object && a.contains("players") ? a["players"] : Json(nullptr)}});
+        const Json asked = Json::object({{"mode", object && a.contains("mode") ? a["mode"] : Json("replicate")},
+                                         {"players", object && a.contains("players") ? a["players"] : Json(nullptr)}});
         const bool first = session.role() == net::SessionRole::Off;
         std::vector<std::unique_ptr<net::Transport>> ways = session.take_harness_ways(asked);
         if (!replicate && players > kMaxPlayers)
-            failed("net.host",
-                   {"a rollback or lockstep match has at most " + std::to_string(kMaxPlayers) +
-                        " players, and this run has " + std::to_string(players),
-                    "Run it with " + std::to_string(kMaxPlayers - 1) + " clients at most."});
+            failed("net.host", {"a rollback or lockstep match has at most " + std::to_string(kMaxPlayers) +
+                                    " players, and this run has " + std::to_string(players),
+                                "Run it with " + std::to_string(kMaxPlayers - 1) + " clients at most."});
         if (first && ways.empty())
             failed("net.host", {"the links of this test session were closed with the session it had",
                                 "Start another play.auto run or test session."});
@@ -473,9 +471,8 @@ Json net::host_session(Engine& engine, const Json& a) {
 Json net::discover_session(Engine& engine, const Json& a) {
     const double seconds = search_seconds(a);
     if (net::Replication::of(engine).harnessed())
-        failed("net.discover",
-               {"the test session connects its players itself: there is nothing to search for",
-                "Search only while net.role is \"off\"."});
+        failed("net.discover", {"the test session connects its players itself: there is nothing to search for",
+                                "Search only while net.role is \"off\"."});
     const auto started = net::Replication::of(engine).discover(open_browser(engine), seconds);
     if (!started) failed("net.discover", started.error());
     return Json(nullptr);

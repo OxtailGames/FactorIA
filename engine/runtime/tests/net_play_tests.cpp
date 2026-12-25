@@ -46,8 +46,8 @@ struct SharedProject {
         return c;
     }
     Json session_file(const Json& result, const std::string& rel) const {
-        auto j =
-            load_json_file((dir / ".factoria" / "sessions" / result["session"].get<std::string>() / rel).generic_string());
+        auto j = load_json_file(
+            (dir / ".factoria" / "sessions" / result["session"].get<std::string>() / rel).generic_string());
         REQUIRE(j.ok());
         return j.value();
     }
@@ -99,7 +99,7 @@ game.autoplay((bot) => ({ score: bot.client, actions: bot.rng.chance(0.5) ? ["ju
         const Json& client = result["clients"][static_cast<std::size_t>(i)];
         CHECK(client["client"] == i + 1);
         CHECK(client["joined"] == true);
-        CHECK(client["score"] == i + 1);  // bot.client
+        CHECK(client["score"] == i + 1);             // bot.client
         CHECK(client["rttMs"].get<double>() >= 60);  // of the bad network, not of the quiet end
         CHECK(client["scriptErrors"].empty());
         const Json mine = project.session_file(result, "client-" + std::to_string(i + 1) + "/session.json");
