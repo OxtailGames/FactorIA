@@ -323,6 +323,11 @@ menu::MainMenu Editor::build_main_menu(bool native) {
              "in the "
              "scene changes, and Play\nuses the game's clock. With the system's reduce motion on the moving effects "
              "stay still\nand this clock is not used."));
+    view.push_back(
+        with(toggle("Draw only when needed", drawOnDemand_), "menu:draw-on-demand",
+             "The editor draws a frame when something changes: your input, a command of the AI, a running game, an "
+             "animation.\nThe rest of the time it sleeps, which saves battery. Off: a frame on every refresh of the "
+             "display."));
     {
         // One radio item per view of the renderer's own list (debug_view_infos: the names render.debug_view takes), Lit first.
         std::vector<Item> views;

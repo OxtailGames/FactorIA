@@ -1102,6 +1102,18 @@ void fa_sapp_web_route_events(void) {
 }
 #endif  // __EMSCRIPTEN__
 
+// ---- Appearance and scale (AppDesc::watch_appearance) ----------------------------------------------------------------
+void fa_sapp_watch_appearance(void (*changed)(void)) { (void)changed; }
+
+void fa_sapp_x11_set_dpi(float dpi) {
+#if defined(_SAPP_LINUX)
+    _sapp.x11.dpi = dpi;
+    _sapp.dpi_scale = dpi / 96.0f;
+#else
+    (void)dpi;
+#endif
+}
+
 // ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
 bool fa_sapp_loop_can_sleep(void) {
 #if defined(_SAPP_WIN32) && !defined(_SAPP_ANY_GL)

@@ -1,6 +1,7 @@
 // The editor's Dear ImGui backend. Dear ImGui's draw data goes to the renderer's 2D painter (fa::render::UiPainter, which
 // knows nothing of ImGui and owns every GPU object); sokol_app events go to ImGui's input queue. No sokol_gfx or
 // sokol_imgui call lives here.
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -10,6 +11,7 @@
 #include <vector>
 
 #include "imgui.h"
+#include "imgui_internal.h"  // GetInputTextState: the IME stays off in a password field
 #include "sokol_app.h"
 #if defined(__linux__)
 #include <dlfcn.h>
@@ -20,6 +22,9 @@
 
 #include "editor_fonts.h"
 #include "fa/core/log.h"
+#include "fa/core/utf8.h"
+#include "fa/platform/ime.h"
+#include "fa/platform/input.h"
 #include "fa/render/renderer.h"
 #include "fa/render/ui_painter.h"
 #include "ui_backend.h"
@@ -55,6 +60,77 @@ bool g_reportedBadFrame = false;  // one log line for a UI that cannot be drawn,
 
 // An ImTextureID is the picture's view id, plus 1 << 32 when its pixels are shown as they are (no smoothing).
 constexpr std::uint64_t kNearestBit = std::uint64_t(1) << 32;
+
+// ---- the input method (fa/platform/ime.h, the tool's client). sokol_app's events bring the keys and the plain characters;
+// what the method composes and commits comes into an Input of the backend's own and is handed to ImGui from there.
+struct ImeWake final : InputObserver {  // a key the method took reaches nobody else: a frame has to hear of it
+    void observe_text(std::uint32_t) override { app_note_event(); }
+    void observe_composition() override { app_note_event(); }
+};
+ImeWake g_imeWake;
+std::unique_ptr<Input> g_ime;
+ImVec2 g_caretPos;      // the focused field's caret (its top left), ImGui coordinates
+float g_caretLine = 0;  // its line's height; 0: no field wants the input method
+
+void drain_ime() {
+    if (!g_ime || g_ime->text_input().empty()) return;
+    for (char32_t c : g_ime->text_input())
+        if (c >= 32 && c != 127) ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(c));
+    g_ime->begin_frame();  // the text is read: the composition stays
+}
+
+// A click while composing keeps what is composed, as the system's own fields do.
+void commit_composition() {
+    if (!g_ime || !g_ime->composing()) return;
+    for (char32_t c : g_ime->composition_text()) ImGui::GetIO().AddInputCharacter(static_cast<unsigned int>(c));
+    ime_tool_cancel();
+    g_ime->on_composition_cancel();
+}
+
+void set_ime_data(ImGuiContext* context, ImGuiViewport*, ImGuiPlatformImeData* data) {
+    const ImGuiInputTextState* field = ImGui::GetInputTextState(context->ActiveId);
+    const bool wanted = data->WantVisible && !(field && (field->Flags & ImGuiInputTextFlags_Password) != 0);
+    g_caretPos = data->InputPos;
+    g_caretLine = wanted ? data->InputLineHeight : 0.0f;
+    ime_tool_set_enabled(wanted);
+    const float scale = ImGui::GetIO().DisplayFramebufferScale.x;
+    if (wanted)
+        ime_tool_set_caret_rect(Rect{g_caretPos.x * scale, g_caretPos.y * scale, scale, data->InputLineHeight * scale});
+}
+
+// ImGui's fields know nothing of a composition: it is drawn over the caret, with the converted segment underlined thick.
+void draw_preedit() {
+    if (!g_ime || !g_ime->composing() || g_caretLine <= 0.0f) return;
+    const std::u32string& text = g_ime->composition_text();
+    const int caret = g_ime->composition_caret();
+    const int selected = g_ime->composition_selection_length();
+    std::string utf8;
+    std::size_t caretByte = 0;
+    std::size_t selectedEnd = 0;
+    for (int i = 0; i < int(text.size()); ++i) {
+        if (i == caret) caretByte = utf8.size();
+        if (i == caret + selected) selectedEnd = utf8.size();
+        utf8_append(utf8, text[std::size_t(i)]);
+    }
+    if (caret >= int(text.size())) caretByte = utf8.size();
+    if (caret + selected >= int(text.size())) selectedEnd = utf8.size();
+    const char* begin = utf8.c_str();
+    const float width = ImGui::CalcTextSize(begin, begin + utf8.size()).x;
+    const float before = ImGui::CalcTextSize(begin, begin + caretByte).x;
+    const float x = std::max(0.0f, std::min(g_caretPos.x, ImGui::GetIO().DisplaySize.x - width));
+    const float bottom = g_caretPos.y + g_caretLine;
+    ImDrawList* list = ImGui::GetForegroundDrawList();
+    list->AddRectFilled(ImVec2(x, g_caretPos.y), ImVec2(x + width, bottom + 2.0f),
+                        ImGui::GetColorU32(ImGuiCol_PopupBg, 1.0f) | IM_COL32_A_MASK);
+    list->AddText(ImVec2(x, g_caretPos.y), ImGui::GetColorU32(ImGuiCol_Text), begin, begin + utf8.size());
+    list->AddLine(ImVec2(x, bottom), ImVec2(x + width, bottom), ImGui::GetColorU32(ImGuiCol_Text));
+    if (selected > 0)
+        list->AddRectFilled(ImVec2(x + before, bottom - 1.0f),
+                            ImVec2(x + ImGui::CalcTextSize(begin, begin + selectedEnd).x, bottom + 2.0f),
+                            ImGui::GetColorU32(ImGuiCol_Text));
+    else
+        list->AddLine(ImVec2(x + before, g_caretPos.y), ImVec2(x + before, bottom), ImGui::GetColorU32(ImGuiCol_Text));
+}
 
 void apply_theme() {
     ImGuiStyle& s = ImGui::GetStyle();
@@ -302,6 +378,13 @@ void setup(const char* iniFile) {
     if (!font) io.Fonts->AddFontDefault();
     apply_theme();
 
+    ime_tool_attach(nullptr);  // before an earlier sink goes away
+    g_ime = std::make_unique<Input>();
+    g_ime->set_observer(&g_imeWake);
+    g_caretLine = 0.0f;
+    ime_tool_attach(g_ime.get());
+    ImGui::GetPlatformIO().Platform_SetImeDataFn = set_ime_data;
+
     std::string error;
     g_painter = UiPainter::create(&error);
     g_reportedBadFrame = false;
@@ -309,6 +392,8 @@ void setup(const char* iniFile) {
 }
 
 void shutdown() {
+    ime_tool_attach(nullptr);
+    g_ime.reset();
     if (ImGui::GetCurrentContext()) {
         if (g_painter) {
             for (ImTextureData* tex : ImGui::GetPlatformIO().Textures) {
@@ -339,6 +424,7 @@ void new_frame(int w, int h, double dt, float dpi) {
     if (io.WantTextInput && !sapp_keyboard_shown()) sapp_show_keyboard(true);
     if (!io.WantTextInput && sapp_keyboard_shown()) sapp_show_keyboard(false);
     apply_mouse_cursor();
+    drain_ime();
     ImGui::NewFrame();
 }
 
@@ -346,6 +432,7 @@ void flush() {
     g_lists.clear();
     g_commands.clear();
     g_frame = UiFrame{};
+    draw_preedit();
     ImGui::Render();
     ImDrawData* drawData = ImGui::GetDrawData();
     if (!drawData || !g_painter) return;
@@ -405,6 +492,8 @@ void draw(const fa::GfxSwapchain& swapchain) {
 bool handle_event(const sapp_event* ev) {
     ImGuiIO& io = ImGui::GetIO();
     const float scale = io.DisplayFramebufferScale.x > 0.0f ? io.DisplayFramebufferScale.x : 1.0f;
+    drain_ime();  // what the input method committed before this event goes in before it
+    if (ev->type == SAPP_EVENTTYPE_MOUSE_DOWN) commit_composition();
     switch (ev->type) {
         case SAPP_EVENTTYPE_FOCUSED: io.AddFocusEvent(true); break;
         case SAPP_EVENTTYPE_UNFOCUSED: io.AddFocusEvent(false); break;

@@ -211,6 +211,9 @@ void ime_android_attach(bool attached) {
     if (state.enabled) ime_backend_set_enabled(true);
 }
 
+// No tool runs in an Android window: a tool's Input gets nothing there.
+void ime_backend_attach(Input*) {}
+
 void ime_backend_set_enabled(bool enabled) {
     if (!g_attached) return;  // not attached (tests, the editor, the engine's teardown after the app ended)
     const std::int32_t generation = g_session.set_enabled(enabled);

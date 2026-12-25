@@ -356,6 +356,8 @@ void ime_web_poll(Input& input) {
     }
 }
 
+void ime_backend_attach(Input* input) { ime_web_attach(input); }
+
 void ime_backend_set_enabled(bool enabled) {
     if (!g_attached) return;         // not attached (tests, the editor): nothing to tell the browser
     g_session.set_enabled(enabled);  // off: Input's composition ends; the rest of the browser's one is dropped

@@ -68,6 +68,7 @@
 #include "ai_asset_approval.h"
 #include "ai_memory_model.h"
 #include "cell_edit.h"
+#include "frame_policy.h"
 #include "frame_probe.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
@@ -1978,6 +1979,19 @@ public:
     // View > Animate effects in edit view: the renderer reads SpriteFx's moving effects from the editor's own clock while the
     // game is not playing (Renderer::set_fx_clock); the world clock, the scene and the undo history are not touched.
     bool animateFx_ = true;
+    // Draw only when needed (frame_policy.h; View menu, kept in the layout file). The platform loop asks needs_frame before
+    // each turn; a panel that moves by itself says so while it is built (keep_animating, wake_in), for that frame only.
+    bool drawOnDemand_ = true;
+    FrameRequest needs_frame();
+    bool draws_on_demand() const;  // the switch (in the autotest: only its own section)
+    void keep_animating() { animating_ = true; }
+    void wake_in(double seconds) { wakeIn_ = wakeIn_ < 0.0 || seconds < wakeIn_ ? seconds : wakeIn_; }
+    bool animating_ = false;
+    double wakeIn_ = -1.0;
+    std::chrono::steady_clock::time_point lastFrameAt_{};
+    double interface_dt(double dt);  // the interface's clock runs in real time across the turns without a frame
+    void note_motion();              // after the engine's frame: what in the picture moves by itself
+    std::uint32_t pathSamples_ = 0;  // the path tracer's samples at the last frame: it goes on while they grow
     DebugView
     viewport_view_shown();  // what the corner label names: the chosen view while editing, else the renderer's own (render.debug_view)
     // the LightProbeGroup gizmo (probe_gizmo.cpp; the Lightmap panel's "Show probes"): the probes of each group as they are now, by entity id
@@ -2840,6 +2854,7 @@ public:
     void at_section_G(AtScript& at);
     void at_section_H(AtScript& at);
     void at_section_DV(AtScript& at);  // autotest_devices.cpp: the Devices panel
+    void at_section_DR(AtScript& at);  // autotest_draw_on_demand.cpp: drawing only when needed
     void at_section_AG(AtScript& at);  // autotest_anim_graph.cpp
     void at_section_TB(AtScript& at);  // autotest_timebar.cpp: the time bar
     void at_section_I(AtScript& at);
@@ -2934,6 +2949,7 @@ public:
     std::string atDeleteProject_;  // scratch project the autotest deletes through the Open project dialog
     size_t atUndoBeforeAi_ = 0;
     bool atWaitAi_ = false;
+    bool atOnDemand_ = false;  // the autotest draws every turn, except in its section about drawing on demand
     std::vector<ai::ProviderStatus> atSavedStatus_;
     std::string atQFake_, atQArgv_;  // section Q: the fake Claude Code and the file it records its argv and stdin in
     std::optional<ai::AiConfig>

@@ -163,6 +163,7 @@ result = {
     "program": program_size(),
 }
 try:
+    subprocess.check_output([factoria, "version"], env=env)  # a just built program is checked by the system once
     started = time.time()
     result["version"] = subprocess.check_output([factoria, "version"], env=env, text=True).strip()[:200]
     result["programStartMs"] = round((time.time() - started) * 1000)

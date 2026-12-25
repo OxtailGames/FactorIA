@@ -136,6 +136,7 @@ void Editor::draw_animation_panel() {
     }
     // The preview plays by moving the playhead; nothing runs in the engine.
     if (u.playing && clip) {
+        keep_animating();
         double t = u.playhead + double(ImGui::GetIO().DeltaTime) * double(u.speed);
         if (t >= double(clip->duration)) {
             if (u.loopPreview && clip->duration > 0)

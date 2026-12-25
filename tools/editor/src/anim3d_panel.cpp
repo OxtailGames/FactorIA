@@ -396,6 +396,7 @@ void Editor::draw_animation_panel_3d() {
     // Playback: the playhead moves with the UI clock (nothing runs in the engine).
     const double dur = double(m.clip()->duration);
     if (u.playing) {
+        keep_animating();
         u.playhead += double(ImGui::GetIO().DeltaTime) * double(u.speed);
         if (dur <= 0) {
             u.playing = false;
@@ -859,6 +860,7 @@ void Editor::anim3d_viewport() {
         const SpringBones* component = springOwner.is_null() ? nullptr : world().get<SpringBones>(springOwner);
         m.set_spring_settings(component ? *component : SpringBones{});
         swung = m.springs_step(u.playhead, double(ImGui::GetIO().DeltaTime), u.live ? &pose : nullptr);
+        if (!m.springs_settled()) keep_animating();
     }
     const Pose& shown = u.springs ? swung : pose;
     ModelViewOptions o;

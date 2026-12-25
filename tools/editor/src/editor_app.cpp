@@ -26,9 +26,12 @@
 #include "fa/core/fs.h"
 #include "fa/scene/foliage.h"
 #include "fa/scene/terrain.h"
+#include "fa/scene/wind.h"
+#include "fa/core/jobs.h"
 #include "imgui_internal.h"
 #include "level_model.h"
 #include "sokol_app.h"
+#include "fa/platform/app.h"
 #include "fa/platform/local_date.h"
 #include "fa/platform/sokol_entry.h"
 #include "ui_backend.h"
@@ -168,6 +171,7 @@ CommandResult MainThreadQueue::call(const std::string& name, const Json& args, c
         if (closed_) return fail("editor main thread is not accepting commands");
         jobs_.push_back(Job{name, tag, args, command_context(), promise, abandoned});
     }
+    app_wake();  // an editor asleep between frames runs it now, not at its next heartbeat
     for (;;) {
         if (fut.wait_for(std::chrono::milliseconds(25)) == std::future_status::ready) return fut.get();
         bool closed;
@@ -329,11 +333,15 @@ int Editor::run() {
     probe_ = FrameProbe::from_env();
     d.init = [this] { on_init(); };
     d.frame = [this](double dt) { on_frame(dt); };
+    d.needs_frame = [this] { return needs_frame(); };
+    d.watch_appearance = true;
     d.cleanup = [this] { on_cleanup(); };
     d.exit_code = [this] { return atFailures_.empty() ? 0 : 1; };  // the autotest fails the process (ctest)
     sapp_desc s = to_sapp_desc(d);
     s.event_cb = [](const sapp_event* e) {
-        if (g_editor && !(g_editor->autotest_active() && autotest_ignores(e))) g_editor->on_event(e);
+        if (!g_editor || (g_editor->autotest_active() && autotest_ignores(e))) return;
+        app_note_event();  // the editor takes the events itself: the loop still has to know about them
+        g_editor->on_event(e);
     };
     // Copy and paste: the ImGui backend (imgui_backend.cpp) pastes on sokol_app's CLIPBOARD_PASTED event (it swallows
     // the Ctrl+V key), and both need the clipboard enabled. 1 MB, not sokol's 8 KB: a pasted log or design doc must not be refused.
@@ -1442,13 +1450,95 @@ void Editor::save_focused_document() {
         save_scene_now();
 }
 
+namespace {
+
+// An effect of the sprite that moves with the clock, so the edit view has to draw it again and again.
+bool sprite_fx_moves(const SpriteFx& fx, bool windy) {
+    const bool wave = (fx.waveAmplitude.x != 0.0f || fx.waveAmplitude.y != 0.0f) && fx.waveSpeed != 0.0f;
+    const bool sway = (fx.windStrength != 0.0f || (windy && fx.sceneWind > 0.0f)) && fx.windSpeed != 0.0f;
+    return (fx.glitchAmount > 0.0f && fx.glitchSpeed != 0.0f) || wave ||
+           (fx.wobbleAmount != 0.0f && fx.wobbleSpeed != 0.0f) || fx.hologramAmount > 0.0f || sway;
+}
+
+bool any_input_held() {
+    if (ImGui::IsAnyMouseDown()) return true;
+    for (int k = ImGuiKey_NamedKey_BEGIN; k < ImGuiKey_NamedKey_END; ++k)
+        if (ImGui::IsKeyDown(ImGuiKey(k))) return true;
+    return false;
+}
+
+}  // namespace
+
+bool Editor::draws_on_demand() const { return autotest_ ? atOnDemand_ : drawOnDemand_; }
+
+FrameRequest Editor::needs_frame() {
+    if (!draws_on_demand()) {
+        FrameRequest every;
+        every.always = true;
+        return every;
+    }
+    EditorActivity a;
+    a.waiting = queue_.size() > 0 || bool(slicedJob_) || stepPending_ > 0 || coverPending_ ||
+                ((!pendingOpen_.empty() || pendingWelcome_) && !has_unsaved_work());
+    a.playing = play_ == PlayState::Playing;
+    if (uiUp_) {
+        a.held = any_input_held();
+        a.typing = ImGui::GetIO().WantTextInput;
+    }
+    a.background = exportJob_.running() || setupJob_.running() || devices_.deploying() || devices_.changing_live() ||
+                   phone_.busy() || (aiMemory_ && aiMemory_->tidy_running()) || level_check_running() ||
+                   updateStage_ == UpdateStage::Installing || autoPlay_.running() || levelGen_.running() ||
+                   keystoreJob_.running() || setupStatus_.refreshing() || reviewPickJob_.running() ||
+                   reviewSeedsJob_.running() || modelerCompareJob_.running() || modelerVariantsJob_.running() ||
+                   (graph_.preview && graph_.preview->busy());
+    const jobs::Info pool = jobs::info();  // imports, bakes, streaming: their results arrive on a frame
+    a.background = a.background || pool.pending > 0 || pool.mainTasksQueued > 0;
+    a.moving = animating_ || fxPreview_.kind != FxPreview::Kind::None;
+    a.wakeIn = wakeIn_;
+    auto sooner = [&](double seconds) { a.wakeIn = a.wakeIn < 0.0 ? seconds : std::min(a.wakeIn, seconds); };
+    if (ai_running()) sooner(0.1);  // a run's text arrives in pieces; its commands wake the loop by themselves
+    if (!playAfterOpen_.empty()) sooner(0.05);
+    for (const Toast& t : toasts_) {
+        const double in = std::max(0.0, t.expires - time_);
+        a.toastIn = a.toastIn < 0.0 ? in : std::min(a.toastIn, in);
+    }
+    return frame_request(a);
+}
+
+double Editor::interface_dt(double dt) {
+    const auto now = std::chrono::steady_clock::now();
+    const bool first = lastFrameAt_ == std::chrono::steady_clock::time_point{};
+    const double real = std::chrono::duration<double>(now - std::exchange(lastFrameAt_, now)).count();
+    if (first || !draws_on_demand() || !app_draws_on_demand() || real <= dt) return dt;
+    return std::min(real, 2.0);
+}
+
+void Editor::note_motion() {
+    if (!engine_) return;
+    if (animateFx_ && play_ == PlayState::Edit && !world().feel().reduce_motion()) {
+        const bool windy = !scene_wind_field(world().settings(), 0.0).calm();
+        world().each<SpriteFx>([&](Entity, SpriteFx& fx) {
+            if (sprite_fx_moves(fx, windy)) keep_animating();
+        });
+    }
+    if (Renderer* r = engine_->renderer()) {  // the path tracer's picture gets better with every frame, up to its limit
+        const render::PathTracerStatus path = r->path_tracer_status();
+        if (path.active && path.samples != pathSamples_) keep_animating();
+        pathSamples_ = path.active ? path.samples : 0;
+    }
+    if (showAudio_ && !engine_->audio().active_voices().empty()) keep_animating();  // a sound plays in the editor
+}
+
 void Editor::on_frame(double dt) {
     if (probe_) probe_->begin_frame();
+    const double uiDt = interface_dt(dt);
+    animating_ = false;
+    wakeIn_ = -1.0;
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
     const ShareWaitCap uiWait(ui_lock_wait_sec());
     atHeartbeat_.fetch_add(1, std::memory_order_relaxed);  // the autotest's watchdog sees the editor alive
-    time_ += dt;
+    time_ += uiDt;
     poll_disk_update();
     poll_recipe_sources();
     poll_browser_action();
@@ -1528,12 +1618,13 @@ void Editor::on_frame(double dt) {
         }
         profile_tick(frameBefore);
         timebar_read();
+        note_motion();
     }
     timebarDragging_ = false;  // the UI below says again if the bar is still held
 
     graph_pre_frame();  // the Graph panel's preview compiles and draws here, outside the UI build (a capture commits the GPU frame)
     const int fbW = sapp_width(), fbH = sapp_height();
-    ui::new_frame(fbW, fbH, dt, dpi_);
+    ui::new_frame(fbW, fbH, uiDt, dpi_);
     ++uiFrame_;
     free_retired_textures();
     build_ui();
@@ -2438,11 +2529,14 @@ void Editor::register_layout_settings() {
         Editor* ed = static_cast<Editor*>(handler->UserData);
         unsigned long long mask = 0;
         float h = 0;
+        int onDemand = 1;
         char view[32] = {0};
         if (std::sscanf(line, "Open=%llu", &mask) == 1)
             ed->set_panels_mask(std::uint64_t(mask));
         else if (std::sscanf(line, "ViewportView=%31s", view) == 1)
             ed->viewportView_ = debug_view_from_name(view).value_or(DebugView::None);
+        else if (std::sscanf(line, "DrawOnDemand=%d", &onDemand) == 1)
+            ed->drawOnDemand_ = onDemand != 0;
         else if (std::sscanf(line, "AiInputHeight=%f", &h) == 1)
             ed->aiInputH_ = std::max(0.0f, h);
         else
@@ -2450,9 +2544,9 @@ void Editor::register_layout_settings() {
     };
     h.WriteAllFn = [](ImGuiContext*, ImGuiSettingsHandler* handler, ImGuiTextBuffer* out) {
         const Editor* ed = static_cast<const Editor*>(handler->UserData);
-        out->appendf("[%s][Panels]\nOpen=%llu\nAiInputHeight=%.0f\nViewportView=%s\n%s\n\n", handler->TypeName,
-                     static_cast<unsigned long long>(ed->panels_mask()), ed->aiInputH_,
-                     debug_view_name(ed->viewportView_), timebar_prefs_line(ed->timebarPrefs_).c_str());
+        out->appendf("[%s][Panels]\nOpen=%llu\nDrawOnDemand=%d\nAiInputHeight=%.0f\nViewportView=%s\n%s\n\n",
+                     handler->TypeName, static_cast<unsigned long long>(ed->panels_mask()), ed->drawOnDemand_ ? 1 : 0,
+                     ed->aiInputH_, debug_view_name(ed->viewportView_), timebar_prefs_line(ed->timebarPrefs_).c_str());
     };
     ImGui::AddSettingsHandler(&h);
 }

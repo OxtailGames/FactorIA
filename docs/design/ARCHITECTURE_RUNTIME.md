@@ -247,6 +247,22 @@ What skipping a frame means per backend (`frame_loop.cpp`, hooks in `sokol_impl*
 The dt of the frame after a sleep is the real time since the last frame, clamped to 0.25 like every dt: a tool that
 keeps a clock of its own reads one. Numbers of the editor before and after: [TOOLUI_BASELINE.md](TOOLUI_BASELINE.md).
 
+**What else a tool's window needs** (all off for a game):
+
+- **IME.** `fa/platform/ime.h` has two clients. `ime_tool_attach(sink)` gives the platform's input method to a tool,
+  which composes into an `Input` of its own and hears of it through an `InputObserver`; meanwhile the game's `ime_set_*`
+  calls are recorded and reach nothing. The editor's ImGui backend is one such client: it enables it while a text field
+  wants it (not a password field), places the candidate window at the caret, draws the pre-edit over the field, types the
+  committed text into it, and keeps the composition when a click lands elsewhere. Fonts decide what can be drawn: the
+  editor's have no CJK glyphs.
+- **Appearance and scale.** `AppDesc::watch_appearance` sends `AppEvent::Type::AppearanceChanged` when the window's
+  scale factor or the system's light/dark appearance (`app_system_dark_mode()`, `fa/platform/appearance.h`) changes.
+  macOS hears of a new scale of the same screen from the window's backing properties; Windows windows are per-monitor
+  aware (sokol_app asks for it at run time and takes `WM_DPICHANGED`: no manifest); Linux reads `Xft.dpi` again, once a
+  second while frames run. "Reduce motion" is `system_accessibility().reduceMotion`.
+- **Cursors.** `app_set_cursor(AppCursor)`: sokol_app's shapes (column and row resize among them), none, and the open and
+  closed hand, which the engine draws.
+
 ## Secret store
 `fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
 not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a

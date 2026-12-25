@@ -117,6 +117,7 @@ inline constexpr AutotestSection kAutotestSections[] = {
     {"VH", "Vehicle window: View > Vehicle on the selected car, graphs, wheels and curves of a run, a value tuned while driving applied to the scene after Stop as one undo step, Check vehicle, closing it stops the recording, and the vehicle overlay of the viewport"},
     {"AG", "Animation graph tab: the Animator's graph field opens it, nodes and arrows are drawn, a click selects, a drag moves a node as one undo step that Undo takes back byte for byte, N adds a state and Delete removes it, a drag from a state's dot makes a transition, a condition that does not parse is not written, a blend point is dragged, a machine opens with a double click, a parameter is added, anim.check marks a state nothing reaches, the running machine is watched, a file changed outside is read again, and a graph of 200 states draws"},
     {"TB", "Time bar: the game played in the editor is taken back by dragging, by F8 and by a named moment, renamed and forgotten, Play goes on from there, and the preference turns it off"},
+    {"DR", "Draw on demand: an idle editor draws only for its polls, a command queued from another thread runs at once, a running game draws"},
 };
 // clang-format on
 

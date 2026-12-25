@@ -287,6 +287,8 @@ void ime_win32_attach(Input* input) {
     apply_caret();
 }
 
+void ime_backend_attach(Input* input) { ime_win32_attach(input); }
+
 void ime_backend_set_enabled(bool enabled) {
     if (!g_hwnd) return;  // not attached (tests, the editor's Play mode): nothing to tell the OS
     if (!enabled) {

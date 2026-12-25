@@ -90,7 +90,8 @@ bool LoopWaker::take() {
     // Drained first: a wake that comes in between leaves at most a byte behind (one wait that returns early), never a
     // pending wake without its byte.
     char bytes[64];
-    while (pipe_[0] >= 0 && read(pipe_[0], bytes, sizeof(bytes)) > 0) {}
+    while (pipe_[0] >= 0 && read(pipe_[0], bytes, sizeof(bytes)) > 0) {
+    }
     return pending_.exchange(false);
 }
 

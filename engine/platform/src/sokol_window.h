@@ -143,6 +143,11 @@ void fa_sapp_web_route_events(void);
 // The loop can run a turn without a frame and without presenting one: Windows (D3D11, sokol_app presents nothing there),
 // macOS (Metal), Linux with sokol_app's GLX window. false everywhere else.
 bool fa_sapp_loop_can_sleep(void);
+// macOS: `changed` is called on the main thread when the system's appearance changes and when the window's scale factor
+// does (sokol_app takes the new scale then, and sends its resize event). Elsewhere nothing: frames poll. Once per window.
+void fa_sapp_watch_appearance(void (*changed)(void));
+// Linux (X11): a new Xft.dpi, as sokol_app's scale factor. Elsewhere nothing.
+void fa_sapp_x11_set_dpi(float dpi);
 // The window is minimised, or (macOS) wholly covered.
 bool fa_sapp_window_hidden(void);
 // Linux: the descriptor of the X connection (-1 elsewhere), whether Xlib holds events it has read and not handed out, and

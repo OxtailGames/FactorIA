@@ -128,6 +128,7 @@ $result = [ordered]@{
     program = [ordered]@{ bytes = (Get-Item $Factoria).Length }
 }
 try {
+    & $Factoria version | Out-Null  # a just built program is scanned by the system once
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $result.version = (& $Factoria version | Out-String).Trim()
     $result.programStartMs = [Math]::Round($clock.Elapsed.TotalMilliseconds)

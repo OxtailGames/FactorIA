@@ -444,6 +444,36 @@ const void* fa_sg_mtl_command_buffer(void) {
 // Windows only (sokol_impl.c): a minimised window waits for nothing here.
 void fa_sapp_set_minimised_wait(bool on) { (void)on; }
 
+// ---- Appearance and scale (AppDesc::watch_appearance) ----------------------------------------------------------------
+// sokol_app reads the scale when the window is resized or goes to another screen; a new scale of the same screen (System
+// Settings > Displays) only changes the window's backing properties.
+void fa_sapp_watch_appearance(void (*changed)(void)) {
+#if !TARGET_OS_IPHONE
+    static bool watching;
+    if (watching || !_sapp.macos.window) return;
+    watching = true;
+    [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowDidChangeBackingPropertiesNotification
+                                                      object:_sapp.macos.window
+                                                       queue:nil
+                                                  usingBlock:^(NSNotification* note) {
+                                                      (void)note;
+                                                      _sapp_macos_update_dimensions();
+                                                      changed();
+                                                  }];
+    [[NSDistributedNotificationCenter defaultCenter] addObserverForName:@"AppleInterfaceThemeChangedNotification"
+                                                                 object:nil
+                                                                  queue:[NSOperationQueue mainQueue]
+                                                             usingBlock:^(NSNotification* note) {
+                                                                 (void)note;
+                                                                 changed();
+                                                             }];
+#else
+    (void)changed;
+#endif
+}
+
+void fa_sapp_x11_set_dpi(float dpi) { (void)dpi; }
+
 // ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
 // The frame callback is called by sokol_app's display link, or by its 60 Hz timer while the window is covered or in the
 // Dock: whichever is running is paused, so nothing is acquired or presented and the CAMetalLayer keeps its picture.

@@ -38,10 +38,22 @@ struct GfxSwapchain {
 };
 
 struct AppEvent {
+    // AppearanceChanged: the system's light/dark appearance or the window's scale factor changed while it runs (only with
+    // AppDesc::watch_appearance): ask app_system_dark_mode() (fa/platform/appearance.h) and app_dpi_scale().
     // Ending (Android only): the system destroyed the activity (Back that no handler consumed, game.quit(), the system
     // relaunching or closing the app). Sent once, on the engine's thread, while Android's main thread waits for it (about
     // 1.5 s at most). The surface is already gone: no GPU work. The process ends right after, without AppDesc::cleanup.
-    enum class Type { Resized, FocusLost, FocusGained, Suspended, Resumed, QuitRequested, FilesDropped, Ending };
+    enum class Type {
+        Resized,
+        FocusLost,
+        FocusGained,
+        Suspended,
+        Resumed,
+        QuitRequested,
+        FilesDropped,
+        Ending,
+        AppearanceChanged
+    };
     Type type;
     int width = 0, height = 0;  // Resized: framebuffer pixels
     // QuitRequested: true when the app itself asked (app_request_quit(): game.quit(), a failed start, --frames): the window
@@ -96,7 +108,32 @@ struct AppDesc {
     // Linux EGL window (app_draws_on_demand()); everywhere else it is not called.
     std::function<FrameRequest()> needs_frame;
     FramePacerSettings pacing;  // how long frames go on after an event, and the pace of a hidden window
+    // For tools: watch the system's appearance and the window's scale (AppEvent::Type::AppearanceChanged). macOS also takes a
+    // change of the display's scale that moves no window; Linux reads Xft.dpi again. Off (a game): as sokol_app does it.
+    bool watch_appearance = false;
 };
+
+// ---- Cursors of tools ----------------------------------------------------------------------------------------------
+// The shapes of sokol_app's list, no cursor at all, and the two it lacks: the open and the closed hand of something that
+// can be dragged and is being dragged (drawn by the engine).
+enum class AppCursor {
+    Default,
+    Arrow,
+    Text,
+    Crosshair,
+    Pointer,  // the pointing hand of a link
+    ColumnResize,
+    RowResize,
+    ResizeNWSE,
+    ResizeNESW,
+    Move,
+    NotAllowed,
+    Grab,
+    Grabbing,
+    Hidden
+};
+// Main thread. The window's cursor until the next call; without a window it does nothing.
+void app_set_cursor(AppCursor cursor);
 
 // ---- Draw on demand (AppDesc::needs_frame) --------------------------------------------------------------------------
 // Any thread: something is waiting for a frame. A sleeping loop runs one at once; wakes that come before it are folded

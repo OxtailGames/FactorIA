@@ -316,6 +316,8 @@ void ime_apple_attach(Input* input) {
 
 void ime_apple_keyboard_shown() {}
 
+void ime_backend_attach(Input* input) { ime_apple_attach(input); }
+
 void ime_backend_set_enabled(bool enabled) {
     if (!enabled) [client() cancelComposition];
     client()->enabled = enabled;
@@ -532,6 +534,8 @@ void ime_apple_keyboard_shown() {
 
 // ime_set_enabled shows and hides nothing: the keyboard is mobile_show_keyboard()'s (the UI calls both while a TextField has
 // the focus). Enabled means "the keyboard's marked text is a composition".
+void ime_backend_attach(Input* input) { ime_apple_attach(input); }
+
 void ime_backend_set_enabled(bool enabled) {
     if (!enabled) ime_backend_cancel();
     g_enabled = enabled;
