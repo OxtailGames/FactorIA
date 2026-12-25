@@ -559,6 +559,35 @@ TEST_CASE("auto exposure: a capture_world between two frames does not make the e
     CHECK(after.pixel(160, 90).r > 0.9f);  // not measured again (that would be 18% grey, 0.46)
 }
 
+TEST_CASE("auto exposure: captures from a view camera leave no exposure images behind (M164.1)") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    if (sg_query_pixelformat(gpu::to_sg(gpu::PixelFormat::Rgba16F)).render == false) return;
+    const float dt = 1.0f / 60.0f;
+    FlatScene s(0.1f);
+    PostProcess& p = s.post();
+    p.exposureEnabled = true;
+    p.exposureMode = ExposureMode::Auto;
+    // Each capture is another point of view, and so is the game frame after it.
+    auto cycle = [&] {
+        g.renderer.begin_capture_view(ViewCamera{});
+        g.render(s.world, dt);
+        g.renderer.end_capture_view();
+        g.render(s.world, dt);
+    };
+    const bool wasEnabled = sg_stats_enabled();
+    sg_enable_stats();
+    auto live_images = [] {
+        const sg_total_resource_stats t = sg_query_stats().total.images;
+        return std::int64_t(t.inited) - std::int64_t(t.uninited);
+    };
+    for (int i = 0; i < 4; ++i) cycle();  // whatever the pools make once
+    const std::int64_t images = live_images();
+    for (int i = 0; i < 20; ++i) cycle();
+    CHECK(live_images() == images);
+    if (!wasEnabled) sg_disable_stats();
+}
+
 TEST_CASE("auto exposure: a step of the dynamic resolution keeps the adapted exposure, a change of the base scale "
           "measures again (M76 POL-DYNRES)") {
     Gfx& g = gfx();

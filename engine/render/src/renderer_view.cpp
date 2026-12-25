@@ -55,7 +55,7 @@ std::uint64_t Renderer::Impl::cut_view_histories(const World& world) {
         ++viewCuts;
         postSerial +=
             2;  // a gap: no history (motion vectors, temporal passes) takes the frame before as its previous one
-        autoExposures.clear();
+        screenHistValid = false;  // the screen's persistence starts over
         hizCams.clear();
     }
     return world.scene_generation() + (viewCuts << 40);
