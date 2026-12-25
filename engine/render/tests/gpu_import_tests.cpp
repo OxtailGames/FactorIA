@@ -236,6 +236,10 @@ TEST_CASE("gpu: a headset's depth image is imported and read in metres") {
         MESSAGE("no GPU here (" << g.error << "): the depth import is skipped");
         return;
     }
+    if (gpu::built_sokol_backend() == gpu::Backend::D3d11) {
+        MESSAGE("a headset's depth is read with OpenGL and Vulkan only: Direct3D 11 is skipped");
+        return;
+    }
     auto made = gpu::make_device(gpu::built_sokol_backend());
     REQUIRE(made.ok());
     unpack_depth(**made);
