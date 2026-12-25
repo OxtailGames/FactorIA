@@ -105,10 +105,11 @@ if(FA_BUILD_TESTS)
         fa_allow_duplicate_libraries(fa_test_tooling)
         target_include_directories(fa_test_tooling PRIVATE ${FA_GENERATED_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src ${FA_ROOT}/engine/render/src)  # fa_test_paths.h: FA_REPO_ROOT; src: export_script_commands_test.cpp tests the private player_commands.h; render/src: geo_cache_play_test.cpp reads the velocity image and tests the frame stream
         # One process ran all the test cases one after another and took 100 s (more than any other test of the suite; 20 minutes
-        # under ASan), so the files are split over five ctest entries that `ctest -j` runs at the same time, each in its own
+        # under ASan), so the files are split over eight ctest entries that `ctest -j` runs at the same time, each in its own
         # process (temp folders are named after the process id; nothing else is shared, see docs/design/ARCHITECTURE.md, "Testing"):
-        # tooling_1..tooling_4 run the files named below, tooling_5 runs every other file, so a new test file needs no edit here
-        # (cmake/doctest_main.cpp: --fa-files, --fa-files-exclude). tooling_split_check fails unless the five together list
+        # tooling_1..tooling_4 run the files named below, tooling_5..tooling_8 every other file, each a quarter of them by name,
+        # so a new test file needs no edit here (cmake/doctest_main.cpp: --fa-files, --fa-files-exclude, --fa-part). One entry ran
+        # them all until 0.78, when it took 58 to 75 minutes under ASan. tooling_split_check fails unless the eight together list
         # exactly the test cases of the whole executable. ctest -L tooling runs all of them.
         # The table holds only the heavy files, balanced by the seconds their test cases took in the Debug tree of an M5 MacBook
         # Air (about 22 s per entry of the 111 s in all, 21 to 25 s since M73; Windows and the sanitizers scale it, they do
@@ -152,17 +153,16 @@ if(FA_BUILD_TESTS)
             add_test(NAME tooling_${tooling_test_n} COMMAND fa_test_tooling "--fa-files=${tooling_test_files}" WORKING_DIRECTORY ${FA_ROOT})
             set_tests_properties(tooling_${tooling_test_n} PROPERTIES LABELS "tooling")
         endforeach()
-        list(LENGTH tooling_test_entries tooling_test_rest)
-        math(EXPR tooling_test_rest "${tooling_test_rest} + 1")
         string(REPLACE ";" "," tooling_test_named_list "${tooling_test_named}")
-        add_test(NAME tooling_${tooling_test_rest} COMMAND fa_test_tooling "--fa-files-exclude=${tooling_test_named_list}" WORKING_DIRECTORY ${FA_ROOT})
-        list(APPEND tooling_test_args "--fa-files-exclude=${tooling_test_named_list}")
-        set_tests_properties(tooling_${tooling_test_rest} PROPERTIES LABELS "tooling")
-        # The rest entry gets every new test file: under ASan + UBSan it is one of the three heaviest tests, so it takes two of
-        # the four slots of `ctest --parallel 4` (the CI runner died with four heavy tests at once; scripts/ctest_shard.py).
-        if(FA_SANITIZE_ADDRESS)
-            set_tests_properties(tooling_${tooling_test_rest} PROPERTIES PROCESSORS 2)
-        endif()
+        list(LENGTH tooling_test_entries tooling_test_rest)
+        set(tooling_test_parts 4)
+        foreach(tooling_test_part RANGE 1 ${tooling_test_parts})
+            math(EXPR tooling_test_n "${tooling_test_rest} + ${tooling_test_part}")
+            add_test(NAME tooling_${tooling_test_n} COMMAND fa_test_tooling "--fa-files-exclude=${tooling_test_named_list}"
+                "--fa-part=${tooling_test_part}/${tooling_test_parts}" WORKING_DIRECTORY ${FA_ROOT})
+            list(APPEND tooling_test_args "--fa-files-exclude=${tooling_test_named_list} --fa-part=${tooling_test_part}/${tooling_test_parts}")
+            set_tests_properties(tooling_${tooling_test_n} PROPERTIES LABELS "tooling")
+        endforeach()
         string(REPLACE ";" "|" tooling_test_entry_args "${tooling_test_args}")
         add_test(NAME tooling_split_check
             COMMAND ${CMAKE_COMMAND} -DFA_TEST_EXE=$<TARGET_FILE:fa_test_tooling> "-DFA_SPLIT_ENTRIES=${tooling_test_entry_args}"

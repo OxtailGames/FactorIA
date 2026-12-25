@@ -122,7 +122,7 @@ all 64 tests passing either way:
 | `-O1 -g1` | 449 s | 188 s | 92 s | 2.6 GB |
 | `-O2 -g1` | 530 s | 176 s | 86 s | 2.6 GB |
 
-The `tooling` column is from when that test was one process; it is now the entries `tooling_1` ... `tooling_5`, which
+The `tooling` column is from when that test was one process; it is now the entries `tooling_1` ... `tooling_8`, which
 `ctest -j` runs at the same time (docs/design/ARCHITECTURE.md, "Testing").
 
 An agent seldom builds everything from an empty cache and runs tests after every change, so the tests are what counts.

@@ -201,15 +201,15 @@ so a new test runs in exactly one shard (the script checks that before it runs a
 physics replay hash. `python scripts/ctest_shard.py --preset <preset> --shard 1 --of 3` runs one third on your machine too.
 The `linux-asan` job is split the same way into two (`--preset linux-asan --of 2`, each shard with `ctest --parallel 4`, only
 shard 1 trims, saves and prunes the ccache, the failure artifacts are `linux-asan-test-output-1` and `-2`); its table holds the
-medians of green runs of the two shards (`tooling` is five entries, `tooling_1` ... `tooling_5`, which `ctest -L tooling` runs;
-`tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Three tests are much heavier than the rest under ASan +
-UBSan: `render` (about 22 minutes on llvmpipe), `tooling_5` (about 14) and `runtime` (about 9). An ASan build gives them
-the ctest property `PROCESSORS 2`, so each takes two of the four slots and at most two of them run at once: with four heavy
-processes together the runner stopped answering and GitHub lost it a few minutes into the tests (when a table that counted
-`render` as 35 seconds put all of them on one machine). `render` is the floor of its shard, about 22 minutes, and the other
-shard takes about 15; a third machine would not shorten the round, so two stay. When a test grows much heavier, update its
-time in the table from the shard's log (`ctest` prints each test's seconds). The performance
-budgets have the `RUN_SERIAL` property, so `ctest` runs each of them alone and the other tests cannot skew their times.
+times of a green run of the two shards (`tooling` is eight entries, `tooling_1` ... `tooling_8`, which `ctest -L tooling` runs;
+`tools/common/CMakeLists.txt`, docs/design/ARCHITECTURE.md "Testing"). Two tests are much heavier than the rest under ASan +
+UBSan: `render` (about 20 minutes on llvmpipe) and `runtime` (about 13). An ASan build gives them the ctest property
+`PROCESSORS 2`, so each takes two of the four slots: with four heavy processes together the runner stopped answering and
+GitHub lost it a few minutes into the tests (when a table that counted `render` as 35 seconds put all of them on one
+machine). An entry that grows is split before it nears the limit of a test: `tooling_5` ran every file no other entry
+names, took 58 minutes on one machine and passed the limit of 75 on a slower one. When a test grows much heavier, update
+its time in the table from the shard's log (`ctest` prints each test's seconds). The performance budgets have the
+`RUN_SERIAL` property, so `ctest` runs each of them alone and the other tests cannot skew their times.
 A newer push to the same pull request or branch cancels the older run (not a manual "Perf baselines" run
 of that ref: the event and the `perfBaselines` and `benchBaselines` ticks are part of the concurrency group). The `bench`
 job builds only `fa_bench` and compares the engine's microbenchmarks with `tools/bench/baselines/linux-gcc.json`
