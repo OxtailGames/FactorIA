@@ -994,6 +994,7 @@ TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrow
     CHECK(g.selection.cursor == "k4");
     CHECK(g.selection.keys.size() == 5);  // k4..k8
     toolui_test::click(g.stage, Gridded::tile("k6"));  // on a line in sight
+    g.build();
     CHECK(g.selection.keys.size() == 1);
     CHECK(g.selection.contains("k6"));
 }
@@ -1021,4 +1022,265 @@ TEST_CASE("grid: the bar does not change how many fit, and a narrow one has one 
     narrow.stage.focus("g");
     narrow.press(UiKey::End);
     CHECK(narrow.stage.at(Gridded::tile("k4")).visible());
+}
+
+// ---- Drag and drop ---------------------------------------------------------------------------------------------------
+
+namespace {
+
+NodeDesc side_by_side() {
+    NodeDesc d;
+    d.layout.direction = Direction::Row;
+    return d;
+}
+
+// A list whose rows are dragged, and another that takes them ("b1" does not).
+struct Two {
+    VectorModel from{{{"a0", "Alpha", {}}, {"a1", "Anise", {}}, {"a2", "Apple", {}}}};
+    VectorModel to{{{"b0", "Box", {}}, {"b1", "Bin", {}}, {"b2", "Bag", {}}}};
+    Selection chosen;
+    ListProps source, target;
+    std::optional<Drop> dropped;
+    Stage stage;
+
+    Two()
+        : stage([this](Ui& ui) {
+              ui.open("panels", side_by_side());
+              list(ui, "from", source);
+              const ListResult r = list(ui, "to", target);
+              if (r.dropped) dropped = r.dropped;
+              ui.close();
+          }) {
+        source.name = literal_text("From");
+        source.model = &from;
+        source.selection = &chosen;
+        source.layout = toolui_test::sized(200, 240);
+        source.drag = [](const std::vector<std::string>& keys) {
+            DragData data;
+            data.kind = "item";
+            data.data = keys;
+            return std::optional<DragData>(std::move(data));
+        };
+        target.name = literal_text("To");
+        target.model = &to;
+        target.dropInto = true;
+        target.layout = toolui_test::sized(200, 240);
+        target.accept = [](const DragData& data, const DropPlace& place) {
+            if (data.kind != "item" && data.kind != kFilesKind) return drop_refuse(literal_text("Items only"));
+            return place.key == "b1" ? drop_refuse(literal_text("Locked")) : drop_accept();
+        };
+        stage.frame();
+        stage.frame();
+    }
+    static std::string a(const std::string& key) { return "panels/from/view/rows/" + key; }
+    static std::string b(const std::string& key) { return "panels/to/view/rows/" + key; }
+    fa::Vec2 at(const std::string& id, float part = 0.5f) {
+        const fa::Rect r = stage.at(id).rect;
+        return {r.x + r.w * 0.5f, r.y + r.h * part};
+    }
+    void press(fa::Vec2 p) {
+        stage.ui.feed(InputEvent::move(p.x, p.y));
+        stage.ui.feed(InputEvent::down(p.x, p.y, time));
+        stage.frame();
+    }
+    void move(fa::Vec2 p) {
+        stage.ui.feed(InputEvent::move(p.x, p.y, time));
+        stage.frame();
+        stage.frame();
+    }
+    void release(fa::Vec2 p) {
+        stage.ui.feed(InputEvent::up(p.x, p.y, time));
+        time += 1.0;
+        stage.frame();
+        stage.frame();
+    }
+    const Node* of_kind(const std::string& kind) {
+        for (const Node& n : stage.ui.nodes())
+            if (n.kind == kind) return &n;
+        return nullptr;
+    }
+    std::string picture_says() {
+        std::string out;
+        for (const Node& n : stage.ui.nodes())
+            if (n.id.find("~drag/") != std::string_view::npos && !n.text.empty())
+                out += (out.empty() ? "" : " | ") + n.text;
+        return out;
+    }
+    double time = 1.0;
+};
+
+}  // namespace
+
+TEST_CASE("drag: rows go from one list between and into the rows of another") {
+    Two t;
+    t.press(t.at(Two::a("a0")));
+    t.move(t.at(Two::b("b0"), 0.1f));
+    REQUIRE(t.stage.ui.drag_data());
+    CHECK(t.stage.ui.drag_data()->data == fa::Json({"a0"}));
+    CHECK(t.picture_says() == "Alpha");
+    REQUIRE(t.of_kind("dropMark"));
+    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropMark);
+    t.move(t.at(Two::b("b2"), 0.5f));
+    REQUIRE(t.of_kind("dropMark"));
+    CHECK(t.of_kind("dropMark")->decor.skin == Skin::DropFrame);
+    t.release(t.at(Two::b("b2"), 0.9f));
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->place.key == "b2");
+    CHECK(t.dropped->place.side == DropSide::After);
+    CHECK(t.dropped->data.kind == "item");
+    CHECK_FALSE(t.stage.ui.drag_data());
+    CHECK_FALSE(t.of_kind("dragPicture"));
+    CHECK_FALSE(t.of_kind("dropMark"));
+}
+
+TEST_CASE("drag: the selected rows go together, a refusal says why, and Escape gives up") {
+    Two t;
+    t.chosen.keys = {"a0", "a2"};
+    t.press(t.at(Two::a("a2")));
+    t.move(t.at(Two::b("b1")));
+    REQUIRE(t.stage.ui.drag_data());
+    CHECK(t.stage.ui.drag_data()->data == fa::Json({"a0", "a2"}));
+    CHECK(t.picture_says() == "Apple +1 | Locked");
+    CHECK_FALSE(t.of_kind("dropMark"));
+    t.release(t.at(Two::b("b1")));
+    CHECK_FALSE(t.dropped);
+    CHECK_FALSE(t.stage.ui.drag_data());
+
+    t.press(t.at(Two::a("a0")));
+    t.move(t.at(Two::b("b0")));
+    REQUIRE(t.stage.ui.drag_data());
+    t.stage.press(UiKey::Escape);
+    t.stage.frame();
+    CHECK_FALSE(t.stage.ui.drag_data());
+    t.release(t.at(Two::b("b0")));
+    CHECK_FALSE(t.dropped);
+}
+
+TEST_CASE("drag: the models change while something is held") {
+    Two t;
+    t.press(t.at(Two::a("a1")));
+    t.move(t.at(Two::b("b0"), 0.5f));
+    // The dragged row goes away, and the rows under the pointer are others.
+    t.from.items.clear();
+    t.from.changed();
+    t.to.items.insert(t.to.items.begin(), {"new", "New", {}});
+    t.to.changed();
+    t.stage.frame();
+    t.stage.frame();
+    CHECK(t.stage.ui.errors().empty());
+    t.release(t.at(Two::b("new")));
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->data.data == fa::Json({"a1"}));  // what it was when the drag began
+    CHECK(t.dropped->place.key == "new");
+
+    // The target empties: into the view itself.
+    t.dropped.reset();
+    t.from.items = {{"c", "Crate", {}}};
+    t.from.changed();
+    t.stage.frame();
+    t.stage.frame();
+    t.press(t.at(Two::a("c")));
+    t.move(t.at("panels/to/view/rows"));
+    t.to.items.clear();
+    t.to.changed();
+    t.stage.frame();
+    t.release(t.at("panels/to/view/rows"));
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->place.key.empty());
+}
+
+TEST_CASE("drag: files from the system arrive as any other drag") {
+    Two t;
+    const fa::Vec2 p = t.at(Two::b("b2"), 0.5f);
+    t.stage.ui.drop_files({"/tmp/a.png", "/tmp/b.png"}, p.x, p.y);
+    t.stage.frame();
+    t.stage.frame();
+    REQUIRE(t.dropped);
+    CHECK(t.dropped->data.kind == kFilesKind);
+    CHECK(t.dropped->data.data == fa::Json({"/tmp/a.png", "/tmp/b.png"}));
+    CHECK(t.dropped->place.key == "b2");
+    CHECK(t.dropped->place.side == DropSide::Into);
+    CHECK_FALSE(t.stage.ui.drag_data());
+
+    t.dropped.reset();
+    const fa::Vec2 locked = t.at(Two::b("b1"));
+    t.stage.ui.drop_files({"/tmp/a.png"}, locked.x, locked.y);
+    t.stage.frame();
+    t.stage.frame();
+    CHECK_FALSE(t.dropped);
+    CHECK_FALSE(t.stage.ui.drag_data());
+}
+
+TEST_CASE("drag: the edges of a long list scroll, and a closed node held over opens") {
+    VectorModel many = numbered(200);
+    Folders folders = project();
+    Selection selection;
+    OpenKeys open;
+    Stage s([&](Ui& ui) {
+        ui.open("panels", side_by_side());
+        list(ui, "l",
+             {.name = literal_text("Long"), .model = &many, .accept = [](const DragData&, const DropPlace&) {
+                  return drop_accept();
+              },
+              .layout = toolui_test::sized(200, 240)});
+        tree(ui, "t",
+             {.name = literal_text("Files"), .model = &folders, .selection = &selection, .open = &open,
+              .accept = [](const DragData&, const DropPlace&) { return drop_accept(); },
+              .layout = toolui_test::sized(200, 240)});
+        ui.close();
+    });
+    s.frame();
+    const auto hold = [&](fa::Vec2 p, double time) {
+        s.ui.drag_external({"item", "x", "X", {}}, p.x, p.y);
+        s.ui.feed(InputEvent::move(p.x, p.y, time));
+        s.frame();
+    };
+    const fa::Rect rows = s.at("panels/l/view/rows").rect;
+    const fa::Vec2 bottom{rows.x + 20, rows.y + rows.h - 3};
+    for (int i = 0; i < 40; ++i) hold(bottom, 1.0 + 0.05 * i);
+    CHECK_FALSE(s.has("panels/l/view/rows/k0"));
+    CHECK(s.has("panels/l/view/rows/k45"));  // two seconds at 480 a second: about forty rows
+    const fa::Vec2 top{rows.x + 20, rows.y + 3};
+    for (int i = 0; i < 60; ++i) hold(top, 4.0 + 0.05 * i);
+    CHECK(s.has("panels/l/view/rows/k0"));
+
+    const fa::Rect art = s.at("panels/t/view/rows/art").rect;
+    const fa::Vec2 over{art.x + 40, art.y + art.h * 0.5f};
+    hold(over, 10.0);
+    hold(over, 10.3);
+    CHECK_FALSE(open.open("art", false));
+    hold(over, 10.7);
+    CHECK(open.open("art", false));
+    s.ui.cancel_drag();
+    s.frame();
+    s.frame();
+    CHECK(s.has("panels/t/view/rows/rock"));
+}
+
+TEST_CASE("drag: what the ImGui panels know goes both ways") {
+    DragData asset;
+    asset.kind = "asset";
+    asset.data = "textures/wood.png";
+    const auto payload = panel_payload(asset);
+    REQUIRE(payload);
+    CHECK(payload->type == "FA_ASSET");
+    CHECK(payload->bytes == std::string("textures/wood.png") + '\0');
+    const auto back = drag_from_payload(payload->type, payload->bytes);
+    REQUIRE(back);
+    CHECK(back->kind == "asset");
+    CHECK(back->data == "textures/wood.png");
+
+    for (const char* kind : {"entity", "imageLayer", "vectorItem"}) {
+        DragData d;
+        d.kind = kind;
+        d.data = fa::Json({"one", "two"});
+        const auto p = panel_payload(d);
+        REQUIRE(p);
+        CHECK(drag_from_payload(p->type, p->bytes)->data == "one");
+    }
+    CHECK_FALSE(panel_payload({"item", "x", "", {}}));
+    CHECK_FALSE(panel_payload({"asset", 5, "", {}}));
+    CHECK_FALSE(drag_from_payload("FA_OTHER", std::string("x\0", 2)));
+    CHECK_FALSE(drag_from_payload("FA_ASSET", ""));
+    CHECK_FALSE(drag_from_payload("FA_ASSET", std::string(kMaxPayloadBytes + 1, 'x')));
 }
