@@ -13,7 +13,7 @@ not in the binary).
 
 `XROrigin.background` is `"scene"` (the default) or `"passthrough"`. With `"passthrough"` the sky and the scene's
 background are not drawn: what no mesh, particle or other thing covers is the real world. Glass, particles, fog, bloom,
-tonemapping and multisample or FXAA antialiasing keep their coverage, so they blend with the real world as they would with a background. A
+tonemapping and multisample antialiasing keep their coverage, so they blend with the real world as they would with a background. A
 glow (bloom, an additive particle) over empty space shows over the real world as light. A colour grade that lifts black
 veils the real world the same way, and auto exposure counts what nothing covers as black.
 
@@ -65,7 +65,7 @@ An additive display (see-through glass) cannot darken: black is transparent ther
 
 `xr.simulate {"realWorld": ...}` says what the simulated headset has around it: `"pattern"` (default: squares of two
 colours), a colour (`"#406080"`), the project path of a picture, or `"none"` for a headset that cannot show the real
-world. The window shows the left eye over it; `game.screenshot {"eye": "left"}` keeps the alpha, with the colour
+world. A picture that is not in the project is refused. The window shows the left eye over it; `game.screenshot {"eye": "left"}` keeps the alpha, with the colour
 premultiplied, so a test can check which pixels the scene covers.
 
 ## What recordings and saves contain
