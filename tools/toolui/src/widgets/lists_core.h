@@ -85,6 +85,9 @@ protected:
     virtual float line_height() const;  // of lines of one height
     virtual float line_gap() const { return 0.0f; }
     virtual float body_width() const;                  // what the rows would like to be given
+    virtual std::size_t wanted_lines() const { return 8; }  // and how many lines, at most
+    virtual bool even_lines() const { return false; }  // every line line_height(), whatever the model says
+    virtual bool bar_room() const { return false; }    // the room of the scroll bar is kept while there is none
     virtual void read_input() {}                       // its own input, before the shared one
     virtual bool key_input(const FieldInput&) { return false; }
     virtual void row_input(std::size_t /*row*/, const Declared&) {}

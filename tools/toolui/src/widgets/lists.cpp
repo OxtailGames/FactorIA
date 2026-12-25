@@ -121,7 +121,7 @@ void View::measure() {
     count_ = model_ ? model_->count() : 0;
     cols_ = std::max<std::size_t>(1, columns(measured_ ? body_.w : 0.0f));
     lines_ = (count_ + cols_ - 1) / cols_;
-    mixed_ = cols_ == 1 && model_ && model_->mixed_heights();
+    mixed_ = cols_ == 1 && !even_lines() && model_ && model_->mixed_heights();
     if (mixed_) {
         const std::uint64_t revision = model_->revision();
         if (mem_.topsModel != model_ || mem_.topsRevision != revision || mem_.topsCount != count_ ||
@@ -662,7 +662,15 @@ void View::declare_row(std::size_t row, const std::string& nodeKey) {
 void View::declare_bar() {
     const float barWidth = ui_.theme().size(Size::Bar);
     const double most = total() - view_;
-    if (!measured_ || most <= 0.5) return;
+    if (!measured_ || most <= 0.5) {
+        if (bar_room()) {
+            NodeDesc room;
+            room.layout.width = room.layout.minWidth = barWidth;
+            room.layout.shrink = 0.0f;
+            ui_.leaf("room", room);
+        }
+        return;
+    }
     const float height = float(view_);
     const float least = std::min(height, 3.0f * barWidth);
     const float length = std::min(height, std::max(least, float(view_ * view_ / total())));
@@ -719,7 +727,7 @@ void View::declare() {
     view.layout.minWidth = 0.0f;
     // What it would like: its rows, eight at most. The rows take whatever height the view ends up with.
     const double pitch = double(lineHeight_ + line_gap());
-    view.layout.height = float(count_ ? std::min(total(), 8.0 * pitch) : 2.0 * pitch);
+    view.layout.height = float(count_ ? std::min(total(), double(wanted_lines()) * pitch) : 2.0 * pitch);
     ui_.open("view", view);
     NodeDesc body;
     body.kind = "rows";

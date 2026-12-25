@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -911,4 +912,113 @@ TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     s.press(UiKey::End);
     s.frame();
     CHECK(model.cell(std::stoul(selection.cursor), "b") == "99999");
+}
+
+// ---- Grids -----------------------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Pictures : ThumbnailSource {
+    std::set<std::string> held;  // asked for and not dropped
+    int asks = 0;
+    std::optional<Thumbnail> thumbnail(const std::string& key) override {
+        held.insert(key);
+        ++asks;
+        if (key == "k1") return std::nullopt;  // still loading
+        return Thumbnail{7, {64, 32}};
+    }
+    void dropped(const std::string& key) override { held.erase(key); }
+};
+
+struct Gridded {
+    VectorModel model;
+    Selection selection;
+    Pictures pictures;
+    GridProps props;
+    ListResult last;
+    std::size_t declared = 0;
+    Stage stage;
+
+    explicit Gridded(int n, const std::function<void(GridProps&)>& set = {})
+        : model(numbered(n)), stage([this](Ui& ui) {
+              ListResult r = grid(ui, "g", props);
+              declared = r.declared;
+              if (r.activated || r.renamed || r.dropped || r.changed) last = r;
+          }) {
+        props.name = literal_text("Assets");
+        props.model = &model;
+        props.selection = &selection;
+        props.thumbnails = &pictures;
+        props.tile = 48;
+        // Tiles of 56 and 8 between them: four to a line, with the room of the bar.
+        props.layout = toolui_test::sized(56 * 4 + 8 * 3 + 8, 200);
+        if (set) set(props);
+        build();
+    }
+    void build() {
+        stage.frame();
+        stage.frame();
+    }
+    static std::string tile(const std::string& key) { return "g/view/rows/" + key; }
+    void press(UiKey k, std::uint8_t mods = 0) {
+        stage.press(k, mods);
+        build();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrows") {
+    Gridded g(10);
+    CHECK(g.stage.ui.errors().empty());
+    const Node& first = g.stage.at(Gridded::tile("k0"));
+    CHECK(first.rect.w == 56);
+    CHECK(g.stage.at(Gridded::tile("k3")).rect.y == first.rect.y);
+    CHECK(g.stage.at(Gridded::tile("k4")).rect.y == first.rect.y + first.rect.h + 8);
+    CHECK(g.stage.at(Gridded::tile("k4")).rect.x == first.rect.x);
+    CHECK(g.stage.at(Gridded::tile("k0") + "/picture").decor.picture == 7);
+    CHECK(g.stage.at(Gridded::tile("k1") + "/picture").decor.icon == Icon::File);
+
+    g.stage.focus("g");
+    g.press(UiKey::Down);
+    CHECK(g.selection.cursor == "k0");
+    g.press(UiKey::Right);
+    g.press(UiKey::Down);
+    CHECK(g.selection.cursor == "k5");
+    g.press(UiKey::Down);
+    CHECK(g.selection.cursor == "k9");
+    g.press(UiKey::Down);
+    CHECK(g.selection.cursor == "k9");
+    g.press(UiKey::Left);
+    g.press(UiKey::Up, mods::kShift);
+    CHECK(g.selection.cursor == "k4");
+    CHECK(g.selection.keys.size() == 5);  // k4..k8
+    toolui_test::click(g.stage, Gridded::tile("k6"));  // on a line in sight
+    CHECK(g.selection.keys.size() == 1);
+    CHECK(g.selection.contains("k6"));
+}
+
+TEST_CASE("grid: pictures are asked for only when seen and told when they are not") {
+    Gridded g(1000);
+    CHECK(g.declared <= 16);
+    CHECK(g.pictures.held.size() == g.declared);
+    CHECK(g.pictures.held.count("k0") == 1);
+    g.stage.focus("g");
+    g.press(UiKey::End);
+    CHECK(g.pictures.held.size() == g.declared);
+    CHECK(g.pictures.held.count("k0") == 0);
+    CHECK(g.pictures.held.count("k999") == 1);
+    g.props.shown = false;
+    g.build();
+    CHECK(g.pictures.held.empty());
+}
+
+TEST_CASE("grid: the bar does not change how many fit, and a narrow one has one column") {
+    Gridded few(3), many(100);
+    CHECK(few.stage.at("g/view/rows").rect.w == many.stage.at("g/view/rows").rect.w);
+    Gridded narrow(5, [](GridProps& p) { p.layout = toolui_test::sized(70, 200); });
+    CHECK(narrow.stage.at(Gridded::tile("k1")).rect.y > narrow.stage.at(Gridded::tile("k0")).rect.y);
+    narrow.stage.focus("g");
+    narrow.press(UiKey::End);
+    CHECK(narrow.stage.at(Gridded::tile("k4")).visible());
 }
