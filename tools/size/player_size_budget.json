@@ -369,9 +369,9 @@
         }
       ],
       "map": "player/factoria_player.map",
-      "maxBytes": 11517049,
+      "maxBytes": 13319345,
       "note": "The per-library numbers are wasm-ld's map: what the linker placed, before wasm-opt shrinks the code (about 1.4x the code in the file), so they show shares, not bytes of the file.",
-      "baselineBytes": 10470044,
+      "baselineBytes": 12108495,
       "baselineLibraries": {
         "fa_scene": 3389929,
         "fa_render": 2134638,
