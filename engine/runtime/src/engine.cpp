@@ -896,6 +896,9 @@ void Engine::Impl::sync_stereo() {
     view.nearClip = settings->nearClip * scale;
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
+    view.unitsPerMetre = scale;
+    if (xrGraphics && !xrPlay->simulated() && project.xr.depthLayer != "off" && xrGraphics->depth_block().empty())
+        view.depth = project.xr.depthLayer == "prepass" ? render::EyeDepth::Prepass : render::EyeDepth::IfThere;
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;

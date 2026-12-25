@@ -81,7 +81,10 @@ Result<void> make_xr_images(XrApi api, xr::Runtime& runtime, openxr::XrSession s
         const gpu::Image image = device.import_image(import);
         out.images.push_back(image);
         gpu::ViewDesc view;
-        view.colorAttachment.image = image;
+        if (gpu::pixel_format_depth(desc.pixel))
+            view.depthStencilAttachment.image = image;
+        else
+            view.colorAttachment.image = image;
         view.label = "headset image";
         const bool imported = device.state(image) == gpu::ResourceState::Valid;
         out.views.push_back(imported ? device.make_view(view) : gpu::View{});

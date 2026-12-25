@@ -113,6 +113,15 @@
           ],
           "description": "Shade the edges of each eye's picture more coarsely, where the lenses blur it anyway (variable rate shading: Vulkan and Direct3D 12 GPUs that have it; xr.info says whether it is on and why not). Default off. dynamic follows the GPU's load. With eyeGaze on a headset that follows the eyes, the sharp part follows the look."
         },
+        "depthLayer": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off",
+            "prepass"
+          ],
+          "description": "Hand the depth of each eye to a headset's runtime with the picture (XR_KHR_composition_layer_depth), which corrects the picture for the head's movement with it. Default auto: when the runtime takes it and the frame draws a depth prepass anyway. prepass draws one for it (the opaque meshes once more per eye, and two passes for the eyes); off never. xr.info says whether it is sent and why not."
+        },
         "cpuLevel": {
           "type": "string",
           "enum": [

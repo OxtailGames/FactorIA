@@ -520,16 +520,20 @@ Image VulkanDevice::import_image(const ImageImport& import) {
     t->image = static_cast<VkImage>(import.handle);
 #endif
     t->external = true;  // the owner's: never destroyed here
-    t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
-    t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    const bool depth = pixel_format_caps(import.format).depth;
+    t->aspects = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    t->usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     t->format = vk_format(import.format);
-    t->states.assign(1,
-                     SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    t->states.assign(
+        1, depth ? SubState{VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT}
+                 : SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
     ImageRecord rec;
     rec.tracked = std::move(t);
     rec.type = ImageType::Tex2d;
-    rec.usage.colorAttachment = true;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
     rec.format = import.format;
     rec.width = import.width;
     rec.height = import.height;

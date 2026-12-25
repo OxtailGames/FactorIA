@@ -1759,7 +1759,9 @@ Image SokolDevice::import_image(const ImageImport& import) {
         return {};
     }
     sg_image_desc d{};
-    d.usage.color_attachment = true;
+    const bool depth = pixel_format_caps(import.format).depth;
+    d.usage.color_attachment = !depth;
+    d.usage.depth_stencil_attachment = depth;
     d.width = import.width;
     d.height = import.height;
     d.pixel_format = static_cast<sg_pixel_format>(import.format);

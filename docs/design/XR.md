@@ -232,6 +232,16 @@ encodes it: premultiplied linear, the layer flag `BLEND_TEXTURE_SOURCE_ALPHA` wi
 pose is in the session's LOCAL (or STAGE) space: the renderer takes the quad from the world into it with
 `StereoView::tracking`, which is the origin's placement times the recentre (`XrPlay::tracking_to_origin`).
 
+**Depth** (`XrCompositionLayerDepthInfoKHR`, chained to each projection view). The engine asks `StereoView::depth` for
+it (`Engine::sync_stereo`): `IfThere` takes the view depth a prepass of the frame leaves anyway, `Prepass` makes
+`plan_prepass` draw one (which rules out one pass for both eyes), `None` where the runtime, its swapchain formats or
+`xr.depthLayer` say no. The frame graph pass `eye-depth:<eye>` turns that R16F/R32F view depth into the window depth
+of the eye's own projection, `d = f / (f - n) * (1 - n / viewDepth)` (0 at `nearZ`, 1 at `farZ`, not reversed), and 1
+where no mesh was drawn (`xr_depth.glsl`); `copy_depth` writes it into the runtime's D32F image with a depth-only pass
+(`gl_FragDepth`). `nearZ` and `farZ` are the clip planes in metres of the room: the world planes divided by the
+player's scale (`StereoView::unitsPerMetre`). The depth swapchains are made at the first frame that has a depth; a
+runtime that refuses them is not asked again in that session, and the pictures go on without.
+
 ### A frame
 
 With a new picture: acquire and wait both eyes, copy, submit, release, and send one projection layer with the pose and

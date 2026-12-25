@@ -431,12 +431,14 @@ Image D3d12Device::import_image(const ImageImport& import) {
     auto t = std::make_shared<TrackedResource>();
     resource->AddRef();  // released with the record; the owner keeps its own reference
     *t->resource.put() = resource;
-    t->states.assign(1, StateBits(D3D12_RESOURCE_STATE_RENDER_TARGET));
+    const bool depth = pixel_format_caps(import.format).depth;
+    t->states.assign(1, StateBits(depth ? D3D12_RESOURCE_STATE_DEPTH_WRITE : D3D12_RESOURCE_STATE_RENDER_TARGET));
     t->label = "image '" + label + "'";
     ImageRecord rec;
     rec.tracked = std::move(t);
     rec.type = ImageType::Tex2d;
-    rec.usage.colorAttachment = true;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
     rec.format = import.format;
     rec.width = import.width;
     rec.height = import.height;

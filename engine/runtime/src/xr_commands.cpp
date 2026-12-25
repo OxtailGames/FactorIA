@@ -132,6 +132,27 @@ Json ui_layer_json(Engine::Impl& I) {
     return out;
 }
 
+// xr.depthLayer and whether the last picture went to the runtime with its depth (docs/XR.md, "Depth").
+Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
+    const std::string& setting = I.project.xr.depthLayer;
+    const bool sent = I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
+    Json out = Json::object({{"setting", setting}, {"sent", sent}});
+    if (sent) return out;
+    std::string why;
+    if (setting == "off")
+        why = "factoria.json \"xr\": {\"depthLayer\"} is off";
+    else if (play.simulated())
+        why = "a simulated headset has no compositor to give a depth to";
+    else if (!I.xrGraphics)
+        why = "the session takes no images from the engine (xr.info \"images\"), so no depth either";
+    else if (why = I.xrGraphics->depth_block(); why.empty()) {
+        why = I.renderer && I.renderer->stereo() ? I.renderer->depth_why() : "no picture is drawn in two eyes";
+        if (why.empty()) why = "no picture with its depth has reached the headset yet";
+    }
+    out["why"] = why;
+    return out;
+}
+
 // What xr.info and the commands that change the session answer.
 Json session_json(Engine::Impl& I) {
     if (from_recording(I)) {
@@ -154,6 +175,7 @@ Json session_json(Engine::Impl& I) {
     if (play) out["foveation"] = foveation_json(I, *play);
     if (play) {
         if (const Json layer = ui_layer_json(I); layer.is_object()) out["uiLayer"] = layer;
+        out["depthLayer"] = depth_layer_json(I, *play);
     }
     if (play && I.renderer && I.renderer->stereo()) {
         const RenderStats st = I.renderer->stats(false);
@@ -196,7 +218,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
          "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
          "`foveation`: {setting, method: \"shadingRate\" or \"none\", level 0-3, eyeTracked, why}. `uiLayer` (a scene "
-         "with a XROrigin): {setting, drawn: \"layer\", \"eyes\" or \"none\", why}. `timing` (a real "
+         "with a XROrigin): {setting, drawn: \"layer\", \"eyes\" or \"none\", why}. `depthLayer`: {setting, "
+         "sent (the last picture reached the headset with its depth), why}. `timing` (a real "
          "session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs}. "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "

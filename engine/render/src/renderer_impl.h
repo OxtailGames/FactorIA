@@ -95,6 +95,7 @@
 #include "shader_cache.h"
 #include "transient_targets.h"
 #include "shaders/blit.glsl.h"
+#include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/quad.glsl.h"
@@ -1150,13 +1151,25 @@ struct Renderer::Impl {
     // The layers of a headset (renderer_xr_layers.cpp): this frame's, and the picture of the screen-space items.
     std::vector<render::XrQuad> xrQuads;
     Target panelImage;
+    // The depth of each eye for a runtime (renderer_xr_layers.cpp): window depth, copied inside the frame's graph from
+    // the prepass of the eye's job, a transient the two eyes share.
+    std::array<Target, 2> eyeDepth;
+    bool eyeDepthDrawn = false;                  // both hold the last stereo frame's
+    float eyeDepthNear = 0, eyeDepthFar = 0;     // the planes, in metres
+    std::string depthWhy;
+    ResourceId jobPrepass;  // the prepass image of the camera job planned last (invalid: it draws none)
+    // One full-screen pass of xr_depth.glsl reading `from` (fromW x fromH) into a picture of toW x toH.
+    void draw_depth_copy(const PassDesc& pass, gpu::Pipeline pipeline, gpu::View from, int fromW, int fromH, int toW,
+                         int toH, float nearP, float farP);
+    // Declares the pass that keeps the depth of eye `eye` from `prepass`; false when its image cannot be made.
+    bool plan_eye_depth(int eye, ResourceId prepass, float nearP, float farP);
     Renderer::PanelDrawn panelDrawn = Renderer::PanelDrawn::None;
     std::string panelWhy;
     // A picture of display values premultiplied by alpha as a layer of this frame: `place` puts its unit square, x and y
     // in -1..1 with its front +Z, in the world; radius > 0 bends it round a cylinder.
     void add_quad_layer(gpu::View source, int width, int height, const Mat4& place, float radius = 0.0f);
     // Leaves an image of a headset's runtime, just drawn into, in the state the runtime takes it back in.
-    void hand_to_runtime(gpu::Image image);
+    void hand_to_runtime(gpu::Image image, gpu::NativeState state = gpu::NativeState::RenderTarget);
     // Of the screen-space items made ready in `ctx`: whether there are any, why they need what is behind them (""
     // = they can be drawn on their own), and the size they are laid out in.
     struct HudFacts {

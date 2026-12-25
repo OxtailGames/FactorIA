@@ -42,13 +42,16 @@ struct Owner {
     std::vector<Made> images;
 };
 
-std::uint64_t make_image(void* context, std::int64_t, std::uint32_t width, std::uint32_t height) {
+std::uint64_t make_image(void* context, std::int64_t format, std::uint32_t width, std::uint32_t height) {
     Owner& owner = *static_cast<Owner*>(context);
+    // DXGI_FORMAT_D32_FLOAT, VK_FORMAT_D32_SFLOAT, GL_DEPTH_COMPONENT32F.
+    const bool depth = format == 40 || format == 126 || format == 0x8CAC;
     gpu::ImageDesc desc;
-    desc.usage.colorAttachment = true;
+    desc.usage.colorAttachment = !depth;
+    desc.usage.depthStencilAttachment = depth;
     desc.width = static_cast<int>(width);
     desc.height = static_cast<int>(height);
-    desc.pixelFormat = gpu::PixelFormat::Srgb8A8;
+    desc.pixelFormat = depth ? gpu::PixelFormat::Depth : gpu::PixelFormat::Srgb8A8;
     desc.sampleCount = 1;
     desc.label = "simulated headset image";
     Owner::Made made;
@@ -58,13 +61,24 @@ std::uint64_t make_image(void* context, std::int64_t, std::uint32_t width, std::
     // A Vulkan runtime hands its images over ready to be drawn into: cleared once, the image is in that layout.
     if (owner.device->backend() == gpu::Backend::Vulkan) {
         gpu::ViewDesc view;
-        view.colorAttachment.image = made.image;
+        if (depth)
+            view.depthStencilAttachment.image = made.image;
+        else
+            view.colorAttachment.image = made.image;
         const gpu::View target = owner.device->make_view(view);
         gpu::PassDesc pass;
         pass.label = "clear";
-        pass.color = target;
-        pass.format.color = desc.pixelFormat;
-        pass.colorLoad = gpu::LoadAction::Clear;
+        if (depth) {
+            pass.depth = target;
+            pass.format.color = gpu::PixelFormat::None;
+            pass.format.depth = desc.pixelFormat;
+            pass.depthLoad = gpu::LoadAction::Clear;
+            pass.depthStore = gpu::StoreAction::Store;
+        } else {
+            pass.color = target;
+            pass.format.color = desc.pixelFormat;
+            pass.colorLoad = gpu::LoadAction::Clear;
+        }
         gpu::CommandList& list = owner.device->begin_commands("simulated headset image");
         list.begin_pass(pass);
         list.end_pass();
@@ -177,7 +191,7 @@ struct Counted {
     int red = 0, grey = 0;
 };
 
-Counted count(const Image& image) {
+[[maybe_unused]] Counted count(const Image& image) {
     Counted out;
     for (std::size_t i = 0; i + 3 < image.rgba.size(); i += 4) {
         const int r = image.rgba[i], g = image.rgba[i + 1], b = image.rgba[i + 2];

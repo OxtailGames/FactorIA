@@ -699,6 +699,12 @@ std::vector<FeatureDef> build_table() {
          "The XROrigin.uiDistance panel of screen-space items as a quad layer of the OpenXR runtime's own, which the "
          "headset samples once instead of twice (XROrigin.uiLayer; docs/XR.md, \"The panel\"). Supported where xr is. "
          "xr.info uiLayer says where the panel is and why. Not yet verified on a headset.",
+         nullptr},
+        {"xrDepthLayer", "",
+         "The depth of each eye handed to the OpenXR runtime with the picture (XR_KHR_composition_layer_depth), which "
+         "corrects the picture for the head's movement with it (factoria.json xr.depthLayer; docs/XR.md, \"Depth\"). "
+         "Supported where xr is, with a runtime that takes it; xr.info depthLayer says whether it is sent and why "
+         "not. Not yet verified on a headset.",
          nullptr}};
     for (const Planned& p : kLighting) {
         const std::string_view row = p.name;
@@ -707,7 +713,7 @@ std::vector<FeatureDef> build_table() {
         // D3D12 and Vulkan only, so no column is set. The row's answer always comes from the provider's probe, whatever this column says.
         const unsigned backends =
             row == "metalfx" ? bit(FeatureBackend::Metal)
-            : row == "xr" || row == "xrQuadLayer"
+            : row == "xr" || row == "xrQuadLayer" || row == "xrDepthLayer"
                 ? bit(FeatureBackend::Gl) | bit(FeatureBackend::Gles3) | bit(FeatureBackend::D3d11)
             : row == "xess"  ? bit(FeatureBackend::D3d11)
             : row == "dlss" || row == "dlssRayReconstruction" || row == "fsr" || row == "reflex" || row == "antilag2" ||
@@ -800,6 +806,7 @@ constexpr RowFeature kRowFeatures[] = {
     {"fsrFrameGen", Feature::Upscalers},
     {"xessFrameGen", Feature::Upscalers},
     {"xr", Feature::XR},
+    {"xrDepthLayer", Feature::XR},
     {"xrQuadLayer", Feature::XR},
 };
 
@@ -935,7 +942,8 @@ bool feature_supported(const FeatureEnv& env, int index, std::string* why) {
         }
         return yes;
     }
-    if (std::strcmp(f.name, "xr") == 0 || std::strcmp(f.name, "xrQuadLayer") == 0) {
+    if (std::strcmp(f.name, "xr") == 0 || std::strcmp(f.name, "xrQuadLayer") == 0 ||
+        std::strcmp(f.name, "xrDepthLayer") == 0) {
         // The APIs a headset takes images from (xr_api_for, xr_graphics.cpp). Before the Headless check, as above:
         // D3D12 and Vulkan are Headless in the table's columns.
         bool yes = env.backend == FeatureBackend::Gl || env.backend == FeatureBackend::D3d11 ||

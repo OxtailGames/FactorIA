@@ -570,7 +570,8 @@ struct ImageDesc {
 };
 
 // An image that something else made (a headset runtime's swapchain image), for Device::import_image: the device draws
-// into it and never destroys it.
+// into it and never destroys it. A colour format makes a colour attachment; DEPTH (no other depth format) a depth one,
+// which its owner hands over ready to be written (DEPTH_WRITE, DEPTH_STENCIL_ATTACHMENT_OPTIMAL).
 struct ImageImport {
     // ID3D11Texture2D*, ID3D12Resource*, VkImage, the GL texture name or id<MTLTexture>, as a number.
     std::uint64_t handle = 0;

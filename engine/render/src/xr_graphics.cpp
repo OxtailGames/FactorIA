@@ -47,6 +47,18 @@ constexpr Format kD3d12Formats[] = {{29, gpu::PixelFormat::Srgb8A8}, {91, gpu::P
 constexpr Format kVulkanFormats[] = {{43, gpu::PixelFormat::Srgb8A8}, {50, gpu::PixelFormat::Sbgr8A8}};
 constexpr Format kGlFormats[] = {{0x8C43, gpu::PixelFormat::Srgb8A8}};
 
+// DXGI_FORMAT_D32_FLOAT, VK_FORMAT_D32_SFLOAT, GL_DEPTH_COMPONENT32F: the depth image the engine writes.
+constexpr std::int64_t depth_format_of(XrApi api) {
+    switch (api) {
+        case XrApi::D3d11:
+        case XrApi::D3d12: return 40;
+        case XrApi::Vulkan: return 126;
+        case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
+    }
+    return 0x8CAC;
+}
+
 std::span<const Format> formats_of(XrApi api) {
     switch (api) {
         case XrApi::D3d11: return kD3d11Formats;
@@ -168,9 +180,17 @@ public:
         return {};
     }
     std::vector<const char*> optional_extensions() const override {
-        return {openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME};
+        return {openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
+                openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
     }
     std::string panel_block() const override { return quads_.refused(); }
+    std::string depth_block() const override {
+        if (!runtime_ || !runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME))
+            return "the headset's runtime has no XR_KHR_composition_layer_depth";
+        if (depthFormat_ == 0) return "the headset's runtime offers no 32-bit float depth image";
+        return depthRefused_;
+    }
+    bool depth_sent() const override { return depthSent_ && submitted_ != 0; }
 
     std::unique_lock<std::mutex> queue_lock() override {
         gpu::Device* dev = api_ == XrApi::Vulkan ? device() : nullptr;
@@ -329,6 +349,9 @@ public:
             break;
         }
         if (format_.value == 0) return no_format(offered);
+        const std::int64_t depth = depth_format_of(api_);
+        depthFormat_ = std::find(offered.begin(), offered.end(), depth) != offered.end() ? depth : 0;
+        depthRefused_.clear();
 
         const auto side = [](std::uint32_t px) { return static_cast<int>(std::clamp<std::uint32_t>(px, 1u, 16384u)); };
         maxWidth_ = side(std::min(views[0].maxImageRectWidth, views[1].maxImageRectWidth));
@@ -379,13 +402,28 @@ public:
         }
         quads_.acquire(api_, *runtime_, session_, *dev, format_.value, format_.pixel, pictures.quads,
                        [this] { return queue_lock(); });
+        std::array<u32, 2> depthIndex{};
+        const bool depth = pictures.depth && depth_block().empty() && acquire_depth(*dev, depthIndex);
         restore_state();  // after the acquires and waits, right before the renderer draws again
         for (std::size_t i = 0; i < eyes_.size(); ++i)
             RendererDeviceAccess::copy_eye(*renderer_, static_cast<int>(i), eyes_[i].images[index[i]],
                                            eyes_[i].views[index[i]], format_.pixel, width_, height_);
         quads_.copy(*renderer_, format_.pixel, pictures.quads);
+        if (depth)
+            for (std::size_t i = 0; i < depth_.size(); ++i)
+                RendererDeviceAccess::copy_depth(*renderer_, static_cast<int>(i), depth_[i].images[depthIndex[i]],
+                                                 depth_[i].views[depthIndex[i]], width_, height_);
         RendererDeviceAccess::commit(*renderer_);
         quads_.release([this] { return queue_lock(); });
+        depthSent_ = depth;
+        if (depth) {
+            bool back = true;
+            for (XrImages& one : depth_) back = release(one) && back;
+            if (!back) {
+                depthSent_ = false;
+                refuse_depth("xrReleaseSwapchainImage failed for a depth image");
+            }
+        }
         bool released = true;
         for (XrImages& eye : eyes_) released = release(eye) && released;
         if (!released) {
@@ -402,6 +440,18 @@ public:
             view.fov = frame.views[i].fov;
             view.subImage.swapchain = eyes_[i].chain.handle();
             view.subImage.imageRect.extent = {width_, height_};
+            if (!depthSent_) continue;
+            // Window depth as the engine writes it: 0 on the near plane, 1 on the far one, not reversed.
+            openxr::XrCompositionLayerDepthInfoKHR& info = depthInfos_[i];
+            info = {};
+            info.type = openxr::XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR;
+            info.subImage.swapchain = depth_[i].chain.handle();
+            info.subImage.imageRect.extent = {width_, height_};
+            info.minDepth = 0.0f;
+            info.maxDepth = 1.0f;
+            info.nearZ = pictures.nearZ;
+            info.farZ = pictures.farZ;
+            view.next = &info;
         }
         push_layers(frame.space, out);
     }
@@ -415,6 +465,8 @@ public:
         submitted_ = 0;
         failures_ = 0;
         stale_ = false;
+        depthFormat_ = 0;
+        depthRefused_.clear();
     }
 
 private:
@@ -617,6 +669,45 @@ private:
         return make_xr_images(api_, *runtime_, session_, *dev, desc, eye);
     }
 
+    // The depth swapchains, made when a frame first brings a depth, and an image of each. False: the frame goes
+    // without; a runtime that refuses them is not asked again in this session.
+    bool acquire_depth(gpu::Device& dev, std::array<u32, 2>& index) {
+        for (XrImages& one : depth_) {
+            if (!one.images.empty()) continue;
+            XrImageDesc desc;
+            desc.format = depthFormat_;
+            desc.pixel = gpu::PixelFormat::Depth;
+            desc.usage = openxr::XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+            desc.width = width_;
+            desc.height = height_;
+            if (Result<void> r = make_xr_images(api_, *runtime_, session_, dev, desc, one); !r) {
+                refuse_depth("the headset's runtime gave no depth swapchain: " + r.error().to_string());
+                return false;
+            }
+        }
+        for (std::size_t i = 0; i < depth_.size(); ++i) {
+            const Result<u32> acquired = depth_[i].chain.acquire(queue_lock());
+            if (!acquired || *acquired >= depth_[i].views.size()) {
+                for (std::size_t k = 0; k < i; ++k) release(depth_[k]);
+                refuse_depth(acquired ? std::string("the runtime gave a depth image it does not have")
+                                      : acquired.error().to_string());
+                return false;
+            }
+            index[i] = *acquired;
+        }
+        return true;
+    }
+
+    // No depth for the rest of the session: the pictures go on without it.
+    void refuse_depth(const std::string& why) {
+        depthRefused_ = why;
+        log(LogLevel::Warn, "xr", "the headset gets no depth layer: " + why);
+        gpu::Device* dev = device();
+        if (dev)
+            if (Result<void> r = dev->wait_idle(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
+        for (XrImages& one : depth_) destroy_xr_images(dev, one);
+    }
+
     void destroy_images() {
         gpu::Device* dev = device();
         // Nothing of the GPU's work may still use them.
@@ -624,6 +715,9 @@ private:
             if (Result<void> r = dev->wait_idle(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
         }
         for (XrImages& eye : eyes_) destroy_xr_images(dev, eye);
+        for (XrImages& one : depth_) destroy_xr_images(dev, one);
+        depthSent_ = false;
+        for (openxr::XrCompositionLayerProjectionView& view : projectionViews_) view.next = nullptr;
         width_ = height_ = 0;
         submitted_ = 0;
     }
@@ -670,7 +764,12 @@ private:
     const void* glBinding_ = nullptr;
 
     std::array<XrImages, 2> eyes_{};
-    XrQuadLayers quads_;  // the layers over the eyes
+    std::array<XrImages, 2> depth_{};  // the depth of each eye (XR_KHR_composition_layer_depth)
+    XrQuadLayers quads_;               // the layers over the eyes
+    std::int64_t depthFormat_ = 0;     // 0: the runtime offers none
+    std::string depthRefused_;         // why this session gets no depth ("" = it may)
+    bool depthSent_ = false;           // the views of the projection layer carry the depth
+    std::array<openxr::XrCompositionLayerDepthInfoKHR, 2> depthInfos_{};
     Format format_{};
     std::string gpuName_;
     int width_ = 0, height_ = 0, maxWidth_ = 0, maxHeight_ = 0;

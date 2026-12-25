@@ -2494,6 +2494,10 @@ public:
     // read back as the 8-bit picture the screen shows (Renderer::Impl::read_rgba8).
     gpu::Pipeline blit_keep_pipeline(const TargetFormat& format);
     gpu::Pipeline blit_keep_pipeline() { return blit_keep_pipeline(blit_keep_target_format()); }
+    // The depth of a headset's eyes (renderer_xr_layers.cpp): the prepass's view depth as window depth into an R32F
+    // image, and that image written as the depth of a depth-only pass. Their shaders are made on first use.
+    gpu::Pipeline xr_depth_convert_pipeline(const TargetFormat& format);
+    gpu::Pipeline xr_depth_write_pipeline();
     // The same copy, blended over the target as a premultiplied image (One, OneMinusSrcAlpha): the path tracer's picture over the raster's.
     gpu::Pipeline blit_keep_over_pipeline(const TargetFormat& format);
     static TargetFormat blit_keep_target_format() { return {gpu::PixelFormat::Rgba8, gpu::PixelFormat::None, 1}; }
@@ -2671,7 +2675,7 @@ public:
     bool shadows_supported() const { return shadowsSupported_; }
 
     gpu::Shader quad_shader_{}, quadPlainShader_{}, mesh_shader_{}, sky_shader_{}, shadow_shader_{}, blit_shader_{},
-        blitKeepShader_{}, blitKeepOverShader_{};
+        blitKeepShader_{}, blitKeepOverShader_{}, xrDepthConvertShader_{}, xrDepthWriteShader_{};
     bool blitKeepOverFailed_ =
         false;  // the shader of blit_keep_over_pipeline could not be made: said once, not tried again
     gpu::Shader meshSkinShader_{}, shadowSkinShader_{};
@@ -2981,6 +2985,8 @@ struct RendererDeviceAccess {
         std::uint64_t serial = 0;
         int width = 0, height = 0;
         std::vector<render::XrQuad> quads;  // the layers over them, the first one lowest
+        bool depth = false;                 // both eyes have their depth, between these planes in metres
+        float nearZ = 0, farZ = 0;
     };
     static EyePictures eye_pictures(const Renderer& renderer);
     // Records in the frame's list a copy of eye `eye` (0 left, 1 right) over the whole of `image`, of an sRGB format,
@@ -2991,7 +2997,10 @@ struct RendererDeviceAccess {
     // The same for the picture of a layer: premultiplied in linear light, as a compositor blends it.
     static bool copy_layer(Renderer& renderer, const render::XrQuad& quad, gpu::Image image, gpu::View dst,
                            gpu::PixelFormat format, int width, int height);
-    // Submits what copy_eye and copy_layer recorded (as capture() does).
+    // The depth of eye `eye` into a runtime's depth image (32-bit float), of any size, through its depth attachment view
+    // `dst`; leaves it in the state a runtime takes a depth image back in. False when the frame kept no depth.
+    static bool copy_depth(Renderer& renderer, int eye, gpu::Image image, gpu::View dst, int width, int height);
+    // Submits what copy_eye, copy_layer and copy_depth recorded (as capture() does).
     static void commit(Renderer& renderer);
 };
 }  // namespace fa

@@ -736,13 +736,13 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
         const std::vector<std::string> keys = {"start",    "pauseUnfocused", "handsAsControllers", "eyeGaze",
                                                "stereo",   "msaa",           "renderScale",        "refreshRate",
-                                               "cpuLevel", "gpuLevel",       "foveation"};
+                                               "cpuLevel", "gpuLevel",       "foveation",          "depthLayer"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
                                       " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
-                                      "renderScale, refreshRate, cpuLevel, gpuLevel and foveation.");
+                                      "renderScale, refreshRate, cpuLevel, gpuLevel, foveation and depthLayer.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -789,6 +789,15 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                                       fv->dump(),
                                   did_you_mean(level, levels) + " \"dynamic\" follows the GPU's load.");
             s.xr.foveation = level;
+        }
+        if (auto dl = it->find("depthLayer"); dl != it->end() && !dl->is_null()) {
+            const std::vector<std::string> modes = {"auto", "off", "prepass"};
+            const std::string mode = dl->is_string() ? dl->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return make_error(at("/xr/depthLayer") + ": expected \"auto\", \"off\" or \"prepass\", got " +
+                                      dl->dump(),
+                                  did_you_mean(mode, modes) + " \"auto\" sends the depth when the frame has one.");
+            s.xr.depthLayer = mode;
         }
         if (auto rr = it->find("refreshRate"); rr != it->end() && !rr->is_null()) {
             const bool automatic = rr->is_string() && rr->get<std::string>() == "auto";
@@ -1317,6 +1326,11 @@ constexpr const char* kSchemaText =
           "type": "string",
           "enum": ["off", "low", "medium", "high", "dynamic"],
           "description": "Shade the edges of each eye's picture more coarsely, where the lenses blur it anyway (variable rate shading: Vulkan and Direct3D 12 GPUs that have it; xr.info says whether it is on and why not). Default off. dynamic follows the GPU's load. With eyeGaze on a headset that follows the eyes, the sharp part follows the look."
+        },
+        "depthLayer": {
+          "type": "string",
+          "enum": ["auto", "off", "prepass"],
+          "description": "Hand the depth of each eye to a headset's runtime with the picture (XR_KHR_composition_layer_depth), which corrects the picture for the head's movement with it. Default auto: when the runtime takes it and the frame draws a depth prepass anyway. prepass draws one for it (the opaque meshes once more per eye, and two passes for the eyes); off never. xr.info says whether it is sent and why not."
         },
         "cpuLevel": {
           "type": "string",

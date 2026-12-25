@@ -221,6 +221,7 @@ struct ProjectSettings {
         int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
         double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends
         std::string foveation = "off";  // "off", "low", "medium", "high" or "dynamic" (follows the GPU's load)
+        std::string depthLayer = "auto";  // "auto", "off" or "prepass": the depth handed to the headset (docs/XR.md)
         double refreshRate = 0.0;       // display refreshes per second asked of the headset; 0 leaves its own
         std::string cpuLevel;           // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"; "" leaves the
         std::string gpuLevel;           // headset's own choice

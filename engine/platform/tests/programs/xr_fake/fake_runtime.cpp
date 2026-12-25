@@ -47,6 +47,7 @@ struct Object {
     std::uint32_t width = 0, height = 0, layers = 0, next = 0;
     int acquired = -1, last = -1;  // last: the image released last
     bool waited = false, released = false;
+    std::int64_t format = 0;
     std::vector<std::uint64_t> images;  // handles, in the order enumerated
     // Of an action space (its action) and of a hand tracker: 0 left, 1 right, 2 the eyes; -1 neither.
     std::uint64_t action = 0;
@@ -97,6 +98,7 @@ struct State {
     std::uint64_t shown[2] = {0, 0};
     std::optional<std::array<XrPosef, 2>> layerPoses;  // of the last frame's projection layer
     std::vector<fa_xr_fake::LayerInfo> layers;         // of the last frame
+    std::array<std::optional<fa_xr_fake::DepthInfo>, 2> depths;  // of its projection views
     std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
@@ -661,9 +663,9 @@ std::vector<std::int64_t> session_formats() {
     if (!g.formats.empty()) return g.formats;
     switch (g.api) {
         case Api::D3d11:
-        case Api::D3d12: return {28, 29};
-        case Api::Vulkan: return {37, 43};
-        default: return {0x8058, 0x8C43};
+        case Api::D3d12: return {28, 29, 40};
+        case Api::Vulkan: return {37, 43, 126};
+        default: return {0x8058, 0x8C43, 0x8CAC};
     }
 }
 
@@ -945,6 +947,44 @@ XrResult FA_XRAPI_CALL fakeBeginFrame(XrSession session, const XrFrameBeginInfo*
     return XR_SUCCESS;
 }
 
+// The depth chained to projection view `index`; false (with a violation) when it may not be submitted.
+bool check_depth(const XrCompositionLayerDepthInfoKHR& info, std::uint32_t index) {
+    if (g.enabled.count(XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME) == 0) {
+        violation("layer_extension_not_enabled");
+        return false;
+    }
+    const Object* swapchain = find(to_id(info.subImage.swapchain), Kind::Swapchain, "xrEndFrame");
+    if (!swapchain) return false;
+    if (!swapchain->released || swapchain->acquired >= 0) {
+        violation("layer_swapchain_not_released");
+        return false;
+    }
+    const XrRect2Di& rect = info.subImage.imageRect;
+    if (rect.offset.x < 0 || rect.offset.y < 0 || rect.extent.width <= 0 || rect.extent.height <= 0 ||
+        static_cast<std::uint32_t>(rect.offset.x + rect.extent.width) > swapchain->width ||
+        static_cast<std::uint32_t>(rect.offset.y + rect.extent.height) > swapchain->height ||
+        info.subImage.imageArrayIndex >= swapchain->layers) {
+        violation("layer_rect");
+        return false;
+    }
+    if (!(info.minDepth >= 0 && info.minDepth <= info.maxDepth && info.maxDepth <= 1) || info.nearZ == info.farZ) {
+        violation("layer_depth_range");
+        return false;
+    }
+    fa_xr_fake::DepthInfo seen;
+    seen.minDepth = info.minDepth;
+    seen.maxDepth = info.maxDepth;
+    seen.nearZ = info.nearZ;
+    seen.farZ = info.farZ;
+    seen.rectWidth = rect.extent.width;
+    seen.rectHeight = rect.extent.height;
+    seen.format = swapchain->format;
+    if (swapchain->last >= 0 && static_cast<std::size_t>(swapchain->last) < swapchain->images.size())
+        seen.image = swapchain->images[static_cast<std::size_t>(swapchain->last)];
+    if (index < g.depths.size()) g.depths[index] = seen;
+    return true;
+}
+
 XrResult check_projection(const XrCompositionLayerProjection& layer) {
     if (!find(to_id(layer.space), Kind::Space, "xrEndFrame") || layer.viewCount != 2 || !layer.views) {
         violation("layer_views");
@@ -966,6 +1006,12 @@ XrResult check_projection(const XrCompositionLayerProjection& layer) {
             view.subImage.imageArrayIndex >= swapchain->layers) {
             violation("layer_rect");
             return XR_ERROR_LAYER_INVALID;
+        }
+        for (const void* next = view.next; next != nullptr;) {
+            const auto& chained = *static_cast<const XrCompositionLayerDepthInfoKHR*>(next);
+            if (chained.type != XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR) break;
+            if (!check_depth(chained, i)) return XR_ERROR_LAYER_INVALID;
+            next = chained.next;
         }
     }
     return XR_SUCCESS;
@@ -1024,6 +1070,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     g.shown[0] = g.shown[1] = 0;
     g.layerPoses.reset();
     g.layers.clear();
+    g.depths = {};
     if (info->layerCount > 16) {
         violation("layer_count");
         return XR_ERROR_LAYER_INVALID;
@@ -1099,8 +1146,14 @@ XrResult FA_XRAPI_CALL fakeCreateSwapchain(XrSession session, const XrSwapchainC
         violation("swapchain_size");
         return XR_ERROR_VALIDATION_FAILURE;
     }
+    const bool depth = info->format == 40 || info->format == 126 || info->format == 0x8CAC;
+    if (depth && g.api != Api::Fake && (info->usageFlags & XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT) == 0) {
+        violation("swapchain_usage");
+        return XR_ERROR_VALIDATION_FAILURE;
+    }
     const std::uint64_t id = make_object(Kind::Swapchain);
     Object& made = g.objects[id];
+    made.format = info->format;
     made.width = info->width;
     made.height = info->height;
     made.layers = info->arraySize;
@@ -1399,6 +1452,12 @@ int control_layer_count() {
     std::lock_guard lock(g_mutex);
     return static_cast<int>(g.layers.size());
 }
+bool control_depth(int view, fa_xr_fake::DepthInfo* out) {
+    std::lock_guard lock(g_mutex);
+    if (view < 0 || view > 1 || !g.depths[static_cast<std::size_t>(view)]) return false;
+    *out = *g.depths[static_cast<std::size_t>(view)];
+    return true;
+}
 bool control_layer(int index, fa_xr_fake::LayerInfo* out) {
     std::lock_guard lock(g_mutex);
     if (index < 0 || static_cast<std::size_t>(index) >= g.layers.size()) return false;
@@ -1497,6 +1556,7 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_vulkan_extensions,
                                              control_vulkan_physical_device,
                                              control_layer_pose, control_layer_count, control_layer,
+                                             control_depth,
                                              control_profile,
                                              control_input,
                                              control_pose,

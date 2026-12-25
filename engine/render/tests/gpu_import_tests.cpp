@@ -88,7 +88,16 @@ TEST_CASE("gpu: an import is checked, recorded and forgotten") {
     gpu::Device& device = **made;
     CHECK_FALSE(device.import_image(import_of(0, 8, 8, gpu::PixelFormat::Rgba8)).valid());
     CHECK_FALSE(device.import_image(import_of(1, 0, 8, gpu::PixelFormat::Rgba8)).valid());
-    CHECK_FALSE(device.import_image(import_of(1, 8, 8, gpu::PixelFormat::Depth)).valid());
+    CHECK_FALSE(device.import_image(import_of(1, 8, 8, gpu::PixelFormat::DepthStencil)).valid());
+    // A 32-bit float depth image is taken (a headset's depth layer), as a depth attachment and not a colour one.
+    const gpu::Image depth = device.import_image(import_of(2, 8, 4, gpu::PixelFormat::Depth));
+    REQUIRE(depth.valid());
+    gpu::ViewDesc depthView;
+    depthView.depthStencilAttachment.image = depth;
+    const gpu::View depthTarget = device.make_view(depthView);
+    CHECK(device.state(depthTarget) == gpu::ResourceState::Valid);
+    device.destroy_view(depthTarget);
+    device.destroy_image(depth);
     const gpu::Image image = device.import_image(import_of(1, 8, 4, gpu::PixelFormat::Srgb8A8));
     REQUIRE(image.valid());
     CHECK(device.state(image) == gpu::ResourceState::Valid);

@@ -225,6 +225,8 @@ void Renderer::Impl::free_stereo_images() {
     for (Target& t : eyeImage) destroy_target(gpu.device(), t);
     destroy_target(gpu.device(), mirrorImage);
     destroy_target(gpu.device(), panelImage);
+    for (Target& t : eyeDepth) destroy_target(gpu.device(), t);
+    eyeDepthDrawn = false;
     xrQuads.clear();
     eyesDrawn = false;
     mirrorActive = false;
@@ -270,6 +272,9 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     eyes.targetW = stereoView->width;
     eyes.targetH = stereoView->height;
     stereoExposure = {};
+    eyeDepthDrawn = false;
+    depthWhy.clear();
+    bool depth = images && stereoView->depth != render::EyeDepth::None;
     for (int i = 0; i < 2; ++i) {
         graph.set_resource_suffix(i == 0 ? "" : "~1");  // the second eye declares the same names
         postCams.clear();
@@ -281,8 +286,11 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         plan.post = &stereoFrame->eyes[0];
         plan.shows = shows;
         frameShown = {};
+        jobPrepass = {};
         plan_job(world, i == 0 ? left : right, plan);
         set_job_env(window);
+        const CameraInfo& lens = stereoFrame->eyes[std::size_t(i)];
+        depth = depth && plan_eye_depth(i, jobPrepass, lens.nearPlane, lens.farPlane);
         GraphPass copy;
         copy.name = "eye-copy:" + std::to_string(i);
         if (frameShown.valid()) copy.reads.push_back(frameShown);
@@ -296,6 +304,7 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         graph.add_pass(std::move(copy));
     }
     graph.set_resource_suffix("");
+    eyeDepthDrawn = depth;
 
     // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye
     // (or into a picture of their own, a layer of the headset's runtime: renderer_xr_layers.cpp).
@@ -364,11 +373,12 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
 
 // ---- the copy of the eyes into a headset's images (xr_graphics.cpp) -------------------------------------------------
 
-void Renderer::Impl::hand_to_runtime(gpu::Image image) {
-    // The explicit backends track states: RENDER_TARGET / COLOR_ATTACHMENT_OPTIMAL is what the runtime takes back.
+void Renderer::Impl::hand_to_runtime(gpu::Image image, gpu::NativeState state) {
+    // The explicit backends track states: a runtime takes a colour image back as RENDER_TARGET /
+    // COLOR_ATTACHMENT_OPTIMAL and a depth image as DEPTH_WRITE / DEPTH_STENCIL_ATTACHMENT_OPTIMAL.
     const gpu::Backend backend = gpu.device().backend();
     if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;
-    const gpu::NativeUse use{image, {}, gpu::NativeState::RenderTarget};
+    const gpu::NativeUse use{image, {}, state};
     gpu::CommandList& list = gpu.commands();
     if (list.begin_native({&use, 1})) {
         if (Result<void> r = list.end_native(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
@@ -386,6 +396,9 @@ RendererDeviceAccess::EyePictures RendererDeviceAccess::eye_pictures(const Rende
     out.width = side(im->stereoView->width);
     out.height = side(im->stereoView->height);
     out.quads = im->xrQuads;
+    out.depth = im->eyeDepthDrawn;
+    out.nearZ = im->eyeDepthNear;
+    out.farZ = im->eyeDepthFar;
     return out;
 }
 

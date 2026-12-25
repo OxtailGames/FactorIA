@@ -3611,6 +3611,8 @@ std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& 
                "without shaderClipDistance draw two passes)";
     if (!ctx.fr.wantWorld || !ctx.doMainPass) return "the camera draws no world";
     if (ctx.partial || !ctx.clearByLoad) return "the camera does not clear the whole picture";
+    if (stereoView->depth == render::EyeDepth::Prepass)
+        return "xr.depthLayer \"prepass\" draws the depth of each eye";
     if (ctx.doPrepass) return "an effect reads the depth of the scene (a depth prepass is drawn)";
     // The first eye's plans answer for both, except what is each camera's own: one eye can be under water and the other not.
     if (postfx3d_on() && (!qualityOn || quality.waterDepth) &&
@@ -5293,14 +5295,16 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && !is_counting_view(debugView) &&
                            (debugView != DebugView::MotionVectors || ctx.collectPrev);
+    // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
+    const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || pp.needsDepth || pp.needsNormals || (pp.needsVelocity && ctx.collectPrev) ||
-          pp.needsGbuffer || debugPass))
+          pp.needsGbuffer || debugPass || eyeDepthAsked))
         return false;
     bool anyMesh = false;
     for (const MeshBatch& b : ctx.opaqueBatches) anyMesh = anyMesh || b.mainCount > 0;
     // A custom post pass that reads the depth gets the prepass of a camera with no opaque mesh too: it is cleared to
     // "nothing drawn".
-    if (!(anyMesh || pp.custom.reads_prepass()) || !gpu.prepass_ready())
+    if (!(anyMesh || pp.custom.reads_prepass() || eyeDepthAsked) || !gpu.prepass_ready())
         return false;  // prepass_ready logs once why it is not
     // Made now (and given back to the pool) so that a GPU that refuses the image is one warning here, not a failed pass.
     TransientDesc d;
@@ -7522,6 +7526,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         pdsc.format = gpu.prepass_target_format();
         pdsc.label = plan.name + "/prepass";  // resource names are unique in a graph, and every camera has its own
         prepassRes = graph.create_transient(pdsc);
+        jobPrepass = prepassRes;
         ctx.postPlan.prepass = PrepassRef{prepassRes, &transient_targets()};
         // M76: the motion vectors, a second attachment of the same pass (RG16F, the size of the prepass). The pass writes both, so whoever
         // reads one lists the pass before it in the graph; PostPlan::velocity is valid from here on only when the GPU made the image.

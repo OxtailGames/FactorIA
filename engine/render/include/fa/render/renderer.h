@@ -461,6 +461,9 @@ struct StereoEye {
     Quat turn{};
     float left = -0.785398f, right = 0.785398f, up = 0.785398f, down = -0.785398f;
 };
+// The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
+// prepass), or that prepass drawn for it.
+enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -479,6 +482,8 @@ struct StereoView {
     bool panelLayer = false;
     // From the headset's tracking space, in which a runtime takes the pose of a layer, to the world.
     Mat4 tracking = Mat4::identity();
+    EyeDepth depth = EyeDepth::None;
+    float unitsPerMetre = 1.0f;  // the player's size: a runtime takes the planes of the depth in metres
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
     StereoPasses passes = StereoPasses::Auto;
     // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
@@ -615,6 +620,12 @@ public:
     enum class PanelDrawn : std::uint8_t { None, Eyes, Layer };
     PanelDrawn panel_drawn() const;
     std::string panel_why() const;
+    // "" when the last stereo frame kept the depth of both eyes that StereoView::depth asked for; else why it has none.
+    std::string depth_why() const;
+    // That depth of eye 0 (left) or 1 (right) as window depth, 0 at the near plane and 1 at the far plane and where
+    // nothing opaque was drawn, one value per pixel of the eye's picture, rows as the backend stores them. Needs compute
+    // (the readback of a float image). False + `error` without one.
+    bool capture_eye_depth(int eye, std::vector<float>& out, int& width, int& height, std::string* error = nullptr);
     // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
     bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies

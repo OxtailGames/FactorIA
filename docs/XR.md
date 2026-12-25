@@ -105,6 +105,24 @@ The panel is drawn in the eyes instead, and `xr.info` `uiLayer` says `"drawn": "
 In a session that sends the layer, `game.screenshot {"eye"}` does not have the panel: it takes the eyes' pictures, and
 the panel is not in them. The window shows the screen-space UI over the left eye as ever.
 
+### Depth
+
+With the depth of each eye the headset's compositor can correct a picture that arrives late for the distance of what it
+shows, not only for the turn of the head. `"xr": {"depthLayer"}` in `factoria.json` chooses when it gets it, where the
+runtime has `XR_KHR_composition_layer_depth`:
+
+- `"auto"` (the default) sends it when the frame draws a depth anyway: for an effect that reads it (ambient occlusion,
+  fog, temporal antialiasing and the others of "One pass or two"), deferred shading and the like. It adds one pass over
+  each eye and no geometry pass.
+- `"prepass"` draws the depth of the opaque meshes before each eye when nothing else does, with MSAA too: the meshes are
+  drawn once more, and the eyes take two passes.
+- `"off"` sends none.
+
+What that depth does not hold (translucent materials, sprites, particles, text, the sky, the panel, a custom material
+that keeps out of the depth prepass) is sent as the far clip plane. `xr.info` `depthLayer` says `sent` and, when no depth
+reaches the headset, `why`; `render.supports` `xrDepthLayer` says whether the backend can. Without the extension in the
+runtime nothing is made or drawn for it.
+
 ### One pass or two
 
 `"xr": {"stereo"}` in `factoria.json` chooses how the two eyes are drawn:
@@ -150,6 +168,7 @@ A headset shows each eye many times a second on a small processor, and a late fr
 | `renderScale` | 0.5 to 1.5, default 1: the eyes' images against the size the headset recommends, never above the size it takes. Under 1 saves GPU time |
 | `refreshRate` | 30 to 240 Hz, or `"auto"` (default, also 0) for the headset's own. Asked through `XR_FB_display_refresh_rate` |
 | `foveation` | `off` (default), `low`, `medium`, `high` or `dynamic`: see "Foveation" below |
+| `depthLayer` | `auto` (default), `prepass` or `off`: see "Depth" above |
 | `cpuLevel`, `gpuLevel` | `powerSavings`, `sustainedLow`, `sustainedHigh` or `boost`: a hint of how much clock the game needs, through `XR_EXT_performance_settings` |
 
 For a headset with a phone's processor start with `"msaa": 4, "cpuLevel": "sustainedHigh", "gpuLevel":

@@ -562,7 +562,9 @@ Image RecordingDevice::import_image(const ImageImport& in) {
         return {};
     }
     ImageInfo info;
-    info.usage.colorAttachment = true;
+    const bool depth = pixel_format_caps(in.format).depth;
+    info.usage.colorAttachment = !depth;
+    info.usage.depthStencilAttachment = depth;
     info.width = in.width;
     info.height = in.height;
     info.format = in.format;

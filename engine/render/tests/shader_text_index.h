@@ -56,6 +56,7 @@
 #include "shaders/water2d.glsl.h"
 #include "shaders/water3d.glsl.h"
 #include "shaders/xmit.glsl.h"
+#include "shaders/xr_depth.glsl.h"
 
 static const fa::shader_text::Texts* const kShaderTexts[] = {
     &blit_glsl300es_pack_texts,
@@ -143,6 +144,8 @@ static const fa::shader_text::Texts* const kShaderTexts[] = {
     &water3d_glsl430_pack_texts,
     &xmit_glsl300es_pack_texts,
     &xmit_glsl430_pack_texts,
+    &xr_depth_glsl300es_pack_texts,
+    &xr_depth_glsl430_pack_texts,
 };
 
 static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
@@ -301,4 +304,6 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &water3d_shadow_shader_desc,
     &water3d_water_shader_desc,
     &xmit_copy_shader_desc,
+    &xr_depth_xr_depth_convert_shader_desc,
+    &xr_depth_xr_depth_write_shader_desc,
 };
