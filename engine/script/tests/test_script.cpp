@@ -551,6 +551,8 @@ TEST_CASE("vectors: arrays, plain objects and Vec2/Vec3 are accepted everywhere"
     ev_ok(h, "world.spawn({id:'rb', components:{RigidBody2D:{}}}); physics.setVelocity(world.find('rb'), [3, 4]); "
              "physics.applyImpulse(world.find('rb'), {x:1,y:0})");
     CHECK(h.w.get<RigidBody2D>(h.w.find("rb"))->velocity.y == 4.0f);
+    CHECK(ev_ok(h, "physics.isSleeping(world.find('rb'))") == false);
+    CHECK(ev_ok(h, "physics.isSleeping(world.find('wall'))") == false);
     // bad input throws an Error naming the accepted forms
     std::string m = ev_err(h, "physics.raycast('x', [0, 0])");
     CHECK(m.find("[x, y") != std::string::npos);

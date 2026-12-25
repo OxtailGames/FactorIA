@@ -290,6 +290,13 @@ const std::vector<DocManifestEntry>& manifest() {
         {"water-physics",
          "Floating: how a RigidBody3D with a Buoyancy floats on Water (points, lift, drag, the current, limits).",
          aud({kGameAi})},
+        {"vehicles",
+         "Vehicles: the Vehicle and Wheel components (engine, gearbox, differentials, suspension, tyres) and ground "
+         "surfaces.",
+         aud({kGameAi})},
+        {"vehicles-camera",
+         "FollowCamera: a 3D camera that chases or orbits an entity, looks ahead with speed and stays out of walls.",
+         aud({kGameAi, kUser, kEngineDev})},
         {"splines", "Splines: the Spline component, SplineFollower (trains, platforms, patrols) and spline.* commands.",
          aud({kGameAi})},
         {"editor", "The FactorIA editor: panels, shortcuts, play mode, autotest.", aud({kUser, kEngineDev})},

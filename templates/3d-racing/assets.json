@@ -1,0 +1,220 @@
+{
+  "format": "factoria.assets/1",
+  "assets": {
+    "assets/audio/beep.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "sound",
+        "provider": "factoria sfx.render",
+        "seed": 0,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "sound patch assets/audio/beep.sfx.json, 0.18 s, seed 0",
+        "date": "2026-12-24",
+        "recipe": {
+          "command": "sfx.render",
+          "args": {
+            "path": "assets/audio/beep.sfx.json",
+            "freq": 440,
+            "length": 0.18,
+            "out": "assets/audio/beep.wav",
+            "seed": 0
+          },
+          "inputs": [
+            {
+              "path": "assets/audio/beep.sfx.json",
+              "sha256": "168b9ef4bd195bc7c27612d667ab7fee398d6d566cac7f767b760f4b3c014cad"
+            }
+          ]
+        }
+      }
+    },
+    "assets/audio/go.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "sound",
+        "provider": "factoria sfx.render",
+        "seed": 0,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "sound patch assets/audio/beep.sfx.json, 0.45 s, seed 0",
+        "date": "2026-12-24",
+        "recipe": {
+          "command": "sfx.render",
+          "args": {
+            "path": "assets/audio/beep.sfx.json",
+            "freq": 880,
+            "length": 0.45,
+            "out": "assets/audio/go.wav",
+            "seed": 0
+          },
+          "inputs": [
+            {
+              "path": "assets/audio/beep.sfx.json",
+              "sha256": "168b9ef4bd195bc7c27612d667ab7fee398d6d566cac7f767b760f4b3c014cad"
+            }
+          ]
+        }
+      }
+    },
+    "assets/audio/vehicles/gear.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/gravel.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/impact.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/sportsCar_engine_high_4650.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/sportsCar_engine_low_1650.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/tyre_squeal.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/audio/vehicles/wind.wav": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "date": "2026-12-24",
+        "tool": "vehicle.create"
+      }
+    },
+    "assets/textures/asphalt.png": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "image",
+        "provider": "factoria assets.generate_texture",
+        "seed": 5,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Procedural texture from assets.generate_texture {\"preset\":\"concrete\",\"width\":128,\"height\":128,\"seed\":5,\"scale\":1.0,\"roughness\":0.5,\"color\":\"#56585e\",\"accent\":\"#3c3e44\",\"tileable\":true}. Same arguments, same picture.",
+        "date": "2026-12-24",
+        "recipe": {
+          "command": "assets.generate_texture",
+          "args": {
+            "path": "assets/textures/asphalt.png",
+            "preset": "concrete",
+            "width": 128,
+            "height": 128,
+            "color": "#56585e",
+            "accent": "#3c3e44",
+            "tileable": true,
+            "seed": 5,
+            "scale": 1,
+            "roughness": 0.5,
+            "angle": 0,
+            "normalMap": false,
+            "normalStrength": 3
+          }
+        }
+      }
+    },
+    "assets/textures/grass.png": {
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "kind": "image",
+        "provider": "factoria assets.generate_texture",
+        "seed": 3,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Procedural texture from assets.generate_texture {\"preset\":\"grass\",\"width\":128,\"height\":128,\"seed\":3,\"scale\":1.0,\"roughness\":0.5,\"color\":\"#44663a\",\"accent\":\"#2e4b29\"}. Same arguments, same picture.",
+        "date": "2026-12-24",
+        "recipe": {
+          "command": "assets.generate_texture",
+          "args": {
+            "path": "assets/textures/grass.png",
+            "preset": "grass",
+            "width": 128,
+            "height": 128,
+            "color": "#44663a",
+            "accent": "#2e4b29",
+            "tileable": true,
+            "seed": 3,
+            "scale": 1,
+            "roughness": 0.5,
+            "angle": 0,
+            "normalMap": false,
+            "normalStrength": 3
+          }
+        }
+      }
+    },
+    "assets/terrain/ground.height.png": {
+      "import": {
+        "compression": "none"
+      },
+      "provenance": {
+        "origin": "original",
+        "ai": false,
+        "license": "CC0-1.0",
+        "licenseId": "CC0-1.0",
+        "author": "factoria",
+        "notes": "Heightmap of the ground, made with terrain.create and terrain.sculpt.",
+        "date": "2026-12-24"
+      }
+    }
+  }
+}

@@ -191,7 +191,7 @@ void Physics3D::prepare_sixdof(JointState& j, const Body& A, const Body* B, floa
     const float im = A.invMass + (B ? B->invMass : 0.0f);
     Vec3 ref[3];  // the joint's axes as in the reference pose, carried by B
     for (int i = 0; i < 3; ++i) ref[i] = B ? frame_to_world(RB, j.refAxis[i]) : j.refAxis[i];
-    const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
+    const Vec3 d = A.com() + j.rA - (B ? B->com() + j.rB : j.anchorB);
     j.s = j.rB + d;  // B's lever to where A is
 
     auto lin_k = [&](Vec3 u, Vec3 v) {
@@ -466,7 +466,7 @@ void Physics3D::carried_from_velocity(JointState& j, const Body& A, const Body* 
     const bool point = j.type == JointType3D::Hinge || j.type == JointType3D::Ball || j.type == JointType3D::Fixed;
     const Vec3 rA = frame_to_world(A.rot, j.anchorA);
     const Vec3 rB = B ? frame_to_world(RB, j.anchorB) : Vec3{};
-    const Vec3 d = A.center + rA - (B ? B->center + rB : j.anchorB);
+    const Vec3 d = A.com() + rA - (B ? B->com() + rB : j.anchorB);
     const Vec3 leverB = point ? rB : rB + d;
     const Vec3 v =
         A.vel + cross(A.angVel * kDegToRad, rA) - (B ? B->vel + cross(B->angVel * kDegToRad, leverB) : Vec3{});

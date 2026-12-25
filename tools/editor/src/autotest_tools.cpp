@@ -330,6 +330,7 @@ void Editor::at_build_tools_script() {
             showVoxel_ = false;
             level_ = LevelUi{};  // the Level panel's document is not carried over
             showLevel_ = false;
+            showVehicle_ = false;
             showAnimation_ = showBoneTools_ = showImage_ = showVector_ = showSound_ = showMusic_ = showModeler_ =
                 showModelCompare_ = false;
             particle_close_document();  // section P3: the Particles panel, its effect and its preview are not carried over
@@ -588,6 +589,8 @@ void Editor::at_build_tools_script() {
     at_section_DV(at);
     section("J3");
     at_section_J3(at);
+    section("VH");
+    at_section_VH(at);
     section("AG");
     at_section_AG(at);
 

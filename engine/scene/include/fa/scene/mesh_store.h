@@ -204,6 +204,9 @@ public:
     std::uint64_t serial() const { return serial_; }
 
     Result<std::string> create(const MeshInput& in);
+    // A mesh of the engine's own (skid marks): its id counts apart, so the ids a game's meshes get do not depend on it,
+    // and ids() leaves it out.
+    Result<std::string> create_hidden(const MeshInput& in);
     Result<void> update(const std::string& id, const MeshInput& in);
     Result<void> destroy(const std::string& id);
     // nullptr when the id is not alive. `why` (optional) gets the teaching error.
@@ -240,6 +243,7 @@ private:
     std::uint64_t totalVertices_ = 0, totalIndices_ = 0;
     std::uint64_t maxVertices_ = kMaxProceduralTotalVertices, maxIndices_ = kMaxProceduralTotalIndices;
     std::uint64_t next_ = 1;
+    std::uint64_t nextHidden_ = 1ull << 40;
     std::uint64_t serial_ = 0;
 };
 

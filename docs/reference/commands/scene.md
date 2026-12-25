@@ -2198,6 +2198,51 @@ Evaluates the sky of the scene's TimeOfDay (or of `entity`) at `time` (hour 0..2
 | `entity` | string | no | The entity (id or name) with the TimeOfDay component. Without it: the first one of the scene. |
 | `time` | number | no | Hour of the day, 0 to 24 (6.5 is half past six). Default: the component's current time. |
 
+## `vehicle.apply_preset` (modifies state)
+
+Since 0.80.0.
+
+Tune a vehicle with a preset and a feel.
+
+Capabilities: read, state
+
+Sets the fields presets own on the Vehicle and its Wheels (engine, gearbox, drive, steering, air, suspension, brakes, tyres), scaled to the vehicle's mass and wheel size. Mass, sizes, places, visuals, input actions and which wheels steer or drive by hand stay. `keep` names fields to leave as they are; `overwritten` lists the ones it changed that differed from the preset applied before (your own edits). Example: vehicle.apply_preset {"entity": "car", "feel": "simulation", "keep": ["gears"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `preset` | string | no | cityCar, sportsCar, offRoad, van, lorry, motorbike, kart, tank or excavator. Default: the one applied before. |
+| `feel` | string | no | arcade, balanced or simulation. Default: the one applied before. |
+| `keep` | array | no | Fields to leave as they are: "tyreGrip", or "Vehicle.gears" / "Wheel.antiRoll". |
+| `dryRun` | boolean | no | Only say what it would change. |
+
+## `vehicle.create` (modifies state)
+
+Since 0.80.0.
+
+Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes.
+
+Capabilities: read, state, writeProject
+
+With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and by shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a box Collider3D that leaves the wheels free, Vehicle, one Wheel child per wheel and the visuals. With an `entity` whose children are the parts, no model is written: the wheel parts move under pivots. With neither, it builds a car (or lorry, motorbike...) out of simple shapes. The entity ends up facing -z. `replace` keeps the `scale`, `forward` and folder of before unless given; files of another vehicle are never written over. It also gets VehicleEffects (skid marks, dust, rumble) and its sounds (`sounds`). The result says what was found, `guessed` (and which argument changes it), `ignored` and the `undo` calls (the files stay). A boat preset (rowingBoat, motorboat, ship, sailingBoat, jetSki) makes a hull that floats instead: a box Collider3D of the model's (or the entity's meshes') size, Buoyancy that sets its draught, Vehicle kind boat and one child per Propeller and Sail; nothing is written to disk, `model` faces +z unless `forward` says else, and `feel`, `wheels`, `dir`, `replace` and `sounds` are refused. Example: vehicle.create {"model": "assets/car.glb", "preset": "sportsCar", "feel": "arcade", "position": [0, 0, 0]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one. |
+| `model` | string | no | A .glb/.gltf of the project with the wheels as objects of their own. It is read, never changed. |
+| `preset` | string | no | cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; tracked: tank or excavator; a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki; hovercraft (made as a boat is, with a HoverCushion); or an aircraft (wings or rotors, no file written): lightPlane, jet, glider, helicopter or drone. |
+| `feel` | string | no | arcade, balanced (default) or simulation. |
+| `wheels` | array | no | Names of the parts (model nodes or child entities) that are wheels, instead of finding them. |
+| `forward` | string ["+x","-x","+z","-z"] | no | The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it. |
+| `scale` | number | no | Factor on the model (or on the simple shapes) to get metres, 0.01 for a model in centimetres. Default: 1, or with `replace` what the vehicle was made with. |
+| `mass` | number | no | Mass of the vehicle in kg. Default: the preset's, scaled by the volume of the model. |
+| `name` | string | no | Name of the new entity (not with `entity`). Default: the model's file name, else the preset. |
+| `position` | array | no | [x, y, z] of the ground under the middle of the new vehicle (not with `entity`). |
+| `dir` | string | no | Project folder for the split files; refused if it holds another vehicle's. Default: the vehicle's own, else assets/vehicles/<name> (<name>_2, _3... when another vehicle has that one). |
+| `replace` | boolean | no | Make again a vehicle this command made (or give one without wheels its wheels), and write over the files it wrote. Default false. |
+| `sounds` | boolean | no | Default true: a vehicle without VehicleEffects gets one with synthesized engine loops, tyre squeal, gravel, wind, gear and impact sounds in assets/audio/vehicles/ (WAV; one already there is kept, never written over). |
+| `dryRun` | boolean | no | Only say what it would find and make; writes nothing. |
+
 ## `voxel.add_frame` (modifies state)
 
 Since 0.72.0.

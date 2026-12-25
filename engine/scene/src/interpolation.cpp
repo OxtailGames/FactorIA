@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "fa/scene/follow_camera.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -13,14 +14,19 @@ bool same(const Transform& a, const Transform& b) {
     return same(a.position, b.position) && same(a.rotation, b.rotation) && same(a.scale, b.scale);
 }
 
-// Does `e` take part: its Interpolation component, else the project default.
+// Does `e` take part: its Interpolation component, else the project default. A FollowCamera that says neither goes with
+// its target, so the two are never drawn at different moments.
 bool wanted(const World& w, Entity e, bool byDefault, bool anyComponent) {
     if (anyComponent)
         if (const Interpolation* c = w.get<Interpolation>(e)) {
             if (c->mode == InterpolationMode::On) return true;
             if (c->mode == InterpolationMode::Off) return false;
         }
-    return byDefault;
+    if (byDefault || !anyComponent) return byDefault;
+    if (const FollowCamera* f = w.get<FollowCamera>(e))
+        for (Entity t = f->target; w.alive(t); t = w.parent(t))
+            if (const Interpolation* c = w.get<Interpolation>(t); c && c->mode == InterpolationMode::On) return true;
+    return false;
 }
 
 struct Walk {
@@ -88,8 +94,15 @@ void visit_owner(void* p, Entity e, void*) {
 void walk(World& w, Walk& k) {
     if (k.byDefault)
         w.walk_transforms_readonly(&k, &visit);
-    else
+    else {
         w.walk_owners(World::type_of<Interpolation>(), &k, &visit_owner);
+        const TypeInfo* camera = World::type_of_or_null<FollowCamera>();
+        if (!camera) return;  // a player without 3D
+        w.walk_owners(*camera, &k, [](void* p, Entity e, void* c) {
+            const World& cw = *static_cast<Walk*>(p)->world;
+            if (!cw.get<Interpolation>(e)) visit_owner(p, e, c);  // else the walk above had it
+        });
+    }
 }
 
 }  // namespace
@@ -123,7 +136,7 @@ void InterpState::clear_scene() {
 
 static bool prepare(World& w, Walk& k) {
     InterpState& s = w.interp();
-    const bool anyComponent = w.count<Interpolation>() > 0;
+    const bool anyComponent = w.count<Interpolation>() > 0 || w.count<FollowCamera>() > 0;
     if (!s.enabled && !anyComponent) {
         if (!s.records.empty()) s.clear_scene();
         return false;

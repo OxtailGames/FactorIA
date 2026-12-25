@@ -2055,6 +2055,12 @@ void Physics2D::debug_shapes(const World& world, std::vector<Physics::DebugShape
     soft_.debug_shapes(world, out);
 }
 
+bool Physics2D::sleeping(Entity e) const {
+    const auto it = bodies_.find(e.bits());
+    return it != bodies_.end() && it->second.type == BodyType::Dynamic && b2Body_IsValid(it->second.body) &&
+           !b2Body_IsAwake(it->second.body);
+}
+
 void Physics2D::origin_shifted(World& world, Vec3 offset) {
     if (!inited_ || B2_IS_NULL(world_)) return;
     soft_.origin_shifted();  // World::rebase has moved the points with the entities

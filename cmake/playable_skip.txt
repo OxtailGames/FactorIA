@@ -21,6 +21,21 @@ file: test_image_exr.cpp
 # ---- engine scene (engine/scene/tests)
 # test_anim_layers.cpp: layers of the 3D Animator: every case but the mask ones poses a glTF rig (Feature::Mesh3D)
 file: test_anim_layers.cpp
+# test_vehicle.cpp: every case but the Terrain one builds a Vehicle and its Wheels, which are Feature::Physics3D
+file: test_vehicle.cpp
+# vehicle_feel_tests.cpp: every case drives a Vehicle (Feature::Physics3D)
+file: vehicle_feel_tests.cpp
+# follow_camera_tests.cpp: the FollowCamera is a 3D component (Feature::Mesh3D)
+file: follow_camera_tests.cpp
+# ground_fx_render_tests.cpp: skid marks and sprays are 3D meshes and particles (Feature::Mesh3D)
+file: ground_fx_render_tests.cpp
+# test_thrust.cpp: Propeller and Sail are Feature::Physics3D (vehicle_boat_tests.cpp is skipped for the same reason)
+file: test_thrust.cpp
+file: vehicle_boat_tests.cpp
+# vehicle_air_tests.cpp: AeroSurface, Rotor and Aircraft are Feature::Physics3D
+file: vehicle_air_tests.cpp
+# test_aircraft.cpp: the case that builds them in a World (the formula cases of the file run in every profile)
+case: aircraft: what is wrong in a scene says how to fix it
 # billboard_component_tests.cpp: the Billboard is a 3D component (Feature::Mesh3D)
 file: billboard_component_tests.cpp
 # test_bone_attachment.cpp: BoneAttachment is a skeleton component (Feature::Mesh3D) and every scene of the file hangs from a glTF rig
@@ -313,6 +328,8 @@ file: test_physics3d_ragdoll.cpp
 file: test_physics3d_scale.cpp
 # test_physics3d_shapes.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_shapes.cpp
+# test_physics3d_wheels.cpp: builds 3D vehicles and ground, which the playable profile leaves out
+file: test_physics3d_wheels.cpp
 # test_physics_jobs.cpp: 2 of 6 cases
 case: physics jobs 3D: a big yard gives the same hash inline and with 1, 2 and 8 job threads
 case: physics jobs 3D: a small yard (below the thresholds) gives the same hash and queues nothing
@@ -435,6 +452,9 @@ case: gamepad: game.gamepad drives bound actions, input.gamepad reads pads, erro
 case: project trust: mesh.save and ui.speak are refused to the code of an untrusted tool, written and said for a trusted one
 # test_video_script.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_video_script.cpp
+
+# the read-only saved fields it writes are Vehicle's (Feature::Physics3D)
+case: component views: no way of writing sets a read-only field that is saved
 
 # ---- engine runtime (engine/runtime/tests)
 # apple_backend_tests.cpp: 2 of 3 cases
@@ -614,8 +634,20 @@ file: test_joints3d_sixdof.cpp
 # test_anim3d_additive.cpp, test_animation_script.cpp: the cases that animate a glTF model (the playable profile has no 3D models)
 case: anim additive: an aim offset turns the head and the hands to the parameters
 case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed
+# vehicle.create and vehicle.apply_preset are authoring commands (fa_authoring), not in the small player.
+file: vehicle_commands_tests.cpp
+# vehicle_presets_tests.cpp: checks the presets against the Vehicle and Wheel components (Feature::Physics3D)
+file: vehicle_presets_tests.cpp
+# vehicle_drive_tests.cpp: vehicles drive with the 3D physics, which the playable profile leaves out
+file: vehicle_drive_tests.cpp
 # test_physics.cpp, test_prefab_instance.cpp: the cases with 3D bodies, colliders and joints (Feature::Physics3D)
 case: 3d sleep: a kinematic body wakes and pushes a sleeping box when no other dynamic body is awake
 case: a half turn takes a 3D collider's offset with it
 case: prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff
 case: the joints inside a prefab join the entities of their own instance
+# vehicle_trailer_bike_tests.cpp: trailers and motorbikes need the 3D physics and its joints
+file: vehicle_trailer_bike_tests.cpp
+# vehicle_telemetry_tests.cpp: the telemetry and tune report of vehicles that drive with the 3D physics
+file: vehicle_telemetry_tests.cpp
+# vehicle_tracks_tests.cpp: tracked vehicles and hovercraft need the 3D physics
+file: vehicle_tracks_tests.cpp

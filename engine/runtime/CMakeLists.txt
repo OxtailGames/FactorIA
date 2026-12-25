@@ -8,9 +8,11 @@ if(FA_SANITIZE_ADDRESS AND TARGET fa_test_runtime)
     set_tests_properties(runtime PROPERTIES PROCESSORS 2)
 endif()
 
-# The post-processing presets are data (postprocess_presets.h), embedded in the binary (namespace fa_runtime_data).
+# The post-processing and vehicle presets are data (postprocess_presets.h, vehicle_presets.h), embedded in the binary
+# (namespace fa_runtime_data).
 fa_embed_files(fa_runtime fa_runtime_data embedded_runtime_data
     FILES ${CMAKE_CURRENT_SOURCE_DIR}/data/postprocess_presets.json
+          ${CMAKE_CURRENT_SOURCE_DIR}/data/vehicle_presets.json
     BASE ${CMAKE_CURRENT_SOURCE_DIR}/data)
 
 # The Apple backend plugin (platforms/plugins/apple, Swift): its template is instantiated and built into this build tree, and

@@ -1152,6 +1152,8 @@ Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and c
 | `angularDamping` | float | `0.0` | Rotation drag of a dynamic body: angularVelocity is divided by (1 + dt * angularDamping) every step, so 0 = a spinning body keeps spinning in the air, larger values slow it down faster. Range 0.0..1000.0. |
 | `lockRotation` | bool | `false` | true = collisions and friction never turn this body (a dynamic box, or a sphere with rollWithMotion = false): it stays upright and slides, as boxes did before rotation dynamics. Use it for characters and upright crates. angularVelocity and Transform.rotation written by gameplay still turn it. A rollWithMotion sphere is never turned by contacts either way. |
 | `chainDrag` | float | `1.0` | Extra damping (1/s, linear and angular) of a dynamic body that is part of a chain of three or more jointed dynamic bodies, so that a rope bridge settles. Such a body falls and swings slower than a free one (at about 10 m/s at most with 1). 0 turns it off: use it for ragdolls and chains that must swing or fall at full speed. Default 1; no effect outside such a chain. Range 0.0..1000.0. (since 0.79.0) |
+| `centerOfMass` | vec3 | `[0.0,0.0,0.0]` | Where the centre of mass is, as an offset from the centre of the Collider3D on the entity's own axes, multiplied by Transform.scale (like the collider's offset). 0,0,0 (default) is the centre of the collider. A dynamic body turns about it: forces, contacts and joints act around it. Lower it to keep a vehicle from rolling over. linearVelocity is the velocity of this point. No effect on a body physics does not turn (kinematic, static, a character, lockRotation without joints, a rollWithMotion sphere). (since 0.80.0) |
+| `inertiaScale` | vec3 | `[1.0,1.0,1.0]` | Multiplies the inertia about each of the body's own axes (x, y, z), which the collider and the mass give: 2 takes twice the torque to spin up about that axis. Default 1,1,1; each is limited to 0.001..1000. (since 0.80.0) |
 
 ### Collider3D
 
@@ -1172,6 +1174,7 @@ Collision shape for 3D physics: box, sphere, capsule, convex hull, triangle mesh
 | `layer` | int | `0` | Collision category of this collider, 0..31. Range 0..31. |
 | `mask` | int | `-1` | Bitmask of layers this collider collides with. -1 = all layers. |
 | `noCollideGroup` | string | `""` | Colliders with the same non-empty value do not collide with each other: no contacts, no trigger events between them, whatever their layer and mask say (the bones of one ragdoll, the parts of one machine). Raycasts, shape casts and overlap queries still find them. A CharacterController3D has no group: keep it off its own bone colliders with layer and mask. Empty = no group. (since 0.79.0) |
+| `surface` | string | `""` | The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet forms (wetAsphalt...) or one of "surfaces" in factoria.json (docs/VEHICLES.md). It sets grip, rolling resistance, dust and marks; it is not derived from friction and does not change how bodies slide. Empty = asphalt. (since 0.80.0) |
 | `navObstacle` | bool | `false` | true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the affected cells are marked again each time it moves, so nav.findPath goes around it. Use it on anything that moves or is removed during play; static level geometry needs nothing. (since 0.3.0) |
 | `navWalkable` | bool | `false` | true = a NavMesh3D does not bake this collider either, but its TOP surface is walkable wherever it is NOW: put it on a kinematic body or a body held by a joint that characters stand on (a rope-bridge plank, a seesaw, a moving platform, a lift). The cells it covers are added to the navigation mesh and marked again each time it moves (only the cells it left and entered), and they join the ground around them within stepHeight, so nav.findPath crosses a bridge, rides a platform that is docked and says `disconnected` while it is away. The ground under it is blocked meanwhile. Surfaces steeper than maxSlope are not walkable. Wins over navObstacle when both are set. (since 0.3.0) |
 
@@ -2339,7 +2342,7 @@ A large landscape: a heightmap drawn as a mesh that coarsens with distance, pain
 | `heightScale` | float | `100.0` | Metres of height of a white heightmap sample, 0..100000. Default 100. Range 0.0..100000.0. |
 | `heightOffset` | float | `0.0` | Metres added to every height after the scale (the height of a black sample), -100000..100000. Default 0. Range -100000.0..100000.0. |
 | `splatMaps` | json | `[]` | Array of at most 2 project-relative RGBA PNG paths (each its own size, 16 to 4096 a side): channel c (r, g, b, a) of map m weights layers[4 * m + c]. [] (default) = no painting, layer 0 covers the whole terrain. Drawn: the weights of the 8 channels are normalised to add up to 1 at every pixel and blended bilinearly. |
-| `layers` | json | `[]` | Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. |
+| `layers` | json | `[]` | Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... as Collider3D.surface; none = asphalt). All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. |
 | `holes` | asset (texture) | `""` | Project-relative greyscale PNG with one pixel per CELL of the terrain (the heightmap's samples - 1 a side, so a 513-sample terrain has a 512 x 512 mask; other sizes are resampled nearest): where a pixel is 128 or more the terrain is cut open (no surface, no shadow, no collider; a ray, a ball or a character passes through; `terrain_sample` and `terrain_height_at` report no ground there): a cave mouth, a well. At a coarse level of detail a hole is decided per quad of cells, so a far hole can be a little larger or smaller. terrain.holes cuts and fills them and writes this file (255 = hole). "" (default) = no holes. |
 | `lodQuality` | float | `1.0` | Multiplier of the distances where the terrain coarsens, measured in the terrain's own space (before Transform.scale): 2 = every level of detail reaches twice as far, so more and finer tiles are drawn; below 1 the finest level is not drawn at 0.5, the two finest at 0.25 (a coarser terrain at any distance). 0.1..4. Default 1. Range 0.1..4.0. |
 | `castShadows` | bool | `true` | Cast shadows from shadow-casting lights. Tiles outside the camera still cast: the cascades see the whole terrain, at the levels of detail the camera chose. Default true. |
@@ -2654,6 +2657,361 @@ How a RigidBody3D floats: every fixed step the engine pushes each sample point u
 | `angularDrag` | float | `0.5` | How strongly the water slows its spin, per second, 0..100. Default 0.5. Range 0.0..100.0. |
 | `flowForce` | float | `1.0` | 0..10: how much the current of the Water (a river's flowSpeed) pushes the body. 0 = it is not carried. Default 1. Range 0.0..10.0. |
 | `water` | entity |  | The entity of the Water that holds this body up (its id or name). Empty (default) = any Water that covers the point. |
+| `hullDrag` | vec3 | `[1.0,1.0,1.0]` | [side, up, long]: times linearDrag along the body's own x, y and z, each 0..100. [1, 1, 1] (default) = the water slows it alike every way, through its centre. Otherwise the up part acts at the float points in the water, so it damps pitching and rolling too. A boat: high to the side (a keel) and up, low along, for example [10, 8, 1]. (since 0.80.0) |
+| `planingLift` | float | `0.0` | Square metres of planing surface, 0..10000: moving ahead (along -Z) through the water, the bow is lifted by half waterDensity times this times the speed squared, at most a quarter of the weight, so a fast hull rides higher, bow up (to about 6 degrees). 0 (default) = none. Range 0.0..10000.0. (since 0.80.0) |
+
+### Vehicle
+
+Since 0.80.0.
+
+A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). It holds what the driver asks (throttle, brake, steer...), the engine, the gearbox, which wheels are driven and through which differentials, the steering and the air, and the state the simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car (give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `kind` | enum: wheeled \| boat \| hovercraft | `"wheeled"` | The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, brake, steer, gear and inputActions, and writes speed. `hovercraft`: carried by its HoverCushion and pushed by Propeller children in air; reads and writes what a boat does. |
+| `throttle` | float | `0.0` | Input: the accelerator pedal, 0 released to 1 floored. Range 0.0..1.0. |
+| `brake` | float | `0.0` | Input: the brake pedal, 0..1 of each wheel's brakeTorque. With autoReverse it also drives backwards once stopped. Range 0.0..1.0. |
+| `steer` | float | `0.0` | Input: the steering wheel, -1 full left to 1 full right. Range -1.0..1.0. |
+| `handbrake` | float | `0.0` | Input: the handbrake, 0..1 of the handbrakeTorque of the wheels it holds. Range 0.0..1.0. |
+| `clutch` | float | `0.0` | Input: the clutch pedal, 0 engaged to 1 pressed. The automatic clutch works without it. Range 0.0..1.0. |
+| `gear` | int | `1` | Input: the gear asked for: -1 reverse, 0 neutral, 1 and up a forward gear. With an automatic gearbox any positive number is drive. The gear engaged is currentGear. Range -1..16. |
+| `inputActions` | json | `{}` | Names of the project's input actions that drive this vehicle, all optional: {"throttle", "brake", "steerLeft", "steerRight", "handbrake", "clutch", "gearUp", "gearDown"}, and "player" (0..3) to read one local player's devices. {} reads no input: a script or command writes the input fields. |
+| `torqueCurve` | json | `[[1000,180],[2000,240],[3000,260],[4500,255],[5500,230],[6500,190]]` | Engine: torque at full throttle as [[rpm, Nm], ...], rpm ascending, at most 64 points, linear between them. [] = no engine (a trailer). |
+| `idleRpm` | float | `850.0` | Engine: the speed it holds with the pedal released. 0 for an electric motor. Range 0.0..20000.0. |
+| `maxRpm` | float | `6500.0` | Engine: the limiter. No torque at or above it. Range 100.0..30000.0. |
+| `engineInertia` | float | `0.15` | Engine: rotational inertia of the engine and flywheel, kg m^2. Less revs faster. Range 0.005..100.0. |
+| `engineBraking` | float | `60.0` | Engine: the torque it holds back with at maxRpm with the pedal released, Nm; in proportion to rpm below. Range 0.0..100000.0. |
+| `transmission` | enum: automatic \| manual | `"automatic"` | Gearbox: `automatic` shifts by shiftUpRpm and shiftDownRpm; `manual` engages the gear asked for. |
+| `gears` | json | `[3.6,2.1,1.45,1.1,0.9,0.75]` | Gearbox: the forward ratios from first to top, each smaller than the one before, at most 16. |
+| `reverseRatio` | float | `3.4` | Gearbox: the ratio of reverse. Range 0.01..100.0. |
+| `finalDrive` | float | `3.7` | Gearbox: the ratio of the final drive, which multiplies every gear. Range 0.01..100.0. |
+| `shiftUpRpm` | float | `5800.0` | Gearbox (automatic): shift up above this engine speed. Range 0.0..30000.0. |
+| `shiftDownRpm` | float | `2200.0` | Gearbox (automatic): shift down below this engine speed. Range 0.0..30000.0. |
+| `shiftTime` | float | `0.25` | Gearbox: seconds a gear change takes, with no drive meanwhile. Range 0.0..5.0. |
+| `autoReverse` | bool | `true` | Gearbox (automatic): holding the brake at a standstill engages reverse, where the brake pedal drives and the throttle brakes; the throttle at a standstill goes back to drive. |
+| `clutchTorque` | float | `400.0` | Gearbox: the most torque the clutch passes before it slips, Nm. Keep it above the engine's peak. Range 0.0..1000000.0. |
+| `drive` | enum: front \| rear \| all | `"front"` | Drive: which wheels the engine turns, unless a Wheel says otherwise. `front`: the front axle; `rear`: every other axle; `all`: all of them. |
+| `frontShare` | float | `0.4` | Drive (all): the share of the torque that goes to the front axle, 0..1; the other axles split the rest. Range 0.0..1.0. |
+| `frontDifferential` | enum: open \| limitedSlip \| locked | `"open"` | Drive: the differential of the front axle. `open`: both wheels get the same torque, so one can spin alone; `limitedSlip`: moves torque to the slower wheel up to its preload and lock; `locked`: both wheels turn alike. |
+| `frontDiffPreload` | float | `50.0` | Drive: the torque a front limitedSlip moves even with no throttle, Nm. Range 0.0..100000.0. |
+| `frontDiffLock` | float | `0.3` | Drive: the share of the axle's torque a front limitedSlip can move on top of the preload, 0..1. Range 0.0..1.0. |
+| `rearDifferential` | enum: open \| limitedSlip \| locked | `"open"` | Drive: the differential of every axle behind the front one; as frontDifferential. |
+| `rearDiffPreload` | float | `50.0` | Drive: the torque a rear limitedSlip moves even with no throttle, Nm. Range 0.0..100000.0. |
+| `rearDiffLock` | float | `0.3` | Drive: the share of the axle's torque a rear limitedSlip can move on top of the preload, 0..1. Range 0.0..1.0. |
+| `maxSteerAngle` | float | `35.0` | Steering: the most the steered wheels turn standing, degrees. Range 0.0..75.0. |
+| `highSpeedSteerAngle` | float | `10.0` | Steering: the most they turn at steerFadeSpeed and above, degrees; in between the limit is linear in the speed. Range 0.0..75.0. |
+| `steerFadeSpeed` | float | `30.0` | Steering: the speed at which the limit reaches highSpeedSteerAngle, m/s. 0 = always that one. Range 0.0..500.0. |
+| `steerRate` | float | `120.0` | Steering: how fast the wheels turn towards what is asked, degrees/s. Range 1.0..3600.0. |
+| `ackermann` | float | `1.0` | Steering: 0 turns both wheels of an axle alike, 1 turns the inner one more so both roll about one centre. Range 0.0..1.0. |
+| `dragArea` | float | `0.66` | Air: drag coefficient times frontal area, m^2. A car is about 0.6 to 0.8. Range 0.0..1000.0. |
+| `downforceArea` | float | `0.0` | Air: lift coefficient times area pressing down, m^2. 0 = no downforce. Range 0.0..1000.0. |
+| `downforceBalance` | float | `0.5` | Air: the share of the downforce on the front, 0..1. Range 0.0..1.0. |
+| `stand` | enum: auto \| rider \| none | `"auto"` | Balance (wheels all on the centre line, a motorbike): what holds it up standing still. `auto`: it stays upright. `rider`: a foot down, upright until something tilts it past 20 degrees. `none`: nothing, it falls over below walking pace. Rolling, all three balance the same. |
+| `maxLean` | float | `45.0` | Balance: the most it leans in a turn, degrees. At speed the steering turns no more than this lean can hold. Range 0.0..70.0. |
+| `leanRate` | float | `90.0` | Balance: how fast the lean it aims for changes, degrees/s. Range 1.0..720.0. |
+| `fallAngle` | float | `65.0` | Balance: tilted more than this it is not held up any more and falls, degrees. 0 = nothing balances it, and the steering is that of a car. Range 0.0..85.0. |
+| `pitchAssist` | float | `1.0` | Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free. Range 0.0..1.0. |
+| `abs` | float | `0.0` | Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the handbrake holds that wheel. Range 0.0..1.0. |
+| `tractionControl` | float | `0.0` | Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground plus, at 1, the slip of the tyre's most grip; less allows more spin. Range 0.0..1.0. |
+| `stability` | float | `0.0` | Aids: stability control, 0 off to 1 full. Going forwards it brakes one wheel and cuts the engine when the vehicle turns faster or slower than its steering asks. Not on a vehicle without an engine (a trailer) or with its wheels in line (a bike). Range 0.0..1.0. |
+| `steerAssist` | float | `0.0` | Aids: 0 off to 1 full. Turns the steered wheels no further than the tyres can use at the speed, and steers into a slide. Not on a vehicle with its wheels in line, which narrows its own steering. Range 0.0..1.0. |
+| `airControl` | float | `0.0` | Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same way. Range 0.0..1.0. |
+| `steerRise` | float | `0.0` | Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). 0 = at once. A value in between (a stick) is taken as it is. Range 0.0..100.0. |
+| `steerFall` | float | `0.0` | Keys: how fast `steerInput` returns when `steer` goes back to exactly 0 or changes side, per second; 0 = at once. Range 0.0..100.0. |
+| `setup` | json | `{}` | Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the model was taken apart). The simulation does not read it; {} on a vehicle made by hand. |
+| `rpm` | float | `0.0` | State: engine speed, revolutions per minute. Read-only. |
+| `currentGear` | int | `0` | State: the gear engaged, -1 reverse, 0 neutral. Read-only. |
+| `targetGear` | int | `0` | State: the gear a change in progress is going to. Read-only. |
+| `shiftTimer` | float | `0.0` | State: seconds left of a gear change, 0 = none. Read-only. |
+| `clutchEngagement` | float | `0.0` | State: how much the clutch takes up, 0 out to 1 in. Read-only. |
+| `speed` | float | `0.0` | State: speed along the vehicle's forward axis, m/s; negative backwards. Read-only. |
+| `steeringAngle` | float | `0.0` | State: the angle of the steering at the middle of the front axle, degrees, positive to the right. Read-only. |
+| `airTime` | float | `0.0` | State: seconds since a wheel last touched the ground, 0 on the ground. Read-only. |
+| `upsetTime` | float | `0.0` | State: seconds the vehicle has been lying on its side or roof, nearly still; 0 upright. Read-only. |
+| `leanTarget` | float | `0.0` | State: the lean a balanced vehicle aims for, degrees, positive to the right. Read-only. |
+| `couplingGap` | float | `0.0` | State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home. Read-only. |
+| `steerInput` | float | `0.0` | State: the steer input that turns the wheels: `steer` after steerRise and steerFall, -1 to 1. Read-only. |
+| `absActive` | bool | `false` | State: the anti-lock brakes let off a brake in the last step. Read-only. |
+| `tractionActive` | bool | `false` | State: traction control held back a wheel's spin in the last step. Read-only. |
+| `stabilityActive` | bool | `false` | State: stability control braked a wheel in the last step. Read-only. |
+| `steerAssistActive` | bool | `false` | State: the steering aid turned the wheels other than asked in the last step. Read-only. |
+
+### Wheel
+
+Since 0.80.0.
+
+One wheel of a Vehicle, on a child entity (at any depth) placed where the wheel's centre is with the car standing still. It holds the suspension, the brakes, whether it steers or drives and the tyre; `visual` is the model that shows it. The simulation writes back the wheel's speed, compression, load, slip and the surface under it. The axle, the side and, on `auto`, the roles follow from where the wheels are. docs/VEHICLES.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `visual` | entity |  | The entity that shows this wheel, moved and turned with it; not the wheel or the vehicle. None = nothing is moved. |
+| `radius` | float | `0.32` | Radius of the tyre, m. Range 0.01..20.0. |
+| `width` | float | `0.22` | Width of the tyre, m. Range 0.01..20.0. |
+| `inertia` | float | `1.0` | Rotational inertia of the wheel about its axle, kg m^2. Range 0.001..100000.0. |
+| `cast` | enum: ray \| sphere | `"ray"` | How the ground is found: `ray` from the hub straight down, cheap; `sphere` of the wheel's radius, which rides over edges and steps smoothly. |
+| `suspensionTravel` | float | `0.18` | Suspension: from fully extended to fully compressed, m. Range 0.0..10.0. |
+| `suspensionFrequency` | float | `1.6` | Suspension: how fast the body bounces on it, Hz: 1.2 soft, 1.6 a road car, 3 and up a race car. It sets the spring from the weight the wheel carries, and the sag standing still is 9.81 / (2 pi f)^2 m. Range 0.3..30.0. |
+| `bumpDamping` | float | `0.35` | Suspension: damping while compressing, as a share of critical damping. Range 0.0..5.0. |
+| `reboundDamping` | float | `0.55` | Suspension: damping while extending, as a share of critical damping. Range 0.0..5.0. |
+| `bumpStop` | float | `0.04` | Suspension: the last metres of the travel, where a bump stop five times as stiff presses too. Range 0.0..10.0. |
+| `antiRoll` | float | `8000.0` | Suspension: the anti-roll bar between the wheels of the axle, N per m of difference in compression. Range 0.0..10000000.0. |
+| `brakeTorque` | float | `1200.0` | Brakes: torque at full brake pedal, Nm. Range 0.0..1000000.0. |
+| `handbrakeTorque` | float | `2000.0` | Brakes: torque at full handbrake, Nm, on a wheel the handbrake holds. Range 0.0..1000000.0. |
+| `axle` | int | `-1` | Axle number, 0 the front one. -1 = from the position: wheels within 0.3 m along the vehicle are one axle. Range -1..63. |
+| `steered` | enum: auto \| yes \| no | `"auto"` | Whether it steers. `auto`: the front axle does. A steered wheel behind the others turns the opposite way. |
+| `driven` | enum: auto \| yes \| no | `"auto"` | Whether the engine turns it. `auto`: as Vehicle.drive says. |
+| `handbrake` | enum: auto \| yes \| no | `"auto"` | Whether the handbrake holds it. `auto`: every axle but the front one. |
+| `toe` | float | `0.0` | Toe, degrees: positive points the front of the wheel towards the middle of the car (toe-in). Range -10.0..10.0. |
+| `tyre` | string | `"road"` | Tyre preset: road, sport, race, offroad, truck, kart, drift or motorbike. |
+| `tyreCurve` | json | `{}` | Replaces parts of the preset: {"longitudinal": [[slip ratio, friction], ...], "lateral": [[slip angle in degrees, friction], ...], "loadSensitivity": 0..1, "looseGrip": 0..3}. The curves start at [0, 0] and hold their last value. |
+| `tyreGrip` | float | `1.0` | Times the friction of the tyre: above 1 grips more. Range 0.0..10.0. |
+| `enabled` | bool | `true` | false: the wheel is off (lost or raised): it carries nothing, drives nothing and brakes nothing. |
+| `angularSpeed` | float | `0.0` | State: spin of the wheel, rad/s, positive rolling forwards. Read-only. |
+| `spinAngle` | float | `0.0` | State: how far round the wheel has turned, degrees 0..360. Read-only. |
+| `compression` | float | `0.0` | State: compression of the suspension from fully extended, m. Read-only. |
+| `load` | float | `0.0` | State: the force pressing the tyre on the ground, N. Read-only. |
+| `slipRatio` | float | `0.0` | State: longitudinal slip: 0 rolling freely, positive spinning, -1 locked going forwards. Read-only. |
+| `slipAngle` | float | `0.0` | State: the angle between where the wheel points and where it goes, degrees, positive sliding right. Read-only. |
+| `steeringAngle` | float | `0.0` | State: the angle this wheel is turned, degrees, positive to the right, toe included. Read-only. |
+| `grounded` | bool | `false` | State: the tyre touches something. Read-only. |
+| `surface` | string | `""` | State: the name of the surface under the tyre; empty in the air. Read-only. |
+| `surfaceGrip` | float | `1.0` | State: what the ground last under the tyre multiplies its friction by (surface, weather and tyre). Read-only. |
+| `surfaceRolling` | float | `0.012` | State: the rolling resistance of the ground last under the tyre. Read-only. |
+| `waterDepth` | float | `0.0` | State: metres of water over the bottom of the tyre; 0 when dry. Read-only. |
+
+### VehicleEffects
+
+Since 0.80.0.
+
+Skid marks, dust, sound and rumble of a Vehicle, on the same entity. Presentation only: it never changes how the vehicle drives. Without it a vehicle has marks, dust and rumble, and no sound (vehicle.create adds one with sounds of its own). docs/VEHICLES.md, "Feel".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `skidMarks` | bool | `true` | The wheels leave marks: when they slide, and always on loose ground (dirt, sand, snow). Only on what does not move. |
+| `markSeconds` | float | `90.0` | Seconds a mark lasts; it fades over the last third. 0 = until the scene's skidMarkPoints takes it. Range 0.0..3600.0. |
+| `dust` | bool | `true` | The wheels throw dust, snow or water, by the surface's dust and dustColor and the water on it. |
+| `dustAmount` | float | `1.0` | Times the particles of the dust; 1 = normal. Range 0.0..4.0. |
+| `rumble` | bool | `true` | Shake the gamepad on wheel slip, kerbs and hard landings, when the vehicle reads a player's inputActions. |
+| `rumbleStrength` | float | `1.0` | Times the strength of the rumble, 0..1. Range 0.0..1.0. |
+| `volume` | float | `1.0` | Times the volume of every sound below, 0..1. Range 0.0..1.0. |
+| `engineLoops` | json | `[]` | The engine: 1 to 4 loops, each {"clip": "assets/x.wav", "rpm": 3000} where rpm is the engine speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows. |
+| `squealSound` | string | `""` | Loop heard while a tyre slides on hard ground. |
+| `gravelSound` | string | `""` | Loop heard while the wheels roll on loose ground. |
+| `windSound` | string | `""` | Loop that grows with speed, from 15 m/s. |
+| `gearSound` | string | `""` | Played at each gear change. |
+| `impactSound` | string | `""` | Played at a hard landing. |
+
+### FollowCamera
+
+Since 0.80.0.
+
+A 3D camera that follows `target`: put it on the entity that has the Camera (with no parent is simplest). It keeps `offset` from the target on springs, looks ahead by speed, widens the fov by speed and comes closer instead of passing through colliders. Updated in the fixed step and drawn interpolated like its target, so move the target from physics or fixedUpdate. It writes this entity's Transform and Camera.fov. docs/VEHICLES_CAMERA.md.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `target` | entity |  | The entity to follow (its id). Empty = the camera stays. Another one puts the camera in place at once, without springs. |
+| `mode` | enum: chase \| orbit \| fixed | `"chase"` | chase: behind the target, turning with it. orbit: at `yaw` and `pitch` in world space, which inputActions and scripts change. fixed: the offset in world axes, never turning. |
+| `offset` | vec3 | `[0.0,2.2,6.0]` | Where the camera sits from the target, metres: [right, up, back] in the target's heading (chase), in the orbit's (orbit) or in world x, y, z (fixed). |
+| `lookOffset` | vec3 | `[0.0,1.0,0.0]` | The point looked at, from the target, in world axes. |
+| `smoothing` | float | `0.15` | Seconds of the spring that lets the target pull ahead when it speeds up, brakes or turns sharply (at a steady speed the camera never trails); 0 = rigid. Range 0.0..5.0. |
+| `turnSmoothing` | float | `0.3` | Seconds the camera takes to turn behind the target; 0 = at once. Range 0.0..5.0. |
+| `heightSmoothing` | float | `0.1` | The same spring for the height, which hides bumps; 0 = rigid. Range 0.0..5.0. |
+| `lookAhead` | float | `0.15` | Looks at where the target will be in this many seconds (horizontal). Range 0.0..2.0. |
+| `maxLookAhead` | float | `3.0` | The most it looks ahead, metres. Range 0.0..100.0. |
+| `speedFov` | float | `0.0` | Degrees added to the Camera's fov at speedFovAt; 0 = none. Range -30.0..60.0. |
+| `speedFovAt` | float | `40.0` | The target speed, m/s, at which the whole speedFov is added. Range 1.0..1000.0. |
+| `followPitch` | bool | `false` | Chase: also tilt with the target (a plane). Off: stays level. |
+| `velocityHeading` | float | `0.0` | Chase: 0 looks where the target points, 1 where it moves (a drifting car or boat); between, a blend. Below 2 m/s the target's own direction counts. Range 0.0..1.0. |
+| `yaw` | float | `0.0` | Degrees the camera is turned round the target: added to chase, all of orbit. |
+| `pitch` | float | `0.0` | Orbit: degrees the camera looks down (positive is from above), -80..80. Range -80.0..80.0. |
+| `inputActions` | json | `{}` | Orbit: actions that turn it, e.g. {"left": "lookLeft", "right": "lookRight", "up": "lookUp", "down": "lookDown"}, and "player" (0..3) for that player's device. |
+| `orbitSpeed` | float | `120.0` | Degrees per second an action fully pressed turns the orbit. Range 0.0..720.0. |
+| `avoidObstacles` | bool | `true` | Sphere cast from the look point to the camera and come closer when something is in the way. |
+| `radius` | float | `0.25` | Radius of that sphere, metres: how far it stays from walls. Range 0.01..5.0. |
+| `collisionMask` | int | `-1` | Physics layers the cast hits (bit mask); -1 = all. |
+| `returnSmoothing` | float | `0.4` | Seconds it takes to move back out once the way is clear. Range 0.0..5.0. |
+| `started` | bool | `false` | State: whether it is following; the first step puts it in place without springs. Read-only. |
+| `followed` | entity |  | State: the target of the step before. Read-only. |
+| `arm` | vec3 | `[0.0,0.0,0.0]` | State: how far the followed point trails the target. Read-only. |
+| `armSpeed` | vec3 | `[0.0,0.0,0.0]` | State: of arm's spring. Read-only. |
+| `angles` | vec3 | `[0.0,0.0,0.0]` | State: heading, pitch and obstacle distance. Read-only. |
+| `angleSpeed` | vec3 | `[0.0,0.0,0.0]` | State: of the angles' springs. Read-only. |
+| `lead` | vec3 | `[0.0,0.0,0.0]` | State: the smoothed look-ahead. Read-only. |
+| `leadSpeed` | vec3 | `[0.0,0.0,0.0]` | State: of lead's spring. Read-only. |
+| `lastTarget` | vec3 | `[0.0,0.0,0.0]` | State: the target's position a step before. Read-only. |
+| `velocity` | vec3 | `[0.0,0.0,0.0]` | State: the target's velocity, m/s. Read-only. |
+| `baseFov` | float | `0.0` | State: the Camera's own fov, read at the first step. Read-only. |
+
+### Propeller
+
+Since 0.80.0.
+
+A propeller, water jet or fan: it pushes the RigidBody3D on its entity or above it, at the point where the entity is and along the entity's -Z (turned by `pitch` and `yaw`), and can carry a rudder blade there. In water it pushes only while it is under the surface and fades as it comes out. A Vehicle above it drives it with its pedals. docs/VEHICLES.md, "Boats".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `medium` | enum: water \| air \| any | `"water"` | What it pushes in. `water`: a boat's propeller or jet, nothing out of the water; `air`: an aircraft's or hovercraft's, nothing under water; `any`: a rocket, the same everywhere. |
+| `control` | enum: vehicle \| own \| throttle | `"vehicle"` | What sets how hard it works. `vehicle`: the Vehicle above (throttle ahead, brake astern, gear -1 turns the throttle astern, gear 0 none); with no Vehicle, its own `throttle`. `own`: always its own `throttle` (a hovercraft's lift fan). `throttle`: the Vehicle's throttle alone, so the brake only brakes its wheels and the gear is not read (an aeroplane). |
+| `throttle` | float | `0.0` | Input: -1 full astern to 1 full ahead, for `control` own or with no Vehicle above. Range -1.0..1.0. |
+| `maxThrust` | float | `2000.0` | Newtons at full throttle. 0 = no engine: a rudder alone. Range 0.0..100000000.0. |
+| `reverse` | float | `0.4` | Share of maxThrust it gives astern, 0..1. Range 0.0..1.0. |
+| `spoolTime` | float | `0.5` | Seconds from idle to full throttle. 0 = at once. Range 0.0..60.0. |
+| `zeroThrustSpeed` | float | `0.0` | Speed through the water or air, m/s, at which it stops pushing; the thrust falls in a straight line up to it. 0 = the same thrust at every speed. Range 0.0..2000.0. |
+| `pitch` | float | `0.0` | Degrees the thrust is tilted up from the entity's -Z. Range -90.0..90.0. |
+| `yaw` | float | `0.0` | Degrees the thrust is turned to the right from the entity's -Z. Range -180.0..180.0. |
+| `radius` | float | `0.2` | Radius of the disc or nozzle, m: how it fades as it comes out of the water, and how fast its wash is. Range 0.0..20.0. |
+| `steerAngle` | float | `0.0` | Degrees the thrust turns at full Vehicle.steer (an outboard, a jet's nozzle). 0 = a fixed shaft. Range 0.0..90.0. |
+| `rudderArea` | float | `0.0` | Square metres of a rudder blade behind it, which feels the boat's speed and, ahead, the wash. 0 = none. Range 0.0..1000.0. |
+| `rudderAngle` | float | `30.0` | Degrees the rudder turns at full Vehicle.steer. Range 0.0..60.0. |
+| `power` | float | `0.0` | State: the throttle delivered after spoolTime, -1..1. Read-only. |
+| `thrust` | float | `0.0` | State: newtons it pushed with in the last step, negative astern. Read-only. |
+| `immersion` | float | `0.0` | State: share of the disc under water, 0..1. Read-only. |
+
+### Sail
+
+Since 0.80.0.
+
+A sail: the scene's wind (SceneSettings.wind) pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at the middle of the cloth). The boom swings to leeward as far as the sheet lets it. Sailing into the wind needs a keel: Buoyancy.hullDrag high to the side. docs/VEHICLES.md, "Boats".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `area` | float | `8.0` | Square metres of cloth. Range 0.0..10000.0. |
+| `maxBoomAngle` | float | `80.0` | Degrees from the middle the boom reaches with the sheet let out. Range 0.0..90.0. |
+| `sheet` | float | `0.5` | Input: 0 hauled in (the boom swings 5 degrees) to 1 let out (maxBoomAngle). Range 0.0..1.0. |
+| `autoTrim` | bool | `false` | true: the sheet is set for the wind every step and `sheet` is not read. |
+| `boomAngle` | float | `0.0` | State: degrees the boom is out, positive to the right. Read-only. |
+| `force` | float | `0.0` | State: newtons the wind pushed with in the last step. Read-only. |
+
+### Tracks
+
+Since 0.80.0.
+
+Makes the Vehicle on this entity a tracked one (a tank, an excavator): the Wheel children of each side turn as one under a track, none of them steers, and the vehicle turns by the difference of the two speeds, on the spot too. Engine, gearbox, suspension and brakes are those of Vehicle and Wheel; differentials, Wheel.steered and the stability, traction and ABS aids do not apply. docs/VEHICLES.md, "Tracked vehicles".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `steering` | enum: difference \| brake | `"difference"` | `difference`: one side is driven faster than the other, so it pivots standing still. `brake`: going, the inner side is braked; standing still it pivots all the same. |
+| `turnRate` | float | `45.0` | Degrees a second it yaws at full Vehicle.steer; at speed less, so that the turn pulls at most 5 m/s^2. Range 0.0..360.0. |
+| `steerTorque` | float | `0.0` | The most torque, Nm, the steering moves from one side to the other. 0 = the weight times the radius of a wheel. Range 0.0..100000000.0. |
+| `lateralGrip` | float | `1.0` | Factor on the sideways grip of the wheels' tyres while going straight: how hard it is to push sideways. Range 0.0..10.0. |
+| `turnGrip` | float | `0.5` | Share of lateralGrip left at full steer: the tracks scrub sideways. Lower turns more freely. Range 0.0..1.0. |
+| `hold` | bool | `true` | true: standing with no pedal and no steer it brakes itself, so it stays parked on a slope. |
+| `draw` | bool | `true` | Draw a track over the wheels of each side while the game runs. It follows the suspension and runs at the wheels' speed; it is not saved and no entity. |
+| `width` | float | `0.0` | Width of the drawn track, m. 0 = that of the wheels. Range 0.0..20.0. |
+| `linkLength` | float | `0.2` | Length of one link, m: how often the pattern repeats. Range 0.02..10.0. |
+| `thickness` | float | `0.05` | Thickness of the drawn track, m. Range 0.0..2.0. |
+| `color` | color | `[0.13,0.13,0.14,1.0]` | Colour of the drawn links (a texture band or a linkMesh keeps its own). |
+| `texture` | asset (texture) | `""` | A band with this texture, repeating once a link along it, instead of separate links. |
+| `linkMesh` | asset (mesh) | `""` | One link, drawn once every linkLength: .glb/.gltf or a built-in shape, in metres, its +Y out of the track and its Z along it. Empty = links made by the engine. |
+
+### HoverCushion
+
+Since 0.80.0.
+
+The air cushion of a hovercraft, on the entity with a dynamic RigidBody3D: it carries the body `height` over ground and water (waves too), leaks on steep ground and over edges, and slides with little friction. Propeller children with medium "air" push it (rudderArea steers); with a Vehicle of kind "hovercraft" they follow its pedals. docs/VEHICLES.md, "Hovercraft".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `lift` | float | `1.0` | Input: the lift fan, 0 off (it settles on its hull) to 1. Range 0.0..1.0. |
+| `height` | float | `0.4` | Metres between the bottom of the cushion and what is under it at rest with lift 1: the skirt. Range 0.02..20.0. |
+| `size` | vec2 | `[0.0,0.0]` | Width and length of the cushion, m. 0 = the footprint of the Collider3D. |
+| `offset` | vec3 | `[0.0,0.0,0.0]` | The middle of the cushion's bottom from the middle of the Collider3D's bottom face, m in the entity's axes. |
+| `damping` | float | `0.6` | Damping ratio of the bounce: 0 bounces for ever, 1 settles at once. Range 0.0..3.0. |
+| `maxSlope` | float | `25.0` | Degrees of ground it still holds its air over; from 1.5 times that it holds none. Range 1.0..60.0. |
+| `spinUp` | float | `1.5` | Seconds the cushion takes to fill. 0 = at once. Range 0.0..60.0. |
+| `sideDrag` | float | `0.3` | Share of its sideways speed it loses a second. Range 0.0..20.0. |
+| `yawDamping` | float | `0.8` | Share of its turning it loses a second. Range 0.0..20.0. |
+| `inflation` | float | `0.0` | State: how full the cushion is, 0..1. Read-only. |
+| `gap` | float | `0.0` | State: mean metres under the cushion's points in the last step. Read-only. |
+| `overWater` | bool | `false` | State: most of the cushion is over water. Read-only. |
+
+### AeroSurface
+
+Since 0.80.0.
+
+A wing, tailplane or fin: the air pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at a quarter of the chord). Its leading edge is the entity's -Z and it lifts along its +Y: turn a fin 90 degrees about Z, pitch a wing to give it incidence, roll it for dihedral. docs/VEHICLES.md, "Aircraft".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `area` | float | `2.0` | Square metres of this surface. Range 0.0..10000.0. |
+| `chord` | float | `1.0` | Metres from the leading to the trailing edge. Range 0.01..100.0. |
+| `aspectRatio` | float | `0.0` | Span squared over area of the whole wing this is part of. 0 = area / chord^2. Range 0.0..60.0. |
+| `efficiency` | float | `0.85` | How close its induced drag is to the best a wing can do (1). Range 0.1..1.0. |
+| `zeroLiftAngle` | float | `0.0` | Angle of attack, degrees, at which it gives no lift: negative for a cambered wing. Range -20.0..20.0. |
+| `stallAngle` | float | `15.0` | Degrees from zeroLiftAngle at which it gives the most lift; past it the flow breaks away. A flap put down on the side the flow comes from adds to it, and so to the most it can lift. Range 1.0..60.0. |
+| `drag` | float | `0.012` | Drag coefficient at zero lift, on its area. Range 0.0..2.0. |
+| `control` | enum: none \| pitch \| roll \| yaw \| flaps | `"none"` | The control that moves its flap: the Aircraft's pitch, roll or flaps, or yaw (Vehicle.steer). Which way it moves follows from where the surface is against the centre of mass. |
+| `deflection` | float | `25.0` | Degrees the flap turns at full control. Range 0.0..90.0. |
+| `effect` | float | `0.4` | Degrees of angle of attack that one degree of flap is worth: the share of the chord it is, about (0.4), or 1 for a surface that turns whole. Range 0.0..1.0. |
+| `angleOfAttack` | float | `0.0` | State: degrees of angle of attack in the last step. Read-only. |
+| `lift` | float | `0.0` | State: newtons of lift in the last step, negative downwards. Read-only. |
+| `dragForce` | float | `0.0` | State: newtons of drag in the last step. Read-only. |
+| `controlAngle` | float | `0.0` | State: degrees the flap is at, positive adding lift. Read-only. |
+| `stalled` | bool | `false` | State: the angle of attack is past the stall (stallAngle, more with a flap down). Read-only. |
+
+### Rotor
+
+Since 0.80.0.
+
+A rotor of a helicopter or a drone: it pushes the RigidBody3D above it along the entity's +Y, at the point where the entity is. Three or more main rotors are flown by giving each its share of thrust (a drone); one or two by tilting it (cyclic). A tail rotor (role tail, turned on its side) holds the nose. docs/VEHICLES.md, "Aircraft".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `role` | enum: main \| tail | `"main"` | What it does: `main` lifts, `tail` holds the nose. |
+| `radius` | float | `4.0` | Radius of the disc, m: how near the ground it feels ground effect. Range 0.01..100.0. |
+| `maxThrust` | float | `20000.0` | Newtons at full collective and full speed, near the ground at sea level. Range 0.0..100000000.0. |
+| `spin` | enum: ccw \| cw | `"ccw"` | The way it turns seen from above its axis: its drag turns the body the other way. |
+| `torqueRatio` | float | `0.1` | Nm of torque on the body per newton of thrust. Range 0.0..10.0. |
+| `cyclicAngle` | float | `8.0` | Degrees the thrust tilts at full pitch or roll (one or two rotors). Range 0.0..45.0. |
+| `hubMoment` | float | `0.0` | Nm the hub turns the body with at full pitch or roll and full speed (one or two rotors). Range 0.0..100000000.0. |
+| `damping` | float | `0.0` | Nm per rad/s the disc resists the body pitching and rolling, at full speed. Range 0.0..100000000.0. |
+| `spoolTime` | float | `3.0` | Seconds from standing to full speed. 0 = at once. Range 0.0..120.0. |
+| `inflowSpeed` | float | `40.0` | Speed along its axis, m/s, at which climbing takes all its thrust; descending adds up to 30%. 0 = no such loss. Range 0.0..1000.0. |
+| `groundEffect` | float | `1.0` | Share of the extra lift near the ground (at most 30%, within a radius of it). 0 = none. Range 0.0..1.0. |
+| `visual` | entity |  | The entity that shows the blades, spun about its own Y from whatever yaw it has. None = nothing moves. |
+| `speed` | float | `0.0` | State: rotor speed, 0 stopped to 1. Read-only. |
+| `thrust` | float | `0.0` | State: newtons it pushed with in the last step. Read-only. |
+| `collective` | float | `0.0` | State: share of maxThrust asked for, -1..1. Read-only. |
+| `spinAngle` | float | `0.0` | State: degrees it has turned, within one turn. Read-only. |
+
+### Aircraft
+
+Since 0.80.0.
+
+Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. Goes on the entity with the Vehicle and the RigidBody3D, above its AeroSurfaces, Rotors and Propellers. Vehicle.steer is the rudder (and the nose wheel), Vehicle.throttle the throttle of the Propellers (control throttle) and, without aid, the collective of the rotors. docs/VEHICLES.md, "Aircraft".
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `pitch` | float | `0.0` | Input: -1 nose down to 1 nose up. Range -1.0..1.0. |
+| `roll` | float | `0.0` | Input: -1 roll left to 1 roll right. Range -1.0..1.0. |
+| `flaps` | float | `0.0` | Input: 0 flaps in to 1 full flaps. Range 0.0..1.0. |
+| `climb` | float | `0.0` | Input for rotors with aid above 0: -1 descend to 1 climb at climbRate; 0 holds the height. Range -1.0..1.0. |
+| `engine` | bool | `true` | Input: false stops the rotors' engine, and they autorotate. |
+| `arcade` | bool | `false` | true: an aeroplane's nose goes to aimYaw and aimPitch, whatever pitch and roll say. |
+| `aimYaw` | float | `0.0` | Input for arcade: heading, degrees from -Z, positive to the right. Range -360.0..360.0. |
+| `aimPitch` | float | `0.0` | Input for arcade: climb angle, degrees. Range -90.0..90.0. |
+| `inputActions` | json | `{}` | Names of the project's input actions that fly it, all optional: {"pitchUp", "pitchDown", "rollLeft", "rollRight", "flapsUp", "flapsDown", "climbUp", "climbDown"}, and "player" (0..3). Throttle and rudder are Vehicle.inputActions. |
+| `aid` | float | `1.0` | Flying aid, 0 raw to 1. An aeroplane: sticks ask a climb angle and a bank, and hands off flies level. Rotors: sticks ask a tilt, hands off hovers, `climb` asks a climb rate. Range 0.0..1.0. |
+| `coordination` | float | `1.0` | Aeroplane: rudder it adds to keep the nose into the air, 0..1. Range 0.0..1.0. |
+| `stallGuard` | float | `1.0` | Aeroplane: how firmly it keeps the wing below its stall, 0..1. Range 0.0..1.0. |
+| `maxBank` | float | `45.0` | Degrees of bank at full roll with the aid. Range 5.0..85.0. |
+| `maxClimbAngle` | float | `15.0` | Degrees of climb or dive at full pitch with the aid. Range 1.0..60.0. |
+| `maxTilt` | float | `20.0` | Rotors: degrees of tilt at full pitch or roll with the aid. Range 1.0..45.0. |
+| `climbRate` | float | `4.0` | Rotors: m/s at full climb with the aid. Range 0.1..50.0. |
+| `yawRate` | float | `60.0` | Rotors: degrees per second at full Vehicle.steer with the aid. Range 1.0..360.0. |
+| `cruiseSpeed` | float | `40.0` | Aeroplane: m/s around which the aid is tuned; slower it moves the controls more. Range 1.0..500.0. |
+| `dragArea` | float | `0.5` | Drag coefficient times frontal area of the fuselage, m2: the force at the centre of mass is 0.5 x density x this x speed^2. Set Vehicle.dragArea to 0. Range 0.0..1000.0. |
+| `airDensity` | float | `1.225` | kg/m3 at height 0. Range 0.0..100.0. |
+| `scaleHeight` | float | `8500.0` | Metres of height over which the density falls to 37%. 0 = the same at every height. Range 0.0..1000000.0. |
+| `airspeed` | float | `0.0` | State: m/s through the air. Read-only. |
+| `altitude` | float | `0.0` | State: metres above the world's zero height. Read-only. |
+| `angleOfAttack` | float | `0.0` | State: degrees between the nose and the air, up positive. Read-only. |
+| `sideslip` | float | `0.0` | State: degrees the air comes from the right of the nose. Read-only. |
+| `holdHeight` | float | `0.0` | State: the height the aid of the rotors holds. Read-only. |
+| `trim` | float | `0.0` | State: what the aid has added to stay put: elevator for an aeroplane, degrees of tilt for rotors. Read-only. |
+| `trimRoll` | float | `0.0` | State: degrees of bank the aid of the rotors has added to stay put. Read-only. |
+| `stalled` | bool | `false` | State: some surface is stalled. Read-only. |
+| `holding` | bool | `false` | State: the aid of the rotors is in the air and holds holdHeight. Read-only. |
 
 ## Scene
 
@@ -2785,6 +3143,7 @@ Scene-wide settings stored under "settings" in the scene file: lighting, fog, gr
 | `retro3dFilter` | enum: linear \| nearest | `"linear"` | Whole-game default of MeshRenderer.filter: how the textures of meshes are sampled. linear (default) = smooth, nearest = hard pixels. (since 0.46.0) |
 | `retro3dColorDepth` | int | `0` | Whole-game default of MeshRenderer.colorDepth: bits per colour channel the lit colour of meshes is quantised to, 1..8; 0 (default) = off. 0..8. Range 0..8. (since 0.46.0) |
 | `retro3dColorDither` | bool | `false` | Whole-game default of MeshRenderer.colorDither: the 4x4 ordered dither added before the colour depth quantises. false (default) = none. Only matters where the colour depth is above 0. (since 0.46.0) |
+| `skidMarkPoints` | int | `4000` | Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. 4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, "Feel"). Range 0..20000. (since 0.80.0) |
 
 ## 2D
 
@@ -12650,7 +13009,7 @@ Creates `dir` (relative to the server's working directory unless absolute) with 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `dir` | string | yes | Target folder (created; must be empty or new). With a project open, a caller that may not write anywhere (an agent, an MCP client) gives a folder inside the project, relative to it; the command line may name any folder. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
-| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`. |
+| `template` | string | no | 2d-empty, 2d-platformer, 3d-empty, 3d-racing, retro-2d, retro-3d or diorama (see project.templates). Default 2d-empty; not together with `example`. |
 | `example` | string | no | Start from this example game of the installed version instead of a template (names: project.examples). Downloads it the first time. Not together with `template`. |
 | `name` | string | no | Display name (default: folder name; an example keeps its own unless given). |
 | `id` | string | no | Reverse-DNS id, e.g. com.example.mygame (an example keeps its own unless given). |
@@ -17490,6 +17849,168 @@ Moves the children of each picked <g> out into the group's parent, at the group'
 | `bake` | boolean | no | With `document`: also bake the document's PNG (like image.layer.set). Default true. |
 | `elements` | any | yes | The elements to work on: an SVG id, a selector, or a list of them. A group is one element. Selectors: #id, .class, tag, [attr=value], g > path, :nth-child(2), lists with commas. |
 
+## scene
+
+### `vehicle.apply_preset` (modifies state)
+
+Since 0.80.0.
+
+Tune a vehicle with a preset and a feel.
+
+Capabilities: read, state
+
+Sets the fields presets own on the Vehicle and its Wheels (engine, gearbox, drive, steering, air, suspension, brakes, tyres), scaled to the vehicle's mass and wheel size. Mass, sizes, places, visuals, input actions and which wheels steer or drive by hand stay. `keep` names fields to leave as they are; `overwritten` lists the ones it changed that differed from the preset applied before (your own edits). Example: vehicle.apply_preset {"entity": "car", "feel": "simulation", "keep": ["gears"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `preset` | string | no | cityCar, sportsCar, offRoad, van, lorry, motorbike, kart, tank or excavator. Default: the one applied before. |
+| `feel` | string | no | arcade, balanced or simulation. Default: the one applied before. |
+| `keep` | array | no | Fields to leave as they are: "tyreGrip", or "Vehicle.gears" / "Wheel.antiRoll". |
+| `dryRun` | boolean | no | Only say what it would change. |
+
+### `vehicle.create` (modifies state)
+
+Since 0.80.0.
+
+Make a car, boat or aircraft out of a model, out of an entity's parts or out of simple shapes.
+
+Capabilities: read, state, writeProject
+
+With `model` (a .glb/.gltf in the project) or an `entity` that shows one, the wheels are found by name and by shape, the model is split into a body and one file per wheel (in `dir`) and the entity gets RigidBody3D, a box Collider3D that leaves the wheels free, Vehicle, one Wheel child per wheel and the visuals. With an `entity` whose children are the parts, no model is written: the wheel parts move under pivots. With neither, it builds a car (or lorry, motorbike...) out of simple shapes. The entity ends up facing -z. `replace` keeps the `scale`, `forward` and folder of before unless given; files of another vehicle are never written over. It also gets VehicleEffects (skid marks, dust, rumble) and its sounds (`sounds`). The result says what was found, `guessed` (and which argument changes it), `ignored` and the `undo` calls (the files stay). A boat preset (rowingBoat, motorboat, ship, sailingBoat, jetSki) makes a hull that floats instead: a box Collider3D of the model's (or the entity's meshes') size, Buoyancy that sets its draught, Vehicle kind boat and one child per Propeller and Sail; nothing is written to disk, `model` faces +z unless `forward` says else, and `feel`, `wheels`, `dir`, `replace` and `sounds` are refused. Example: vehicle.create {"model": "assets/car.glb", "preset": "sportsCar", "feel": "arcade", "position": [0, 0, 0]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity (id or name) to make a vehicle of: it shows a glTF model, or its children are the parts, or it is empty (simple shapes). Leave out to make a new one. |
+| `model` | string | no | A .glb/.gltf of the project with the wheels as objects of their own. It is read, never changed. |
+| `preset` | string | no | cityCar (default), sportsCar, offRoad, van, lorry, motorbike or kart; tracked: tank or excavator; a boat: rowingBoat, motorboat, ship, sailingBoat or jetSki; hovercraft (made as a boat is, with a HoverCushion); or an aircraft (wings or rotors, no file written): lightPlane, jet, glider, helicopter or drone. |
+| `feel` | string | no | arcade, balanced (default) or simulation. |
+| `wheels` | array | no | Names of the parts (model nodes or child entities) that are wheels, instead of finding them. |
+| `forward` | string ["+x","-x","+z","-z"] | no | The side of the model its front looks to, instead of guessing it from names (with `replace`, default: the side it had). The wheels' axles must run across it. |
+| `scale` | number | no | Factor on the model (or on the simple shapes) to get metres, 0.01 for a model in centimetres. Default: 1, or with `replace` what the vehicle was made with. |
+| `mass` | number | no | Mass of the vehicle in kg. Default: the preset's, scaled by the volume of the model. |
+| `name` | string | no | Name of the new entity (not with `entity`). Default: the model's file name, else the preset. |
+| `position` | array | no | [x, y, z] of the ground under the middle of the new vehicle (not with `entity`). |
+| `dir` | string | no | Project folder for the split files; refused if it holds another vehicle's. Default: the vehicle's own, else assets/vehicles/<name> (<name>_2, _3... when another vehicle has that one). |
+| `replace` | boolean | no | Make again a vehicle this command made (or give one without wheels its wheels), and write over the files it wrote. Default false. |
+| `sounds` | boolean | no | Default true: a vehicle without VehicleEffects gets one with synthesized engine loops, tyre squeal, gravel, wind, gear and impact sounds in assets/audio/vehicles/ (WAV; one already there is kept, never written over). |
+| `dryRun` | boolean | no | Only say what it would find and make; writes nothing. |
+
+## physics
+
+### `vehicle.hitch` (modifies state)
+
+Since 0.80.0.
+
+Couple a trailer to a tractor that stands at it.
+
+Capabilities: read, state
+
+Joins `entity` (a trailer or a tractor) with the nearest free hitch within `range` metres, or with `other`. A tractor's hitch is a child entity named 'hitch'; a trailer's coupling is the anchor of its Joint3D (ball or sixDof, broken or connected to nothing) or a child named 'coupling', which gets a ball joint. Nothing jumps: the hitch point slides the two together. A trailer with no engine then takes the brakes of the tractor. Fails, changing nothing, when nothing is in range or the trailer is turned past its joint's limits. Example: vehicle.hitch {"entity": "truck"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle: the trailer or the tractor. |
+| `other` | string | no | The vehicle to couple it with. Default: the nearest one. |
+| `range` | number | no | Metres between hitch and coupling that still couple: 0..5, default 1. |
+
+### `vehicle.info`
+
+Since 0.80.0.
+
+What a vehicle is doing and, when it does not move, why.
+
+Capabilities: read
+
+For the vehicle on `entity`, or every vehicle of the scene without it: speed (m/s and km/h, negative backwards), rpm, gear, the inputs, whether it sleeps and each wheel (axle, whether it steers, drives and takes the handbrake, grounded, surface, load in N, slip); a boat has its propellers (power, thrust in N, immersion) and sails (boom angle, force) instead. `why` lists what keeps a still vehicle from moving (no throttle, neutral, handbrake, no driven wheel on the ground...). Ask it first when a vehicle does not move. Loads, compression and surfaces are those of the last fixed step. Example: vehicle.info {"entity": "car"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | no | Entity (id or name) with a Vehicle. Default: every vehicle. |
+
+### `vehicle.set` (modifies state)
+
+Since 0.80.0.
+
+Drive a vehicle from a tool or a script, or put it back on its wheels.
+
+Capabilities: read, state
+
+Writes what the driver asks: throttle, brake, handbrake and clutch (0..1), steer (-1 left..1 right) and gear (an automatic: -1 reverse, 0 neutral, 1 drive; a manual: the gear). They stay until written again; an input that Vehicle.inputActions names is overwritten by the player's device every step (the reply lists those in `overridden`). `upright` puts it on its wheels, still, keeping its heading; `position` and `yaw` teleport it there, still. `wheel` with `enabled` takes a wheel off or puts it back. `pitch`, `roll`, `flaps`, `climb`, `engine`, `arcade`, `aimYaw` and `aimPitch` write the Aircraft component of an aircraft. Example: vehicle.set {"entity": "car", "throttle": 1, "steer": -0.3}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `throttle` | number | no | 0..1. |
+| `brake` | number | no | 0..1. |
+| `steer` | number | no | -1 full left .. 1 full right. |
+| `handbrake` | number | no | 0..1. |
+| `clutch` | number | no | Clutch pedal 0..1 (1 = pressed). |
+| `gear` | integer | no | -1 reverse, 0 neutral, 1.. a gear (automatic: 1 = drive). |
+| `upright` | boolean | no | Put it back on its wheels, still, where it is. |
+| `position` | array | no | Teleport here [x, y, z] (world), upright and still. |
+| `yaw` | number | no | Heading in degrees for upright or position. |
+| `pitch` | number | no | Aircraft: -1 nose down .. 1 nose up. |
+| `roll` | number | no | Aircraft: -1 left .. 1 right. |
+| `flaps` | number | no | Aircraft: flaps 0..1. |
+| `climb` | number | no | Rotorcraft: -1 go down .. 1 go up. |
+| `engine` | boolean | no | Aircraft: false stops the rotors (they autorotate). |
+| `arcade` | boolean | no | Aircraft: the nose goes to aimYaw and aimPitch. |
+| `aimYaw` | number | no | Arcade heading in degrees. |
+| `aimPitch` | number | no | Arcade climb angle in degrees, -90..90. |
+| `wheel` | string | no | A wheel of the vehicle (id or name), with `enabled`. |
+| `enabled` | boolean | no | With `wheel`: false takes the wheel off. |
+
+### `vehicle.telemetry` (modifies state)
+
+Since 0.80.0.
+
+Record what a vehicle does, step by step, and summarise it.
+
+Capabilities: read, state
+
+The first call on `entity` starts recording (one sample per fixed step, the last `buffer` seconds kept); drive and step the game, then call it again. The reply's `summary` has top and mean speed, distance, rpm, gear changes, g, the best 0-100 km/h, braking distance, laps and per wheel load, travel, time on the bump stop or in the air and slip, so rows are rarely needed. `channels` and `format` ("json" or "csv") add them; `every` keeps one in n; `path` writes them to a project file (.csv or .json). `record`: true starts afresh, false reads and stops. Channels: speed (m/s), speedKmh, rpm, gear, throttle, brake, handbrake, clutch, steer, steeringAngle, accelLong, accelLat, x, y, z, all; per wheel: load, slipRatio, slipAngle, compression, grounded, surface, angularSpeed, wheelAngle, longitudinal, lateral (or "wheel_fl.load"). Example: vehicle.telemetry {"entity": "car", "seconds": 10, "channels": ["speedKmh", "load"]}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+| `record` | boolean | no | true starts a new recording, false reads what there is and stops. |
+| `buffer` | number | no | Seconds kept, when a recording starts (1..600, default 60; at time.scale 1). |
+| `seconds` | number | no | Only the last seconds of what is kept. |
+| `channels` | array | no | Values to return as rows (time is always one). |
+| `every` | integer | no | One row in this many (a long reply raises it by itself). |
+| `format` | string ["json","csv"] | no | Return rows as columns + rows, or as CSV text. |
+| `path` | string | no | Project file to write the rows to (.csv or .json). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+| `lapRadius` | number | no | m: a lap is a return this close to where the window starts (default 10). |
+
+### `vehicle.tune_report`
+
+Since 0.80.0.
+
+Check how a vehicle is set up and say what to change.
+
+Capabilities: read
+
+Checks the Vehicle and Wheel values of `entity` and test-drives a copy of it on a flat road in a world of its own (yours is not touched): standing, full throttle, braking and a tightening circle. `findings` say in words what is wrong (bottoming out, top speed limited by gearing, a wheel lifting, under or oversteer, springs too stiff for the step...) with the `field` to change; `measured` has 0-100 km/h, top speed, braking distance, cornering g and balance. The road is dry asphalt and the collider of a mesh is its box. Example: vehicle.tune_report {"entity": "car"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle. |
+
+### `vehicle.unhitch` (modifies state)
+
+Since 0.80.0.
+
+Uncouple a trailer.
+
+Capabilities: read, state
+
+Uncouples `entity` from the vehicle that pulls it; when nothing pulls it, every trailer coupled to it. The joint stays on the trailer, broken, and vehicle.hitch couples it again. A trailer left with no engine holds its handbrake. Example: vehicle.unhitch {"entity": "truck"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | Entity (id or name) with a Vehicle: the trailer or the tractor. |
+
 ## game
 
 ### `vfx.budget`
@@ -19063,6 +19584,11 @@ declare module "factoria" {
      */
     readonly tilemap: TilemapAPI;
     /**
+     * Drives this entity's Vehicle component (throttle, brake, steer, speed, gear, events). Throws if the entity has no Vehicle; entity.get("Vehicle") answers null instead.
+     * @since 0.80.0
+     */
+    readonly vehicle: VehicleAPI;
+    /**
      * Playback of this entity's Video component (play, pause, stop, seek, time, duration, the "ended" event). Throws if the entity has no Video; entity.get("Video") answers null instead.
      * @since 0.3.0
      */
@@ -20401,7 +20927,7 @@ declare module "factoria" {
      */
     applyForce(entity: Entity, v: Vec3Like): void;
     /**
-     * Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it.
+     * Force in newtons (world axes) applied at the world point `point` of a dynamic 3D body for the current step: it pushes like applyForce and also turns the body by the torque (point - centre of mass) x force. A 2D body takes it as applyForce (the point is ignored). Static, kinematic and disabled bodies ignore it.
      * @since 0.66.0
      */
     applyForceAtPoint(entity: Entity, force: Vec3Like, point: Vec3Like): void;
@@ -20410,6 +20936,11 @@ declare module "factoria" {
      * @since 0.66.0
      */
     applyTorque(entity: Entity, torque: Vec3Like): void;
+    /**
+     * Whether the dynamic body (2D or 3D) of the entity is asleep: at rest, not simulated until something moves, hits or wakes it. False for an entity without a dynamic body.
+     * @since 0.80.0
+     */
+    isSleeping(entity: Entity): boolean;
     /**
      * Sets a body's velocity (same as writing RigidBody.velocity).
      */
@@ -25295,6 +25826,103 @@ declare module "factoria" {
    * @since 0.2.0
    */
   export const i18n: I18nAPI;
+
+  /**
+   * Drives an entity with a Vehicle component and its Wheel children (entity.vehicle; docs/VEHICLES.md). The engine simulates it in the fixed step with the 3D physics. Write the inputs from a script, or name input actions in Vehicle.inputActions. Example: `const car = world.find("car").vehicle; car.throttle = 1; car.steer = -0.3; car.on("landed", (e) => audio.play("assets/thud.wav"));`
+   * @since 0.80.0
+   */
+  export interface VehicleAPI {
+    /**
+     * Accelerator, 0..1. It stays until written again; an action named in Vehicle.inputActions overwrites it from the player's device every step.
+     * @since 0.80.0
+     */
+    throttle: number;
+    /**
+     * Brake pedal, 0..1. An automatic with autoReverse: held while stopped it engages reverse, and then it is the accelerator backwards.
+     * @since 0.80.0
+     */
+    brake: number;
+    /**
+     * -1 full left .. 1 full right. The wheels turn at Vehicle.steerRate, and less at speed.
+     * @since 0.80.0
+     */
+    steer: number;
+    /**
+     * Handbrake, 0..1, on the wheels that take it.
+     * @since 0.80.0
+     */
+    handbrake: number;
+    /**
+     * Clutch pedal, 0..1 (1 = pressed, the engine turns free).
+     * @since 0.80.0
+     */
+    clutch: number;
+    /**
+     * The gear asked for: -1 reverse, 0 neutral, 1 and up (an automatic: 1 = drive).
+     * @since 0.80.0
+     */
+    gear: number;
+    /**
+     * Speed along the vehicle's forward axis, m/s; negative backwards.
+     * @since 0.80.0
+     */
+    readonly speed: number;
+    /**
+     * speed in km/h.
+     * @since 0.80.0
+     */
+    readonly speedKmh: number;
+    /**
+     * Engine speed.
+     * @since 0.80.0
+     */
+    readonly rpm: number;
+    /**
+     * The gear engaged now (during a shift, the one it left or 0).
+     * @since 0.80.0
+     */
+    readonly currentGear: number;
+    /**
+     * Whether any wheel touched the ground in the last fixed step.
+     * @since 0.80.0
+     */
+    readonly grounded: boolean;
+    /**
+     * What the vehicle.info command says: speed, rpm, gear, inputs, sleeping, each wheel (surface, load, slip) and `why`, the reasons a still vehicle does not move.
+     * @since 0.80.0
+     */
+    info(): Record<string, any>;
+    /**
+     * Puts the vehicle back on its wheels, still, keeping its heading unless `yaw` (degrees) is given.
+     * @since 0.80.0
+     */
+    resetUpright(yaw?: number): void;
+    /**
+     * Moves it to a world position, upright and still. Its models do not interpolate across the jump.
+     * @since 0.80.0
+     */
+    teleport(position: Vec3Like, yaw?: number): void;
+    /**
+     * Takes a wheel off (it carries, drives and brakes nothing) or puts it back.
+     * @since 0.80.0
+     */
+    setWheelEnabled(wheel: Entity | string, enabled: boolean): void;
+    /**
+     * Couples this vehicle (a trailer or a tractor) with the nearest free hitch within `range` metres (1 by default, at most 5), or with `other`, without a jump. Throws when nothing is in range or the trailer is turned past its joint's limits. See vehicle.hitch.
+     * @since 0.80.0
+     */
+    hitch(options?: { other?: Entity | string; range?: number }): { trailer: string; tractor: string; hitch: string; distance: number };
+    /**
+     * Uncouples this vehicle from what pulls it, or every trailer coupled to it when nothing does; returns the ids of the trailers.
+     * @since 0.80.0
+     */
+    unhitch(): string[];
+    /**
+     * This vehicle's events, in the fixed step: gear {id, from, gear}; landed {id, airTime, impact} after all wheels were off the ground for 0.25 s or more (impact: downward speed, m/s); upset {id} after 1 s nearly still on its side or roof. Returns a function that stops listening. world.on('vehicle.landed', ...) hears every vehicle.
+     * @since 0.80.0
+     */
+    on(event: 'gear' | 'landed' | 'upset', fn: (data: any) => void): () => void;
+  }
 
   /**
    * Plays the clips of an entity with an Animator component (entity.animator): the animations of a skinned glTF, or the keyframed 2D clips (`*.anim.json`) listed in the Animator's `clips`. The engine advances it in the fixed step, so animation, its events and state machine transitions are deterministic. Example: `hero.animator.set("speed", 3)`; `hero.animator.on("footstep", () => audio.play("assets/step.wav"))`.
@@ -30330,6 +30958,18 @@ declare module "factoria" {
      * @since 0.79.0
      */
     chainDrag: number;
+    /**
+     * Where the centre of mass is, as an offset from the centre of the Collider3D on the entity's own axes, multiplied by Transform.scale (like the collider's offset). 0,0,0 (default) is the centre of the collider. A dynamic body turns about it: forces, contacts and joints act around it. Lower it to keep a vehicle from rolling over. linearVelocity is the velocity of this point. No effect on a body physics does not turn (kinematic, static, a character, lockRotation without joints, a rollWithMotion sphere).
+     * @since 0.80.0
+     */
+    get centerOfMass(): Vec3;
+    set centerOfMass(value: Vec3Like);
+    /**
+     * Multiplies the inertia about each of the body's own axes (x, y, z), which the collider and the mass give: 2 takes twice the torque to spin up about that axis. Default 1,1,1; each is limited to 0.001..1000.
+     * @since 0.80.0
+     */
+    get inertiaScale(): Vec3;
+    set inertiaScale(value: Vec3Like);
   }
   /**
    * Collision shape for 3D physics: box, sphere, capsule, convex hull, triangle mesh or heightfield (terrain). Boxes, capsules and meshes are ORIENTED: they follow the entity's world rotation (parents included), so a box rotated 45 degrees blocks at its rotated edge. Scaled by the Transform scale. A `mesh` collider is for level geometry and needs a static body (no RigidBody3D, or type static): a dynamic or kinematic body with one is reported as an error and ignored. The same holds for a `heightfield`, whose grid of heights is the Heightfield3D on the same entity.
@@ -30395,6 +31035,11 @@ declare module "factoria" {
      * @since 0.79.0
      */
     noCollideGroup: string;
+    /**
+     * The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet forms (wetAsphalt...) or one of "surfaces" in factoria.json (docs/VEHICLES.md). It sets grip, rolling resistance, dust and marks; it is not derived from friction and does not change how bodies slide. Empty = asphalt.
+     * @since 0.80.0
+     */
+    surface: string;
     /**
      * true = a NavMesh3D does not bake this collider into the ground (a crate, a gate, a door that moves): it blocks the navigation cells it covers, plus the agent's radius, wherever it is NOW, and the affected cells are marked again each time it moves, so nav.findPath goes around it. Use it on anything that moves or is removed during play; static level geometry needs nothing.
      * @since 0.3.0
@@ -34876,7 +35521,7 @@ declare module "factoria" {
      */
     splatMaps: any;
     /**
-     * Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. Returns a plain-object COPY; assign a new value to write.
+     * Array of at most 8 material layers: {"albedo": "terrain/grass.png", "normal": "terrain/grass_n.png", "tileSize": 4, "roughness": 0.9, "metallic": 0, "normalScale": 1}. `albedo` (required) and `normal` are project-relative textures; `tileSize` is the metres one repeat of the textures covers (default 4, above 0); roughness and metallic 0..1 (defaults 0.9 and 0); normalScale 0..4 (default 1). `surface` names the ground a wheel meets on the layer (grass, gravel... as Collider3D.surface; none = asphalt). All the albedo textures must share one size (at most 4096 x 4096), and so must all the normal textures: the layers are packed into texture arrays (8 layers of separate textures would need more than the 16 sampler pairs a shader stage can read). A size that differs from the first layer's is an error naming both sizes ("/layers/3/albedo"); a texture that is missing or unreadable is said once and that layer stays a neutral grey (albedo) or flat (normal). Mipmaps are made. [] (default) = a plain grey terrain. Returns a plain-object COPY; assign a new value to write.
      * @since 0.35.0
      */
     layers: any;
@@ -35961,6 +36606,1383 @@ declare module "factoria" {
      */
     get water(): Entity | null;
     set water(value: EntityLike);
+    /**
+     * [side, up, long]: times linearDrag along the body's own x, y and z, each 0..100. [1, 1, 1] (default) = the water slows it alike every way, through its centre. Otherwise the up part acts at the float points in the water, so it damps pitching and rolling too. A boat: high to the side (a keel) and up, low along, for example [10, 8, 1].
+     * @since 0.80.0
+     */
+    get hullDrag(): Vec3;
+    set hullDrag(value: Vec3Like);
+    /**
+     * Square metres of planing surface, 0..10000: moving ahead (along -Z) through the water, the bow is lifted by half waterDensity times this times the speed squared, at most a quarter of the weight, so a fast hull rides higher, bow up (to about 6 degrees). 0 (default) = none.
+     * @since 0.80.0
+     */
+    planingLift: number;
+  }
+  /**
+   * A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). It holds what the driver asks (throttle, brake, steer...), the engine, the gearbox, which wheels are driven and through which differentials, the steering and the air, and the state the simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car (give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface VehicleComponent {
+    /**
+     * The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, brake, steer, gear and inputActions, and writes speed. `hovercraft`: carried by its HoverCushion and pushed by Propeller children in air; reads and writes what a boat does.
+     * @since 0.80.0
+     */
+    kind: "wheeled" | "boat" | "hovercraft";
+    /**
+     * Input: the accelerator pedal, 0 released to 1 floored.
+     * @since 0.80.0
+     */
+    throttle: number;
+    /**
+     * Input: the brake pedal, 0..1 of each wheel's brakeTorque. With autoReverse it also drives backwards once stopped.
+     * @since 0.80.0
+     */
+    brake: number;
+    /**
+     * Input: the steering wheel, -1 full left to 1 full right.
+     * @since 0.80.0
+     */
+    steer: number;
+    /**
+     * Input: the handbrake, 0..1 of the handbrakeTorque of the wheels it holds.
+     * @since 0.80.0
+     */
+    handbrake: number;
+    /**
+     * Input: the clutch pedal, 0 engaged to 1 pressed. The automatic clutch works without it.
+     * @since 0.80.0
+     */
+    clutch: number;
+    /**
+     * Input: the gear asked for: -1 reverse, 0 neutral, 1 and up a forward gear. With an automatic gearbox any positive number is drive. The gear engaged is currentGear.
+     * @since 0.80.0
+     */
+    gear: number;
+    /**
+     * Names of the project's input actions that drive this vehicle, all optional: {"throttle", "brake", "steerLeft", "steerRight", "handbrake", "clutch", "gearUp", "gearDown"}, and "player" (0..3) to read one local player's devices. {} reads no input: a script or command writes the input fields. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    inputActions: any;
+    /**
+     * Engine: torque at full throttle as [[rpm, Nm], ...], rpm ascending, at most 64 points, linear between them. [] = no engine (a trailer). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    torqueCurve: any;
+    /**
+     * Engine: the speed it holds with the pedal released. 0 for an electric motor.
+     * @since 0.80.0
+     */
+    idleRpm: number;
+    /**
+     * Engine: the limiter. No torque at or above it.
+     * @since 0.80.0
+     */
+    maxRpm: number;
+    /**
+     * Engine: rotational inertia of the engine and flywheel, kg m^2. Less revs faster.
+     * @since 0.80.0
+     */
+    engineInertia: number;
+    /**
+     * Engine: the torque it holds back with at maxRpm with the pedal released, Nm; in proportion to rpm below.
+     * @since 0.80.0
+     */
+    engineBraking: number;
+    /**
+     * Gearbox: `automatic` shifts by shiftUpRpm and shiftDownRpm; `manual` engages the gear asked for.
+     * @since 0.80.0
+     */
+    transmission: "automatic" | "manual";
+    /**
+     * Gearbox: the forward ratios from first to top, each smaller than the one before, at most 16. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    gears: any;
+    /**
+     * Gearbox: the ratio of reverse.
+     * @since 0.80.0
+     */
+    reverseRatio: number;
+    /**
+     * Gearbox: the ratio of the final drive, which multiplies every gear.
+     * @since 0.80.0
+     */
+    finalDrive: number;
+    /**
+     * Gearbox (automatic): shift up above this engine speed.
+     * @since 0.80.0
+     */
+    shiftUpRpm: number;
+    /**
+     * Gearbox (automatic): shift down below this engine speed.
+     * @since 0.80.0
+     */
+    shiftDownRpm: number;
+    /**
+     * Gearbox: seconds a gear change takes, with no drive meanwhile.
+     * @since 0.80.0
+     */
+    shiftTime: number;
+    /**
+     * Gearbox (automatic): holding the brake at a standstill engages reverse, where the brake pedal drives and the throttle brakes; the throttle at a standstill goes back to drive.
+     * @since 0.80.0
+     */
+    autoReverse: boolean;
+    /**
+     * Gearbox: the most torque the clutch passes before it slips, Nm. Keep it above the engine's peak.
+     * @since 0.80.0
+     */
+    clutchTorque: number;
+    /**
+     * Drive: which wheels the engine turns, unless a Wheel says otherwise. `front`: the front axle; `rear`: every other axle; `all`: all of them.
+     * @since 0.80.0
+     */
+    drive: "front" | "rear" | "all";
+    /**
+     * Drive (all): the share of the torque that goes to the front axle, 0..1; the other axles split the rest.
+     * @since 0.80.0
+     */
+    frontShare: number;
+    /**
+     * Drive: the differential of the front axle. `open`: both wheels get the same torque, so one can spin alone; `limitedSlip`: moves torque to the slower wheel up to its preload and lock; `locked`: both wheels turn alike.
+     * @since 0.80.0
+     */
+    frontDifferential: "open" | "limitedSlip" | "locked";
+    /**
+     * Drive: the torque a front limitedSlip moves even with no throttle, Nm.
+     * @since 0.80.0
+     */
+    frontDiffPreload: number;
+    /**
+     * Drive: the share of the axle's torque a front limitedSlip can move on top of the preload, 0..1.
+     * @since 0.80.0
+     */
+    frontDiffLock: number;
+    /**
+     * Drive: the differential of every axle behind the front one; as frontDifferential.
+     * @since 0.80.0
+     */
+    rearDifferential: "open" | "limitedSlip" | "locked";
+    /**
+     * Drive: the torque a rear limitedSlip moves even with no throttle, Nm.
+     * @since 0.80.0
+     */
+    rearDiffPreload: number;
+    /**
+     * Drive: the share of the axle's torque a rear limitedSlip can move on top of the preload, 0..1.
+     * @since 0.80.0
+     */
+    rearDiffLock: number;
+    /**
+     * Steering: the most the steered wheels turn standing, degrees.
+     * @since 0.80.0
+     */
+    maxSteerAngle: number;
+    /**
+     * Steering: the most they turn at steerFadeSpeed and above, degrees; in between the limit is linear in the speed.
+     * @since 0.80.0
+     */
+    highSpeedSteerAngle: number;
+    /**
+     * Steering: the speed at which the limit reaches highSpeedSteerAngle, m/s. 0 = always that one.
+     * @since 0.80.0
+     */
+    steerFadeSpeed: number;
+    /**
+     * Steering: how fast the wheels turn towards what is asked, degrees/s.
+     * @since 0.80.0
+     */
+    steerRate: number;
+    /**
+     * Steering: 0 turns both wheels of an axle alike, 1 turns the inner one more so both roll about one centre.
+     * @since 0.80.0
+     */
+    ackermann: number;
+    /**
+     * Air: drag coefficient times frontal area, m^2. A car is about 0.6 to 0.8.
+     * @since 0.80.0
+     */
+    dragArea: number;
+    /**
+     * Air: lift coefficient times area pressing down, m^2. 0 = no downforce.
+     * @since 0.80.0
+     */
+    downforceArea: number;
+    /**
+     * Air: the share of the downforce on the front, 0..1.
+     * @since 0.80.0
+     */
+    downforceBalance: number;
+    /**
+     * Balance (wheels all on the centre line, a motorbike): what holds it up standing still. `auto`: it stays upright. `rider`: a foot down, upright until something tilts it past 20 degrees. `none`: nothing, it falls over below walking pace. Rolling, all three balance the same.
+     * @since 0.80.0
+     */
+    stand: "auto" | "rider" | "none";
+    /**
+     * Balance: the most it leans in a turn, degrees. At speed the steering turns no more than this lean can hold.
+     * @since 0.80.0
+     */
+    maxLean: number;
+    /**
+     * Balance: how fast the lean it aims for changes, degrees/s.
+     * @since 0.80.0
+     */
+    leanRate: number;
+    /**
+     * Balance: tilted more than this it is not held up any more and falls, degrees. 0 = nothing balances it, and the steering is that of a car.
+     * @since 0.80.0
+     */
+    fallAngle: number;
+    /**
+     * Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.
+     * @since 0.80.0
+     */
+    pitchAssist: number;
+    /**
+     * Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the handbrake holds that wheel.
+     * @since 0.80.0
+     */
+    abs: number;
+    /**
+     * Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground plus, at 1, the slip of the tyre's most grip; less allows more spin.
+     * @since 0.80.0
+     */
+    tractionControl: number;
+    /**
+     * Aids: stability control, 0 off to 1 full. Going forwards it brakes one wheel and cuts the engine when the vehicle turns faster or slower than its steering asks. Not on a vehicle without an engine (a trailer) or with its wheels in line (a bike).
+     * @since 0.80.0
+     */
+    stability: number;
+    /**
+     * Aids: 0 off to 1 full. Turns the steered wheels no further than the tyres can use at the speed, and steers into a slide. Not on a vehicle with its wheels in line, which narrows its own steering.
+     * @since 0.80.0
+     */
+    steerAssist: number;
+    /**
+     * Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same way.
+     * @since 0.80.0
+     */
+    airControl: number;
+    /**
+     * Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). 0 = at once. A value in between (a stick) is taken as it is.
+     * @since 0.80.0
+     */
+    steerRise: number;
+    /**
+     * Keys: how fast `steerInput` returns when `steer` goes back to exactly 0 or changes side, per second; 0 = at once.
+     * @since 0.80.0
+     */
+    steerFall: number;
+    /**
+     * Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the model was taken apart). The simulation does not read it; {} on a vehicle made by hand. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    setup: any;
+    /**
+     * State: engine speed, revolutions per minute. Read-only.
+     * @since 0.80.0
+     */
+    readonly rpm: number;
+    /**
+     * State: the gear engaged, -1 reverse, 0 neutral. Read-only.
+     * @since 0.80.0
+     */
+    readonly currentGear: number;
+    /**
+     * State: the gear a change in progress is going to. Read-only.
+     * @since 0.80.0
+     */
+    readonly targetGear: number;
+    /**
+     * State: seconds left of a gear change, 0 = none. Read-only.
+     * @since 0.80.0
+     */
+    readonly shiftTimer: number;
+    /**
+     * State: how much the clutch takes up, 0 out to 1 in. Read-only.
+     * @since 0.80.0
+     */
+    readonly clutchEngagement: number;
+    /**
+     * State: speed along the vehicle's forward axis, m/s; negative backwards. Read-only.
+     * @since 0.80.0
+     */
+    readonly speed: number;
+    /**
+     * State: the angle of the steering at the middle of the front axle, degrees, positive to the right. Read-only.
+     * @since 0.80.0
+     */
+    readonly steeringAngle: number;
+    /**
+     * State: seconds since a wheel last touched the ground, 0 on the ground. Read-only.
+     * @since 0.80.0
+     */
+    readonly airTime: number;
+    /**
+     * State: seconds the vehicle has been lying on its side or roof, nearly still; 0 upright. Read-only.
+     * @since 0.80.0
+     */
+    readonly upsetTime: number;
+    /**
+     * State: the lean a balanced vehicle aims for, degrees, positive to the right. Read-only.
+     * @since 0.80.0
+     */
+    readonly leanTarget: number;
+    /**
+     * State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home. Read-only.
+     * @since 0.80.0
+     */
+    readonly couplingGap: number;
+    /**
+     * State: the steer input that turns the wheels: `steer` after steerRise and steerFall, -1 to 1. Read-only.
+     * @since 0.80.0
+     */
+    readonly steerInput: number;
+    /**
+     * State: the anti-lock brakes let off a brake in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly absActive: boolean;
+    /**
+     * State: traction control held back a wheel's spin in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly tractionActive: boolean;
+    /**
+     * State: stability control braked a wheel in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly stabilityActive: boolean;
+    /**
+     * State: the steering aid turned the wheels other than asked in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly steerAssistActive: boolean;
+  }
+  /**
+   * One wheel of a Vehicle, on a child entity (at any depth) placed where the wheel's centre is with the car standing still. It holds the suspension, the brakes, whether it steers or drives and the tyre; `visual` is the model that shows it. The simulation writes back the wheel's speed, compression, load, slip and the surface under it. The axle, the side and, on `auto`, the roles follow from where the wheels are. docs/VEHICLES.md.
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface WheelComponent {
+    /**
+     * The entity that shows this wheel, moved and turned with it; not the wheel or the vehicle. None = nothing is moved.
+     * @since 0.80.0
+     */
+    get visual(): Entity | null;
+    set visual(value: EntityLike);
+    /**
+     * Radius of the tyre, m.
+     * @since 0.80.0
+     */
+    radius: number;
+    /**
+     * Width of the tyre, m.
+     * @since 0.80.0
+     */
+    width: number;
+    /**
+     * Rotational inertia of the wheel about its axle, kg m^2.
+     * @since 0.80.0
+     */
+    inertia: number;
+    /**
+     * How the ground is found: `ray` from the hub straight down, cheap; `sphere` of the wheel's radius, which rides over edges and steps smoothly.
+     * @since 0.80.0
+     */
+    cast: "ray" | "sphere";
+    /**
+     * Suspension: from fully extended to fully compressed, m.
+     * @since 0.80.0
+     */
+    suspensionTravel: number;
+    /**
+     * Suspension: how fast the body bounces on it, Hz: 1.2 soft, 1.6 a road car, 3 and up a race car. It sets the spring from the weight the wheel carries, and the sag standing still is 9.81 / (2 pi f)^2 m.
+     * @since 0.80.0
+     */
+    suspensionFrequency: number;
+    /**
+     * Suspension: damping while compressing, as a share of critical damping.
+     * @since 0.80.0
+     */
+    bumpDamping: number;
+    /**
+     * Suspension: damping while extending, as a share of critical damping.
+     * @since 0.80.0
+     */
+    reboundDamping: number;
+    /**
+     * Suspension: the last metres of the travel, where a bump stop five times as stiff presses too.
+     * @since 0.80.0
+     */
+    bumpStop: number;
+    /**
+     * Suspension: the anti-roll bar between the wheels of the axle, N per m of difference in compression.
+     * @since 0.80.0
+     */
+    antiRoll: number;
+    /**
+     * Brakes: torque at full brake pedal, Nm.
+     * @since 0.80.0
+     */
+    brakeTorque: number;
+    /**
+     * Brakes: torque at full handbrake, Nm, on a wheel the handbrake holds.
+     * @since 0.80.0
+     */
+    handbrakeTorque: number;
+    /**
+     * Axle number, 0 the front one. -1 = from the position: wheels within 0.3 m along the vehicle are one axle.
+     * @since 0.80.0
+     */
+    axle: number;
+    /**
+     * Whether it steers. `auto`: the front axle does. A steered wheel behind the others turns the opposite way.
+     * @since 0.80.0
+     */
+    steered: "auto" | "yes" | "no";
+    /**
+     * Whether the engine turns it. `auto`: as Vehicle.drive says.
+     * @since 0.80.0
+     */
+    driven: "auto" | "yes" | "no";
+    /**
+     * Whether the handbrake holds it. `auto`: every axle but the front one.
+     * @since 0.80.0
+     */
+    handbrake: "auto" | "yes" | "no";
+    /**
+     * Toe, degrees: positive points the front of the wheel towards the middle of the car (toe-in).
+     * @since 0.80.0
+     */
+    toe: number;
+    /**
+     * Tyre preset: road, sport, race, offroad, truck, kart, drift or motorbike.
+     * @since 0.80.0
+     */
+    tyre: string;
+    /**
+     * Replaces parts of the preset: {"longitudinal": [[slip ratio, friction], ...], "lateral": [[slip angle in degrees, friction], ...], "loadSensitivity": 0..1, "looseGrip": 0..3}. The curves start at [0, 0] and hold their last value. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    tyreCurve: any;
+    /**
+     * Times the friction of the tyre: above 1 grips more.
+     * @since 0.80.0
+     */
+    tyreGrip: number;
+    /**
+     * false: the wheel is off (lost or raised): it carries nothing, drives nothing and brakes nothing.
+     * @since 0.80.0
+     */
+    enabled: boolean;
+    /**
+     * State: spin of the wheel, rad/s, positive rolling forwards. Read-only.
+     * @since 0.80.0
+     */
+    readonly angularSpeed: number;
+    /**
+     * State: how far round the wheel has turned, degrees 0..360. Read-only.
+     * @since 0.80.0
+     */
+    readonly spinAngle: number;
+    /**
+     * State: compression of the suspension from fully extended, m. Read-only.
+     * @since 0.80.0
+     */
+    readonly compression: number;
+    /**
+     * State: the force pressing the tyre on the ground, N. Read-only.
+     * @since 0.80.0
+     */
+    readonly load: number;
+    /**
+     * State: longitudinal slip: 0 rolling freely, positive spinning, -1 locked going forwards. Read-only.
+     * @since 0.80.0
+     */
+    readonly slipRatio: number;
+    /**
+     * State: the angle between where the wheel points and where it goes, degrees, positive sliding right. Read-only.
+     * @since 0.80.0
+     */
+    readonly slipAngle: number;
+    /**
+     * State: the angle this wheel is turned, degrees, positive to the right, toe included. Read-only.
+     * @since 0.80.0
+     */
+    readonly steeringAngle: number;
+    /**
+     * State: the tyre touches something. Read-only.
+     * @since 0.80.0
+     */
+    readonly grounded: boolean;
+    /**
+     * State: the name of the surface under the tyre; empty in the air. Read-only.
+     * @since 0.80.0
+     */
+    readonly surface: string;
+    /**
+     * State: what the ground last under the tyre multiplies its friction by (surface, weather and tyre). Read-only.
+     * @since 0.80.0
+     */
+    readonly surfaceGrip: number;
+    /**
+     * State: the rolling resistance of the ground last under the tyre. Read-only.
+     * @since 0.80.0
+     */
+    readonly surfaceRolling: number;
+    /**
+     * State: metres of water over the bottom of the tyre; 0 when dry. Read-only.
+     * @since 0.80.0
+     */
+    readonly waterDepth: number;
+  }
+  /**
+   * Skid marks, dust, sound and rumble of a Vehicle, on the same entity. Presentation only: it never changes how the vehicle drives. Without it a vehicle has marks, dust and rumble, and no sound (vehicle.create adds one with sounds of its own). docs/VEHICLES.md, "Feel".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface VehicleEffectsComponent {
+    /**
+     * The wheels leave marks: when they slide, and always on loose ground (dirt, sand, snow). Only on what does not move.
+     * @since 0.80.0
+     */
+    skidMarks: boolean;
+    /**
+     * Seconds a mark lasts; it fades over the last third. 0 = until the scene's skidMarkPoints takes it.
+     * @since 0.80.0
+     */
+    markSeconds: number;
+    /**
+     * The wheels throw dust, snow or water, by the surface's dust and dustColor and the water on it.
+     * @since 0.80.0
+     */
+    dust: boolean;
+    /**
+     * Times the particles of the dust; 1 = normal.
+     * @since 0.80.0
+     */
+    dustAmount: number;
+    /**
+     * Shake the gamepad on wheel slip, kerbs and hard landings, when the vehicle reads a player's inputActions.
+     * @since 0.80.0
+     */
+    rumble: boolean;
+    /**
+     * Times the strength of the rumble, 0..1.
+     * @since 0.80.0
+     */
+    rumbleStrength: number;
+    /**
+     * Times the volume of every sound below, 0..1.
+     * @since 0.80.0
+     */
+    volume: number;
+    /**
+     * The engine: 1 to 4 loops, each {"clip": "assets/x.wav", "rpm": 3000} where rpm is the engine speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    engineLoops: any;
+    /**
+     * Loop heard while a tyre slides on hard ground.
+     * @since 0.80.0
+     */
+    squealSound: string;
+    /**
+     * Loop heard while the wheels roll on loose ground.
+     * @since 0.80.0
+     */
+    gravelSound: string;
+    /**
+     * Loop that grows with speed, from 15 m/s.
+     * @since 0.80.0
+     */
+    windSound: string;
+    /**
+     * Played at each gear change.
+     * @since 0.80.0
+     */
+    gearSound: string;
+    /**
+     * Played at a hard landing.
+     * @since 0.80.0
+     */
+    impactSound: string;
+  }
+  /**
+   * A 3D camera that follows `target`: put it on the entity that has the Camera (with no parent is simplest). It keeps `offset` from the target on springs, looks ahead by speed, widens the fov by speed and comes closer instead of passing through colliders. Updated in the fixed step and drawn interpolated like its target, so move the target from physics or fixedUpdate. It writes this entity's Transform and Camera.fov. docs/VEHICLES_CAMERA.md.
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface FollowCameraComponent {
+    /**
+     * The entity to follow (its id). Empty = the camera stays. Another one puts the camera in place at once, without springs.
+     * @since 0.80.0
+     */
+    get target(): Entity | null;
+    set target(value: EntityLike);
+    /**
+     * chase: behind the target, turning with it. orbit: at `yaw` and `pitch` in world space, which inputActions and scripts change. fixed: the offset in world axes, never turning.
+     * @since 0.80.0
+     */
+    mode: "chase" | "orbit" | "fixed";
+    /**
+     * Where the camera sits from the target, metres: [right, up, back] in the target's heading (chase), in the orbit's (orbit) or in world x, y, z (fixed).
+     * @since 0.80.0
+     */
+    get offset(): Vec3;
+    set offset(value: Vec3Like);
+    /**
+     * The point looked at, from the target, in world axes.
+     * @since 0.80.0
+     */
+    get lookOffset(): Vec3;
+    set lookOffset(value: Vec3Like);
+    /**
+     * Seconds of the spring that lets the target pull ahead when it speeds up, brakes or turns sharply (at a steady speed the camera never trails); 0 = rigid.
+     * @since 0.80.0
+     */
+    smoothing: number;
+    /**
+     * Seconds the camera takes to turn behind the target; 0 = at once.
+     * @since 0.80.0
+     */
+    turnSmoothing: number;
+    /**
+     * The same spring for the height, which hides bumps; 0 = rigid.
+     * @since 0.80.0
+     */
+    heightSmoothing: number;
+    /**
+     * Looks at where the target will be in this many seconds (horizontal).
+     * @since 0.80.0
+     */
+    lookAhead: number;
+    /**
+     * The most it looks ahead, metres.
+     * @since 0.80.0
+     */
+    maxLookAhead: number;
+    /**
+     * Degrees added to the Camera's fov at speedFovAt; 0 = none.
+     * @since 0.80.0
+     */
+    speedFov: number;
+    /**
+     * The target speed, m/s, at which the whole speedFov is added.
+     * @since 0.80.0
+     */
+    speedFovAt: number;
+    /**
+     * Chase: also tilt with the target (a plane). Off: stays level.
+     * @since 0.80.0
+     */
+    followPitch: boolean;
+    /**
+     * Chase: 0 looks where the target points, 1 where it moves (a drifting car or boat); between, a blend. Below 2 m/s the target's own direction counts.
+     * @since 0.80.0
+     */
+    velocityHeading: number;
+    /**
+     * Degrees the camera is turned round the target: added to chase, all of orbit.
+     * @since 0.80.0
+     */
+    yaw: number;
+    /**
+     * Orbit: degrees the camera looks down (positive is from above), -80..80.
+     * @since 0.80.0
+     */
+    pitch: number;
+    /**
+     * Orbit: actions that turn it, e.g. {"left": "lookLeft", "right": "lookRight", "up": "lookUp", "down": "lookDown"}, and "player" (0..3) for that player's device. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    inputActions: any;
+    /**
+     * Degrees per second an action fully pressed turns the orbit.
+     * @since 0.80.0
+     */
+    orbitSpeed: number;
+    /**
+     * Sphere cast from the look point to the camera and come closer when something is in the way.
+     * @since 0.80.0
+     */
+    avoidObstacles: boolean;
+    /**
+     * Radius of that sphere, metres: how far it stays from walls.
+     * @since 0.80.0
+     */
+    radius: number;
+    /**
+     * Physics layers the cast hits (bit mask); -1 = all.
+     * @since 0.80.0
+     */
+    collisionMask: number;
+    /**
+     * Seconds it takes to move back out once the way is clear.
+     * @since 0.80.0
+     */
+    returnSmoothing: number;
+    /**
+     * State: whether it is following; the first step puts it in place without springs. Read-only.
+     * @since 0.80.0
+     */
+    readonly started: boolean;
+    /**
+     * State: the target of the step before. Read-only.
+     * @since 0.80.0
+     */
+    readonly followed: Entity | null;
+    /**
+     * State: how far the followed point trails the target. Read-only.
+     * @since 0.80.0
+     */
+    readonly arm: Vec3;
+    /**
+     * State: of arm's spring. Read-only.
+     * @since 0.80.0
+     */
+    readonly armSpeed: Vec3;
+    /**
+     * State: heading, pitch and obstacle distance. Read-only.
+     * @since 0.80.0
+     */
+    readonly angles: Vec3;
+    /**
+     * State: of the angles' springs. Read-only.
+     * @since 0.80.0
+     */
+    readonly angleSpeed: Vec3;
+    /**
+     * State: the smoothed look-ahead. Read-only.
+     * @since 0.80.0
+     */
+    readonly lead: Vec3;
+    /**
+     * State: of lead's spring. Read-only.
+     * @since 0.80.0
+     */
+    readonly leadSpeed: Vec3;
+    /**
+     * State: the target's position a step before. Read-only.
+     * @since 0.80.0
+     */
+    readonly lastTarget: Vec3;
+    /**
+     * State: the target's velocity, m/s. Read-only.
+     * @since 0.80.0
+     */
+    readonly velocity: Vec3;
+    /**
+     * State: the Camera's own fov, read at the first step. Read-only.
+     * @since 0.80.0
+     */
+    readonly baseFov: number;
+  }
+  /**
+   * A propeller, water jet or fan: it pushes the RigidBody3D on its entity or above it, at the point where the entity is and along the entity's -Z (turned by `pitch` and `yaw`), and can carry a rudder blade there. In water it pushes only while it is under the surface and fades as it comes out. A Vehicle above it drives it with its pedals. docs/VEHICLES.md, "Boats".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface PropellerComponent {
+    /**
+     * What it pushes in. `water`: a boat's propeller or jet, nothing out of the water; `air`: an aircraft's or hovercraft's, nothing under water; `any`: a rocket, the same everywhere.
+     * @since 0.80.0
+     */
+    medium: "water" | "air" | "any";
+    /**
+     * What sets how hard it works. `vehicle`: the Vehicle above (throttle ahead, brake astern, gear -1 turns the throttle astern, gear 0 none); with no Vehicle, its own `throttle`. `own`: always its own `throttle` (a hovercraft's lift fan). `throttle`: the Vehicle's throttle alone, so the brake only brakes its wheels and the gear is not read (an aeroplane).
+     * @since 0.80.0
+     */
+    control: "vehicle" | "own" | "throttle";
+    /**
+     * Input: -1 full astern to 1 full ahead, for `control` own or with no Vehicle above.
+     * @since 0.80.0
+     */
+    throttle: number;
+    /**
+     * Newtons at full throttle. 0 = no engine: a rudder alone.
+     * @since 0.80.0
+     */
+    maxThrust: number;
+    /**
+     * Share of maxThrust it gives astern, 0..1.
+     * @since 0.80.0
+     */
+    reverse: number;
+    /**
+     * Seconds from idle to full throttle. 0 = at once.
+     * @since 0.80.0
+     */
+    spoolTime: number;
+    /**
+     * Speed through the water or air, m/s, at which it stops pushing; the thrust falls in a straight line up to it. 0 = the same thrust at every speed.
+     * @since 0.80.0
+     */
+    zeroThrustSpeed: number;
+    /**
+     * Degrees the thrust is tilted up from the entity's -Z.
+     * @since 0.80.0
+     */
+    pitch: number;
+    /**
+     * Degrees the thrust is turned to the right from the entity's -Z.
+     * @since 0.80.0
+     */
+    yaw: number;
+    /**
+     * Radius of the disc or nozzle, m: how it fades as it comes out of the water, and how fast its wash is.
+     * @since 0.80.0
+     */
+    radius: number;
+    /**
+     * Degrees the thrust turns at full Vehicle.steer (an outboard, a jet's nozzle). 0 = a fixed shaft.
+     * @since 0.80.0
+     */
+    steerAngle: number;
+    /**
+     * Square metres of a rudder blade behind it, which feels the boat's speed and, ahead, the wash. 0 = none.
+     * @since 0.80.0
+     */
+    rudderArea: number;
+    /**
+     * Degrees the rudder turns at full Vehicle.steer.
+     * @since 0.80.0
+     */
+    rudderAngle: number;
+    /**
+     * State: the throttle delivered after spoolTime, -1..1. Read-only.
+     * @since 0.80.0
+     */
+    readonly power: number;
+    /**
+     * State: newtons it pushed with in the last step, negative astern. Read-only.
+     * @since 0.80.0
+     */
+    readonly thrust: number;
+    /**
+     * State: share of the disc under water, 0..1. Read-only.
+     * @since 0.80.0
+     */
+    readonly immersion: number;
+  }
+  /**
+   * A sail: the scene's wind (SceneSettings.wind) pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at the middle of the cloth). The boom swings to leeward as far as the sheet lets it. Sailing into the wind needs a keel: Buoyancy.hullDrag high to the side. docs/VEHICLES.md, "Boats".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface SailComponent {
+    /**
+     * Square metres of cloth.
+     * @since 0.80.0
+     */
+    area: number;
+    /**
+     * Degrees from the middle the boom reaches with the sheet let out.
+     * @since 0.80.0
+     */
+    maxBoomAngle: number;
+    /**
+     * Input: 0 hauled in (the boom swings 5 degrees) to 1 let out (maxBoomAngle).
+     * @since 0.80.0
+     */
+    sheet: number;
+    /**
+     * true: the sheet is set for the wind every step and `sheet` is not read.
+     * @since 0.80.0
+     */
+    autoTrim: boolean;
+    /**
+     * State: degrees the boom is out, positive to the right. Read-only.
+     * @since 0.80.0
+     */
+    readonly boomAngle: number;
+    /**
+     * State: newtons the wind pushed with in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly force: number;
+  }
+  /**
+   * Makes the Vehicle on this entity a tracked one (a tank, an excavator): the Wheel children of each side turn as one under a track, none of them steers, and the vehicle turns by the difference of the two speeds, on the spot too. Engine, gearbox, suspension and brakes are those of Vehicle and Wheel; differentials, Wheel.steered and the stability, traction and ABS aids do not apply. docs/VEHICLES.md, "Tracked vehicles".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface TracksComponent {
+    /**
+     * `difference`: one side is driven faster than the other, so it pivots standing still. `brake`: going, the inner side is braked; standing still it pivots all the same.
+     * @since 0.80.0
+     */
+    steering: "difference" | "brake";
+    /**
+     * Degrees a second it yaws at full Vehicle.steer; at speed less, so that the turn pulls at most 5 m/s^2.
+     * @since 0.80.0
+     */
+    turnRate: number;
+    /**
+     * The most torque, Nm, the steering moves from one side to the other. 0 = the weight times the radius of a wheel.
+     * @since 0.80.0
+     */
+    steerTorque: number;
+    /**
+     * Factor on the sideways grip of the wheels' tyres while going straight: how hard it is to push sideways.
+     * @since 0.80.0
+     */
+    lateralGrip: number;
+    /**
+     * Share of lateralGrip left at full steer: the tracks scrub sideways. Lower turns more freely.
+     * @since 0.80.0
+     */
+    turnGrip: number;
+    /**
+     * true: standing with no pedal and no steer it brakes itself, so it stays parked on a slope.
+     * @since 0.80.0
+     */
+    hold: boolean;
+    /**
+     * Draw a track over the wheels of each side while the game runs. It follows the suspension and runs at the wheels' speed; it is not saved and no entity.
+     * @since 0.80.0
+     */
+    draw: boolean;
+    /**
+     * Width of the drawn track, m. 0 = that of the wheels.
+     * @since 0.80.0
+     */
+    width: number;
+    /**
+     * Length of one link, m: how often the pattern repeats.
+     * @since 0.80.0
+     */
+    linkLength: number;
+    /**
+     * Thickness of the drawn track, m.
+     * @since 0.80.0
+     */
+    thickness: number;
+    /**
+     * Colour of the drawn links (a texture band or a linkMesh keeps its own).
+     * @since 0.80.0
+     */
+    get color(): Color;
+    set color(value: ColorLike);
+    /**
+     * A band with this texture, repeating once a link along it, instead of separate links. (asset path: texture)
+     * @since 0.80.0
+     */
+    texture: string;
+    /**
+     * One link, drawn once every linkLength: .glb/.gltf or a built-in shape, in metres, its +Y out of the track and its Z along it. Empty = links made by the engine. (asset path: mesh)
+     * @since 0.80.0
+     */
+    linkMesh: string;
+  }
+  /**
+   * The air cushion of a hovercraft, on the entity with a dynamic RigidBody3D: it carries the body `height` over ground and water (waves too), leaks on steep ground and over edges, and slides with little friction. Propeller children with medium "air" push it (rudderArea steers); with a Vehicle of kind "hovercraft" they follow its pedals. docs/VEHICLES.md, "Hovercraft".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface HoverCushionComponent {
+    /**
+     * Input: the lift fan, 0 off (it settles on its hull) to 1.
+     * @since 0.80.0
+     */
+    lift: number;
+    /**
+     * Metres between the bottom of the cushion and what is under it at rest with lift 1: the skirt.
+     * @since 0.80.0
+     */
+    height: number;
+    /**
+     * Width and length of the cushion, m. 0 = the footprint of the Collider3D.
+     * @since 0.80.0
+     */
+    get size(): Vec2;
+    set size(value: Vec2Like);
+    /**
+     * The middle of the cushion's bottom from the middle of the Collider3D's bottom face, m in the entity's axes.
+     * @since 0.80.0
+     */
+    get offset(): Vec3;
+    set offset(value: Vec3Like);
+    /**
+     * Damping ratio of the bounce: 0 bounces for ever, 1 settles at once.
+     * @since 0.80.0
+     */
+    damping: number;
+    /**
+     * Degrees of ground it still holds its air over; from 1.5 times that it holds none.
+     * @since 0.80.0
+     */
+    maxSlope: number;
+    /**
+     * Seconds the cushion takes to fill. 0 = at once.
+     * @since 0.80.0
+     */
+    spinUp: number;
+    /**
+     * Share of its sideways speed it loses a second.
+     * @since 0.80.0
+     */
+    sideDrag: number;
+    /**
+     * Share of its turning it loses a second.
+     * @since 0.80.0
+     */
+    yawDamping: number;
+    /**
+     * State: how full the cushion is, 0..1. Read-only.
+     * @since 0.80.0
+     */
+    readonly inflation: number;
+    /**
+     * State: mean metres under the cushion's points in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly gap: number;
+    /**
+     * State: most of the cushion is over water. Read-only.
+     * @since 0.80.0
+     */
+    readonly overWater: boolean;
+  }
+  /**
+   * A wing, tailplane or fin: the air pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at a quarter of the chord). Its leading edge is the entity's -Z and it lifts along its +Y: turn a fin 90 degrees about Z, pitch a wing to give it incidence, roll it for dihedral. docs/VEHICLES.md, "Aircraft".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface AeroSurfaceComponent {
+    /**
+     * Square metres of this surface.
+     * @since 0.80.0
+     */
+    area: number;
+    /**
+     * Metres from the leading to the trailing edge.
+     * @since 0.80.0
+     */
+    chord: number;
+    /**
+     * Span squared over area of the whole wing this is part of. 0 = area / chord^2.
+     * @since 0.80.0
+     */
+    aspectRatio: number;
+    /**
+     * How close its induced drag is to the best a wing can do (1).
+     * @since 0.80.0
+     */
+    efficiency: number;
+    /**
+     * Angle of attack, degrees, at which it gives no lift: negative for a cambered wing.
+     * @since 0.80.0
+     */
+    zeroLiftAngle: number;
+    /**
+     * Degrees from zeroLiftAngle at which it gives the most lift; past it the flow breaks away. A flap put down on the side the flow comes from adds to it, and so to the most it can lift.
+     * @since 0.80.0
+     */
+    stallAngle: number;
+    /**
+     * Drag coefficient at zero lift, on its area.
+     * @since 0.80.0
+     */
+    drag: number;
+    /**
+     * The control that moves its flap: the Aircraft's pitch, roll or flaps, or yaw (Vehicle.steer). Which way it moves follows from where the surface is against the centre of mass.
+     * @since 0.80.0
+     */
+    control: "none" | "pitch" | "roll" | "yaw" | "flaps";
+    /**
+     * Degrees the flap turns at full control.
+     * @since 0.80.0
+     */
+    deflection: number;
+    /**
+     * Degrees of angle of attack that one degree of flap is worth: the share of the chord it is, about (0.4), or 1 for a surface that turns whole.
+     * @since 0.80.0
+     */
+    effect: number;
+    /**
+     * State: degrees of angle of attack in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly angleOfAttack: number;
+    /**
+     * State: newtons of lift in the last step, negative downwards. Read-only.
+     * @since 0.80.0
+     */
+    readonly lift: number;
+    /**
+     * State: newtons of drag in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly dragForce: number;
+    /**
+     * State: degrees the flap is at, positive adding lift. Read-only.
+     * @since 0.80.0
+     */
+    readonly controlAngle: number;
+    /**
+     * State: the angle of attack is past the stall (stallAngle, more with a flap down). Read-only.
+     * @since 0.80.0
+     */
+    readonly stalled: boolean;
+  }
+  /**
+   * A rotor of a helicopter or a drone: it pushes the RigidBody3D above it along the entity's +Y, at the point where the entity is. Three or more main rotors are flown by giving each its share of thrust (a drone); one or two by tilting it (cyclic). A tail rotor (role tail, turned on its side) holds the nose. docs/VEHICLES.md, "Aircraft".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface RotorComponent {
+    /**
+     * What it does: `main` lifts, `tail` holds the nose.
+     * @since 0.80.0
+     */
+    role: "main" | "tail";
+    /**
+     * Radius of the disc, m: how near the ground it feels ground effect.
+     * @since 0.80.0
+     */
+    radius: number;
+    /**
+     * Newtons at full collective and full speed, near the ground at sea level.
+     * @since 0.80.0
+     */
+    maxThrust: number;
+    /**
+     * The way it turns seen from above its axis: its drag turns the body the other way.
+     * @since 0.80.0
+     */
+    spin: "ccw" | "cw";
+    /**
+     * Nm of torque on the body per newton of thrust.
+     * @since 0.80.0
+     */
+    torqueRatio: number;
+    /**
+     * Degrees the thrust tilts at full pitch or roll (one or two rotors).
+     * @since 0.80.0
+     */
+    cyclicAngle: number;
+    /**
+     * Nm the hub turns the body with at full pitch or roll and full speed (one or two rotors).
+     * @since 0.80.0
+     */
+    hubMoment: number;
+    /**
+     * Nm per rad/s the disc resists the body pitching and rolling, at full speed.
+     * @since 0.80.0
+     */
+    damping: number;
+    /**
+     * Seconds from standing to full speed. 0 = at once.
+     * @since 0.80.0
+     */
+    spoolTime: number;
+    /**
+     * Speed along its axis, m/s, at which climbing takes all its thrust; descending adds up to 30%. 0 = no such loss.
+     * @since 0.80.0
+     */
+    inflowSpeed: number;
+    /**
+     * Share of the extra lift near the ground (at most 30%, within a radius of it). 0 = none.
+     * @since 0.80.0
+     */
+    groundEffect: number;
+    /**
+     * The entity that shows the blades, spun about its own Y from whatever yaw it has. None = nothing moves.
+     * @since 0.80.0
+     */
+    get visual(): Entity | null;
+    set visual(value: EntityLike);
+    /**
+     * State: rotor speed, 0 stopped to 1. Read-only.
+     * @since 0.80.0
+     */
+    readonly speed: number;
+    /**
+     * State: newtons it pushed with in the last step. Read-only.
+     * @since 0.80.0
+     */
+    readonly thrust: number;
+    /**
+     * State: share of maxThrust asked for, -1..1. Read-only.
+     * @since 0.80.0
+     */
+    readonly collective: number;
+    /**
+     * State: degrees it has turned, within one turn. Read-only.
+     * @since 0.80.0
+     */
+    readonly spinAngle: number;
+  }
+  /**
+   * Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. Goes on the entity with the Vehicle and the RigidBody3D, above its AeroSurfaces, Rotors and Propellers. Vehicle.steer is the rudder (and the nose wheel), Vehicle.throttle the throttle of the Propellers (control throttle) and, without aid, the collective of the rotors. docs/VEHICLES.md, "Aircraft".
+   * 
+   * Category: 3D
+   * @since 0.80.0
+   */
+  export interface AircraftComponent {
+    /**
+     * Input: -1 nose down to 1 nose up.
+     * @since 0.80.0
+     */
+    pitch: number;
+    /**
+     * Input: -1 roll left to 1 roll right.
+     * @since 0.80.0
+     */
+    roll: number;
+    /**
+     * Input: 0 flaps in to 1 full flaps.
+     * @since 0.80.0
+     */
+    flaps: number;
+    /**
+     * Input for rotors with aid above 0: -1 descend to 1 climb at climbRate; 0 holds the height.
+     * @since 0.80.0
+     */
+    climb: number;
+    /**
+     * Input: false stops the rotors' engine, and they autorotate.
+     * @since 0.80.0
+     */
+    engine: boolean;
+    /**
+     * true: an aeroplane's nose goes to aimYaw and aimPitch, whatever pitch and roll say.
+     * @since 0.80.0
+     */
+    arcade: boolean;
+    /**
+     * Input for arcade: heading, degrees from -Z, positive to the right.
+     * @since 0.80.0
+     */
+    aimYaw: number;
+    /**
+     * Input for arcade: climb angle, degrees.
+     * @since 0.80.0
+     */
+    aimPitch: number;
+    /**
+     * Names of the project's input actions that fly it, all optional: {"pitchUp", "pitchDown", "rollLeft", "rollRight", "flapsUp", "flapsDown", "climbUp", "climbDown"}, and "player" (0..3). Throttle and rudder are Vehicle.inputActions. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
+     */
+    inputActions: any;
+    /**
+     * Flying aid, 0 raw to 1. An aeroplane: sticks ask a climb angle and a bank, and hands off flies level. Rotors: sticks ask a tilt, hands off hovers, `climb` asks a climb rate.
+     * @since 0.80.0
+     */
+    aid: number;
+    /**
+     * Aeroplane: rudder it adds to keep the nose into the air, 0..1.
+     * @since 0.80.0
+     */
+    coordination: number;
+    /**
+     * Aeroplane: how firmly it keeps the wing below its stall, 0..1.
+     * @since 0.80.0
+     */
+    stallGuard: number;
+    /**
+     * Degrees of bank at full roll with the aid.
+     * @since 0.80.0
+     */
+    maxBank: number;
+    /**
+     * Degrees of climb or dive at full pitch with the aid.
+     * @since 0.80.0
+     */
+    maxClimbAngle: number;
+    /**
+     * Rotors: degrees of tilt at full pitch or roll with the aid.
+     * @since 0.80.0
+     */
+    maxTilt: number;
+    /**
+     * Rotors: m/s at full climb with the aid.
+     * @since 0.80.0
+     */
+    climbRate: number;
+    /**
+     * Rotors: degrees per second at full Vehicle.steer with the aid.
+     * @since 0.80.0
+     */
+    yawRate: number;
+    /**
+     * Aeroplane: m/s around which the aid is tuned; slower it moves the controls more.
+     * @since 0.80.0
+     */
+    cruiseSpeed: number;
+    /**
+     * Drag coefficient times frontal area of the fuselage, m2: the force at the centre of mass is 0.5 x density x this x speed^2. Set Vehicle.dragArea to 0.
+     * @since 0.80.0
+     */
+    dragArea: number;
+    /**
+     * kg/m3 at height 0.
+     * @since 0.80.0
+     */
+    airDensity: number;
+    /**
+     * Metres of height over which the density falls to 37%. 0 = the same at every height.
+     * @since 0.80.0
+     */
+    scaleHeight: number;
+    /**
+     * State: m/s through the air. Read-only.
+     * @since 0.80.0
+     */
+    readonly airspeed: number;
+    /**
+     * State: metres above the world's zero height. Read-only.
+     * @since 0.80.0
+     */
+    readonly altitude: number;
+    /**
+     * State: degrees between the nose and the air, up positive. Read-only.
+     * @since 0.80.0
+     */
+    readonly angleOfAttack: number;
+    /**
+     * State: degrees the air comes from the right of the nose. Read-only.
+     * @since 0.80.0
+     */
+    readonly sideslip: number;
+    /**
+     * State: the height the aid of the rotors holds. Read-only.
+     * @since 0.80.0
+     */
+    readonly holdHeight: number;
+    /**
+     * State: what the aid has added to stay put: elevator for an aeroplane, degrees of tilt for rotors. Read-only.
+     * @since 0.80.0
+     */
+    readonly trim: number;
+    /**
+     * State: degrees of bank the aid of the rotors has added to stay put. Read-only.
+     * @since 0.80.0
+     */
+    readonly trimRoll: number;
+    /**
+     * State: some surface is stalled. Read-only.
+     * @since 0.80.0
+     */
+    readonly stalled: boolean;
+    /**
+     * State: the aid of the rotors is in the air and holds holdHeight. Read-only.
+     * @since 0.80.0
+     */
+    readonly holding: boolean;
   }
   /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
@@ -36511,6 +38533,11 @@ declare module "factoria" {
      * @since 0.46.0
      */
     retro3dColorDither: boolean;
+    /**
+     * Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. 4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, "Feel").
+     * @since 0.80.0
+     */
+    skidMarkPoints: number;
   }
   /**
    * The cells of a Tilemap that one viewer (the player, a scout) has already seen, for fog of war in roguelikes and tactics games. It does not draw anything and does not change the Tilemap: `tilemap.fov` with `memory` set to this entity marks the cells in sight as explored, and a script reads `runs` (or the TileMemory component of the entity) to draw the fog (docs/ai-guide/AI_GUIDE_RECIPES_WORLD.md, "9.18.1 Fog of war"). It saves with the scene as run lengths, so a mostly unexplored or mostly explored map is a few numbers. A memory belongs to one map size: when the Tilemap's width or height no longer match `width` and `height`, the memory counts as empty and the next write starts over.
@@ -36639,6 +38666,17 @@ declare module "factoria" {
     SplineJunction: SplineJunctionComponent;
     Water: WaterComponent;
     Buoyancy: BuoyancyComponent;
+    Vehicle: VehicleComponent;
+    Wheel: WheelComponent;
+    VehicleEffects: VehicleEffectsComponent;
+    FollowCamera: FollowCameraComponent;
+    Propeller: PropellerComponent;
+    Sail: SailComponent;
+    Tracks: TracksComponent;
+    HoverCushion: HoverCushionComponent;
+    AeroSurface: AeroSurfaceComponent;
+    Rotor: RotorComponent;
+    Aircraft: AircraftComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -36693,8 +38731,8 @@ declare module "factoria" {
     Collider2D: { shape?: "box" | "circle" | "capsule"; size?: Vec2Like; radius?: number; offset?: Vec2Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; density?: number; layer?: number; mask?: number; oneWay?: boolean };
     Joint2D: { type?: "revolute" | "distance" | "prismatic" | "weld"; connected?: EntityLike; anchor?: Vec2Like; connectedAnchor?: Vec2Like; axis?: Vec2Like; collideConnected?: boolean; length?: number; enableLimit?: boolean; lowerLimit?: number; upperLimit?: number; enableMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number };
     SoftBody2D: { enabled?: boolean; preset?: "jelly" | "slime" | "balloon" | "tyre"; shape?: "circle" | "box" | "capsule" | "polygon"; radius?: number; size?: Vec2Like; pointCount?: number; points?: Float32Array; stiffness?: number; shapeStiffness?: number; pressure?: number; inflation?: number; damping?: number; plasticity?: number; dentLimit?: number; friction?: number; bounciness?: number; density?: number; gravityScale?: number; linearDamping?: number; fixedRotation?: boolean; allowSleep?: boolean; layer?: number; mask?: number; velocity?: Vec2Like; dents?: Float32Array };
-    RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean; chainDrag?: number };
-    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; noCollideGroup?: string; navObstacle?: boolean; navWalkable?: boolean };
+    RigidBody3D: { type?: "static" | "dynamic" | "kinematic"; mass?: number; gravityScale?: number; linearDamping?: number; velocity?: Vec3Like; angularVelocity?: Vec3Like; rollWithMotion?: boolean; rollingFriction?: number; angularDamping?: number; lockRotation?: boolean; chainDrag?: number; centerOfMass?: Vec3Like; inertiaScale?: Vec3Like };
+    Collider3D: { shape?: "box" | "sphere" | "capsule" | "convex" | "mesh" | "heightfield"; size?: Vec3Like; radius?: number; height?: number; mesh?: string; offset?: Vec3Like; enabled?: boolean; isTrigger?: boolean; friction?: number; restitution?: number; layer?: number; mask?: number; noCollideGroup?: string; surface?: string; navObstacle?: boolean; navWalkable?: boolean };
     Heightfield3D: { rows?: number; columns?: number; cellSize?: Vec2Like; heightScale?: number; heightOffset?: number; heights?: Float32Array; holes?: Uint8Array };
     Joint3D: { type?: "hinge" | "ball" | "fixed" | "slider" | "distance" | "sixDof"; connected?: EntityLike; anchor?: Vec3Like; connectedAnchor?: Vec3Like; autoAnchor?: boolean; axis?: Vec3Like; useLimits?: boolean; lowerLimit?: number; upperLimit?: number; swingLimit?: number; swingLimit2?: number; swingAxis?: Vec3Like; twistLowerLimit?: number; twistUpperLimit?: number; length?: number; enableSpring?: boolean; springHertz?: number; dampingRatio?: number; useMotor?: boolean; motorSpeed?: number; maxMotorTorque?: number; collideConnected?: boolean; damping?: number; reference?: Float32Array; referenceBody?: EntityLike; linearX?: "locked" | "free" | "limited"; linearY?: "locked" | "free" | "limited"; linearZ?: "locked" | "free" | "limited"; angularX?: "locked" | "free" | "limited"; angularY?: "locked" | "free" | "limited"; angularZ?: "locked" | "free" | "limited"; linearLower?: Vec3Like; linearUpper?: Vec3Like; angularLower?: Vec3Like; angularUpper?: Vec3Like; linearMotorSpeed?: Vec3Like; linearMotorForce?: Vec3Like; angularMotorSpeed?: Vec3Like; angularMotorTorque?: Vec3Like; linearSpringHertz?: Vec3Like; linearSpringDamping?: Vec3Like; linearSpringRest?: Vec3Like; angularSpringHertz?: Vec3Like; angularSpringDamping?: Vec3Like; angularSpringRest?: Vec3Like; targetRotation?: Vec3Like; motorHertz?: number; motorDampingRatio?: number; breakForce?: number; breakTorque?: number; broken?: boolean };
     Ragdoll: { state?: "animated" | "ragdoll" | "gettingUp"; rootBone?: string; selfCollision?: boolean; getUpClips?: any; resumeState?: string; autoGetUp?: boolean; settleSpeed?: number; settleTime?: number; blendTime?: number; impulse?: Vec3Like; impulseBone?: string; settled?: boolean; progress?: any; fromPose?: Float32Array; anchor?: Float32Array; power?: number; strengths?: any; balance?: number; physicalFrom?: any; fallImpulse?: number; reactions?: any };
@@ -36746,10 +38784,21 @@ declare module "factoria" {
     SplineMesh: { enabled?: boolean; spline?: EntityLike; kind?: "extrude" | "repeat" | "cable"; profile?: string; profilePoints?: any; closedProfile?: boolean; useWidth?: "auto" | "on" | "off"; referenceWidth?: number; caps?: boolean; flipFaces?: boolean; piece?: string; axis?: "x" | "y" | "z"; repeatMode?: "bend" | "place"; fit?: "stretch" | "keepSize"; spacing?: number; centered?: boolean; seed?: number; jitterSide?: number; jitterUp?: number; jitterYaw?: number; jitterScale?: number; sag?: number; sagIsRatio?: boolean; radius?: number; sides?: number; segments?: number; everyMetres?: number; cableShape?: "catenary" | "parabola"; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; sampling?: "adaptive" | "fixed"; maxStep?: number; maxAngleDeg?: number; step?: number; rangeStart?: number; rangeEnd?: number; collider?: "none" | "mesh" | "pieces" | "segments"; pieceLength?: number; castShadows?: boolean };
     SplineJunction: { enabled?: boolean; arms?: any; cornerRadius?: number; cornerSegments?: number; minTrim?: number; maxGap?: number; material?: string; texture?: string; color?: ColorLike; uScale?: number; vScale?: number; castShadows?: boolean; collider?: boolean };
     Water: { shape?: "plane" | "mesh" | "spline" | "ocean"; size?: Vec2Like; mesh?: string; spline?: EntityLike; widthScale?: number; waveHeight?: number; waveLength?: number; waveDirection?: number; choppiness?: number; waveCount?: number; seed?: number; flowSpeed?: number; windSpeed?: number; windDirection?: number; fetch?: number; swellHeight?: number; swellDirection?: number; swellLength?: number; whitecaps?: number; oceanWaveCount?: number; shallowColor?: ColorLike; deepColor?: ColorLike; absorption?: Vec3Like; clarity?: number; foamColor?: ColorLike; shoreFoamWidth?: number; foamAmount?: number; refraction?: number; reflection?: number; caustics?: number; underwaterColor?: ColorLike; underwaterFogDensity?: number; ripples?: boolean; castShadows?: boolean; receiveShadows?: boolean; sceneWind?: number };
-    Buoyancy: { points?: any; volume?: number; waterDensity?: number; buoyancyScale?: number; linearDrag?: number; angularDrag?: number; flowForce?: number; water?: EntityLike };
+    Buoyancy: { points?: any; volume?: number; waterDensity?: number; buoyancyScale?: number; linearDrag?: number; angularDrag?: number; flowForce?: number; water?: EntityLike; hullDrag?: Vec3Like; planingLift?: number };
+    Vehicle: { kind?: "wheeled" | "boat" | "hovercraft"; throttle?: number; brake?: number; steer?: number; handbrake?: number; clutch?: number; gear?: number; inputActions?: any; torqueCurve?: any; idleRpm?: number; maxRpm?: number; engineInertia?: number; engineBraking?: number; transmission?: "automatic" | "manual"; gears?: any; reverseRatio?: number; finalDrive?: number; shiftUpRpm?: number; shiftDownRpm?: number; shiftTime?: number; autoReverse?: boolean; clutchTorque?: number; drive?: "front" | "rear" | "all"; frontShare?: number; frontDifferential?: "open" | "limitedSlip" | "locked"; frontDiffPreload?: number; frontDiffLock?: number; rearDifferential?: "open" | "limitedSlip" | "locked"; rearDiffPreload?: number; rearDiffLock?: number; maxSteerAngle?: number; highSpeedSteerAngle?: number; steerFadeSpeed?: number; steerRate?: number; ackermann?: number; dragArea?: number; downforceArea?: number; downforceBalance?: number; stand?: "auto" | "rider" | "none"; maxLean?: number; leanRate?: number; fallAngle?: number; pitchAssist?: number; abs?: number; tractionControl?: number; stability?: number; steerAssist?: number; airControl?: number; steerRise?: number; steerFall?: number; setup?: any };
+    Wheel: { visual?: EntityLike; radius?: number; width?: number; inertia?: number; cast?: "ray" | "sphere"; suspensionTravel?: number; suspensionFrequency?: number; bumpDamping?: number; reboundDamping?: number; bumpStop?: number; antiRoll?: number; brakeTorque?: number; handbrakeTorque?: number; axle?: number; steered?: "auto" | "yes" | "no"; driven?: "auto" | "yes" | "no"; handbrake?: "auto" | "yes" | "no"; toe?: number; tyre?: string; tyreCurve?: any; tyreGrip?: number; enabled?: boolean };
+    VehicleEffects: { skidMarks?: boolean; markSeconds?: number; dust?: boolean; dustAmount?: number; rumble?: boolean; rumbleStrength?: number; volume?: number; engineLoops?: any; squealSound?: string; gravelSound?: string; windSound?: string; gearSound?: string; impactSound?: string };
+    FollowCamera: { target?: EntityLike; mode?: "chase" | "orbit" | "fixed"; offset?: Vec3Like; lookOffset?: Vec3Like; smoothing?: number; turnSmoothing?: number; heightSmoothing?: number; lookAhead?: number; maxLookAhead?: number; speedFov?: number; speedFovAt?: number; followPitch?: boolean; velocityHeading?: number; yaw?: number; pitch?: number; inputActions?: any; orbitSpeed?: number; avoidObstacles?: boolean; radius?: number; collisionMask?: number; returnSmoothing?: number };
+    Propeller: { medium?: "water" | "air" | "any"; control?: "vehicle" | "own" | "throttle"; throttle?: number; maxThrust?: number; reverse?: number; spoolTime?: number; zeroThrustSpeed?: number; pitch?: number; yaw?: number; radius?: number; steerAngle?: number; rudderArea?: number; rudderAngle?: number };
+    Sail: { area?: number; maxBoomAngle?: number; sheet?: number; autoTrim?: boolean };
+    Tracks: { steering?: "difference" | "brake"; turnRate?: number; steerTorque?: number; lateralGrip?: number; turnGrip?: number; hold?: boolean; draw?: boolean; width?: number; linkLength?: number; thickness?: number; color?: ColorLike; texture?: string; linkMesh?: string };
+    HoverCushion: { lift?: number; height?: number; size?: Vec2Like; offset?: Vec3Like; damping?: number; maxSlope?: number; spinUp?: number; sideDrag?: number; yawDamping?: number };
+    AeroSurface: { area?: number; chord?: number; aspectRatio?: number; efficiency?: number; zeroLiftAngle?: number; stallAngle?: number; drag?: number; control?: "none" | "pitch" | "roll" | "yaw" | "flaps"; deflection?: number; effect?: number };
+    Rotor: { role?: "main" | "tail"; radius?: number; maxThrust?: number; spin?: "ccw" | "cw"; torqueRatio?: number; cyclicAngle?: number; hubMoment?: number; damping?: number; spoolTime?: number; inflowSpeed?: number; groundEffect?: number; visual?: EntityLike };
+    Aircraft: { pitch?: number; roll?: number; flaps?: number; climb?: number; engine?: boolean; arcade?: boolean; aimYaw?: number; aimPitch?: number; inputActions?: any; aid?: number; coordination?: number; stallGuard?: number; maxBank?: number; maxClimbAngle?: number; maxTilt?: number; climbRate?: number; yawRate?: number; cruiseSpeed?: number; dragArea?: number; airDensity?: number; scaleHeight?: number };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
-    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean };
+    SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };
     TileMemory: { width?: number; height?: number; runs?: Int32Array };
   }
   /**

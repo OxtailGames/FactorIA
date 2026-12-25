@@ -17,6 +17,7 @@
 #include "fa/core/import_limits_json.h"
 #include "fa/core/i18n.h"
 #include "fa/core/strings.h"
+#include "fa/scene/surface.h"
 #include "fa/script/script_budget.h"
 
 namespace fa {
@@ -200,6 +201,10 @@ Json ProjectSettings::to_json() const {
         j["importLimits"] = import_limits_to_json(importLimits);
     else
         j.erase("importLimits");
+    if (!surfaces.empty())
+        j["surfaces"] = surfaces;
+    else
+        j.erase("surfaces");
     Json input = j.contains("input") && j["input"].is_object() ? j["input"] : Json::object();
     input["actions"] = inputActions;
     input["deadzone"] = inputDeadzone;
@@ -836,6 +841,11 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             s.renderBackend = gpu_backend_name(*asked);
         }
     }
+    if (auto it = j.find("surfaces"); it != j.end() && !it->is_null()) {
+        for (const WorldProblem& p : surface_table_problems(*it))
+            if (p.error) return make_error(at(p.pointer) + ": " + p.message, p.hint);
+        s.surfaces = *it;
+    }
     if (auto it = j.find("world"); it != j.end() && !it->is_null()) {
         if (!it->is_object())
             return field_error("/world", "an object like {\"floatingOrigin\": {\"enabled\": true}}", *it);
@@ -1222,6 +1232,58 @@ constexpr const char* kSchemaText =
         "pixelArt": {
           "type": "boolean",
           "description": "Use nearest-neighbour filtering when scaling the final image."
+        }
+      }
+    },
+    "surfaces": {
+      "type": "object",
+      "description": "Ground surfaces a wheel can roll on, by name: changes to the built-ins (asphalt, dirt, grass, sand, gravel, snow, ice and their wet forms, as wetAsphalt) and new ones. Collider3D.surface and a Terrain layer's surface name them (docs/VEHICLES.md, \"Surfaces\").",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "base": {
+            "type": "string",
+            "description": "The built-in surface the entry starts from. Default: the built-in of the same name, else asphalt."
+          },
+          "grip": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 3,
+            "description": "Times the friction of the tyre."
+          },
+          "rollingResistance": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "Force against the roll, as a share of the load on the wheel."
+          },
+          "loose": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much a tyre's loose-ground factor counts on it."
+          },
+          "dust": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1,
+            "description": "How much dust or spray a rolling wheel raises."
+          },
+          "dustColor": {
+            "description": "Color of the dust: \"#rrggbb\" or [r, g, b, a]."
+          },
+          "markColor": {
+            "description": "Color of a skid mark, alpha = how much it shows: \"#rrggbbaa\" or [r, g, b, a]."
+          },
+          "sound": {
+            "type": "string",
+            "description": "The family of its tyre sound (tarmac, gravel, mud, grass, sand, snow, ice) or a sound file."
+          },
+          "wet": {
+            "type": "string",
+            "description": "The surface this one becomes in the rain; \"\" = the weather does not wet it."
+          }
         }
       }
     },

@@ -328,7 +328,11 @@ void Editor::at_section_AG(AtScript& at) {
         panel().show_tab(AnimGraphPanel::Tab::Live);
         play();
     });
-    wait_until([this, panel] { return play_ == PlayState::Playing && panel().live_state().is_object(); });
+    // The machine enters its first state on a simulation step: a fast machine draws many frames before one is due.
+    wait_until([this, panel] {
+        return play_ == PlayState::Playing && panel().live_state().is_object() &&
+               !panel().live_state().value("state", std::string()).empty();
+    });
     step(20, [this, panel, file, g] {
         at_check(panel().live_state().value("state", std::string()) == "idle", "Live shows the state that plays");
         g->before = file();

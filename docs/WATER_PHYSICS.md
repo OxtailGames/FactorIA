@@ -34,6 +34,14 @@ the water under the body and applies forces. Nothing to script. The code is `fa/
    added: the body follows the surface through the lift. A drag never removes more than 90% of the relative speed in one
    step, so large values stay stable.
 
+   **A hull.** `hullDrag` `[side, up, long]` multiplies `linearDrag` along the body's own x, y and z (each 0 to 100): high
+   to the side is a keel. `[1, 1, 1]`, the default, is the drag above. With anything else the side and long parts still
+   act through the centre of mass and the up part acts at the wet float points, so it also damps pitching and rolling
+   (less than asked when the points are far out, so that it never turns a spin round).
+6. **Planing.** With `planingLift` above 0 (square metres), a hull that goes ahead (along its -Z) faster than 1 m/s and
+   is upright gets a lift of `waterDensity / 2 * planingLift * speed^2`, at most a quarter of its weight, ahead of its
+   centre: it rides higher and bow up, to about 6 degrees.
+
 ## What it does not do
 
 - A body in the air (no point under water) gets nothing and can fall asleep; a floating body is kept awake by its forces.

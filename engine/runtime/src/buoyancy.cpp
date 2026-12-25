@@ -25,6 +25,8 @@ struct FloatBody {
 
 bool finite3(Vec3 v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
+float square(float v) { return v * v; }
+
 Vec3 column(const Mat4& m, int c) { return {m.at(c, 0), m.at(c, 1), m.at(c, 2)}; }
 
 }  // namespace
@@ -255,10 +257,65 @@ void BuoyancySystem::update(World& world, Physics& physics, double dt) {
         const float submerged = fractionSum / float(fb.points.size());
         const Vec3 water = flow * (bu->flowForce / fractionSum);  // the mean current of the wet points
         const float maxK = kBuoyancyMaxDragStep / fdt;
-        const float kLin = std::min(bu->linearDrag * submerged, maxK);
-        if (kLin > 0.0f) {
+        const Vec3 hull = bu->hullDrag;
+        if (hull.x == 1.0f && hull.y == 1.0f && hull.z == 1.0f) {
+            const float kLin = std::min(bu->linearDrag * submerged, maxK);
+            if (kLin > 0.0f) {
+                const Vec3 rel = rb->velocity - water;
+                physics.apply_force(world, e, rel * (-rb->mass * kLin));
+            }
+        } else {
+            // Each of the body's own axes has its own drag, each capped like the isotropic one.
             const Vec3 rel = rb->velocity - water;
-            physics.apply_force(world, e, rel * (-rb->mass * kLin));
+            const Vec3 axes[3] = {ax / sx, ay / sy, az / sz};
+            const auto coefficient = [&](float times) {
+                const float t = times > 0.0f && std::isfinite(times) ? std::min(times, 100.0f) : 0.0f;
+                return std::max(bu->linearDrag * t, 0.0f);
+            };
+            Vec3 force{};
+            const float kSide = std::min(coefficient(hull.x) * submerged, maxK);
+            if (kSide > 0.0f) force += axes[0] * (dot(rel, axes[0]) * (-rb->mass * kSide));
+            const float kLong = std::min(coefficient(hull.z) * submerged, maxK);
+            if (kLong > 0.0f) force += axes[2] * (dot(rel, axes[2]) * (-rb->mass * kLong));
+            if (force != Vec3{}) physics.apply_force(world, e, force);
+            // Along the hull's up axis it acts where the hull touches the water, so it damps pitching and rolling too,
+            // which a planing hull needs in waves. Capped by how far out the points are: it never reverses a spin.
+            const float mass = rb->mass;
+            const Vec3 ex = fb.extent;
+            const float pitch = mass * std::max(ex.y * ex.y + ex.z * ex.z, 1e-6f) / 12.0f;
+            const float roll = mass * std::max(ex.x * ex.x + ex.y * ex.y, 1e-6f) / 12.0f;
+            float along = 0.0f, across = 0.0f;
+            for (const Wet& w : wet) {
+                along = std::max(along, square(dot(w.point - fb.center, axes[2])));
+                across = std::max(across, square(dot(w.point - fb.center, axes[0])));
+            }
+            const float upDrag =
+                std::min(coefficient(hull.y), maxK / (1.0f + mass * along / pitch + mass * across / roll));
+            if (upDrag > 0.0f) {
+                const Vec3 spin = rb->angularVelocity * kDegToRad;
+                const float each = mass * upDrag / float(fb.points.size());
+                for (const Wet& w : wet) {
+                    const Vec3 v = rel + cross(spin, w.point - fb.center);
+                    const Vec3 drag = axes[1] * (dot(v, axes[1]) * (-each * w.fraction));
+                    if (finite3(drag)) physics.apply_force_at_point(world, e, drag, w.point);
+                }
+            }
+        }
+        // Planing: the faster the hull goes ahead, the more the water lifts its bow.
+        if (bu->planingLift > 0.0f && ay.y > 0.5f * sy) {
+            const Vec3 forward = az / -sz;
+            const float speed = dot(rb->velocity - water, forward);
+            if (speed > kPlaningMinSpeed) {
+                const float raw = 0.5f * bu->waterDensity * std::min(bu->planingLift, 10000.0f) * speed * speed;
+                const float most = kPlaningMaxShare * rb->mass * g;
+                const float wetness = std::min(submerged / kPlaningFullWet, 1.0f);
+                const float up = std::min(raw, most) * wetness;
+                if (std::isfinite(up) && up > 0.0f)
+                    physics.apply_force_at_point(
+                        world, e, Vec3{0, up, 0},
+                        fb.center + forward * (kPlaningArm * fb.extent.z *
+                                               clamp((kPlaningTrim - forward.y) / kPlaningTrim, 0.0f, 1.0f)));
+            }
         }
         const float kAng = std::min(bu->angularDrag * submerged, maxK);
         if (kAng > 0.0f && rb->angularVelocity != Vec3{}) {

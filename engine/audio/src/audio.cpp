@@ -4076,6 +4076,25 @@ VoiceId Audio::play_at(World& world, std::string_view clipPath, const PlayParams
     return id;
 }
 
+void Audio::set_voice_at(World& world, VoiceId voice, Vec3 position, float volume, float pitch, float range) {
+    Impl::Call call(*impl_);
+    Impl& im = *impl_;
+    GameVoice* v = im.live_voice(voice);
+    if (!v) return;
+    const ListenerPose l = find_listener(world);
+    float gain = 1.0f, pan = 0.0f;
+    if (l.have) {  // the attenuation and pan of play_at with a linear rolloff
+        const Vec3 d = position - l.pos;
+        const float reach = std::max(range, 1e-3f) * l.zoom;
+        gain = l.volume * audio_spatial_gain(AudioRolloff::Linear, length(d), reach, 0.0f, 1.0f);
+        pan = clamp(dot(d, l.right) / (reach * 0.5f), -1.0f, 1.0f);
+    }
+    v->volume = std::max(finite_or(volume * gain, 0.0f), 0.0f);
+    v->pitch = finite_or(pitch, 1.0f);
+    v->pan = finite_or(pan, 0.0f);
+    im.send_params(voice, v->volume, v->pitch, v->pan, v->lowpass, true);
+}
+
 void Audio::set_occlusion_probe(AudioOcclusionProbe probe) {
     Impl::Call call(*impl_);
     impl_->occlusionProbe = std::move(probe);

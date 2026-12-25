@@ -672,6 +672,11 @@
         throw new Error(`entity '${this.id}' has no Tilemap component; add one with entity.add("Tilemap", {...}) or build it with scene.place_ascii`);
       return new TilemapApi(this.$h);
     }
+    get vehicle() {
+      if (!N.hasComp(this.$h, "Vehicle"))
+        throw new Error(`entity '${this.id}' has no Vehicle component; vehicle.create makes a whole vehicle, or add one to the entity with a dynamic RigidBody3D and a Wheel on a child per wheel`);
+      return new VehicleApi(this.$h);
+    }
     get video() {
       if (!N.hasComp(this.$h, "Video"))
         throw new Error(`entity '${this.id}' has no Video component; add one: entity.add("Video", {path: "assets/video/intro.mpg"})`);
@@ -793,6 +798,54 @@
     // Root motion (Animator.rootMotion): what the last fixed step took from the clip's root, in the entity's frame (model units) and as a turn in degrees.
     get rootDelta() { return this.component.rootDelta; }
     get rootYawDelta() { return this.component.rootYawDelta; }
+  }
+
+  // ====================================================================================================== vehicle
+  // entity.vehicle: the inputs and the state of a Vehicle component. The engine drives it in the fixed step.
+  class VehicleApi {
+    constructor(h) { this.$h = h; }
+    get component() { return viewOf(this.$h, typeOf("Vehicle")); }
+    get throttle() { return this.component.throttle; }
+    set throttle(v) { this.component.throttle = math.clamp(+v || 0, 0, 1); }
+    get brake() { return this.component.brake; }
+    set brake(v) { this.component.brake = math.clamp(+v || 0, 0, 1); }
+    get steer() { return this.component.steer; }
+    set steer(v) { this.component.steer = math.clamp(+v || 0, -1, 1); }
+    get handbrake() { return this.component.handbrake; }
+    set handbrake(v) { this.component.handbrake = math.clamp(+v || 0, 0, 1); }
+    get clutch() { return this.component.clutch; }
+    set clutch(v) { this.component.clutch = math.clamp(+v || 0, 0, 1); }
+    get gear() { return this.component.gear; }
+    set gear(v) { this.component.gear = math.clamp(Math.trunc(+v) || 0, -1, 16); }
+    get speed() { return this.component.speed; }
+    get speedKmh() { return this.component.speed * 3.6; }
+    get rpm() { return this.component.rpm; }
+    get currentGear() { return this.component.currentGear; }
+    get grounded() { return this.component.airTime === 0; }
+    info() { return fa.call("vehicle.info", { entity: N.idOf(this.$h) }); }
+    resetUpright(yaw) {
+      const args = { entity: N.idOf(this.$h), upright: true };
+      if (yaw !== undefined && yaw !== null) args.yaw = +yaw;
+      fa.call("vehicle.set", args);
+    }
+    teleport(position, yaw) {
+      const args = { entity: N.idOf(this.$h), position: vecArr(position, 3, "vehicle.teleport(position, yaw) `position`") };
+      if (yaw !== undefined && yaw !== null) args.yaw = +yaw;
+      fa.call("vehicle.set", args);
+    }
+    setWheelEnabled(wheel, enabled) {
+      const id = typeof wheel === "string" ? wheel : wheel?.id;
+      fa.call("vehicle.set", { entity: N.idOf(this.$h), wheel: id, enabled: !!enabled });
+    }
+    hitch(options) {
+      const args = { entity: N.idOf(this.$h) };
+      const other = options?.other;
+      if (other !== undefined && other !== null) args.other = typeof other === "string" ? other : other.id;
+      if (options?.range !== undefined && options.range !== null) args.range = +options.range;
+      return fa.call("vehicle.hitch", args);
+    }
+    unhitch() { return fa.call("vehicle.unhitch", { entity: N.idOf(this.$h) }).trailers; }
+    on(name, fn) { return addEntityListener("vehicle." + name, fn, this.$h); }
   }
 
   // ============================================================================================== sprite animator
@@ -2216,6 +2269,7 @@
     applyForce(e, v) { const a = vecArr(v, 3, "physics.applyForce(entity, v)"); N.physicsApply(1, entityHandle(e, "applyForce"), a[0], a[1], a[2]); },
     applyForceAtPoint(e, force, point) { const f = vecArr(force, 3, "physics.applyForceAtPoint(entity, force, point)"); const p = vecArr(point, 3, "physics.applyForceAtPoint(entity, force, point)"); N.physicsForceAt(entityHandle(e, "applyForceAtPoint"), f[0], f[1], f[2], p[0], p[1], p[2]); },
     applyTorque(e, t) { const a = vecArr(t, 3, "physics.applyTorque(entity, torque)"); N.physicsApply(3, entityHandle(e, "applyTorque"), a[0], a[1], a[2]); },
+    isSleeping(e) { return N.physicsSleeping(entityHandle(e, "isSleeping")); },
     setVelocity(e, v) { const a = vecArr(v, 3, "physics.setVelocity(entity, v)"); N.physicsApply(2, entityHandle(e, "setVelocity"), a[0], a[1], a[2]); },
     // moveCharacter(entity, delta): moves an entity that has a CharacterController3D by `delta` (metres, this frame's walk plus
     // your own gravity/jump) with collide-and-slide, step climbing and ground snapping. Returns the result of the move.

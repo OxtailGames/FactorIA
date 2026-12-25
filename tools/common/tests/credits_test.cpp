@@ -130,6 +130,14 @@ TEST_CASE("licence check: every kind of finding, with pointer and fix") {
     CHECK(guess->fix["args"]["licenseId"] == "CC-BY-4.0");
     CHECK(find(findings, "assets/rock.png", "attributionMissing"));  // a guessed licence still counts
 
+    // The id itself written as the text (what the engine's generators record) is not a guess.
+    const Json byText = Json::parse(R"({"version": 1, "assets": {
+        "assets/beep.wav": {"provenance": {"origin": "generated", "license": "CC0-1.0"}},
+        "assets/leaf.png": {"provenance": {"origin": "imported", "license": "CC-BY-4.0", "author": "L."}}}})");
+    const auto exact = check_asset_licenses(byText, {"assets/beep.wav", "assets/leaf.png"}, true);
+    CHECK_FALSE(find(exact, "assets/beep.wav", "unknownLicense"));
+    CHECK_FALSE(find(exact, "assets/leaf.png", "unknownLicense"));
+
     CHECK(find(findings, "assets/sky.png", "unknownLicense"));
     const LicenseFinding* bad = find(findings, "assets/bad.png", "unknownLicense");
     REQUIRE(bad);

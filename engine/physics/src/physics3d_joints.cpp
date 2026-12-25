@@ -163,10 +163,13 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     const Vec3 anchor = finite_vec(jt.anchor), connectedAnchor = finite_vec(jt.connectedAnchor);
     const Vec3 anchorW = originA + frame_to_world(a.rot, anchor * scaleA);
     const bool autoAnchor = jt.autoAnchor && jt.type != JointType3D::Distance;
-    j.anchorA = anchor * scaleA - a.localOffset;
+    // Anchors are counted from the centre of mass, which is what the body turns about.
+    j.comA = a.localCom;
+    j.comB = b ? b->localCom : Vec3{};
+    j.anchorA = anchor * scaleA - a.localOffset - a.localCom;
     if (b) {
-        j.anchorB =
-            autoAnchor ? world_to_frame(b->rot, anchorW - b->center) : connectedAnchor * b->localScale - b->localOffset;
+        j.anchorB = autoAnchor ? world_to_frame(b->rot, anchorW - b->com())
+                               : connectedAnchor * b->localScale - b->localOffset - b->localCom;
     } else {
         j.anchorB = autoAnchor ? anchorW : connectedAnchor;
     }
@@ -183,7 +186,7 @@ void Physics3D::build_joint(JointState& j, const Body& a, const Body* b, const J
     }
     j.rest = relative_rotation(a.rot, b ? b->rot : kIdentityAxes);
     const Vec3 d =
-        a.center + frame_to_world(a.rot, j.anchorA) - (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
     j.restLength = length(d);
     // Exactly 1 for an entity that is not scaled.
     auto usable = [](float s) { return std::isfinite(s) && s > 1e-6f ? s : 1.0f; };
@@ -225,8 +228,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         for (int i = 0; i < 3; ++i) j.refAxis[i] = j.rest.rotate(j.frame[i]);
         if (!jt.autoAnchor) return;
         // As for a slider: the zero of each translation that is not locked is where it was.
-        const Vec3 d = a.center + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d =
+            a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         Vec3 shift{};
         for (int i = 0; i < 3; ++i) {
             if (j.dof[std::size_t(i)].motion == JointMotion3D::Locked) continue;
@@ -239,8 +242,8 @@ void Physics3D::apply_reference(JointState& j, const Body& a, const Body* b, con
         // The bodies are where they are; the zero of the slide is where it was: move B's point back along the axis
         // (anchorB and axisB are both in B's frame).
         const Vec3 n = b ? frame_to_world(b->rot, j.axisB) : j.axisB;
-        const Vec3 d = a.center + frame_to_world(a.rot, j.anchorA) -
-                       (b ? b->center + frame_to_world(b->rot, j.anchorB) : j.anchorB);
+        const Vec3 d =
+            a.com() + frame_to_world(a.rot, j.anchorA) - (b ? b->com() + frame_to_world(b->rot, j.anchorB) : j.anchorB);
         const float slid = r[16] * j.slideScale;
         j.anchorB -= j.axisB * (slid - dot(d, n));
         j.translation = slid;
@@ -443,6 +446,10 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
                         (jt->type == JointType3D::SixDof && j.sigSwingAxis != swingAxis));
         const bool replaced = j.built && (jt->referenceBody != j.seenBody || !(jt->reference == j.seenRecord));
         const bool changed = !j.built || edited || replaced || j.seqA != a.seq || j.seqB != (b ? b->seq : 0);
+        // A new reference written together with the settings it was taken with (move_joint3d_anchor) is kept: the joint is
+        // not taken anew from the pose, and a sleeping pair is woken to follow the point that moved.
+        const bool moved = edited && replaced && record_matches(*jt);
+        if (moved) wake_both();
         // Made anew while it was holding the same two bodies the same way: what they move with is still its doing.
         const bool held = j.built && j.type == jt->type && j.conn == jt->connected;
         j.seqA = a.seq;
@@ -511,7 +518,7 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             if (!j.built) j.settling = kBreakGrace;
             j.wokeTarget = target;
             j.restTime = 0.0f;
-            const bool saved = !edited && record_matches(*jt);
+            const bool saved = moved || (!edited && record_matches(*jt));
             build_joint(j, a, b, *jt);
             if (saved) apply_reference(j, a, b, *jt);
             if (saved || held) carried_from_velocity(j, a, b);
@@ -524,6 +531,9 @@ void Physics3D::sync_joints(World& world, std::uint64_t stamp, const std::vector
             j.sigAuto = jt->autoAnchor;
             j.built = true;
         }
+        // A centre of mass moved by gameplay leaves the anchors where they are on the bodies.
+        if (a.localCom != j.comA) j.anchorA += j.comA - a.localCom, j.comA = a.localCom;
+        if (b && b->localCom != j.comB) j.anchorB += j.comB - b->localCom, j.comB = b->localCom;
         // The elliptical cone's first direction: in this body's frame, then carried by the connected one.
         j.swingB = j.rest.rotate(swing_axis(*jt, j.axisA));
         j.problem = setting_problem(*jt, world.id_of(e));
@@ -559,8 +569,13 @@ std::optional<Physics::JointFrame3D> Physics3D::joint_frame(const World& world, 
         Body body;
         for (int i = 0; i < 3; ++i) body.rot[i] = pose.axis[i];
         body.localScale = pose.scale;
-        if (auto it = index_.find(of.bits()); it != index_.end()) body.localOffset = bodies_[it->second].localOffset;
+        if (auto it = index_.find(of.bits()); it != index_.end()) {
+            body.localOffset = bodies_[it->second].localOffset;
+            body.localCom = bodies_[it->second].localCom;
+            body.hasCom = bodies_[it->second].hasCom;
+        }
         body.offset = frame_to_world(body.rot, body.localOffset);
+        body.comW = frame_to_world(body.rot, body.localCom);
         body.center = pose.position + body.offset;
         return body;
     };
@@ -589,8 +604,8 @@ std::optional<Physics::JointFrame3D> Physics3D::joint_frame(const World& world, 
     const JointLimits limits = limits_of(*jt);
     Physics::JointFrame3D f;
     f.type = jt->type;
-    f.anchor = a.center + frame_to_world(a.rot, j.anchorA);
-    f.connectedAnchor = b ? b->center + frame_to_world(RB, j.anchorB) : j.anchorB;
+    f.anchor = a.com() + frame_to_world(a.rot, j.anchorA);
+    f.connectedAnchor = b ? b->com() + frame_to_world(RB, j.anchorB) : j.anchorB;
     f.axis = normalize(frame_to_world(a.rot, j.axisA));
     f.referenceAxis = normalize(frame_to_world(RB, j.axisB));
     const Vec3 zero = frame_to_world(RB, j.refB);
@@ -695,7 +710,7 @@ void Physics3D::correct_joints(float h) {
 void Physics3D::correct_joint(JointState& j, Body& A, Body* B, float h) {
     const Vec3 rA = frame_to_world(A.rot, j.anchorA);
     Vec3 rB = B ? frame_to_world(B->rot, j.anchorB) : Vec3{};
-    Vec3 err = (B ? B->center + rB : j.anchorB) - (A.center + rA);
+    Vec3 err = (B ? B->com() + rB : j.anchorB) - (A.com() + rA);
     if (j.type == JointType3D::SixDof) {
         // The same for each axis: what a locked one is off, what a limited one is past, is an error.
         const Vec3 d = -err;
@@ -899,7 +914,7 @@ bool Physics3D::prepare_joints(float h) {
                 // the error was already removed by correct_joints, not through the velocity
                 j.pBias = {};
             } else {
-                const Vec3 pA = A.center + j.rA, pB = B ? B->center + j.rB : j.anchorB;
+                const Vec3 pA = A.com() + j.rA, pB = B ? B->com() + j.rB : j.anchorB;
                 Vec3 bias = (pB - pA) * (-kJointBeta / h);
                 const float bl = length(bias);
                 if (bl > kJointMaxBias) bias = bias * (kJointMaxBias / bl);
@@ -972,7 +987,7 @@ bool Physics3D::prepare_joints(float h) {
             j.driveImp = {};
         if (j.type == JointType3D::Slider) {
             const Vec3 n = B ? frame_to_world(RB, j.axisB) : j.axisB;  // the rail belongs to the connected body
-            const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
+            const Vec3 d = A.com() + j.rA - (B ? B->com() + j.rB : j.anchorB);
             j.n = n;
             j.s = j.rB + d;  // B's lever to where A is
             j.translation = dot(d, n);
@@ -994,7 +1009,7 @@ bool Physics3D::prepare_joints(float h) {
             j.pBias = bias;
             j.pImp = j.pImp - n * dot(j.pImp, n);
         } else if (j.type == JointType3D::Distance) {
-            const Vec3 d = A.center + j.rA - (B ? B->center + j.rB : j.anchorB);
+            const Vec3 d = A.com() + j.rA - (B ? B->com() + j.rB : j.anchorB);
             const float len = length(d);
             // Both points together: keep the direction the joint had (or any, at the start).
             if (len > 1e-6f)
@@ -1335,7 +1350,7 @@ void Physics3D::finish_joints(World& world, float dt) {
         const Vec3* RB = B ? B->rot : kIdentityAxes;
         const Vec3 rA = frame_to_world(A.rot, j.anchorA);
         const Vec3 rB = B ? frame_to_world(RB, j.anchorB) : Vec3{};
-        const Vec3 d = A.center + rA - (B ? B->center + rB : j.anchorB);
+        const Vec3 d = A.com() + rA - (B ? B->com() + rB : j.anchorB);
         float position = 0.0f, rate = 0.0f;  // what the motor drives, and how fast it moves
         if (j.type == JointType3D::Hinge) {
             j.angle = hinge_angle(A.rot, RB, j.axisA, j.refA, j.refB, B != nullptr, j.angle);
@@ -1416,3 +1431,50 @@ void Physics3D::finish_joints(World& world, float dt) {
 }
 
 }  // namespace fa::detail
+
+namespace fa {
+
+// The record layout of Joint3D.reference is described at the top of this file.
+void write_joint3d_reference(Joint3D& joint, Quat rest) {
+    using namespace detail;
+    const Vec3 axis = finite_vec(joint.axis), anchor = finite_vec(joint.anchor),
+               other = finite_vec(joint.connectedAnchor);
+    const Quat q = normalize(rest);
+    std::vector<float> r = {kRecordVersion,
+                            static_cast<float>(joint.type),
+                            axis.x,
+                            axis.y,
+                            axis.z,
+                            anchor.x,
+                            anchor.y,
+                            anchor.z,
+                            other.x,
+                            other.y,
+                            other.z,
+                            joint.autoAnchor ? 1.0f : 0.0f,
+                            q.x,
+                            q.y,
+                            q.z,
+                            q.w,
+                            0.0f,
+                            0.0f};
+    if (joint.type == JointType3D::SixDof) {
+        const Vec3 swing = finite_vec(joint.swingAxis);
+        r.insert(r.end(), {0.0f, 0.0f, 0.0f, swing.x, swing.y, swing.z});
+    }
+    joint.reference.assign(r.data(), r.size());
+    joint.referenceBody = joint.connected;
+}
+
+void move_joint3d_anchor(Joint3D& joint, Vec3 connectedAnchor) {
+    const bool record = detail::record_matches(joint);
+    joint.connectedAnchor = connectedAnchor;
+    if (!record) return;
+    std::vector<float> r(joint.reference.cdata(), joint.reference.cdata() + joint.reference.size());
+    r[8] = connectedAnchor.x;
+    r[9] = connectedAnchor.y;
+    r[10] = connectedAnchor.z;
+    joint.reference.assign(r.data(), r.size());
+}
+
+}  // namespace fa

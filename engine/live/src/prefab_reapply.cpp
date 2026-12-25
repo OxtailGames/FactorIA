@@ -90,7 +90,7 @@ struct Reapply {
     }
 
     bool patch(Entity e, const TypeInfo& type, const Json& fields) {
-        const Result<void> r = patch_component(live, e, type, fields);
+        const Result<void> r = patch_component(live, e, type, fields, PatchSource::File);
         if (!r) out.note(live.id_of(e) + "." + type.name + ": " + r.error().message);
         return r.ok();
     }

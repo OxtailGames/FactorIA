@@ -45,6 +45,7 @@ void Physics3D::origin_shifted(World& world, Vec3 offset) {
             b.lastCenter = b.center;
         }
     }
+    wheels_origin_shifted(offset);
     bp_.shift(offset);
     for (WarmEntry& w : warm_)
         for (int i = 0; i < w.count && i < kMaxPts; ++i) w.pt[i].pos -= offset;

@@ -1,0 +1,24 @@
+{
+  "format": "factoria.project/1",
+  "name": "{{PROJECT_NAME}}",
+  "id": "{{PROJECT_ID}}",
+  "version": "0.1.0",
+  "engine": "{{ENGINE_VERSION}}",
+  "mainScene": "scenes/main.scene.json",
+  "display": { "width": 1280, "height": 720, "scaleMode": "expand", "fullscreen": false, "vsync": true, "orientation": "landscape", "pixelArt": false },
+  "physics": { "fixedHz": 60, "pixelsPerMeter": 100 },
+  "input": {
+    "actions": {
+      "throttle": ["W", "Up", "GamepadRightTrigger", "GamepadA"],
+      "brake": ["S", "Down", "GamepadLeftTrigger", "GamepadB"],
+      "steer_left": ["A", "Left", "GamepadLeftStickLeft", "GamepadDpadLeft"],
+      "steer_right": ["D", "Right", "GamepadLeftStickRight", "GamepadDpadRight"],
+      "handbrake": ["Space", "GamepadX", "GamepadRightShoulder"],
+      "reset": ["R", "GamepadY"],
+      "pause": ["Escape", "P", "GamepadStart"],
+      "restart": ["Backspace", "GamepadBack"]
+    }
+  },
+  "platforms": ["windows", "macos", "linux", "ios", "android"],
+  "feedbackFile": "ENGINE_FEEDBACK.json"
+}

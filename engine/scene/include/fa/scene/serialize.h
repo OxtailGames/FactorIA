@@ -32,6 +32,7 @@
 // bad entries are skipped and everything else still loads.
 #pragma once
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -306,8 +307,13 @@ Entity entity_from_json(World& world, const Json& entity, Entity parent, LoadRep
 // tile map into a Json each time). The default writes every element.
 Json component_to_json(const World& world, Entity e, const TypeInfo& type, bool includeDefaults = false,
                        bool includeRuntime = false, std::size_t summarizeArraysOver = SIZE_MAX);
-// Adds the component if missing, then applies the partial field object.
-Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields);
+// Where the values of a patch come from. Edit: a script, a command or a panel, which cannot set a read-only field. File:
+// a scene or prefab file, or a value read back from the world, which may carry the read-only fields that are saved (a
+// Vehicle's rpm).
+enum class PatchSource : std::uint8_t { Edit, File };
+// Adds the component if missing, then applies the partial field object, every field or none.
+Result<void> patch_component(World& world, Entity e, const TypeInfo& type, const Json& fields,
+                             PatchSource source = PatchSource::Edit);
 // The same for the scene's SceneSettings (it is no component of an entity): the partial object `fields` is applied to
 // `world.settings()`, every field or none (an unknown or invalid one changes nothing). The error names the field.
 Result<void> patch_settings(World& world, const Json& fields);

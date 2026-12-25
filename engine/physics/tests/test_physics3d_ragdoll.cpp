@@ -499,6 +499,7 @@ std::vector<Mat4> drop_motor_chains(int threads) {
                                      {float(c), still ? 6.0f : 4.0f, (still ? -1.7f : 2.3f) + float(i) * 0.45f},
                                      {0.2f, 0.2f, 0.4f}, true);
             s.world.get<Collider3D>(e)->noCollideGroup = std::format("chain{}", c);
+            if (i == 2) s.world.get<RigidBody3D>(e)->centerOfMass = {0.05f, -0.03f, 0.1f};  // off its middle
             Joint3D& j = s.world.add<Joint3D>(e);
             j.type = types[std::size_t(c + i) % std::size(types)];
             j.connected = last;
@@ -525,7 +526,14 @@ std::vector<Mat4> drop_motor_chains(int threads) {
     }
     s.run(120);
     std::vector<Mat4> out;
-    for (const Entity e : all) out.push_back(s.world.world_matrix(e));
+    for (const Entity e : all) {
+        out.push_back(s.world.world_matrix(e));
+        const JointType3D type = s.world.get<Joint3D>(e)->type;
+        if (type == JointType3D::SixDof || type == JointType3D::Distance) continue;
+        const auto frame = s.physics.joint_frame3d(s.world, e);
+        REQUIRE(frame.has_value());
+        CHECK(length(frame->anchor - frame->connectedAnchor) < 0.02f);
+    }
     return out;
 }
 

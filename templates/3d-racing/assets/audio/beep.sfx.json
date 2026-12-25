@@ -1,0 +1,23 @@
+{
+  "format": "factoria.sfx/1",
+  "doc": "A UI blip: a very short square tone.",
+  "length": 0.08,
+  "layers": [
+    {
+      "pitch": {
+        "freq": 700
+      },
+      "oscillators": [
+        {
+          "wave": "square"
+        }
+      ],
+      "amp": {
+        "attack": 0.001,
+        "decay": 0.079,
+        "sustain": 0,
+        "curve": 1
+      }
+    }
+  ]
+}

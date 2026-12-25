@@ -69,6 +69,7 @@ struct WorldEvents {
 
 class ComponentPool;             // defined in src/component_pool.h
 class ParticleStore;             // scene/particle_store.h
+struct GroundFx;                 // scene/ground_fx.h
 class TerrainStore;              // scene/terrain.h
 class Puppet2DStore;             // scene/puppet2d.h
 class WeatherStore;              // scene/weather.h
@@ -474,6 +475,9 @@ public:
     // scene and its Play session) never see each other's emitters. clear() empties it.
     ParticleStore& particles() { return *particles_; }
     const ParticleStore& particles() const { return *particles_; }
+    // Skid marks and sprays of the vehicles (ground_fx.h): presentation, not saved and not hashed. clear() empties it.
+    GroundFx& ground_fx() { return *groundFx_; }
+    const GroundFx& ground_fx() const { return *groundFx_; }
     // The heights of this world's Terrain components (terrain.h): loaded from their heightmaps the first time the renderer, physics or
     // a script asks, and shared by all of them. clear() releases them.
     TerrainStore& terrain() { return *terrain_; }
@@ -591,6 +595,7 @@ private:
     int vfxLive_ = 0;
     MeshStore meshes_;
     std::unique_ptr<ParticleStore> particles_;
+    std::unique_ptr<GroundFx> groundFx_;
     std::unique_ptr<Puppet2DStore> puppets2d_;
     std::unique_ptr<WeatherStore> weather_;
     std::unique_ptr<WaterRippleQueue> waterRipples_;

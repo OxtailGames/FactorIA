@@ -14,6 +14,7 @@
 #include "component_pool.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
+#include "fa/scene/ground_fx.h"
 #include "fa/scene/particle_store.h"
 #include "fa/scene/character_appearance.h"
 #include "fa/scene/puppet2d.h"
@@ -338,8 +339,8 @@ struct World::Impl {
 
 World::World()
     : impl_(std::make_unique<Impl>()), particles_(std::make_unique<ParticleStore>()),
-      puppets2d_(std::make_unique<Puppet2DStore>()), weather_(std::make_unique<WeatherStore>()),
-      waterRipples_(std::make_unique<WaterRippleQueue>()),
+      groundFx_(std::make_unique<GroundFx>()), puppets2d_(std::make_unique<Puppet2DStore>()),
+      weather_(std::make_unique<WeatherStore>()), waterRipples_(std::make_unique<WaterRippleQueue>()),
       characterAppearances_(std::make_unique<CharacterAppearanceStore>()), terrain_(std::make_unique<TerrainStore>()) {
     ensure_builtin_components();
     impl_->infoPool = &impl_->pool(type_of<EntityInfo>());
@@ -511,6 +512,7 @@ void World::clear() {
     interp_.clear_scene();
     vfxLive_ = 0;
     particles_->clear();
+    groundFx_->clear();
     puppets2d_->clear();
     weather_->clear();
     waterRipples_->clear();

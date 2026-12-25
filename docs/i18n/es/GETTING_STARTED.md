@@ -223,6 +223,7 @@ Plantillas disponibles:
 - `2d-empty`: una escena 2D vacía, solo con una cámara. Para empezar desde cero.
 - `2d-platformer`: plataformas con física, monedas, marcador y una cámara que sigue al jugador.
 - `3d-empty`: una escena 3D vacía, solo con una cámara en perspectiva.
+- `3d-racing`: un juego de carreras: un circuito corto, tu coche contra tres rivales, semáforo de salida, vueltas que no se pueden atajar, tiempos por vuelta y récord guardado, con teclado, mando y pantalla táctil (su README dice dónde está cada cosa).
 - `retro-2d`: un proyecto 2D con aspecto de consola: imagen de 320x240 en píxeles enteros, paleta de 16 colores y sprites de pixel art; una pantalla CRT está a una línea.
 - `retro-3d`: un proyecto 3D con el aspecto de las primeras consolas 3D: imagen de 320x240, vértices ajustados a la cuadrícula, texturas afines, filtro nearest, color de 15 bits y niebla lineal.
 - `diorama`: una escena 3D vista desde arriba en ángulo con lente estrecha, desenfoque tilt-shift, un sol con sombras que se mueve a lo largo del día y sprites 2D de pie en ella como billboards que proyectan sombra (su README explica cada pieza).
@@ -252,6 +253,7 @@ Se abre una ventana con el juego. Los controles están definidos en `factoria.js
 
 - `2d-empty`: todavía no se mueve nada; las acciones `move_left/right/up/down` (A, D, W, S o las flechas) y `action` ya están definidas.
 - `2d-platformer`: A y D o las flechas para moverte; Espacio, W o la flecha arriba para saltar.
+- `3d-racing`: W o la flecha arriba para acelerar, S o abajo para frenar y dar marcha atrás, A y D o las flechas para girar, Espacio para el freno de mano, R para volver a la pista, Esc para pausar.
 - `3d-empty`: todavía no se mueve nada; las acciones para W/S, A/D, E/Espacio y Q/LeftShift (`move_forward`, `move_back`, `move_left`, `move_right`, `move_up`, `move_down`) ya están definidas.
 
 ## 4. Modo sin ventana y capturas
@@ -449,7 +451,7 @@ Las claves y los valores fijos (`category`, `severity`) van en inglés, como en 
 | Motor: escenas, scripts de JavaScript, render 2D y 3D, física (incluidas plataformas de un sentido y tilemaps), partículas y capturas | Funciona en Linux, Windows (Direct3D 11) y macOS (Metal). El texto dibuja latín, griego, cirílico, hebreo y árabe con la fuente integrada, con shaping y de derecha a izquierda donde hace falta; otras escrituras necesitan una fuente que incluya el juego (`docs/TEXT.md`). Los juegos se pueden traducir a varios idiomas (`docs/LOCALIZATION.md`). El audio no se ha probado en el entorno de documentación |
 | CLI `factoria`: `new`, `templates`, `run`, `screenshot`, `test`, `validate`, `call`, `session`, `commands`, `api`, `mcp`, `ai`, `feedback`, `docs`, `export`, `setup` | Funciona en Linux, Windows y macOS |
 | `factoria editor` (editor visual) | Incluido en las builds de escritorio (`docs/EDITOR.md`, en inglés). Necesita pantalla. Las pruebas `editor_autotest_*` de ctest lo ejercitan de punta a punta en Linux (con `xvfb-run`) y macOS |
-| Plantillas de proyecto (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `retro-2d`, `retro-3d`, `diorama` | Funciona |
+| Plantillas de proyecto (`factoria new`): `2d-empty`, `2d-platformer`, `3d-empty`, `3d-racing`, `retro-2d`, `retro-3d`, `diorama` | Funciona |
 | Servidor MCP para Claude Code y Codex (`factoria mcp`) | Funciona |
 | IA integrada con clave de API (`factoria ai`) | `doctor`, `providers` y `config` funcionan. `ai run` necesita una clave de API o una CLI instalada (Claude Code o Codex) |
 | Exportar juegos (`factoria export`) | Linux probado (`--platform linux`); la CI exporta un juego de Android y compila su APK. Windows, macOS, Android e iOS: ver `docs/EXPORTING.md` y `docs/MOBILE.md` |

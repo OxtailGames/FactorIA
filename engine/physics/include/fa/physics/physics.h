@@ -79,7 +79,7 @@
 //     tested, and rays walk the BVH. Rigid-body contacts of general shapes are manifolds like boxes: a capsule lying
 //     flat gets two end points, a box or hull on a mesh gets its low corners ray-probed onto the surface, everything
 //     else one point; a dynamic capsule has the inertia of the solid capsule (cylinder plus two hemispheres) and a convex body
-//     the inertia of its solid hull about the model origin (products of inertia ignored); the origin is the centre of mass.
+//     the inertia of its solid hull about the model origin (products of inertia ignored), taken as at the centre of mass.
 //     Rays against a capsule/convex use sphere tracing over GJK (a ray grazing under ~3 degrees may miss); mesh rays are
 //     exact (Moller-Trumbore). Every shape works with contacts against every other shape, raycast3d, shape_cast3d,
 //     overlap_sphere3d, is_touching3d, CCD, sleeping, events and debug_shapes/debug_state (Capsule / Convex / Mesh kinds).
@@ -160,13 +160,19 @@
 //     slope rolls without slipping (spin = speed / radius) while a glancing hit spins both spheres. Impulses are
 //     accumulated and clamped per point (Gauss-Seidel, 8 iterations per sub-step, alternating sweep order) and warm
 //     started from the previous sub-step's solution of the same contact points; positional correction is translation
-//     only. The orientation is a quaternion kept by the body and integrated every sub-step about the collider centre;
+//     only. The orientation is a quaternion kept by the body and integrated every sub-step about the centre of mass;
 //     a box turning about a non-principal axis precesses (gyroscopic term, Euler's equations in the body frame by the
 //     implicit midpoint rule: kinetic energy and |angular momentum| are kept, so a spin about the intermediate axis of
 //     a plank flips it over without blowing up). The orientation is written to Transform.rotation (local
 //     euler; the parent's rotation is taken into account) after the step, and a Transform.rotation that differs from
 //     what was written last (gameplay turned the body) re-reads the orientation from the Transform. angularDamping
 //     slows the spin; boxes have no rolling resistance (rollingFriction is for arcade spheres).
+//   * 3D CENTRE OF MASS: RigidBody3D.centerOfMass moves it from the collider centre (an offset on the entity's own
+//     axes, times Transform.scale): gravity, impulses, contacts, joints, wheels and forces at a point act about it,
+//     while the shape, the queries and Transform stay where they were. inertiaScale multiplies the inertia about each
+//     of the body's own axes. Both matter only for a body that turns. The defaults change nothing. Swept (fast-body)
+//     tests still turn about the collider centre, with bounds widened by twice the offset.
+//   * 3D WHEELS (fa/physics/wheels.h): set_wheels before a step hands over that step's wheel constraints.
 //   * 3D SLEEPING: a dynamic body whose fastest point (spin included) stays under 5 cm/s for 0.5 s falls asleep with
 //     every body linked to it by contacts (islands sleep together: a stack sleeps as one). Asleep = no gravity, no
 //     solver work, no events, frozen pose. It wakes when an awake dynamic body or a moving kinematic body comes within
@@ -217,7 +223,7 @@
 //     on the velocity RELATIVE to the platform. A static/kinematic body teleported by gameplay carries its riders
 //     by the same displacement. Stacked riders (rider on a rider) are not carried.
 //   * 3D ANGULAR VELOCITY: RigidBody3D.angularVelocity (deg/s about world x,y,z) turns the entity: for rotating bodies
-//     (see ROTATION DYNAMICS) as a quaternion about the collider centre; for kinematic, lockRotation and arcade sphere
+//     (see ROTATION DYNAMICS) as a quaternion about the centre of mass; for kinematic, lockRotation and arcade sphere
 //     bodies it is added to Transform.rotation (euler degrees) each step. Box colliders turn with it. rollWithMotion: a
 //     dynamic sphere touching ground (contact normal up) gets angularVelocity = rolling rate: axis = up x velocity,
 //     rate = |horizontal v| / radius (deg/s). ROLLING RESISTANCE: such a sphere's contacts cap the tangential impulse
@@ -230,11 +236,13 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/physics/nav.h"
+#include "fa/physics/wheels.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -324,6 +332,13 @@ struct StartOverlap {
     std::string message;  // one teaching sentence naming both entities, the depth and the fix
 };
 
+// A joint coupled or moved in play (vehicle.hitch), kept in the components so a save and the hash see it. The first writes
+// Joint3D.reference for the settings `joint` has now, as if this body stood turned `rest` from the connected one (in its
+// frame): limits are measured from that pose, not from the one the bodies have. The second moves connectedAnchor and its
+// copy in the reference, so the next step keeps the reference pose instead of taking a new one.
+void write_joint3d_reference(Joint3D& joint, Quat rest);
+void move_joint3d_anchor(Joint3D& joint, Vec3 connectedAnchor);
+
 class Physics {
 public:
     Physics();
@@ -410,12 +425,13 @@ public:
     void apply_impulse(World& world, Entity e, Vec3 impulse);  // 2D uses x,y
     void apply_force(World& world, Entity e, Vec3 force);
     // A force in newtons (world axes) applied at the world point `worldPoint`: it pushes like apply_force and also turns the body by
-    // the torque cross(worldPoint - centre, force) (centre = the collider's centre). Like apply_force it is kept until the next
+    // the torque cross(worldPoint - centre of mass, force) (RigidBody3D.centerOfMass). Like apply_force it is kept until the next
     // step, which applies it over that step and clears it, so call it once a fixed step (before step()); several calls add up. A
     // body that does not turn (lockRotation, a sphere with rollWithMotion, a character) only gets the push. 2D: the same as
     // apply_force (x, y; the point is ignored, there is no torque). Static, kinematic and disabled bodies ignore it.
     void apply_force_at_point(World& world, Entity e, Vec3 force, Vec3 worldPoint);
-    // A torque in newton-metres about the centre, world axes (right-handed: +y turns counter-clockwise seen from above), applied like
+    // A torque in newton-metres about the centre of mass (RigidBody3D.centerOfMass), world axes (right-handed: +y turns
+    // counter-clockwise seen from above), applied like
     // apply_force_at_point and added to the same per-step accumulator. 3D bodies that turn (see above) only; 2D bodies ignore it.
     void apply_torque(World& world, Entity e, Vec3 torque);
     void set_velocity(World& world, Entity e, Vec3 velocity);
@@ -432,6 +448,12 @@ public:
     bool is_touching3d(World& world, Entity e, Vec3 direction, float tolerance = 0.05f);
     // Whether the entity's dynamic 3D body is asleep (at rest, costing no solver work). False for anything else.
     bool sleeping3d(Entity e) const;
+    // The same for a dynamic body of either dimension.
+    bool sleeping(Entity e) const;
+    // The wheels of the next step(), as constraints on their chassis bodies (fa/physics/wheels.h, 3D only). Hand them
+    // over before every step: a step with no call before it has none. wheel_states() is what that step did with them.
+    void set_wheels(std::span<const WheelConstraint> wheels);
+    const std::vector<WheelState>& wheel_states() const;
     // Puts the awake dynamic 3D bodies among `entities` to sleep at once, with no velocity and as one group: what wakes a
     // body that fell asleep by itself wakes them too. (The ragdoll budget, SceneSettings.ragdollBudget.)
     void put_to_sleep3d(World& world, const std::vector<Entity>& entities);
