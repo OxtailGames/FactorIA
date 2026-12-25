@@ -468,6 +468,7 @@ declare module "factoria" {
     readonly tilemap: TilemapAPI;
     /**
      * Drives this entity's Vehicle component (throttle, brake, steer, speed, gear, events). Throws if the entity has no Vehicle; entity.get("Vehicle") answers null instead.
+     * @since 0.80.0
      */
     readonly vehicle: VehicleAPI;
     /**
@@ -502,10 +503,12 @@ declare module "factoria" {
     runWhilePaused: boolean;
     /**
      * Multiplayer: whether this machine owns the entity (Networked.owner is its peer, or 0 on the server). Always true with no session.
+     * @since 0.81.0
      */
     readonly isMine: boolean;
     /**
      * Multiplayer: runs the call `name` of this entity on another machine, by default the server (`to`). The class declares it in `static calls`, or net.on registers it. The handler gets (args, { from, entity }); args travel as JSON. On the server and with no session a call to the server runs at once. Throws when nothing declares the name, or when this machine may not call it.
+     * @since 0.81.0
      */
     call(name: string, args?: any, options?: { to?: NetTarget; reliable?: boolean }): void;
     /**
@@ -570,14 +573,17 @@ declare module "factoria" {
     onEvent?(name: string, data: any, source: Entity | null): void;
     /**
      * Multiplayer, on a client: the server gave this machine the entity (spawned during play, or back in interest). After onStart.
+     * @since 0.81.0
      */
     onSpawnRemote?(): void;
     /**
      * Multiplayer, on the server and on clients: the entity has a new owner (a peer number, 0 the server). this.isMine already says so.
+     * @since 0.81.0
      */
     onOwnerChanged?(owner: number): void;
     /**
      * Multiplayer, on a client: fields of this script that the server changed, once per step, after the values are written. Not for the values an entity arrives with: onStart reads those.
+     * @since 0.81.0
      */
     onReplicated?(fields: readonly string[]): void;
   }
@@ -1840,6 +1846,7 @@ declare module "factoria" {
     applyTorque(entity: Entity, torque: Vec3Like): void;
     /**
      * Whether the dynamic body (2D or 3D) of the entity is asleep: at rest, not simulated until something moves, hits or wakes it. False for an entity without a dynamic body.
+     * @since 0.80.0
      */
     isSleeping(entity: Entity): boolean;
     /**
@@ -3372,14 +3379,17 @@ declare module "factoria" {
     paused: boolean;
     /**
      * Keeps the running game as it is, under `name` ("default"), to come back with game.restore: entities, components, physics, script fields, timers, tweens, pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taken at the end of the frame. Same as the play.snapshot command (docs/REWIND.md). Example: if (input.pressed("mark")) game.snapshot("mark");
+     * @since 0.81.0
      */
     snapshot(name?: string): void;
     /**
      * Takes the game back to the snapshot `name` ("default") at the end of the frame; game.on("restored") fires afterwards. A name that does not exist throws. The keys held now stay held; a behaviour's `static keepOnRestore = ["tries"]` fields keep their value of now. Example: if (this.entity.position.y < -10) game.restore("mark");
+     * @since 0.81.0
      */
     restore(name?: string): void;
     /**
      * Takes the game `seconds` back (as far as factoria.json runtime.rewind keeps) at the end of the frame, replaying from the nearest capture with the recorded input. Throws when the project has no runtime.rewind. Example: class Player extends Behaviour { static keepOnRestore = ["rewinds"]; onStart() { this.rewinds = 3; } onUpdate() { if (input.pressed("rewind") && this.rewinds > 0) { this.rewinds--; game.rewind(2); } } }
+     * @since 0.81.0
      */
     rewind(seconds: number): void;
     /**
@@ -3447,10 +3457,25 @@ declare module "factoria" {
      */
     on(event: "netJoined", fn: (e: { readonly peer: number }) => void): () => void;
     /**
-     * Multiplayer, on the server: a client left or was dropped.
+     * Multiplayer, on the server: a client left or was dropped. In a rollback or lockstep match it is raised on every machine, in the same step, with the number of the player.
      * @since 0.3.0
      */
     on(event: "netLeft", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.joined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client.
+     * @since 0.3.0
+     */
+    on(event: "netReconnecting", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept).
+     * @since 0.3.0
+     */
+    on(event: "netReconnected", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer with host migration (network.migration): the host left and peer is the server now; previous is the peer number the host that left had, and wasLocal says the new one is this machine. What the host that left owned was released first, as for any player that leaves (Networked.onOwnerLeft); on the new server, input of the server's entities (owner 0) reads nothing. On the new server it comes with its first step, after the runsOn "server" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected.
+     * @since 0.3.0
+     */
+    on(event: "netHost", fn: (e: { readonly peer: number; readonly previous: number; readonly wasLocal: boolean }) => void): () => void;
     /**
      * Multiplayer, on a client: the server gave this machine an entity (new, or back in interest).
      * @since 0.3.0
@@ -3467,10 +3492,65 @@ declare module "factoria" {
      */
     on(event: "netOwner", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void;
     /**
-     * Multiplayer, on a client: the connection was lost or the server refused it.
+     * Multiplayer: the connection was lost or the server refused it; on a server, nobody can reach it any more (its relay refused or was lost).
      * @since 0.3.0
      */
     on(event: "netDisconnected", fn: (e: { readonly reason: string }) => void): () => void;
+    /**
+     * Multiplayer: something changed in the lobby this game is in (a member came or went, data, readiness, a new owner).
+     * @since 0.3.0
+     */
+    on(event: "netLobby", fn: (e: { readonly lobby: NetLobby; readonly you: number }) => void): () => void;
+    /**
+     * Multiplayer: a member of the lobby said something; your own messages come back too. from is the member's id.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyChat", fn: (e: { readonly from: number; readonly name: string; readonly text: string }) => void): () => void;
+    /**
+     * Multiplayer: this game is out of its lobby without having asked for it.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyLeft", fn: (e: { readonly reason: "kicked" | "expired" | "disconnected" }) => void): () => void;
+    /**
+     * Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyStarted", fn: (e: { readonly error?: string }) => void): () => void;
+    /**
+     * Multiplayer: a friend invited this player (the platform's lobbies, or the invitation the game was started with). net.lobby.join(e) enters; net.lobby.info().invite keeps it for a listener added later.
+     * @since 0.3.0
+     */
+    on(event: "netInvite", fn: (e: { readonly invite: string; readonly from?: string }) => void): () => void;
+    /**
+     * Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join.
+     * @since 0.3.0
+     */
+    on(event: "netRoom", fn: (e: { readonly code: string }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the match begins (every player is there); player is this machine's own number, 0 to 3. Raised on every machine in the first step, so it must not change the world from player.
+     * @since 0.3.0
+     */
+    on(event: "netStart", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer: a command given with net.command, handed to every machine in the same step and in the same order. player gave it; args were written by that player's machine, so check them before use.
+     * @since 0.3.0
+     */
+    on(event: "netCommand", fn: (e: { readonly player: number; readonly name: string; readonly args: any }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": raised on this machine only, outside the simulation, when it reads its own input for a step. Turn what only this machine knows (a click on a menu, a drag) into net.command here; do not change the world.
+     * @since 0.3.0
+     */
+    on(event: "netSample", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the match has been waiting a while for this player's input. Raised on this machine only: show it, do not change the world.
+     * @since 0.3.0
+     */
+    on(event: "netLagging", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the machines no longer have the same game; reason names the step and, when the machines still have it, the first entity, component and field that differ. With net.host desync "stop" (the default) the session ends next.
+     * @since 0.3.0
+     */
+    on(event: "netDesync", fn: (e: { readonly reason: string }) => void): () => void;
     /**
      * Listens for the game noticing a tampering signal: kind "secure" (a game.secure() value failed its check; detail is its name, "" when it has none) "speed" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio) or "signature" (Android: the APK is signed with a certificate its export did not record, so it was probably repacked; detail says which, game.integrity().repacked is true; raised once at the first frame of the player, never in a run from a folder, a test or a replay). Raised once per value, per change of the speed verdict or per start for the signature: a damaged secure value is announced at the next dispatch of events (the next frame step at the latest, never in the middle of a script call), a speed verdict at once, when the clock comparison finishes its window (the detail then says which clock the wall clock sided with, when it sided with one). The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on("tampered", (e) => analytics.event("tampered", { kind: e.kind }));
      * @since 0.3.0
@@ -6753,107 +6833,303 @@ declare module "factoria" {
 
   /**
    * Where a call goes: the server, whoever owns the entity, every client and the server, or one peer by number.
+   * @since 0.81.0
    */
   export type NetTarget = "server" | "owner" | "all" | number;
 
   /**
    * Who may call a name and how often; the receiver checks it.
+   * @since 0.81.0
    */
   export interface NetCallOptions {
     /**
      * Who may call: only the server (default), the peer that owns the entity (or the server), or any client.
+     * @since 0.81.0
      */
     from?: "server" | "owner" | "any";
     /**
      * Calls a second accepted from one peer (default 20, at most 1000); more are dropped.
+     * @since 0.81.0
      */
     perSecond?: number;
     /**
      * Size of the arguments as JSON (default 8192, at most 65536).
+     * @since 0.81.0
      */
     maxBytes?: number;
     /**
      * true (default): arrives once, in order. false: may be lost; for what the next call replaces.
+     * @since 0.81.0
      */
     reliable?: boolean;
   }
 
   /**
+   * A lobby: where players meet before a game.
+   * @since 0.81.0
+   */
+  export interface NetLobby {
+    /**
+     * The lobby's number on its server.
+     * @since 0.81.0
+     */
+    readonly id: number;
+    /**
+     * 6 letters and digits to tell a friend.
+     * @since 0.81.0
+     */
+    readonly code: string;
+    /**
+     * The lobby's name.
+     * @since 0.81.0
+     */
+    readonly name: string;
+    /**
+     * Listed and found by quick match.
+     * @since 0.81.0
+     */
+    readonly public: boolean;
+    /**
+     * Players at most.
+     * @since 0.81.0
+     */
+    readonly maxPlayers: number;
+    /**
+     * The game's own, set by the owner.
+     * @since 0.81.0
+     */
+    readonly data: Readonly<Record<string, string | number | boolean>>;
+    /**
+     * The id of the member who owns it.
+     * @since 0.81.0
+     */
+    readonly owner: number;
+    /**
+     * Who is in it.
+     * @since 0.81.0
+     */
+    readonly members: readonly { readonly id: number; readonly name: string; readonly data: Readonly<Record<string, string | number | boolean>>; readonly ready: boolean }[];
+  }
+
+  /**
+   * Lobbies on the platform or on your own relay (factoria.json network.lobbies; docs/MULTIPLAYER.md). Every request answers with a Promise that rejects with why.
+   * @since 0.81.0
+   */
+  export interface NetLobbyAPI {
+    /**
+     * Makes a lobby and enters it. player is your name in it; server replaces factoria.json network.relay.
+     * @since 0.81.0
+     */
+    create(options?: { name?: string; maxPlayers?: number; public?: boolean; data?: object; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>;
+    /**
+     * The public lobbies of this game and version that have room.
+     * @since 0.81.0
+     */
+    list(options?: { filter?: object; limit?: number; server?: string }): Promise<{ readonly lobbies: readonly { readonly id: number; readonly code: string; readonly name: string; readonly players: number; readonly maxPlayers: number; readonly data: Readonly<Record<string, string | number | boolean>> }[] }>;
+    /**
+     * Enters a lobby by its code (a string), its id (a number) or an invitation (its text, or a netInvite event).
+     * @since 0.81.0
+     */
+    join(target: string | number | { readonly invite: string }, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>;
+    /**
+     * An invitation to this lobby: the text another player joins with. On Steam, friend (a SteamID) is sent it, and without one the overlay's invite dialog opens; sent says whether it went. A lobby server of your own has no friends list.
+     * @since 0.81.0
+     */
+    invite(friend?: string): Promise<{ readonly invite: string; readonly sent?: boolean }>;
+    /**
+     * Leaves the lobby.
+     * @since 0.81.0
+     */
+    leave(): Promise<object>;
+    /**
+     * Changes the lobby (owner only).
+     * @since 0.81.0
+     */
+    setData(changes: { data?: object; name?: string; public?: boolean }): Promise<object>;
+    /**
+     * Changes this member.
+     * @since 0.81.0
+     */
+    setMember(changes: { name?: string; data?: object; ready?: boolean }): Promise<object>;
+    /**
+     * Ready to play (default true).
+     * @since 0.81.0
+     */
+    setReady(ready?: boolean): Promise<object>;
+    /**
+     * Puts a member out (owner only), who cannot come back to this lobby for a minute.
+     * @since 0.81.0
+     */
+    kick(member: number): Promise<object>;
+    /**
+     * Says something to every member.
+     * @since 0.81.0
+     */
+    chat(text: string): Promise<object>;
+    /**
+     * Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened.
+     * @since 0.81.0
+     */
+    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
+    /**
+     * The lobby this game is in, at once.
+     * @since 0.81.0
+     */
+    info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null; readonly invite?: { readonly invite: string; readonly from?: string } };
+  }
+
+  /**
+   * The session net.testSession made: a server (this engine) and its clients.
+   * @since 0.81.0
+   */
+  export interface NetTestSession {
+    /**
+     * Steps the server and every client by fixed frames (1).
+     * @since 0.81.0
+     */
+    step(frames?: number): void;
+    /**
+     * Client 1 to `clients`: its input actions, an entity as its world has it (components as in a scene file, null when it has none) and its connection.
+     * @since 0.81.0
+     */
+    client(n: number): { press(action: string): void; release(action: string): void; get(entity: Entity | string): Record<string, any> | null; readonly status: Record<string, any> };
+    /**
+     * The server's connection status.
+     * @since 0.81.0
+     */
+    readonly server: Record<string, any>;
+    /**
+     * What a client's world has that the server's last 60 stepped frames did not (replicate sessions; give the clients some steps without input first).
+     * @since 0.81.0
+     */
+    differences(): { client: number; entity: string; field?: string; serverValue?: any; clientValue?: any; missing?: boolean; extra?: boolean }[];
+    /**
+     * Ends the session and its client engines.
+     * @since 0.81.0
+     */
+    close(): void;
+  }
+
+  /**
    * Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.
+   * @since 0.81.0
    */
   export interface NetAPI {
     /**
-     * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only.
+     * Lobbies: create, list, join, chat and start a game.
+     * @since 0.81.0
      */
-    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number }): { role: "server"; addresses: string[]; publicKey: string };
+    readonly lobby: NetLobbyAPI;
     /**
-     * Joins a server ("192.168.1.20:7777"), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on("netJoined") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called.
+     * Enters the first public lobby that fits, or makes one. Two who ask at once meet.
+     * @since 0.81.0
      */
-    join(address: string, options?: { serverKey?: string }): Promise<{ readonly peer: number }>;
+    quickMatch(options?: { data?: object; players?: number; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number; readonly created: boolean }>;
     /**
-     * Leaves the session (a server drops its clients).
+     * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode "rollback" or "lockstep" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, "Games that run the same on every machine"). migration ("known" or "full"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost).
+     * @since 0.81.0
      */
-    leave(): void;
+    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
+    /**
+     * Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json.
+     * @since 0.81.0
+     */
+    discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>;
+    /**
+     * Joins a server ("192.168.1.20:7777", or { relay: "wss://...", room: "ABC234" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on("netJoined") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind.
+     * @since 0.81.0
+     */
+    join(address: string | { relay: string; room: string }, options?: { serverKey?: string; spectate?: boolean; delay?: number }): Promise<{ readonly peer: number }>;
+    /**
+     * Leaves the session. A server drops its clients; hosted with migration, one of them takes its place and the others follow, unless end is true.
+     * @since 0.81.0
+     */
+    leave(options?: { end?: boolean }): void;
     /**
      * This machine's part in the session.
+     * @since 0.81.0
      */
     readonly role: "off" | "server" | "client";
     /**
      * Whether this machine decides the world: the server, or no session.
+     * @since 0.81.0
      */
     readonly isServer: boolean;
     /**
      * Whether this run is a dedicated server: nobody plays at it, so no player of its own is spawned.
+     * @since 0.81.0
      */
     readonly dedicated: boolean;
     /**
      * A client's peer number; 0 on the server and with no session.
+     * @since 0.81.0
      */
     readonly localPeer: number;
     /**
      * On the server, the clients connected, ascending.
+     * @since 0.81.0
      */
     readonly peers: readonly number[];
     /**
      * A client has the world; true on the server.
+     * @since 0.81.0
      */
     readonly joined: boolean;
     /**
      * Whether this machine owns the entity; always true with no session.
+     * @since 0.81.0
      */
     owns(entity: Entity | string): boolean;
     /**
      * Server: gives an entity with Networked to a peer (0 takes it back).
+     * @since 0.81.0
      */
     setOwner(entity: Entity | string, peer: number): void;
     /**
      * Server: the team of a peer, for entities replicated to their team only.
+     * @since 0.81.0
      */
     setTeam(peer: number, team: number): void;
     /**
      * Client: a point of the world it wants to hear about besides its own entities (a spectator's camera).
+     * @since 0.81.0
      */
     setView(point: Vec2 | Vec3 | readonly number[]): void;
     /**
      * Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first).
+     * @since 0.81.0
      */
     call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void;
     /**
+     * A command of the game in a rollback or lockstep match (a unit order, a build): JSON arguments of at most 1024 bytes, at most 4 per step, handed to every machine in the same step as game.on("netCommand"). With no session it is raised at once, so the same code plays alone.
+     * @since 0.81.0
+     */
+    command(name: string, args?: any): void;
+    /**
      * Handles the call `name` when no behaviour of its entity declares it. One handler per name; only the server may call it. Ends with the behaviour that registered it, or the scene. Returns a function that removes it.
+     * @since 0.81.0
      */
     on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void;
     /**
      * The same, saying who may call it and how often.
+     * @since 0.81.0
      */
     on(name: string, options: NetCallOptions, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void;
     /**
+     * In a test (tests/*.js) only: this engine becomes the server and `clients` (1) engines of this process join it over links in memory, with an optional bad network. session.step(frames) steps all of them (game.step steps the server alone). It closes with its test.
+     * @since 0.81.0
+     */
+    testSession(options?: { clients?: number; mode?: "replicate" | "rollback" | "lockstep"; delayMs?: number; jitterMs?: number; loss?: number; seed?: number }): NetTestSession;
+    /**
      * Peers, entities and the bytes each has cost, like the command net.info.
+     * @since 0.81.0
      */
     info(): any;
   }
 
   /**
    * Multiplayer: host, join, ownership and remote calls.
+   * @since 0.81.0
    */
   export const net: NetAPI;
 
@@ -6883,78 +7159,97 @@ declare module "factoria" {
 
   /**
    * Drives an entity with a Vehicle component and its Wheel children (entity.vehicle; docs/VEHICLES.md). The engine simulates it in the fixed step with the 3D physics. Write the inputs from a script, or name input actions in Vehicle.inputActions. Example: `const car = world.find("car").vehicle; car.throttle = 1; car.steer = -0.3; car.on("landed", (e) => audio.play("assets/thud.wav"));`
+   * @since 0.80.0
    */
   export interface VehicleAPI {
     /**
      * Accelerator, 0..1. It stays until written again; an action named in Vehicle.inputActions overwrites it from the player's device every step.
+     * @since 0.80.0
      */
     throttle: number;
     /**
      * Brake pedal, 0..1. An automatic with autoReverse: held while stopped it engages reverse, and then it is the accelerator backwards.
+     * @since 0.80.0
      */
     brake: number;
     /**
      * -1 full left .. 1 full right. The wheels turn at Vehicle.steerRate, and less at speed.
+     * @since 0.80.0
      */
     steer: number;
     /**
      * Handbrake, 0..1, on the wheels that take it.
+     * @since 0.80.0
      */
     handbrake: number;
     /**
      * Clutch pedal, 0..1 (1 = pressed, the engine turns free).
+     * @since 0.80.0
      */
     clutch: number;
     /**
      * The gear asked for: -1 reverse, 0 neutral, 1 and up (an automatic: 1 = drive).
+     * @since 0.80.0
      */
     gear: number;
     /**
      * Speed along the vehicle's forward axis, m/s; negative backwards.
+     * @since 0.80.0
      */
     readonly speed: number;
     /**
      * speed in km/h.
+     * @since 0.80.0
      */
     readonly speedKmh: number;
     /**
      * Engine speed.
+     * @since 0.80.0
      */
     readonly rpm: number;
     /**
      * The gear engaged now (during a shift, the one it left or 0).
+     * @since 0.80.0
      */
     readonly currentGear: number;
     /**
      * Whether any wheel touched the ground in the last fixed step.
+     * @since 0.80.0
      */
     readonly grounded: boolean;
     /**
      * What the vehicle.info command says: speed, rpm, gear, inputs, sleeping, each wheel (surface, load, slip) and `why`, the reasons a still vehicle does not move.
+     * @since 0.80.0
      */
     info(): Record<string, any>;
     /**
      * Puts the vehicle back on its wheels, still, keeping its heading unless `yaw` (degrees) is given.
+     * @since 0.80.0
      */
     resetUpright(yaw?: number): void;
     /**
      * Moves it to a world position, upright and still. Its models do not interpolate across the jump.
+     * @since 0.80.0
      */
     teleport(position: Vec3Like, yaw?: number): void;
     /**
      * Takes a wheel off (it carries, drives and brakes nothing) or puts it back.
+     * @since 0.80.0
      */
     setWheelEnabled(wheel: Entity | string, enabled: boolean): void;
     /**
      * Couples this vehicle (a trailer or a tractor) with the nearest free hitch within `range` metres (1 by default, at most 5), or with `other`, without a jump. Throws when nothing is in range or the trailer is turned past its joint's limits. See vehicle.hitch.
+     * @since 0.80.0
      */
     hitch(options?: { other?: Entity | string; range?: number }): { trailer: string; tractor: string; hitch: string; distance: number };
     /**
      * Uncouples this vehicle from what pulls it, or every trailer coupled to it when nothing does; returns the ids of the trailers.
+     * @since 0.80.0
      */
     unhitch(): string[];
     /**
      * This vehicle's events, in the fixed step: gear {id, from, gear}; landed {id, airTime, impact} after all wheels were off the ground for 0.25 s or more (impact: downward speed, m/s); upset {id} after 1 s nearly still on its side or roof. Returns a function that stops listening. world.on('vehicle.landed', ...) hears every vehicle.
+     * @since 0.80.0
      */
     on(event: 'gear' | 'landed' | 'upset', fn: (data: any) => void): () => void;
   }
@@ -11995,11 +12290,13 @@ declare module "factoria" {
     chainDrag: number;
     /**
      * Where the centre of mass is, as an offset from the centre of the Collider3D on the entity's own axes, multiplied by Transform.scale (like the collider's offset). 0,0,0 (default) is the centre of the collider. A dynamic body turns about it: forces, contacts and joints act around it. Lower it to keep a vehicle from rolling over. linearVelocity is the velocity of this point. No effect on a body physics does not turn (kinematic, static, a character, lockRotation without joints, a rollWithMotion sphere).
+     * @since 0.80.0
      */
     get centerOfMass(): Vec3;
     set centerOfMass(value: Vec3Like);
     /**
      * Multiplies the inertia about each of the body's own axes (x, y, z), which the collider and the mass give: 2 takes twice the torque to spin up about that axis. Default 1,1,1; each is limited to 0.001..1000.
+     * @since 0.80.0
      */
     get inertiaScale(): Vec3;
     set inertiaScale(value: Vec3Like);
@@ -12070,6 +12367,7 @@ declare module "factoria" {
     noCollideGroup: string;
     /**
      * The ground a wheel meets on this collider: asphalt, dirt, grass, sand, gravel, snow, ice, their wet forms (wetAsphalt...) or one of "surfaces" in factoria.json (docs/VEHICLES.md). It sets grip, rolling resistance, dust and marks; it is not derived from friction and does not change how bodies slide. Empty = asphalt.
+     * @since 0.80.0
      */
     surface: string;
     /**
@@ -17640,11 +17938,13 @@ declare module "factoria" {
     set water(value: EntityLike);
     /**
      * [side, up, long]: times linearDrag along the body's own x, y and z, each 0..100. [1, 1, 1] (default) = the water slows it alike every way, through its centre. Otherwise the up part acts at the float points in the water, so it damps pitching and rolling too. A boat: high to the side (a keel) and up, low along, for example [10, 8, 1].
+     * @since 0.80.0
      */
     get hullDrag(): Vec3;
     set hullDrag(value: Vec3Like);
     /**
      * Square metres of planing surface, 0..10000: moving ahead (along -Z) through the water, the bow is lifted by half waterDensity times this times the speed squared, at most a quarter of the weight, so a fast hull rides higher, bow up (to about 6 degrees). 0 (default) = none.
+     * @since 0.80.0
      */
     planingLift: number;
   }
@@ -17652,274 +17952,342 @@ declare module "factoria" {
    * A vehicle: put it on the entity that has the RigidBody3D and Collider3D of the body, and give it child entities with a Wheel component (kind wheeled; a Tracks beside this component makes it tracked) or with Propeller and Sail components (kind boat, or hovercraft with a HoverCushion). It holds what the driver asks (throttle, brake, steer...), the engine, the gearbox, which wheels are driven and through which differentials, the steering and the air, and the state the simulation writes back. Forward is the entity's -Z. The default numbers are a front-wheel drive mid-size car (give its RigidBody3D about 1400 kg). Units are SI: m/s, Nm, kg. docs/VEHICLES.md.
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface VehicleComponent {
     /**
      * The family of vehicle. `wheeled`: rolls on its Wheel children. `boat`: pushed by its Propeller and Sail children (give its body a Buoyancy to float); of the fields here a boat reads throttle, brake, steer, gear and inputActions, and writes speed. `hovercraft`: carried by its HoverCushion and pushed by Propeller children in air; reads and writes what a boat does.
+     * @since 0.80.0
      */
     kind: "wheeled" | "boat" | "hovercraft";
     /**
      * Input: the accelerator pedal, 0 released to 1 floored.
+     * @since 0.80.0
      */
     throttle: number;
     /**
      * Input: the brake pedal, 0..1 of each wheel's brakeTorque. With autoReverse it also drives backwards once stopped.
+     * @since 0.80.0
      */
     brake: number;
     /**
      * Input: the steering wheel, -1 full left to 1 full right.
+     * @since 0.80.0
      */
     steer: number;
     /**
      * Input: the handbrake, 0..1 of the handbrakeTorque of the wheels it holds.
+     * @since 0.80.0
      */
     handbrake: number;
     /**
      * Input: the clutch pedal, 0 engaged to 1 pressed. The automatic clutch works without it.
+     * @since 0.80.0
      */
     clutch: number;
     /**
      * Input: the gear asked for: -1 reverse, 0 neutral, 1 and up a forward gear. With an automatic gearbox any positive number is drive. The gear engaged is currentGear.
+     * @since 0.80.0
      */
     gear: number;
     /**
      * Names of the project's input actions that drive this vehicle, all optional: {"throttle", "brake", "steerLeft", "steerRight", "handbrake", "clutch", "gearUp", "gearDown"}, and "player" (0..3) to read one local player's devices. {} reads no input: a script or command writes the input fields. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     inputActions: any;
     /**
      * Engine: torque at full throttle as [[rpm, Nm], ...], rpm ascending, at most 64 points, linear between them. [] = no engine (a trailer). Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     torqueCurve: any;
     /**
      * Engine: the speed it holds with the pedal released. 0 for an electric motor.
+     * @since 0.80.0
      */
     idleRpm: number;
     /**
      * Engine: the limiter. No torque at or above it.
+     * @since 0.80.0
      */
     maxRpm: number;
     /**
      * Engine: rotational inertia of the engine and flywheel, kg m^2. Less revs faster.
+     * @since 0.80.0
      */
     engineInertia: number;
     /**
      * Engine: the torque it holds back with at maxRpm with the pedal released, Nm; in proportion to rpm below.
+     * @since 0.80.0
      */
     engineBraking: number;
     /**
      * Gearbox: `automatic` shifts by shiftUpRpm and shiftDownRpm; `manual` engages the gear asked for.
+     * @since 0.80.0
      */
     transmission: "automatic" | "manual";
     /**
      * Gearbox: the forward ratios from first to top, each smaller than the one before, at most 16. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     gears: any;
     /**
      * Gearbox: the ratio of reverse.
+     * @since 0.80.0
      */
     reverseRatio: number;
     /**
      * Gearbox: the ratio of the final drive, which multiplies every gear.
+     * @since 0.80.0
      */
     finalDrive: number;
     /**
      * Gearbox (automatic): shift up above this engine speed.
+     * @since 0.80.0
      */
     shiftUpRpm: number;
     /**
      * Gearbox (automatic): shift down below this engine speed.
+     * @since 0.80.0
      */
     shiftDownRpm: number;
     /**
      * Gearbox: seconds a gear change takes, with no drive meanwhile.
+     * @since 0.80.0
      */
     shiftTime: number;
     /**
      * Gearbox (automatic): holding the brake at a standstill engages reverse, where the brake pedal drives and the throttle brakes; the throttle at a standstill goes back to drive.
+     * @since 0.80.0
      */
     autoReverse: boolean;
     /**
      * Gearbox: the most torque the clutch passes before it slips, Nm. Keep it above the engine's peak.
+     * @since 0.80.0
      */
     clutchTorque: number;
     /**
      * Drive: which wheels the engine turns, unless a Wheel says otherwise. `front`: the front axle; `rear`: every other axle; `all`: all of them.
+     * @since 0.80.0
      */
     drive: "front" | "rear" | "all";
     /**
      * Drive (all): the share of the torque that goes to the front axle, 0..1; the other axles split the rest.
+     * @since 0.80.0
      */
     frontShare: number;
     /**
      * Drive: the differential of the front axle. `open`: both wheels get the same torque, so one can spin alone; `limitedSlip`: moves torque to the slower wheel up to its preload and lock; `locked`: both wheels turn alike.
+     * @since 0.80.0
      */
     frontDifferential: "open" | "limitedSlip" | "locked";
     /**
      * Drive: the torque a front limitedSlip moves even with no throttle, Nm.
+     * @since 0.80.0
      */
     frontDiffPreload: number;
     /**
      * Drive: the share of the axle's torque a front limitedSlip can move on top of the preload, 0..1.
+     * @since 0.80.0
      */
     frontDiffLock: number;
     /**
      * Drive: the differential of every axle behind the front one; as frontDifferential.
+     * @since 0.80.0
      */
     rearDifferential: "open" | "limitedSlip" | "locked";
     /**
      * Drive: the torque a rear limitedSlip moves even with no throttle, Nm.
+     * @since 0.80.0
      */
     rearDiffPreload: number;
     /**
      * Drive: the share of the axle's torque a rear limitedSlip can move on top of the preload, 0..1.
+     * @since 0.80.0
      */
     rearDiffLock: number;
     /**
      * Steering: the most the steered wheels turn standing, degrees.
+     * @since 0.80.0
      */
     maxSteerAngle: number;
     /**
      * Steering: the most they turn at steerFadeSpeed and above, degrees; in between the limit is linear in the speed.
+     * @since 0.80.0
      */
     highSpeedSteerAngle: number;
     /**
      * Steering: the speed at which the limit reaches highSpeedSteerAngle, m/s. 0 = always that one.
+     * @since 0.80.0
      */
     steerFadeSpeed: number;
     /**
      * Steering: how fast the wheels turn towards what is asked, degrees/s.
+     * @since 0.80.0
      */
     steerRate: number;
     /**
      * Steering: 0 turns both wheels of an axle alike, 1 turns the inner one more so both roll about one centre.
+     * @since 0.80.0
      */
     ackermann: number;
     /**
      * Air: drag coefficient times frontal area, m^2. A car is about 0.6 to 0.8.
+     * @since 0.80.0
      */
     dragArea: number;
     /**
      * Air: lift coefficient times area pressing down, m^2. 0 = no downforce.
+     * @since 0.80.0
      */
     downforceArea: number;
     /**
      * Air: the share of the downforce on the front, 0..1.
+     * @since 0.80.0
      */
     downforceBalance: number;
     /**
      * Balance (wheels all on the centre line, a motorbike): what holds it up standing still. `auto`: it stays upright. `rider`: a foot down, upright until something tilts it past 20 degrees. `none`: nothing, it falls over below walking pace. Rolling, all three balance the same.
+     * @since 0.80.0
      */
     stand: "auto" | "rider" | "none";
     /**
      * Balance: the most it leans in a turn, degrees. At speed the steering turns no more than this lean can hold.
+     * @since 0.80.0
      */
     maxLean: number;
     /**
      * Balance: how fast the lean it aims for changes, degrees/s.
+     * @since 0.80.0
      */
     leanRate: number;
     /**
      * Balance: tilted more than this it is not held up any more and falls, degrees. 0 = nothing balances it, and the steering is that of a car.
+     * @since 0.80.0
      */
     fallAngle: number;
     /**
      * Balance: how strongly a lifted end is brought down. 1 = no wheelie and no stoppie, 0 = both are free.
+     * @since 0.80.0
      */
     pitchAssist: number;
     /**
      * Aids: anti-lock brakes, 0 off to 1 full. A wheel the brake would lock keeps turning, at 1 near the slip of the tyre's most grip and with side grip left to steer; less allows more slip. Not while the handbrake holds that wheel.
+     * @since 0.80.0
      */
     abs: number;
     /**
      * Aids: traction control, 0 off to 1 full. The engine spins a driven wheel no faster than the ground plus, at 1, the slip of the tyre's most grip; less allows more spin.
+     * @since 0.80.0
      */
     tractionControl: number;
     /**
      * Aids: stability control, 0 off to 1 full. Going forwards it brakes one wheel and cuts the engine when the vehicle turns faster or slower than its steering asks. Not on a vehicle without an engine (a trailer) or with its wheels in line (a bike).
+     * @since 0.80.0
      */
     stability: number;
     /**
      * Aids: 0 off to 1 full. Turns the steered wheels no further than the tyres can use at the speed, and steers into a slide. Not on a vehicle with its wheels in line, which narrows its own steering.
+     * @since 0.80.0
      */
     steerAssist: number;
     /**
      * Aids: turning in the air, 0 off to 1 full. With no wheel on the ground the throttle pitches the nose down, the brake lifts it and the steering turns the vehicle; on its roof or side they rock it the same way.
+     * @since 0.80.0
      */
     airControl: number;
     /**
      * Keys: how fast a `steer` of exactly -1 or 1 is taken up, per second (4 = in a quarter of a second). 0 = at once. A value in between (a stick) is taken as it is.
+     * @since 0.80.0
      */
     steerRise: number;
     /**
      * Keys: how fast `steerInput` returns when `steer` goes back to exactly 0 or changes side, per second; 0 = at once.
+     * @since 0.80.0
      */
     steerFall: number;
     /**
      * Setup: what vehicle.create and vehicle.apply_preset note for themselves (preset, feel and how the model was taken apart). The simulation does not read it; {} on a vehicle made by hand. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     setup: any;
     /**
      * State: engine speed, revolutions per minute. Read-only.
+     * @since 0.80.0
      */
     readonly rpm: number;
     /**
      * State: the gear engaged, -1 reverse, 0 neutral. Read-only.
+     * @since 0.80.0
      */
     readonly currentGear: number;
     /**
      * State: the gear a change in progress is going to. Read-only.
+     * @since 0.80.0
      */
     readonly targetGear: number;
     /**
      * State: seconds left of a gear change, 0 = none. Read-only.
+     * @since 0.80.0
      */
     readonly shiftTimer: number;
     /**
      * State: how much the clutch takes up, 0 out to 1 in. Read-only.
+     * @since 0.80.0
      */
     readonly clutchEngagement: number;
     /**
      * State: speed along the vehicle's forward axis, m/s; negative backwards. Read-only.
+     * @since 0.80.0
      */
     readonly speed: number;
     /**
      * State: the angle of the steering at the middle of the front axle, degrees, positive to the right. Read-only.
+     * @since 0.80.0
      */
     readonly steeringAngle: number;
     /**
      * State: seconds since a wheel last touched the ground, 0 on the ground. Read-only.
+     * @since 0.80.0
      */
     readonly airTime: number;
     /**
      * State: seconds the vehicle has been lying on its side or roof, nearly still; 0 upright. Read-only.
+     * @since 0.80.0
      */
     readonly upsetTime: number;
     /**
      * State: the lean a balanced vehicle aims for, degrees, positive to the right. Read-only.
+     * @since 0.80.0
      */
     readonly leanTarget: number;
     /**
      * State: metres the coupling point of a trailer just hitched still travels to sit on the hitch; 0 home. Read-only.
+     * @since 0.80.0
      */
     readonly couplingGap: number;
     /**
      * State: the steer input that turns the wheels: `steer` after steerRise and steerFall, -1 to 1. Read-only.
+     * @since 0.80.0
      */
     readonly steerInput: number;
     /**
      * State: the anti-lock brakes let off a brake in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly absActive: boolean;
     /**
      * State: traction control held back a wheel's spin in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly tractionActive: boolean;
     /**
      * State: stability control braked a wheel in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly stabilityActive: boolean;
     /**
      * State: the steering aid turned the wheels other than asked in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly steerAssistActive: boolean;
   }
@@ -17927,143 +18295,178 @@ declare module "factoria" {
    * One wheel of a Vehicle, on a child entity (at any depth) placed where the wheel's centre is with the car standing still. It holds the suspension, the brakes, whether it steers or drives and the tyre; `visual` is the model that shows it. The simulation writes back the wheel's speed, compression, load, slip and the surface under it. The axle, the side and, on `auto`, the roles follow from where the wheels are. docs/VEHICLES.md.
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface WheelComponent {
     /**
      * The entity that shows this wheel, moved and turned with it; not the wheel or the vehicle. None = nothing is moved.
+     * @since 0.80.0
      */
     get visual(): Entity | null;
     set visual(value: EntityLike);
     /**
      * Radius of the tyre, m.
+     * @since 0.80.0
      */
     radius: number;
     /**
      * Width of the tyre, m.
+     * @since 0.80.0
      */
     width: number;
     /**
      * Rotational inertia of the wheel about its axle, kg m^2.
+     * @since 0.80.0
      */
     inertia: number;
     /**
      * How the ground is found: `ray` from the hub straight down, cheap; `sphere` of the wheel's radius, which rides over edges and steps smoothly.
+     * @since 0.80.0
      */
     cast: "ray" | "sphere";
     /**
      * Suspension: from fully extended to fully compressed, m.
+     * @since 0.80.0
      */
     suspensionTravel: number;
     /**
      * Suspension: how fast the body bounces on it, Hz: 1.2 soft, 1.6 a road car, 3 and up a race car. It sets the spring from the weight the wheel carries, and the sag standing still is 9.81 / (2 pi f)^2 m.
+     * @since 0.80.0
      */
     suspensionFrequency: number;
     /**
      * Suspension: damping while compressing, as a share of critical damping.
+     * @since 0.80.0
      */
     bumpDamping: number;
     /**
      * Suspension: damping while extending, as a share of critical damping.
+     * @since 0.80.0
      */
     reboundDamping: number;
     /**
      * Suspension: the last metres of the travel, where a bump stop five times as stiff presses too.
+     * @since 0.80.0
      */
     bumpStop: number;
     /**
      * Suspension: the anti-roll bar between the wheels of the axle, N per m of difference in compression.
+     * @since 0.80.0
      */
     antiRoll: number;
     /**
      * Brakes: torque at full brake pedal, Nm.
+     * @since 0.80.0
      */
     brakeTorque: number;
     /**
      * Brakes: torque at full handbrake, Nm, on a wheel the handbrake holds.
+     * @since 0.80.0
      */
     handbrakeTorque: number;
     /**
      * Axle number, 0 the front one. -1 = from the position: wheels within 0.3 m along the vehicle are one axle.
+     * @since 0.80.0
      */
     axle: number;
     /**
      * Whether it steers. `auto`: the front axle does. A steered wheel behind the others turns the opposite way.
+     * @since 0.80.0
      */
     steered: "auto" | "yes" | "no";
     /**
      * Whether the engine turns it. `auto`: as Vehicle.drive says.
+     * @since 0.80.0
      */
     driven: "auto" | "yes" | "no";
     /**
      * Whether the handbrake holds it. `auto`: every axle but the front one.
+     * @since 0.80.0
      */
     handbrake: "auto" | "yes" | "no";
     /**
      * Toe, degrees: positive points the front of the wheel towards the middle of the car (toe-in).
+     * @since 0.80.0
      */
     toe: number;
     /**
      * Tyre preset: road, sport, race, offroad, truck, kart, drift or motorbike.
+     * @since 0.80.0
      */
     tyre: string;
     /**
      * Replaces parts of the preset: {"longitudinal": [[slip ratio, friction], ...], "lateral": [[slip angle in degrees, friction], ...], "loadSensitivity": 0..1, "looseGrip": 0..3}. The curves start at [0, 0] and hold their last value. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     tyreCurve: any;
     /**
      * Times the friction of the tyre: above 1 grips more.
+     * @since 0.80.0
      */
     tyreGrip: number;
     /**
      * false: the wheel is off (lost or raised): it carries nothing, drives nothing and brakes nothing.
+     * @since 0.80.0
      */
     enabled: boolean;
     /**
      * State: spin of the wheel, rad/s, positive rolling forwards. Read-only.
+     * @since 0.80.0
      */
     readonly angularSpeed: number;
     /**
      * State: how far round the wheel has turned, degrees 0..360. Read-only.
+     * @since 0.80.0
      */
     readonly spinAngle: number;
     /**
      * State: compression of the suspension from fully extended, m. Read-only.
+     * @since 0.80.0
      */
     readonly compression: number;
     /**
      * State: the force pressing the tyre on the ground, N. Read-only.
+     * @since 0.80.0
      */
     readonly load: number;
     /**
      * State: longitudinal slip: 0 rolling freely, positive spinning, -1 locked going forwards. Read-only.
+     * @since 0.80.0
      */
     readonly slipRatio: number;
     /**
      * State: the angle between where the wheel points and where it goes, degrees, positive sliding right. Read-only.
+     * @since 0.80.0
      */
     readonly slipAngle: number;
     /**
      * State: the angle this wheel is turned, degrees, positive to the right, toe included. Read-only.
+     * @since 0.80.0
      */
     readonly steeringAngle: number;
     /**
      * State: the tyre touches something. Read-only.
+     * @since 0.80.0
      */
     readonly grounded: boolean;
     /**
      * State: the name of the surface under the tyre; empty in the air. Read-only.
+     * @since 0.80.0
      */
     readonly surface: string;
     /**
      * State: what the ground last under the tyre multiplies its friction by (surface, weather and tyre). Read-only.
+     * @since 0.80.0
      */
     readonly surfaceGrip: number;
     /**
      * State: the rolling resistance of the ground last under the tyre. Read-only.
+     * @since 0.80.0
      */
     readonly surfaceRolling: number;
     /**
      * State: metres of water over the bottom of the tyre; 0 when dry. Read-only.
+     * @since 0.80.0
      */
     readonly waterDepth: number;
   }
@@ -18071,58 +18474,72 @@ declare module "factoria" {
    * Skid marks, dust, sound and rumble of a Vehicle, on the same entity. Presentation only: it never changes how the vehicle drives. Without it a vehicle has marks, dust and rumble, and no sound (vehicle.create adds one with sounds of its own). docs/VEHICLES.md, "Feel".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface VehicleEffectsComponent {
     /**
      * The wheels leave marks: when they slide, and always on loose ground (dirt, sand, snow). Only on what does not move.
+     * @since 0.80.0
      */
     skidMarks: boolean;
     /**
      * Seconds a mark lasts; it fades over the last third. 0 = until the scene's skidMarkPoints takes it.
+     * @since 0.80.0
      */
     markSeconds: number;
     /**
      * The wheels throw dust, snow or water, by the surface's dust and dustColor and the water on it.
+     * @since 0.80.0
      */
     dust: boolean;
     /**
      * Times the particles of the dust; 1 = normal.
+     * @since 0.80.0
      */
     dustAmount: number;
     /**
      * Shake the gamepad on wheel slip, kerbs and hard landings, when the vehicle reads a player's inputActions.
+     * @since 0.80.0
      */
     rumble: boolean;
     /**
      * Times the strength of the rumble, 0..1.
+     * @since 0.80.0
      */
     rumbleStrength: number;
     /**
      * Times the volume of every sound below, 0..1.
+     * @since 0.80.0
      */
     volume: number;
     /**
      * The engine: 1 to 4 loops, each {"clip": "assets/x.wav", "rpm": 3000} where rpm is the engine speed the clip sounds at. The two nearest to Vehicle.rpm cross-fade and their pitch follows. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     engineLoops: any;
     /**
      * Loop heard while a tyre slides on hard ground.
+     * @since 0.80.0
      */
     squealSound: string;
     /**
      * Loop heard while the wheels roll on loose ground.
+     * @since 0.80.0
      */
     gravelSound: string;
     /**
      * Loop that grows with speed, from 15 m/s.
+     * @since 0.80.0
      */
     windSound: string;
     /**
      * Played at each gear change.
+     * @since 0.80.0
      */
     gearSound: string;
     /**
      * Played at a hard landing.
+     * @since 0.80.0
      */
     impactSound: string;
   }
@@ -18130,137 +18547,170 @@ declare module "factoria" {
    * A 3D camera that follows `target`: put it on the entity that has the Camera (with no parent is simplest). It keeps `offset` from the target on springs, looks ahead by speed, widens the fov by speed and comes closer instead of passing through colliders. Updated in the fixed step and drawn interpolated like its target, so move the target from physics or fixedUpdate. It writes this entity's Transform and Camera.fov. docs/VEHICLES_CAMERA.md.
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface FollowCameraComponent {
     /**
      * The entity to follow (its id). Empty = the camera stays. Another one puts the camera in place at once, without springs.
+     * @since 0.80.0
      */
     get target(): Entity | null;
     set target(value: EntityLike);
     /**
      * chase: behind the target, turning with it. orbit: at `yaw` and `pitch` in world space, which inputActions and scripts change. fixed: the offset in world axes, never turning.
+     * @since 0.80.0
      */
     mode: "chase" | "orbit" | "fixed";
     /**
      * Where the camera sits from the target, metres: [right, up, back] in the target's heading (chase), in the orbit's (orbit) or in world x, y, z (fixed).
+     * @since 0.80.0
      */
     get offset(): Vec3;
     set offset(value: Vec3Like);
     /**
      * The point looked at, from the target, in world axes.
+     * @since 0.80.0
      */
     get lookOffset(): Vec3;
     set lookOffset(value: Vec3Like);
     /**
      * Seconds of the spring that lets the target pull ahead when it speeds up, brakes or turns sharply (at a steady speed the camera never trails); 0 = rigid.
+     * @since 0.80.0
      */
     smoothing: number;
     /**
      * Seconds the camera takes to turn behind the target; 0 = at once.
+     * @since 0.80.0
      */
     turnSmoothing: number;
     /**
      * The same spring for the height, which hides bumps; 0 = rigid.
+     * @since 0.80.0
      */
     heightSmoothing: number;
     /**
      * Looks at where the target will be in this many seconds (horizontal).
+     * @since 0.80.0
      */
     lookAhead: number;
     /**
      * The most it looks ahead, metres.
+     * @since 0.80.0
      */
     maxLookAhead: number;
     /**
      * Degrees added to the Camera's fov at speedFovAt; 0 = none.
+     * @since 0.80.0
      */
     speedFov: number;
     /**
      * The target speed, m/s, at which the whole speedFov is added.
+     * @since 0.80.0
      */
     speedFovAt: number;
     /**
      * Chase: also tilt with the target (a plane). Off: stays level.
+     * @since 0.80.0
      */
     followPitch: boolean;
     /**
      * Chase: 0 looks where the target points, 1 where it moves (a drifting car or boat); between, a blend. Below 2 m/s the target's own direction counts.
+     * @since 0.80.0
      */
     velocityHeading: number;
     /**
      * Degrees the camera is turned round the target: added to chase, all of orbit.
+     * @since 0.80.0
      */
     yaw: number;
     /**
      * Orbit: degrees the camera looks down (positive is from above), -80..80.
+     * @since 0.80.0
      */
     pitch: number;
     /**
      * Orbit: actions that turn it, e.g. {"left": "lookLeft", "right": "lookRight", "up": "lookUp", "down": "lookDown"}, and "player" (0..3) for that player's device. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     inputActions: any;
     /**
      * Degrees per second an action fully pressed turns the orbit.
+     * @since 0.80.0
      */
     orbitSpeed: number;
     /**
      * Sphere cast from the look point to the camera and come closer when something is in the way.
+     * @since 0.80.0
      */
     avoidObstacles: boolean;
     /**
      * Radius of that sphere, metres: how far it stays from walls.
+     * @since 0.80.0
      */
     radius: number;
     /**
      * Physics layers the cast hits (bit mask); -1 = all.
+     * @since 0.80.0
      */
     collisionMask: number;
     /**
      * Seconds it takes to move back out once the way is clear.
+     * @since 0.80.0
      */
     returnSmoothing: number;
     /**
      * State: whether it is following; the first step puts it in place without springs. Read-only.
+     * @since 0.80.0
      */
     readonly started: boolean;
     /**
      * State: the target of the step before. Read-only.
+     * @since 0.80.0
      */
     readonly followed: Entity | null;
     /**
      * State: how far the followed point trails the target. Read-only.
+     * @since 0.80.0
      */
     readonly arm: Vec3;
     /**
      * State: of arm's spring. Read-only.
+     * @since 0.80.0
      */
     readonly armSpeed: Vec3;
     /**
      * State: heading, pitch and obstacle distance. Read-only.
+     * @since 0.80.0
      */
     readonly angles: Vec3;
     /**
      * State: of the angles' springs. Read-only.
+     * @since 0.80.0
      */
     readonly angleSpeed: Vec3;
     /**
      * State: the smoothed look-ahead. Read-only.
+     * @since 0.80.0
      */
     readonly lead: Vec3;
     /**
      * State: of lead's spring. Read-only.
+     * @since 0.80.0
      */
     readonly leadSpeed: Vec3;
     /**
      * State: the target's position a step before. Read-only.
+     * @since 0.80.0
      */
     readonly lastTarget: Vec3;
     /**
      * State: the target's velocity, m/s. Read-only.
+     * @since 0.80.0
      */
     readonly velocity: Vec3;
     /**
      * State: the Camera's own fov, read at the first step. Read-only.
+     * @since 0.80.0
      */
     readonly baseFov: number;
   }
@@ -18268,70 +18718,87 @@ declare module "factoria" {
    * A propeller, water jet or fan: it pushes the RigidBody3D on its entity or above it, at the point where the entity is and along the entity's -Z (turned by `pitch` and `yaw`), and can carry a rudder blade there. In water it pushes only while it is under the surface and fades as it comes out. A Vehicle above it drives it with its pedals. docs/VEHICLES.md, "Boats".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface PropellerComponent {
     /**
      * What it pushes in. `water`: a boat's propeller or jet, nothing out of the water; `air`: an aircraft's or hovercraft's, nothing under water; `any`: a rocket, the same everywhere.
+     * @since 0.80.0
      */
     medium: "water" | "air" | "any";
     /**
      * What sets how hard it works. `vehicle`: the Vehicle above (throttle ahead, brake astern, gear -1 turns the throttle astern, gear 0 none); with no Vehicle, its own `throttle`. `own`: always its own `throttle` (a hovercraft's lift fan). `throttle`: the Vehicle's throttle alone, so the brake only brakes its wheels and the gear is not read (an aeroplane).
+     * @since 0.80.0
      */
     control: "vehicle" | "own" | "throttle";
     /**
      * Input: -1 full astern to 1 full ahead, for `control` own or with no Vehicle above.
+     * @since 0.80.0
      */
     throttle: number;
     /**
      * Newtons at full throttle. 0 = no engine: a rudder alone.
+     * @since 0.80.0
      */
     maxThrust: number;
     /**
      * Share of maxThrust it gives astern, 0..1.
+     * @since 0.80.0
      */
     reverse: number;
     /**
      * Seconds from idle to full throttle. 0 = at once.
+     * @since 0.80.0
      */
     spoolTime: number;
     /**
      * Speed through the water or air, m/s, at which it stops pushing; the thrust falls in a straight line up to it. 0 = the same thrust at every speed.
+     * @since 0.80.0
      */
     zeroThrustSpeed: number;
     /**
      * Degrees the thrust is tilted up from the entity's -Z.
+     * @since 0.80.0
      */
     pitch: number;
     /**
      * Degrees the thrust is turned to the right from the entity's -Z.
+     * @since 0.80.0
      */
     yaw: number;
     /**
      * Radius of the disc or nozzle, m: how it fades as it comes out of the water, and how fast its wash is.
+     * @since 0.80.0
      */
     radius: number;
     /**
      * Degrees the thrust turns at full Vehicle.steer (an outboard, a jet's nozzle). 0 = a fixed shaft.
+     * @since 0.80.0
      */
     steerAngle: number;
     /**
      * Square metres of a rudder blade behind it, which feels the boat's speed and, ahead, the wash. 0 = none.
+     * @since 0.80.0
      */
     rudderArea: number;
     /**
      * Degrees the rudder turns at full Vehicle.steer.
+     * @since 0.80.0
      */
     rudderAngle: number;
     /**
      * State: the throttle delivered after spoolTime, -1..1. Read-only.
+     * @since 0.80.0
      */
     readonly power: number;
     /**
      * State: newtons it pushed with in the last step, negative astern. Read-only.
+     * @since 0.80.0
      */
     readonly thrust: number;
     /**
      * State: share of the disc under water, 0..1. Read-only.
+     * @since 0.80.0
      */
     readonly immersion: number;
   }
@@ -18339,30 +18806,37 @@ declare module "factoria" {
    * A sail: the scene's wind (SceneSettings.wind) pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at the middle of the cloth). The boom swings to leeward as far as the sheet lets it. Sailing into the wind needs a keel: Buoyancy.hullDrag high to the side. docs/VEHICLES.md, "Boats".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface SailComponent {
     /**
      * Square metres of cloth.
+     * @since 0.80.0
      */
     area: number;
     /**
      * Degrees from the middle the boom reaches with the sheet let out.
+     * @since 0.80.0
      */
     maxBoomAngle: number;
     /**
      * Input: 0 hauled in (the boom swings 5 degrees) to 1 let out (maxBoomAngle).
+     * @since 0.80.0
      */
     sheet: number;
     /**
      * true: the sheet is set for the wind every step and `sheet` is not read.
+     * @since 0.80.0
      */
     autoTrim: boolean;
     /**
      * State: degrees the boom is out, positive to the right. Read-only.
+     * @since 0.80.0
      */
     readonly boomAngle: number;
     /**
      * State: newtons the wind pushed with in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly force: number;
   }
@@ -18370,59 +18844,73 @@ declare module "factoria" {
    * Makes the Vehicle on this entity a tracked one (a tank, an excavator): the Wheel children of each side turn as one under a track, none of them steers, and the vehicle turns by the difference of the two speeds, on the spot too. Engine, gearbox, suspension and brakes are those of Vehicle and Wheel; differentials, Wheel.steered and the stability, traction and ABS aids do not apply. docs/VEHICLES.md, "Tracked vehicles".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface TracksComponent {
     /**
      * `difference`: one side is driven faster than the other, so it pivots standing still. `brake`: going, the inner side is braked; standing still it pivots all the same.
+     * @since 0.80.0
      */
     steering: "difference" | "brake";
     /**
      * Degrees a second it yaws at full Vehicle.steer; at speed less, so that the turn pulls at most 5 m/s^2.
+     * @since 0.80.0
      */
     turnRate: number;
     /**
      * The most torque, Nm, the steering moves from one side to the other. 0 = the weight times the radius of a wheel.
+     * @since 0.80.0
      */
     steerTorque: number;
     /**
      * Factor on the sideways grip of the wheels' tyres while going straight: how hard it is to push sideways.
+     * @since 0.80.0
      */
     lateralGrip: number;
     /**
      * Share of lateralGrip left at full steer: the tracks scrub sideways. Lower turns more freely.
+     * @since 0.80.0
      */
     turnGrip: number;
     /**
      * true: standing with no pedal and no steer it brakes itself, so it stays parked on a slope.
+     * @since 0.80.0
      */
     hold: boolean;
     /**
      * Draw a track over the wheels of each side while the game runs. It follows the suspension and runs at the wheels' speed; it is not saved and no entity.
+     * @since 0.80.0
      */
     draw: boolean;
     /**
      * Width of the drawn track, m. 0 = that of the wheels.
+     * @since 0.80.0
      */
     width: number;
     /**
      * Length of one link, m: how often the pattern repeats.
+     * @since 0.80.0
      */
     linkLength: number;
     /**
      * Thickness of the drawn track, m.
+     * @since 0.80.0
      */
     thickness: number;
     /**
      * Colour of the drawn links (a texture band or a linkMesh keeps its own).
+     * @since 0.80.0
      */
     get color(): Color;
     set color(value: ColorLike);
     /**
      * A band with this texture, repeating once a link along it, instead of separate links. (asset path: texture)
+     * @since 0.80.0
      */
     texture: string;
     /**
      * One link, drawn once every linkLength: .glb/.gltf or a built-in shape, in metres, its +Y out of the track and its Z along it. Empty = links made by the engine. (asset path: mesh)
+     * @since 0.80.0
      */
     linkMesh: string;
   }
@@ -18430,56 +18918,69 @@ declare module "factoria" {
    * The air cushion of a hovercraft, on the entity with a dynamic RigidBody3D: it carries the body `height` over ground and water (waves too), leaks on steep ground and over edges, and slides with little friction. Propeller children with medium "air" push it (rudderArea steers); with a Vehicle of kind "hovercraft" they follow its pedals. docs/VEHICLES.md, "Hovercraft".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface HoverCushionComponent {
     /**
      * Input: the lift fan, 0 off (it settles on its hull) to 1.
+     * @since 0.80.0
      */
     lift: number;
     /**
      * Metres between the bottom of the cushion and what is under it at rest with lift 1: the skirt.
+     * @since 0.80.0
      */
     height: number;
     /**
      * Width and length of the cushion, m. 0 = the footprint of the Collider3D.
+     * @since 0.80.0
      */
     get size(): Vec2;
     set size(value: Vec2Like);
     /**
      * The middle of the cushion's bottom from the middle of the Collider3D's bottom face, m in the entity's axes.
+     * @since 0.80.0
      */
     get offset(): Vec3;
     set offset(value: Vec3Like);
     /**
      * Damping ratio of the bounce: 0 bounces for ever, 1 settles at once.
+     * @since 0.80.0
      */
     damping: number;
     /**
      * Degrees of ground it still holds its air over; from 1.5 times that it holds none.
+     * @since 0.80.0
      */
     maxSlope: number;
     /**
      * Seconds the cushion takes to fill. 0 = at once.
+     * @since 0.80.0
      */
     spinUp: number;
     /**
      * Share of its sideways speed it loses a second.
+     * @since 0.80.0
      */
     sideDrag: number;
     /**
      * Share of its turning it loses a second.
+     * @since 0.80.0
      */
     yawDamping: number;
     /**
      * State: how full the cushion is, 0..1. Read-only.
+     * @since 0.80.0
      */
     readonly inflation: number;
     /**
      * State: mean metres under the cushion's points in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly gap: number;
     /**
      * State: most of the cushion is over water. Read-only.
+     * @since 0.80.0
      */
     readonly overWater: boolean;
   }
@@ -18487,66 +18988,82 @@ declare module "factoria" {
    * A wing, tailplane or fin: the air pushes the RigidBody3D on its entity or above it, at the point where the entity is (put it at a quarter of the chord). Its leading edge is the entity's -Z and it lifts along its +Y: turn a fin 90 degrees about Z, pitch a wing to give it incidence, roll it for dihedral. docs/VEHICLES.md, "Aircraft".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface AeroSurfaceComponent {
     /**
      * Square metres of this surface.
+     * @since 0.80.0
      */
     area: number;
     /**
      * Metres from the leading to the trailing edge.
+     * @since 0.80.0
      */
     chord: number;
     /**
      * Span squared over area of the whole wing this is part of. 0 = area / chord^2.
+     * @since 0.80.0
      */
     aspectRatio: number;
     /**
      * How close its induced drag is to the best a wing can do (1).
+     * @since 0.80.0
      */
     efficiency: number;
     /**
      * Angle of attack, degrees, at which it gives no lift: negative for a cambered wing.
+     * @since 0.80.0
      */
     zeroLiftAngle: number;
     /**
      * Degrees from zeroLiftAngle at which it gives the most lift; past it the flow breaks away. A flap put down on the side the flow comes from adds to it, and so to the most it can lift.
+     * @since 0.80.0
      */
     stallAngle: number;
     /**
      * Drag coefficient at zero lift, on its area.
+     * @since 0.80.0
      */
     drag: number;
     /**
      * The control that moves its flap: the Aircraft's pitch, roll or flaps, or yaw (Vehicle.steer). Which way it moves follows from where the surface is against the centre of mass.
+     * @since 0.80.0
      */
     control: "none" | "pitch" | "roll" | "yaw" | "flaps";
     /**
      * Degrees the flap turns at full control.
+     * @since 0.80.0
      */
     deflection: number;
     /**
      * Degrees of angle of attack that one degree of flap is worth: the share of the chord it is, about (0.4), or 1 for a surface that turns whole.
+     * @since 0.80.0
      */
     effect: number;
     /**
      * State: degrees of angle of attack in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly angleOfAttack: number;
     /**
      * State: newtons of lift in the last step, negative downwards. Read-only.
+     * @since 0.80.0
      */
     readonly lift: number;
     /**
      * State: newtons of drag in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly dragForce: number;
     /**
      * State: degrees the flap is at, positive adding lift. Read-only.
+     * @since 0.80.0
      */
     readonly controlAngle: number;
     /**
      * State: the angle of attack is past the stall (stallAngle, more with a flap down). Read-only.
+     * @since 0.80.0
      */
     readonly stalled: boolean;
   }
@@ -18554,71 +19071,88 @@ declare module "factoria" {
    * A rotor of a helicopter or a drone: it pushes the RigidBody3D above it along the entity's +Y, at the point where the entity is. Three or more main rotors are flown by giving each its share of thrust (a drone); one or two by tilting it (cyclic). A tail rotor (role tail, turned on its side) holds the nose. docs/VEHICLES.md, "Aircraft".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface RotorComponent {
     /**
      * What it does: `main` lifts, `tail` holds the nose.
+     * @since 0.80.0
      */
     role: "main" | "tail";
     /**
      * Radius of the disc, m: how near the ground it feels ground effect.
+     * @since 0.80.0
      */
     radius: number;
     /**
      * Newtons at full collective and full speed, near the ground at sea level.
+     * @since 0.80.0
      */
     maxThrust: number;
     /**
      * The way it turns seen from above its axis: its drag turns the body the other way.
+     * @since 0.80.0
      */
     spin: "ccw" | "cw";
     /**
      * Nm of torque on the body per newton of thrust.
+     * @since 0.80.0
      */
     torqueRatio: number;
     /**
      * Degrees the thrust tilts at full pitch or roll (one or two rotors).
+     * @since 0.80.0
      */
     cyclicAngle: number;
     /**
      * Nm the hub turns the body with at full pitch or roll and full speed (one or two rotors).
+     * @since 0.80.0
      */
     hubMoment: number;
     /**
      * Nm per rad/s the disc resists the body pitching and rolling, at full speed.
+     * @since 0.80.0
      */
     damping: number;
     /**
      * Seconds from standing to full speed. 0 = at once.
+     * @since 0.80.0
      */
     spoolTime: number;
     /**
      * Speed along its axis, m/s, at which climbing takes all its thrust; descending adds up to 30%. 0 = no such loss.
+     * @since 0.80.0
      */
     inflowSpeed: number;
     /**
      * Share of the extra lift near the ground (at most 30%, within a radius of it). 0 = none.
+     * @since 0.80.0
      */
     groundEffect: number;
     /**
      * The entity that shows the blades, spun about its own Y from whatever yaw it has. None = nothing moves.
+     * @since 0.80.0
      */
     get visual(): Entity | null;
     set visual(value: EntityLike);
     /**
      * State: rotor speed, 0 stopped to 1. Read-only.
+     * @since 0.80.0
      */
     readonly speed: number;
     /**
      * State: newtons it pushed with in the last step. Read-only.
+     * @since 0.80.0
      */
     readonly thrust: number;
     /**
      * State: share of maxThrust asked for, -1..1. Read-only.
+     * @since 0.80.0
      */
     readonly collective: number;
     /**
      * State: degrees it has turned, within one turn. Read-only.
+     * @since 0.80.0
      */
     readonly spinAngle: number;
   }
@@ -18626,126 +19160,157 @@ declare module "factoria" {
    * Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and the air around it. Goes on the entity with the Vehicle and the RigidBody3D, above its AeroSurfaces, Rotors and Propellers. Vehicle.steer is the rudder (and the nose wheel), Vehicle.throttle the throttle of the Propellers (control throttle) and, without aid, the collective of the rotors. docs/VEHICLES.md, "Aircraft".
    * 
    * Category: 3D
+   * @since 0.80.0
    */
   export interface AircraftComponent {
     /**
      * Input: -1 nose down to 1 nose up.
+     * @since 0.80.0
      */
     pitch: number;
     /**
      * Input: -1 roll left to 1 roll right.
+     * @since 0.80.0
      */
     roll: number;
     /**
      * Input: 0 flaps in to 1 full flaps.
+     * @since 0.80.0
      */
     flaps: number;
     /**
      * Input for rotors with aid above 0: -1 descend to 1 climb at climbRate; 0 holds the height.
+     * @since 0.80.0
      */
     climb: number;
     /**
      * Input: false stops the rotors' engine, and they autorotate.
+     * @since 0.80.0
      */
     engine: boolean;
     /**
      * true: an aeroplane's nose goes to aimYaw and aimPitch, whatever pitch and roll say.
+     * @since 0.80.0
      */
     arcade: boolean;
     /**
      * Input for arcade: heading, degrees from -Z, positive to the right.
+     * @since 0.80.0
      */
     aimYaw: number;
     /**
      * Input for arcade: climb angle, degrees.
+     * @since 0.80.0
      */
     aimPitch: number;
     /**
      * Names of the project's input actions that fly it, all optional: {"pitchUp", "pitchDown", "rollLeft", "rollRight", "flapsUp", "flapsDown", "climbUp", "climbDown"}, and "player" (0..3). Throttle and rudder are Vehicle.inputActions. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.80.0
      */
     inputActions: any;
     /**
      * Flying aid, 0 raw to 1. An aeroplane: sticks ask a climb angle and a bank, and hands off flies level. Rotors: sticks ask a tilt, hands off hovers, `climb` asks a climb rate.
+     * @since 0.80.0
      */
     aid: number;
     /**
      * Aeroplane: rudder it adds to keep the nose into the air, 0..1.
+     * @since 0.80.0
      */
     coordination: number;
     /**
      * Aeroplane: how firmly it keeps the wing below its stall, 0..1.
+     * @since 0.80.0
      */
     stallGuard: number;
     /**
      * Degrees of bank at full roll with the aid.
+     * @since 0.80.0
      */
     maxBank: number;
     /**
      * Degrees of climb or dive at full pitch with the aid.
+     * @since 0.80.0
      */
     maxClimbAngle: number;
     /**
      * Rotors: degrees of tilt at full pitch or roll with the aid.
+     * @since 0.80.0
      */
     maxTilt: number;
     /**
      * Rotors: m/s at full climb with the aid.
+     * @since 0.80.0
      */
     climbRate: number;
     /**
      * Rotors: degrees per second at full Vehicle.steer with the aid.
+     * @since 0.80.0
      */
     yawRate: number;
     /**
      * Aeroplane: m/s around which the aid is tuned; slower it moves the controls more.
+     * @since 0.80.0
      */
     cruiseSpeed: number;
     /**
      * Drag coefficient times frontal area of the fuselage, m2: the force at the centre of mass is 0.5 x density x this x speed^2. Set Vehicle.dragArea to 0.
+     * @since 0.80.0
      */
     dragArea: number;
     /**
      * kg/m3 at height 0.
+     * @since 0.80.0
      */
     airDensity: number;
     /**
      * Metres of height over which the density falls to 37%. 0 = the same at every height.
+     * @since 0.80.0
      */
     scaleHeight: number;
     /**
      * State: m/s through the air. Read-only.
+     * @since 0.80.0
      */
     readonly airspeed: number;
     /**
      * State: metres above the world's zero height. Read-only.
+     * @since 0.80.0
      */
     readonly altitude: number;
     /**
      * State: degrees between the nose and the air, up positive. Read-only.
+     * @since 0.80.0
      */
     readonly angleOfAttack: number;
     /**
      * State: degrees the air comes from the right of the nose. Read-only.
+     * @since 0.80.0
      */
     readonly sideslip: number;
     /**
      * State: the height the aid of the rotors holds. Read-only.
+     * @since 0.80.0
      */
     readonly holdHeight: number;
     /**
      * State: what the aid has added to stay put: elevator for an aeroplane, degrees of tilt for rotors. Read-only.
+     * @since 0.80.0
      */
     readonly trim: number;
     /**
      * State: degrees of bank the aid of the rotors has added to stay put. Read-only.
+     * @since 0.80.0
      */
     readonly trimRoll: number;
     /**
      * State: some surface is stalled. Read-only.
+     * @since 0.80.0
      */
     readonly stalled: boolean;
     /**
      * State: the aid of the rotors is in the air and holds holdHeight. Read-only.
+     * @since 0.80.0
      */
     readonly holding: boolean;
   }
@@ -18753,42 +19318,67 @@ declare module "factoria" {
    * Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the fields listed here to the clients. Without a session it does nothing.
    * 
    * Category: Gameplay
+   * @since 0.81.0
    */
   export interface NetworkedComponent {
     /**
      * What travels: a list of "Component.field", a whole component ("Health" or "Health.*") or a field of the entity's script instance ("Script.score"). Empty (default) = Transform.position and Transform.rotation. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.81.0
      */
     fields: any;
     /**
      * 1..120: how many times a second its changes are sent at most. Default 20.
+     * @since 0.81.0
      */
     rate: number;
     /**
      * 0.01..100: its share when the send budget does not fit everything; priority x time waiting x closeness decides who goes first. Default 1.
+     * @since 0.81.0
      */
     priority: number;
     /**
      * The peer that controls it: 0 (default) = the server. A client always receives what it owns, and only its owner may make the remote calls on it that are limited to the owner.
+     * @since 0.81.0
      */
     owner: number;
     /**
      * Which clients get it: distance (default; near the client's own entities or its view point), team (clients of the same `team`), always, or owner (only its owner).
+     * @since 0.81.0
      */
     relevance: "distance" | "team" | "always" | "owner";
     /**
      * Relevance distance in world units for relevance "distance"; 0 (default) = the session's radius.
+     * @since 0.81.0
      */
     distance: number;
     /**
      * The team for relevance "team".
+     * @since 0.81.0
      */
     team: number;
     /**
      * true (default): a client that does not own it moves it smoothly between the states it received, a little behind the server. false: it takes each state as it arrives.
+     * @since 0.81.0
      */
     interpolate: boolean;
     /**
+     * What the server does with it when its owner leaves for good (not while a lost connection may still come back): keep (default; it stays and becomes the server's, owner 0) or despawn (destroyed).
+     * @since 0.81.0
+     */
+    onOwnerLeft: "keep" | "despawn";
+    /**
+     * true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server and is corrected when the server disagrees. For the character or vehicle a player controls, and what that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "Your own character without delay").
+     * @since 0.81.0
+     */
+    predict: boolean;
+    /**
+     * true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity sees them where that player's machine drew them. For what players aim at; false (default) otherwise (docs/MULTIPLAYER.md, "Who judges a hit").
+     * @since 0.81.0
+     */
+    rewindHits: boolean;
+    /**
      * Quantization steps by field, e.g. {"Transform.position": 0.01}; 0 = exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.81.0
      */
     precision: any;
   }
@@ -19343,6 +19933,7 @@ declare module "factoria" {
     retro3dColorDither: boolean;
     /**
      * Skid marks: points of all the vehicles' marks of the scene together; the oldest strips go first. 4000 (default) is about 600 m of marks; 0 = no marks (docs/VEHICLES.md, "Feel").
+     * @since 0.80.0
      */
     skidMarkPoints: number;
   }
@@ -19604,7 +20195,7 @@ declare module "factoria" {
     AeroSurface: { area?: number; chord?: number; aspectRatio?: number; efficiency?: number; zeroLiftAngle?: number; stallAngle?: number; drag?: number; control?: "none" | "pitch" | "roll" | "yaw" | "flaps"; deflection?: number; effect?: number };
     Rotor: { role?: "main" | "tail"; radius?: number; maxThrust?: number; spin?: "ccw" | "cw"; torqueRatio?: number; cyclicAngle?: number; hubMoment?: number; damping?: number; spoolTime?: number; inflowSpeed?: number; groundEffect?: number; visual?: EntityLike };
     Aircraft: { pitch?: number; roll?: number; flaps?: number; climb?: number; engine?: boolean; arcade?: boolean; aimYaw?: number; aimPitch?: number; inputActions?: any; aid?: number; coordination?: number; stallGuard?: number; maxBank?: number; maxClimbAngle?: number; maxTilt?: number; climbRate?: number; yawRate?: number; cruiseSpeed?: number; dragArea?: number; airDensity?: number; scaleHeight?: number };
-    Networked: { fields?: any; rate?: number; priority?: number; owner?: number; relevance?: "distance" | "team" | "always" | "owner"; distance?: number; team?: number; interpolate?: boolean; precision?: any };
+    Networked: { fields?: any; rate?: number; priority?: number; owner?: number; relevance?: "distance" | "team" | "always" | "owner"; distance?: number; team?: number; interpolate?: boolean; onOwnerLeft?: "keep" | "despawn"; predict?: boolean; rewindHits?: boolean; precision?: any };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };

@@ -3013,6 +3013,29 @@ Makes a Vehicle one that flies: what the pilot asks of it, the flying aids and t
 | `stalled` | bool | `false` | State: some surface is stalled. Read-only. |
 | `holding` | bool | `false` | State: the aid of the rotors is in the air and holds holdHeight. Read-only. |
 
+## Gameplay
+
+### Networked
+
+Since 0.81.0.
+
+Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the fields listed here to the clients. Without a session it does nothing.
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `fields` | json | `[]` | What travels: a list of "Component.field", a whole component ("Health" or "Health.*") or a field of the entity's script instance ("Script.score"). Empty (default) = Transform.position and Transform.rotation. |
+| `rate` | float | `20.0` | 1..120: how many times a second its changes are sent at most. Default 20. Range 1.0..120.0. |
+| `priority` | float | `1.0` | 0.01..100: its share when the send budget does not fit everything; priority x time waiting x closeness decides who goes first. Default 1. Range 0.01..100.0. |
+| `owner` | int | `0` | The peer that controls it: 0 (default) = the server. A client always receives what it owns, and only its owner may make the remote calls on it that are limited to the owner. Range 0..65535. |
+| `relevance` | enum: distance \| team \| always \| owner | `"distance"` | Which clients get it: distance (default; near the client's own entities or its view point), team (clients of the same `team`), always, or owner (only its owner). |
+| `distance` | float | `0.0` | Relevance distance in world units for relevance "distance"; 0 (default) = the session's radius. Range 0.0..10000000.0. |
+| `team` | int | `0` | The team for relevance "team". Range 0..65535. |
+| `interpolate` | bool | `true` | true (default): a client that does not own it moves it smoothly between the states it received, a little behind the server. false: it takes each state as it arrives. |
+| `onOwnerLeft` | enum: keep \| despawn | `"keep"` | What the server does with it when its owner leaves for good (not while a lost connection may still come back): keep (default; it stays and becomes the server's, owner 0) or despawn (destroyed). |
+| `predict` | bool | `false` | true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server and is corrected when the server disagrees. For the character or vehicle a player controls, and what that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "Your own character without delay"). |
+| `rewindHits` | bool | `false` | true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity sees them where that player's machine drew them. For what players aim at; false (default) otherwise (docs/MULTIPLAYER.md, "Who judges a hit"). |
+| `precision` | json | `{}` | Quantization steps by field, e.g. {"Transform.position": 0.01}; 0 = exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. |
+
 ## Scene
 
 ### TimeOfDay
@@ -12335,6 +12358,498 @@ Capabilities: read
 
 Use it to check that a level was baked and how much of it is walkable. Result: a list of {mesh, enabled, autoBake, baked, error?, boundsMin, boundsMax, cellSize, agentRadius, agentHeight, stepHeight, maxSlope, staleSinceBake, stats} (stats include links and walkableBodies). staleSinceBake is true when the colliders changed after the last bake of a mesh with autoBake off (call nav.bake).
 
+## net
+
+### `net.call` (modifies state)
+
+Since 0.81.0.
+
+Calls another machine of the session as a script's net.call does.
+
+Capabilities: read, state, network
+
+Runs the call `name`, declared by `static calls` of the entity's behaviour or by net.on, with the checks a script gets: an unknown name, or one this machine may not call, fails. With no session, or for a call to the server made on the server, the handler runs at once. Returns {sent: true}; what the handler does is its own. Example: net.call {"name":"fire","entity":"player","args":{"power":3}}
+
+See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The call's name. |
+| `args` | any | no | What the handler gets, any JSON. |
+| `to` | any | no | "server" (default), "owner" (whoever owns the entity), "all" or the number of a peer. |
+| `entity` | string | no | The entity the call is about (id or name). |
+| `reliable` | boolean | no | Arrives once and in order (default as the call declares). |
+
+### `net.check`
+
+Since 0.81.0.
+
+Find what will break or cost too much in a multiplayer game: its files, and a session of play.auto {clients}.
+
+Capabilities: read
+
+Returns {findings: [{kind, severity, file?, line?, entity?, field?, why, fix}], total, checked, notes}. From the files: openCall (any client may make a call that writes a score or money), foreignWrite (a hook writes a replicated value on every machine), unseenSpawn (spawned on the server only, without Networked), shortRelevance (a distance shorter than the camera sees), unusedCall. With `session` also: desync, entityMismatch (one side lacks an entity), overBudget, noisyField, idleField, unsentField, and the values where a client ended apart from the server. Example: net.check {"session":"auto-1"}
+
+The files are read, not run: scripts are searched for literal names, so a call or a prefab named at run time is not followed, and a script that asks isServer, isMine, owns or role anywhere is trusted. The findings are in a fixed order. See docs/MULTIPLAYER.md, "Finding out what goes wrong".
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `session` | string | no | A session played by play.auto {clients}: its `session`. |
+| `budget` | number | no | Bytes a second one entity may cost for one client (default 2048). |
+| `limit` | integer | no | Findings listed at most (1..1000, default 200). |
+
+### `net.command` (modifies state)
+
+Since 0.81.0.
+
+Gives a command of the game's to every machine of a rollback or lockstep match.
+
+Capabilities: read, state
+
+Every machine hears it in the same step, in the same order: game.on('netCommand', ({player, name, args}) => ...). Without a session it is heard at once, as player 0. Returns {sent: true}. Example: net.command {"name":"move","args":{"units":["u1"],"to":[4,2]}}
+
+A command is what a player chose, not the state: a name of 1 to 64 bytes and at most 1024 bytes of JSON. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | What the command is. |
+| `args` | any | no | What goes with it, any JSON of at most 1024 bytes. |
+
+### `net.discover` (modifies state)
+
+Since 0.81.0.
+
+Looks for games of this project on the local network and lists those that answered.
+
+Capabilities: read, state, network
+
+Waits `seconds`, then returns {games: [{name, players, maxPlayers, version, extra, address}]}; `address` joins with net.join. A host answers when it was started with `lan`. Example: net.discover {}
+
+Scripts have net.discover, which does not stop the game. A web build cannot search; phones need network.lan in factoria.json. See docs/NETWORKING_REALTIME.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `seconds` | number | no | How long to listen; default 1.5. |
+
+### `net.host` (modifies state)
+
+Since 0.81.0.
+
+Makes this engine the server of a multiplayer session: its world is replicated to who joins.
+
+Capabilities: read, state, network
+
+Listens on UDP, opens a room on a relay (`relay`) or both; `lan` answers who searches the local network. Only entities with a Networked component travel. Without `address` only this machine can connect (127.0.0.1); "*" listens on every address of the machine. Returns {role, addresses, publicKey, relay?, lan?}: a client given the public key accepts no other server. Examples: net.host {"port":7777,"address":"*"}, net.host {"relay":"wss://relay.example.com"}
+
+The server is the engine that runs the game: it simulates, and the clients are told. The key is new for each session. The room's code arrives when the relay answers: net.info gives it (relay.room) and the scripts get netRoom; a relay that refuses ends the session with the reason when nothing else lets players in. Calling net.host again on a running server adds a way in. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `port` | integer | no | UDP port; default 7777, 0 takes a free one. |
+| `address` | string | no | Address to listen on; default 127.0.0.1 (this machine only), "*" every address. |
+| `radius` | number | no | How far from a client's entities an entity with relevance distance still travels; 0 (default) is no limit, or the camera load radius of a streamed world. |
+| `maxPeers` | integer | no | Clients at once; default 32. |
+| `kilobytesPerSecond` | integer | no | State sent to each client at most; default 64. |
+| `sendRate` | integer | no | State packets per second at most; default 30. |
+| `migration` | string ["off","known","full"] | no | Whether a player takes the server's place when it leaves or dies (mode replicate): with what that player was told (known), or with everything, the first in line being told of it all (full). Default: network.migration of factoria.json; off on a dedicated server. |
+| `reconnectSeconds` | integer | no | How long the place of a client whose connection was lost is kept, with its peer number and its entities; it connects again by itself. Default 20; 0 = not at all. |
+| `relay` | string | no | A relay to open a room on (net.serve_relay): "host:port" (UDP), "ws://host:port" or "wss://host". Without port or address the room is the only way in. |
+| `token` | string | no | The relay's secret, when it asks for one to make a room. |
+| `code` | string | no | The room code wanted (6 letters and digits without 0, 1, I, O); default any. |
+| `mode` | string ["replicate","rollback","lockstep"] | no | replicate (default): the server simulates and tells. rollback and lockstep: every machine runs the whole game and only inputs travel, for a deterministic game; rollback guesses the others' input and corrects, lockstep waits for it. |
+| `players` | integer | no | Rollback and lockstep: players of the match, the host included; it starts when all are in. Default 2. |
+| `inputDelay` | integer | no | Rollback: steps between an input and the step it reaches. Lockstep: the least of them, raised with the trip. Default 2. |
+| `maxRollback` | integer | no | Rollback: steps that may be taken back before the game waits for the others. Default 8. |
+| `seed` | integer | no | Rollback and lockstep: seed of the match's random numbers; 0 (default) takes any. |
+| `desync` | string ["stop","continue"] | no | Rollback and lockstep: what happens when two machines' states differ; default stop. |
+| `spectatorDelay` | number | no | Rollback and lockstep: seconds a spectator sees the match late, at least, so that nobody playing learns from one what the others do. Default 0. |
+| `dropSeconds` | number | no | Rollback and lockstep: seconds the match waits for a player it hears nothing from before it goes on without it; 0 waits for ever. Default 10. |
+| `lan` | object | no | Answer who searches the local network (net.discover). Listens on every address unless `address` says otherwise. |
+
+### `net.info`
+
+Since 0.81.0.
+
+The multiplayer session: peers, replicated entities and the bytes each one and each field costs.
+
+Capabilities: read
+
+Returns {role: "off"} without a session, with `disconnected` (why) when the last one ended without net.leave: refused, or the connection lost. A server: {role, tick, peer (its own number: 0, or the one it had when it took a host's place), peers: [{id, joined, team, entities, stateBytes, worldBytes, resentFields, refusedCalls, violations, ackMs, path, transport, connection}], entities: [{netId, id, owner, bytes, fields: [{field, bytes}]}]}. A client: {role, tick, joined, peer, stateBytes, worldBytes, bufferedBytes, rttMs, path, delayTicks, entities: [{netId, id, owner, relevant, bytes}]}. With host migration, both have migration: {mode, heirs, host}. Example: net.info {}
+
+Bytes are the bits of values sent since the session started, rounded up. rttMs and ackMs are measurements, not part of the deterministic simulation. bufferedBytes is about the memory of the values received and not shown yet. path is how that connection's datagrams travel now, as in net.stats: "webrtc" once a web player's data channel carries it. transport and connection name that peer's row of net.stats (the transport and the id of the connection in it). See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `net.join` (modifies state)
+
+Since 0.81.0.
+
+Joins a multiplayer session: loads the server's scene and follows its world.
+
+Capabilities: read, state, network
+
+Returns {role, server} at once: the connection is made while the game steps, and net.info says when this client has `joined`. Example: net.join {"server":"192.168.1.20:7777"}
+
+Both ends need the same game version, scene and components, or the server refuses and says what differs. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `server` | any | yes | "host:port", "1.2.3.4:port" or "[::1]:port"; or a room of a relay, {"relay": "wss://host", "room": "ABC234"}. |
+| `serverKey` | string | no | The publicKey net.host returned (64 hex digits): accept only that server. |
+| `spectate` | boolean | no | A rollback or lockstep match: watch instead of play. The inputs since the start are sent and the game is run here, fast until it has caught up. |
+| `delay` | number | no | spectate: seconds behind the match, at least. |
+
+### `net.leave` (modifies state)
+
+Since 0.81.0.
+
+Ends the multiplayer session of this engine, as server or client.
+
+Capabilities: read, state
+
+Returns {left}: false when no session was running. A server's clients are disconnected, or go on with one of them as server when it was hosted with migration. Example: net.leave {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `end` | boolean | no | A server with host migration: end the session for everyone instead of handing it over. Default false. |
+
+### `net.lobby.chat` (modifies state)
+
+Since 0.81.0.
+
+Says something to everybody in the lobby.
+
+Capabilities: read, state, network
+
+Returns {}; every member, this one too, gets netLobbyChat. Example: net.lobby.chat {"text":"hi"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `text` | string | yes | 1 to 512 bytes, without control characters. |
+
+### `net.lobby.create` (modifies state)
+
+Since 0.81.0.
+
+Makes a lobby, where players meet before a game, and enters it.
+
+Capabilities: read, state, network
+
+Returns {lobby: {id, code, name, public, maxPlayers, data, owner, members: [{id, name, data, ready}]}, you}. The lobbies are the platform's or your own server's (factoria.json network.lobbies and network.relay). Example: net.lobby.create {"name":"Ana's","maxPlayers":4}
+
+Scripts have net.lobby.create, which answers with a Promise and tells what happens in the lobby by events. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The lobby's name, 1 to 64 bytes; default "Lobby". |
+| `maxPlayers` | integer | no | Players at most; default 8. |
+| `public` | boolean | no | Listed by net.lobby.list and found by net.quick_match; default true. A private one is joined by its code. |
+| `data` | object | no | The game's own, seen by who lists it: flat, strings, numbers and booleans, at most 2 KB. |
+| `player` | string | no | This player's name in the lobby, 1 to 64 bytes; default "Player". |
+| `memberData` | object | no | This player's own data, at most 512 bytes. |
+| `server` | string | no | A lobby server instead of factoria.json's: "host:port", "ws://..." or "wss://...". |
+| `token` | string | no | The server's secret, when it asks for one to make a lobby. |
+
+### `net.lobby.info`
+
+Since 0.81.0.
+
+The lobby this game is in.
+
+Capabilities: read
+
+Returns {provider, server?, lobby, you, invite?}; lobby is null in none, invite is the last invitation not used yet ({invite, from?}). Example: net.lobby.info {}
+
+### `net.lobby.invite` (modifies state)
+
+Since 0.81.0.
+
+An invitation to this lobby: a text to share, or sent to a friend.
+
+Capabilities: read, state, network
+
+Returns {invite, sent?}: the text another player joins with (net.lobby.join {invite}). On Steam, without `friend` its invite dialog opens in the overlay, and sent says whether it could (or whether the friend was sent it). Example: net.lobby.invite {}
+
+A lobby server of your own has no friends list: share the text. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `friend` | string | no | A friend of the platform to send it to (Steam: the SteamID, 17 digits). |
+
+### `net.lobby.join` (modifies state)
+
+Since 0.81.0.
+
+Enters a lobby by its code or its id.
+
+Capabilities: read, state, network
+
+Returns {lobby, you}. A private lobby is entered by its code only. Example: net.lobby.join {"code":"KQ7RTM"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `code` | string | no | The lobby's code, 6 letters and digits. |
+| `id` | integer | no | Or its id, from net.lobby.list. |
+| `invite` | string | no | Or an invitation: what net.lobby.invite or a netInvite event gave. |
+| `player` | string | no | This player's name in the lobby. |
+| `memberData` | object | no | This player's own data, at most 512 bytes. |
+| `server` | string | no | A lobby server instead of factoria.json's. |
+
+### `net.lobby.kick` (modifies state)
+
+Since 0.81.0.
+
+Puts a member out of the lobby (owner only).
+
+Capabilities: read, state, network
+
+Returns {}. Example: net.lobby.kick {"member":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `member` | integer | yes | The id of a member of net.lobby.info. |
+
+### `net.lobby.leave` (modifies state)
+
+Since 0.81.0.
+
+Leaves the lobby.
+
+Capabilities: read, state, network
+
+Returns {}. A lobby passes to its next member when its owner leaves. Example: net.lobby.leave {}
+
+### `net.lobby.list` (modifies state)
+
+Since 0.81.0.
+
+The public lobbies of this game and version that have room.
+
+Capabilities: read, state, network
+
+Returns {lobbies: [{id, code, name, players, maxPlayers, data}]}, at most 50. Example: net.lobby.list {"filter":{"mode":"race"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | object | no | Only lobbies whose data has these keys with these values. |
+| `limit` | integer | no | Lobbies at most; default 50. |
+| `server` | string | no | A lobby server instead of factoria.json's. |
+
+### `net.lobby.set_data` (modifies state)
+
+Since 0.81.0.
+
+Changes the lobby's data, name or visibility (owner only).
+
+Capabilities: read, state, network
+
+Returns {}; every member is told. Example: net.lobby.set_data {"data":{"map":"docks"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `data` | object | no | The new data, whole. |
+| `name` | string | no | The new name. |
+| `public` | boolean | no | Whether it is listed. |
+
+### `net.lobby.set_member` (modifies state)
+
+Since 0.81.0.
+
+Changes this player's name, data or readiness in the lobby.
+
+Capabilities: read, state, network
+
+Returns {}; every member is told. Example: net.lobby.set_member {"data":{"car":"red"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The new name. |
+| `data` | object | no | The new data, whole, at most 512 bytes. |
+| `ready` | boolean | no | Ready to play. |
+
+### `net.lobby.set_ready` (modifies state)
+
+Since 0.81.0.
+
+Says this player is ready to play, or not yet.
+
+Capabilities: read, state, network
+
+Returns {}; every member is told. Example: net.lobby.set_ready {}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `ready` | boolean | no | Default true. |
+
+### `net.lobby.start` (modifies state)
+
+Since 0.81.0.
+
+Turns the lobby into a game: this engine hosts and every member joins (owner only).
+
+Capabilities: read, state, network
+
+Hosts through the relay (the lobby server, network.relay or `relay`), or listens on `address` and `port` and gives the members `advertise`. Returns {} once the members were told; the lobby is then gone. Example: net.lobby.start {}
+
+The members join with the server's key, so nobody else passes for it. A server already running is used as it is. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `relay` | string | no | A relay to open the game's room on. |
+| `token` | string | no | That relay's secret. |
+| `code` | string | no | The room code wanted. |
+| `port` | integer | no | Reached directly: the UDP port to listen on (default 7777). |
+| `address` | string | no | Reached directly: the address to listen on (default "*"). |
+| `advertise` | string | no | Reached directly: the "host:port" the members join, when address does not say it. |
+| `radius` | number | no | As in net.host. |
+| `maxPeers` | integer | no | As in net.host; default the lobby's players. |
+| `kilobytesPerSecond` | integer | no | As in net.host. |
+| `sendRate` | integer | no | As in net.host. |
+| `reconnectSeconds` | integer | no | As in net.host. |
+
+### `net.quick_match` (modifies state)
+
+Since 0.81.0.
+
+Enters the first public lobby that fits, or makes one.
+
+Capabilities: read, state, network
+
+Returns {lobby, you, created}. A lobby fits when its data has the keys of `data` with the same values and, with `players`, holds that many. It is one step of the server: two who ask at once meet. Example: net.quick_match {"players":2,"data":{"mode":"duel"}}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `data` | object | no | What the lobby's data has to say; a lobby made has it. |
+| `players` | integer | no | The lobby's size; any when left out (8 for a new one). |
+| `player` | string | no | This player's name in the lobby. |
+| `memberData` | object | no | This player's own data, at most 512 bytes. |
+| `server` | string | no | A lobby server instead of factoria.json's. |
+| `token` | string | no | The server's secret, when it asks for one to make a lobby. |
+
+### `net.replay_save` (modifies state)
+
+Since 0.81.0.
+
+Saves the rollback or lockstep match being played or watched as an input replay.
+
+Capabilities: read, state, writeProject
+
+The replay holds every player's input and commands since the match started, and is what `factoria run --headless --input <file>` plays: the same project and engine give the same game, and the states they are compared by every 30 steps are checked. Returns {steps, replay, path?}. Example: net.replay_save {"path":"replays/final.json"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | no | Also write the replay to this project-relative file (e.g. replays/final.json; absolute paths need writeAnywhere). Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
+
+### `net.serve_relay` (modifies state)
+
+Since 0.81.0.
+
+Run a relay: rooms by code for games whose host and players cannot reach each other.
+
+Capabilities: read, network
+
+Starts the relay of docs/NETWORKING_REALTIME.md ("A relay") in this process. A host makes a room and is given a code; clients join with it; the relay passes on their datagrams, which are sealed between host and client: when the client pins the host's key (serverKey), the relay cannot read or change them. Two entrances share the rooms: UDP (desktop and mobile games, which also try a straight path to each other: hole punching) and WebSocket (web games, and networks without UDP). The WebSocket one is plain ws: put a TLS terminator in front of it for wss. Returns {running, host, port, webPort, lobbies, tokenRequired, warnings, rooms, peers, forwardedBytes, droppedOverLimit, refused} (and lobbyCount, lobbyPlayers with lobbies). {stop:true} stops it.
+
+The relay lives in the process that runs it: `factoria relay` runs it in the foreground until Ctrl+C; a one-shot `factoria call` ends it when the call returns. A host other than 127.0.0.1 or ::1 needs the publish capability. With a token (tokenEnv or tokenFile) only a host that knows it can make a room; joining needs the room's code. A game that lets players host has to carry the token, so it keeps nobody out who takes the game apart. Each address may hold maxConnectionsPerAddress places and try to make or join 30 rooms a minute; a peer silent for idleSeconds leaves, and a room closes with its host. Calling it again starts over: every room is lost, and the hosts make theirs again with the same code.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `host` | string | no | IP address to listen on. 127.0.0.1 (the default) accepts only this computer; 0.0.0.0 every IPv4 interface; * every interface, IPv4 and IPv6. Anything but a loopback address needs the publish capability. Default "127.0.0.1". |
+| `port` | integer | no | UDP port. 0 (the default) picks a free one: the result says which. Default 0. |
+| `webPort` | integer | no | TCP port of the WebSocket entrance. 0 (the default) picks a free one. Default 0. |
+| `web` | boolean | no | false: no WebSocket entrance (web games cannot use this relay). Default true. |
+| `tokenEnv` | string | no | Name of the environment variable with the secret a host needs to make a room. It is never printed. |
+| `tokenFile` | string | no | File whose first line is that secret (instead of tokenEnv). |
+| `origins` | array | no | Web origins whose pages may use the WebSocket entrance ("https://game.example"; "*" for any). Empty: only pages of this computer. Programs that are not web pages are always accepted. |
+| `trustedProxies` | array | no | Addresses of TLS terminators in front of the WebSocket entrance: from them the client's address is the one in X-Forwarded-For. Default: the loopback addresses when host is one, else none. |
+| `maxRooms` | integer | no | Rooms at a time. Default 100. |
+| `maxPeersPerRoom` | integer | no | Clients of one room. Default 16. |
+| `maxConnectionsPerAddress` | integer | no | Hosts and clients of one IPv4 address or IPv6 /64. Default 8. |
+| `maxKilobytesPerSecondPerRoom` | integer | no | What the relay passes on for one room; the rest is dropped. Default 1024. |
+| `idleSeconds` | integer | no | A peer not heard from for this long leaves its room. Default 30. |
+| `lobbies` | boolean | no | true: also serve lobbies on the same ports (net.lobby.*, net.quickMatch of games with "network": {"lobbies": "relay"}). In memory only; with a token, only who knows it makes a lobby. Default false. |
+| `maxLobbies` | integer | no | Lobbies at a time. Default 1000. |
+| `stop` | boolean | no | Stop the relay (instead of starting it). Cannot be combined with the other arguments. Default false. |
+
+### `net.set_owner` (modifies state)
+
+Since 0.81.0.
+
+Gives a replicated entity to a peer of the session (server only).
+
+Capabilities: read, state, network
+
+The entity needs a Networked component. 0 gives it back to the server. Returns {entity, owner}. Example: net.set_owner {"entity":"player-2","peer":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `entity` | string | yes | The entity (id or name). |
+| `peer` | integer | yes | A peer of net.info, or 0 for the server. |
+
+### `net.simulate` (modifies state)
+
+Since 0.81.0.
+
+Makes the engine's real-time network bad on purpose: delay, jitter, loss, duplicates, reorder, bandwidth.
+
+Capabilities: read, state
+
+The conditions are replaced by the ones passed (what is left out is 0, so {} ends the simulation). Delays are one way and apply to what this engine sends and receives, so the round trip grows by twice delayMs; loss, duplicate and reorder are chances from 0 to 1, drawn from `seed`. Without `transport` it applies to every connection, those opened later too. Returns {simulated, transports: [names]}. Example: net.simulate {"delayMs":60,"jitterMs":15,"loss":0.05}
+
+Over UDP the datagrams are lost and delayed under the protocol, which resends, measures and slows down as it would on a real network. Over a transport in memory, whole messages are: a lost reliable message arrives late. Simulate one end: both ends of a connection add up. See docs/NETWORKING_REALTIME.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `delayMs` | number | no | One-way delay in milliseconds. |
+| `jitterMs` | number | no | The delay varies by up to this many milliseconds either way. |
+| `loss` | number | no | Chance that a datagram is lost, 0..1. |
+| `duplicate` | number | no | Chance that it arrives twice, 0..1. |
+| `reorder` | number | no | Chance that it is held back behind later ones, 0..1. |
+| `bandwidthKbps` | number | no | Kilobits per second in each direction; 0 is unlimited. |
+| `seed` | integer | no | The same seed loses and delays the same way. Default 0. |
+| `transport` | string | no | Only this transport (its name in net.stats); without it, all and later ones. |
+
+### `net.stats`
+
+Since 0.81.0.
+
+The engine's real-time connections: who is connected, round trip, loss, bytes, send queue.
+
+Capabilities: read
+
+Returns {transports: [{name, kind, simulated, peers: [{id, address, rttMs, jitterMs, lossPercent, bytesSent, bytesReceived, packetsSent, packetsReceived, packetsLost, queuedBytes, inFlightBytes, congestionWindowBytes, mtu, path, pressure, connectedSeconds}]}]}. `pressure` is how full a send queue is, 0..1. `path` is how this connection's datagrams travel now: "webrtc" for a data channel, else the transport's kind ("udp", "websocket", "relay", "memory"). A number a transport does not measure is 0. `simulated` is what net.simulate set. An empty list means the game has no connection open. Example: net.stats {}
+
+The numbers are measurements of the machine's clock: they are not part of the deterministic simulation, game.state or replays. See docs/NETWORKING_REALTIME.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `transport` | string | no | Only this transport (its name); without it, all. |
+| `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
+
+### `net.sync_test` (modifies state)
+
+Since 0.81.0.
+
+Runs a scene the way a rollback or lockstep match does and reports what would make two machines disagree.
+
+Capabilities: read, state
+
+Each step is taken back and run again (what a rollback does), and then the whole run is made a second time: the first step, entity, component and field that differ are named, with the likely reasons. Returns {ok, rollback: {checked, ok, step, difference}, twoRuns: {ok, step, difference}, scriptErrors, finalHash, ms}. Example: net.sync_test {"steps": 600, "seed": 7}
+
+The scene that was loaded is loaded again afterwards. Without inputs the players press the game's actions at random. finalHash is the same on every machine and platform for the same project, scene, seed and inputs. The player's saves are neither read nor written: the first run starts with an empty storage kept in memory, the second with what the first one saved, and what was only in memory before is gone. ok is false too when a script threw. See docs/MULTIPLAYER.md.
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `scene` | string | no | The scene file to run; default the current one. |
+| `steps` | integer | no | Fixed steps to run (default 600). |
+| `seed` | integer | no | Of the random numbers and of the random input (default 1). |
+| `players` | integer | no | How many players press (default 2). |
+| `rollback` | boolean | no | Also take every step back and run it again (default true). |
+| `random` | boolean | no | Without inputs: the players press at random (default true). |
+| `inputs` | array | no | What is pressed, instead of random input. |
+
 ## project
 
 ### `perf.baseline` (modifies state)
@@ -12682,6 +13197,9 @@ With `device` the bot plays the game open on a linked device, in real time (`spe
 | `stuckSeconds` | number | no | Game seconds without the player (or whatever can move) moving and without a scene, phase, score or menu-focus change before the run is called stuck. Must not be more than seconds. Default 10, or half of seconds when the run is shorter than 20. |
 | `bot` | string ["auto","hook","explorer"] | no | auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns. Default "auto". |
 | `screenshots` | boolean | no | Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster. Default true. |
+| `clients` | integer | no | Several players: the run is the server and this many client engines join it in the same process over links in memory, each with its own bot (bot.client is 1, 2...; the server is 0). The game's own net.host counts (its mode too); a game that does not host when it starts is hosted by the run. The result adds net, clients (one per player, with its timeline in <session>/client-<n>), differences and netProblems (docs/MULTIPLAYER.md, "Playing with several"). At most 3 in a rollback or lockstep match. |
+| `mode` | string ["replicate","rollback","lockstep"] | no | With clients: the mode the run hosts with when the game does not call net.host itself (default replicate). |
+| `net` | object | no | With clients: a bad network between them, one way per link and in each direction. |
 | `closeUps` | boolean | no | true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false). Default false. |
 | `device` | any | no | Run it on a game linked to project.live: a devices.list id or ref, or "any". |
 | `restart` | boolean | no | With `device` only: load the scene again and seed the world with `seed` before the bot starts; without it the run starts from what the game shows now. Default false. |
@@ -12724,6 +13242,40 @@ The pictures are single moments, not a recording, so a black or frozen stretch i
 | `replay` | boolean | no | Also replay the session's input headless, record it and run video.check on the recording. Default false. |
 | `out` | string | no | Project folder for the finding pictures (needs writeProject, never inside .git or .factoria). Default .factoria/video-check/<session>/. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 
+## game
+
+### `play.forget` (modifies state)
+
+Since 0.81.0.
+
+Drop a snapshot, or all of them, and free its memory.
+
+Capabilities: read, state
+
+Give `name` or `all`: true. The past of runtime.rewind stays. Example: play.forget {"all":true}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | The snapshot to drop. |
+| `all` | boolean | no | Drop every snapshot. Default false. |
+
+### `play.rename` (modifies state)
+
+Since 0.81.0.
+
+Give a snapshot another name.
+
+Capabilities: read, state
+
+Result: {name}. Refused when `to` names another snapshot. Example: play.rename {"name":"default","to":"before_jump"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | The snapshot to rename. |
+| `to` | string | yes | Its new name. |
+
+## play
+
 ### `play.report`
 
 What happened while the game was played (by the user or by play.auto): perf, spikes, warnings/errors, the problem marks and screenshots.
@@ -12740,6 +13292,27 @@ Returns the session.json content (perf: avg/p95/max frame ms and frames over 16.
 | `mark` | integer | no | Which mark's screenshot to attach as the picture. Default 1 (when the session has marks). |
 | `phase` | integer | no | Attach the screenshot of this phase (1-based, play.auto sessions) instead of a mark's. Cannot be combined with mark. |
 
+## game
+
+### `play.restore` (modifies state)
+
+Since 0.81.0.
+
+Take the running game back: to a snapshot by name, or to an earlier step of runtime.rewind.
+
+Capabilities: read, state
+
+Give exactly one of `name` (a play.snapshot), `secondsAgo` or `step` (both need factoria.json runtime.rewind, or the past the editor keeps while playing; `secondsAgo` stops at the oldest step kept and says "clamped"). By default what came after that step is forgotten; `keepLater` keeps it, to go forward again with `step` until the game runs, which goes on from the step shown. The keys and buttons held now stay held. Script log lines, one-shot sounds, rumble and requests to the outside are not repeated. game.on("restored") fires afterwards. From a script (game.restore, game.rewind) it happens at the end of the frame. A restore of a name drops the rewind past (with `keepLater`, only once the game runs again). A scene change or a hot reload of scripts or tools drops the snapshots and the past, which were of the old code. Example: play.restore {"secondsAgo":2}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | A snapshot taken with play.snapshot. |
+| `secondsAgo` | number | no | Game seconds to go back (fixed steps / physics.fixedHz). Needs runtime.rewind, or the past the editor keeps while playing. |
+| `step` | integer | no | The fixed step to go back to (play.snapshots says the range). Needs runtime.rewind, or the past the editor keeps while playing. |
+| `keepLater` | boolean | no | Keep the game as it was before the call, so that a later call can go forward again with step (up to latestStep of play.snapshots). Dropped when the game runs. Default false. |
+
+## play
+
 ### `play.sessions`
 
 List the recent play sessions (recorded by the editor on Play .. Stop, or by play.auto), newest first.
@@ -12751,6 +13324,34 @@ Each session is a folder .factoria/sessions/<yyyymmdd-hhmmss>/ written when the 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `max` | integer | no | How many sessions to list. Default 10. |
+
+## game
+
+### `play.snapshot` (modifies state)
+
+Since 0.81.0.
+
+Keep the running game as it is now, under a name, to go back to it with play.restore.
+
+Capabilities: read, state
+
+Keeps in memory everything the game carries from one step to the next: entities and components, physics, script variables, timers, tweens and pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taking a name that exists replaces it; at most 32. From a script (game.snapshot) it is taken at the end of the frame and the answer is {"pending": true}. Result: {name, step, time, bytes, issues: what a replay would not repeat, each with its fix}. Refused while a tilemap.generate, level.assemble or async scene.load runs, with a debugger attached and in a streamed world. Example: play.snapshot {"name":"before_jump"}
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | What play.restore will call it. Default "default". |
+
+### `play.snapshots`
+
+Since 0.81.0.
+
+The snapshots kept and how far back the running game can go.
+
+Capabilities: read
+
+Result: {snapshots: [{name, step, time, bytes, otherRun (true: the game went back before it and went on differently; it can still be restored)}], rewind: {enabled, step (now), seconds, every, memoryMB, oldestStep, reachSeconds, captures, bytes (of the ring, which memoryMB limits), latestStep (after a restore with keepLater: the step the game had reached), unavailable (why the last capture was refused), otherRun (the step shown is of another run than latestStep), reloads (times a hot reload of scripts or tools dropped what was kept)}}. Example: play.snapshots {}
+
+## play
 
 ### `play.to_test` (modifies state)
 
@@ -13074,6 +13675,7 @@ Validates the project and writes a fresh <out>/<game-slug>-<platform>/ folder, r
 | `out` | string | no | Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export. Path the command writes; the write rules apply (docs/CLI.md, "Paths"). |
 | `format` | string ["apk","aab","gradle","appimage","msix","folder"] | no | Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it. |
 | `release` | boolean | no | Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script. Default false. |
+| `server` | boolean | no | linux, windows and macos only: export a dedicated server into <out>/<slug>-<platform>-server/, a plain folder whose player starts with no window, graphics or sound and hosts the game at once (factoria.json "net": {"server": {...}}; its command line takes --port, --address, --max-peers and --scene). A console program on Windows. Pictures and sounds become stand-ins of the same size and length, except the pictures a Terrain reads; the report's `server` {standIns, leftOut, keptForSimulation, savedBytes} lists them. Export the client separately, without it. Default false. |
 | `live` | boolean | no | android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call. Default false. |
 | `allowDebugKey` | boolean | no | Android release build without a keystore (no export.android.signing in factoria.json): sign with the debug key instead of failing. Fine for trying the build on your own device; Google Play rejects such an app, so never upload it. Create a real keystore for the store (keytool -genkeypair, or the editor's Platform settings > Android). Default false. |
 | `player` | string | no | The player to bundle, an absolute path or one relative to the project folder; the CLI flag is --player. Desktop (linux, windows, macos): the factoria_player binary, e.g. one built for another OS. Web: the folder with factoria_player.js and factoria_player.wasm, or factoria_player.js. Default: the player next to this factoria for its own platform, or the one `factoria setup players` downloaded for another. Path the command reads. |
@@ -19601,7 +20203,7 @@ declare module "factoria" {
   }
 
   /**
-   * Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props.
+   * Base class of gameplay scripts. Export a subclass as the default export of a module in scripts/ and attach it with the Script component. Class fields are defaults overridable from Script.props. Multiplayer (docs/MULTIPLAYER.md): every script runs on every machine; `static runsOn = "server"` or `"owner"` narrows where its lifecycle and update methods run, and `static calls = { fire: { from: "owner", perSecond: 10, maxBytes: 1024, reliable: false } }` declares which of its methods other machines may call.
    */
   export class Behaviour {
     /**
@@ -19618,6 +20220,16 @@ declare module "factoria" {
      * @since 0.1.6
      */
     runWhilePaused: boolean;
+    /**
+     * Multiplayer: whether this machine owns the entity (Networked.owner is its peer, or 0 on the server). Always true with no session.
+     * @since 0.81.0
+     */
+    readonly isMine: boolean;
+    /**
+     * Multiplayer: runs the call `name` of this entity on another machine, by default the server (`to`). The class declares it in `static calls`, or net.on registers it. The handler gets (args, { from, entity }); args travel as JSON. On the server and with no session a call to the server runs at once. Throws when nothing declares the name, or when this machine may not call it.
+     * @since 0.81.0
+     */
+    call(name: string, args?: any, options?: { to?: NetTarget; reliable?: boolean }): void;
     /**
      * One-shot timer (scaled game time). It ends with the behaviour: entity destroyed, Script removed or changed, hot reload or scene load. Called by a behaviour that already ended (code after an await), it does nothing.
      */
@@ -19678,6 +20290,21 @@ declare module "factoria" {
      * Any world.emit event.
      */
     onEvent?(name: string, data: any, source: Entity | null): void;
+    /**
+     * Multiplayer, on a client: the server gave this machine the entity (spawned during play, or back in interest). After onStart.
+     * @since 0.81.0
+     */
+    onSpawnRemote?(): void;
+    /**
+     * Multiplayer, on the server and on clients: the entity has a new owner (a peer number, 0 the server). this.isMine already says so.
+     * @since 0.81.0
+     */
+    onOwnerChanged?(owner: number): void;
+    /**
+     * Multiplayer, on a client: fields of this script that the server changed, once per step, after the values are written. Not for the values an entity arrives with: onStart reads those.
+     * @since 0.81.0
+     */
+    onReplicated?(fields: readonly string[]): void;
   }
 
   /**
@@ -22470,6 +23097,21 @@ declare module "factoria" {
      */
     paused: boolean;
     /**
+     * Keeps the running game as it is, under `name` ("default"), to come back with game.restore: entities, components, physics, script fields, timers, tweens, pending promises, input and looping sounds. Not a save game: it lives while the scene runs. Taken at the end of the frame. Same as the play.snapshot command (docs/REWIND.md). Example: if (input.pressed("mark")) game.snapshot("mark");
+     * @since 0.81.0
+     */
+    snapshot(name?: string): void;
+    /**
+     * Takes the game back to the snapshot `name` ("default") at the end of the frame; game.on("restored") fires afterwards. A name that does not exist throws. The keys held now stay held; a behaviour's `static keepOnRestore = ["tries"]` fields keep their value of now. Example: if (this.entity.position.y < -10) game.restore("mark");
+     * @since 0.81.0
+     */
+    restore(name?: string): void;
+    /**
+     * Takes the game `seconds` back (as far as factoria.json runtime.rewind keeps) at the end of the frame, replaying from the nearest capture with the recorded input. Throws when the project has no runtime.rewind. Example: class Player extends Behaviour { static keepOnRestore = ["rewinds"]; onStart() { this.rewinds = 3; } onUpdate() { if (input.pressed("rewind") && this.rewinds > 0) { this.rewinds--; game.rewind(2); } } }
+     * @since 0.81.0
+     */
+    rewind(seconds: number): void;
+    /**
      * The props the current scene was started with: scene.load(path, props), factoria run --props, or the scene.load command's props. A plain object, {} when none were given; available from the first onStart. A reload keeps them, a load without props drops them. A fresh copy each call. Example: const level = game.sceneProps().level ?? 1.
      * @since 0.3.0
      */
@@ -22505,6 +23147,11 @@ declare module "factoria" {
      */
     on(event: "gamepadConnected" | "gamepadDisconnected", fn: (pad: { readonly slot: number; readonly id: string; readonly name: string; readonly type: GamepadType }) => void): () => void;
     /**
+     * Listens for the game having been taken back (game.restore, game.rewind, play.restore): the handler runs at the next frame, in the game as it was then, with the step it came back to (and the snapshot's name). Returns a function that stops listening. Example: game.on("restored", (e) => console.log("back at step", e.step));
+     * @since 0.3.0
+     */
+    on(event: "restored", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void;
+    /**
      * Listens for the player closing the window (the close button, Cmd+Q, Alt+F4). The handler gets an event whose cancel() keeps the window open (to ask "Really quit?", to save or to send a last analytics event with a short timeout); game.quit() closes it afterwards and does not come back to this handler, so a handler that cancelled can still end the game later. The web raises it when the page goes away (pagehide) and Android when the system destroys the game's activity (a Back no input.onBack handler consumed, the system closing the app, a relaunch for a theme change); there it cannot be cancelled, and on Android the process ends right after the handlers and the storage.setAsync writes still waiting, within about 1.5 s, so keep it short: the surface is gone by then, so load no scene or asset and draw nothing, and the code after an await of storage.setAsync runs (the writes that code starts too, up to 16 in a row) but not after any other await. iOS never raises it; a force-stop raises nothing anywhere. Not raised by game.quit() itself, nor in headless runs (tests simulate it with game.closeWindow()). Returns a function that stops listening; listeners end with the scene. Example (a desktop window; on the web and Android cancel() and the game.quit() after it do nothing, the page or the activity ends anyway, so save inside the handler): game.on("quit", (e) => { e.cancel(); flush().then(() => game.quit()); });
      * @since 0.3.0
      */
@@ -22523,6 +23170,106 @@ declare module "factoria" {
      * @since 0.3.0
      */
     on(event: "originShifted", fn: (shift: { readonly offset: readonly [number, number, number]; readonly origin: readonly [number, number, number] }) => void): () => void;
+    /**
+     * Multiplayer: on the server a client has the world and may be given entities; on a client, this machine has joined (peer is its own number). Register in onStart.
+     * @since 0.3.0
+     */
+    on(event: "netJoined", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer, on the server: a client left or was dropped. In a rollback or lockstep match it is raised on every machine, in the same step, with the number of the player.
+     * @since 0.3.0
+     */
+    on(event: "netLeft", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer: a connection was lost and is waited for. On the server, peer keeps its number and its entities for reconnectSeconds (net.host); on a client, this machine is connecting again by itself (net.joined is false meanwhile, and calls to the server throw). Then comes netReconnected, or netLeft on the server and netDisconnected on the client.
+     * @since 0.3.0
+     */
+    on(event: "netReconnecting", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept).
+     * @since 0.3.0
+     */
+    on(event: "netReconnected", fn: (e: { readonly peer: number }) => void): () => void;
+    /**
+     * Multiplayer with host migration (network.migration): the host left and peer is the server now; previous is the peer number the host that left had, and wasLocal says the new one is this machine. What the host that left owned was released first, as for any player that leaves (Networked.onOwnerLeft); on the new server, input of the server's entities (owner 0) reads nothing. On the new server it comes with its first step, after the runsOn "server" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected.
+     * @since 0.3.0
+     */
+    on(event: "netHost", fn: (e: { readonly peer: number; readonly previous: number; readonly wasLocal: boolean }) => void): () => void;
+    /**
+     * Multiplayer, on a client: the server gave this machine an entity (new, or back in interest).
+     * @since 0.3.0
+     */
+    on(event: "netSpawn", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void;
+    /**
+     * Multiplayer, on a client: the server took an entity away, destroyed (irrelevant false) or only too far to matter (true). The handle may be dead: id is its id.
+     * @since 0.3.0
+     */
+    on(event: "netDespawn", fn: (e: { readonly entity: Entity; readonly id: string; readonly irrelevant: boolean }) => void): () => void;
+    /**
+     * Multiplayer, on the server and on clients: an entity has a new owner.
+     * @since 0.3.0
+     */
+    on(event: "netOwner", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void;
+    /**
+     * Multiplayer: the connection was lost or the server refused it; on a server, nobody can reach it any more (its relay refused or was lost).
+     * @since 0.3.0
+     */
+    on(event: "netDisconnected", fn: (e: { readonly reason: string }) => void): () => void;
+    /**
+     * Multiplayer: something changed in the lobby this game is in (a member came or went, data, readiness, a new owner).
+     * @since 0.3.0
+     */
+    on(event: "netLobby", fn: (e: { readonly lobby: NetLobby; readonly you: number }) => void): () => void;
+    /**
+     * Multiplayer: a member of the lobby said something; your own messages come back too. from is the member's id.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyChat", fn: (e: { readonly from: number; readonly name: string; readonly text: string }) => void): () => void;
+    /**
+     * Multiplayer: this game is out of its lobby without having asked for it.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyLeft", fn: (e: { readonly reason: "kicked" | "expired" | "disconnected" }) => void): () => void;
+    /**
+     * Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way.
+     * @since 0.3.0
+     */
+    on(event: "netLobbyStarted", fn: (e: { readonly error?: string }) => void): () => void;
+    /**
+     * Multiplayer: a friend invited this player (the platform's lobbies, or the invitation the game was started with). net.lobby.join(e) enters; net.lobby.info().invite keeps it for a listener added later.
+     * @since 0.3.0
+     */
+    on(event: "netInvite", fn: (e: { readonly invite: string; readonly from?: string }) => void): () => void;
+    /**
+     * Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join.
+     * @since 0.3.0
+     */
+    on(event: "netRoom", fn: (e: { readonly code: string }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the match begins (every player is there); player is this machine's own number, 0 to 3. Raised on every machine in the first step, so it must not change the world from player.
+     * @since 0.3.0
+     */
+    on(event: "netStart", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer: a command given with net.command, handed to every machine in the same step and in the same order. player gave it; args were written by that player's machine, so check them before use.
+     * @since 0.3.0
+     */
+    on(event: "netCommand", fn: (e: { readonly player: number; readonly name: string; readonly args: any }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": raised on this machine only, outside the simulation, when it reads its own input for a step. Turn what only this machine knows (a click on a menu, a drag) into net.command here; do not change the world.
+     * @since 0.3.0
+     */
+    on(event: "netSample", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the match has been waiting a while for this player's input. Raised on this machine only: show it, do not change the world.
+     * @since 0.3.0
+     */
+    on(event: "netLagging", fn: (e: { readonly player: number }) => void): () => void;
+    /**
+     * Multiplayer, mode "rollback" or "lockstep": the machines no longer have the same game; reason names the step and, when the machines still have it, the first entity, component and field that differ. With net.host desync "stop" (the default) the session ends next.
+     * @since 0.3.0
+     */
+    on(event: "netDesync", fn: (e: { readonly reason: string }) => void): () => void;
     /**
      * Listens for the game noticing a tampering signal: kind "secure" (a game.secure() value failed its check; detail is its name, "" when it has none) "speed" (the clock comparison says a speed-up tool runs; detail is a sentence with the ratio) or "signature" (Android: the APK is signed with a certificate its export did not record, so it was probably repacked; detail says which, game.integrity().repacked is true; raised once at the first frame of the player, never in a run from a folder, a test or a replay). Raised once per value, per change of the speed verdict or per start for the signature: a damaged secure value is announced at the next dispatch of events (the next frame step at the latest, never in the middle of a script call), a speed verdict at once, when the clock comparison finishes its window (the detail then says which clock the wall clock sided with, when it sided with one). The engine does nothing else: the game decides (warn, mark the run, send a flag to your server). It stops common tools only, not a debugger. Returns a function that stops listening; listeners end with the scene, like world.on. Example: game.on("tampered", (e) => analytics.event("tampered", { kind: e.kind }));
      * @since 0.3.0
@@ -25802,6 +26549,308 @@ declare module "factoria" {
    * @since 0.3.0
    */
   export const http: HttpAPI;
+
+  /**
+   * Where a call goes: the server, whoever owns the entity, every client and the server, or one peer by number.
+   * @since 0.81.0
+   */
+  export type NetTarget = "server" | "owner" | "all" | number;
+
+  /**
+   * Who may call a name and how often; the receiver checks it.
+   * @since 0.81.0
+   */
+  export interface NetCallOptions {
+    /**
+     * Who may call: only the server (default), the peer that owns the entity (or the server), or any client.
+     * @since 0.81.0
+     */
+    from?: "server" | "owner" | "any";
+    /**
+     * Calls a second accepted from one peer (default 20, at most 1000); more are dropped.
+     * @since 0.81.0
+     */
+    perSecond?: number;
+    /**
+     * Size of the arguments as JSON (default 8192, at most 65536).
+     * @since 0.81.0
+     */
+    maxBytes?: number;
+    /**
+     * true (default): arrives once, in order. false: may be lost; for what the next call replaces.
+     * @since 0.81.0
+     */
+    reliable?: boolean;
+  }
+
+  /**
+   * A lobby: where players meet before a game.
+   * @since 0.81.0
+   */
+  export interface NetLobby {
+    /**
+     * The lobby's number on its server.
+     * @since 0.81.0
+     */
+    readonly id: number;
+    /**
+     * 6 letters and digits to tell a friend.
+     * @since 0.81.0
+     */
+    readonly code: string;
+    /**
+     * The lobby's name.
+     * @since 0.81.0
+     */
+    readonly name: string;
+    /**
+     * Listed and found by quick match.
+     * @since 0.81.0
+     */
+    readonly public: boolean;
+    /**
+     * Players at most.
+     * @since 0.81.0
+     */
+    readonly maxPlayers: number;
+    /**
+     * The game's own, set by the owner.
+     * @since 0.81.0
+     */
+    readonly data: Readonly<Record<string, string | number | boolean>>;
+    /**
+     * The id of the member who owns it.
+     * @since 0.81.0
+     */
+    readonly owner: number;
+    /**
+     * Who is in it.
+     * @since 0.81.0
+     */
+    readonly members: readonly { readonly id: number; readonly name: string; readonly data: Readonly<Record<string, string | number | boolean>>; readonly ready: boolean }[];
+  }
+
+  /**
+   * Lobbies on the platform or on your own relay (factoria.json network.lobbies; docs/MULTIPLAYER.md). Every request answers with a Promise that rejects with why.
+   * @since 0.81.0
+   */
+  export interface NetLobbyAPI {
+    /**
+     * Makes a lobby and enters it. player is your name in it; server replaces factoria.json network.relay.
+     * @since 0.81.0
+     */
+    create(options?: { name?: string; maxPlayers?: number; public?: boolean; data?: object; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>;
+    /**
+     * The public lobbies of this game and version that have room.
+     * @since 0.81.0
+     */
+    list(options?: { filter?: object; limit?: number; server?: string }): Promise<{ readonly lobbies: readonly { readonly id: number; readonly code: string; readonly name: string; readonly players: number; readonly maxPlayers: number; readonly data: Readonly<Record<string, string | number | boolean>> }[] }>;
+    /**
+     * Enters a lobby by its code (a string), its id (a number) or an invitation (its text, or a netInvite event).
+     * @since 0.81.0
+     */
+    join(target: string | number | { readonly invite: string }, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>;
+    /**
+     * An invitation to this lobby: the text another player joins with. On Steam, friend (a SteamID) is sent it, and without one the overlay's invite dialog opens; sent says whether it went. A lobby server of your own has no friends list.
+     * @since 0.81.0
+     */
+    invite(friend?: string): Promise<{ readonly invite: string; readonly sent?: boolean }>;
+    /**
+     * Leaves the lobby.
+     * @since 0.81.0
+     */
+    leave(): Promise<object>;
+    /**
+     * Changes the lobby (owner only).
+     * @since 0.81.0
+     */
+    setData(changes: { data?: object; name?: string; public?: boolean }): Promise<object>;
+    /**
+     * Changes this member.
+     * @since 0.81.0
+     */
+    setMember(changes: { name?: string; data?: object; ready?: boolean }): Promise<object>;
+    /**
+     * Ready to play (default true).
+     * @since 0.81.0
+     */
+    setReady(ready?: boolean): Promise<object>;
+    /**
+     * Puts a member out (owner only), who cannot come back to this lobby for a minute.
+     * @since 0.81.0
+     */
+    kick(member: number): Promise<object>;
+    /**
+     * Says something to every member.
+     * @since 0.81.0
+     */
+    chat(text: string): Promise<object>;
+    /**
+     * Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened.
+     * @since 0.81.0
+     */
+    start(options?: { relay?: string; token?: string; code?: string; port?: number; address?: string; advertise?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number }): Promise<object>;
+    /**
+     * The lobby this game is in, at once.
+     * @since 0.81.0
+     */
+    info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null; readonly invite?: { readonly invite: string; readonly from?: string } };
+  }
+
+  /**
+   * The session net.testSession made: a server (this engine) and its clients.
+   * @since 0.81.0
+   */
+  export interface NetTestSession {
+    /**
+     * Steps the server and every client by fixed frames (1).
+     * @since 0.81.0
+     */
+    step(frames?: number): void;
+    /**
+     * Client 1 to `clients`: its input actions, an entity as its world has it (components as in a scene file, null when it has none) and its connection.
+     * @since 0.81.0
+     */
+    client(n: number): { press(action: string): void; release(action: string): void; get(entity: Entity | string): Record<string, any> | null; readonly status: Record<string, any> };
+    /**
+     * The server's connection status.
+     * @since 0.81.0
+     */
+    readonly server: Record<string, any>;
+    /**
+     * What a client's world has that the server's last 60 stepped frames did not (replicate sessions; give the clients some steps without input first).
+     * @since 0.81.0
+     */
+    differences(): { client: number; entity: string; field?: string; serverValue?: any; clientValue?: any; missing?: boolean; extra?: boolean }[];
+    /**
+     * Ends the session and its client engines.
+     * @since 0.81.0
+     */
+    close(): void;
+  }
+
+  /**
+   * Multiplayer (docs/MULTIPLAYER.md). The server simulates the world and the clients are told; with no session this machine is the server.
+   * @since 0.81.0
+   */
+  export interface NetAPI {
+    /**
+     * Lobbies: create, list, join, chat and start a game.
+     * @since 0.81.0
+     */
+    readonly lobby: NetLobbyAPI;
+    /**
+     * Enters the first public lobby that fits, or makes one. Two who ask at once meet.
+     * @since 0.81.0
+     */
+    quickMatch(options?: { data?: object; players?: number; player?: string; memberData?: object; server?: string; token?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number; readonly created: boolean }>;
+    /**
+     * Makes this game the server, like the command net.host (same options). address "*" lets other machines connect; the default is this machine only. relay opens a room on a relay, whose code netRoom and net.info give; lan answers net.discover of the same local network. mode "rollback" or "lockstep" makes every machine run the whole game and only the inputs travel (docs/MULTIPLAYER.md, "Games that run the same on every machine"). migration ("known" or "full"; default network.migration of factoria.json) lets a player take this server's place when it leaves (netHost).
+     * @since 0.81.0
+     */
+    host(options?: { port?: number; address?: string; radius?: number; maxPeers?: number; kilobytesPerSecond?: number; sendRate?: number; reconnectSeconds?: number; relay?: string; token?: string; code?: string; lan?: { name?: string; extra?: string }; mode?: "replicate" | "rollback" | "lockstep"; players?: number; inputDelay?: number; maxRollback?: number; seed?: number; desync?: "stop" | "continue"; spectatorDelay?: number; dropSeconds?: number; migration?: "off" | "known" | "full" }): { role: "server"; addresses: string[]; publicKey: string; relay?: { server: string; room: string }; lan?: { name: string; extra: string; port: number } };
+    /**
+     * Games of this project on the local network, listed after `seconds` (1.5) while the game runs; `address` joins with net.join. Not in a web build; phones need network.lan in factoria.json.
+     * @since 0.81.0
+     */
+    discover(options?: { seconds?: number }): Promise<readonly { readonly name: string; readonly players: number; readonly maxPlayers: number; readonly version: string; readonly extra: string; readonly address: string }[]>;
+    /**
+     * Joins a server ("192.168.1.20:7777", or { relay: "wss://...", room: "ABC234" }), like the command net.join. The server's scene is loaded, so the behaviour that asked has usually ended when this resolves: react with game.on("netJoined") in the new scene. Rejects when the server refuses, the connection is lost or net.leave is called. spectate watches a rollback or lockstep match instead of playing it, delay seconds behind.
+     * @since 0.81.0
+     */
+    join(address: string | { relay: string; room: string }, options?: { serverKey?: string; spectate?: boolean; delay?: number }): Promise<{ readonly peer: number }>;
+    /**
+     * Leaves the session. A server drops its clients; hosted with migration, one of them takes its place and the others follow, unless end is true.
+     * @since 0.81.0
+     */
+    leave(options?: { end?: boolean }): void;
+    /**
+     * This machine's part in the session.
+     * @since 0.81.0
+     */
+    readonly role: "off" | "server" | "client";
+    /**
+     * Whether this machine decides the world: the server, or no session.
+     * @since 0.81.0
+     */
+    readonly isServer: boolean;
+    /**
+     * Whether this run is a dedicated server: nobody plays at it, so no player of its own is spawned.
+     * @since 0.81.0
+     */
+    readonly dedicated: boolean;
+    /**
+     * A client's peer number; 0 on the server and with no session.
+     * @since 0.81.0
+     */
+    readonly localPeer: number;
+    /**
+     * On the server, the clients connected, ascending.
+     * @since 0.81.0
+     */
+    readonly peers: readonly number[];
+    /**
+     * A client has the world; true on the server.
+     * @since 0.81.0
+     */
+    readonly joined: boolean;
+    /**
+     * Whether this machine owns the entity; always true with no session.
+     * @since 0.81.0
+     */
+    owns(entity: Entity | string): boolean;
+    /**
+     * Server: gives an entity with Networked to a peer (0 takes it back).
+     * @since 0.81.0
+     */
+    setOwner(entity: Entity | string, peer: number): void;
+    /**
+     * Server: the team of a peer, for entities replicated to their team only.
+     * @since 0.81.0
+     */
+    setTeam(peer: number, team: number): void;
+    /**
+     * Client: a point of the world it wants to hear about besides its own entities (a spectator's camera).
+     * @since 0.81.0
+     */
+    setView(point: Vec2 | Vec3 | readonly number[]): void;
+    /**
+     * Runs a call registered with net.on on another machine (the server by default); with `entity`, about that entity (its static calls first).
+     * @since 0.81.0
+     */
+    call(name: string, args?: any, options?: { to?: NetTarget; entity?: Entity | string; reliable?: boolean }): void;
+    /**
+     * A command of the game in a rollback or lockstep match (a unit order, a build): JSON arguments of at most 1024 bytes, at most 4 per step, handed to every machine in the same step as game.on("netCommand"). With no session it is raised at once, so the same code plays alone.
+     * @since 0.81.0
+     */
+    command(name: string, args?: any): void;
+    /**
+     * Handles the call `name` when no behaviour of its entity declares it. One handler per name; only the server may call it. Ends with the behaviour that registered it, or the scene. Returns a function that removes it.
+     * @since 0.81.0
+     */
+    on(name: string, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void;
+    /**
+     * The same, saying who may call it and how often.
+     * @since 0.81.0
+     */
+    on(name: string, options: NetCallOptions, handler: (args: any, info: { readonly from: number; readonly entity: Entity | null }) => void): () => void;
+    /**
+     * In a test (tests/*.js) only: this engine becomes the server and `clients` (1) engines of this process join it over links in memory, with an optional bad network. session.step(frames) steps all of them (game.step steps the server alone). It closes with its test.
+     * @since 0.81.0
+     */
+    testSession(options?: { clients?: number; mode?: "replicate" | "rollback" | "lockstep"; delayMs?: number; jitterMs?: number; loss?: number; seed?: number }): NetTestSession;
+    /**
+     * Peers, entities and the bytes each has cost, like the command net.info.
+     * @since 0.81.0
+     */
+    info(): any;
+  }
+
+  /**
+   * Multiplayer: host, join, ownership and remote calls.
+   * @since 0.81.0
+   */
+  export const net: NetAPI;
 
   /**
    * websocket.connect(url, options): WebSocket connections to the hosts declared in factoria.json "network", with reconnects (docs/NETWORKING.md, "WebSocket").
@@ -37985,6 +39034,74 @@ declare module "factoria" {
     readonly holding: boolean;
   }
   /**
+   * Replicates the entity in a multiplayer session (docs/MULTIPLAYER.md): the server owns its state and sends the fields listed here to the clients. Without a session it does nothing.
+   * 
+   * Category: Gameplay
+   * @since 0.81.0
+   */
+  export interface NetworkedComponent {
+    /**
+     * What travels: a list of "Component.field", a whole component ("Health" or "Health.*") or a field of the entity's script instance ("Script.score"). Empty (default) = Transform.position and Transform.rotation. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.81.0
+     */
+    fields: any;
+    /**
+     * 1..120: how many times a second its changes are sent at most. Default 20.
+     * @since 0.81.0
+     */
+    rate: number;
+    /**
+     * 0.01..100: its share when the send budget does not fit everything; priority x time waiting x closeness decides who goes first. Default 1.
+     * @since 0.81.0
+     */
+    priority: number;
+    /**
+     * The peer that controls it: 0 (default) = the server. A client always receives what it owns, and only its owner may make the remote calls on it that are limited to the owner.
+     * @since 0.81.0
+     */
+    owner: number;
+    /**
+     * Which clients get it: distance (default; near the client's own entities or its view point), team (clients of the same `team`), always, or owner (only its owner).
+     * @since 0.81.0
+     */
+    relevance: "distance" | "team" | "always" | "owner";
+    /**
+     * Relevance distance in world units for relevance "distance"; 0 (default) = the session's radius.
+     * @since 0.81.0
+     */
+    distance: number;
+    /**
+     * The team for relevance "team".
+     * @since 0.81.0
+     */
+    team: number;
+    /**
+     * true (default): a client that does not own it moves it smoothly between the states it received, a little behind the server. false: it takes each state as it arrives.
+     * @since 0.81.0
+     */
+    interpolate: boolean;
+    /**
+     * What the server does with it when its owner leaves for good (not while a lost connection may still come back): keep (default; it stays and becomes the server's, owner 0) or despawn (destroyed).
+     * @since 0.81.0
+     */
+    onOwnerLeft: "keep" | "despawn";
+    /**
+     * true: the machine of its owner runs this entity (its scripts and physics) without waiting for the server and is corrected when the server disagrees. For the character or vehicle a player controls, and what that spawns and the player must see at once; false (default) for everything else (docs/MULTIPLAYER.md, "Your own character without delay").
+     * @since 0.81.0
+     */
+    predict: boolean;
+    /**
+     * true: the server keeps where the colliders of this entity and of its children (hitboxes, bones) were for the last 0.4 s, and a raycast, shape cast or overlap made by a behaviour of another player's entity sees them where that player's machine drew them. For what players aim at; false (default) otherwise (docs/MULTIPLAYER.md, "Who judges a hit").
+     * @since 0.81.0
+     */
+    rewindHits: boolean;
+    /**
+     * Quantization steps by field, e.g. {"Transform.position": 0.01}; 0 = exact. Defaults: position and scale 1/512, rotation 360/65536 degrees, colors 1/255, other numbers exact. Returns a plain-object COPY; assign a new value to write.
+     * @since 0.81.0
+     */
+    precision: any;
+  }
+  /**
    * The clock of the game day and the sun and moon it drives (docs/OUTDOORS.md). Every step the engine advances `time` with the game clock, turns it into the direction of the sun and the moon (from `latitude`, `dayOfYear` and `north`), aims the entities `sun` and `moon` (their Transform rotation) and sets their Light colour and intensity, and sets SceneSettings.ambientLight (also the base light of lit 2D visuals), fogColor, skyStars, skyMoonDirection, skyMoonPhase and tint2D (the colour of every 2D visual); a `cycle` document (*.daycycle.json) replaces the built-in day with curves over the 24 hours and names events. It sends the game events timeOfDay.hour, timeOfDay.sunrise and timeOfDay.sunset (data {hour}) and the cycle's own, so scripts can open the shops at nine. A world has ONE TimeOfDay: the first active one drives and a second one is ignored with a warning. The values it writes are the base the author chose adopted again whenever a script or the editor changes them, so edit the sun Light or the ambient light as you always did. The same time at the same steps gives the same sky on every platform.
    * 
    * Category: Scene
@@ -38677,6 +39794,7 @@ declare module "factoria" {
     AeroSurface: AeroSurfaceComponent;
     Rotor: RotorComponent;
     Aircraft: AircraftComponent;
+    Networked: NetworkedComponent;
     TimeOfDay: TimeOfDayComponent;
     Weather: WeatherComponent;
     SceneSettings: SceneSettingsComponent;
@@ -38796,6 +39914,7 @@ declare module "factoria" {
     AeroSurface: { area?: number; chord?: number; aspectRatio?: number; efficiency?: number; zeroLiftAngle?: number; stallAngle?: number; drag?: number; control?: "none" | "pitch" | "roll" | "yaw" | "flaps"; deflection?: number; effect?: number };
     Rotor: { role?: "main" | "tail"; radius?: number; maxThrust?: number; spin?: "ccw" | "cw"; torqueRatio?: number; cyclicAngle?: number; hubMoment?: number; damping?: number; spoolTime?: number; inflowSpeed?: number; groundEffect?: number; visual?: EntityLike };
     Aircraft: { pitch?: number; roll?: number; flaps?: number; climb?: number; engine?: boolean; arcade?: boolean; aimYaw?: number; aimPitch?: number; inputActions?: any; aid?: number; coordination?: number; stallGuard?: number; maxBank?: number; maxClimbAngle?: number; maxTilt?: number; climbRate?: number; yawRate?: number; cruiseSpeed?: number; dragArea?: number; airDensity?: number; scaleHeight?: number };
+    Networked: { fields?: any; rate?: number; priority?: number; owner?: number; relevance?: "distance" | "team" | "always" | "owner"; distance?: number; team?: number; interpolate?: boolean; onOwnerLeft?: "keep" | "despawn"; predict?: boolean; rewindHits?: boolean; precision?: any };
     TimeOfDay: { time?: number; dayLength?: number; latitude?: number; dayOfYear?: number; north?: number; sun?: EntityLike; moon?: EntityLike; tint2D?: boolean; cycle?: string; outdoorBase?: any };
     Weather: { enabled?: boolean; state?: string; transition?: number; mode?: "manual" | "schedule" | "seeded"; schedule?: any; seed?: number; pool?: any; minDuration?: number; maxDuration?: number; dayLength?: number; shape?: "global" | "box" | "circle" | "sphere"; size?: Vec3Like; blendDistance?: number; priority?: number; weight?: number; ambience?: boolean; ambienceVolume?: number; ambienceBus?: string; ambienceClips?: any; thunder?: any; precipitationParticles?: boolean; precipitationLooks?: any; wetnessRise?: number; wetnessFall?: number; snowRise?: number; snowFall?: number; puddleRise?: number; puddleFall?: number; sun?: EntityLike; moon?: EntityLike; weatherState?: any; outdoorBase?: any };
     SceneSettings: { ambientLight?: ColorLike; tint2D?: ColorLike; gravity2D?: Vec2Like; gravity3D?: Vec3Like; ragdollBudget?: number; fogColor?: ColorLike; fogDensity?: number; skyColor?: ColorLike; horizonColor?: ColorLike; music?: string; musicVolume?: number; lightScale?: number; colorSpace?: "gamma" | "linear"; hdrOutput?: "off" | "auto"; paperWhiteNits?: number; skyMaterial?: string; skyMaterialParams?: any; shadowCascades?: number; shadowCascadeSplit?: number; shadowCascadeBlend?: number; shadowDistance?: number; shadowAtlasSize?: number; contactShadows?: boolean; environmentMap?: string; environmentIntensity?: number; environmentRotation?: number; environmentBackground?: boolean; skyModel?: "gradient" | "physical"; skySunSize?: number; skyTurbidity?: number; skyGroundAlbedo?: ColorLike; skyExposure?: number; skyTintsSun?: boolean; cloudCoverage?: number; cloudDensity?: number; cloudAltitude?: number; cloudWind?: Vec2Like; skyMoonDirection?: Vec3Like; skyMoonPhase?: number; skyStars?: number; skyMoonSize?: number; volumetricFog?: boolean; volumetricDensity?: number; volumetricHeightBase?: number; volumetricHeightFalloff?: number; volumetricAnisotropy?: number; volumetricAmbient?: number; volumetricDistance?: number; volumetricQuality?: "low" | "medium" | "high"; occlusionMode?: "cpu" | "gpu" | "auto"; lightmaps?: string; wind?: Vec3Like; windGust?: number; windGustFrequency?: number; fogMode?: "exp2" | "linear"; fogStart?: number; fogEnd?: number; retro3dVertexSnap?: number; retro3dAffine?: boolean; retro3dFilter?: "linear" | "nearest"; retro3dColorDepth?: number; retro3dColorDither?: boolean; skidMarkPoints?: number };
