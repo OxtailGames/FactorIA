@@ -444,6 +444,14 @@ struct UiTextBuilder {
             }
             out.stops_.push_back({gs.back().byteEnd, trailing_edge(gs.back())});
         }
+        // The spaces a wrap took off have their places past the line's end (left of it in a right-to-left paragraph),
+        // so the caret moves while they are typed. The place after the last one is the next line's start.
+        float past = sl.rtl ? 0.0f : sl.width;
+        for (std::size_t i = 0; i + 1 < sl.swallowed.size(); ++i) {
+            past += sl.rtl ? -sl.swallowed[i].second : sl.swallowed[i].second;
+            const std::uint32_t byte = src.byte_of(sl.swallowed[i].first);
+            if (byte > out.stops_.back().byte) out.stops_.push_back({byte, past});  // a tab is four spaces, one place
+        }
         line.glyphCount = std::uint32_t(out.glyphs_.size()) - line.firstGlyph;
         line.graphemeCount = std::uint32_t(out.graphemes_.size()) - line.firstGrapheme;
         line.stopCount = std::uint32_t(out.stops_.size()) - line.firstStop;
@@ -469,7 +477,10 @@ struct UiTextBuilder {
                 out.graphemes_[i].left += x;
                 out.graphemes_[i].right += x;
             }
-            for (std::uint32_t i = line.firstStop; i < line.firstStop + line.stopCount; ++i) out.stops_[i].x += x;
+            // Only the places of swallowed spaces reach past the line: they stop at the edge of the box.
+            const float low = std::min(0.0f, x), high = std::max(span, x + line.width);
+            for (std::uint32_t i = line.firstStop; i < line.firstStop + line.stopCount; ++i)
+                out.stops_[i].x = std::clamp(out.stops_[i].x + x, low, high);
         }
     }
 };
@@ -522,7 +533,9 @@ UiTextLayout layout_text(std::string_view utf8, const UiTextStyle& style, const 
             tail.begin.assign(src.begin.begin() + std::ptrdiff_t(from), src.begin.end());
             tail.finish();
             const ShapedText all = shaper.shape(tail.text, 0.0f);
-            rest = elide(tail, all.lines[0], width, box.elide, shaper);
+            // When only line breaks were dropped the text itself fits: the dots go at its end, never in its middle.
+            const UiTextElide how = all.lines[0].width <= width + 0.01f ? UiTextElide::End : box.elide;
+            rest = elide(tail, all.lines[0], width, how, shaper);
             restShaped = shaper.shape(rest.text, 0.0f);
             out.elided_ = true;
             --lines;

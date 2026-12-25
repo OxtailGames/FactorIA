@@ -444,3 +444,108 @@ TEST_CASE("text layout cache: what is asked again is not shaped again") {
     for (int i = 0; i < 100; ++i) tiny.layout(std::to_string(i), style);  // no begin_frame: it still stays bounded
     CHECK(tiny.size() <= 8);
 }
+
+namespace {
+// The places of a layout's carets, one of each.
+std::vector<std::size_t> stop_bytes(const UiTextLayout& l) {
+    std::vector<std::size_t> out;
+    for (const UiCaretStop& s : l.stops())
+        if (out.empty() || out.back() != s.byte) out.push_back(s.byte);
+    return out;
+}
+
+std::vector<std::size_t> every_byte(const std::string& text) {
+    std::vector<std::size_t> out(text.size() + 1);
+    for (std::size_t i = 0; i < out.size(); ++i) out[i] = i;
+    return out;
+}
+}  // namespace
+
+TEST_CASE("text layout: CR LF is one line break, with no place between its two bytes") {
+    const UiTextStyle style = style_of(16.0f);
+    CHECK(stop_bytes(layout_text("a\r\nb", style)) == std::vector<std::size_t>{0, 1, 3, 4});
+    CHECK(stop_bytes(layout_text("a\r\n\r\nb", style)) == std::vector<std::size_t>{0, 1, 3, 5, 6});
+    // As one line it is one space.
+    const UiTextLayout one = layout_text("a\r\nb", style, elided(500.0f, UiTextElide::End));
+    CHECK(stop_bytes(one) == std::vector<std::size_t>{0, 1, 3, 4});
+}
+
+TEST_CASE("text layout: a kept indent stays when its word does not fit after it") {
+    const UiTextStyle style = style_of(16.0f);
+    const float indent = layout_text("    ", style).width();
+    const float word = layout_text("return", style).width();
+    // "return" fits a line but not after the indent: the indent has a line of its own.
+    const std::string code = "    return";
+    const UiTextLayout own = layout_text(code, style, wrapped(word + indent * 0.5f));
+    REQUIRE(own.lines().size() == 2);
+    CHECK(own.lines()[0].byteBegin == 0);
+    CHECK(own.lines()[0].byteEnd == 4);
+    CHECK(own.lines()[1].byteBegin == 4);
+    CHECK(own.lines()[1].byteEnd == 10);
+    CHECK(stop_bytes(own) == every_byte(code));
+
+    // A word no line can hold starts after the indent.
+    const std::string url = "    https://una/url/larga";
+    const UiTextLayout broken = layout_text(url, style, wrapped(60.0f));
+    REQUIRE(broken.lines().size() > 1);
+    CHECK(broken.lines()[0].byteBegin == 0);
+    CHECK(broken.lines()[0].byteEnd > 4);
+    for (const UiTextLine& line : broken.lines()) CHECK(line.byteEnd > line.byteBegin);
+    CHECK(stop_bytes(broken) == every_byte(url));
+
+    // An indent wider than the line.
+    CHECK(stop_bytes(layout_text(code, style, wrapped(indent * 0.5f))) == every_byte(code));
+}
+
+TEST_CASE("text layout: when only line breaks are cut off the dots go at the end") {
+    const UiTextStyle style = style_of(16.0f);
+    for (const UiTextElide how : {UiTextElide::End, UiTextElide::Middle}) {
+        CAPTURE(int(how));
+        const UiTextLayout l = layout_text("a\nb", style, wrapped(500.0f, 1, how));
+        REQUIRE(l.lines().size() == 1);
+        CHECK(l.elided());
+        CHECK(l.width() == doctest::Approx(layout_text("a b\xE2\x80\xA6", style).width()));
+        CHECK(l.graphemes().back().byteBegin == 3);
+
+        // The text fits but not with the dots: it loses its end, never its middle.
+        const float width = layout_text("hello world more", style).width() + 0.5f;
+        const UiTextLayout cut = layout_text("hello world\nmore", style, wrapped(width, 1, how));
+        const std::vector<UiGrapheme>& g = cut.graphemes();
+        REQUIRE(g.size() > 2);
+        CHECK(cut.width() <= width + 0.01f);
+        for (std::size_t i = 0; i + 2 < g.size(); ++i) CHECK(g[i + 1].byteBegin == g[i].byteEnd);
+        CHECK(g.back().byteBegin >= g[g.size() - 2].byteEnd);
+        CHECK(g.back().byteEnd == 16);
+    }
+}
+
+TEST_CASE("text layout: the spaces a wrap swallows keep their caret stops") {
+    const UiTextStyle style = style_of(16.0f);
+    const std::string text = "aaaa     aaaa";
+    const float word = layout_text("aaaa", style).width();
+    const float space = layout_text("    ", style).width() / 4.0f;
+    const float width = word + space * 2.5f;
+    const UiTextLayout l = layout_text(text, style, wrapped(width));
+    REQUIRE(l.lines().size() == 2);
+    CHECK(l.lines()[0].width == doctest::Approx(word));  // the spaces are still no part of the line
+    CHECK(l.lines()[0].byteEnd == 4);
+    CHECK(l.lines()[1].byteBegin == 9);
+    CHECK(stop_bytes(l) == every_byte(text));
+    CHECK(l.caret(5).x > l.caret(4).x);
+    CHECK(l.caret(6).x > l.caret(5).x);
+    for (std::size_t byte = 4; byte < 9; ++byte) {
+        CHECK(l.caret(byte).line == 0);
+        CHECK(l.caret(byte).x <= width + 0.01f);
+    }
+    CHECK(l.caret(9).line == 1);
+    CHECK(l.next_stop(4) == 5);
+    CHECK(l.prev_stop(9) == 8);
+
+    // In a right-to-left paragraph they are left of the line, inside the box.
+    UiTextBox box = wrapped(width);
+    box.direction = UiTextDirection::Rtl;
+    const UiTextLayout r = layout_text(text, style, box);
+    REQUIRE(r.lines().size() == 2);
+    CHECK(r.caret(5).x < r.lines()[0].x);
+    CHECK(r.caret(8).x >= 0.0f);
+}

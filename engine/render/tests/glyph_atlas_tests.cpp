@@ -179,19 +179,33 @@ TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes
     // Nothing leaves in the middle of a frame: what was given still shows what it showed.
     CHECK(coverage(atlas, first[0]) == pictureOfA);
 
-    // Next frame: what the last one did not use would go, but it used every glyph it has, so nothing does. A frame after
-    // that which finds no room asks for it, and the next one gets it.
+    // Next frame: every row holds a glyph the last one used, so no row can go by itself: all of them do, and there is
+    // room for what a frame needs.
     atlas.begin_frame();
-    CHECK(coverage(atlas, first[0]) == pictureOfA);
-    atlas.begin_frame();
+    std::uint64_t dropped = atlas.dropped();
     std::vector<UiGlyphQuad> later;
     atlas.add(layout_text("XYZ", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
-    CHECK(later.size() < 3);  // still full
-    atlas.begin_frame();
-    const std::size_t dropped = atlas.dropped();
-    later.clear();
-    atlas.add(layout_text("XYZ", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
     CHECK(later.size() == 3);
+    CHECK(atlas.dropped() == dropped);
+
+    // A row nothing of the last frame is in goes, and a row with a glyph in use stays as it was.
+    atlas.begin_frame();
+    std::vector<UiGlyphQuad> kept;
+    atlas.add(layout_text("ABCDEFGHIJKL", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, kept);
+    REQUIRE(kept.size() == 12);
+    const std::vector<std::uint8_t> picture = coverage(atlas, kept[0]);
+    atlas.begin_frame();
+    later.clear();
+    atlas.add(layout_text("AMNOPQRSTUVW", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
+    REQUIRE(atlas.dropped() > dropped);
+    atlas.begin_frame();
+    dropped = atlas.dropped();
+    later.clear();
+    atlas.add(layout_text("A", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, later);
+    REQUIRE(later.size() == 1);
+    CHECK(later[0].u0 == kept[0].u0);
+    CHECK(later[0].v0 == kept[0].v0);
+    CHECK(coverage(atlas, later[0]) == picture);
     CHECK(atlas.dropped() == dropped);
 
     // Reused room holds nothing of the old glyphs: a narrow letter where wide ones were.
@@ -203,10 +217,83 @@ TEST_CASE("glyph atlas: it grows page by page, drops what does not fit and makes
     fresh.add(layout_text("i", atlas_style(24.0f)), 0.0f, 0.0f, kWhite, reference);
     CHECK(coverage(atlas, narrow[0]) == coverage(fresh, reference[0]));
 
-    // A glyph larger than a page is dropped, not written outside it.
+    // A glyph larger than a page is left out, not written outside it.
     std::vector<UiGlyphQuad> huge;
     atlas.add(layout_text("W", atlas_style(400.0f)), 0.0f, 0.0f, kWhite, huge);
     CHECK(huge.empty());
+}
+
+TEST_CASE("glyph atlas: one glyph in use on every row does not keep new ones out for ever") {
+    UiGlyphAtlas::Options tiny;
+    tiny.pageSize = 64;
+    tiny.maxPages = 1;
+    tiny.subpixelPhases = 1;
+    const std::string letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const UiTextStyle style = atlas_style(16.0f);
+    std::vector<UiGlyphQuad> quads;
+    const auto add = [&](UiGlyphAtlas& atlas, const std::string& text) {
+        quads.clear();
+        atlas.add(layout_text(text, style), 0.0f, 0.0f, kWhite, quads);
+    };
+    std::size_t fit = 0;  // the letters the page holds, in this order
+    UiGlyphAtlas probe(tiny);
+    for (; fit < letters.size(); ++fit) {
+        add(probe, letters.substr(fit, 1));
+        if (probe.dropped() > 0) break;
+    }
+    REQUIRE(fit < letters.size());
+
+    UiGlyphAtlas atlas(tiny);
+    atlas.begin_frame();
+    std::string live;  // one letter of each row
+    std::vector<float> rows;
+    for (std::size_t i = 0; i < fit; ++i) {
+        add(atlas, letters.substr(i, 1));
+        REQUIRE(quads.size() == 1);
+        if (std::find(rows.begin(), rows.end(), quads[0].v0) != rows.end()) continue;
+        rows.push_back(quads[0].v0);
+        live += letters[i];
+    }
+    REQUIRE(atlas.dropped() == 0);
+    REQUIRE(rows.size() > 1);
+    live += letters[fit];  // and one the page has no room for
+
+    atlas.begin_frame();
+    add(atlas, live);
+    CHECK(quads.size() < live.size());
+    atlas.begin_frame();  // no row can go, so every glyph does
+    const std::uint64_t dropped = atlas.dropped();
+    add(atlas, live);
+    CHECK(quads.size() == live.size());
+    CHECK(atlas.dropped() == dropped);
+
+    // A frame that needs more than the page holds stays short, without drawing every glyph again every frame.
+    for (int frame = 0; frame < 3; ++frame) {
+        atlas.begin_frame();
+        add(atlas, letters);
+    }
+    const std::uint64_t drawn = atlas.rasterized();
+    for (int frame = 0; frame < 5; ++frame) {
+        atlas.begin_frame();
+        add(atlas, letters);
+    }
+    CHECK(atlas.rasterized() == drawn);
+}
+
+TEST_CASE("glyph atlas: a glyph larger than a page is no reason to make room") {
+    UiGlyphAtlas::Options tiny;
+    tiny.pageSize = 32;
+    tiny.subpixelPhases = 1;
+    UiGlyphAtlas atlas(tiny);
+    std::vector<UiGlyphQuad> quads;
+    for (int frame = 0; frame < 2; ++frame) {
+        atlas.begin_frame();
+        atlas.add(layout_text("W", atlas_style(100.0f)), 0.0f, 0.0f, kWhite, quads);
+    }
+    CHECK(quads.empty());
+    CHECK(atlas.dropped() == 0);
+    CHECK(atlas.glyphs() == 1);  // remembered, so it is not measured again
+    CHECK(atlas.rasterized() == 0);
 }
 
 TEST_CASE("glyph atlas: its pictures live in the painter and are made again after a lost device") {

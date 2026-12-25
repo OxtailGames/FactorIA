@@ -68,7 +68,7 @@ public:
     int pages() const { return int(pages_.size()); }
     std::size_t glyphs() const { return glyphs_.size(); }
     std::uint64_t rasterized() const { return rasterized_; }  // glyphs drawn into a page since the atlas exists
-    std::uint64_t dropped() const { return dropped_; }        // glyphs left out of a frame because nothing had room
+    std::uint64_t dropped() const { return dropped_; }        // left out for lack of room (not those no page holds)
     // The pixels of a page (pageSize x pageSize RGBA8, white, coverage in alpha): tests and screenshots without a GPU.
     const std::vector<std::uint8_t>& pixels(int page) const { return pages_[std::size_t(page)].rgba; }
     const Options& options() const { return options_; }
@@ -106,13 +106,16 @@ private:
 
     const Glyph* glyph(const UiGlyph& g, float size, int phase);
     bool place(int width, int height, int& page, int& x, int& y);
-    void evict(std::uint64_t unusedSince);
+    bool evict(std::uint64_t unusedSince);
+    void clear_glyphs();
 
     Options options_;
     std::vector<Page> pages_;
     std::unordered_map<Key, Glyph, KeyHash> glyphs_;
     std::vector<std::uint8_t> scratch_;
     std::uint64_t frame_ = 1, rasterized_ = 0, dropped_ = 0, droppedBefore_ = 0;
+    std::uint64_t clearedAt_ = 0, clearNotBefore_ = 0;  // frames: when every glyph went, and when they may again
+    bool missedBefore_ = false;
 };
 
 }  // namespace fa::render

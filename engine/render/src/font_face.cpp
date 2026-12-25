@@ -231,7 +231,8 @@ std::u32string decode_text(std::string_view utf8, std::vector<std::uint32_t>* of
             continue;  // '\r' and the other controls draw nothing
         else
             out.push_back(cp);
-        if (offsets) offsets->resize(out.size(), at);
+        // CR LF is one line break: its '\n' starts at the '\r', so no place in the text is between the two.
+        if (offsets) offsets->resize(out.size(), cp == '\n' && at > 0 && utf8[at - 1] == '\r' ? at - 1 : at);
     }
     return out;
 }

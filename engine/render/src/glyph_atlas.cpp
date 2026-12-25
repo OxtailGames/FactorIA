@@ -37,16 +37,35 @@ void UiGlyphAtlas::begin_frame() {
     droppedBefore_ = dropped_;
     // A glyph did not fit: everything the last frame did not use goes. Else, when the last page is running out, what has
     // not been used for a while.
-    if (failed)
-        evict(frame_);
-    else if (int(pages_.size()) == options_.maxPages && pages_.back().used > options_.pageSize * 3 / 4 &&
-             frame_ > kKeepFrames && frame_ % kKeepFrames == 0)
+    if (failed) {
+        const bool freed = evict(frame_);
+        // Rows only go whole, and one glyph in use keeps its row. So when nothing went, or what went was not enough,
+        // every glyph goes. A frame that misses right after that does not fit by itself: clearing again would only
+        // draw the same glyphs again, so it waits.
+        if (clearedAt_ != 0 && frame_ == clearedAt_ + 1)
+            clearNotBefore_ = frame_ + kKeepFrames;
+        else if ((!freed || missedBefore_) && frame_ >= clearNotBefore_)
+            clear_glyphs();
+    } else if (int(pages_.size()) == options_.maxPages && pages_.back().used > options_.pageSize * 3 / 4 &&
+               frame_ > kKeepFrames && frame_ % kKeepFrames == 0)
         evict(frame_ - kKeepFrames);
+    missedBefore_ = failed;
     ++frame_;
 }
 
-// Drops the shelves in which no glyph has been used since frame `unusedSince`, and merges the empty ones.
-void UiGlyphAtlas::evict(std::uint64_t unusedSince) {
+void UiGlyphAtlas::clear_glyphs() {
+    glyphs_.clear();
+    for (Page& page : pages_) {
+        page.shelves.clear();
+        page.used = 0;
+    }
+    clearedAt_ = frame_;
+}
+
+// Drops the shelves in which no glyph has been used since frame `unusedSince`, and merges the empty ones. True when
+// a shelf that held glyphs is empty now.
+bool UiGlyphAtlas::evict(std::uint64_t unusedSince) {
+    bool freed = false;
     std::vector<std::vector<char>> keep(pages_.size());
     for (std::size_t p = 0; p < pages_.size(); ++p) keep[p].assign(pages_[p].shelves.size(), 0);
     const auto shelf_of = [&](const Glyph& g) {
@@ -69,7 +88,10 @@ void UiGlyphAtlas::evict(std::uint64_t unusedSince) {
         for (std::size_t s = 0; s < page.shelves.size(); ++s) {
             Shelf shelf = page.shelves[s];
             const bool empty = !keep[p][s];
-            if (empty) shelf.x = 0;
+            if (empty) {
+                freed = freed || shelf.x > 0;
+                shelf.x = 0;
+            }
             if (empty && lastEmpty)
                 shelves.back().height += shelf.height;
             else
@@ -82,6 +104,7 @@ void UiGlyphAtlas::evict(std::uint64_t unusedSince) {
         }
         page.shelves = std::move(shelves);
     }
+    return freed;
 }
 
 bool UiGlyphAtlas::place(int width, int height, int& page, int& x, int& y) {
@@ -149,8 +172,10 @@ const UiGlyphAtlas::Glyph* UiGlyphAtlas::glyph(const UiGlyph& g, float size, int
     if (w0 > 0 && h > 0) {
         const float extra = g.synthBold ? std::clamp(size * 0.04f, 0.7f, 6.0f) : 0.0f;  // as synthetic_bold_extra
         const std::int64_t w = w0 + std::int64_t(std::ceil(extra));
-        // A glyph larger than a page (a damaged font, or a tiny page) is never drawn.
-        if (w >= options_.pageSize || h >= options_.pageSize || !place(int(w), int(h), made.page, made.x, made.y)) {
+        // A glyph larger than a page (a damaged font, or a tiny page) is never drawn: it is remembered as having no
+        // page, and no room is made for it.
+        if (w >= options_.pageSize || h >= options_.pageSize) return &glyphs_.emplace(key, made).first->second;
+        if (!place(int(w), int(h), made.page, made.x, made.y)) {
             ++dropped_;
             return nullptr;
         }
@@ -212,23 +237,25 @@ void UiGlyphAtlas::add(const UiTextLayout& layout, float x, float y, std::uint32
             q.v1 = float(a->y + a->height) * unit;
             q.color = color_at(spans, g.byteBegin, color);
 
-            // A span boundary inside a cluster of several letters (a ligature): one slice of the quad per colour.
+            // A span boundary inside a cluster of several letters (a ligature): one slice of the quad per colour. A
+            // line's graphemes are in the order of the text, so the cluster's are found by their first byte.
             bool mixed = false;
-            if (spans)
-                for (std::uint32_t k = line.firstGrapheme; k < line.firstGrapheme + line.graphemeCount; ++k) {
-                    const UiGrapheme& gr = layout.graphemes()[k];
-                    if (gr.byteBegin >= g.byteBegin && gr.byteBegin < g.byteEnd)
-                        mixed = mixed || color_at(spans, gr.byteBegin, color) != q.color;
-                }
+            const UiGrapheme* first = nullptr;
+            const UiGrapheme* last = nullptr;
+            if (spans && line.graphemeCount > 0) {
+                const UiGrapheme* begin = layout.graphemes().data() + line.firstGrapheme;
+                const UiGrapheme* end = begin + line.graphemeCount;
+                first = std::lower_bound(begin, end, g.byteBegin,
+                                         [](const UiGrapheme& gr, std::uint32_t byte) { return gr.byteBegin < byte; });
+                for (last = first; last != end && last->byteBegin < g.byteEnd; ++last)
+                    mixed = mixed || color_at(spans, last->byteBegin, color) != q.color;
+            }
             if (!mixed) {
                 out.push_back(q);
                 continue;
             }
             std::vector<const UiGrapheme*> letters;  // of the cluster, left to right
-            for (std::uint32_t k = line.firstGrapheme; k < line.firstGrapheme + line.graphemeCount; ++k) {
-                const UiGrapheme& gr = layout.graphemes()[k];
-                if (gr.byteBegin >= g.byteBegin && gr.byteBegin < g.byteEnd) letters.push_back(&gr);
-            }
+            for (const UiGrapheme* gr = first; gr != last; ++gr) letters.push_back(gr);
             std::sort(letters.begin(), letters.end(),
                       [](const UiGrapheme* l, const UiGrapheme* r) { return l->left < r->left; });
             float from = q.x0;

@@ -344,6 +344,7 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
     struct Span {
         std::size_t c0 = 0, c1 = 0;
         float width = 0;
+        std::size_t wrap = 0;  // past the spaces a wrap trimmed: clusters [c1, wrap) are on no line
     };
     std::vector<Span> spans;
     Span cur;
@@ -351,8 +352,10 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
     const bool keepIndent = extras && extras->keepIndent;
     const bool breakWords = extras && extras->breakWords && maxW > 0;
     auto close_line = [&](bool trim) {
-        if (trim)
+        if (trim) {
+            cur.wrap = cur.c1;
             while (cur.c1 > cur.c0 && clusters[cur.c1 - 1].space) cur.width -= clusters[--cur.c1].adv;
+        }
         spans.push_back(cur);
         cur = Span{};
         curEmpty = true;
@@ -360,6 +363,7 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
     auto can_break_before = [&](std::size_t k) {
         return can_break_between(p[clusters[k - 1].first], p[clusters[k].first], wordBreak);
     };
+    std::size_t indentEnd = 0;  // the line that holds nothing but the paragraph's indent ends before this cluster
     for (std::size_t k = 0; k < clusters.size();) {
         std::size_t j = k + 1;
         while (j < clusters.size() && !can_break_before(j)) ++j;
@@ -369,7 +373,14 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
             k = j;
             continue;
         }  // no leading spaces on a wrapped line
-        if (maxW > 0 && !curEmpty && cur.width + wordW > maxW) close_line(true);
+        if (maxW > 0 && !curEmpty && cur.width + wordW > maxW) {
+            // A kept indent is never trimmed away: it has its own line, or a word no line can hold starts after it.
+            if (k != indentEnd)
+                close_line(true);
+            else if (!(breakWords && wordW > maxW))
+                close_line(false);
+        }
+        if (keepIndent && k == 0 && wordW == 0) indentEnd = j;
         if (curEmpty) {
             cur.c0 = k;
             curEmpty = false;
@@ -434,6 +445,9 @@ void shape_paragraph(std::u32string_view p, std::uint32_t base, float px, float 
             }
             line.width = pen;
         }
+        if (extras && extras->clusters)
+            for (std::size_t c = s.c1; c < s.wrap; ++c)
+                line.swallowed.emplace_back(base + clusters[c].end, clusters[c].adv);
         out.lines.push_back(std::move(line));
     }
 }

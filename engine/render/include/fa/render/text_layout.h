@@ -87,7 +87,8 @@ struct UiTextBox {
     float width = 0.0f;  // pixels; 0 = no limit
     bool wrap = false;   // break lines at `width` (a word wider than it is broken between characters)
     // Without wrap: the text is one line ('\n' counts as a space) cut to `width`. With wrap: the last of maxLines lines.
-    // Middle keeps the start and the end, and keeps a path's file name whole when it can.
+    // Middle keeps the start and the end, and keeps a path's file name whole when it can. With maxLines, when what is left
+    // from the last line on fits `width` with its '\n' as spaces, the "…" goes at its end, with Middle too.
     UiTextElide elide = UiTextElide::None;
     int maxLines = 0;  // with wrap: 0 = every line
     UiTextDirection direction = UiTextDirection::Auto;
@@ -119,7 +120,8 @@ struct UiCaretStop {
 };
 
 struct UiTextLine {
-    std::uint32_t byteBegin = 0, byteEnd = 0;  // the text on the line (the spaces a wrap swallowed are on no line)
+    std::uint32_t byteBegin = 0, byteEnd = 0;  // the text on the line; the spaces a wrap swallowed are past byteEnd,
+                                               // with caret stops past the line's end, no further than the box
     float x = 0, top = 0;                      // where the line starts
     float width = 0, height = 0;
     float baseline = 0;                                  // from `top` down

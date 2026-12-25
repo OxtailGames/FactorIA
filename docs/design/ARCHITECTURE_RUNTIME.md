@@ -173,15 +173,18 @@ one). A game does not need any of this: it has the `Text` component and `FontSet
 - **Layout.** `layout_text(utf8, style, box)` gives positioned glyphs, lines, graphemes and caret stops: one line or
   wrapped, elided with "…" at the end or in the middle (paths keep the file name), bidirectional, `tnum` figures (or
   padded to the widest figure), letter spacing. Carets, `x_of`, `byte_at` and selections work on UTF-8 byte offsets and
-  never fall inside a grapheme; a ligature's letters share its width. Sizes are in the units of the output: a client
+  never fall inside a grapheme (CR LF is one line break); a ligature's letters share its width. The spaces a wrap
+  swallows keep caret places past the line's end, and a kept indent is never trimmed off its line. With `maxLines`,
+  when only line breaks are cut off, the "…" goes at the end. Sizes are in the units of the output: a client
   lays out at its size times the framebuffer's scale and divides the positions by it.
 - **Colour spans** (code highlighting) are byte ranges given to the atlas, not to the layout, so colour never changes
   shaping: ligatures stay, and a quad whose letters have different colours is cut between them.
 - **`UiTextCache`** keeps layouts by text, style and box, so a list of 100,000 rows shapes the visible ones only.
 - **`UiGlyphAtlas`** rasterizes each glyph once per size and third of a pixel (baselines on whole pixels) into pages of
-  updatable `UiPainter` textures and returns quads. It adds pages as needed, drops old rows only in `begin_frame`
-  (a glyph that does not fit in a frame is missing from that frame only, and there is room in the next one), and makes
-  its textures again after `device_lost`. Colour emoji are not supported, as in the engine.
+  updatable `UiPainter` textures and returns quads. It adds pages as needed and drops glyphs only in `begin_frame`: a
+  glyph with no room is missing from that frame, and the next one drops the rows out of use, or every glyph when that
+  is not enough, so it has room. A frame that needs more than all the pages hold stays short of glyphs. It makes its
+  textures again after `device_lost`. Colour emoji are not supported, as in the engine.
 
 The pure editing model of a text field (caret, selection, words, grapheme clusters) is `fa/core/text_edit.h`, shared by
 the `TextField` of games and by tools.

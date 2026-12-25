@@ -5,6 +5,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "fa/scene/components.h"
@@ -38,6 +39,9 @@ struct ShapedLine {
     std::uint32_t first = 0, end = 0;     // the code points of `text` in the decoded text
     bool rtl = false;                     // its paragraph reads right to left
     std::vector<ShapedCluster> clusters;  // left to right; only with ShapeExtras::clusters
+    // The spaces a wrap took off after `end`, in order: the code point after each and its advance in pixels. Only with
+    // ShapeExtras::clusters.
+    std::vector<std::pair<std::uint32_t, float>> swallowed;
 };
 
 struct ShapedText {
