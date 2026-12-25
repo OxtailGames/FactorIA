@@ -420,6 +420,31 @@ TEST_CASE("toolui keyboard: Escape closes a popup over a foreign owner before th
     CHECK(key(w, UiKey::Escape).host);
     CHECK(w.ui.feed(InputEvent::key_up(UiKey::Escape)).host);
 
+    // An Escape the owner had stays its own when a popup opens under the held key.
+    CHECK(key(w, UiKey::Escape).host);
+    popup = true;
+    w.build(declare);
+    CHECK(w.ui.feed(InputEvent::key_down(UiKey::Escape, 0, 0.0, true)).host);
+    CHECK_FALSE(w.ui.response("test/popup").dismissed);
+    CHECK(w.ui.feed(InputEvent::key_up(UiKey::Escape)).host);
+
+    // A release that never came does not take a later one: neither after the window lost the focus nor with Shift held.
+    for (const bool window : {true, false}) {
+        CAPTURE(window);
+        popup = true;
+        w.build(declare);
+        CHECK_FALSE(key(w, UiKey::Escape).host);
+        popup = false;
+        w.build(declare);
+        if (window) {
+            w.ui.feed(InputEvent::window_focus(false));
+            w.ui.feed(InputEvent::window_focus(true));
+        } else {
+            CHECK(key(w, UiKey::Escape, mods::kShift).host);
+        }
+        CHECK(w.ui.feed(InputEvent::key_up(UiKey::Escape)).host);
+    }
+
     // What the owner is inside of is not over it.
     Window inside;
     const auto dialog = [](Ui& ui) {

@@ -153,3 +153,39 @@ TEST_CASE("toolui text: leaving a field confirms the composition, a field that g
     CHECK(w.ui.response("test/name").input.empty());
     CHECK(w.ui.response("test/tag").input.empty());
 }
+
+TEST_CASE("toolui text: Tab in the only field and a dialog with one of its own confirm the composition too") {
+    Window w;
+    bool dialog = false;
+    const auto declare = [&](Ui& ui) {
+        ui.leaf("name", field());
+        if (dialog) {
+            NodeDesc d = box(300, 200);
+            d.overlay = Overlay{};
+            d.overlay->side = Side::Center;
+            d.input.modal = true;
+            ui.open("dialog", d);
+            ui.leaf("title", field());
+            ui.close();
+        }
+    };
+    const auto confirmed = [&](const char* text) {
+        const Response r = w.ui.response("test/name");
+        return w.ui.composition().text.empty() && r.input.size() == 1 && r.input[0].kind == FieldInput::Kind::Commit &&
+               r.input[0].text == text;
+    };
+    w.build(declare);
+    click(w, "name");
+    w.build(declare);
+    w.ui.feed(InputEvent::composition("a", 1));
+    CHECK(key(w, UiKey::Tab).used);
+    CHECK(confirmed("a"));
+    CHECK(w.ui.focus() == "test/name");
+    w.build(declare);
+
+    w.ui.feed(InputEvent::composition("b", 1));
+    dialog = true;
+    w.build(declare);
+    CHECK(confirmed("b"));
+    CHECK(w.ui.focus() == "test/dialog/title");
+}

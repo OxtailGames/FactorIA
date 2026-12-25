@@ -354,6 +354,7 @@ InputResult Ui::feed(const InputEvent& event) {
             if (!event.focused) {
                 release(true);
                 end_composition();
+                io.escapeTaken = false;  // its release will not arrive
                 io.pointerKnown = false;
                 move_hot({});
             }
@@ -893,6 +894,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     }
     const UiKey key = event.key;
     const std::uint8_t held = event.modifiers;
+    if (key == UiKey::Escape && !event.repeat) io.escapeTaken = false;  // a new press, whatever became of the last one
     const bool mac = io.settings.mac;
     const bool plain = (held & (mods::kCtrl | mods::kAlt | mods::kSuper)) == 0;
     const bool typing = n && n->input.text && n->enabled;
@@ -904,13 +906,13 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
     }
     if (foreign) {
         // A popup or a menu over the owner closes first, and that Escape is not the owner's.
-        if (key == UiKey::Escape && held == 0) {
-            if (dismiss_top(f) || (event.repeat && io.escapeTaken)) {
-                io.escapeTaken = true;
+        // Only its press does: the repeats and the release go to whoever had that.
+        if (key == UiKey::Escape) {
+            if (!event.repeat && held == 0) io.escapeTaken = dismiss_top(f);
+            if (io.escapeTaken) {
                 out.used = true;
                 return;
             }
-            io.escapeTaken = false;
         }
         // The shortcuts of the interface stay: those with the platform's modifier, unless the owner is typing.
         if ((held & (mac ? mods::kSuper : mods::kCtrl)) && (!n->input.text || passes_text(key, held, mac)) &&
@@ -928,6 +930,7 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             out.used = true;
             return;
         }
+        confirm_composition();  // also where the field is the only stop and keeps the focus
         out.used = cycle_focus((held & mods::kShift) != 0);
         return;
     }
