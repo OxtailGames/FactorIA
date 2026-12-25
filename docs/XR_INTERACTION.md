@@ -40,7 +40,9 @@ entity, so do not put the two on one).
 The grip button, a pinch or a fist takes what is within `radius` of the hand, else what the ray points at within
 `distance` and `angle` with nothing in front (a far thing comes to the hand, or with the grabber's `farGrab: "hold"` is
 moved from where it is). `action` names an input action to use instead; `toggle` takes with one press and lets go with
-the next, for a player who cannot hold a button down. A hand whose pose is lost keeps what it holds.
+the next, for a player who cannot hold a button down. A hand whose pose is lost keeps what it holds, and the thing
+stays where it is until the hand is back. A grabber the game disables (or whose entity it deactivates) lets go without
+a throw.
 
 - A thing with a dynamic `RigidBody3D` is pulled by a limited force and torque (`strength`, `torque`): it stops at
   walls, does not push its holder, a heavy one lags, and one that stays `breakDistance` away from the hand is let go.
@@ -49,8 +51,11 @@ the next, for a player who cannot hold a button down. A hand whose pose is lost 
 - `attach` puts the thing in the hand at `attachPosition` and `attachRotation` (a tool, a weapon); the left hand gets
   the mirror unless `leftAttach`. Without `attach` it is held as it was taken.
 - `secondHand`: `handOver` (default), `steer` (rifle, bat, wheel: the line between the hands turns it), `scale` (the
-  distance of the hands, within `minScale` and `maxScale`) or `none`. When the first hand lets go, the second keeps it.
-- Letting go throws with the fastest of the last steps, spin included, times `throwScale` of the hand and the thing.
+  distance of the hands, within `minScale` and `maxScale` times the size it had before two hands first scaled it) or
+  `none`. When the first hand lets go or is disabled, the second keeps it.
+- Letting go throws with the fastest of the last steps, spin included, times `throwScale` of the hand and the thing. A
+  dynamic body gains only what `strength` and `torque` can give its mass in that time: a heavy one is hardly thrown.
+- A thing let go inside its holder's body passes through it until the two are apart.
 
 `held` says what a hand has. Write `give` to put a thing in it, `drop` to let go.
 
@@ -59,7 +64,11 @@ the next, for a player who cannot hold a button down. A hand whose pose is lost 
 `XRSocket` takes an `XRGrabbable` that comes within `radius` while no hand holds it, moves it into place in `snapTime`
 seconds and keeps it until a hand takes it (never while `locked`). `tags`, `layer` and `only` say what fits. `preview`
 is an entity switched on while a hand holds a thing that would go in. `holds` is saved with the scene and save games,
-and a scene may start with something already in it.
+and a scene may start with something already in it; writing it brings the thing in from where it is. A `tags` that is
+not a list takes nothing (`factoria validate` says so).
+
+What is in a socket does not collide with what carries the socket (a gun's magazine and the gun, a belt's knife and the
+player) nor with whoever holds that.
 
 ## Mechanisms
 
@@ -75,26 +84,32 @@ about the hinge or along the slider; a button is pressed by the finger (or used 
               "useLimits": true, "lowerLimit": -45, "upperLimit": 45}}}
 ```
 
-- `value` is 0 at the lower limit and 1 at the upper one; write it and the thing moves there.
+- `value` is 0 at the lower limit and 1 at the upper one; write it and the thing moves there. The default, -1, starts
+  where the joint is.
 - `steps` (2 or more) also gives `step`; a `dial` settles on a step when let go.
-- `pressed` turns true at `pressAt` and false again at `releaseAt`, so it does not flicker.
+- `pressed` turns true at `pressAt` and false again at `releaseAt`, so it does not flicker (a `releaseAt` above
+  `pressAt` counts as `pressAt`).
 - `returns` (a button always does) goes back to `rest`; otherwise `friction` keeps it where it was left.
 - The hand buzzes at each step, or every `tick` of the value, and when `pressed` changes.
+- Disabling it leaves the joint to its `friction`.
 
 ## Moving the player
 
 `XRLocomotion` on the `XROrigin`. The defaults are the careful ones: teleport and snap turn, smooth movement off.
 
 - **Teleport**: push the stick of `teleportHand` forward to aim an arc, turn the stick to choose where to face, let go.
-  One lands only on ground flatter than `maxSlope` with room to stand, and as asked on the layers of `teleportMask`,
-  the tags of `teleportTags` and, with `navMesh`, where a path leads. `marker` is an entity shown at the landing place.
+  One lands only on ground flatter than `maxSlope` with room for the whole capsule (other characters take room too),
+  and as asked on the layers of `teleportMask`, the tags of `teleportTags` (not a list: nowhere) and, with `navMesh`,
+  where a path leads from the player's feet (without a navmesh, nowhere; the log says so once). The arc passes through
+  what the player carries. `marker` is an entity shown at the landing place.
 - **Smooth movement** (`move: "smooth"`): the stick of `moveHand`, forward where the head or the hand points.
-- **Turn**: `snap` in steps of `snapAngle`, `smooth` at `turnSpeed`, or `none`; always about the head.
+- **Turn**: `snap` in steps of `snapAngle`, `smooth` at `turnSpeed`, or `none`; always about the head, and not while
+  the same stick aims a teleport.
 - **Body**: with a `CharacterController3D` on the same entity the player collides and falls, and the capsule follows the
   head. Leaning into a wall pushes the player back (`wall: "push"`) or fades to black (`"fade"`).
 - **Vignette**: `vignette` closes the edges of the picture while the stick or a climb moves or turns the player.
-- **Seated play**: `game.xr.calibrate(1.7)` sets `XROrigin.heightOffset` so the eyes are 1.7 m high; `recentre`
-  brings the head back over the origin.
+- **Seated play**: `game.xr.calibrate(1.7)` sets `XROrigin.heightOffset` so the eyes are 1.7 m high (in the player's
+  own metres when the origin is scaled); `recentre` brings the head back over the origin.
 
 Walking and teleporting need a controller's stick. With bare hands or one controller, give the game buttons or places
 that write `teleportRequest` with `teleportTo`, `turnBy` or `moveBy`, or set `moveHand`, `teleportHand` and `turnHand`
@@ -145,6 +160,6 @@ runs on the fixed step from the recorded input, and snapshots and rewind restore
 
 ## Over the network
 
-A grab asks the session for the entity first (`Engine::set_xr_ownership`, an `XrOwnership`): the hand has it at once, the
-body moves when the answer is yes, and a refusal lets go. Without one set, as now in every game, the answer is always
-yes; the built-in network session does not set it yet.
+A grab asks the session for the entity first (`Engine::set_xr_ownership`, an `XrOwnership`): `held` says it at once,
+nothing in the world changes until the answer is yes, and a refusal lets go. Without one set, as now in every game, the
+answer is always yes; the built-in network session does not set it yet.
