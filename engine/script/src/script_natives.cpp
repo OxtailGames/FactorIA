@@ -52,6 +52,7 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/timeline.h"
 #include "fa/scene/ui_rect.h"
+#include "fa/scene/xr_interaction.h"
 #include "fa/scene/xr_origin.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/autotile.h"
@@ -1424,6 +1425,16 @@ NATIVE(idOf) {
 NATIVE(destroyedId) {
     SETUP;
     return JS_NewString(ctx, I->destroyed_id(ent_from(ctx, argc > 0 ? argv[0] : JS_NULL)).c_str());
+}
+
+NATIVE(xrGrabber) {  // (0 left, 1 right): the hand's XRGrabber
+    SETUP;
+    return ent_val(ctx, xr_grabber_of(W, arg_num(ctx, argc, argv, 0, 0) == 0 ? 0 : 1));
+}
+
+NATIVE(xrMover) {
+    SETUP;
+    return ent_val(ctx, xr_mover(W));
 }
 
 NATIVE(find) {
@@ -6939,6 +6950,8 @@ const Reg kRegs[] = {
     R(xrState, 0),
     R(xrPose, 1),
     R(xrHand, 1),
+    R(xrGrabber, 1),
+    R(xrMover, 0),
     R(xrJoint, 2),
     R(xrJointNames, 0),
     R(inPadCanRumble, 1),

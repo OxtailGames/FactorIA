@@ -153,6 +153,13 @@ struct XRLocomotion {
     float vignetteNow = 0.0f;
 };
 
+// The headset hand of a grabber (0 left, 1 right): said, or the one of the XRHand or XRTracked on it or above it; -1 none.
+int xr_grabber_side(const World& world, Entity entity, const XRGrabber& grabber);
+// The first active and enabled grabber of a hand, or kNullEntity.
+Entity xr_grabber_of(const World& world, int side);
+// The XRLocomotion that moves the player: the active XROrigin's, else the first one; kNullEntity without.
+Entity xr_mover(const World& world);
+
 // Adds XRGrabber, XRGrabbable, XRSocket, XRMechanism and XRLocomotion to the registry.
 void register_xr_interaction_components(TypeRegistry& registry);
 

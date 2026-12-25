@@ -1503,9 +1503,11 @@
 
   // The lifecycle methods the engine calls by name (script_behaviours.cpp, script_system.cpp).
   const HOOKS = ["onStart", "onEnable", "onDisable", "onUpdate", "onFixedUpdate", "onLateUpdate", "onDestroy",
-    "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent"];
+    "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent",
+    "onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress"];
   const HOOK_ARGS = { onStart: 0, onEnable: 0, onDisable: 0, onUpdate: 1, onFixedUpdate: 1, onLateUpdate: 1, onDestroy: 0,
-    onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3 };
+    onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3,
+    onHover: 2, onGrab: 1, onRelease: 1, onSocket: 1, onUnsocket: 1, onValue: 2, onPress: 2 };
   // Methods that were meant to be hooks but are never called: a hook without its `on` (update, fixedUpdate, Start) or a
   // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook.
   // `factoria validate`: the same, plus the fields that shadow a Behaviour member (needs a throw-away instance).
@@ -2912,6 +2914,34 @@
       throw new Error(`game.xr.${what} expects the hand "left" or "right", but got ${inspect(side)}`);
     return index;
   }
+  // The interaction kit (docs/XR_INTERACTION.md): requests are written to the components and taken at the next step.
+  const XR_COMFORT = ["move", "direction", "moveHand", "speed", "teleport", "teleportHand", "turn", "turnHand", "snapAngle", "turnSpeed", "wall", "vignette"];
+  const XR_COMFORT_KEY = "xr.comfort";
+  function xrMover(what) {
+    const e = entityOf(N.xrMover());
+    if (e === null) throw new Error(`game.xr.${what}: no entity has XRLocomotion; add it to the player's XROrigin (docs/XR_INTERACTION.md)`);
+    return e;
+  }
+  function xrGrabber(side, what) {
+    const e = entityOf(N.xrGrabber(xrSide(side, what)));
+    if (e === null) throw new Error(`game.xr.${what}: no active XRGrabber is the ${side} hand (its "hand" field, or an XRTracked or XRHand on it or above it says which)`);
+    return e;
+  }
+  function xrComfortOptions(options, what) {
+    if (!isObj(options) || Array.isArray(options)) throw new Error(`game.xr.${what} expects an object such as { turn: "smooth", vignette: 0.3 }, but got ${inspect(options)}`);
+    for (const k of Object.keys(options)) {
+      if (XR_COMFORT.includes(k)) continue;
+      const sug = closest(k, XR_COMFORT);
+      throw new Error(`game.xr.${what}: unknown option '${k}'${sug ? `; did you mean '${sug}'?` : ""} The options are ${XR_COMFORT.join(", ")}.`);
+    }
+    return options;
+  }
+  function xrComfort(mover) {
+    const view = mover.get("XRLocomotion");
+    const out = {};
+    for (const k of XR_COMFORT) out[k] = view[k];
+    return out;
+  }
   const xrApi = Object.freeze({
     get state() { return N.xrState(); },
     get head() { return N.xrPose(0); },
@@ -2927,6 +2957,64 @@
         throw new Error(`game.xr.joint(side, name): there is no joint ${inspect(name)}${sug ? ` (did you mean "${sug}"?)` : ""}; game.xr.jointNames lists them`);
       }
       return N.xrJoint(index, joint);
+    },
+    get player() { return entityOf(N.xrMover()); },
+    grabber(side) { return entityOf(N.xrGrabber(xrSide(side, "grabber(side)"))); },
+    holding(side) {
+      const e = entityOf(N.xrGrabber(xrSide(side, "holding(side)")));
+      return e === null ? null : e.get("XRGrabber").held;
+    },
+    grab(side, target) {
+      const hand = xrGrabber(side, "grab(side, entity)");
+      hand.set("XRGrabber", { give: entityOf(entityHandle(target, "game.xr.grab(side, entity)")) });
+    },
+    release(side) { xrGrabber(side, "release(side)").set("XRGrabber", { drop: true }); },
+    teleport(position, yaw) {
+      const to = vecArr(position, 3, "game.xr.teleport(position, yaw?)");
+      const turn = yaw !== undefined && yaw !== null;
+      if (turn && !Number.isFinite(yaw)) throw new Error(`game.xr.teleport(position, yaw?): yaw is degrees, but got ${inspect(yaw)}`);
+      xrMover("teleport(position, yaw?)").set("XRLocomotion", { teleportRequest: true, teleportTo: to, teleportYaw: turn ? yaw : 0, teleportTurn: turn });
+    },
+    turn(degrees) {
+      if (!Number.isFinite(degrees)) throw new Error(`game.xr.turn(degrees) expects a finite number, but got ${inspect(degrees)}`);
+      const e = xrMover("turn(degrees)");
+      e.set("XRLocomotion", { turnBy: e.get("XRLocomotion").turnBy + degrees });
+    },
+    move(delta) {
+      const by = vecArr(delta, 3, "game.xr.move(delta)");
+      const e = xrMover("move(delta)");
+      const was = e.get("XRLocomotion").moveBy;
+      e.set("XRLocomotion", { moveBy: [was.x + by[0], was.y + by[1], was.z + by[2]] });
+    },
+    recenter() { xrMover("recenter()").set("XRLocomotion", { recentre: true }); },
+    calibrate(eyeHeight = 1.6) {
+      if (!Number.isFinite(eyeHeight) || eyeHeight < 0 || eyeHeight > 3) throw new Error(`game.xr.calibrate(eyeHeight) expects meters from 0 to 3, but got ${inspect(eyeHeight)}`);
+      const e = xrMover("calibrate(eyeHeight)");
+      const origin = e.get("XROrigin"), head = N.xrPose(0);
+      if (origin === null || head === null) return false;
+      const offset = origin.heightOffset + eyeHeight - (head.position.y - e.worldPosition.y);
+      origin.heightOffset = Math.round(Math.min(3, Math.max(-3, offset)) * 1000) / 1000;
+      return true;
+    },
+    get comfort() {
+      const e = entityOf(N.xrMover());
+      return e === null ? null : xrComfort(e);
+    },
+    setComfort(options) {
+      xrComfortOptions(options, "setComfort(options)");
+      const e = xrMover("setComfort(options)");
+      e.set("XRLocomotion", options);
+      const saved = storage.get(XR_COMFORT_KEY, {});
+      storage.set(XR_COMFORT_KEY, { ...(isObj(saved) ? saved : {}), ...options });
+    },
+    restoreComfort() {
+      const saved = storage.get(XR_COMFORT_KEY, null);
+      const e = entityOf(N.xrMover());
+      if (e === null || !isObj(saved)) return false;
+      const known = {};  // a save of another version of the game may hold what this one does not have
+      for (const k of XR_COMFORT) if (saved[k] !== undefined) known[k] = saved[k];
+      e.set("XRLocomotion", known);
+      return true;
     },
     haptic(side, amplitude, seconds, frequency) {
       xrSide(side, "haptic(side, amplitude, seconds, frequency?)");

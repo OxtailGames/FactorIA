@@ -3,6 +3,7 @@
 #include "renderer_impl.h"
 
 #include "postprocess_resolve.h"
+#include "renderer_comfort.h"
 
 #include <algorithm>
 #include <cmath>
@@ -167,6 +168,11 @@ bool Renderer::Impl::stereo_prepare(World& world) {
             if (gameTarget.samples > 1) drop_depth_effects(*stack);
             c.postStack = std::move(stack);
         }
+        // Both eyes alike, around where the head looks (an eye's lens is not centred).
+        const Vec4 ahead = c.viewProj * Vec4{head.position + head.forward, 1.0f};
+        const Vec2 middle =
+            ahead.w > 0.0f ? Vec2{0.5f + 0.5f * ahead.x / ahead.w, 0.5f - 0.5f * ahead.y / ahead.w} : Vec2{0.5f, 0.5f};
+        apply_comfort_vignette(world, head.entity, c.postStack, middle);
     }
 
     sf.cull = head;

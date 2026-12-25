@@ -2,6 +2,7 @@
 #include "fa/scene/xr_interaction.h"
 
 #include "fa/scene/components.h"
+#include "fa/scene/world.h"
 
 namespace fa {
 
@@ -226,6 +227,36 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .read_only()
         .field("vignetteNow", &XRLocomotion::vignetteNow, "The vignette drawn now, 0..1.")
         .read_only();
+}
+
+int xr_grabber_side(const World& world, Entity entity, const XRGrabber& grabber) {
+    if (grabber.hand == XrGrabHand::Left) return 0;
+    if (grabber.hand == XrGrabHand::Right) return 1;
+    if (grabber.hand == XrGrabHand::None) return -1;
+    for (Entity p = entity; p != kNullEntity; p = world.parent(p)) {
+        if (const XRHand* hand = world.get<XRHand>(p)) return static_cast<int>(hand->hand);
+        if (const XRTracked* tracked = world.get<XRTracked>(p)) {
+            if (tracked->track == XrTrack::LeftHand) return 0;
+            if (tracked->track == XrTrack::RightHand) return 1;
+        }
+    }
+    return -1;
+}
+
+Entity xr_grabber_of(const World& world, int side) {
+    for (const Entity e : world.entities_with<XRGrabber>()) {
+        const XRGrabber* g = world.get<XRGrabber>(e);
+        if (g->enabled && world.active_in_hierarchy(e) && xr_grabber_side(world, e, *g) == side) return e;
+    }
+    return kNullEntity;
+}
+
+Entity xr_mover(const World& world) {
+    const Entity origin = xr_active_origin(world);
+    if (origin != kNullEntity && world.get<XRLocomotion>(origin)) return origin;
+    for (const Entity e : world.entities_with<XRLocomotion>())
+        if (world.active_in_hierarchy(e)) return e;
+    return kNullEntity;
 }
 
 }  // namespace fa

@@ -7,6 +7,7 @@
 #include <functional>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
@@ -14,6 +15,7 @@
 #include "fa/scene/retro3d.h"
 #include "fa/scene/shells.h"
 #include "fa/scene/sprite_animator.h"
+#include "fa/scene/xr_interaction.h"
 #include "color_space.h"
 #include "morph.h"
 #include "render_jobs.h"
@@ -457,6 +459,13 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
     const bool wholeWorld = scopeRoot == kNullEntity;
     if (wholeWorld) hashes_.begin_frame();
     const bool anyFlash = world.feel().any_flash();
+    // What a free hand points at or touches (XRGrabber.hovered, XRGrabbable.highlight) is drawn a little lighter.
+    std::vector<Entity> hovered;
+    world.each<XRGrabber>([&](Entity, const XRGrabber& g) {
+        if (g.hovered == kNullEntity || g.held != kNullEntity || !world.alive(g.hovered)) return;
+        if (const XRGrabbable* what = std::as_const(world).get<XRGrabbable>(g.hovered); what && what->highlight)
+            hovered.push_back(g.hovered);
+    });
 
     world.each<MeshRenderer>([&](Entity e, MeshRenderer& mr) {
         if (!entity_active_in_scope(world, scopeRoot, e)) return;
@@ -563,12 +572,17 @@ void RenderScene::build(World& world, Assets& assets, Entity scopeRoot, bool wan
                 sm.entityModel = sm.model;
                 sm.model = billboard_model(sm.bb.mode, sm.entityModel, sm.bb.size, sm.bb.pivot, BillboardView{});
             }
-            if (!anyFlash) continue;
-            for (Entity x = sm.entity; x != kNullEntity; x = world.parent(x))
+            if (!anyFlash && hovered.empty()) continue;
+            for (Entity x = sm.entity; x != kNullEntity; x = world.parent(x)) {
                 if (const auto flash = world.feel().flash_of(x)) {  // feel.h: flashing items never share a draw
                     sm.flash = *flash;
                     break;
                 }
+                if (std::find(hovered.begin(), hovered.end(), x) != hovered.end()) {
+                    sm.flash = Color{1.0f, 1.0f, 1.0f, 0.25f};
+                    break;
+                }
+            }
         }
     });
     rjobs::run("render.mesh_cull", split, [&](const jobs::Chunk& c) {

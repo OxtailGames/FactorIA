@@ -1,4 +1,5 @@
 #include "material_cost.h"
+#include "renderer_comfort.h"
 #include "renderer_impl.h"
 #include "renderer_test_access.h"
 #include "fa/render/compute.h"
@@ -214,6 +215,8 @@ CameraInfo Renderer::Impl::build_camera(World& world, Entity best, const Vec2* v
             stack->sources > 0 && (!stack->has(PostEffect::Underwater) || stack->fx.underwaterDistortion != 1.0f);
         if (!onlyUnderwater || says) ci.postStack = std::move(stack);
     }
+    // A moving player's tunnel vision: comfort, not a look, so no preset and no A/B switch takes it away.
+    if (!renderTarget) apply_comfort_vignette(world, best, ci.postStack, Vec2{0.5f, 0.5f});
     // The sub-pixel jitter of the temporal passes, on the DRAWN matrices only (CameraGeometry::apply_jitter): the frame index is the count of
     // the game's frames, so a run draws the same jitter on every machine. The size is the camera's image in render pixels.
     if (const int phases = jitter_phases(ci, viewSize == nullptr); phases > 0) {

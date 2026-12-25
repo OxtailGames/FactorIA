@@ -5,10 +5,14 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
 #include "fa/runtime/engine.h"
+#include "fa/runtime/snapshot.h"
+#include "fa/runtime/xr_interaction.h"
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_interaction.h"
@@ -45,7 +49,10 @@ struct Room {
     stdfs::path dir = fs::make_temp_dir("fa_xr_interaction_test").value();
     Engine engine;
 
-    explicit Room(const std::string& entities, const std::string& player = kPlayer) {
+    explicit Room(const std::string& entities, const std::string& player = kPlayer,
+                  const std::vector<std::pair<std::string, std::string>>& scripts = {}) {
+        stdfs::create_directories(dir / "scripts");
+        for (const auto& [name, text] : scripts) put("scripts/" + name, text);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.hands",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
         put("main.scene.json", R"({"format":"factoria.scene/1","entities":[)" + player +
@@ -370,3 +377,113 @@ TEST_CASE("xr interaction: a hand climbs by pulling a fixed hold down, and letti
     CHECK(room.where("player").y == doctest::Approx(0.0f).epsilon(0.02));
 }
 
+
+namespace {
+
+// The session's say on who may take what: "asked" for the first `waits` questions about a thing, then the answer.
+struct FakeOwnership : XrOwnership {
+    Answer answer = Answer::Mine;
+    int waits = 0, asked = 0;
+    Answer request(World&, Entity) override { return ++asked <= waits ? Answer::Asked : answer; }
+};
+
+}  // namespace
+
+TEST_CASE("xr interaction: a grab waits for the entity, and one that is refused is let go") {
+    FakeOwnership ownership;
+    ownership.waits = 10;
+    Room room(box("box", "[0.3,0.1,-0.4]", "[0.2,0.2,0.2]", 1.0f));
+    room.engine.set_xr_ownership(&ownership);
+    room.move("right", {0.3f, 0.2f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(2);
+    CHECK(room.held("rightHand") == room.find("box"));  // the hand has it; the body waits for the answer
+    const float y = room.where("box").y;
+    room.move("right", {0.3f, 0.6f, -0.4f}, 5, R"("grip":1)");
+    CHECK(room.where("box").y == doctest::Approx(y).epsilon(0.05));
+    room.frames(30);
+    CHECK(room.where("box").y > 0.4f);
+
+    room.hands(R"({"right":{"grip":0}})");
+    room.frames(90);
+    ownership = FakeOwnership{};
+    ownership.answer = XrOwnership::Answer::Refused;
+    room.move("right", {0.3f, 0.2f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(3);
+    CHECK(room.held("rightHand") == kNullEntity);
+    CHECK(ownership.asked > 0);
+    room.engine.set_xr_ownership(nullptr);
+}
+
+TEST_CASE("xr interaction: a script takes, keeps the comfort options, moves the player and hears the hands") {
+    const std::string player = R"({"id":"player","components":{"Transform":{},"XROrigin":{},"XRLocomotion":{},
+        "Script":{"path":"scripts/player.js"}},"children":[
+        {"id":"head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+        {"id":"rightHand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
+        {"id":"leftHand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}}]},
+      {"id":"floor","components":{"Transform":{"position":[0,-0.5,0]},"Collider3D":{"size":[30,1,30]}}})";
+    const std::string playerScript = R"(import { Behaviour, game } from "factoria";
+    export default class Player extends Behaviour {
+      n = 0;
+      onFixedUpdate() {
+        const n = ++this.n;
+        if (n === 2) game.xr.grab("right", "box");
+        if (n === 8 && game.xr.holding("right")?.id === "box") this.entity.addTag("holding");
+        if (n === 10) game.xr.setComfort({ turn: "smooth", vignette: 0.25 });
+        if (n === 12) game.xr.player.set("XRLocomotion", { turn: "none", vignette: 0.9 });
+        if (n === 14 && game.xr.restoreComfort() && game.xr.comfort.turn === "smooth") this.entity.addTag("restored");
+        if (n === 16) game.xr.release("right");
+        if (n === 20) game.xr.teleport([3, 0, 2], 90);
+        if (n === 60 && game.xr.calibrate(1.7)) this.entity.addTag("calibrated");
+      }
+    })";
+    const std::string thing = R"(import { Behaviour } from "factoria";
+    export default class Thing extends Behaviour {
+      onHover(by, on) { if (on) this.entity.addTag("hovered"); }
+      onGrab(by) { this.entity.addTag("grabbed-" + by.id); }
+      onRelease(by) { this.entity.addTag("released-" + by.id); }
+    })";
+    Room room(box("box", "[0.6,0.1,-0.4]", "[0.2,0.2,0.2]", 1.0f, "{}", R"(,"Script":{"path":"scripts/thing.js"})"),
+              player, {{"player.js", playerScript}, {"thing.js", thing}});
+    room.frames(70);
+    const auto tagged = [&](const char* id, const char* tag) { return room.world().has_tag(room.find(id), tag); };
+    CHECK(tagged("player", "holding"));
+    CHECK(tagged("player", "restored"));
+    CHECK(tagged("player", "calibrated"));
+    CHECK(tagged("box", "grabbed-rightHand"));
+    CHECK(tagged("box", "released-rightHand"));
+    CHECK(room.get<XRLocomotion>("player").vignette == doctest::Approx(0.25f));
+    CHECK(room.where("player").x == doctest::Approx(3.0f).epsilon(0.1));
+    CHECK(room.where("player").z == doctest::Approx(2.0f).epsilon(0.1));
+    CHECK(room.where("head").y == doctest::Approx(1.7f).epsilon(0.02));
+
+    // A hand that comes near: the hover reaches the script.
+    Room near(box("box", "[0.3,0.1,-0.4]", "[0.2,0.2,0.2]", 1.0f, "{}", R"(,"Script":{"path":"scripts/thing.js"})"),
+              kPlayer, {{"thing.js", thing}});
+    near.move("right", {0.3f, 0.2f, -0.4f}, 20, R"("grip":0)", 2);
+    CHECK(near.world().has_tag(near.find("box"), "hovered"));
+}
+
+TEST_CASE("xr interaction: a restored snapshot holds what was held, and goes on the same") {
+    Room room(box("box", "[0.3,0.1,-0.4]", "[0.2,0.2,0.2]", 1.0f));
+    room.move("right", {0.3f, 0.2f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(2);
+    room.move("right", {0.3f, 0.9f, -0.4f}, 20, R"("grip":1)", 10);
+    REQUIRE(room.held("rightHand") == room.find("box"));
+    EngineSnapshot at;
+    REQUIRE(room.engine.capture(at).ok());
+    const auto rest = [&] {
+        room.hands(R"({"right":{"position":[0.3,0.9,-0.4],"grip":1}})");
+        room.frames(20);
+        room.hands(R"({"right":{"position":[0.3,0.9,-0.4],"grip":0}})");
+        room.frames(30);
+        return room.hash();
+    };
+    const std::string first = rest();
+    CHECK(room.held("rightHand") == kNullEntity);
+    REQUIRE(room.engine.restore(at).ok());
+    CHECK(room.held("rightHand") == room.find("box"));
+    CHECK(rest() == first);
+}

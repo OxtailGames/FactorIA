@@ -120,27 +120,12 @@ void buzz(Input& input, int side, float amplitude, float seconds) {
 
 namespace {
 
-// The headset hand of a grabber: said, or the one of the XRTracked or XRHand on it or above it.
-int side_of(const World& world, Entity e, const XRGrabber& grabber) {
-    if (grabber.hand == XrGrabHand::Left) return 0;
-    if (grabber.hand == XrGrabHand::Right) return 1;
-    if (grabber.hand == XrGrabHand::None) return -1;
-    for (Entity p = e; p != kNullEntity; p = world.parent(p)) {
-        if (const XRHand* hand = world.get<XRHand>(p)) return static_cast<int>(hand->hand);
-        if (const XRTracked* tracked = world.get<XRTracked>(p)) {
-            if (tracked->track == XrTrack::LeftHand) return 0;
-            if (tracked->track == XrTrack::RightHand) return 1;
-        }
-    }
-    return -1;
-}
-
 Hand hand_of(const Frame& frame, Entity e, const XRGrabber& grabber) {
     const World& world = frame.ctx.world;
     Input& input = frame.ctx.input;
     const xr::Tracking& tracking = input.xr_tracking();
     Hand out;
-    const int side = tracking.state == xr::SessionState::Off ? -1 : side_of(world, e, grabber);
+    const int side = tracking.state == xr::SessionState::Off ? -1 : xr_grabber_side(world, e, grabber);
     const bool action = !grabber.action.empty() && input.action_down(grabber.action);
     const bool wasDown = !grabber.memory.empty() && grabber.memory[0] != 0.0f;
     if (side >= 0) {

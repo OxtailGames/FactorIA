@@ -766,6 +766,34 @@
        "doc": ""
       },
       {
+       "sig": "onHover?(by: Entity | null, on: boolean): void",
+       "doc": "A free hand begins or ends to point at or touch this entity (XRGrabbable), or this hand what it would take."
+      },
+      {
+       "sig": "onGrab?(other: Entity | null): void",
+       "doc": "A hand takes this entity (other: the hand), or this hand takes something."
+      },
+      {
+       "sig": "onRelease?(other: Entity | null): void",
+       "doc": "A hand lets this entity go, or this hand lets something go."
+      },
+      {
+       "sig": "onSocket?(other: Entity | null): void",
+       "doc": "A thing goes into a socket; on both entities."
+      },
+      {
+       "sig": "onUnsocket?(other: Entity | null): void",
+       "doc": "A thing leaves a socket; on both entities."
+      },
+      {
+       "sig": "onValue?(by: Entity | null, value: number): void",
+       "doc": "This XRMechanism's value changed."
+      },
+      {
+       "sig": "onPress?(by: Entity | null, pressed: boolean): void",
+       "doc": "This XRMechanism button went down or came up."
+      },
+      {
        "sig": "onEvent?(name: string, data: any, source: Entity | null): void",
        "doc": "Any world.emit event."
       }
@@ -3352,6 +3380,60 @@
     },
     {
      "kind": "interface",
+     "name": "XrComfort",
+     "members": [
+      {
+       "sig": "move: \"none\" | \"smooth\"",
+       "doc": "Stick movement (XRLocomotion.move)."
+      },
+      {
+       "sig": "direction: \"head\" | \"hand\"",
+       "doc": "What forward is for the stick."
+      },
+      {
+       "sig": "moveHand: \"left\" | \"right\"",
+       "doc": "The stick that moves."
+      },
+      {
+       "sig": "speed: number",
+       "doc": "Meters a second."
+      },
+      {
+       "sig": "teleport: boolean",
+       "doc": "Whether the stick teleports."
+      },
+      {
+       "sig": "teleportHand: \"left\" | \"right\"",
+       "doc": "The stick that teleports."
+      },
+      {
+       "sig": "turn: \"none\" | \"snap\" | \"smooth\"",
+       "doc": "How the stick turns."
+      },
+      {
+       "sig": "turnHand: \"left\" | \"right\"",
+       "doc": "The stick that turns."
+      },
+      {
+       "sig": "snapAngle: number",
+       "doc": "Degrees of one snap turn."
+      },
+      {
+       "sig": "turnSpeed: number",
+       "doc": "Degrees a second of smooth turning."
+      },
+      {
+       "sig": "wall: \"push\" | \"fade\"",
+       "doc": "What happens when the head leans into a wall."
+      },
+      {
+       "sig": "vignette: number",
+       "doc": "0 none .. 1: how much the view closes while moved."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "XrAPI",
      "members": [
       {
@@ -3377,6 +3459,58 @@
       {
        "sig": "joint(side: \"left\" | \"right\", name: string): { position: { x: number; y: number; z: number }; rotation: { x: number; y: number; z: number }; radius: number } | null",
        "doc": "One joint of a tracked bare hand, in the world; null with a controller or no hand."
+      },
+      {
+       "sig": "readonly player: Entity | null",
+       "doc": "The entity with XRLocomotion (the player's XROrigin), or null."
+      },
+      {
+       "sig": "grabber(side: \"left\" | \"right\"): Entity | null",
+       "doc": "The entity whose XRGrabber is that hand, or null."
+      },
+      {
+       "sig": "holding(side: \"left\" | \"right\"): Entity | null",
+       "doc": "What that hand holds (XRGrabber.held), or null. Example: const tool = game.xr.holding(\"right\");"
+      },
+      {
+       "sig": "grab(side: \"left\" | \"right\", entity: Entity | string): void",
+       "doc": "Puts an entity with XRGrabbable in that hand at the next step, from any distance."
+      },
+      {
+       "sig": "release(side: \"left\" | \"right\"): void",
+       "doc": "Makes that hand let go at the next step, with the velocity it has."
+      },
+      {
+       "sig": "teleport(position: Vec3Like, yaw?: number): void",
+       "doc": "Moves the player at the next step so that the feet are at `position`, facing `yaw` degrees if given, with the fade of XRLocomotion. Example: game.xr.teleport([4, 0, -2], 90);"
+      },
+      {
+       "sig": "turn(degrees: number): void",
+       "doc": "Turns the player about the head at the next step; positive is to the left."
+      },
+      {
+       "sig": "move(delta: Vec3Like): void",
+       "doc": "Moves the player by `delta` at the next step, stopped by walls when the player has a CharacterController."
+      },
+      {
+       "sig": "recenter(): void",
+       "doc": "At the next step turns and moves the origin so that the head is over it, facing its forward."
+      },
+      {
+       "sig": "calibrate(eyeHeight?: number): boolean",
+       "doc": "Sets XROrigin.heightOffset so that the eyes are now `eyeHeight` meters (1.6) above the origin: for seated play, or a height that reads wrong. False without a head pose."
+      },
+      {
+       "sig": "readonly comfort: XrComfort | null",
+       "doc": "The movement and comfort options in use, for an options menu; null without XRLocomotion."
+      },
+      {
+       "sig": "setComfort(options: Partial<XrComfort>): void",
+       "doc": "Applies options to the player and saves them in the player's storage. Example: game.xr.setComfort({ turn: \"smooth\", vignette: 0.3 });"
+      },
+      {
+       "sig": "restoreComfort(): boolean",
+       "doc": "Applies the options setComfort saved, e.g. in the onStart of a behaviour of the player; false when there are none."
       },
       {
        "sig": "haptic(side: \"left\" | \"right\", amplitude: number, seconds: number, frequency?: number): void",
