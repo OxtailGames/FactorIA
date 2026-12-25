@@ -22,7 +22,10 @@ Json events_json(const std::vector<UiEvent>& events) {
     Json out = Json::array();
     for (const UiEvent& e : events) {
         Json item = {{"id", e.id}, {"event", e.event}};
-        if (!e.value.is_null()) item["value"] = e.value;
+        if (e.secret)
+            item["secret"] = true;
+        else if (!e.value.is_null())
+            item["value"] = e.value;
         out.push_back(std::move(item));
     }
     return out;
@@ -31,21 +34,23 @@ Json events_json(const std::vector<UiEvent>& events) {
 namespace {
 
 // Adds a step to the queue (a change replaces the change before it) and, for a node from data, its event.
-void queue(InputState& io, bool fromData, std::string_view id, EditPhase phase, const Json& value) {
-    Edit edit{std::string(id), phase, value};
+void queue(InputState& io, bool fromData, bool secret, std::string_view id, EditPhase phase, const Json& value) {
+    Edit edit{std::string(id), phase, value, secret};
     const std::string name(edit_phase_name(phase));
     if (fromData) {
         if (phase == EditPhase::Change && !io.events.empty() && io.events.back().id == edit.id &&
             io.events.back().event == name) {
             io.events.back().value = value;
+            io.events.back().secret = io.events.back().secret || secret;
         } else {
             if (io.events.size() >= kMaxQueued) io.events.erase(io.events.begin());
-            io.events.push_back({edit.id, name, value});
+            io.events.push_back({edit.id, name, value, secret});
         }
     }
     if (phase == EditPhase::Change && !io.editQueue.empty() && io.editQueue.back().id == edit.id &&
         io.editQueue.back().phase == phase) {
         io.editQueue.back().value = value;
+        io.editQueue.back().secret = io.editQueue.back().secret || secret;
     } else {
         if (io.editQueue.size() >= kMaxQueued) io.editQueue.erase(io.editQueue.begin());
         io.editQueue.push_back(std::move(edit));
@@ -58,9 +63,10 @@ void queue(InputState& io, bool fromData, std::string_view id, EditPhase phase, 
 void Ui::edit_begin(std::string_view id, const Json& before) {
     if (id.empty() || io_->edits.find(id) != io_->edits.end()) return;
     const Json value = clean_value(before);
-    io_->edits.emplace(std::string(id), OpenEdit{value, value});
     const auto entry = retained_.find(id);
-    queue(*io_, entry != retained_.end() && entry->second.fromData, id, EditPhase::Begin, value);
+    const bool secret = entry != retained_.end() && entry->second.secret;
+    io_->edits.emplace(std::string(id), OpenEdit{value, value, secret});
+    queue(*io_, entry != retained_.end() && entry->second.fromData, secret, id, EditPhase::Begin, value);
 }
 
 void Ui::edit_change(std::string_view id, const Json& value) {
@@ -70,7 +76,8 @@ void Ui::edit_change(std::string_view id, const Json& value) {
     if (clean == it->second.last) return;
     it->second.last = clean;
     const auto entry = retained_.find(id);
-    queue(*io_, entry != retained_.end() && entry->second.fromData, id, EditPhase::Change, clean);
+    it->second.secret = it->second.secret || (entry != retained_.end() && entry->second.secret);
+    queue(*io_, entry != retained_.end() && entry->second.fromData, it->second.secret, id, EditPhase::Change, clean);
 }
 
 void Ui::edit_commit(std::string_view id, const Json& value) {
@@ -78,9 +85,11 @@ void Ui::edit_commit(std::string_view id, const Json& value) {
     if (it == io_->edits.end()) return;
     const Json clean = clean_value(value);
     const std::string key = it->first;  // `id` may be the key that is erased
+    const bool secret = it->second.secret;
     io_->edits.erase(it);
     const auto entry = retained_.find(key);
-    queue(*io_, entry != retained_.end() && entry->second.fromData, key, EditPhase::Commit, clean);
+    queue(*io_, entry != retained_.end() && entry->second.fromData,
+          secret || (entry != retained_.end() && entry->second.secret), key, EditPhase::Commit, clean);
 }
 
 void Ui::edit_cancel(std::string_view id) {
@@ -88,9 +97,19 @@ void Ui::edit_cancel(std::string_view id) {
     if (it == io_->edits.end()) return;
     const std::string key = it->first;
     const Json before = it->second.before;
+    const bool secret = it->second.secret;
     io_->edits.erase(it);
     const auto entry = retained_.find(key);
-    queue(*io_, entry != retained_.end() && entry->second.fromData, key, EditPhase::Cancel, before);
+    queue(*io_, entry != retained_.end() && entry->second.fromData,
+          secret || (entry != retained_.end() && entry->second.secret), key, EditPhase::Cancel, before);
+}
+
+void Ui::note_submit(std::string_view id, const Json& value) {
+    const auto entry = retained_.find(id);
+    if (entry == retained_.end() || !entry->second.fromData) return;
+    if (io_->events.size() >= kMaxQueued) io_->events.erase(io_->events.begin());
+    io_->events.push_back({std::string(id), "submit", clean_value(value), entry->second.secret});
+    io_->again = true;
 }
 
 void Ui::edit_set(std::string_view id, const Json& before, const Json& value) {

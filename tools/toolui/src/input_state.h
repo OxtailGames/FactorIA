@@ -25,6 +25,7 @@ inline constexpr double kBlinkStops = 10.0;  // after this long without input th
 
 struct OpenEdit {
     Json before, last;
+    bool secret = false;  // kept here too: the node may be gone when the edit ends
 };
 
 struct InputState {
@@ -53,6 +54,9 @@ struct InputState {
     bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
     Vec2 pressAt, lastAt;  // pixels
     std::string panArea;   // the scroll area a finger would move
+    std::string barArea;   // the scroll area whose bar is held
+    bool barVertical = true;
+    float barGrab = 0.0f;  // pixels from the start of the thumb to the pointer
     double hotSince = 0.0;
     std::string lastClick;
     double lastClickTime = 0.0;

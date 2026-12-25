@@ -2,6 +2,10 @@
   "$name": "Español",
   "toolui": {
     "close": "Cerrar",
+    "clear": "Borrar",
+    "reset": "Restablecer",
+    "nameWidth": "Ancho de la columna de nombres",
+    "splitter": "Separar",
     "error": {
       "title": "Aquí hay algo que no se ha podido mostrar",
       "count": { "one": "{count} problema", "other": "{count} problemas" }

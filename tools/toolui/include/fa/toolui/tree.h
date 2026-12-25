@@ -14,16 +14,22 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/render/text_layout.h"
+#include "fa/toolui/decor.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
 #include "fa/toolui/layout.h"
 #include "fa/toolui/text.h"
 #include "fa/toolui/theme.h"
+
+namespace fa {
+class Clipboard;
+}
 
 namespace fa::toolui {
 
@@ -60,6 +66,8 @@ enum class Role : std::uint8_t {
     Progress,
     Canvas,
     Alert,
+    Radio,
+    Splitter,
     Count
 };
 std::string_view node_role_name(Role role);  // "button", "textField"...
@@ -73,6 +81,7 @@ inline constexpr std::size_t kMaxKeyBytes = 128;                    // of one ke
 inline constexpr std::size_t kMaxIdBytes = 1024;                    // of a whole id
 inline constexpr std::size_t kMaxErrors = 100;                      // errors listed for one build
 inline constexpr std::size_t kMaxRetained = 100000;                 // ids with kept state
+inline constexpr std::size_t kMaxKept = 10000;                      // of them, the ones Ui::keep() holds on to
 
 using NodeIndex = std::uint32_t;
 inline constexpr NodeIndex kNoNode = 0xFFFFFFFFu;
@@ -98,7 +107,11 @@ struct NodeDesc {
     Text text;   // drawn inside it
     TextLook look;
     bool enabled = true;
-    Text reason;  // why it is disabled: what a tooltip shows
+    Text reason;   // why it is disabled: what a tooltip shows
+    Text tooltip;  // what a tooltip says about it (Ui::tooltip_of)
+    // What it holds is not to be written out (a password): the registry, the events and the edits say so instead.
+    bool secret = false;
+    Decor decor;  // how it is painted
     bool shown = true;
     bool selected = false;
     Layout layout;
@@ -116,6 +129,9 @@ struct Node {
     std::string text;  // drawn inside, in the language in use
     Json value;
     std::string reason;  // why it is disabled
+    std::string tooltip;
+    bool secret = false;  // NodeDesc::secret
+    Decor decor;
     TextLook look;
     Layout layout;
     std::optional<Overlay> overlay;
@@ -135,6 +151,7 @@ struct Node {
     Vec2 contentSize;                                        // of a scroll area: its content
     Vec2 scroll;                                             // and how far it is scrolled
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
+    float textShift = 0.0f;                                  // pixels a text with a caret is moved left to show it
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
     int depth = 0;
@@ -156,6 +173,20 @@ struct Node {
 
 struct LayoutScratch;  // layout.cpp
 struct InputState;     // input_state.h
+
+// The thumb of a scroll area's bar, pixels of the framebuffer; all zero when that axis has nothing to scroll.
+Rect scroll_thumb(const Node& node, const Theme& theme, float scale, bool vertical);
+// The whole strip the thumb moves in.
+Rect scroll_track(const Node& node, const Theme& theme, float scale, bool vertical);
+// Where the text of a node is drawn, pixels of the framebuffer: its padding, centred in the height, minus textShift.
+Vec2 text_origin(const Node& node, const Theme& theme, float scale);
+
+// The text of a node of a build that has ended: what a widget with a caret or a selection needs to find the character
+// under the pointer while it declares the next one.
+struct PlacedText {
+    std::shared_ptr<const render::UiTextLayout> layout;  // null: the node had no text, or did not ask (Decor::located)
+    Vec2 origin;                                         // pixels of the framebuffer (text_origin)
+};
 
 // The tree of one window. One thread.
 class Ui {
@@ -189,6 +220,9 @@ public:
     NodeIndex row(std::string_view key, Layout layout = {}, const Text& name = {});
     NodeIndex scroll(std::string_view key, Layout layout = {}, const Text& name = {});  // scrolls down when unset
     NodeIndex overlay(std::string_view key, Overlay where, Layout layout = {}, const Text& name = {});
+    // A container that only adds `key` to the ids of what it holds, laid out as the one it is in: what says whose
+    // widgets these are (an entity, a component, a file). Close it with close().
+    NodeIndex keyed(std::string_view key);
     NodeIndex text(std::string_view key, const Text& content, const TextLook& look = {}, const Layout& layout = {});
     NodeIndex spacer(std::string_view key, float grow = 1.0f);
 
@@ -203,21 +237,50 @@ public:
     std::size_t error_count() const { return errorCount_; }  // also the ones past kMaxErrors
     const std::string& window() const { return window_; }
     const Strings& strings() const { return strings_; }
+    const Theme& theme() const { return theme_; }  // of the build
     float scale() const { return scale_; }
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
+
+    // ---- What the widgets need ------------------------------------------------------------------------------------------
+    // A scope groups what is shared by several widgets (the width of a form's name column): the id of the innermost one,
+    // the window's while there is none. begin() forgets them all.
+    void push_scope(std::string_view id) { scopes_.emplace_back(id); }
+    void pop_scope() {
+        if (!scopes_.empty()) scopes_.pop_back();
+    }
+    std::string_view scope() const {
+        return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back());
+    }
+    // Which way the open node lays out its children (Column while there is none).
+    Direction direction() const;
+    // While on, every node declared says it came from data (build_from_data).
+    void set_declaring_data(bool on) { declaringData_ = on; }
+    bool declaring_data() const { return declaringData_; }
+    // The user's setting: false hides the name of the buttons that allow it, which then show only their icon.
+    void set_button_names(bool on);
+    bool button_names() const { return buttonNames_; }
+    // Where the text fields copy and paste; a clipboard of this window until one is given. It must outlive the Ui.
+    void set_clipboard(Clipboard* clipboard) { clipboard_ = clipboard; }
+    Clipboard& clipboard();
+    // Shows a node as hovered, pressed or focused (by the keyboard) without any event: for galleries and tests. Bits of
+    // preview::. Holds until the next begin().
+    void set_preview(std::string_view id, std::uint8_t states);
+    // What a tooltip of a node says: why it is off, else its tooltip, else the whole of a text that was cut in it or in a
+    // child of it. "" when there is nothing to say.
+    std::string tooltip_of(NodeIndex node) const;
 
     // ---- What is kept from build to build, by id ------------------------------------------------------------------------
     // The state of type T of `id`, made with T{} when there is none. The reference holds until the state is forgotten:
     // when the id has not been declared nor asked for in `forget_after` builds, unless it is kept.
     template <class T>
     T& state(std::string_view id) {
-        Entry& entry = touch(id);
-        const void* type = &kTypeTag<T>;
-        for (const Slot& slot : entry.slots)
-            if (slot.type == type) return *static_cast<T*>(slot.data.get());
-        entry.slots.push_back({type, std::make_shared<T>()});
-        return *static_cast<T*>(entry.slots.back().data.get());
+        return slot<T>(id, false);
+    }
+    // State that does not outlive the node: a build that does not declare `id` drops it.
+    template <class T>
+    T& state_while_declared(std::string_view id) {
+        return slot<T>(id, true);
     }
     void keep(std::string_view id, bool on = true) { touch(id).keep = on; }
     bool has_state(std::string_view id) const { return retained_.find(id) != retained_.end(); }
@@ -225,6 +288,8 @@ public:
     std::size_t retained() const { return retained_.size(); }
     // Where `id` was in the last build that declared it; empty when unknown.
     Rect last_rect(std::string_view id) const;
+    // Of a node declared with Decor::located.
+    PlacedText last_text(std::string_view id) const;
 
     // The scroll offset of a scroll area, logical units from the top left; end() keeps it inside the content.
     void set_scroll(std::string_view id, Vec2 offset);
@@ -239,6 +304,9 @@ public:
     const std::string& focus() const { return focus_; }
     const std::string& hot() const { return hot_; }
     const std::string& pressed() const { return pressed_; }
+    // During a build: a dialog that takes the keyboard gives it to this node, or to the first inside it that can have
+    // it, rather than to the first of the dialog. Holds until the next begin(); it moves nothing by itself.
+    void set_initial_focus(std::string_view id);
 
     // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
     // Routes one event on the nodes of the last build. Not between begin() and end().
@@ -297,6 +365,10 @@ public:
     void edit_cancel(std::string_view id);
     void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
     bool editing(std::string_view id) const;
+    // Enter in a field: the event "submit" of a node from data (it is no step of an edit).
+    void note_submit(std::string_view id, const Json& value);
+    // For a widget that reports edits before it declares its node: NodeDesc::secret, ahead of it.
+    void set_secret(std::string_view id, bool secret) { touch(id).secret = secret; }
     std::vector<Edit> take_edits();
     // What the nodes of a tree from data did, in the order it happened.
     std::vector<UiEvent> take_events();
@@ -311,14 +383,17 @@ private:
     struct Slot {
         const void* type;
         std::shared_ptr<void> data;
+        bool whileDeclared = false;
     };
     struct Entry {
         std::uint64_t declared = 0, touched = 0;  // build numbers
         NodeIndex node = kNoNode;
         bool keep = false;
-        bool fromData = false, foreign = false;
+        bool fromData = false, foreign = false, secret = false;
         Rect lastRect;
-        Vec2 scroll;  // logical
+        Vec2 scroll;             // logical
+        float textShift = 0.0f;  // of a text with a caret, pixels
+        PlacedText placed;
         std::vector<Slot> slots;
     };
     struct Hash {
@@ -332,12 +407,24 @@ private:
     };
 
     Entry& touch(std::string_view id);
+    template <class T>
+    T& slot(std::string_view id, bool whileDeclared) {
+        Entry& entry = touch(id);
+        const void* type = &kTypeTag<T>;
+        for (const Slot& held : entry.slots)
+            if (held.type == type) return *static_cast<T*>(held.data.get());
+        entry.slots.push_back({type, std::make_shared<T>(), whileDeclared});
+        return *static_cast<T*>(entry.slots.back().data.get());
+    }
     NodeIndex declare(std::string_view key, const NodeDesc& desc);
     NodeIndex add_node(std::string_view id, Entry& entry, const NodeDesc& desc);
     void add_error(std::string path, std::string pointer, std::string message, std::string hint);
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
-    void lay_out();  // layout.cpp
+    void lay_out();       // layout.cpp
+    void place_carets();  // the shift of the texts with a caret and the input method's rectangle
+    void forget_kept(std::size_t count);
+    std::uint8_t preview_of(std::string_view id) const;
     // input.cpp: around a build, and the pieces of the routing.
     void begin_input();
     void end_input();
@@ -351,9 +438,10 @@ private:
     void release(bool cancelled);
     void deliver(const InputEvent& event, FieldInput::Kind kind);
     NodeIndex focused_node() const;
-    void end_composition();      // drops it
-    void confirm_composition();  // types it into the field that has the keyboard, then ends it
-    bool focus_blocked() const;  // the node with the keyboard is behind a dialog
+    NodeIndex dialog_focus(NodeIndex modal) const;  // where a dialog that takes the keyboard puts it
+    void end_composition();                         // drops it
+    void confirm_composition();                     // types it into the field that has the keyboard, then ends it
+    bool focus_blocked() const;                     // the node with the keyboard is behind a dialog
     void outside_press(NodeIndex hit, bool& swallowed);
     NodeIndex group_of(NodeIndex node) const;
     bool cycle_focus(bool back);
@@ -366,6 +454,8 @@ private:
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;
     bool scroll_by(NodeIndex area, Vec2& logical);  // what it takes is set to 0
+    bool press_bar(NodeIndex hit, Vec2 pointer);    // a press on a scroll bar; false: there is none there
+    void drag_bar(Vec2 pointer);
     void note(const Node& node, const char* event, const Json& value = nullptr);
 
     std::string window_;
@@ -392,6 +482,12 @@ private:
     std::uint64_t build_ = 0;
     int forgetAfter_ = 8;
     std::string focus_, hot_, pressed_;
+    std::vector<std::string> scopes_;
+    std::vector<std::string> initialFocus_;  // of this build
+    std::vector<std::pair<std::string, std::uint8_t>> previews_;
+    bool declaringData_ = false, buttonNames_ = true;
+    Clipboard* clipboard_ = nullptr;
+    std::shared_ptr<Clipboard> ownClipboard_;
     std::shared_ptr<InputState> io_;
 };
 

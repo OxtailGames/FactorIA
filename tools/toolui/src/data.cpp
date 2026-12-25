@@ -17,7 +17,7 @@ namespace {
 constexpr double kMaxSize = 100000.0;  // logical units
 constexpr std::size_t kMaxLanguages = 32;
 
-constexpr std::array<PropSpec, 13> kCommonProps{{
+constexpr std::array<PropSpec, 14> kCommonProps{{
     {"width", PropType::Number, 0, kMaxSize, "", "", "Width in logical units; the content's when not given."},
     {"height", PropType::Number, 0, kMaxSize, "", "", "Height in logical units; the content's when not given."},
     {"minWidth", PropType::Number, 0, kMaxSize, "", "", "The smallest width; as small as the content allows."},
@@ -30,6 +30,7 @@ constexpr std::array<PropSpec, 13> kCommonProps{{
      "Where it stands across the row or column; auto is the parent's align."},
     {"enabled", PropType::Bool, 0, 0, "", "true", "false shows it off and what is inside it."},
     {"reason", PropType::Text, 0, 0, "", "", "Why it is off: what its tooltip says."},
+    {"tooltip", PropType::Text, 0, 0, "", "", "What its tooltip says."},
     {"shown", PropType::Bool, 0, 0, "", "true", "false leaves it out of the layout."},
     {"selected", PropType::Bool, 0, 0, "", "false", "Marked as the chosen one."},
 }};
@@ -234,6 +235,49 @@ std::optional<Problem> check_text(const Json& value, const std::string& name) {
     return std::nullopt;
 }
 
+constexpr std::size_t kMaxChoices = 256;
+
+std::optional<Problem> check_choices(const Json& value, const std::string& name) {
+    const std::string hint = "Write [\"low\", {\"id\": \"high\", \"name\": \"High\"}].";
+    if (!value.is_array() || value.empty() || value.size() > kMaxChoices)
+        return Problem{"'" + name + "' must be a list of 1 to " + std::to_string(kMaxChoices) + " options", hint};
+    static const std::vector<std::string> kKeys{"id", "name", "icon", "tooltip", "enabled", "reason"};
+    std::vector<std::string> seen;
+    for (const Json& item : value) {
+        const Json* id = item.is_string() ? &item : item.is_object() ? member(item, "id") : nullptr;
+        if (!id || !id->is_string() || id->get_ref<const std::string&>().empty() ||
+            id->get_ref<const std::string&>().size() > kMaxKeyBytes)
+            return Problem{"'" + name + "' has an option without an \"id\" of 1 to " + std::to_string(kMaxKeyBytes) +
+                               " bytes",
+                           hint};
+        const std::string& key = id->get_ref<const std::string&>();
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+            return Problem{"'" + name + "' has two options with the id '" + clipped(key, 64) + "'",
+                           "Give each option an id of its own."};
+        seen.push_back(key);
+        if (!item.is_object()) continue;
+        for (const auto& field : item.items()) {
+            const std::string& k = field.key();
+            if (std::find(kKeys.begin(), kKeys.end(), k) == kKeys.end())
+                return Problem{"an option of '" + name + "' has no key '" + clipped(k, 64) + "'. " +
+                                   did_you_mean(clipped(k, 64), kKeys),
+                               hint};
+            if (k == "name" || k == "reason" || k == "tooltip") {
+                if (auto problem = check_text(field.value(), k)) return problem;
+            } else if (k == "enabled" && !field.value().is_boolean()) {
+                return Problem{"'enabled' of an option of '" + name + "' must be true or false", hint};
+            } else if (k == "icon") {
+                const std::string written = field.value().is_string() ? field.value().get<std::string>() : "";
+                if (!icon_from_name(written))
+                    return Problem{"there is no icon '" + clipped(written, 64) + "'. " +
+                                       did_you_mean(clipped(written, 64), icon_names()),
+                                   "The icons are listed in docs/design/TOOLUI_DRAWING.md."};
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::string plain_number(double v) {
     std::string out = Json(v).dump();
     if (out.size() > 2 && out.compare(out.size() - 2, 2, ".0") == 0) out.resize(out.size() - 2);
@@ -271,6 +315,22 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             if (v != 0.0 && !space_of(v))
                 return Problem{"'" + name + "' is " + plain_number(v) + ", which is not a step of the spacing",
                                "Use 0, 2, 4, 6, 8, 12, 16 or 24."};
+            break;
+        }
+        case PropType::Choices: return check_choices(value, name);
+        case PropType::Icon: {
+            if (!value.is_string()) return wrong_type("the name of an icon");
+            const std::string written = value.get<std::string>();
+            if (!icon_from_name(written))
+                return Problem{"there is no icon '" + clipped(written, 64) + "'. " +
+                                   did_you_mean(clipped(written, 64), icon_names()),
+                               "The icons are listed in docs/design/TOOLUI_DRAWING.md."};
+            break;
+        }
+        case PropType::Shortcut: {
+            if (!value.is_string()) return wrong_type("a string such as \"Mod+S\"");
+            const Result<Shortcut> shortcut = parse_shortcut(value.get<std::string>());
+            if (!shortcut.ok()) return Problem{shortcut.error().message, shortcut.error().hint};
             break;
         }
         case PropType::Number:
@@ -360,7 +420,7 @@ struct Builder {
                 const std::string name = clipped(item.key(), 64);
                 return fail("the kind '" + spec->name + "' has no property '" + name + "'. " +
                                 did_you_mean(name, prop_names(*spec)),
-                            "The properties of each kind are in docs/design/TOOLUI.md.",
+                            "The properties of each kind are in docs/design/TOOLUI.md and TOOLUI_WIDGETS.md.",
                             "/props/" + pointer_of(item.key()));
             }
             if (const auto problem = check_value(*property, item.value()))
@@ -375,6 +435,17 @@ struct Builder {
                         "Write \"children\": [ ... ].", "/children");
 
         common(*spec, given, desc);
+        if (spec->declare) {
+            const std::size_t count = children ? children->size() : 0;
+            DataNode data{ui, key, desc.name, given, desc, count, {}};
+            const std::string under = pointer + "/children/";
+            data.child = [&](std::size_t i) { build((*children)[i], under + std::to_string(i), i); };
+            const bool before = ui.declaring_data();
+            ui.set_declaring_data(true);
+            spec->declare(data);
+            ui.set_declaring_data(before);
+            return;
+        }
         if (spec->apply) spec->apply(given, desc);
         desc.fromData = true;
 
@@ -428,6 +499,7 @@ struct Builder {
             kAligns[std::size_t(choice(from("alignSelf"), "alignSelf", "auto|start|center|end|stretch", 0))];
         desc.enabled = flag(from("enabled"), "enabled", true);
         if (const Json* reason = member(from("reason"), "reason")) desc.reason = text_of(*reason);
+        if (const Json* tooltip = member(from("tooltip"), "tooltip")) desc.tooltip = text_of(*tooltip);
         desc.shown = flag(from("shown"), "shown", true);
         desc.selected = flag(from("selected"), "selected", false);
     }
@@ -436,7 +508,8 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 7> kNames{"bool", "number", "integer", "string", "text", "enum", "space"};
+    constexpr std::array<std::string_view, 10> kNames{"bool", "number", "integer", "string", "text",
+                                                      "enum", "space",  "choices", "icon",   "shortcut"};
     return kNames[std::size_t(type)];
 }
 

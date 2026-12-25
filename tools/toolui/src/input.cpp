@@ -41,7 +41,16 @@ bool passes_text(UiKey key, std::uint8_t held, bool mac) {
     if (held & mods::kAlt) return false;
     if (!(held & (mac ? mods::kSuper : mods::kCtrl))) return false;
     return !(navigation_key(key) || key == UiKey::A || key == UiKey::C || key == UiKey::V || key == UiKey::X ||
-             key == UiKey::Y || key == UiKey::Z || key == UiKey::Backspace || key == UiKey::Delete);
+             key == UiKey::Y || key == UiKey::Z || key == UiKey::Backspace || key == UiKey::Insert ||
+             key == UiKey::Delete);
+}
+
+// The undo and redo chords of a node that is typed in, when it has nothing to undo or redo.
+bool passes_history(const Interaction& input, UiKey key, std::uint8_t held, bool mac) {
+    const std::uint8_t primary = mac ? mods::kSuper : mods::kCtrl;
+    if (key == UiKey::Z && held == primary) return input.passUndo;
+    if (key == UiKey::Z && held == std::uint8_t(primary | mods::kShift)) return input.passRedo;
+    return !mac && key == UiKey::Y && held == mods::kCtrl && input.passRedo;
 }
 
 float finite_or(float v, float fallback) { return std::isfinite(v) ? std::clamp(v, -1.0e6f, 1.0e6f) : fallback; }
@@ -142,7 +151,7 @@ void Ui::note(const Node& node, const char* event, const Json& value) {
     if (!node.fromData) return;
     std::vector<UiEvent>& events = io_->events;
     if (events.size() >= kMaxQueued) events.erase(events.begin());
-    events.push_back({std::string(node.id), event, value});
+    events.push_back({std::string(node.id), event, value, node.secret});
 }
 
 void Ui::end_composition() {
@@ -295,16 +304,8 @@ void Ui::end_input() {
     if (modal != kNoNode) {
         const Node* n = focus_.empty() ? nullptr : find(focus_);
         if (!n || !allowed(NodeIndex(n - nodes_.data()), modal)) {
-            NodeIndex first = kNoNode;
-            for (NodeIndex i = modal; i < nodes_[modal].metrics.end; ++i) {
-                if (!can_focus(i, modal)) continue;
-                if (first == kNoNode) first = i;
-                if (nodes_[i].selected) {
-                    first = i;
-                    break;
-                }
-            }
-            if (first != kNoNode) move_focus(std::string(nodes_[first].id), io.focusVisible);
+            const NodeIndex to = dialog_focus(modal);
+            if (to != kNoNode) move_focus(std::string(nodes_[to].id), io.focusVisible);
         }
     }
     if (const Node* n = focus_.empty() ? nullptr : find(focus_)) {
@@ -328,6 +329,34 @@ void Ui::end_input() {
     for (const NodeIndex i : paint_)
         if (nodes_[i].input.live) io.hasLive = true;
     io.caretDrawn = caret_visible();
+}
+
+NodeIndex Ui::dialog_focus(NodeIndex modal) const {
+    const auto first_in = [&](NodeIndex from) {
+        for (NodeIndex i = from; i < nodes_[from].metrics.end; ++i)
+            if (can_focus(i, modal)) return i;
+        return kNoNode;
+    };
+    NodeIndex marked = kNoNode, to = kNoNode;
+    for (const std::string& id : initialFocus_) {
+        const Node* n = find(id);
+        if (!n) continue;
+        const NodeIndex i = NodeIndex(n - nodes_.data());
+        if (i < modal || i >= nodes_[modal].metrics.end) continue;
+        to = first_in(i);
+        if (to != kNoNode) {
+            marked = i;
+            break;
+        }
+    }
+    if (to == kNoNode) to = first_in(modal);
+    if (to == kNoNode || to == marked) return to;
+    // A group that is entered at its selection (radios, segments, tabs, list items): the selected one.
+    const NodeIndex group = group_of(to);
+    if (group == kNoNode || !nodes_[group].input.groupAtSelected) return to;
+    for (NodeIndex i = group; i < nodes_[group].metrics.end; ++i)
+        if (nodes_[i].selected && group_of(i) == group && can_focus(i, modal)) return i;
+    return to;
 }
 
 // ---- Events -------------------------------------------------------------------------------------------------------------
@@ -376,6 +405,7 @@ void Ui::release(bool cancelled) {
     io.captured = io.dragging = io.panning = io.captureForeign = false;
     io.capture.clear();
     io.panArea.clear();
+    io.barArea.clear();
     pressed_.clear();
     io.again = true;
 }
@@ -481,6 +511,11 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             return;
         }
         out.used = io.pressUsed = ours;
+        if (event.button == PointerButton::Primary && !io.captureContext && press_bar(hit, p)) {
+            out.used = io.pressUsed = true;
+            move_hot({});
+            return;
+        }
         if (io.touch) {
             for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].parent) {
                 if (nodes_[i].layout.scroll != ScrollAxis::None &&
@@ -544,6 +579,10 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
             return;
         }
         out.used = io.pressUsed;
+        if (!io.barArea.empty()) {
+            drag_bar(p);
+            return;
+        }
         if (io.captureForeign) {
             out.host = true;
             out.owner = io.capture;
@@ -624,6 +663,49 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
     } else {
         move_hot(id);
     }
+}
+
+// A press in the strip of a scroll area's bar takes hold of the thumb; beside the thumb it first brings it there.
+bool Ui::press_bar(NodeIndex hit, Vec2 p) {
+    InputState& io = *io_;
+    for (NodeIndex i = hit; i != kNoNode; i = nodes_[i].overlay ? kNoNode : nodes_[i].parent) {
+        for (const bool vertical : {true, false}) {
+            const Rect track = scroll_track(nodes_[i], theme_, scale_, vertical);
+            if (p.x < track.x || p.y < track.y || p.x >= track.x + track.w || p.y >= track.y + track.h) continue;
+            const Rect thumb = scroll_thumb(nodes_[i], theme_, scale_, vertical);
+            const float at = vertical ? p.y : p.x;
+            const float start = vertical ? thumb.y : thumb.x;
+            const float length = vertical ? thumb.h : thumb.w;
+            const bool onThumb = at >= start && at < start + length;
+            io.barArea = nodes_[i].id;
+            io.barVertical = vertical;
+            io.barGrab = onThumb ? at - start : length * 0.5f;
+            if (!onThumb) drag_bar(p);
+            io.again = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+void Ui::drag_bar(Vec2 p) {
+    InputState& io = *io_;
+    const Node* n = find(io.barArea);
+    if (!n) return;
+    const NodeIndex area = NodeIndex(n - nodes_.data());
+    const bool vertical = io.barVertical;
+    const Rect thumb = scroll_thumb(*n, theme_, scale_, vertical);
+    const float length = vertical ? n->rect.h : n->rect.w;
+    const float content = vertical ? n->contentSize.y : n->contentSize.x;
+    const float room = length - (vertical ? thumb.h : thumb.w);
+    if (room <= 0.0f || content <= length) return;
+    const float start = (vertical ? p.y - n->rect.y : p.x - n->rect.x) - io.barGrab;
+    const float to = std::clamp(start / room, 0.0f, 1.0f) * (content - length) / scale_;
+    Entry& entry = *entries_[area];
+    float& offset = vertical ? entry.scroll.y : entry.scroll.x;
+    if (offset == to) return;
+    offset = to;
+    io.again = true;
 }
 
 bool Ui::scroll_by(NodeIndex area, Vec2& logical) {
@@ -766,7 +848,8 @@ bool Ui::cycle_focus(bool back) {
         if (group != kNoNode) {
             if (std::find(groups.begin(), groups.end(), group) != groups.end()) continue;
             groups.push_back(group);
-            const std::string last = state<GroupMemory>(nodes_[group].id).last;
+            const std::string last =
+                nodes_[group].input.groupAtSelected ? std::string() : state<GroupMemory>(nodes_[group].id).last;
             const Node* remembered = last.empty() ? nullptr : find(last);
             NodeIndex pick = kNoNode;
             if (remembered) {
@@ -982,6 +1065,14 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             out.used = true;
             return;
         }
+        // With nothing of its own to undo the chord is the host's; not while the field has keys it has yet to apply.
+        if (typing && passes_history(n->input, key, held, mac)) {
+            const auto waiting = io.pending.find(focus_);
+            if (waiting == io.pending.end() || waiting->second.input.empty()) {
+                out.used = run_shortcut(event, f);
+                return;
+            }
+        }
         if (typing && !passes_text(key, held, mac)) {
             deliver(event, FieldInput::Kind::Key);
             out.used = true;
@@ -1035,15 +1126,18 @@ void Ui::text_event(const InputEvent& event, InputResult& out) {
 }
 
 void Ui::set_event(const InputEvent& event, InputResult& out) {
-    const NodeIndex target = target_at(event.x, event.y);
+    NodeIndex target = target_at(event.x, event.y);
     if (target == kNoNode) return;
-    const Node& n = nodes_[target];
-    if (n.input.foreign) {
+    if (nodes_[target].input.foreign) {
         out.used = out.host = true;
-        out.owner = n.id;
+        out.owner = nodes_[target].id;
         return;
     }
-    if (!n.input.set || !n.enabled) return;
+    // A part of a widget (an option of a group) passes the value to the widget it is in.
+    while (target != kNoNode && !nodes_[target].input.set)
+        target = nodes_[target].overlay ? kNoNode : nodes_[target].parent;
+    if (target == kNoNode || !nodes_[target].enabled) return;
+    const Node& n = nodes_[target];
     const Json value = clean_value(event.value);
     io_->pending[std::string(n.id)].setValue = value;
     note(n, "set", value);
@@ -1068,9 +1162,10 @@ Response Ui::response(std::string_view id) const {
     // While building, what was collected before this build; between builds, what has been collected for the next one.
     const auto& from = building_ ? io.current : io.pending;
     if (const auto it = from.find(key); it != from.end()) out = it->second;
-    out.hovered = key == hot_;
-    out.pressed = key == pressed_;
-    out.focused = key == focus_;
+    const std::uint8_t shown = preview_of(id);
+    out.hovered = key == hot_ || (shown & preview::kHot) != 0;
+    out.pressed = key == pressed_ || (shown & preview::kPressed) != 0;
+    out.focused = key == focus_ || (shown & preview::kFocused) != 0;
     out.hoveredFor = out.hovered ? io.now - io.hotSince : 0.0;
     out.dragging = io.captured && io.dragging && io.capture == key;
     if (io.pointerKnown) {

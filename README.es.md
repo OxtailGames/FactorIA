@@ -1,4 +1,4 @@
-<!-- follows README.md sha256:c8ac7224c9dc2cf2 -->
+<!-- follows README.md sha256:79d3eb4532c38fe5 -->
 # FactorIA
 
 [English](README.md) | **Español**
@@ -215,6 +215,7 @@ Lee primero [CLAUDE.md](CLAUDE.md) y [docs/design/ARCHITECTURE.md](docs/design/A
 - [docs/design/NETWORK_PROTOCOL.md](docs/design/NETWORK_PROTOCOL.md): formato en el cable y reglas del transporte en tiempo real sobre UDP (cómo usarlo: [docs/NETWORKING_REALTIME.md](docs/NETWORKING_REALTIME.md)).
 - [docs/design/XR.md](docs/design/XR.md): cómo habla el motor con un runtime de OpenXR: detección, la sesión, los fotogramas y los enlaces gráficos (cómo usarlo: [docs/XR.md](docs/XR.md)).
 - [docs/design/TOOLUI.md](docs/design/TOOLUI.md): cómo escribir un panel de la interfaz propia de las herramientas: el árbol de nodos, la disposición, los textos y el registro.
+- [docs/design/TOOLUI_WIDGETS.md](docs/design/TOOLUI_WIDGETS.md): los widgets de esa interfaz: lo que todos hacen igual y las propiedades de cada uno.
 - [docs/design/TOOLUI_DRAWING.md](docs/design/TOOLUI_DRAWING.md): la base de la interfaz propia de las herramientas: funciones de dibujo, el tema como datos y los iconos.
 - [docs/design/TOOLUI_BASELINE.md](docs/design/TOOLUI_BASELINE.md): lo que cuesta la ventana del editor (procesador, memoria, arranque) y cómo medirlo.
 - [CHANGELOG.md](CHANGELOG.md): lo que se publicó en cada versión (la hoja de ruta se guarda fuera de este repositorio).

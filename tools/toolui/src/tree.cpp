@@ -4,10 +4,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "clip.h"
 #include "clean_value.h"
 #include "fa/core/strings.h"
+#include "fa/platform/clipboard.h"
 #include "input_state.h"
 
 namespace fa::toolui {
@@ -15,10 +17,10 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(Role::Count)> kRoleNames{
-    "none",       "window",    "group", "text",     "button",   "toggle",   "checkbox", "slider",
-    "textField",  "textArea",  "list",  "listItem", "tree",     "treeItem", "table",    "row",
-    "cell",       "tabList",   "tab",   "menu",     "menuItem", "comboBox", "dialog",   "tooltip",
-    "scrollArea", "separator", "image", "link",     "progress", "canvas",   "alert"};
+    "none",     "window",   "group",    "text",     "button",   "toggle",  "checkbox",   "slider",    "textField",
+    "textArea", "list",     "listItem", "tree",     "treeItem", "table",   "row",        "cell",      "tabList",
+    "tab",      "menu",     "menuItem", "comboBox", "dialog",   "tooltip", "scrollArea", "separator", "image",
+    "link",     "progress", "canvas",   "alert",    "radio",    "splitter"};
 
 constexpr std::size_t kMaxErrorName = 512;  // bytes of a message shown in an error node
 
@@ -102,6 +104,10 @@ void Ui::begin(const DrawSize& frame, const Theme& theme) {
     errorCount_ = 0;
     textBytes_ = 0;
     nodesFull_ = textFull_ = false;
+    scopes_.clear();
+    previews_.clear();
+    initialFocus_.clear();
+    declaringData_ = false;
     begin_input();
 
     path_.clear();
@@ -127,22 +133,37 @@ void Ui::end() {
 
     for (std::size_t i = 0; i < count_; ++i) entries_[i]->lastRect = nodes_[i].rect;
     end_input();  // where the keyboard and the pointer are now that everything has a place
+    for (std::size_t i = 0; i < count_; ++i) {
+        Node& n = nodes_[i];
+        if (n.decor.tip && n.textLayout && n.textLayout->elided()) n.input.hover = true;
+    }
+    place_carets();
+    for (std::size_t i = 0; i < count_; ++i)
+        if (nodes_[i].decor.located)
+            entries_[i]->placed = {nodes_[i].textLayout, text_origin(nodes_[i], theme_, scale_)};
     const bool ring = focus_visible();
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
-        n.focused = n.id == focus_;
-        n.focusVisible = n.focused && ring;
-        n.hot = n.id == hot_;
-        n.pressed = n.id == pressed_;
+        const std::uint8_t shown = previews_.empty() ? std::uint8_t(0) : preview_of(n.id);
+        n.focused = n.id == focus_ || (shown & preview::kFocused) != 0;
+        n.focusVisible = (n.focused && ring) || (shown & preview::kFocused) != 0;
+        n.hot = n.id == hot_ || (shown & preview::kHot) != 0;
+        n.pressed = n.id == pressed_ || (shown & preview::kPressed) != 0;
     }
 
+    std::size_t kept = 0;
     for (auto it = retained_.begin(); it != retained_.end();) {
         const Entry& entry = it->second;
-        if (!entry.keep && build_ - entry.touched >= std::uint64_t(forgetAfter_))
+        if (!entry.keep && build_ - entry.touched >= std::uint64_t(forgetAfter_)) {
             it = retained_.erase(it);
-        else
+        } else {
+            if (entry.declared != build_)
+                std::erase_if(it->second.slots, [](const Slot& slot) { return slot.whileDeclared; });
+            kept += entry.keep ? 1 : 0;
             ++it;
+        }
     }
+    if (kept > kMaxKept) forget_kept(kept - kMaxKept);
     // A tree that makes new ids at every build would otherwise grow without end.
     for (auto it = retained_.begin(); it != retained_.end() && retained_.size() > kMaxRetained;) {
         if (!it->second.keep && it->second.touched != build_)
@@ -150,6 +171,16 @@ void Ui::end() {
         else
             ++it;
     }
+}
+
+// The `count` kept ids that were longest ago declared or asked for, never one of this build; by id when as old.
+void Ui::forget_kept(std::size_t count) {
+    std::vector<std::pair<std::uint64_t, std::string_view>> old;
+    for (const auto& [id, entry] : retained_)
+        if (entry.keep && entry.touched != build_) old.emplace_back(entry.touched, id);
+    count = std::min(count, old.size());
+    if (count < old.size()) std::nth_element(old.begin(), old.begin() + static_cast<std::ptrdiff_t>(count), old.end());
+    for (std::size_t i = 0; i < count; ++i) retained_.erase(retained_.find(old[i].second));
 }
 
 // A buffer kept for the next build, unless it is a big one: a long text that moves from node to node (a log under a list
@@ -165,13 +196,15 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     ++count_;
     Node& n = nodes_[index];
     // The strings keep their buffers, so building the same tree again does not allocate them again.
-    std::string kind = kept(n.kind), name = kept(n.name), text = kept(n.text), reason = kept(n.reason);
+    std::string kind = kept(n.kind), name = kept(n.name), text = kept(n.text), reason = kept(n.reason),
+                tooltip = kept(n.tooltip);
     n = Node{};
     n.kind = std::move(kind);
     n.name = std::move(name);
     n.text = std::move(text);
     n.reason = std::move(reason);
     n.reason.clear();
+    n.tooltip = std::move(tooltip);
     n.id = id;
     n.kind = desc.kind;
     n.role = desc.role;
@@ -179,11 +212,14 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     strings_.resolve_into(desc.text, n.text);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
+    n.secret = desc.secret;
     n.look = desc.look;
     n.layout = desc.layout;
     n.overlay = desc.overlay;
     n.input = desc.input;
-    n.fromData = desc.fromData;
+    n.fromData = desc.fromData || declaringData_;
+    n.decor = desc.decor;
+    strings_.resolve_into(desc.tooltip, n.tooltip);
     n.selected = desc.selected;
     n.enabled = desc.enabled;
     n.shown = desc.shown;
@@ -208,8 +244,9 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     }
     entry.declared = entry.touched = build_;
     entry.node = index;
-    entry.fromData = desc.fromData;
+    entry.fromData = n.fromData;
     entry.foreign = desc.input.foreign;
+    entry.secret = desc.secret;
     entries_.push_back(&entry);
     return index;
 }
@@ -303,7 +340,7 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
     // The text limit: what the source holds is checked before it is copied, then what it became.
     const std::size_t room = kMaxTextBytes - textBytes_;
     std::size_t bytes = desc.name.source_bytes() + desc.text.source_bytes() + desc.reason.source_bytes() +
-                        value_bytes(desc.value, room, 0);
+                        desc.tooltip.source_bytes() + value_bytes(desc.value, room, 0);
     if (bytes <= room) {
         const NodeIndex previous = stack_.back().lastChild;
         const NodeIndex index = [&] {
@@ -311,8 +348,8 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
             return add_node(retained_.find(path_)->first, entry, desc);
         }();
         const Node& n = nodes_[index];
-        bytes =
-            n.text.size() + n.reason.size() + value_bytes(n.value, room, 0) + (n.name == n.text ? 0 : n.name.size());
+        bytes = n.text.size() + n.reason.size() + n.tooltip.size() + value_bytes(n.value, room, 0) +
+                (n.name == n.text ? 0 : n.name.size());
         if (bytes <= room) {
             textBytes_ += bytes;
             return index;
@@ -333,6 +370,29 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
     textFull_ = true;
     return fail(key, path_, "the window holds more than " + std::to_string(kMaxTextBytes) + " bytes of text",
                 "Show the text a part at a time.");
+}
+
+NodeIndex Ui::keyed(std::string_view key) {
+    NodeDesc d;
+    d.kind = "keyed";
+    if (building_ && !stack_.empty() && stack_.back().node != kNoNode) {
+        const Layout& around = nodes_[stack_.back().node].layout;
+        d.layout.direction = around.direction;
+        d.layout.gap = around.gap;
+        d.layout.align = around.align;
+    }
+    d.layout.shrink = 0.0f;
+    return open(key, d);
+}
+
+void Ui::set_initial_focus(std::string_view id) {
+    constexpr std::size_t kMost = 64;  // a window has a few dialogs
+    if (building_ && initialFocus_.size() < kMost) initialFocus_.emplace_back(id);
+}
+
+Direction Ui::direction() const {
+    if (stack_.empty() || stack_.back().node == kNoNode) return Direction::Column;
+    return nodes_[stack_.back().node].layout.direction;
 }
 
 NodeIndex Ui::open(std::string_view key, const NodeDesc& desc) {
@@ -440,6 +500,119 @@ std::vector<const Node*> Ui::find(Role role, std::string_view name) const {
     for (std::size_t i = 0; i < count_; ++i)
         if (nodes_[i].role == role && nodes_[i].name == name) out.push_back(&nodes_[i]);
     return out;
+}
+
+void Ui::set_button_names(bool on) {
+    if (on == buttonNames_) return;
+    buttonNames_ = on;
+    invalidate();
+}
+
+Clipboard& Ui::clipboard() {
+    if (clipboard_) return *clipboard_;
+    if (!ownClipboard_) ownClipboard_ = std::make_shared<MemoryClipboard>();
+    return *ownClipboard_;
+}
+
+void Ui::set_preview(std::string_view id, std::uint8_t states) {
+    for (auto& [known, bits] : previews_)
+        if (known == id) {
+            bits = states;
+            return;
+        }
+    previews_.emplace_back(std::string(id), states);
+}
+
+std::uint8_t Ui::preview_of(std::string_view id) const {
+    for (const auto& [known, bits] : previews_)
+        if (known == id) return bits;
+    return 0;
+}
+
+std::string Ui::tooltip_of(NodeIndex index) const {
+    if (building_ || index >= count_) return {};
+    const Node& n = nodes_[index];
+    const std::string& said = !n.enabled && !n.reason.empty() ? n.reason : n.tooltip;
+    if (!said.empty()) {
+        // A node that is told whole when cut (a row's name) is, before what else there is to say about it.
+        if (n.decor.tip && n.textLayout && n.textLayout->elided()) return n.text + "\n" + said;
+        return said;
+    }
+    for (NodeIndex i = index; i < n.metrics.end; ++i)
+        if (nodes_[i].textLayout && nodes_[i].textLayout->elided()) return nodes_[i].text;
+    return {};
+}
+
+void Ui::place_carets() {
+    for (std::size_t i = 0; i < count_; ++i) {
+        Node& n = nodes_[i];
+        if (n.decor.caret < 0) continue;
+        Entry& entry = *entries_[i];
+        const float width = std::max(0.0f, n.rect.w - 1.0f);
+        float x = 0.0f, content = 0.0f;
+        if (n.textLayout) {
+            x = n.textLayout->x_of(std::size_t(n.decor.caret));
+            content = n.textLayout->width();
+        }
+        // As little as shows the caret, and never past the end of the text.
+        float shift = std::min(entry.textShift, x);
+        shift = std::max(shift, x - width);
+        shift = std::floor(std::clamp(shift, 0.0f, std::max(0.0f, content - width)));
+        entry.textShift = shift;
+        n.textShift = shift;
+        bool mine = false;
+        for (NodeIndex p = NodeIndex(i); p != kNoNode && !mine; p = nodes_[p].parent)
+            mine = !focus_.empty() && nodes_[p].id == focus_;
+        if (!mine) continue;
+        const Vec2 at = text_origin(n, theme_, scale_);
+        const float height = std::ceil(font_.metrics(theme_.font(n.look.font) * scale_).lineHeight);
+        set_caret_rect({std::floor(at.x + x), at.y, std::max(1.0f, std::floor(scale_)), height});
+    }
+}
+
+Vec2 text_origin(const Node& node, const Theme& theme, float scale) {
+    const auto pad = [&](const std::optional<Space>& step) {
+        return step ? float(px(theme.space(*step), scale)) : 0.0f;
+    };
+    const float height =
+        node.textLayout ? std::ceil(node.textLayout->height()) : std::ceil(theme.font(node.look.font) * scale * 1.2f);
+    return {node.rect.x + pad(node.layout.paddingX) - node.textShift,
+            node.rect.y + std::floor((node.rect.h - height) * 0.5f)};
+}
+
+Rect scroll_track(const Node& node, const Theme& theme, float scale, bool vertical) {
+    const ScrollAxis axis = node.layout.scroll;
+    if (axis != ScrollAxis::Both && axis != (vertical ? ScrollAxis::Y : ScrollAxis::X)) return {};
+    const float length = vertical ? node.rect.h : node.rect.w;
+    const float content = vertical ? node.contentSize.y : node.contentSize.x;
+    if (content <= length || length <= 0.0f) return {};
+    const float bar = float(px(theme.size(Size::Bar), scale));
+    if (vertical) return {node.rect.x + node.rect.w - bar, node.rect.y, bar, node.rect.h};
+    return {node.rect.x, node.rect.y + node.rect.h - bar, node.rect.w, bar};
+}
+
+Rect scroll_thumb(const Node& node, const Theme& theme, float scale, bool vertical) {
+    Rect out = scroll_track(node, theme, scale, vertical);
+    if (out.w <= 0.0f || out.h <= 0.0f) return {};
+    const float length = vertical ? node.rect.h : node.rect.w;
+    const float content = vertical ? node.contentSize.y : node.contentSize.x;
+    const float least = std::min(length, 3.0f * float(px(theme.size(Size::Bar), scale)));
+    const float thumb = std::floor(std::max(least, length * length / content));
+    const float scrolled = std::clamp(vertical ? node.scroll.y : node.scroll.x, 0.0f, content - length);
+    const float at = std::floor((length - thumb) * scrolled / (content - length));
+    if (vertical) {
+        out.y += at;
+        out.h = thumb;
+    } else {
+        out.x += at;
+        out.w = thumb;
+    }
+    return out;
+}
+
+PlacedText Ui::last_text(std::string_view id) const {
+    const auto it = retained_.find(id);
+    return it == retained_.end() ? PlacedText{} : it->second.placed;
 }
 
 Rect Ui::last_rect(std::string_view id) const {

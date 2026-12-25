@@ -1,6 +1,8 @@
 // fa_toolui_gallery <out-dir>: everything fa::toolui draws, in the dark and the light theme at 1x and 2x, drawn off
-// screen by render::UiPainter and written as toolui_<theme>_<scale>x.png. Exit 0: written; 77: no GPU here; 1: failed.
-// The labels stand in for the text of fa/render/text_layout.h: one quad per label, rasterized by rasterize_text.
+// screen by render::UiPainter and written as toolui_<theme>_<scale>x.png, and every widget in every state as
+// toolui_widgets_<theme>_<scale>x.png. Exit 0: written; 77: no GPU here; 1: failed.
+// The labels of the first page stand in for the text of fa/render/text_layout.h: one quad per label, rasterized by
+// rasterize_text. The widgets are drawn as a window draws them: fa/toolui/paint.h and the glyph atlas.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -15,7 +17,9 @@
 #include "fa/render/renderer.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/icons.h"
+#include "fa/toolui/paint.h"
 #include "fa/toolui/theme.h"
+#include "gallery_widgets.h"
 #include "ui_painter_internal.h"
 
 namespace {
@@ -302,6 +306,56 @@ int fail(const char* what, const std::string& why) {
     return 1;
 }
 
+// Draws the list off screen and writes it as a PNG. 0, or the exit code of the failure.
+int save(HeadlessGpu& headless, render::UiPainter& painter, DrawList& list, int width, int height,
+         const std::filesystem::path& path) {
+    std::string error;
+    render::UiPainterImpl& impl = render::UiPainterAccess::impl(painter);
+    gpu::Device& device = *impl.device;
+    const render::UiFrame& frame = list.frame();
+    if (!painter.upload(frame, &error)) return fail("upload", error);
+
+    gpu::ImageDesc id;
+    id.usage.colorAttachment = true;
+    id.width = width;
+    id.height = height;
+    id.pixelFormat = gpu::PixelFormat::Rgba8;
+    id.label = "toolui gallery";
+    const gpu::Image target = device.make_image(id);
+    gpu::ViewDesc vd;
+    vd.colorAttachment.image = target;
+    vd.label = "toolui gallery";
+    const gpu::View view = device.make_view(vd);
+    gpu::PassDesc pass;
+    pass.label = "toolui gallery";
+    pass.color = view;
+    pass.colorLoad = gpu::LoadAction::Clear;
+    pass.format.color = gpu::PixelFormat::Rgba8;
+    gpu::CommandList& commands = device.begin_commands("toolui gallery");
+    commands.begin_pass(pass);
+    impl.draw(commands, pass.format, frame);
+    commands.end_pass();
+    device.submit(commands);
+    device.commit();
+    headless.end_frame();
+
+    Image picture;
+    picture.width = width;
+    picture.height = height;
+    const Result<void> read = device.read_image_rgba8(target, width, height, picture.rgba);
+    device.destroy_view(view);
+    device.destroy_image(target);
+    if (!read.ok()) return fail("read back", read.error().to_string());
+    for (std::size_t i = 3; i < picture.rgba.size(); i += 4) picture.rgba[i] = 255;
+
+    const std::u8string utf8 = path.u8string();
+    const std::string file(utf8.begin(), utf8.end());
+    const Result<void> saved = save_png(picture, file);
+    if (!saved.ok()) return fail("save", saved.error().to_string());
+    std::printf("%s  (%zu vertices, %zu commands)\n", file.c_str(), list.vertex_count(), list.command_count());
+    return 0;
+}
+
 int run(const std::filesystem::path& out) {
     HeadlessGpu headless;
     std::string error;
@@ -311,8 +365,6 @@ int run(const std::filesystem::path& out) {
     }
     std::unique_ptr<render::UiPainter> painter = render::UiPainter::create(&error);
     if (!painter) return fail("painter", error);
-    render::UiPainterImpl& impl = render::UiPainterAccess::impl(*painter);
-    gpu::Device& device = *impl.device;
 
     IconAtlas icons;
     if (!icons.create(*painter, &error)) return fail("icon atlas", error);
@@ -356,51 +408,45 @@ int run(const std::filesystem::path& out) {
             if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
             if (!painter->update_texture(labels.texture, 0, 0, kTextPage, kTextPage, labels.page.data(), 0, &error))
                 return fail("label page", error);
-            const render::UiFrame& frame = list.frame();
-            if (!painter->upload(frame, &error)) return fail("upload", error);
-
-            gpu::ImageDesc id;
-            id.usage.colorAttachment = true;
-            id.width = width;
-            id.height = height;
-            id.pixelFormat = gpu::PixelFormat::Rgba8;
-            id.label = "toolui gallery";
-            const gpu::Image target = device.make_image(id);
-            gpu::ViewDesc vd;
-            vd.colorAttachment.image = target;
-            vd.label = "toolui gallery";
-            const gpu::View view = device.make_view(vd);
-            gpu::PassDesc pass;
-            pass.label = "toolui gallery";
-            pass.color = view;
-            pass.colorLoad = gpu::LoadAction::Clear;
-            pass.format.color = gpu::PixelFormat::Rgba8;
-            gpu::CommandList& commands = device.begin_commands("toolui gallery");
-            commands.begin_pass(pass);
-            impl.draw(commands, pass.format, frame);
-            commands.end_pass();
-            device.submit(commands);
-            device.commit();
-            headless.end_frame();
-
-            Image picture;
-            picture.width = width;
-            picture.height = height;
-            const Result<void> read = device.read_image_rgba8(target, width, height, picture.rgba);
-            device.destroy_view(view);
-            device.destroy_image(target);
-            if (!read.ok()) return fail("read back", read.error().to_string());
-            for (std::size_t i = 3; i < picture.rgba.size(); i += 4) picture.rgba[i] = 255;
-
             const std::string name =
                 std::string("toolui_") + (theme.dark ? "dark" : "light") + "_" + std::to_string(factor) + "x.png";
-            const std::u8string utf8 = (out / name).u8string();
-            const std::string file(utf8.begin(), utf8.end());
-            const Result<void> saved = save_png(picture, file);
-            if (!saved.ok()) return fail("save", saved.error().to_string());
-            std::printf("%s  (%zu vertices, %zu commands)\n", file.c_str(), list.vertex_count(), list.command_count());
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }
+
+    // Every widget in every state.
+    render::UiGlyphAtlas glyphs;
+    std::vector<render::UiGlyphQuad> scratch;
+    const Strings strings;
+    const render::UiFont font = render::UiFont::system(SystemFontRole::Interface);
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const int factor : {1, 2}) {
+            const int width = toolui_gallery::kWidgetsWidth * factor;
+            const int height = toolui_gallery::kWidgetsHeight * factor;
+            Ui ui("widgets", strings);
+            ui.set_font(font);
+            for (int pass = 0; pass < 2; ++pass) {
+                ui.begin({width, height, float(factor)}, theme);
+                toolui_gallery::widgets_page(ui);
+                ui.end();
+                ui.set_focus(toolui_gallery::kTypedIn);
+            }
+            if (!ui.errors().empty()) return fail("widgets", ui.errors()[0].to_string());
+            icons.begin_frame();
+            glyphs.begin_frame();
+            list.begin({width, height, float(factor)}, icons.white());
+            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+            paint(ui, list, icons, glyphs, scratch);
+            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+            list.resolve_pages([&](int page) { return glyphs.view(page); });
+            const std::string name = std::string("toolui_widgets_") + (theme.dark ? "dark" : "light") + "_" +
+                                     std::to_string(factor) + "x.png";
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
+        }
+    }
+    glyphs.release(*painter);
     painter->destroy_texture(artTexture);
     painter->destroy_texture(frameTexture);
     painter->destroy_texture(labels.texture);

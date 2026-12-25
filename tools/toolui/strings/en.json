@@ -2,6 +2,10 @@
   "$name": "English",
   "toolui": {
     "close": "Close",
+    "clear": "Clear",
+    "reset": "Reset",
+    "nameWidth": "Name column width",
+    "splitter": "Split",
     "error": {
       "title": "Something here could not be shown",
       "count": { "one": "{count} problem", "other": "{count} problems" }
