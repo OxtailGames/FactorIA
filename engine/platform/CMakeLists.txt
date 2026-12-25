@@ -73,6 +73,9 @@ if(TARGET fa_test_platform AND FA_PLATFORM STREQUAL "macos")
     set_source_files_properties(tests/eye_copy_tests_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     target_sources(fa_test_platform PRIVATE tests/eye_copy_tests_apple.mm)
     target_include_directories(fa_test_platform PRIVATE ${FA_ROOT}/engine/platform/src)
+    # Again under Metal's validation, which aborts on what a Mac's GPU lets through and a headset's may not.
+    add_test(NAME platform_eye_copy_validated COMMAND fa_test_platform "-tc=eye copy*" WORKING_DIRECTORY ${FA_ROOT})
+    set_property(TEST platform_eye_copy_validated APPEND PROPERTY ENVIRONMENT "MTL_DEBUG_LAYER=1")
 endif()
 # A simulated OpenXR runtime (tests/programs/xr_fake): a shared library and its manifest for the tests of this module and
 # of the runtime's (fa_target_uses_xr_fake). Nothing ships it.

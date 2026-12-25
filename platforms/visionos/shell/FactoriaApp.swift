@@ -37,7 +37,8 @@ struct FactoriaApp: App {
     var body: some Scene {
         WindowGroup {
             // Without this the system turns a controller's presses into pinches at whatever the player looks at. Only a
-            // view can declare it; an immersive space's CompositorLayer is not one.
+            // view can declare it, so it covers the window: an immersive space's CompositorLayer is not a view, and a
+            // headset game opens that space alone (docs/EXPORTING.md says so).
             FactoriaGameView().ignoresSafeArea().handlesGameControllerEvents(matching: .gamepad)
         }
         .defaultSize(width: CGFloat(fa_visionos_window_width()), height: CGFloat(fa_visionos_window_height()))

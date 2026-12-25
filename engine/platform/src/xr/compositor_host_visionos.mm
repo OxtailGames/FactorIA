@@ -100,7 +100,7 @@ public:
         cp_frame_start_submission(frame_);
         query_drawables();
         if (drawables_.empty()) {
-            cp_frame_end_submission(frame_);
+            frame_ = nullptr;  // the system cancelled the frame: nothing of it may be used any more, its end included
             return false;
         }
         const cp_drawable_t primary = drawables_.front();  // the eyes are drawn for the display's views

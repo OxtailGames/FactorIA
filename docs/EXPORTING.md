@@ -101,6 +101,8 @@ What it does not have yet, each said by the export when the game asks for it:
 
 - In an immersive space the hands, look-and-pinch and the room's surfaces and anchors do not reach the game: it is played
   with a game controller. The gaze itself is never readable by an app.
+  By default the system also turns a controller's presses into pinches at what the player looks at; the player's window
+  opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
 - In `"mixed"`, what writes no depth (a sky, particles, transparent surfaces over nothing) is not seen over the room.
   The screen UI is seen where it is in the eyes at all, on the `XROrigin.uiDistance` panel: where an item of the panel
   covers more than faintly the room is hidden, also behind its half-transparent parts. With
