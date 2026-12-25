@@ -773,6 +773,7 @@ Result<void> Session::start(const SessionOptions& options) {
 }
 
 bool Session::pending() const { return backend_ && backend_->pending(); }
+bool Session::asking() const { return backend_ && backend_->asking(); }
 
 void Session::relabel(const std::string& buttonText) {
     if (backend_) backend_->relabel(buttonText);

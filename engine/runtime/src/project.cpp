@@ -3095,7 +3095,7 @@ constexpr const char* kSchemaText =
                 "mode": {
                   "type": "string",
                   "enum": ["vr", "ar"],
-                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": immersive-ar, the game drawn over what the headset or phone sees."
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session. The background is not see-through yet: the game still covers it."
                 },
                 "button": {
                   "type": "object",

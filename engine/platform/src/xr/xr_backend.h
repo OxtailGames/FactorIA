@@ -26,6 +26,7 @@ public:
     virtual Error error() const = 0;
     virtual Info info() const = 0;
     virtual bool pending() const { return false; }  // open() waits for a gesture of the player (a browser)
+    virtual bool asking() const { return false; }   // of pending(): the browser is already asking the player
     virtual void relabel(const std::string&) {}
 };
 

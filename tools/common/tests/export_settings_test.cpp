@@ -1325,6 +1325,45 @@ TEST_CASE(
     CHECK(testing::read_all(project_file(tmp)).find("\"meshes\"") == std::string::npos);
 }
 
+TEST_CASE("export settings: export.web.xr is read, checked and saved back") {
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp), R"({"format": "factoria.project/1", "name": "G", "mainScene": "m.scene.json",
+        "export": {"web": {"xr": {"mode": "ar", "framebufferScale": 0.5, "foveation": 0,
+            "button": {"text": "Play in AR", "key": "ui.enter", "color": "#fff", "position": "center"}}}}})");
+    auto s = load_export_settings(tmp.str());
+    REQUIRE(s.ok());
+    CHECK(s->web.xr.mode == "ar");
+    CHECK(s->web.xr.framebufferScale == 0.5);
+    CHECK(s->web.xr.foveation == 0.0);
+    CHECK(s->web.xr.buttonText == "Play in AR");
+    CHECK(s->web.xr.buttonKey == "ui.enter");
+    CHECK(s->web.xr.buttonPosition == "center");
+
+    // One value changes, one goes away: the others stay as they were written.
+    s->web.xr.buttonText = "Enter";
+    s->web.xr.framebufferScale.reset();
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    const Json xr = Json::parse(testing::read_all(project_file(tmp))).at("export").at("web").at("xr");
+    CHECK(xr == Json::parse(R"({"mode": "ar", "foveation": 0,
+        "button": {"text": "Enter", "key": "ui.enter", "color": "#fff", "position": "center"}})"));
+    auto back = load_export_settings(tmp.str());
+    REQUIRE(back.ok());
+    CHECK(back->web.xr == s->web.xr);
+
+    const auto wrong = parse_export_settings(parse(R"({"export": {"web": {"xr": {"mode": "mr", "framebufferScale": 9,
+        "foveation": -1, "button": {"position": "top"}}}}})"));
+    for (const char* at : {"/export/web/xr/mode", "/export/web/xr/framebufferScale", "/export/web/xr/foveation",
+                           "/export/web/xr/button/position"}) {
+        INFO(at);
+        const ExportSettingsIssue* i = find_issue(wrong.errors, at);
+        REQUIRE(i != nullptr);
+        CHECK_FALSE(i->hint.empty());
+    }
+    CHECK(wrong.settings.web.xr == WebXrExportSettings{});  // nothing wrong is kept
+    const auto unknown = parse_export_settings(parse(R"({"export": {"web": {"xr": {"foveatoin": 1}}}})"));
+    CHECK(find_issue(unknown.warnings, "/export/web/xr/foveatoin") != nullptr);
+}
+
 TEST_CASE("export settings: export.web hosts, fallbackUrl and frameAncestors") {
     auto good = parse_export_settings(parse(R"({"export": {"web": {
         "allowedHosts": ["Example.com", "games.example.com:8080", "*.itch.zone", "[::1]", "example.com"],

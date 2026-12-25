@@ -217,6 +217,9 @@ public:
     // In a browser a session needs a gesture of the player: true while start() waits for it (the state stays Off and the
     // page shows its button). stop() ends the wait.
     bool pending() const;
+    // Of pending(): the click came and the browser is asking the player. Another start() now would lose the session the
+    // player is about to allow.
+    bool asking() const;
     // The text of the page's button while it waits (the game's language may change meanwhile).
     void relabel(const std::string& buttonText);
     // Reads the runtime's events and begins and ends the session when it says so. Cheap; call it every game frame.

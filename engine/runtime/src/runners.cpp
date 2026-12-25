@@ -402,7 +402,10 @@ AppDesc build_app_desc(const EngineConfig& config, std::shared_ptr<WindowedState
             st->exitCode = 1;  // the game needs a headset: said where a start that failed is said
             if (st->cfg.startupMessage) st->cfg.startupMessage(why);
         }
-        if (st->engine.quit_requested()) app_request_quit();
+        if (st->engine.quit_requested()) {
+            st->engine.runtime_impl().xr_leave_page();  // the window's own frames end the program
+            app_request_quit();
+        }
         if (st->cfg.maxFrames > 0 && ++st->framesRun >= st->cfg.maxFrames) {
             for (const ScriptError& e : st->engine.scripts().errors()) {
                 FA_ERROR("player", "script error: {}", e.to_string());

@@ -401,10 +401,11 @@ struct Engine::Impl {
     std::string xr_button_text() const;  // of a browser page's button (export.web.xr), in the game's language
     void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
     void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
-    void xr_drop();                                  // the headset is off at once, and nothing is told to the game
-    bool flatPicture = false;                        // an .exr: the head camera's own view, not the eyes
-    bool warnedFlatHead = false;                     // the headset is on and the head camera is orthographic: said once
-    void sync_stereo();                              // before a picture: the two eyes of the headset, or one view
+    void xr_leave_page();         // the game ends: a browser's session ends first, so the window's frames run again
+    void xr_drop();               // the headset is off at once, and nothing is told to the game
+    bool flatPicture = false;     // an .exr: the head camera's own view, not the eyes
+    bool warnedFlatHead = false;  // the headset is on and the head camera is orthographic: said once
+    void sync_stereo();           // before a picture: the two eyes of the headset, or one view
     bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
     std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;

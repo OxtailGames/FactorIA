@@ -66,10 +66,11 @@ struct Installed {
 
 struct Project {
     stdfs::path dir;
-    Project() {
+    explicit Project(const std::string& start = "auto") {
         dir = fs::make_temp_dir("fa_xr_web_test").value();
         put("factoria.json", R"({"format": "factoria.project/1", "name": "Web XR", "id": "com.example.webxr",
-            "mainScene": "scenes/main.scene.json", "xr": {"start": "auto"},
+            "mainScene": "scenes/main.scene.json", "xr": {"start": ")" +
+                                 start + R"("},
             "export": {"web": {"xr": {"mode": "vr", "framebufferScale": 0.5,
                                       "button": {"text": "Play in VR", "position": "center"}}}}})");
         put("scenes/main.scene.json", R"({"format": "factoria.scene/1", "entities": [
@@ -181,6 +182,13 @@ TEST_CASE("xr web: the button, the session in the game's loop, and the player le
     call(engine, "xr.start");
     REQUIRE(page.asked.size() == 3);
     CHECK(page.asked[2]["wait"] == false);
+    // While the browser asks the player, a second press must not throw away the session about to be allowed.
+    page.said["phase"] = "requesting";
+    const int before = page.ended;
+    call(engine, "xr.start");
+    CHECK(page.asked.size() == 3);
+    CHECK(page.ended == before);
+    page.said["phase"] = "armed";
     const int ended = page.ended;
     call(engine, "xr.stop");
     frames(engine, 3);
@@ -188,4 +196,38 @@ TEST_CASE("xr web: the button, the session in the game's loop, and the player le
     CHECK(page.asked.size() == 3);  // and it stays away
     CHECK(heard(engine) == "");
     CHECK(call(engine, "xr.info").value("state", "") == "off");
+}
+
+TEST_CASE("xr web: a game that needs a headset ends only when it starts without one") {
+    Installed here;
+    Page& page = *here.page;
+    Project project("required");
+    EngineConfig config;
+    config.projectDir = project.dir.generic_string();
+    config.headless = true;
+    config.graphics = false;
+    config.hotReload = false;
+    config.xrWithoutWindow = true;
+    {
+        Engine engine;
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(config, nullptr, &err), err);
+        frames(engine, 2);
+        page.said["phase"] = "running";
+        frames(engine, 3);
+        // The player leaves and the headset is unplugged: there is no button to show, and the game goes on.
+        page.said["phase"] = "ended";
+        page.said["closedByBrowser"] = true;
+        page.said["vr"] = "no";
+        frames(engine, 4);
+        CHECK(page.asked.size() == 1);
+        CHECK_FALSE(engine.quit_requested());
+        CHECK(engine.runtime_impl().xrRequiredFailure.empty());
+    }
+    Engine engine;
+    std::string err;
+    REQUIRE_MESSAGE(engine.init(config, nullptr, &err), err);
+    frames(engine, 2);
+    CHECK(engine.quit_requested());
+    CHECK(engine.runtime_impl().xrRequiredFailure.find("needs a headset") != std::string::npos);
 }

@@ -59,7 +59,8 @@ public:
     bool stopping() const { return stopping_; }  // asked to end, or lost: the next frames end it
     // A browser's session that waits for the player to click the page's button: nothing has started yet.
     bool waiting() const { return !stopping_ && session_ && session_->pending(); }
-    void relabel(const std::string& buttonText);  // of that button, when the game's language changes
+    bool asking() const { return waiting() && session_->asking(); }  // clicked: the browser asks the player now
+    void relabel(const std::string& buttonText);                     // of that button, when the game's language changes
     bool closed_by_runtime() const { return closedByRuntime_; }
     // Where this frame's two eyes are drawn in a browser's headset; null for every other session.
     const xr::PageLayer* page_layer() const {

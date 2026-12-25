@@ -28,7 +28,7 @@ and `factoria.json` says when the headset starts:
 |---|---|
 | `"off"` (default) | nothing: no library is opened and nothing is allocated. `xr.start {}` starts it later |
 | `"auto"` | starts when a runtime with a headset answers; otherwise it is the flat game |
-| `"required"` | without a headset the game ends with exit code 1 and the reason in the log; the exported player on Windows, started without a console, also shows it in a message box |
+| `"required"` | without a headset the game ends with exit code 1 and the reason in the log; the exported player on Windows, started without a console, also shows it in a message box, and the web player on the page |
 
 `"auto"` and `"required"` act when the game has a window, not in the editor or a headless run: there `xr.start` or
 `xr.simulate` turn a headset on.

@@ -1023,6 +1023,7 @@ void xr_draw_late(World& world, const xr::Tracking& tracking, const xr::FrameDat
 Result<void> Engine::Impl::xr_start(bool waitForClick) {
     if (xrPlay) {
         const xr::SessionState state = xrPlay->state();
+        if (xrPlay->asking()) return {};  // the player is answering the browser
         if (xrPlay->waiting()) {
             xrPlay.reset();  // asked again, perhaps inside a click of the player's: the browser is asked again
         } else {
@@ -1141,8 +1142,10 @@ void Engine::Impl::xr_after_runtime() {
 void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
     if (xrStartPending) {
         xrStartPending = false;
-        if (Result<void> started = xr_start(std::exchange(xrReturnButton, false)); !started) {
-            if (project.xr.start == "required") {
+        const bool cameBack =
+            std::exchange(xrReturnButton, false);  // the player left a session: only the button is wanted
+        if (Result<void> started = xr_start(cameBack); !started) {
+            if (project.xr.start == "required" && !cameBack) {
                 FA_ERROR("xr", "this game needs a headset (factoria.json \"xr\": {{\"start\": \"required\"}}): {}",
                          started.error().to_string());
                 startupProblems.push_back("xr: " + started.error().to_string());
@@ -1164,6 +1167,10 @@ void Engine::Impl::xr_frame_begin(double dt, int fixedSteps) {
         xrPlay.reset();
     }
     xr_after_runtime();
+}
+
+void Engine::Impl::xr_leave_page() {
+    if (xrPlay && !xrPlay->stopping() && xr::web::page()) xrPlay->stop();
 }
 
 void Engine::Impl::xr_drop() {

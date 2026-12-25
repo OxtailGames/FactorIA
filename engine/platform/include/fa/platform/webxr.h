@@ -32,8 +32,8 @@ inline constexpr std::size_t kViewSize =
 // handedness (0 none, 1 left, 2 right), target ray mode (RayMode), has a hand, button count, per button {value,
 // 1 pressed | 2 touched}, axis count, 4 axes, grip pose, target ray pose, per joint {pose, radius}
 inline constexpr std::size_t kSourceSize = 4 + 2 * kMaxButtons + 1 + 4 + 2 * kPoseSize + kWebJoints * (kPoseSize + 1);
-// version, time (ms), frame rate, framebuffer name, width, height, view count, source count, floor origin, bounds width,
-// bounds depth; then the head's pose, two views and kMaxSources sources.
+// version, time (ms), frame rate, framebuffer name, width, height, view count, source count and three unused numbers; then
+// the head's pose, two views and kMaxSources sources.
 inline constexpr std::size_t kHeadAt = 11;
 inline constexpr std::size_t kViewsAt = kHeadAt + kPoseSize;
 inline constexpr std::size_t kSourcesAt = kViewsAt + 2 * kViewSize;

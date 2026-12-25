@@ -661,3 +661,5 @@ file: xr_origin_tests.cpp
 file: xr_stereo_tests.cpp
 # xr_images_tests.cpp: the headset's images are Feature::XR, which a playable has not
 file: xr_images_tests.cpp
+# xr_web_tests.cpp: a browser's headset is Feature::XR, which a playable has not
+file: xr_web_tests.cpp

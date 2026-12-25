@@ -487,6 +487,13 @@ public:
                (status_.id != id_ || status_.phase == Phase::Armed || status_.phase == Phase::Requesting);
     }
 
+    // Read now, not at the last poll(): the click may have come since.
+    bool asking() const override {
+        if (!pending()) return false;
+        const Status now = read_status(page_->status());
+        return now.id == id_ && now.phase == Phase::Requesting;
+    }
+
     void relabel(const std::string& text) override {
         if (text == label_ || !pending()) return;
         label_ = text;
