@@ -221,6 +221,28 @@ TEST_CASE("xr interaction: a socket takes the thing that fits, and a hand takes 
     CHECK(room.get<XRSocket>("lock").holds == kNullEntity);
 }
 
+TEST_CASE("xr interaction: a thing thrown at a socket flies into it, the same every run") {
+    const auto play = [] {
+        Room room(box("dart", "[0.3,0.1,-0.1]", "[0.1,0.1,0.1]", 0.5f) + "," +
+                  R"({"id":"hoop","components":{"Transform":{"position":[0.3,1.2,-1.2]},"XRSocket":{"radius":0.35}}})");
+        room.move("right", {0.3f, 0.15f, -0.1f}, 20, R"("grip":0)", 2);
+        room.hands(R"({"right":{"grip":1}})");
+        room.frames(2);
+        REQUIRE(room.held("rightHand") == room.find("dart"));
+        room.move("right", {0.3f, 1.25f, -0.1f}, 40, R"("grip":1)", 30);
+        room.move("right", {0.3f, 1.25f, -0.7f}, 12, R"("grip":1)");
+        room.hands(R"({"right":{"grip":0}})");
+        room.frames(2);
+        CHECK(room.held("rightHand") == kNullEntity);
+        CHECK(room.get<XRSocket>("hoop").holds == kNullEntity);  // still on its way
+        room.frames(60);
+        CHECK(room.get<XRSocket>("hoop").holds == room.find("dart"));
+        CHECK(length(room.where("dart") - Vec3{0.3f, 1.2f, -1.2f}) < 0.005f);
+        return room.hash();
+    };
+    CHECK(play() == play());
+}
+
 namespace {
 
 std::string jointed(const std::string& id, const std::string& position, const std::string& size, float mass,
@@ -360,19 +382,23 @@ TEST_CASE("xr interaction: walking stops at a wall, and leaning into it pushes t
 }
 
 TEST_CASE("xr interaction: a hand climbs by pulling a fixed hold down, and letting go falls") {
-    Room room(fixed("hold", "[0.2,1.5,-0.4]", "[0.3,0.1,0.1]", R"(,"XRGrabbable":{"mode":"climb"})"),
-              walking_player("{}"));
-    stand(room);
-    room.move("right", {0.2f, 1.5f, -0.4f}, 20, R"("grip":0)", 2);
-    room.hands(R"({"right":{"grip":1}})");
-    room.frames(2);
-    REQUIRE(room.held("rightHand") == room.find("hold"));
-    room.move("right", {0.2f, 0.9f, -0.4f}, 30, R"("grip":1)", 10);
-    CHECK(room.where("player").y == doctest::Approx(0.6f).epsilon(0.05));
-    CHECK(room.where("hold").y == doctest::Approx(1.5f));
-    room.hands(R"({"right":{"grip":0}})");
-    room.frames(90);
-    CHECK(room.where("player").y == doctest::Approx(0.0f).epsilon(0.02));
+    const auto play = [] {
+        Room room(fixed("hold", "[0.2,1.5,-0.4]", "[0.3,0.1,0.1]", R"(,"XRGrabbable":{"mode":"climb"})"),
+                  walking_player("{}"));
+        stand(room);
+        room.move("right", {0.2f, 1.5f, -0.4f}, 20, R"("grip":0)", 2);
+        room.hands(R"({"right":{"grip":1}})");
+        room.frames(2);
+        REQUIRE(room.held("rightHand") == room.find("hold"));
+        room.move("right", {0.2f, 0.9f, -0.4f}, 30, R"("grip":1)", 10);
+        CHECK(room.where("player").y == doctest::Approx(0.6f).epsilon(0.05));
+        CHECK(room.where("hold").y == doctest::Approx(1.5f));
+        room.hands(R"({"right":{"grip":0}})");
+        room.frames(90);
+        CHECK(room.where("player").y == doctest::Approx(0.0f).epsilon(0.02));
+        return room.hash();
+    };
+    CHECK(play() == play());
 }
 
 namespace {
