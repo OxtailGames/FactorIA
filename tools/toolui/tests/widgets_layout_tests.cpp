@@ -263,3 +263,79 @@ TEST_CASE("toolui widgets: a thousand form rows at rest ask for nothing") {
     }
     CHECK(builds == 1);
 }
+
+TEST_CASE("toolui widgets: a widget that is off takes no press, drag or key") {
+    bool on = false, reset = false;
+    std::string chosen = "a";
+    float size = 0.0f;
+    Stage s([&](Ui& ui) {
+        const Text why = literal_text("Not now");
+        on = toggle_switch(ui, "w", {.name = literal_text("Grid"), .enabled = false, .reason = why}).on;
+        const std::vector<Choice> choices = {{"a", literal_text("A"), {}, true, {}},
+                                             {"b", literal_text("B"), {}, true, {}}};
+        chosen =
+            segmented(ui, "g",
+                      {.name = literal_text("G"), .choices = choices, .value = "a", .enabled = false, .reason = why})
+                .value;
+        reset =
+            form_row(
+                ui, "r",
+                {.name = literal_text("Speed"), .changed = true, .resettable = true, .enabled = false, .reason = why},
+                [&] { button(ui, "b", {.name = literal_text("Inside")}); })
+                .reset;
+        scroll_area(ui, "a",
+                    {.name = literal_text("Log"),
+                     .focusable = true,
+                     .enabled = false,
+                     .reason = why,
+                     .layout = toolui_test::sized(200, 100)},
+                    [&] {
+                        for (int i = 0; i < 40; ++i) label(ui, std::to_string(i), {.text = literal_text("line")});
+                    });
+        size = splitter(
+                   ui, "p", {.size = 200, .enabled = false, .reason = why, .layout = toolui_test::sized(600, 100)},
+                   [&] { button(ui, "l", {.name = literal_text("Left")}); },
+                   [&] { button(ui, "n", {.name = literal_text("Right")}); })
+                   .size;
+    });
+    for (const char* id : {"w", "g/b", "r/control/b", "r/reset", "p/handle"}) {
+        CAPTURE(id);
+        CHECK_FALSE(s.at(id).enabled);
+    }
+    s.click_on("w");
+    CHECK_FALSE(on);
+    s.click_on("g/b");
+    CHECK(chosen == "a");
+    s.click_on("r/reset");
+    CHECK_FALSE(reset);
+    const fa::Vec2 handle = middle(s, "p/handle");
+    s.drag(handle, {handle.x + 50, handle.y});
+    CHECK(size == 200.0f);
+    s.focus("p/handle");
+    s.press(UiKey::Left);
+    CHECK(size == 200.0f);
+    s.focus("a");
+    s.press(UiKey::Down);
+    CHECK(s.ui.scroll_offset("test/a").y == 0.0f);
+    CHECK(toolui_test::edits(s.ui).empty());
+}
+
+TEST_CASE("toolui widgets: long names in a form and a section at a narrow width are cut, not pushed out") {
+    const char* const words = "A very long name of a property that cannot possibly fit in this column";
+    Stage s([&](Ui& ui) {
+        NodeDesc column;
+        column.layout.width = 260;
+        ui.open("c", column);
+        section(ui, "s", {.name = literal_text(words)}, [&] {
+            form_row(ui, "r", {.name = literal_text(words), .changed = true, .resettable = true},
+                     [&] { text_field(ui, "f", {.name = literal_text("F")}); });
+        });
+        ui.close();
+    });
+    CHECK_MESSAGE(s.ui.errors().empty(), s.first_error());
+    for (const char* id : {"c/s/header/text", "c/s/body/r/name", "c/s/body/r/control/f", "c/s/body/r/reset"}) {
+        CAPTURE(id);
+        const fa::Rect r = s.at(id).rect;
+        CHECK(r.x + r.w <= 260.0f);
+    }
+}
