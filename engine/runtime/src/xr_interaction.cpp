@@ -176,8 +176,8 @@ Hand hand_of(const Frame& frame, Entity e, const XRGrabber& grabber) {
         if ((state.pinch & xr::kPinchSystem) != 0) {
             out.far = (state.pinch & xr::kPinchRay) != 0;
             strength = (state.pinch & xr::kPinchHeld) != 0 ? 1.0f
-                       : state.joints.active             ? xr::grab_strength(state.joints)
-                                                         : 0.0f;
+                       : state.joints.active               ? xr::grab_strength(state.joints)
+                                                           : 0.0f;
         }
         // Two thresholds, so a value that trembles at one does not take and drop.
         out.down = grabber.action.empty() ? strength >= (wasDown ? 0.4f : 0.6f) : action;

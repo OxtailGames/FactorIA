@@ -222,7 +222,8 @@ void Hands::apply_events(const Pose& head, Vec3 centre) {
             }
             Slot& free = slots_[static_cast<std::size_t>(side)];
             if (free.active) {
-                const bool soon = free.ending || (e.chirality == 0 && slots_[static_cast<std::size_t>(1 - side)].ending);
+                const bool soon =
+                    free.ending || (e.chirality == 0 && slots_[static_cast<std::size_t>(1 - side)].ending);
                 if (soon) break;
                 pending_.pop_front();  // a hand pinches once
                 continue;
@@ -293,8 +294,8 @@ std::array<HandState, 2> Hands::frame(const std::array<RawHand, 2>& raw,
         } else if (slot.hasPose) {
             hand.grip.pose = valid_pose(fingers + slot.gripOffset, slot.orientation);
         } else if (slot.hasRay) {
-            hand.grip.pose = valid_pose(slot.rayOrigin + slot.rayDirection * kBlindReach - centre,
-                                        look(slot.rayDirection));
+            hand.grip.pose =
+                valid_pose(slot.rayOrigin + slot.rayDirection * kBlindReach - centre, look(slot.rayDirection));
         }
     }
     return out;

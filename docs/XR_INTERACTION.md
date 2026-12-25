@@ -59,8 +59,9 @@ a throw.
 
 `held` says what a hand has. Write `give` to put a thing in it, `drop` to let go.
 
-On Apple Vision Pro a hand points from afar only while it pinches ([XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch)):
-the pinch takes what the eyes looked at when it began, moving the hand moves it, and opening the fingers lets go.
+On Apple Vision Pro a hand points from afar only while it pinches: the pinch takes what the eyes looked at when it
+began, moving the hand moves it, and opening the fingers lets go
+([XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch) (repository only, not in the binary)).
 Nothing is hovered before the press, so `xr.hover` comes with it: do not make a thing's highlight the only sign that it
 can be taken. Panels of the world are pressed, dragged and clicked the same way.
 

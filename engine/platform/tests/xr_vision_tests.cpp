@@ -393,8 +393,7 @@ struct FakeAnchors final : vision::AnchorPlatform {
     void remove(std::uint32_t, const std::string& id) override { calls.push_back("remove " + id); }
 };
 
-vision::AnchorEvent answer(vision::AnchorEvent::Kind kind, std::uint32_t serial, const std::string& id,
-                           Vec3 at = {}) {
+vision::AnchorEvent answer(vision::AnchorEvent::Kind kind, std::uint32_t serial, const std::string& id, Vec3 at = {}) {
     vision::AnchorEvent e;
     e.kind = kind;
     e.serial = serial;

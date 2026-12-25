@@ -60,15 +60,16 @@ void add_headset_usage(const Project& p, const ProjectSettings::XrSettings& xr, 
     }
     if (hands) plist["NSHandsTrackingUsageDescription"] = "Shows your hands in the game and lets you play with them.";
     if (xr.room)
-        plist["NSWorldSensingUsageDescription"] = "Reads the walls and furniture of your room so the game can use them.";
+        plist["NSWorldSensingUsageDescription"] =
+            "Reads the walls and furniture of your room so the game can use them.";
     else if (xr.anchors)
         plist["NSWorldSensingUsageDescription"] = "Keeps things of the game where you put them in your room.";
     else if (xr.light)
         plist["NSWorldSensingUsageDescription"] = "Reads the light of your room so the game is lit like it.";
     // Spatial controllers, asked for only once one is connected.
     plist["NSAccessoryTrackingUsageDescription"] = "Follows your spatial controllers so you can play with them.";
-    plist["GCSupportedGameControllers"] = Json::array({Json::object({{"ProfileName", "ExtendedGamepad"}}),
-                                                       Json::object({{"ProfileName", "SpatialGamepad"}})});
+    plist["GCSupportedGameControllers"] = Json::array(
+        {Json::object({{"ProfileName", "ExtendedGamepad"}}), Json::object({{"ProfileName", "SpatialGamepad"}})});
 }
 
 std::string build_script(const Project& p, const ExportOptions& o, const MobileSetup& setup, const std::string& options,

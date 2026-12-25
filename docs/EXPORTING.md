@@ -103,7 +103,8 @@ What it does not have yet, each said by the export when the game asks for it:
 
 - The gaze is never readable by an app, so there is no `xr.eyeGaze` and no hover before a pinch; the depth of the
   surroundings (`xr.depth`) is not measured. Hands, look and pinch, spatial controllers, the room, its light and anchors
-  are built as [XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch) says, and have never run on a device.
+  have never run on a device; how they behave is in [XR.md](XR.md#apple-vision-pro-hands-and-look-and-pinch)
+  (repository only, not in the binary).
 - By default the system turns a game controller's presses into pinches at what the player looks at; the player's window
   opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
 - No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no

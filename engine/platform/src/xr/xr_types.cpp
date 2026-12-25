@@ -118,8 +118,8 @@ bool operator==(const HandJoints& a, const HandJoints& b) {
 }
 
 bool operator==(const HandState& a, const HandState& b) {
-    return a.source == b.source && a.pinch == b.pinch && a.controls == b.controls && a.grip == b.grip && a.aim == b.aim &&
-           a.joints == b.joints;
+    return a.source == b.source && a.pinch == b.pinch && a.controls == b.controls && a.grip == b.grip &&
+           a.aim == b.aim && a.joints == b.joints;
 }
 
 namespace {

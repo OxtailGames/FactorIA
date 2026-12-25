@@ -134,8 +134,8 @@ void Anchors::event(const AnchorEvent& e, AnchorPlatform& platform, Vec3 centre)
         }
         case AnchorEvent::Kind::Added:
         case AnchorEvent::Kind::Listed: {
-            const auto flight = std::find_if(flights_.begin(), flights_.end(),
-                                             [&](const Flight& f) { return f.serial == e.serial; });
+            const auto flight =
+                std::find_if(flights_.begin(), flights_.end(), [&](const Flight& f) { return f.serial == e.serial; });
             const bool listing = e.kind == AnchorEvent::Kind::Listed;
             // Replaced or removed while the headset was at it: what it made must not stay behind.
             const auto held = flight == flights_.end() ? held_.end() : held_.find(flight->name);

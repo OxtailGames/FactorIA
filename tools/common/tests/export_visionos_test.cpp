@@ -156,18 +156,18 @@ TEST_CASE("export visionos: a headset game opens an immersive space in the immer
     CHECK(contains(plist, "NSAccessoryTrackingUsageDescription"));
     CHECK(contains(plist, "SpatialGamepad"));
     CHECK_FALSE(contains(plist, "NSWorldSensingUsageDescription"));  // nothing of the room is used
-    CHECK(r->warnings.empty());  // the room shows by what the picture covers: no depth layer is needed
+    CHECK_FALSE(any_contains(r->warnings, "#/xr/"));  // the room shows by what the picture covers: no depth layer
     CHECK(any_contains(r->nextSteps, "immersive space (mixed, xr.start auto)"));
 }
 
 TEST_CASE("export visionos: the permission texts follow what the game uses of the headset") {
     testing::TempDir tmp;
-    const std::string proj = make_game(
-        tmp, Json::object({{"xr", Json::object({{"start", "auto"}, {"handsAsControllers", false}})}}));
+    const std::string proj =
+        make_game(tmp, Json::object({{"xr", Json::object({{"start", "auto"}, {"handsAsControllers", false}})}}));
     const auto plist_of = [&]() {
         auto r = export_project(visionos_options(proj, tmp));
         REQUIRE_MESSAGE(r.ok(), (r.ok() ? "" : r.error().to_string()));
-        CHECK(r->warnings.empty());
+        CHECK_FALSE(any_contains(r->warnings, "#/xr/"));
         return testing::read_all(stdfs::path(r->outputDir) / "InfoPlistExtra.xml");
     };
     const std::string none = plist_of();

@@ -96,15 +96,15 @@ real_room::Piece plane_piece(const RawPlane& plane) {
     if (!finite(normal) || !(length(normal) > 1e-8f)) normal = {0, 1, 0};
     normal = normalize(normal);
     // Floors and what stands on them face up, ceilings down, whatever the winding.
-    const float rises = (plane.originFromAnchor.transform_point(normal) - plane.originFromAnchor.transform_point({}))
-                            .y;
+    const float rises = (plane.originFromAnchor.transform_point(normal) - plane.originFromAnchor.transform_point({})).y;
     using real_room::Label;
     const bool up = plane.label == Label::Floor || plane.label == Label::Table || plane.label == Label::Seat ||
                     plane.label == Label::Bed;
     if ((up && rises < 0) || (plane.label == Label::Ceiling && rises > 0)) normal = normal * -1.0f;
 
     Vec3 x = width - normal * dot(width, normal);
-    if (!finite(x) || !(length(x) > 1e-5f)) x = cross(normal, std::fabs(normal.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0});
+    if (!finite(x) || !(length(x) > 1e-5f))
+        x = cross(normal, std::fabs(normal.z) < 0.9f ? Vec3{0, 0, 1} : Vec3{1, 0, 0});
     x = normalize(x);
     const Vec3 z = cross(x, normal);
     const auto flat = [&](Vec3 v) { return Vec2{dot(v - centre, x), dot(v - centre, z)}; };
@@ -253,10 +253,10 @@ real_light::Estimate light_from_cube(int side, const std::vector<float>& rgba, c
                 const float weight = 4.0f / (static_cast<float>(n * n) * squared * std::sqrt(squared));
                 const float* p = rgba.data() + ((static_cast<std::size_t>(face) * n + row) * n + col) * 4;
                 // Linear Display P3 to linear sRGB, the same white.
-                const Vec3 color = real_light::clamped({1.2249f * p[0] - 0.2247f * p[1],
-                                                        -0.0421f * p[0] + 1.0421f * p[1],
-                                                        -0.0196f * p[0] - 0.0786f * p[1] + 1.0979f * p[2]},
-                                                       1000.0f);
+                const Vec3 color =
+                    real_light::clamped({1.2249f * p[0] - 0.2247f * p[1], -0.0421f * p[0] + 1.0421f * p[1],
+                                         -0.0196f * p[0] - 0.0786f * p[1] + 1.0979f * p[2]},
+                                        1000.0f);
                 texels.push_back({normalize(to), color, weight});
                 sum += color * weight;
                 all += weight;
