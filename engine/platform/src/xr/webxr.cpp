@@ -208,7 +208,9 @@ struct Status {
     bool contextLost = false;
     std::string problem, hint;
     std::string blendMode, space;
+    std::string depthUsage;  // "gpu-optimized": the depth never reaches the CPU
     std::vector<std::string> spaces;
+    std::vector<std::string> features;  // what the session was given; empty: the browser does not say
     i64 recentred = 0;
     std::array<std::string, kHandCount> profiles;
     int width = 0, height = 0;      // of one eye
@@ -254,9 +256,13 @@ Status read_status(const std::string& json) {
     s.hint = text_of(j, "hint");
     s.blendMode = text_of(j, "blendMode");
     s.space = text_of(j, "space");
+    s.depthUsage = text_of(j, "depthUsage");
     if (const auto it = j.find("spaces"); it != j.end() && it->is_array())
         for (const Json& name : *it)
             if (name.is_string() && s.spaces.size() < 8) s.spaces.push_back(name.get<std::string>());
+    if (const auto it = j.find("features"); it != j.end() && it->is_array())
+        for (const Json& name : *it)
+            if (name.is_string() && s.features.size() < 32) s.features.push_back(name.get<std::string>());
     s.recentred = static_cast<i64>(std::clamp(number_of(j, "recentred"), 0.0, 1.0e9));
     if (const auto it = j.find("profiles"); it != j.end() && it->is_array())
         for (std::size_t h = 0; h < s.profiles.size() && h < it->size(); ++h)
@@ -306,6 +312,12 @@ Info info_of(const Status& s, bool augmented) {
     info.source = "browser";
     info.runtimeName = "WebXR";
     const bool live = s.phase == Phase::Running || s.phase == Phase::Starting;
+    const auto given = [&s](const char* feature) {
+        return std::find(s.features.begin(), s.features.end(), feature) != s.features.end();
+    };
+    info.environmentDepth = live && given("depth-sensing") && s.depthUsage != "gpu-optimized";
+    info.environmentDepthWithoutHands = info.environmentDepth;  // read as distances: the engine cuts them out
+    info.lightEstimation = live && given("light-estimation");
     info.headset = live || (info.installed && (augmented ? s.ar : s.vr) == "yes");
     if (info.headset) {
         info.system = "the browser's headset";
@@ -318,6 +330,7 @@ Info info_of(const Status& s, bool augmented) {
             info.eyeHeight = info.maxEyeHeight = static_cast<u32>(s.height);
             info.blendMode = std::string(camel_blend(s.blendMode));
             info.blendModes = {info.blendMode};
+            if (info.blendMode != "opaque") info.passthrough = info.blendMode;  // an immersive-ar session
         }
         info.spacesKnown = !s.spaces.empty();
         for (const std::string& name : s.spaces) info.referenceSpaces.push_back(camel_space(name));
@@ -366,6 +379,20 @@ public:
         if (options.origin != OriginSpace::Local) optional.push_back("local-floor");
         if (options.origin == OriginSpace::Stage) optional.push_back("bounded-floor");
         if (options.handTracking) optional.push_back("hand-tracking");
+        if (options.room) {
+            optional.push_back("plane-detection");
+            optional.push_back("mesh-detection");
+        }
+        if (options.anchors) optional.push_back("anchors");
+        // Both are about the real world a see-through session shows; a browser that has neither leaves them out.
+        if (augmented_ && options.depth) optional.push_back("depth-sensing");
+        if (augmented_ && options.light) optional.push_back("light-estimation");
+        depthWanted_ = lightWanted_ = false;
+        keepsAnchors_ = options.anchors;
+        asksRoom_ = options.room;
+        asks_.clear();
+        anchors_.reset();
+        room_.reset();
         const Json request = Json::object(
             {{"id", id_},
              {"mode", augmented_ ? "immersive-ar" : "immersive-vr"},
@@ -461,10 +488,41 @@ public:
         handTracking_ = handTracking_ || hands;
         seenFrame_ = true;
         serial = ++serial_;
+        if (depthWanted_) read_depth(data);
+        if (lightWanted_) read_light(data.light);
+        if (roomWanted_) read_room(page_->room());
+        if (keepsAnchors_) read_anchors(page_->anchors(asks_json()));
         return true;
     }
 
     Result<void> end_frame(u64) override { return {}; }  // the browser shows the frame when its callback returns
+
+    // The last room is kept while nobody wants it: the page sends it again only when it changes.
+    void set_room_wanted(bool on) override { roomWanted_ = on; }
+    void set_depth_wanted(bool on, bool) override { depthWanted_ = on; }  // the hands are cut out of the picture later
+    void set_light_wanted(bool on) override { lightWanted_ = on; }
+    real_room::RoomPtr room() const override { return roomWanted_ && open_ && running() ? room_ : nullptr; }
+
+    // A browser asks as the session starts, and gives no feature it lacks or the player refused.
+    Access access(Need need) override {
+        if (!open_ || !(need == Need::Room ? asksRoom_ : keepsAnchors_)) return Access::Unavailable;
+        if (!running()) return Access::Asking;
+        const auto has = [this](const char* feature) {
+            return std::find(status_.features.begin(), status_.features.end(), feature) != status_.features.end();
+        };
+        const bool given = status_.features.empty() ||
+                           (need == Need::Room ? has("plane-detection") || has("mesh-detection") : has("anchors"));
+        return given ? Access::Granted : Access::Unavailable;
+    }
+
+    // Kept until the next frame: a browser makes an anchor only inside one.
+    bool anchor_request(const anchors::Request& request) override {
+        constexpr std::size_t kMaxAsks = 256;
+        if (!open_ || !keepsAnchors_ || asks_.size() >= kMaxAsks) return false;
+        asks_.push_back(request);
+        return true;
+    }
+    anchors::SetPtr anchors() const override { return open_ && running() ? anchors_ : nullptr; }
 
     void haptic(Hand hand, float amplitude, float seconds, float) override {
         if (!open_ || state_ != SessionState::Focused || !(amplitude > 0)) return;
@@ -513,6 +571,100 @@ public:
 private:
     std::shared_ptr<Page> page_;
     std::vector<double> numbers_;
+    bool roomWanted_ = false;
+    real_room::RoomPtr room_;
+    bool keepsAnchors_ = false;
+    bool asksRoom_ = false;
+    std::vector<anchors::Request> asks_;
+    anchors::SetPtr anchors_;
+
+    bool depthWanted_ = false, lightWanted_ = false;
+    std::vector<float> depth_;
+    u64 depthSerial_ = 0;
+
+    // The page's picture was measured from the views of the same frame.
+    void read_depth(FrameData& data) {
+        if (data.eyeCount != 2) return;
+        depth_.resize(kDepthSize);
+        const std::size_t written = page_->depth(depth_.data(), depth_.size());
+        if (written < 2 || written > depth_.size()) return;
+        const int width = whole(depth_[0], 0, kDepthSide), height = whole(depth_[1], 0, kDepthSide);
+        const std::size_t count = 2 * static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        if (count == 0 || written < 2 + count) return;
+        auto picture = std::make_shared<real_depth::Picture>();
+        picture->width = width;
+        picture->height = height;
+        picture->meters.assign(depth_.begin() + 2, depth_.begin() + 2 + static_cast<std::ptrdiff_t>(count));
+        picture->serial = ++depthSerial_;
+        data.depth.picture = std::move(picture);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const Fov& fov = data.eyes[i].fov;
+            data.depth.views[i] = {data.eyes[i].pose, fov.left, fov.right, fov.up, fov.down};
+        }
+    }
+
+    void read_light(real_light::Estimate& out) {
+        double n[kLightSize]{};
+        if (page_->light(n, kLightSize) != kLightSize) return;
+        const auto number = [&n](std::size_t i) { return static_cast<float>(finite_or(n[i], 0.0)); };
+        out.valid = true;
+        out.ambient = real_light::clamped({number(0) * real_light::kShAverage, number(1) * real_light::kShAverage,
+                                           number(2) * real_light::kShAverage});
+        const Vec3 to{number(3), number(4), number(5)};
+        const Quat space{number(9), number(10), number(11), number(12)};
+        const Vec3 color = real_light::clamped({number(6), number(7), number(8)});
+        const float size = length(to);
+        if (size > 0.5f && size < 2.0f && (color.x > 0 || color.y > 0 || color.z > 0)) {
+            const float turn = std::sqrt(space.x * space.x + space.y * space.y + space.z * space.z + space.w * space.w);
+            out.toMain = normalize(turn > 0.5f && turn < 2.0f ? normalize(space).rotate(to) : to);
+            out.mainColor = color;
+            out.hasMain = true;
+        }
+    }
+
+    std::string asks_json() {
+        if (asks_.empty()) return "";
+        static constexpr const char* kDo[] = {"create", "load", "save", "remove"};
+        Json out = Json::array();
+        for (const anchors::Request& r : asks_) {
+            const Quat q = r.orientation;
+            out.push_back(Json::object({{"do", kDo[static_cast<std::size_t>(r.kind)]},
+                                        {"name", r.name},
+                                        {"position", Json::array({r.position.x, r.position.y, r.position.z})},
+                                        {"rotation", Json::array({q.x, q.y, q.z, q.w})},
+                                        {"id", r.id}}));
+        }
+        asks_.clear();
+        return out.dump(-1, ' ', false, Json::error_handler_t::replace);
+    }
+
+    // What the page says of the anchors. A list that is wrong anywhere is left as the last good one.
+    void read_anchors(const std::string& text) {
+        constexpr std::size_t kMaxText = 256u * 1024u;
+        if (text.empty() || text.size() > kMaxText) return;
+        const Json said = Json::parse(text, nullptr, false);
+        if (!said.is_object()) return;
+        if (!said.contains("anchors")) return;
+        const Result<anchors::SetPtr> read = anchors::from_json(said, "");
+        if (read.ok()) anchors_ = read.value();
+    }
+
+    // What the page says of the room. Each piece is checked on its own: one that is wrong does not lose the others.
+    void read_room(const std::string& text) {
+        constexpr std::size_t kMaxText = 32u * 1024u * 1024u;
+        if (text.empty() || text.size() > kMaxText) return;
+        const Json said = Json::parse(text, nullptr, false);
+        if (!said.is_object()) return;
+        const auto list = said.find("pieces");
+        if (list == said.end() || !list->is_array()) return;
+        std::vector<real_room::Piece> pieces;
+        for (std::size_t i = 0; i < list->size() && pieces.size() < real_room::kMaxPieces; ++i) {
+            Result<std::vector<real_room::Piece>> one =
+                real_room::pieces_from_json(Json::array({(*list)[i]}), "/pieces");
+            if (one.ok() && !one.value().empty()) pieces.push_back(std::move(one.value().front()));
+        }
+        room_ = real_room::update(room_, std::move(pieces));
+    }
     Status status_;
     SessionState state_ = SessionState::Off;
     Error error_;

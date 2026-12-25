@@ -727,3 +727,14 @@ case: xr timing: a simulated headset's dynamic foveation follows the GPU times i
 case: xr info: foveation says how it is done, or why it is not
 case: xr: what moves at a constant speed is drawn at a constant speed on a 72, 90 or 120 Hz headset
 case: xr: the dynamic resolution of a headset's eyes holds the headset's budget, and settles
+# xr_passthrough_tests.cpp: seeing the real world is a headset's, Feature::XR, which a playable has not
+file: xr_passthrough_tests.cpp
+# xr_room_tests.cpp: the room of a headset (RealRoom), Feature::XR
+file: xr_room_tests.cpp
+# xr_anchor_tests.cpp: the anchors of a headset (RealAnchor, xr.simulate), Feature::XR
+file: xr_anchor_tests.cpp
+# xr_permission_tests.cpp: what a headset asks the player for, Feature::XR
+file: xr_permission_tests.cpp
+# xr_real_depth_tests.cpp, xr_compositor_play_tests.cpp: the measured depth of the room and the Apple headset's frames, Feature::XR
+file: xr_real_depth_tests.cpp
+file: xr_compositor_play_tests.cpp

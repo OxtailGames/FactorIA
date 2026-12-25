@@ -5,6 +5,7 @@
 #include <utility>
 
 #include "engine_impl.h"
+#include "fa/core/strings.h"
 #include "fa/platform/xr.h"
 #include "fa/render/renderer.h"
 #include "fa/scene/world.h"
@@ -28,8 +29,9 @@ Json info_json(const xr::Info& info) {
         {{"installed", info.installed},
          {"headset", info.headset},
          {"state", std::string(xr::to_string(info.state))},
-         {"tested", info.source == "browser" ? "only with a fake browser: not yet verified on a headset"
-                                             : "only with the simulated runtime: not yet verified on a headset"}});
+         {"tested", info.source == "browser"    ? "only with a fake browser: not yet verified on a headset"
+                    : info.source == "visionos" ? "built only: never run on an Apple Vision Pro or its simulator"
+                                                : "only with the simulated runtime: not yet verified on a headset"}});
     if (!info.source.empty()) out["source"] = info.source;
     if (!info.manifest.empty()) out["manifest"] = info.manifest;
     if (!info.library.empty()) out["library"] = info.library;
@@ -101,6 +103,9 @@ Json foveation_json(Engine::Impl& I, const XrPlay& play) {
         why = "factoria.json \"xr\": {\"foveation\"} is off";
     else if (!I.renderer || !I.renderer->stereo())
         why = "no picture is drawn in two eyes";
+    else if (play.takes_eye_images())
+        why = "the scene is drawn at the full rate: the system's rasterization rate map is used only to copy the two "
+              "eyes into its textures, which makes no shading cheaper";
     else if (const std::string block = I.renderer->foveation_block(); !block.empty())
         why = block +
               "; a runtime's foveated images (XR_FB_foveation) are not used: the eyes are drawn into the engine's own "
@@ -137,7 +142,9 @@ Json ui_layer_json(Engine::Impl& I) {
 // xr.depthLayer and whether the last picture went to the runtime with its depth (docs/XR.md, "Depth").
 Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
     const std::string& setting = I.project.xr.depthLayer;
-    const bool sent = I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
+    const bool compositor = play.takes_eye_images();
+    const bool sent =
+        compositor ? play.eye_depth_sent() : I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
     Json out = Json::object({{"setting", setting}, {"sent", sent}});
     if (sent) return out;
     std::string why;
@@ -145,9 +152,9 @@ Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
         why = "factoria.json \"xr\": {\"depthLayer\"} is off";
     else if (play.simulated())
         why = "a simulated headset has no compositor to give a depth to";
-    else if (!I.xrGraphics)
+    else if (!I.xrGraphics && !compositor)
         why = "the session takes no images from the engine (xr.info \"images\"), so no depth either";
-    else if (why = I.xrGraphics->depth_block(); why.empty()) {
+    else if (why = compositor ? std::string() : I.xrGraphics->depth_block(); why.empty()) {
         why = I.renderer && I.renderer->stereo() ? I.renderer->depth_why() : "no picture is drawn in two eyes";
         if (why.empty()) why = "no picture with its depth has reached the headset yet";
     }
@@ -207,7 +214,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a "
          "real session {handTracking, eyeGazeProblem, inputProblem, refreshRate and refreshRates (Hz, when the "
          "runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and gpuLevel the "
-         "headset did not take)}. Example: xr.info "
+         "headset did not take)}, and permissions {room, anchors} once the game uses them. Example: xr.info "
          "{}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
@@ -228,7 +235,14 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "
          "web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its "
-         "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). See docs/XR.md.",
+         "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). "
+         "`passthrough` (with a headset on): {available (it can show the real world), on (the eyes' pictures are "
+         "see-through now), method: \"alphaBlend\"|\"additive\"|\"layer\"|\"simulated\", realWorld (the "
+         "simulated one)}. `environmentDepth` {available (it measures the surroundings), on (real things hide virtual "
+         "ones now), handsCanBeLeftOut (XROrigin.realOcclusionHands: false can be followed), size [width, height] of "
+         "what it measures}. `lightEstimation` {available, on; while on: weight "
+         "(0 to 1, how much of the estimate is shown), ambient [r, g, b], direction (to the main light), color}. "
+         "See docs/XR.md and docs/XR_MIXED_REALITY.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");
@@ -311,16 +325,33 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "\"triggerTouch\"...], gesture \"open\"|\"pinch\"|\"fist\"|\"point\" and amount (0 to 1) of a bare "
          "hand, tracked}; false takes a hand away. A path key may have `hands` too: places and amounts move between "
          "keys, buttons and gestures change at them. gaze {rotation} or {lookAt}, false: none (factoria.json \"xr\": "
-         "{\"eyeGaze\": true}). The pose takes effect "
+         "{\"eyeGaze\": true}). realWorld: what the simulated headset has behind the scene in the window "
+         "(XROrigin.background \"passthrough\" and RealSurface; game.screenshot {\"eye\"} keeps the alpha): "
+         "\"pattern\" (default), a colour (\"#406080\"), the project path of a picture, or \"none\": a headset "
+         "that cannot show the real world. room: what the headset knows of the real room (docs/XR_MIXED_REALITY.md, "
+         "\"The room\"): a preset, a .json file of the project with {pieces}, {pieces: [{id, label, position, "
+         "rotation, "
+         "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". anchors: the headset "
+         "corrects the game's anchors: {move: {name: {position, rotation}}, lose: [names], find: [names], "
+         "missing: [names it cannot load]} (game.xr.anchors). depth: how far the real things are, for "
+         "XROrigin.realOcclusion: {meters (all of the picture, 0: not measured), boxes: [{at: [left, top, right, "
+         "bottom] in 0..1 of the picture, meters}], size [width, height] (128), offset [x, y, z] of its cameras from "
+         "the eyes}; false: none. light: what the room is lit with, for XROrigin.lightEstimation: {ambient [r, g, b] "
+         "(linear, 0.2), direction [x, y, z] to the main light (none without it), color [r, g, b], intensity}; false: "
+         "none. permissions {room, anchors}: what the player "
+         "answers: granted (the start), refused, asking or unavailable. The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
             "position":{"type":"array","items":{"type":"number"},"description":"[x, y, z] metres from the origin."},
             "rotation":{"type":"array","items":{"type":"number"},"description":"[pitch, yaw, roll] degrees."},
             "lookAt":{"type":"array","items":{"type":"number"},"description":"A point to look at, from the origin."},
-            "room":{"type":"object","description":"{width, depth} metres of the play area; 0: none."},
+            "room":{"description":"The real room: \"livingRoom\", \"office\", \"hall\", a .json file, \"none\", {pieces}, {set, remove}; {width, depth} is the play area."},
+            "anchors":{"type":"object","description":"{move: {name: {position, rotation}}, lose, find, missing: [names]}."},
+            "permissions":{"type":"object","description":"{room, anchors}: granted (the start), refused, asking or unavailable."},
             "floor":{"type":"boolean","description":"false: the runtime has no floor."},
             "eyeDistance":{"type":"number","description":"Metres between the eyes."},
+            "realWorld":{"type":"string","description":"pattern, a colour, the path of a picture or none."},
             "fov":{"type":"object","description":"{left, right, up, down} degrees of each eye."},
             "size":{"type":"array","items":{"type":"number"},"description":"[width, height] of one eye's image."},
             "refreshRate":{"type":"number","description":"Frames per second of the display."},
@@ -328,6 +359,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "path":{"type":"array","items":{"type":"object"},"description":"[{step, position?, rotation?, hands?}]"},
             "hands":{"type":"object","description":"{left, right} controllers or bare hands."},
             "gaze":{"description":"{rotation} or {lookAt} of the eyes; false: none."},
+            "depth":{"description":"{meters, boxes: [{at, meters}], size, offset} of the measured surroundings; false: none."},
+            "light":{"description":"{ambient, direction, color, intensity} of the room's light; false: none."},
             "controls":{"type":"boolean","description":"The keyboard and mouse move the head."}}})"),
          false, "xr"},
         [&I](const Json& a) {
@@ -360,11 +393,52 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             return session_json(I);
         });
 
+    I.commands.add(
+        {"xr.anchor", "The game's anchors: list them, or create, save, load and remove one.",
+         "The same as game.xr.anchors in a script (docs/XR_MIXED_REALITY.md, \"Anchors\"): an anchor is a place of the "
+         "real room the headset keeps track of, under a name of the game's. `do`: \"list\" (default), \"create\" "
+         "(name, position, rotation), \"save\" (name), \"load\" (name), \"remove\" (name). A request takes effect "
+         "with the next frames: list again to see it. It needs a session (xr.simulate {} in a test). Answers "
+         "{anchors: [{name, state, position, rotation, saved, error, entity}], saved: [names in the save data]}. "
+         "Example: xr.anchor {\"do\": \"create\", \"name\": \"poster\", \"position\": [0, 1.5, -2]}",
+         parse_schema(R"({"type":"object","properties":{
+            "do":{"type":"string","description":"list, create, save, load or remove."},
+            "name":{"type":"string","description":"The anchor's name, 1 to 64 bytes."},
+            "position":{"type":"array","items":{"type":"number"},"description":"create: [x, y, z] in the world."},
+            "rotation":{"type":"array","items":{"type":"number"},"description":"create: [pitch, yaw, roll] degrees."}}})"),
+         false, "xr"},
+        [&I](const Json& a) {
+            const std::vector<std::string> verbs = {"list", "create", "save", "load", "remove"};
+            const std::string verb = a.value("do", std::string("list"));
+            if (std::find(verbs.begin(), verbs.end(), verb) == verbs.end())
+                throw CommandError("invalid_args", "xr.anchor: there is no do '" + verb.substr(0, 40) + "'",
+                                   did_you_mean(verb, verbs));
+            const std::string name = a.value("name", std::string());
+            if (verb != "list" && name.empty())
+                throw CommandError("invalid_args", "xr.anchor: /name is needed to " + verb,
+                                   R"(xr.anchor {"do": ")" + verb + R"(", "name": "poster"})");
+            std::string call;
+            if (verb == "create") {
+                Json pose = Json::object();
+                for (const char* key : {"position", "rotation"})
+                    if (a.contains(key)) pose[key] = a[key];
+                call = "game.xr.anchors.create(" + Json(name).dump() + ", " + pose.dump() + "); ";
+            } else if (verb != "list") {
+                call = "game.xr.anchors." + verb + "(" + Json(name).dump() + "); ";
+            }
+            const auto r = I.scripts.eval(
+                call + "({anchors: game.xr.anchors.list().map((a) => Object.assign({}, a, {entity: a.entity && "
+                       "a.entity.id})), saved: game.xr.anchors.saved()})");
+            if (!r.ok()) throw CommandError("script_error", r.error().message, r.error().hint);
+            return r.value();
+        });
+
     declare_command_capabilities(I.commands, {{"xr.info", capability_sets::reads()},
                                               {"xr.start", capability_sets::changes_state()},
                                               {"xr.stop", capability_sets::changes_state()},
                                               {"xr.recenter", capability_sets::changes_state()},
-                                              {"xr.simulate", capability_sets::changes_state()}});
+                                              {"xr.simulate", capability_sets::changes_state()},
+                                              {"xr.anchor", capability_sets::changes_state()}});
 }
 
 }  // namespace fa

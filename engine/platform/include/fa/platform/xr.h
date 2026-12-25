@@ -29,6 +29,9 @@
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
+#include "fa/platform/anchors.h"
+#include "fa/platform/real_sense.h"
+#include "fa/platform/room.h"
 #include "fa/platform/xr_types.h"  // SessionState, Pose, Tracking
 
 namespace fa::xr {
@@ -73,6 +76,18 @@ struct FrameData {
     std::array<HandState, kHandCount> hands{};  // left, right, at displayTime
     Pose gaze;                                  // SessionOptions::eyeGaze and a headset that has it
     PageLayer layer;                            // of a browser's session (fa/platform/webxr.h)
+    real_depth::Frame depth;                    // Session::set_depth_wanted and a source that measures it
+    real_light::Estimate light;                 // Session::set_light_wanted, likewise
+};
+
+// The pictures of the two eyes and their depth, for a session whose compositor takes them from the engine (visionOS's
+// Compositor Services, Session::takes_eye_images): textures of the graphics layer the engine draws with (an
+// id<MTLTexture> on Metal), valid until the frame is ended.
+struct EyeImages {
+    std::array<const void*, 2> color{};  // display values (sRGB encoded); color[0] null: there is no picture
+    // R32F: window depth 0 (at nearZ) to 1 (at farZ), 1 where nothing opaque was drawn. Null: the depth was not kept.
+    std::array<const void*, 2> depth{};
+    float nearZ = 0, farZ = 0;  // metres
 };
 
 // The room the player marked, centred on the stage origin, in metres.
@@ -102,6 +117,9 @@ struct Info {
     u32 maxEyeWidth = 0, maxEyeHeight = 0;
     std::vector<std::string> blendModes;  // "opaque", "additive", "alphaBlend"
     std::string blendMode;                // the one a session uses
+    // Of a session: how the headset can show the real world, "alphaBlend", "additive" or "layer" (XR_FB_passthrough);
+    // "" when it cannot.
+    std::string passthrough;
 
     bool spacesKnown = false;                  // reference spaces can only be listed by a session
     std::vector<std::string> referenceSpaces;  // "view", "local", "localFloor", "stage"
@@ -111,13 +129,16 @@ struct Info {
 
     // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
     std::array<std::string, kHandCount> profiles;
-    bool handTracking = false;        // the runtime and the headset track bare hands
-    bool eyeGaze = false;             // the eyes are followed (asked for, and granted)
-    std::string eyeGazeProblem;       // asked for and not given: why
-    float refreshRate = 0.0f;         // the display's, 0 when the runtime does not tell
-    std::vector<float> refreshRates;  // the ones the display takes (empty: not told)
-    std::string performanceProblem;   // a refresh rate or level asked for and not given: why
-    std::string inputProblem;         // why the session has no controllers
+    bool handTracking = false;      // the runtime and the headset track bare hands
+    bool environmentDepth = false;  // how far the real surroundings are can be measured (SessionOptions::depth)
+    bool environmentDepthWithoutHands = false;  // ... and the player's hands can be left out of it
+    bool lightEstimation = false;               // the light of the real surroundings can be estimated
+    bool eyeGaze = false;                       // the eyes are followed (asked for, and granted)
+    std::string eyeGazeProblem;                 // asked for and not given: why
+    float refreshRate = 0.0f;                   // the display's, 0 when the runtime does not tell
+    std::vector<float> refreshRates;            // the ones the display takes (empty: not told)
+    std::string performanceProblem;             // a refresh rate or level asked for and not given: why
+    std::string inputProblem;                   // why the session has no controllers
 
     SessionState state = SessionState::Off;  // of the session of this process
     // Of a session whose images reach the headset (its graphics binding says them); empty otherwise.
@@ -144,6 +165,10 @@ struct SessionOptions {
     // Null: a session without images (XR_MND_headless), which only the runtimes that offer it can make.
     std::shared_ptr<GraphicsBinding> graphics;
     bool handTracking = true;  // follow bare hands where the headset can
+    bool room = false;         // the game uses the player's room: a browser is asked for planes and meshes
+    bool anchors = false;      // the game keeps anchors: the headset or browser is asked for them
+    bool depth = false;        // real things hide virtual ones: the headset or browser is asked for their depth
+    bool light = false;        // the light of the real surroundings lights the game: it is asked for likewise
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // What to ask of the headset once the session exists, where its runtime has the extension (docs/XR.md). 0 and ""
     // leave the runtime's choice.
@@ -231,6 +256,39 @@ public:
     void close();  // ends everything now, without waiting for the runtime
     // Waits for the runtime's next frame and begins it. Empty when the session is not running or a frame is open.
     Frame begin_frame();
+    // A session over an operating system's compositor reads the newest poses just before the picture is drawn: waits
+    // until the system wants them and reads them again into `frame.data()`. True when it changed (once per frame);
+    // nothing happens elsewhere, where begin_frame() already gave the poses to draw with.
+    bool latch(Frame& frame);
+    // True when the session shows the eyes' pictures the engine hands it (submit) instead of swapchains or a window.
+    bool takes_eye_images() const;
+    // True when what the player sees of the pictures handed over is said by their depth: where EyeImages::depth has 1
+    // (nothing drawn) the room shows. Without a depth the pictures cover the whole view.
+    bool blends_by_depth() const;
+    // The pictures of the open frame's eyes, before it is ended.
+    void submit(Frame& frame, const EyeImages& images);
+
+    // Whether the frame being drawn shows the real world behind its images (Info::passthrough says how the headset
+    // can): their alpha, premultiplied, then says where. Read when the frame ends.
+    void set_passthrough(bool on);
+
+    // Whether the game wants the player's room (fa/platform/room.h). A headset that can tell it is asked from then on,
+    // which is when a system asks the player for the permission; room() is null until it answers, and where it cannot.
+    void set_room_wanted(bool on);
+    // Whether the frames to come want the depth of the real surroundings (FrameData::depth, where SessionOptions::depth
+    // was set and Info::environmentDepth says it can be had; `hands` false asks for it with the player's hands left out)
+    // and the estimate of their light (FrameData::light, Info::lightEstimation).
+    void set_depth_wanted(bool on, bool hands);
+    void set_light_wanted(bool on);
+    real_room::RoomPtr room() const;
+    // Where the player's permission stands for the room or the anchors. Where the headset asks while the app runs
+    // (Android), the first call asks them. Unavailable: this headset or browser does not have it.
+    Access access(Need need);
+    // Asks the headset for an anchor (fa/platform/anchors.h), in the tracking origin's space. False when this headset
+    // or browser keeps none (or SessionOptions::anchors is off); anchors() then stays null.
+    bool anchor_request(const anchors::Request& request);
+    anchors::SetPtr anchors() const;
+
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
     void haptic(Hand hand, float amplitude, float seconds, float frequency = 0.0f);

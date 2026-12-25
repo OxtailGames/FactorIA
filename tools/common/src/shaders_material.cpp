@@ -955,7 +955,7 @@ Result<std::vector<std::string>> shader_dialects_for(const std::vector<std::stri
             wanted.insert("glsl430");
         else if (p == "macos")
             wanted.insert("metal_macos");
-        else if (p == "ios") {
+        else if (p == "ios" || p == "visionos") {  // visionOS runs the iOS variants of Metal
             wanted.insert("metal_ios");
             wanted.insert("metal_sim");
         } else if (p == "android" || p == "web")

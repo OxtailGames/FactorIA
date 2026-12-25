@@ -3,7 +3,8 @@
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
 camera with the player's head, draws the picture of each eye, reads the controllers, the hands and the eyes and, in a
 game window on Windows or Linux or in an [Android headset](#android-headsets), hands the pictures to the headset. A web
-export does the same in a browser's headset ("On the web"). Everything below has been run only against the simulated
+export does the same in a browser's headset ("On the web"), and a visionOS export over the system's compositor
+([Exporting](EXPORTING.md#apple-vision-pro)). Everything below has been run only against the simulated
 runtime and the fake browser of the engine's tests: never against a real runtime, and not yet verified on a headset.
 
 ## First steps
@@ -121,9 +122,14 @@ runtime has `XR_KHR_composition_layer_depth`:
   drawn once more, and the eyes take two passes.
 - `"off"` sends none.
 
-What that depth does not hold (translucent materials, sprites, particles, text, the sky, the panel, a custom material
+In a mixed immersive space of Apple Vision Pro the room is shown where the depth says nothing was drawn, so there
+`"auto"` draws the depth as `"prepass"` does, and `"off"` leaves the room hidden behind a picture that covers the whole
+view ([EXPORTING.md](EXPORTING.md#apple-vision-pro)).
+
+What that depth does not hold (translucent materials, sprites, particles, text, the sky, a custom material
 that keeps out of the depth prepass) writes none: those pixels carry the depth of the opaque mesh behind them, or of the
-far clip plane where there is none. `xr.info` `depthLayer` says `sent` and, when no depth
+far clip plane where there is none. The `uiDistance` panel drawn into the eyes is the exception: where its items cover
+more than faintly, the depth is that of the panel. `xr.info` `depthLayer` says `sent` and, when no depth
 reaches the headset, `why`; `render.supports` `xrDepthLayer` says whether the backend can. Without the extension in the
 runtime nothing is made or drawn for it.
 
@@ -415,6 +421,11 @@ In a replay no command touches a headset or a runtime: `xr.start` succeeds if th
 did without one, `xr.info` answers `{headset, replay: true, state}`, and `xr.stop`, `xr.recenter` and `xr.simulate`
 change nothing.
 
+## Mixed reality
+
+`XROrigin.background` `"passthrough"` shows the player's surroundings behind the scene, and `RealSurface` opens holes
+onto them or shows the scene's shadows on the real floor: [XR_MIXED_REALITY.md](XR_MIXED_REALITY.md).
+
 ## Is there a headset?
 
 ```bash
@@ -461,16 +472,20 @@ because they name code to load.
 `simulated` means built and tested against the simulated runtime only, `fake browser` against the browser objects the
 tests make. `not run` means built for that system and never run on it. `not built` means it does not exist.
 
-| Function | Windows | Linux | macOS | Android headsets | Web |
-|---|---|---|---|---|---|
-| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | fake browser |
-| Session states, loss and restart | simulated | simulated | simulated | not run | fake browser |
-| Head and eye poses | simulated | simulated | simulated | not run | fake browser |
-| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | fake browser |
-| `xr.simulate` | built | built | built | not run | not run |
-| A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
-| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run |
-| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) |
+| Function | Windows | Linux | macOS | Android headsets | Web | visionOS |
+|---|---|---|---|---|---|---|
+| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | fake browser | not run (always the system's own) |
+| Session states, loss and restart | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| Head and eye poses | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| `xr.simulate` | built | built | built | not run | not run | not run |
+| A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run | not run |
+| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run | not run (compiled for device and simulator) |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) | game controllers not run; hands, gaze and haptics not built |
+
+visionOS is the Apple Vision Pro app of `factoria export --platform visionos`
+([Exporting](EXPORTING.md#apple-vision-pro)): its session is made of the system's compositor, not of an OpenXR runtime.
+It has been compiled and linked, and never run on a device or in a simulator.
 
 ## On the web
 
@@ -495,8 +510,8 @@ launch that it has no headset; otherwise it does what `"auto"` does.
 
 `key` is a key of the project's translations and follows the game's language; `text` shows when there is none.
 `framebufferScale` (0.25 to 2) trades sharpness for speed and `foveation` (0 to 1) takes resolution from the edges of
-each eye where the browser can. `"mode": "ar"` asks for an augmented session; the engine does not yet make the
-background see-through for it.
+each eye where the browser can. `"mode": "ar"` asks for an augmented session, where a scene with
+`XROrigin.background` `"passthrough"` shows the player's surroundings ([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)).
 
 No button appears where there is no headset, and `xr.start` fails saying why:
 

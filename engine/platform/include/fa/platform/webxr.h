@@ -39,6 +39,14 @@ inline constexpr std::size_t kViewsAt = kHeadAt + kPoseSize;
 inline constexpr std::size_t kSourcesAt = kViewsAt + 2 * kViewSize;
 inline constexpr std::size_t kFrameSize = kSourcesAt + kMaxSources * kSourceSize;
 
+// The largest side of the depth picture the page samples for a view.
+inline constexpr int kDepthSide = 160;
+// Page::depth: width and height, then each view's width * height distances.
+inline constexpr std::size_t kDepthSize = 2 + 2 * static_cast<std::size_t>(kDepthSide) * kDepthSide;
+// Page::light: the first spherical harmonic (rgb), the direction towards the main light (xyz), its intensity (rgb) and
+// the orientation of the space those two are in (qx qy qz qw).
+inline constexpr std::size_t kLightSize = 13;
+
 enum class RayMode : u8 { Gaze, TrackedPointer, Screen, TransientPointer };
 
 class Page {
@@ -53,6 +61,30 @@ public:
     virtual std::string status() = 0;
     // Writes the numbers of the frame the browser is giving now; 0 outside one (or when `capacity` is too small).
     virtual std::size_t frame(double* out, std::size_t capacity) = 0;
+    // The room of the frame being given, as JSON ({"pieces": [...]}, fa/platform/room.h), when it changed since the
+    // last call; "" otherwise, and where the browser finds no planes or meshes.
+    virtual std::string room() { return ""; }
+    // Anchors (fa/platform/anchors.h), inside a frame: `asks` is "" or what the game asked since the last call, [{"do":
+    // "create"|"load"|"save"|"remove", "name", "position", "rotation", "id"}] ("id": what the browser called a saved
+    // one). Returns {"anchors": [...]} as anchors::to_json writes it when that changed since the last call, else "".
+    virtual std::string anchors(const std::string& asks) {
+        (void)asks;
+        return "";
+    }
+    // The depth of the real world in the frame being given: width and height, then for each of the two views width *
+    // height distances in metres along the view's forward axis (0: not measured), rows from the top. Returns the numbers
+    // written; 0 where the browser gives the CPU none.
+    virtual std::size_t depth(float* out, std::size_t capacity) {
+        (void)out;
+        (void)capacity;
+        return 0;
+    }
+    // The browser's estimate of the light in the frame being given (kLightSize numbers); 0 where it has none.
+    virtual std::size_t light(double* out, std::size_t capacity) {
+        (void)out;
+        (void)capacity;
+        return 0;
+    }
     virtual void haptic(int hand, double amplitude, double milliseconds) = 0;  // amplitude 0: stops
     virtual void relabel(const std::string& buttonText) = 0;
 };

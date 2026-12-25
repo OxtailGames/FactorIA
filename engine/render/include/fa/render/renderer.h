@@ -42,6 +42,7 @@
 #include "fa/core/math.h"
 #include "fa/platform/app.h"
 #include "fa/platform/hdr_output.h"
+#include "fa/platform/real_sense.h"
 #include "fa/render/gpu_info.h"
 #include "fa/render/graphics_preset.h"
 #include "fa/render/ui_painter.h"
@@ -57,7 +58,8 @@
 
 namespace fa::xr {
 struct PageLayer;  // fa/platform/xr.h
-}
+struct EyeImages;
+}  // namespace fa::xr
 
 namespace fa::gpu {
 struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)
@@ -471,6 +473,28 @@ struct StereoEye {
 // The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
 // prepass), or that prepass drawn for it.
 enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
+
+// What stands for the real world in the window's picture of a stereo frame the player sees through: nothing (black: a
+// headset shows the real one by itself), a test pattern, one colour or a picture (xr.simulate).
+enum class RealWorld { None, Pattern, Color, Picture };
+
+// Seeing the real world through the eyes' pictures (XROrigin.background, RealSurface; docs/XR_MIXED_REALITY.md).
+struct SeeThrough {
+    bool on = false;          // the eyes' alpha says how much they cover of the real world (premultiplied)
+    bool background = false;  // nothing is painted behind the scene: no sky, a transparent clear
+    RealWorld realWorld = RealWorld::None;
+    Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
+    std::string picture;     // RealWorld::Picture, a project texture
+    // What the headset, browser or phone measures of the surroundings (fa/platform/real_sense.h). With a picture in
+    // `depth`, real things hide what the scene draws behind them; its views' poses are from the head, in the head's
+    // axes and in world units.
+    real_depth::Frame depth;
+    float depthScale = 1.0f;  // world units per measured metre (the player's size)
+    // The room's light in place of the scene's own, by lightWeight (0: the scene's). light.toMain is in the world.
+    real_light::Estimate light;
+    float lightWeight = 0.0f;
+};
+
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -500,6 +524,7 @@ struct StereoView {
     // in the head camera's axes; unset, each eye's lens straight ahead.
     int foveation = 0;
     std::optional<Vec3> gaze;
+    SeeThrough seeThrough;
 };
 }  // namespace render
 
@@ -625,6 +650,10 @@ public:
     // A browser's headset (WebGL only): the two eyes of the last frame into the parts of the page layer's framebuffer
     // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
     void present_layer(const xr::PageLayer& layer);
+    // A headset whose compositor takes the eyes from the engine (xr::Session::takes_eye_images; Metal): ends the frame,
+    // which is not presented to a window, and hands out the textures of the last stereo frame's eyes and, when kept,
+    // their depth. After end_frame(), instead of present(). False without two eyes drawn (the frame still ends).
+    bool eye_images(xr::EyeImages& out);
     bool stereo() const;
     // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
     // else why not.

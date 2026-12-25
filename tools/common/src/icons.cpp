@@ -348,6 +348,60 @@ Result<void> write_ios_app_icon(const std::string& xcassetsDir, const Image& ico
 }
 
 // ===========================================================================
+// visionOS
+// ===========================================================================
+
+Result<void> write_visionos_app_icon(const std::filesystem::path& root, const Image& icon, Color background) {
+    if (icon.empty())
+        return make_error("Cannot write the visionOS icon: the icon image is empty",
+                          "Load it with load_icon_image first.");
+    const Json info = Json::object({{"author", "xcode"}, {"version", 1}});
+    // std::filesystem paths all the way: an export folder with accents keeps its name on Windows.
+    const auto write = [](const stdfs::path& file, std::string_view data) -> Result<void> {
+        std::string err;
+        if (!tooling_detail::write_file(file, data, &err)) {
+            const std::u8string name = file.generic_u8string();
+            return make_error("Cannot write '" + std::string(name.begin(), name.end()) + "': " + err,
+                              "Check that the folder is writable.");
+        }
+        return {};
+    };
+    const auto write_json = [&](const stdfs::path& file, const Json& doc) { return write(file, dump_json(doc)); };
+    if (auto r = write_json(root / "Contents.json", Json::object({{"info", info}})); !r.ok()) return r;
+    const stdfs::path stack = root / "AppIcon.solidimagestack";
+    Json layers = Json::array({Json::object({{"filename", "Front.solidimagestacklayer"}}),
+                               Json::object({{"filename", "Back.solidimagestacklayer"}})});
+    if (auto r = write_json(stack / "Contents.json", Json::object({{"info", info}, {"layers", layers}})); !r.ok())
+        return r;
+    background.a = 1.0f;
+    Image back;
+    back.width = back.height = 1024;
+    back.rgba.resize(std::size_t(1024) * 1024 * 4);
+    for (std::size_t i = 0; i < back.rgba.size(); i += 4) {
+        back.rgba[i] = static_cast<std::uint8_t>(std::clamp(background.r, 0.0f, 1.0f) * 255.0f + 0.5f);
+        back.rgba[i + 1] = static_cast<std::uint8_t>(std::clamp(background.g, 0.0f, 1.0f) * 255.0f + 0.5f);
+        back.rgba[i + 2] = static_cast<std::uint8_t>(std::clamp(background.b, 0.0f, 1.0f) * 255.0f + 0.5f);
+        back.rgba[i + 3] = 255;
+    }
+    const std::pair<const char*, std::vector<std::uint8_t>> pictures[] = {{"Front", encode_png(square(icon, 1024))},
+                                                                          {"Back", encode_png_rgb(back)}};
+    for (const auto& [name, png] : pictures) {
+        const stdfs::path layer = stack / (std::string(name) + ".solidimagestacklayer");
+        if (auto r = write_json(layer / "Contents.json", Json::object({{"info", info}})); !r.ok()) return r;
+        const stdfs::path set = layer / "Content.imageset";
+        const std::string file = std::string(name) + ".png";
+        Json image = Json::object({{"filename", file}, {"idiom", "vision"}, {"scale", "2x"}});
+        if (auto r =
+                write_json(set / "Contents.json", Json::object({{"images", Json::array({image})}, {"info", info}}));
+            !r.ok())
+            return r;
+        const std::string_view bytes(reinterpret_cast<const char*>(png.data()), png.size());
+        if (auto r = write(set / file, bytes); !r.ok()) return r;
+    }
+    return {};
+}
+
+// ===========================================================================
 // Linux
 // ===========================================================================
 

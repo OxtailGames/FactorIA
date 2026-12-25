@@ -25,6 +25,9 @@ EdgeInsets mobile_safe_insets() {
 // (UIImpactFeedbackGenerator); a long one is the system vibration, which lasts about half a second. iPads have no motor and
 // do nothing.
 void mobile_vibrate(float seconds) {
+#if TARGET_OS_VISION
+    (void)seconds;  // Apple Vision Pro has no motor and visionOS has no impact feedback
+#else
     if (seconds > 0.3f) {
         AudioServicesPlaySystemSound(kSystemSoundID_Vibrate);
         return;
@@ -35,6 +38,7 @@ void mobile_vibrate(float seconds) {
     UIImpactFeedbackGenerator* generator = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
     [generator prepare];
     [generator impactOccurred];
+#endif
 }
 
 // sokol_app shows the keyboard with a hidden UITextField and delivers what is typed as CHAR events (one UTF-16 unit each:

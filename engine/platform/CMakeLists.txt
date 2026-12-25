@@ -25,6 +25,8 @@ else()
 endif()
 if(APPLE)
     set_source_files_properties(src/sokol_impl_apple.m PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-w")
+    set_source_files_properties(src/xr/eye_copy_apple.mm src/xr/compositor_host_visionos.mm src/app_visionos.mm
+        PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
     set_source_files_properties(src/headless_apple.mm src/gamepad_apple.mm src/mobile_apple.mm src/speech_apple.mm src/http_apple.mm src/websocket_apple.mm src/ime_apple.mm src/display_watchdog_apple.mm src/integrity_apple.mm src/secret_store_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
 endif()
 
@@ -58,10 +60,23 @@ elseif(FA_PLATFORM STREQUAL "ios")
         "-framework MetalKit" "-framework AudioToolbox" "-framework AVFoundation" "-framework Foundation"
         "-framework GameController" "-framework CoreHaptics" "-framework Network"
         "-framework Security")
+    # visionOS builds as iOS with a shell of its own (src/app_visionos.mm): the immersive space's frames and poses.
+    if(FA_VISIONOS)
+        target_link_libraries(fa_platform PUBLIC "-framework CompositorServices" "-framework ARKit")
+    endif()
 elseif(FA_PLATFORM STREQUAL "android")
     target_link_libraries(fa_platform PUBLIC GLESv3 EGL android log aaudio)
 endif()
 fa_add_tests(platform)
+# The copy of the eyes into a compositor's textures (visionOS) is Metal, which a Mac has too.
+if(TARGET fa_test_platform AND FA_PLATFORM STREQUAL "macos")
+    set_source_files_properties(tests/eye_copy_tests_apple.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_sources(fa_test_platform PRIVATE tests/eye_copy_tests_apple.mm)
+    target_include_directories(fa_test_platform PRIVATE ${FA_ROOT}/engine/platform/src)
+    # Again under Metal's validation, which aborts on what a Mac's GPU lets through and a headset's may not.
+    add_test(NAME platform_eye_copy_validated COMMAND fa_test_platform "-tc=eye copy*" WORKING_DIRECTORY ${FA_ROOT})
+    set_property(TEST platform_eye_copy_validated APPEND PROPERTY ENVIRONMENT "MTL_DEBUG_LAYER=1")
+endif()
 # A simulated OpenXR runtime (tests/programs/xr_fake): a shared library and its manifest for the tests of this module and
 # of the runtime's (fa_target_uses_xr_fake). Nothing ships it.
 if(FA_BUILD_TESTS AND FA_PLATFORM MATCHES "^(linux|windows|macos)$")

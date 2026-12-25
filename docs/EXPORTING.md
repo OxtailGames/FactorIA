@@ -5,7 +5,7 @@ function is available to tools as `fa::export_project` (`fa/tooling/export.h`), 
 `project.export`, and in the editor as the **Export Game** item of the menu bar ([From the editor](#from-the-editor)).
 
 ```bash
-factoria export [project] --platform <linux|windows|macos|android|ios|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
+factoria export [project] --platform <linux|windows|macos|android|ios|visionos|web|playable> [--format apk|aab|gradle|appimage|msix|folder] [--out DIR] [--release [--allow-debug-key]]
                 [--player PATH] [--engine-root DIR | --mobile-dir DIR] [--allow-player-mismatch] [--allow-missing-plugins]
                 [--single-file [--single-file-max-mb N]] [--headset quest|pico|androidxr|none] [--server] [--json]
 ```
@@ -19,7 +19,7 @@ player and `game.pak`, plus a zip itch.io takes as an HTML5 game; with `--single
 
 Before anything is written the project is validated: `factoria.json` must exist,
 `name` must be set, `mainScene` must exist and `id` must be a reverse-DNS
-identifier (required for Android and iOS: `com.example.spacedodge`, letters,
+identifier (required for Android, iOS and visionOS: `com.example.spacedodge`, letters,
 digits and underscores, every part starting with a letter; Java keywords such
 as `new` are rejected for Android). Errors name the file, the JSON pointer and
 the fix.
@@ -70,6 +70,45 @@ notice: no `"xr": {"start": ...}`, SDK levels outside the shop's, permissions Me
 for Meta, `INTERNET` with no network host declared, textures shipped uncompressed, no `xr.msaa` (with the settings
 proposed for a headset) and, once built, a Quest APK over 1 GB. The warnings are not the shop's review: read the shop's
 current rules before you submit.
+
+## Apple Vision Pro
+
+`--platform visionos` (also `xros`, `visionpro`) writes the game and `build_visionos.sh`, which configures an Xcode
+project from a FactorIA source checkout with the game inside. It is an export of the command line and of
+`project.export`: the editor's Export window does not list it. There are no prebuilt players: name the checkout with
+`--engine-root` or `FACTORIA_ENGINE_DIR` (a `factoria` built from source finds its own). Building needs a Mac, Xcode with
+the visionOS platform (Xcode > Settings > Components; `factoria setup xcode` says whether it is there) and CMake 3.28 or
+newer. **The visionOS player has been compiled
+and linked, and never run on a device or in a simulator.**
+
+```bash
+./build_visionos.sh                                   # the Xcode project for a device, opened
+./build_visionos.sh --simulator --run                 # build, install and start in the visionOS Simulator
+FA_IOS_DEVELOPMENT_TEAM=<TEAMID> ./build_visionos.sh --run    # on a paired Apple Vision Pro
+```
+
+| The game | The app |
+|---|---|
+| `"xr": {"start": "auto"}` or `"required"` | an immersive space, drawn for each eye; `export.visionos.immersion` `"full"` (default) hides the room, `"mixed"` shows it where the game draws no opaque surface and no screen UI |
+| no `xr`, or `"start": "off"` | a window with the flat game, played with touch (look and pinch) or a game controller |
+
+Signing, the icon, its background colour, the build number, the privacy manifest and `usesNonExemptEncryption` are those
+of `export.ios`. The icon becomes a layered icon: the background colour behind, the icon in front, both cut round by the
+system. `Info.plist` gets a usage text only for what the game uses (the local network, with `network.lan`).
+`xr.foveation` other than `"off"` asks the system for its foveated layer. `export.protect` works as on iOS.
+
+What it does not have yet, each said by the export when the game asks for it:
+
+- In an immersive space the hands, look-and-pinch and the room's surfaces and anchors do not reach the game: it is played
+  with a game controller. The gaze itself is never readable by an app.
+  By default the system also turns a controller's presses into pinches at what the player looks at; the player's window
+  opts out of it, but an immersive space has no view that could, and what happens there has not been tried on a device.
+- In `"mixed"`, what writes no depth (a sky, particles, transparent surfaces over nothing) is not seen over the room.
+  The screen UI is seen where it is in the eyes at all, on the `XROrigin.uiDistance` panel: where an item of the panel
+  covers more than faintly the room is hidden, also behind its half-transparent parts. With
+  `"xr": {"depthLayer": "off"}` there is no depth at all: the picture covers the whole view and the room is never seen.
+- No native plugins (so no ads, purchases or platform services), no `--live`, no `devices.deploy`; a window game has no
+  on-screen keyboard.
 
 ## From an AI: `project.export`
 

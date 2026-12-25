@@ -13,7 +13,7 @@ var FA_XR_JOINTS = (() => {
     return names;
 })();
 
-// Returns the page object {prepare, request, end, status, frame, haptic, relabel}. `env` is everything it touches:
+// Returns the page object {prepare, request, end, status, frame, room, anchors, depth, light, haptic, relabel}. `env` is everything it touches:
 // {nav, win, doc, canvas(), gl(), addFramebuffer(fb) -> name, removeFramebuffer(name), frame(release)}.
 function faWebXr(env) {
     const nav = env['nav'];
@@ -24,6 +24,10 @@ function faWebXr(env) {
     const SOURCE = 4 + 2 * BUTTONS + 1 + 4 + 2 * POSE + FA_XR_JOINTS.length * (POSE + 1);
     const HEAD_AT = 11, VIEWS_AT = HEAD_AT + POSE, SOURCES_AT = VIEWS_AT + 2 * VIEW;
     const SIZE = SOURCES_AT + SOURCES * SOURCE;
+    const MAX_ANCHORS = 64;
+    const MAX_REPLIES = 64;
+    const MAX_PIECES = 256, MAX_OUTLINE = 256, MAX_VERTICES = 65535, MAX_INDICES = 3 * 131072;
+    const DEPTH_SIDE = 160, LIGHT = 13;
 
     const support = {'immersive-vr': 'unknown', 'immersive-ar': 'unknown'};
     let asked = false;
@@ -119,8 +123,16 @@ function faWebXr(env) {
         hide();
         let promise;
         try {
-            promise = nav.xr.requestSession(
-                mine.mode, {'requiredFeatures': mine.required, 'optionalFeatures': mine.optional});
+            const init = {'requiredFeatures': mine.required, 'optionalFeatures': mine.optional};
+            // The engine reads depth on the CPU, so nothing else is asked for: a browser that cannot hand it out that
+            // way starts the session without the feature.
+            if (mine.optional.includes('depth-sensing')) {
+                init['depthSensing'] = {
+                    'usagePreference': ['cpu-optimized'],
+                    'dataFormatPreference': ['luminance-alpha', 'float32']
+                };
+            }
+            promise = nav.xr.requestSession(mine.mode, init);
         } catch (e) {
             promise = Promise.reject(e);
         }
@@ -274,7 +286,7 @@ function faWebXr(env) {
             width = Math.max(...xs) - Math.min(...xs);
             depth = Math.max(...zs) - Math.min(...zs);
         }
-        return JSON.stringify({
+        const told = {
             'secure': secure(), 'api': !!nav.xr, 'policy': allowed(), 'vr': support['immersive-vr'],
             'ar': support['immersive-ar'], 'id': s.id, 'phase': s.phase,
             'visibility': (s.session && s.session.visibilityState) || 'visible',
@@ -283,8 +295,12 @@ function faWebXr(env) {
             'space': s.space || '', 'spaces': s.spaces || [], 'recentred': s.recentred || 0,
             'profiles': s.profiles || ['', ''], 'width': s.width || 0, 'height': s.height || 0,
             'fbWidth': layer ? layer.framebufferWidth : 0, 'fbHeight': layer ? layer.framebufferHeight : 0,
-            'boundsWidth': width, 'boundsDepth': depth
-        });
+            'boundsWidth': width, 'boundsDepth': depth,
+            'features': s.session && s.session.enabledFeatures ? Array.from(s.session.enabledFeatures) : []
+        };
+        const usage = depthUsage(s.session);
+        if (usage) told['depthUsage'] = usage;
+        return JSON.stringify(told);
     }
 
     // {flags, position, orientation} of an XRPose (or XRView with `of` its transform), zeros without one.
@@ -399,6 +415,287 @@ function faWebXr(env) {
         return SIZE;
     }
 
+    // What a browser calls the surfaces and things of the room, against the engine's labels.
+    const LABELS = {
+        'floor': 'floor', 'ceiling': 'ceiling', 'wall': 'wall', 'table': 'table', 'desk': 'table', 'couch': 'seat',
+        'chair': 'seat', 'bed': 'bed', 'shelf': 'storage', 'storage': 'storage', 'door': 'door', 'door frame': 'door',
+        'window': 'window', 'window frame': 'window', 'screen': 'screen', 'lamp': 'lamp', 'plant': 'plant',
+        'wall art': 'art', 'global mesh': 'mesh'
+    };
+
+    // The room of the frame being given, as the engine's JSON ({"pieces": [...]}), when it changed; "" otherwise. Planes
+    // and meshes have no names of their own, so each gets a number the first time it is seen.
+    function room() {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || (!f.detectedPlanes && !f.detectedMeshes)) return '';
+        if (mine.roomAt !== undefined && mine.time - mine.roomAt < 500) return '';
+        mine.roomAt = mine.time;
+        mine.ids = mine.ids || new WeakMap();
+        const found = [];
+        let key = '';
+        const look = (set, mesh) => {
+            for (const thing of set || []) {
+                if (found.length >= MAX_PIECES) break;
+                const at = f.getPose(mesh ? thing.meshSpace : thing.planeSpace, mine.refSpace);
+                if (!at) continue;
+                if (!mine.ids.has(thing)) mine.ids.set(thing, (mesh ? 'mesh-' : 'plane-') + (mine.named = (mine.named || 0) + 1));
+                const p = at.transform.position, q = at.transform.orientation;
+                const piece = {
+                    'id': mine.ids.get(thing),
+                    'label': LABELS[thing.semanticLabel] || (mesh ? 'mesh' : 'unknown'),
+                    'position': [p.x, p.y, p.z],
+                    'orientation': [q.x, q.y, q.z, q.w]
+                };
+                key += piece['id'] + ' ' + thing.lastChangedTime + ' ' +
+                    piece['position'].concat(piece['orientation']).map((n) => Math.round(n * 100)).join(',') + ';';
+                found.push({piece, thing, mesh});
+            }
+        };
+        look(f.detectedPlanes, false);
+        look(f.detectedMeshes, true);
+        if (key === mine.roomKey) return '';
+        mine.roomKey = key;
+        const pieces = [];
+        for (const {piece, thing, mesh} of found) {
+            if (mesh) {
+                const count = thing.vertices.length / 3;
+                if (count < 3 || count > MAX_VERTICES || thing.indices.length > MAX_INDICES) continue;
+                piece['mesh'] = {'vertices': Array.from(thing.vertices), 'indices': Array.from(thing.indices)};
+            } else {
+                const outline = Array.from(thing.polygon || [], (v) => [v.x, v.z]);
+                if (outline.length < 3 || outline.length > MAX_OUTLINE) continue;
+                piece['polygon'] = outline;
+            }
+            pieces.push(piece);
+        }
+        return JSON.stringify({'pieces': pieces});
+    }
+
+    // Whether the session was given a feature the game asked for. A browser that does not list them is tried.
+    const granted = (session, feature) => !session.enabledFeatures || session.enabledFeatures.includes(feature);
+
+    // What a browser forgets when an anchor of the engine goes: the one of this session and the one it kept.
+    function forget(mine, entry, kept) {
+        if (entry && entry.handle && entry.handle.delete) entry.handle.delete();
+        if (kept && mine.session.deletePersistentAnchor) mine.session.deletePersistentAnchor(kept).catch(() => {});
+    }
+
+    // Every request is answered with a number that only grows, on the anchor or, where there is none, as a reply: what
+    // the engine reads then changes even when nothing else did.
+    let lastAnswer = 0;
+    const answer = (entry, what) => { entry.answers[what] = ++lastAnswer; };
+    function reply(mine, said) {
+        said['number'] = ++lastAnswer;
+        if (mine.replies.length >= MAX_REPLIES) mine.replies.shift();
+        mine.replies.push(said);
+    }
+
+    // One thing the game asked. An answer that comes late, for an anchor that was replaced since, is dropped.
+    function askAnchor(mine, f, r) {
+        const name = r['name'], old = mine.anchors.get(name), kept = r['id'] || (old && old.saved) || '';
+        const verb = r['do'];
+        if (verb === 'remove') {
+            forget(mine, old, kept);
+            mine.anchors.delete(name);
+            reply(mine, {'name': name, 'removed': true});
+            return;
+        }
+        const full = !old && mine.anchors.size >= MAX_ANCHORS;
+        if (verb === 'save') {
+            const unseen = 'only a tracked anchor can be saved';
+            if (full) {
+                reply(mine, {'name': name, 'error': unseen});
+                return;
+            }
+            const entry = old || {state: 'failed', p: [0, 0, 0], q: [0, 0, 0, 1], saved: '', error: '', answers: {}};
+            if (!old) mine.anchors.set(name, entry);
+            const refuse = (why) => { entry.error = why; answer(entry, 'failed'); };
+            if (entry.state !== 'tracked' || !entry.handle || !entry.handle.requestPersistentHandle) {
+                refuse(entry.state === 'tracked' ? 'this browser cannot keep anchors for later' : unseen);
+                return;
+            }
+            entry.handle.requestPersistentHandle().then(
+                (uuid) => {
+                    if (mine.anchors.get(name) !== entry) {
+                        forget(mine, null, String(uuid));
+                        return;
+                    }
+                    entry.saved = String(uuid);
+                    entry.error = '';
+                    answer(entry, 'saved');
+                    if (kept && kept !== entry.saved) forget(mine, null, kept);
+                },
+                (e) => refuse('the browser did not keep the anchor: ' + text(e)));
+            return;
+        }
+        if (full) {
+            reply(mine, {'name': name,
+                'error': 'there are already ' + MAX_ANCHORS + ' anchors: remove one (game.xr.anchors.remove)'});
+            return;
+        }
+        if (old) forget(mine, old, '');
+        const entry = {
+            state: 'pending', p: r['position'], q: r['rotation'], saved: verb === 'load' ? r['id'] : '', error: '',
+            answers: {},
+        };
+        mine.anchors.set(name, entry);
+        const fail = (state, why) => {
+            entry.state = state;
+            entry.error = why;
+            entry.saved = '';
+            answer(entry, state);  // 'failed' or 'notFound'
+        };
+        const can = verb === 'load' ? !!mine.session.restorePersistentAnchor : !!f.createAnchor;
+        if (!can || !granted(mine.session, 'anchors')) {
+            fail('failed', verb === 'load' ? 'this browser cannot load anchors' : 'this browser cannot make anchors');
+            return;
+        }
+        let promise;
+        try {
+            if (verb === 'load') {
+                promise = mine.session.restorePersistentAnchor(r['id']);
+            } else {
+                const p = r['position'], q = r['rotation'];
+                promise = f.createAnchor(new win.XRRigidTransform(
+                    {'x': p[0], 'y': p[1], 'z': p[2]}, {'x': q[0], 'y': q[1], 'z': q[2], 'w': q[3]}), mine.refSpace);
+            }
+        } catch (e) {
+            promise = Promise.reject(e);
+        }
+        promise.then(
+            (handle) => {
+                if (mine.anchors.get(name) === entry) entry.handle = handle;
+                else if (handle && handle.delete) handle.delete();
+            },
+            (e) => {
+                if (verb === 'load') fail('notFound', '');
+                else fail('failed', 'the browser did not make the anchor: ' + text(e));
+            });
+    }
+
+    // Inside a frame: does what `asks` (JSON, "" for nothing) says, and tells the anchors when they are not as last
+    // told: {"anchors": [...], "replies"?: [...]}, else "".
+    function anchors(asks) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running') return '';
+        mine.anchors = mine.anchors || new Map();
+        mine.replies = mine.replies || [];
+        if (asks) for (const r of JSON.parse(asks)) askAnchor(mine, f, r);
+        const round = (n) => Math.round(n * 10000) / 10000;
+        const list = [];
+        for (const [name, a] of mine.anchors) {
+            if (a.handle) {
+                const seen = f.trackedAnchors && f.trackedAnchors.has(a.handle);
+                const at = seen ? f.getPose(a.handle.anchorSpace, mine.refSpace) : null;
+                if (at) {
+                    const p = at.transform.position, q = at.transform.orientation;
+                    a.p = [round(p.x), round(p.y), round(p.z)];
+                    a.q = [round(q.x), round(q.y), round(q.z), round(q.w)];
+                    if (a.state !== 'tracked' && a.state !== 'lost') answer(a, 'found');
+                    a.state = 'tracked';
+                } else if (a.state === 'tracked') {
+                    a.state = 'lost';
+                }
+            }
+            const told = {'name': name, 'state': a.state, 'position': a.p, 'rotation': a.q};
+            if (a.saved && a.state !== 'pending') told['saved'] = a.saved;
+            if (a.error) told['error'] = a.error;
+            if (Object.keys(a.answers).length) told['answers'] = a.answers;
+            list.push(told);
+        }
+        const all = {'anchors': list};
+        if (mine.replies.length) all['replies'] = mine.replies;
+        const json = JSON.stringify(all);
+        if (json === (mine.anchorsSaid || '{"anchors":[]}')) return '';
+        mine.anchorsSaid = json;
+        return json;
+    }
+
+    // How the session hands out depth ('cpu-optimized' or 'gpu-optimized'); '' without one. Reading depthUsage of a
+    // session that has no depth sensing (every VR session) throws InvalidStateError.
+    function depthUsage(session) {
+        try {
+            return (session && session.depthUsage) || '';
+        } catch (e) {
+            return '';
+        }
+    }
+
+    // The depth of the frame being given, into `out` (a Float32Array): width, height, then each view's distances in
+    // metres along the view, rows from the top (0: not measured). Sampled from the browser's picture, whatever its size
+    // and orientation (getDepthInMeters takes a place of the view). Returns the numbers written.
+    function depth(out) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || !f.getDepthInformation) return 0;
+        if (!granted(mine.session, 'depth-sensing') || depthUsage(mine.session) === 'gpu-optimized') return 0;
+        const viewer = f.getViewerPose(mine.refSpace);
+        if (!viewer) return 0;
+        const seen = [null, null];
+        try {
+            for (const view of viewer.views) {
+                const info = f.getDepthInformation(view);
+                if (info) seen[view.eye === 'right' ? 1 : 0] = info;
+            }
+            const first = seen[0] || seen[1];  // one view: both eyes have it
+            if (!first) return 0;
+            const width = Math.min(first.width | 0, DEPTH_SIDE), height = Math.min(first.height | 0, DEPTH_SIDE);
+            if (width < 1 || height < 1 || out.length < 2 + 2 * width * height) return 0;
+            out[0] = width;
+            out[1] = height;
+            let at = 2;
+            for (let eye = 0; eye < 2; eye++) {
+                const info = seen[eye] || first;
+                if (eye === 1 && !(seen[0] && seen[1])) {  // one picture: read once, both eyes have it
+                    out.copyWithin(at, 2, at);
+                    return at + width * height;
+                }
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++)
+                        out[at++] = +info.getDepthInMeters((x + 0.5) / width, (y + 0.5) / height) || 0;
+                }
+            }
+            return at;
+        } catch (e) {
+            return 0;  // no picture in this frame
+        }
+    }
+
+    // The light estimate of the frame being given, into `out`: the first spherical harmonic, the direction and
+    // intensity of the main light, and the orientation of the probe's space. The probe is asked for the first time.
+    function light(out) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || !f.getLightEstimate || out.length < LIGHT) return 0;
+        if (mine.probe === undefined) {
+            mine.probe = null;
+            if (mine.session.requestLightProbe && granted(mine.session, 'light-estimation')) {
+                mine.session.requestLightProbe().then((probe) => { mine.probe = probe; }, () => {});
+            }
+        }
+        if (!mine.probe) return 0;
+        let found;
+        try {
+            found = f.getLightEstimate(mine.probe);
+        } catch (e) {
+            return 0;
+        }
+        const sh = found && found.sphericalHarmonicsCoefficients;
+        if (!sh || sh.length < 3) return 0;
+        const to = found.primaryLightDirection, strength = found.primaryLightIntensity;
+        const at = mine.probe.probeSpace ? f.getPose(mine.probe.probeSpace, mine.refSpace) : null;
+        const q = at ? at.transform.orientation : null;
+        out.set([
+            sh[0], sh[1], sh[2],
+            to ? to.x : 0, to ? to.y : 0, to ? to.z : 0,
+            strength ? strength.x : 0, strength ? strength.y : 0, strength ? strength.z : 0,
+            q ? q.x : 0, q ? q.y : 0, q ? q.z : 0, q ? q.w : 1
+        ]);
+        return LIGHT;
+    }
+
     function haptic(hand, amplitude, ms) {
         const session = now.session;
         if (!session) return;
@@ -440,6 +737,6 @@ function faWebXr(env) {
     ask();
     return {
         'prepare': prepare, 'request': request, 'end': stop, 'status': status, 'frame': frame, 'haptic': haptic,
-        'relabel': relabel
+        'relabel': relabel, 'room': room, 'anchors': anchors, 'depth': depth, 'light': light
     };
 }

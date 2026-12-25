@@ -67,6 +67,22 @@
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
         },
+        "room": {
+          "type": "boolean",
+          "description": "Default false. The game uses the player's room (the RealRoom component): a headset is asked for its planes and a browser for plane and mesh detection, and the system may ask the player. The room stays on the device."
+        },
+        "anchors": {
+          "type": "boolean",
+          "description": "Default false. The game keeps anchors (game.xr.anchors): a headset or browser is asked for them, and the system may ask the player. Without it only xr.simulate keeps anchors."
+        },
+        "depth": {
+          "type": "boolean",
+          "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Default false. The light of the player's room lights the scene in mixed reality (XROrigin.lightEstimation): a browser is asked for its estimate. Without it only xr.simulate gives one."
+        },
         "stereo": {
           "type": "string",
           "enum": [
@@ -2631,7 +2647,7 @@
                     "vr",
                     "ar"
                   ],
-                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session. The background is not see-through yet: the game still covers it."
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session, where XROrigin.background \"passthrough\" shows the player's surroundings (docs/XR_MIXED_REALITY.md)."
                 },
                 "button": {
                   "type": "object",
@@ -3051,6 +3067,21 @@
                   }
                 }
               }
+            }
+          }
+        },
+        "visionos": {
+          "type": "object",
+          "description": "Apple Vision Pro export (factoria export --platform visionos), edited here in factoria.json. The export also takes export.ios's iconBackground, teamId, buildNumber, usesNonExemptEncryption and privacy. See docs/EXPORTING.md, \"Apple Vision Pro\".",
+          "properties": {
+            "immersion": {
+              "type": "string",
+              "enum": [
+                "full",
+                "mixed"
+              ],
+              "default": "full",
+              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws no opaque surface and no screen UI; with xr.depthLayer \"off\" the picture covers the whole view and the room is never seen."
             }
           }
         }

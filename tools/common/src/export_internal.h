@@ -526,8 +526,15 @@ struct HeadsetManifest {
     std::string activityAttributes;        // on each activity
     std::string launchCategories;          // in the launcher's intent filter
 };
-// `headset` is "quest", "pico" or "androidxr"; `eyeGaze` is xr.eyeGaze of factoria.json. "" answers nothing.
-HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze);
+// What of factoria.json's `xr` changes the manifest: each is a setting the game turns on.
+struct HeadsetUses {
+    bool eyeGaze = false;  // xr.eyeGaze
+    bool room = false;     // xr.room: the player's room is read
+    bool anchors = false;  // xr.anchors: anchors are kept
+    bool depth = false;    // xr.depth: the depth of the surroundings is measured
+};
+// `headset` is "quest", "pico" or "androidxr". "" answers nothing.
+HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& uses);
 
 struct HeadsetSdk {
     int minSdk = 0, targetSdk = 0;
@@ -584,6 +591,18 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report);
 
+// export.ios.privacy plus what the engine adds for this game (analytics), with a next step that says so: the privacy
+// manifest of the iOS and the visionOS app.
+IosPrivacySettings app_privacy_settings(const Project& p, ExportReport& report);
+
+// ---- visionos (export_visionos.cpp) ------------------------------------------------------------------
+
+// The game, build_visionos.sh and what the app needs next to it. `setup` is an engine checkout (there are no prebuilt
+// visionOS players); `icon` empty = no icon.
+Result<void> export_visionos(const ExportOptions& o, const Project& p, const MobileSetup& setup,
+                             const stdfs::path& outRoot, const std::vector<std::string>& files, const Image& icon,
+                             ExportReport& report);
+
 // export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go
 // to the build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the
 // pack key is hidden behind the mask as in the finished app, the signing seed is never in it), written to
@@ -607,7 +626,7 @@ Result<void> check_ios_player_slot(const std::filesystem::path& dir, const std::
 // assets/hero.png.ktx2: the engine loads such a twin in place of the original), add files or drop them.
 struct ExportAssets {
     Project& project;
-    const std::string& platform;      // linux | windows | macos | android | ios | web
+    const std::string& platform;      // linux | windows | macos | android | ios | visionos | web
     std::vector<std::string>& files;  // shipped project-relative paths (sorted again after the steps)
     stdfs::path cacheDir;       // <project>/.factoria/export-cache/<platform>: converted files, kept between exports
     Json manifest;              // the assets.json that ships: import settings, no provenance; steps may add to it
@@ -615,7 +634,7 @@ struct ExportAssets {
     const SetupContext& setup;  // how sokol-shdc is found and started (convert_shaders)
     bool vulkan =
         false;  // ExportOptions::vulkan: convert_shaders adds the spirv_vk twin where the platform can run Vulkan
-    bool mobile() const { return platform == "android" || platform == "ios"; }
+    bool mobile() const { return platform == "android" || platform == "ios" || platform == "visionos"; }
     // Devices whose GPUs may sample only 2048 px on a side (GLES3 phones, and browsers, which run on them too): atlas pages stay
     // that small. The web otherwise ships PNGs like the desktop: WebGL2 guarantees no compressed texture format.
     bool small_textures() const { return mobile() || platform == "web"; }

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,7 @@ struct FakeBinding final : xr::GraphicsBinding {
     bool release = true;  // false: a frame whose images were never drawn gives no layer
     bool failCreation = false;
     int ended = 0, layerCalls = 0;
+    bool blendAlpha = false;  // of the last frame's layers
 
     std::string_view extension() const override { return fa_xr_fake::kGraphicsExtension; }
     Result<void> requirements(xr::Runtime& rt, openxr::XrSystemId system) override {
@@ -105,6 +107,7 @@ struct FakeBinding final : xr::GraphicsBinding {
     }
     void layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
         ++layerCalls;
+        blendAlpha = frame.blendAlpha;
         if (!release) return;
         views.assign(frame.views.size(), openxr::XrCompositionLayerProjectionView{});
         for (std::size_t i = 0; i < views.size(); ++i) {
@@ -125,6 +128,33 @@ struct FakeBinding final : xr::GraphicsBinding {
     void session_ending(xr::Runtime&) override {
         ++ended;
         swapchains.clear();
+    }
+
+    // The depth of the surroundings: the runtime's images, each with a number of this test's own to be sampled by.
+    bool readsDepth = true, depthHeld = false;
+    int depthWidth = 0, depthHeight = 0;
+    bool reads_depth() const override { return readsDepth; }
+    std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width,
+                                                      int height) override {
+        std::uint32_t count = 0;
+        REQUIRE(openxr::succeeded(enumerate(0, &count, nullptr)));
+        std::vector<fa_xr_fake::SwapchainImageFake> images(count);
+        REQUIRE(openxr::succeeded(
+            enumerate(count, &count, reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()))));
+        std::vector<real_depth::NativeImage> out(count);
+        for (std::uint32_t i = 0; i < count; ++i) out[i].sample = images[i].image + 1000;
+        depthHeld = true;
+        depthWidth = width;
+        depthHeight = height;
+        return out;
+    }
+    void depth_closing() override { depthHeld = false; }
+    // The lock of the queue the runtime may use, and how often the session took it.
+    std::mutex queue;
+    int queueLocks = 0;
+    std::unique_lock<std::mutex> queue_lock() override {
+        ++queueLocks;
+        return std::unique_lock<std::mutex>(queue);
     }
 };
 
@@ -826,6 +856,550 @@ TEST_CASE("xr probe: what is installed, closed again before it returns") {
 TEST_CASE("xr session: names of the states") {
     CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
     CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
+}
+
+TEST_CASE("xr session: how far the real surroundings are, where the headset measures it") {
+    Fake fake;
+    fake.runtime.extension("XR_META_environment_depth", 1);
+    fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+    const auto binding = std::make_shared<FakeBinding>();
+    xr::SessionOptions options = fake.options();
+    options.graphics = binding;
+    options.depth = true;
+    xr::Session session;
+    // Frames asking for the depth (or not); the picture of the last one.
+    const auto frames = [&](bool wanted, bool hands = true, int count = 2) {
+        real_depth::Frame last;
+        for (int i = 0; i < count; ++i) {
+            session.set_depth_wanted(wanted, hands);
+            session.poll();
+            xr::Frame frame = session.begin_frame();
+            binding->draw();
+            last = frame.data().depth;
+            CHECK(frame.end().ok());
+        }
+        return last;
+    };
+    SUBCASE("nothing is made before a game wants it, then a picture each frame, and it stops with the game") {
+        fake.start(session, options);
+        CHECK(session.info().environmentDepth);
+        CHECK(session.info().environmentDepthWithoutHands);
+        CHECK_FALSE(frames(false).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+        const real_depth::Frame one = frames(true);
+        REQUIRE(one.picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(binding->depthWidth == 64);
+        CHECK(binding->depthHeight == 64);
+        CHECK(one.picture->width == 64);
+        CHECK(one.picture->meters.empty());
+        CHECK(one.picture->image.sample >= 1200);
+        CHECK(one.picture->nearZ == doctest::Approx(0.1f));
+        CHECK(one.picture->farZ == 0.0f);  // the runtime's +infinity: a shader cannot do sums with that
+        CHECK(one.views[1].pose.position.x == doctest::Approx(0.03f));
+        CHECK(one.views[1].right == doctest::Approx(1.0f));
+        CHECK(one.views[1].down == doctest::Approx(-0.8f));
+        const real_depth::Frame two = frames(true, true, 1);
+        REQUIRE(two.picture);
+        CHECK(two.picture->serial > one.picture->serial);
+        CHECK(two.picture->image.sample != one.picture->image.sample);  // the runtime's next image
+        const int acquired = fake.runtime.calls("xrAcquireEnvironmentDepthImageMETA");
+        CHECK_FALSE(frames(false).picture);
+        CHECK(fake.runtime.calls("xrStopEnvironmentDepthProviderMETA") == 1);
+        CHECK(fake.runtime.calls("xrAcquireEnvironmentDepthImageMETA") == acquired);
+        CHECK(frames(true).picture);
+        CHECK(fake.runtime.calls("xrStartEnvironmentDepthProviderMETA") == 2);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 0);
+        session.close();
+        CHECK_FALSE(binding->depthHeld);
+        const std::string history = fake.runtime.history();
+        CHECK(history.find("depth images destroyed\n") < history.find("depth provider destroyed\n"));
+    }
+    SUBCASE("an image is acquired under the queue's lock, as the eyes' are") {
+        fake.start(session, options);
+        frames(true);
+        int before = binding->queueLocks;
+        frames(false, true, 1);
+        const int without = binding->queueLocks - before;
+        before = binding->queueLocks;
+        CHECK(frames(true, true, 1).picture);
+        CHECK(binding->queueLocks - before == without + 1);
+    }
+    SUBCASE("views no picture can be looked up in give none") {
+        fake.runtime.set("depthNoWidth", 1);
+        fake.start(session, options);
+        CHECK_FALSE(frames(true).picture);
+        fake.runtime.set("depthNoWidth", 0);
+        CHECK(frames(true).picture);
+    }
+    SUBCASE("the hands are left out on request, where the headset can") {
+        fake.start(session, options);
+        frames(true, false);
+        frames(true, false);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 1);
+        CHECK(std::string(fake.runtime.history()).find("depth leaves the hands out\n") != std::string::npos);
+        frames(true, true);
+        CHECK(std::string(fake.runtime.history()).find("depth keeps the hands\n") != std::string::npos);
+        session.close();
+        fake.runtime.set("depthHands", 0);
+        fake.start(session, options);
+        CHECK(session.info().environmentDepth);
+        CHECK_FALSE(session.info().environmentDepthWithoutHands);
+        CHECK(frames(true, false).picture);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 2);
+    }
+    SUBCASE("nothing to hand out yet is no failure") {
+        fake.runtime.set("depthNotAvailable", 1);
+        fake.start(session, options);
+        CHECK_FALSE(frames(true).picture);
+        fake.runtime.set("depthNotAvailable", 0);
+        CHECK(frames(true).picture);
+    }
+    SUBCASE("a runtime that refuses turns it off, and the frames go on") {
+        fake.start(session, options);
+        REQUIRE(frames(true).picture);
+        fake.runtime.fail("xrAcquireEnvironmentDepthImageMETA", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1);
+        CHECK_FALSE(frames(true, true, 1).picture);
+        CHECK_FALSE(binding->depthHeld);
+        CHECK_FALSE(session.info().environmentDepth);  // and no longer offered
+        CHECK_FALSE(session.info().environmentDepthWithoutHands);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(session.state() == SessionState::Focused);
+    }
+    SUBCASE("a headset that does not measure, or a graphics API that cannot read it, says so") {
+        SUBCASE("the headset") { fake.runtime.set("depth", 0); }
+        SUBCASE("the graphics API") { binding->readsDepth = false; }
+        fake.start(session, options);
+        CHECK_FALSE(session.info().environmentDepth);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+    }
+    SUBCASE("a project that does not ask for it does not get the extension") {
+        options.depth = false;
+        fake.start(session, options);
+        CHECK_FALSE(session.info().environmentDepth);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+    }
+}
+
+TEST_CASE("xr session: showing the real world by a blend mode, else by the passthrough layer") {
+    Fake fake;
+    xr::SessionOptions options = fake.options();
+    xr::Session session;
+    std::shared_ptr<FakeBinding> binding;  // with one, the frames have images, as a game that draws
+    const auto frames = [&](bool see) {
+        session.set_passthrough(see);
+        for (int i = 0; i < 2; ++i) {
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            if (binding) binding->draw();
+            REQUIRE(frame.end().ok());
+        }
+    };
+    SUBCASE("a headset with alpha blending takes it, only for the frames that show the room") {
+        fake.runtime.set("alpha", 1);
+        fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+        binding = std::make_shared<FakeBinding>();
+        options.graphics = binding;
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "alphaBlend");
+        for (const bool see : {false, true}) {
+            session.set_passthrough(see);
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            binding->draw();
+            REQUIRE(frame.end().ok());
+            CHECK(binding->blendAlpha == see);
+            CHECK(fake.runtime.calls("seeThroughFrame3") == (see ? 1 : 0));
+        }
+        session.close();
+    }
+    SUBCASE("a headset of clear glasses adds") {
+        fake.runtime.set("additive", 1);
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "additive");
+    }
+    SUBCASE("without one, the layer of XR_FB_passthrough goes under the game's while it is asked for") {
+        fake.runtime.extension("XR_FB_passthrough", 1);
+        fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+        binding = std::make_shared<FakeBinding>();
+        options.graphics = binding;
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "layer");
+        frames(false);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 0);
+        frames(true);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 1);
+        CHECK(fake.runtime.calls("passthroughUnder") == 2);
+        frames(false);
+        CHECK(fake.runtime.calls("xrPassthroughPauseFB") == 1);
+        session.close();
+        CHECK(std::string(fake.runtime.history()).find("passthrough destroyed\n") != std::string::npos);
+    }
+    SUBCASE("the extension in a headset with no cameras to show is not a way to see through") {
+        fake.runtime.set("passthroughCameras", 0);
+        fake.runtime.extension("XR_FB_passthrough", 1);
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough.empty());
+        frames(true);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 0);
+        CHECK(fake.runtime.calls("passthroughUnder") == 0);
+    }
+    SUBCASE("a headset that cannot see through says so, and nothing changes") {
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough.empty());
+        frames(true);
+        CHECK(fake.runtime.calls("passthroughUnder") == 0);
+    }
+}
+
+TEST_CASE("xr session: anchors as XR_FB_spatial_entity keeps them") {
+    Fake fake;
+    fake.runtime.extension("XR_FB_spatial_entity", 1);
+    fake.runtime.extension("XR_FB_spatial_entity_storage", 1);
+    fake.runtime.extension("XR_FB_spatial_entity_query", 1);
+    xr::SessionOptions options = fake.options();
+    options.anchors = true;
+    xr::Session session;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            session.poll();
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            REQUIRE(frame.end().ok());
+        }
+    };
+    using Kind = anchors::Request::Kind;
+    using State = anchors::State;
+    const auto ask = [&](Kind kind, const char* name, const std::string& id = {}) {
+        anchors::Request r;
+        r.kind = kind;
+        r.name = name;
+        r.position = {0.25f, 1.0f, -0.5f};
+        r.id = id;
+        return session.anchor_request(r);
+    };
+    const auto of = [&](const char* name) {
+        const anchors::SetPtr set = session.anchors();
+        const anchors::Anchor* a = set ? set->find(name) : nullptr;
+        REQUIRE(a);
+        return *a;
+    };
+
+    SUBCASE("made, saved, found by its id in another session, and removed") {
+        fake.start(session, options);
+        frames(1);
+        CHECK(!session.anchors());  // nothing was asked of the headset
+        CHECK(fake.runtime.calls("xrCreateSpatialAnchorFB") == 0);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(near(of("door").position, {0.25f, 1.0f, -0.5f}));
+        CHECK(of("door").saved.empty());
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        CHECK(id.size() == 32);
+        CHECK(of("door").error.empty());
+        fake.runtime.set("anchorShift", 10);  // the tracking corrected itself
+        frames(1);
+        CHECK(near(of("door").position, {0.35f, 1.0f, -0.5f}));
+        fake.runtime.set("anchorsUnseen", 1);
+        frames(1);
+        CHECK(of("door").state == State::Lost);
+        CHECK(near(of("door").position, {0.35f, 1.0f, -0.5f}));  // where it was last seen
+        fake.runtime.set("anchorsUnseen", 0);
+        fake.runtime.set("anchorShift", 0);
+        session.close();
+
+        fake.start(session, options);
+        frames(1);
+        CHECK(!session.anchors());
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(of("door").saved == id);
+        CHECK(near(of("door").position, {0.25f, 1.0f, -0.5f}));
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(session.anchors()->anchors.empty());
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("an anchor that is not loaded is erased through a query, and a bad id is not found") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        session.close();
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", "not an id"));
+        frames(2);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("every request is answered, with the events the simulated headset gives") {
+        fake.start(session, options);
+        frames(1);
+        anchors::SetPtr last;
+        const auto after = [&](Kind kind, const char* name, const std::string& id = {}) {
+            REQUIRE(ask(kind, name, id));
+            frames(4);
+            constexpr const char* kKinds[] = {"found", "lost", "saved", "notFound", "failed", "removed"};
+            std::string out;
+            for (const anchors::Change& c : anchors::changes(last, session.anchors())) {
+                if (!out.empty()) out += ", ";
+                out += std::string(kKinds[static_cast<std::size_t>(c.kind)]) + " " + c.name;
+            }
+            last = session.anchors();
+            return out;
+        };
+        CHECK(after(Kind::Create, "door") == "found door");
+        CHECK(after(Kind::Create, "door") == "found door");
+        CHECK(after(Kind::Save, "door") == "saved door");
+        CHECK(after(Kind::Save, "door") == "saved door");
+        const std::string id = of("door").saved;
+        CHECK(after(Kind::Load, "door", id) == "found door");
+        CHECK(after(Kind::Load, "lamp", std::string(32, '0')) == "notFound lamp");
+        CHECK(after(Kind::Load, "lamp", std::string(32, '0')) == "notFound lamp");
+        CHECK(after(Kind::Save, "lamp") == "failed lamp");
+        CHECK(after(Kind::Save, "lamp") == "failed lamp");
+        CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+        CHECK(after(Kind::Remove, "nothing") == "removed nothing");
+        CHECK(after(Kind::Remove, "lamp") == "removed lamp");
+        for (std::size_t i = 1; i < anchors::kMaxAnchors; ++i) REQUIRE(ask(Kind::Create, std::to_string(i).c_str()));
+        frames(3);
+        last = session.anchors();
+        REQUIRE(last->anchors.size() == anchors::kMaxAnchors);
+        CHECK(after(Kind::Create, "more") == "failed more");
+        CHECK(contains(last->replies.back().error, "already 64 anchors"));
+        CHECK(after(Kind::Load, "more", id) == "failed more");
+        CHECK(after(Kind::Save, "more") == "failed more");
+        CHECK(last->anchors.size() == anchors::kMaxAnchors);
+        session.close();
+    }
+    SUBCASE("a saved anchor loaded in this session is erased once it is storable") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        const std::string id = of("door").saved;
+        session.close();
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        REQUIRE(of("door").state == State::Tracked);
+        REQUIRE(ask(Kind::Remove, "door", id));
+        frames(4);
+        CHECK(fake.runtime.calls("xrEraseSpaceFB") == 1);
+        REQUIRE(ask(Kind::Load, "door", id));
+        frames(4);
+        CHECK(of("door").state == State::NotFound);
+        session.close();
+    }
+    SUBCASE("a query the headset fails is a failure, not an anchor that is not there") {
+        fake.start(session, options);
+        frames(1);
+        fake.runtime.set("anchorQueryFails", 1);
+        REQUIRE(ask(Kind::Load, "door", std::string(32, '0')));
+        frames(4);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "xrQuerySpacesFB"));
+        session.close();
+    }
+    SUBCASE("a runtime that refuses says so on the anchor") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(1);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "only a tracked anchor"));
+        fake.runtime.set("anchorRefused", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        CHECK(of("door").state == State::Failed);
+        CHECK(contains(of("door").error, "xrCreateSpatialAnchorFB"));
+        fake.runtime.set("anchorRefused", 0);
+        fake.runtime.set("anchorSaveRefused", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        REQUIRE(ask(Kind::Save, "door"));
+        frames(4);
+        CHECK(of("door").state == State::Tracked);
+        CHECK(of("door").saved.empty());
+        CHECK(contains(of("door").error, "xrSaveSpaceFB"));
+        session.close();
+    }
+    SUBCASE("a place that is no number is not taken, and an answer for a replaced anchor is dropped") {
+        fake.start(session, options);
+        frames(1);
+        fake.runtime.set("badAnchor", 1);
+        REQUIRE(ask(Kind::Create, "door"));
+        REQUIRE(ask(Kind::Create, "door"));  // the first one's answer finds another anchor there
+        frames(3);
+        CHECK(of("door").state == State::Pending);
+        CHECK(fake.runtime.calls("xrCreateSpatialAnchorFB") == 2);
+        session.close();
+    }
+    SUBCASE("a session lost with anchors leaves no handle behind") {
+        fake.start(session, options);
+        frames(1);
+        REQUIRE(ask(Kind::Create, "door"));
+        frames(3);
+        fake.runtime.act("lossPending", 0);
+        session.poll();
+        session.close();
+    }
+    SUBCASE("a headset that keeps no anchors refuses the request") {
+        fake.runtime.set("anchors", 0);
+        fake.start(session, options);
+        frames(1);
+        CHECK(!ask(Kind::Create, "door"));
+        CHECK(!session.anchors());
+        session.close();
+    }
+    SUBCASE("a game without the setting never asks") {
+        options.anchors = false;
+        fake.start(session, options);
+        frames(1);
+        CHECK(!ask(Kind::Create, "door"));
+        session.close();
+    }
+}
+
+TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
+    Fake fake;
+    fake.runtime.extension("XR_EXT_plane_detection", 1);
+    xr::Session session;
+    const auto frames = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            REQUIRE(frame.end().ok());
+        }
+    };
+    SUBCASE("asked only when wanted, then about once a second, and forgotten when not wanted any more") {
+        fake.start(session);
+        frames(3);
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 0);  // nothing asks the player
+        CHECK(!session.room());
+        session.set_room_wanted(true);
+        frames(4);  // asked, pending, done
+        const real_room::RoomPtr first = session.room();
+        REQUIRE(first);
+        REQUIRE(first->pieces.size() == 3);
+        const real_room::Piece* floor = first->find("plane-1");
+        const real_room::Piece* table = first->find("plane-2");
+        const real_room::Piece* wall = first->find("plane-3");
+        REQUIRE((floor && table && wall));
+        CHECK(floor->label == real_room::Label::Floor);
+        CHECK(table->label == real_room::Label::Table);
+        CHECK(wall->label == real_room::Label::Wall);
+        CHECK(table->size.x == doctest::Approx(1.2f));
+        CHECK(table->size.z == doctest::Approx(0.8f));
+        CHECK(near(table->position, {0, 0.75f, -0.8f}));
+        // The normal is the piece's +Y: up for the flat ones, towards the player for the wall ahead.
+        CHECK(near(table->orientation.rotate({0, 1, 0}), {0, 1, 0}));
+        CHECK(near(wall->orientation.rotate({0, 1, 0}), {0, 0, 1}));
+        REQUIRE(table->polygon.size() == 3);
+        CHECK(near({table->polygon[2].x, 0, table->polygon[2].y}, {0, 0, -0.4f}));  // the runtime's +Y is -Z here
+        const int asked = fake.runtime.calls("xrBeginPlaneDetectionEXT");
+        frames(30);  // a third of a second
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") == asked);
+        fake.runtime.set("tableWidth", 160);
+        frames(100);
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") > asked);
+        REQUIRE(session.room()->find("plane-2"));
+        CHECK(session.room()->find("plane-2")->size.x == doctest::Approx(1.6f));
+        session.set_room_wanted(false);
+        frames(1);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrDestroyPlaneDetectorEXT") == 1);
+        session.close();
+    }
+    SUBCASE("a player who says no leaves the game without a room, and is not asked again") {
+        fake.runtime.set("planesRefused", 1);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(10);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 1);
+        CHECK(session.access(xr::Need::Room) == xr::Access::Refused);
+        CHECK(session.state() == xr::SessionState::Focused);
+        session.close();
+    }
+    SUBCASE("a headset that lost its place for a moment is asked again") {
+        fake.runtime.set("planesNotLocatable", 1);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(100);
+        CHECK(!session.room());
+        CHECK(session.access(xr::Need::Room) != xr::Access::Unavailable);
+        CHECK(fake.runtime.calls("xrBeginPlaneDetectionEXT") >= 2);
+        fake.runtime.set("planesNotLocatable", 0);
+        frames(100);
+        CHECK(session.room());
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 1);
+        session.close();
+    }
+    SUBCASE("a system that finds no planes is never asked") {
+        fake.runtime.set("planes", 0);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(3);
+        CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 0);
+        CHECK(session.access(xr::Need::Room) == xr::Access::Unavailable);
+        CHECK(session.access(xr::Need::Anchors) == xr::Access::Unavailable);
+        session.close();
+    }
+    SUBCASE("what a runtime claims is checked before anything is made of it") {
+        session.set_room_wanted(true);
+        fake.runtime.set("badPlane", 1);
+        fake.runtime.set("planeVertices", 100000000);
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(4);
+        REQUIRE(session.room());
+        CHECK(session.room()->pieces.size() == 2);              // the table with no number is left out
+        CHECK(session.room()->pieces[0]->polygon.size() == 4);  // its rectangle, not a claimed outline
+        fake.runtime.set("planesReported", 100000000);
+        fake.runtime.set("tableWidth", 160);
+        frames(100);
+        CHECK(session.room()->pieces.size() == 2);  // the last good answer stays
+        session.close();
+    }
+    SUBCASE("closing destroys the detector, and a failing runtime ends the reading quietly") {
+        fake.start(session);
+        session.set_room_wanted(true);
+        frames(4);
+        fake.runtime.fail("xrBeginPlaneDetectionEXT", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1);
+        frames(100);
+        CHECK(!session.room());
+        CHECK(fake.runtime.calls("xrDestroyPlaneDetectorEXT") == 1);
+        CHECK(session.state() == xr::SessionState::Focused);
+        session.close();
+    }
 }
 
 TEST_CASE("xr session: the refresh rate and the processor levels asked of the headset") {

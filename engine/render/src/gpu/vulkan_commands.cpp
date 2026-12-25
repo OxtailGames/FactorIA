@@ -536,7 +536,8 @@ void VulkanCommandList::begin_pass(const PassDesc& pass) {
     key.colorStore = store_op(pass.colorStore, true);
     if (depth.bound) {
         const bool stencil = (format_info(depth.format).aspects & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
-        key.depth = device_.vk_format(depth.format);
+        // (an imported depth image may have another depth format than the one `format` stands for)
+        key.depth = depth.t->external ? depth.t->format : device_.vk_format(depth.format);
         key.depthLoad = load_op(pass.depthLoad);
         key.depthStore = store_op(pass.depthStore, false);
         if (stencil) {

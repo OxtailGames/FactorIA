@@ -377,7 +377,7 @@ public:
         if (pictures.serial == 0) return;
         if (pictures.serial == submitted_ && !stale_) {
             // No new picture: the runtime shows the images released last, where they were drawn from.
-            push_layers(frame.space, out);
+            push_layers(frame, out);
             return;
         }
         restore_state();
@@ -454,10 +454,73 @@ public:
             info.farZ = pictures.farZ;
             view.next = &info;
         }
-        push_layers(frame.space, out);
+        push_layers(frame, out);
+    }
+
+    bool reads_depth() const override { return is_gl_api(api_) || api_ == XrApi::Vulkan; }
+
+    std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width,
+                                                      int height) override {
+        depth_closing();
+        gpu::Device* dev = device();
+        if (!dev || !reads_depth()) return {};
+        const Result<std::vector<std::uint64_t>> handles = depth_handles(enumerate);
+        restore_state();  // the runtime's calls may use the OpenGL context that sokol keeps a cache of
+        if (!handles) {
+            log(LogLevel::Warn, "xr", handles.error().to_string());
+            return {};
+        }
+        std::vector<real_depth::NativeImage> out;
+        for (const std::uint64_t handle : *handles) {
+            gpu::ImageImport import;
+            import.handle = handle;
+            import.width = width;
+            import.height = height;
+            import.layers = 2;
+            import.format = gpu::PixelFormat::Depth;
+            if (api_ == XrApi::Vulkan) import.nativeFormat = 124;  // VK_FORMAT_D16_UNORM, what the runtime makes
+            import.label = "headset depth";
+            const gpu::Image image = dev->import_image(import);
+            depthImages_.push_back(image);
+            real_depth::NativeImage made;
+            made.bottomRow = api_ != XrApi::Vulkan;
+            const auto view = [&](const gpu::ViewDesc& desc) {
+                const gpu::View v = dev->make_view(desc);
+                depthViews_.push_back(v);
+                return dev->state(v) == gpu::ResourceState::Valid ? v.id : 0u;
+            };
+            bool ok = dev->state(image) == gpu::ResourceState::Valid;
+            if (ok) {
+                gpu::ViewDesc sample;
+                sample.texture.image = image;
+                sample.label = "headset depth";
+                made.sample = view(sample);
+                ok = made.sample != 0;
+            }
+            if (!ok) {
+                log(LogLevel::Warn, "xr",
+                    "the graphics device cannot read the headset's depth images: the room's surfaces hide instead");
+                depth_closing();
+                return {};
+            }
+            out.push_back(made);
+        }
+        return out;
+    }
+
+    void depth_closing() override {
+        gpu::Device* dev = device();
+        if (dev && !depthImages_.empty()) {
+            if (Result<void> r = dev->wait_idle(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
+            for (const gpu::View view : depthViews_) dev->destroy_view(view);
+            for (const gpu::Image image : depthImages_) dev->destroy_image(image);
+        }
+        depthViews_.clear();
+        depthImages_.clear();
     }
 
     void session_ending(xr::Runtime&) override {
+        depth_closing();
         quads_.destroy(device());
         destroy_images();
         runtime_ = nullptr;
@@ -646,6 +709,36 @@ private:
                      "choose another graphics backend for the game, or another OpenXR runtime"};
     }
 
+    // The images of a depth swapchain (two calls of its own enumeration).
+    template <class Structure>
+    static Result<std::vector<std::uint64_t>> depth_handles_as(const EnumerateImages& enumerate,
+                                                               openxr::XrStructureType type) {
+        const Error failed{"the headset's depth images could not be listed",
+                           "restart the headset's software and try again"};
+        std::uint32_t count = 0;
+        if (!openxr::succeeded(enumerate(0, &count, nullptr)) || count == 0 || count > 16) return failed;
+        Structure blank{};
+        blank.type = type;
+        std::vector<Structure> images(count, blank);
+        const openxr::XrResult r =
+            enumerate(count, &count, reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()));
+        if (!openxr::succeeded(r) || count > images.size()) return failed;
+        std::vector<std::uint64_t> out;
+        for (std::uint32_t i = 0; i < count; ++i) out.push_back(static_cast<std::uint64_t>(images[i].image));
+        return out;
+    }
+
+    Result<std::vector<std::uint64_t>> depth_handles(const EnumerateImages& enumerate) const {
+        if (api_ == XrApi::Vulkan)
+            return depth_handles_as<openxr::XrSwapchainImageVulkanKHR>(enumerate,
+                                                                       openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR);
+        if (api_ == XrApi::OpenGLES)
+            return depth_handles_as<openxr::XrSwapchainImageOpenGLESKHR>(enumerate,
+                                                                         openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR);
+        return depth_handles_as<openxr::XrSwapchainImageOpenGLKHR>(enumerate,
+                                                                   openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR);
+    }
+
     // One swapchain per eye. The one place that chooses the layout of the images.
     Result<void> make_swapchains(int width, int height) {
         destroy_images();
@@ -744,15 +837,18 @@ private:
     }
 
     // The layers of a frame, the lowest first: the two eyes, then what goes over them.
-    void push_layers(openxr::XrSpace space, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
+    void push_layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
         if (submitted_ == 0) return;
         projection_ = {};
         projection_.type = openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION;
-        projection_.space = space;
+        projection_.space = frame.space;
+        // Seeing through: the images' alpha, premultiplied, is where the scene covers the real world.
+        if (frame.blendAlpha) projection_.layerFlags = openxr::XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         projection_.viewCount = static_cast<std::uint32_t>(projectionViews_.size());
         projection_.views = projectionViews_.data();
         out.push_back(reinterpret_cast<const openxr::XrCompositionLayerBaseHeader*>(&projection_));
-        quads_.push(space, runtime_ && runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME), out);
+        quads_.push(frame.space, runtime_ && runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME),
+                    out);
     }
 
     const XrApi api_;
@@ -777,6 +873,8 @@ private:
     std::string depthRefused_;         // why this session gets no depth ("" = it may)
     bool depthSent_ = false;           // the views of the projection layer carry the depth
     std::array<openxr::XrCompositionLayerDepthInfoKHR, 2> depthInfos_{};
+    std::vector<gpu::Image> depthImages_;  // the runtime's depth swapchain, imported, and the views of it
+    std::vector<gpu::View> depthViews_;
     Format format_{};
     std::string gpuName_;
     int width_ = 0, height_ = 0, maxWidth_ = 0, maxHeight_ = 0;

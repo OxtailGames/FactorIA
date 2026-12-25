@@ -97,6 +97,26 @@ bool Renderer::capture_eye(int eye, Image& out, std::string* error) {
     return true;
 }
 
+bool Renderer::eye_images(xr::EyeImages& out) {
+    out = {};
+    if (!initialized()) return false;
+    Impl& im = *impl_;
+    if (!im.gpu.committed()) {  // as capture_eye(): the compositor's command buffer goes behind the eyes' one
+        im.gpu.commit_frame();
+        im.gpu.note_commit();
+    }
+    im.inFrame = false;
+    if (!im.eyesDrawn) return false;
+    const gpu::Device& device = im.gpu.device();
+    for (std::size_t i = 0; i < out.color.size(); ++i) {
+        out.color[i] = device.native_image(im.eyeImage[i].texture_image()).texture;
+        if (im.eyeDepthDrawn) out.depth[i] = device.native_image(im.eyeDepth[i].texture_image()).texture;
+    }
+    out.nearZ = im.eyeDepthNear;
+    out.farZ = im.eyeDepthFar;
+    return out.color[0] != nullptr && out.color[1] != nullptr;
+}
+
 bool Renderer::Impl::stereo_prepare(World& world) {
     stereoFrame.reset();
     mirrorActive = false;
@@ -179,6 +199,8 @@ bool Renderer::Impl::stereo_prepare(World& world) {
             if (!v.screenEffects)
                 for (const PostEffect effect : kScreenEffects) stack->mask &= ~(1u << int(effect));
             if (gameTarget.samples > 1) drop_depth_effects(*stack);
+            // Temporal antialiasing would resolve the colour over frames and leave the coverage of one jittered frame.
+            if (see_through()) stack->mask &= ~(1u << int(PostEffect::TemporalAA));
             c.postStack = std::move(stack);
         }
         // Both eyes alike, around where the head looks (an eye's lens is not centred).
@@ -231,6 +253,7 @@ void Renderer::Impl::free_stereo_images() {
     panelFailedW = panelFailedH = eyeDepthFailedW = eyeDepthFailedH = 0;
     eyeDepthDrawn = false;
     xrQuads.clear();
+    seeThroughFx.free_targets(gpu.device());
     eyesDrawn = false;
     mirrorActive = false;
 }
@@ -300,8 +323,12 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         if (frameShown.valid()) copy.reads.push_back(frameShown);
         copy.sideEffect = true;
         copy.execute = [this, i, images](const PassContext&) {
-            if (images)
-                blit_into(eyeImage[std::size_t(i)], final_view(), gpu.linear() && !finalEncoded, Vec4{}, "eye-copy");
+            const bool linearPicture = gpu.linear() && !finalEncoded;
+            Target* cover = see_through() ? seeThroughFx.coverage(i) : nullptr;
+            if (images && cover && cover->color.id)
+                seeThroughFx.compose(gpu, eyeImage[std::size_t(i)], final_view(), cover->texView, linearPicture);
+            else if (images)
+                blit_into(eyeImage[std::size_t(i)], final_view(), linearPicture, Vec4{}, "eye-copy");
             // The next eye starts from the scene's own target again.
             filterActive = hudActive = outActive = outFilterActive = screenActive = finalEncoded = false;
         };
@@ -347,7 +374,15 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     mirror.reads = reads;
     mirror.sideEffect = true;
     mirror.execute = [this, hud, crop](const PassContext&) {
-        blit_into(mirrorImage, eyeImage[0].texView, false, crop, "mirror");
+        if (see_through()) {
+            const render::SeeThrough& see = stereoView->seeThrough;
+            TextureAsset* picture =
+                see.realWorld == render::RealWorld::Picture ? assets->texture(see.picture) : nullptr;
+            seeThroughFx.real(gpu, mirrorImage, eyeImage[0].texView, picture ? picture->view : assets->white()->view,
+                              see, crop);
+        } else {
+            blit_into(mirrorImage, eyeImage[0].texView, false, crop, "mirror");
+        }
         if (hud) hud_into(*hud, mirrorImage, nullptr, "mirror-hud");
         mirrorActive = true;
         finalEncoded = true;
@@ -358,8 +393,10 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     if (hud && stereoView->hasPanel && facts.any && !(stereoView->panelLayer && plan_panel_layer(*hud, facts, reads))) {
         panelDrawn = Renderer::PanelDrawn::Eyes;
         const Mat4 shape = Mat4::scale(Vec3{1.0f, float(mirrorH) / float(mirrorW), 1.0f});
+        std::array<Mat4, 2> panelClip{};
         for (int i = 0; i < 2; ++i) {
             const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel * shape;
+            panelClip[std::size_t(i)] = toClip;
             GraphPass panel;
             panel.name = "ui-panel:" + std::to_string(i);
             panel.reads = reads;
@@ -369,6 +406,9 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
             };
             graph.add_pass(std::move(panel));
         }
+        // The items write no depth of their own: without theirs, a compositor that puts the room behind the pictures
+        // by their depth would hide them, and one that moves a late picture would move them as what is behind.
+        if (eyeDepthDrawn) plan_panel_depth(*hud, facts, panelClip, reads);
     }
     eyesDrawn = true;
     ++eyesSerial;
@@ -414,8 +454,12 @@ bool RendererDeviceAccess::copy_eye(Renderer& renderer, int eye, gpu::Image imag
     target.w = width;
     target.h = height;
     target.format.color = format;
-    // The eye's picture holds display values and `format` is an sRGB one: the same bytes end up in the image.
-    im->blit_into(target, im->eyeImage[std::size_t(eye)].texView, false, Vec4{}, "eye-submit", true);
+    // The eye's picture holds display values and `format` is an sRGB one: the same bytes end up in the image. Seeing
+    // through, its colour is premultiplied and the decode is of the straight colour.
+    if (im->see_through())
+        im->seeThroughFx.decode(im->gpu, target, im->eyeImage[std::size_t(eye)].texView);
+    else
+        im->blit_into(target, im->eyeImage[std::size_t(eye)].texView, false, Vec4{}, "eye-submit", true);
     im->hand_to_runtime(image);
     return true;
 }
@@ -433,7 +477,9 @@ void Renderer::present_layer(const xr::PageLayer& layer) {
     PassDesc pass = PassDesc::for_swapchain(sc, im.gpu.device().environment_defaults());
     pass.label = "xr-layer";
     pass.colorLoad = gpu::LoadAction::Clear;
-    pass.clearColor = {0, 0, 0, 1};
+    // Seeing through, the page composites the layer over the real world by its alpha.
+    const bool see = im.see_through();
+    pass.clearColor = {0, 0, 0, see ? 0.0f : 1.0f};
     pass.colorStore = gpu::StoreAction::Store;
     gpu::CommandList& list = im.gpu.commands();
     list.begin_pass(pass);
@@ -441,7 +487,7 @@ void Renderer::present_layer(const xr::PageLayer& layer) {
         const xr::LayerViewport& port = layer.eyes[eye];
         if (port.width <= 0 || port.height <= 0) continue;
         list.set_viewport_f(float(port.x), float(port.y), float(port.width), float(port.height), false);
-        list.set_pipeline(im.gpu.blit_pipeline(pass.format));
+        list.set_pipeline(see ? im.gpu.blit_keep_pipeline(pass.format) : im.gpu.blit_pipeline(pass.format));
         gpu::Bindings b;
         b.vertexBuffers[0] = im.gpu.fullscreen_triangle();
         b.views[VIEW_blit_tex] = im.eyeImage[eye].texView;

@@ -124,14 +124,19 @@ void Renderer::Impl::create_targets(int w, int h, bool settle) {
     make_game_targets();
 }
 
-// SceneSettings.colorSpace of the world about to be drawn: a change of the scene's format (RGBA8 <-> SRGB8A8; RGBA16F stays)
-// makes the game target again; the textures, the pipelines and every other resource are kept (the shaders fix the textures that
+// SceneSettings.colorSpace of the world about to be drawn, and whether the eyes see the real world (their picture needs an
+// alpha): a change of the scene's format (RGBA8 <-> SRGB8A8; RGBA16F stays) makes the game target again; the textures, the pipelines and every other resource are kept (the shaders fix the textures that
 // were made for the other colour space, TextureAsset::tex_fix).
 void Renderer::Impl::sync_color_space(const World& world) {
     const bool linear = world.settings().colorSpace == ColorSpace::Linear;
-    if (linear == gpu.linear()) return;
-    if (!linear) destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
-    if (gpu.set_linear(linear)) create_targets(targetW, targetH, true);
+    const bool alphaChanged = gpu.set_need_alpha(see_through());
+    bool formatChanged = false;
+    if (linear != gpu.linear()) {
+        if (!linear)
+            destroy_target(gpu.device(), editorTarget);  // back in gamma the viewport shows the game image itself
+        formatChanged = gpu.set_linear(linear);
+    }
+    if (formatChanged || alphaChanged) create_targets(targetW, targetH, true);
 }
 
 bool Renderer::Impl::editor_copy_wanted() const {
