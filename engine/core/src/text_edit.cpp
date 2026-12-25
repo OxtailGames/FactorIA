@@ -1,4 +1,4 @@
-#include "text_edit.h"
+#include "fa/core/text_edit.h"
 
 #include <algorithm>
 

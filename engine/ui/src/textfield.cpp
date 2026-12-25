@@ -1,12 +1,12 @@
 // TextField editing: the keys, the clipboard, the pointer and the per-frame layout (scroll, IME caret rectangle). The model
-// itself is text_edit.h; the geometry is fa/scene/text_field_view.h, shared with the renderer.
+// itself is fa/core/text_edit.h; the geometry is fa/scene/text_field_view.h, shared with the renderer.
 #include <algorithm>
 
 #include "fa/core/utf8.h"
 #include "fa/platform/ime.h"
 #include "fa/scene/text_field_view.h"
 #include "fa/ui/ui.h"
-#include "text_edit.h"
+#include "fa/core/text_edit.h"
 
 namespace fa {
 
