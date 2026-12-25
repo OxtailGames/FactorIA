@@ -619,7 +619,7 @@ TEST_CASE("tree: the tail of a row has its own buttons") {
     t.build();
     CHECK(pressed == 1);
     CHECK(t.selection.keys.empty());
-    CHECK(t.stage.at(Treed::row("code") + "/eye").rect.x > t.stage.at(Treed::row("code") + "/body").rect.x);
+    CHECK(t.stage.at(Treed::row("code") + "/eye").rect.x > t.stage.at(Treed::row("code") + "/label").rect.x);
 }
 
 // ---- Tables ----------------------------------------------------------------------------------------------------------

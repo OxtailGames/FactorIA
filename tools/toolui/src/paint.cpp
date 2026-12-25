@@ -216,7 +216,7 @@ struct Painter {
     void guides(const Node& node) {
         const float step = pixels(theme.space(Space::X16));
         if (step < 1.0f) return;
-        for (float x = node.rect.x; x + step <= node.rect.x + node.rect.w + 0.5f; x += step)
+        for (float x = node.rect.x; x + step * 0.5f <= node.rect.x + node.rect.w + 0.5f; x += step)
             list.rect({std::floor(x + (step - line()) * 0.5f), node.rect.y, line(), node.rect.h},
                       color(ColorRole::Line));
     }

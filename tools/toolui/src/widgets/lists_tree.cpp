@@ -246,11 +246,13 @@ private:
         desc.layout.align = Align::Center;
         desc.layout.height = desc.layout.minHeight = float(line_size(i));
         desc.layout.paddingX = Space::X4;
+        desc.layout.gap = Space::X6;
         ui_.open(nodeKey, desc);
         if (row.depth > 0) {
             NodeDesc guides;
             guides.decor.skin = Skin::Guides;
-            guides.layout.width = indent(row.depth);
+            // Less the gap that follows, so that the arrow starts a whole number of steps in.
+            guides.layout.width = indent(row.depth) - ui_.theme().space(Space::X6);
             guides.layout.shrink = 0.0f;
             guides.layout.alignSelf = Align::Stretch;
             ui_.leaf("indent", guides);
@@ -269,16 +271,6 @@ private:
             twist.enabled = props_.filter.empty();
         }
         ui_.leaf("twist", twist);
-        NodeDesc inside;
-        inside.layout.direction = Direction::Row;
-        inside.layout.align = Align::Center;
-        inside.layout.gap = Space::X6;
-        inside.layout.paddingX = Space::X2;
-        inside.layout.grow = 1.0f;
-        inside.layout.minWidth = 0.0f;
-        inside.layout.alignSelf = Align::Stretch;
-        ui_.keyed("body");
-        ui_.close();
         row_content(i, info);
         row_tail(info);
         ui_.close();

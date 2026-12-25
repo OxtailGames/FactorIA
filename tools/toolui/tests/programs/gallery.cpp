@@ -1,6 +1,7 @@
 // fa_toolui_gallery <out-dir>: everything fa::toolui draws, in the dark and the light theme at 1x and 2x, drawn off
 // screen by render::UiPainter and written as toolui_<theme>_<scale>x.png, and every widget in every state as
-// toolui_widgets_<theme>_<scale>x.png. Exit 0: written; 77: no GPU here; 1: failed.
+// toolui_widgets_<theme>_<scale>x.png, and the views of many rows as toolui_views_<theme>_<scale>x.png. Exit 0: written;
+// 77: no GPU here; 1: failed.
 // The labels of the first page stand in for the text of fa/render/text_layout.h: one quad per label, rasterized by
 // rasterize_text. The widgets are drawn as a window draws them: fa/toolui/paint.h and the glyph atlas.
 #include <algorithm>
@@ -19,6 +20,7 @@
 #include "fa/toolui/icons.h"
 #include "fa/toolui/paint.h"
 #include "fa/toolui/theme.h"
+#include "gallery_views.h"
 #include "gallery_widgets.h"
 #include "ui_painter_internal.h"
 
@@ -442,6 +444,34 @@ int run(const std::filesystem::path& out) {
             if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
             list.resolve_pages([&](int page) { return glyphs.view(page); });
             const std::string name = std::string("toolui_widgets_") + (theme.dark ? "dark" : "light") + "_" +
+                                     std::to_string(factor) + "x.png";
+            if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
+        }
+    }
+    // The views of many rows.
+    for (const Theme& theme : {Theme::graphite(), Theme::light()}) {
+        for (const int factor : {1, 2}) {
+            const int width = toolui_gallery::kViewsWidth * factor;
+            const int height = toolui_gallery::kViewsHeight * factor;
+            Ui ui("views", strings);
+            ui.set_font(font);
+            for (int pass = 0; pass < 4; ++pass) {
+                ui.begin({width, height, float(factor)}, theme);
+                toolui_gallery::views_page(ui, artTexture.view);
+                ui.end();
+                if (pass == 1) toolui_gallery::views_act(ui);
+            }
+            if (!ui.errors().empty()) return fail("views", ui.errors()[0].to_string());
+            icons.begin_frame();
+            glyphs.begin_frame();
+            list.begin({width, height, float(factor)}, icons.white());
+            list.rect({0, 0, float(width), float(height)}, theme.color(ColorRole::Surface));
+            paint(ui, list, icons, glyphs, scratch);
+            if (list.dropped()) return fail("draw list", std::to_string(list.dropped()) + " shapes were dropped");
+            if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
+            if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
+            list.resolve_pages([&](int page) { return glyphs.view(page); });
+            const std::string name = std::string("toolui_views_") + (theme.dark ? "dark" : "light") + "_" +
                                      std::to_string(factor) + "x.png";
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }

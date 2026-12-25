@@ -169,7 +169,8 @@ another one. What the user did comes out of `take_events()`, with `submit` for E
 ## Views of many rows
 
 `fa/toolui/widgets/lists.h`: `list`, `tree`, `table` and `grid` (of pictures, such as files). None copies its rows: it
-shows a **model** and asks only for the rows it declares, those on screen and one to each side.
+shows a **model** and asks only for the rows it declares, those on screen and one to each side. A tree from data
+can declare a `list` of texts; `tree`, `table` and `grid` need a model and are declared from code.
 
 - **Models.** `ListModel` gives the count, the key and the text of a row and the row of a key; `VectorModel` is one over
   a vector (call `changed()` after changing it). `TableModel` adds the text of a cell and the order of two rows by a
@@ -243,7 +244,7 @@ painter.upload(list.frame());
 The accent colour means chosen or on, and nothing else. The ring of the keyboard shows only when the keyboard put the
 focus there. `ui.set_preview(id, preview::kHot)` shows a node hovered, pressed or focused with no event, which is how
 `fa_toolui_gallery` draws every widget in every state (`toolui_widgets_<dark|light>_<1x|2x>.png`, ctest
-`toolui_gallery`).
+`toolui_gallery`). The views of many rows have their own page (`toolui_views_<dark|light>_<1x|2x>.png`).
 
 ## Properties of each kind
 
@@ -380,7 +381,7 @@ Two panes (the first child, the others) with a handle that resizes them.
 
 ### `list`
 
-A list of rows of text, called by its "name". `tree`, `table` and `grid` need a model and are declared from code only.
+A list of rows of text, called by its "name".
 
 | Property | Type | Default | What it is |
 |---|---|---|---|
