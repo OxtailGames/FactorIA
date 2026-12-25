@@ -137,8 +137,7 @@ void aim_arc(Frame& frame, XRLocomotion& l, Entity origin, Vec3 from, Vec3 direc
         const Vec3 segment = next - point;
         const float d = length(segment);
         if (d > 1e-5f) {
-            const auto hits =
-                frame.ctx.physics.raycast3d_all(frame.ctx.world, point, segment * (1.0f / d), d, options);
+            const auto hits = frame.ctx.physics.raycast3d_all(frame.ctx.world, point, segment * (1.0f / d), d, options);
             for (const RaycastHit& hit : hits) {
                 if (carried(frame, hit.entity, origin)) continue;  // what the player takes along is not in the way
                 l.aimPoint = hit.point;
@@ -186,7 +185,8 @@ void teleport(Frame& frame, XRLocomotion& l, Entity origin, Vec3 point, bool tur
     world.set_world_position(origin, point - offset);
     if (std::as_const(world).get<CharacterController3D>(origin)) {
         CharacterController3D& body = *world.get<CharacterController3D>(origin);
-        const Vec3 local = unscaled(world_rotation(world, origin).conjugate().rotate(offset), world_scale(world, origin));
+        const Vec3 local =
+            unscaled(world_rotation(world, origin).conjugate().rotate(offset), world_scale(world, origin));
         body.center = {local.x, body.center.y, local.z};
         body.velocity = {};
     }
@@ -324,7 +324,8 @@ void step_locomotion(Frame& frame) {
         aim_arc(frame, l, origin, from, direction);
     } else if (l.aiming) {
         l.aiming = false;
-        if (l.teleport && pointing && pushed < 0.3f && l.aimValid) teleport(frame, l, origin, l.aimPoint, true, l.aimYaw);
+        if (l.teleport && pointing && pushed < 0.3f && l.aimValid)
+            teleport(frame, l, origin, l.aimPoint, true, l.aimYaw);
         l.aimValid = false;
     }
     place_marker(world, l);
@@ -408,8 +409,7 @@ void step_locomotion(Frame& frame) {
     if (next != l.vignetteNow) l.vignetteNow = next;
     frame.carried = walked * (1.0f / dt);
 
-    if (length(read.world_position(origin) - startAt) > 1e-6f ||
-        !same_turn(world_rotation(read, origin), startTurn)) {
+    if (length(read.world_position(origin) - startAt) > 1e-6f || !same_turn(world_rotation(read, origin), startTurn)) {
         if (frame.ctx.replaceTracked) frame.ctx.replaceTracked();
         read_hands(frame);
     }

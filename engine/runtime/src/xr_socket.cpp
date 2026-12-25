@@ -54,7 +54,8 @@ void pass_carriers(Frame& frame, Entity socket, Entity thing) {
     const World& world = frame.ctx.world;
     int budget = 32;
     for (Entity p = socket; p != kNullEntity && budget > 0; --budget) {
-        if (p != thing && (world.get<RigidBody3D>(p) || world.get<Collider3D>(p) || world.get<CharacterController3D>(p)))
+        if (p != thing &&
+            (world.get<RigidBody3D>(p) || world.get<Collider3D>(p) || world.get<CharacterController3D>(p)))
             frame.ignored.emplace_back(p, thing);
         for (Entity g : world.entities_with<XRGrabber>())
             if (holds(*world.get<XRGrabber>(g), p)) frame.ignored.emplace_back(body_of(world, g), thing);

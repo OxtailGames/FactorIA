@@ -21,7 +21,7 @@ inline constexpr std::size_t kScale = 3;        // the thing's scale then; on a 
 inline constexpr std::size_t kJointOffset = 4;  // a mechanism: its value minus the hand's
 inline constexpr std::size_t kHasPrevious = 5, kPreviousAt = kXrGrabberWorldPoint,
                              kPreviousTurn = 9;  // the pose asked for before
-inline constexpr std::size_t kCount = 13;  // samples gathered; climbing, the steps held
+inline constexpr std::size_t kCount = 13;        // samples gathered; climbing, the steps held
 inline constexpr std::size_t kSamples = 14, kSampleCount = 8, kSize = kSamples + kSampleCount * 6;
 inline constexpr int kArrived = 1, kSecond = 2, kAsking = 4, kFresh = 8, kRegrip = 16, kFar = 32;
 }  // namespace memory

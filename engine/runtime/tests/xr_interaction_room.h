@@ -33,14 +33,14 @@ inline const char* kPlayer = R"({"id":"player","components":{"Transform":{},"XRO
   {"id":"floor","components":{"Transform":{"position":[0,-0.5,0]},"Collider3D":{"size":[30,1,30]}}})";
 
 inline std::string box(const std::string& id, const std::string& position, const std::string& size, float mass,
-                const std::string& grabbable = "{}", const std::string& extra = "") {
+                       const std::string& grabbable = "{}", const std::string& extra = "") {
     return R"({"id":")" + id + R"(","components":{"Transform":{"position":)" + position + R"(},"Collider3D":{"size":)" +
            size + R"(},"RigidBody3D":{"mass":)" + std::to_string(mass) + R"(},"XRGrabbable":)" + grabbable + extra +
            "}}";
 }
 
 inline std::string fixed(const std::string& id, const std::string& position, const std::string& size,
-                  const std::string& extra = "") {
+                         const std::string& extra = "") {
     return R"({"id":")" + id + R"(","components":{"Transform":{"position":)" + position + R"(},"Collider3D":{"size":)" +
            size + "}" + extra + "}}";
 }
@@ -109,7 +109,7 @@ struct Room {
 };
 
 inline std::string jointed(const std::string& id, const std::string& position, const std::string& size, float mass,
-                    const std::string& joint, const std::string& mechanism) {
+                           const std::string& joint, const std::string& mechanism) {
     return R"({"id":")" + id + R"(","components":{"Transform":{"position":)" + position + R"(},"Collider3D":{"size":)" +
            size + R"(},"RigidBody3D":{"mass":)" + std::to_string(mass) + R"(},"Joint3D":)" + joint +
            R"(,"XRMechanism":)" + mechanism + "}}";

@@ -1700,12 +1700,9 @@ export default class Good extends Behaviour {
     h.step_frames(1);
     const std::vector<std::string> msgs = capture.take();
 
-    const std::pair<const char*, const char*> expected[] = {{"'start()'", "'onStart()'"},
-                                                            {"'update()'", "'onUpdate()'"},
-                                                            {"'onupdate()'", "'onUpdate()'"},
-                                                            {"'onStrat()'", "'onStart()'"},
-                                                            {"'fixedUpdate()'", "'onFixedUpdate()'"},
-                                                            {"'onpress()'", "'onPress()'"}};
+    const std::pair<const char*, const char*> expected[] = {
+        {"'start()'", "'onStart()'"},   {"'update()'", "'onUpdate()'"},           {"'onupdate()'", "'onUpdate()'"},
+        {"'onStrat()'", "'onStart()'"}, {"'fixedUpdate()'", "'onFixedUpdate()'"}, {"'onpress()'", "'onPress()'"}};
     for (auto [method, hook] : expected) {
         CAPTURE(method);
         int n = 0;

@@ -64,9 +64,7 @@ bool pulled(const World& world, Entity e) {
 }
 
 // The moment of inertia a torque works against: a solid ball of the shape's radius, never next to nothing.
-float inertia_of(float mass, float radius) {
-    return std::max(mass * radius * radius * 0.4f, 0.0005f * mass + 1e-6f);
-}
+float inertia_of(float mass, float radius) { return std::max(mass * radius * radius * 0.4f, 0.0005f * mass + 1e-6f); }
 
 // Whether `thing` is still inside the body of who held it (a capsule, else a collider).
 bool overlaps(const World& world, Entity body, Entity thing) {
@@ -75,8 +73,7 @@ bool overlaps(const World& world, Entity body, Entity thing) {
         const float radius = c->radius * std::max(scale.x, scale.z);
         const float half = std::max(c->height * scale.y * 0.5f - radius, 0.0f);
         const Vec3 centre = world.world_position(body) + world_rotation(world, body).rotate(c->center * scale);
-        const int points =
-            2 + static_cast<int>(std::min(std::ceil(half * 8.0f / std::max(radius, 0.01f)), 64.0f));
+        const int points = 2 + static_cast<int>(std::min(std::ceil(half * 8.0f / std::max(radius, 0.01f)), 64.0f));
         for (int i = 0; i < points; ++i) {
             const float along = -half + 2.0f * half * static_cast<float>(i) / static_cast<float>(points - 1);
             if (distance_to(world, thing, centre + Vec3{0, along, 0}) <= radius + 0.01f) return true;
@@ -272,8 +269,8 @@ bool commit(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& h
     }
     take_from_socket(world, thing);
     const XRGrabbable* what = std::as_const(world).get<XRGrabbable>(thing);
-    const Entity other = is_mechanism(world, thing) || climbs(world, thing) ? kNullEntity
-                                                                           : holder_of(world, thing, grabber);
+    const Entity other =
+        is_mechanism(world, thing) || climbs(world, thing) ? kNullEntity : holder_of(world, thing, grabber);
     const Vec3 at = world.world_position(thing);
     const Quat turn = world_rotation(world, thing);
     if (is_mechanism(world, thing)) {
@@ -440,8 +437,8 @@ void hold(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& han
                 // Within minScale..maxScale of the size before two hands first changed it, however often they do.
                 const float original = std::fabs(what.originalScale != 0.0f ? what.originalScale : theirs[kScale]);
                 const float low = original * what.minScale, high = std::max(original * what.maxScale, low);
-                const float size = clamp(
-                    std::fabs(theirs[kScale]) * length(line) / std::max(theirs[kDistance], 0.01f), low, high);
+                const float size =
+                    clamp(std::fabs(theirs[kScale]) * length(line) / std::max(theirs[kDistance], 0.01f), low, high);
                 const float wanted = std::copysign(size, theirs[kScale]);
                 const float current = std::as_const(world).get<Transform>(thing)->scale.x;
                 if (current != 0.0f && std::fabs(wanted - current) > 1e-4f) {

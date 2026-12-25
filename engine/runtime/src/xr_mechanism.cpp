@@ -18,8 +18,9 @@ float along(const Physics::JointFrame3D& joint, Vec3 hand) {
     const Vec3 axis = joint.referenceAxis;
     if (joint.type == JointType3D::Slider) return dot(p, axis);
     // Angle 0 of the joint turns with the body it hangs from, so a hinge on a vehicle reads the same as it turns.
-    const Vec3 u = length(joint.zero) > 0.5f ? joint.zero : normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0}
-                                                                                            : Vec3{1, 0, 0}));
+    const Vec3 u = length(joint.zero) > 0.5f
+                       ? joint.zero
+                       : normalize(cross(axis, std::fabs(axis.y) < 0.9f ? Vec3{0, 1, 0} : Vec3{1, 0, 0}));
     const Vec3 v = cross(axis, u);
     return degrees(det::atan2(dot(p, v), dot(p, u)));
 }

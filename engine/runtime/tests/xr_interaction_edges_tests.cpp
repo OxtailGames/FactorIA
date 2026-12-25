@@ -15,7 +15,9 @@ using namespace xrtest;
 
 namespace {
 
-std::string floating(float mass) { return R"(,"RigidBody3D":{"mass":)" + std::to_string(mass) + R"(,"gravityScale":0})"; }
+std::string floating(float mass) {
+    return R"(,"RigidBody3D":{"mass":)" + std::to_string(mass) + R"(,"gravityScale":0})";
+}
 
 std::string replaced(std::string text, const std::string& what, const std::string& with) {
     const std::size_t at = text.find(what);

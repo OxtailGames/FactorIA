@@ -113,7 +113,8 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .field("enabled", &XRSocket::enabled, "False = takes nothing and lets go of what it has.")
         .field("radius", &XRSocket::radius, "How close the thing's origin has to come, metres.")
         .range(0, 100)
-        .field("tags", &XRSocket::tags, "Takes only things with one of these tags, e.g. [\"ammo\"]. [] = any; not a list = none.")
+        .field("tags", &XRSocket::tags,
+               "Takes only things with one of these tags, e.g. [\"ammo\"]. [] = any; not a list = none.")
         .field("layer", &XRSocket::layer, "Takes only things whose Collider3D.layer is this number. -1 = any.")
         .range(-1, 31)
         .field("only", &XRSocket::only, "Takes only this thing (the one key of this lock). Empty = any.")
@@ -203,7 +204,8 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .range(0, 90)
         .field("teleportMask", &XRLocomotion::teleportMask,
                "Land only on colliders of these layers (a bit mask, like Collider3D.mask). -1 = any.")
-        .field("teleportTags", &XRLocomotion::teleportTags, "Land only on entities with one of these tags. [] = any; not a list = nowhere.")
+        .field("teleportTags", &XRLocomotion::teleportTags,
+               "Land only on entities with one of these tags. [] = any; not a list = nowhere.")
         .field("navMesh", &XRLocomotion::navMesh, "Land only where the navigation mesh has a path to.")
         .field("fade", &XRLocomotion::fade, "Seconds of fade from black after a teleport (0 = none).")
         .range(0, 5)
