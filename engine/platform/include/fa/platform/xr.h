@@ -156,6 +156,7 @@ struct SessionOptions {
     bool room = false;         // the game uses the player's room: a browser is asked for planes and meshes
     bool anchors = false;      // the game keeps anchors: the headset or browser is asked for them
     bool depth = false;        // real things hide virtual ones: the headset or browser is asked for their depth
+    bool light = false;        // the light of the real surroundings lights the game: it is asked for likewise
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // What to ask of the headset once the session exists, where its runtime has the extension (docs/XR.md). 0 and ""
     // leave the runtime's choice.

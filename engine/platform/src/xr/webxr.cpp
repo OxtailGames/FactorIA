@@ -208,6 +208,7 @@ struct Status {
     bool contextLost = false;
     std::string problem, hint;
     std::string blendMode, space;
+    std::string depthUsage;  // "gpu-optimized": the depth never reaches the CPU
     std::vector<std::string> spaces;
     std::vector<std::string> features;  // what the session was given; empty: the browser does not say
     i64 recentred = 0;
@@ -255,6 +256,7 @@ Status read_status(const std::string& json) {
     s.hint = text_of(j, "hint");
     s.blendMode = text_of(j, "blendMode");
     s.space = text_of(j, "space");
+    s.depthUsage = text_of(j, "depthUsage");
     if (const auto it = j.find("spaces"); it != j.end() && it->is_array())
         for (const Json& name : *it)
             if (name.is_string() && s.spaces.size() < 8) s.spaces.push_back(name.get<std::string>());
@@ -310,6 +312,11 @@ Info info_of(const Status& s, bool augmented) {
     info.source = "browser";
     info.runtimeName = "WebXR";
     const bool live = s.phase == Phase::Running || s.phase == Phase::Starting;
+    const auto given = [&s](const char* feature) {
+        return std::find(s.features.begin(), s.features.end(), feature) != s.features.end();
+    };
+    info.environmentDepth = live && given("depth-sensing") && s.depthUsage != "gpu-optimized";
+    info.lightEstimation = live && given("light-estimation");
     info.headset = live || (info.installed && (augmented ? s.ar : s.vr) == "yes");
     if (info.headset) {
         info.system = "the browser's headset";
@@ -376,6 +383,10 @@ public:
             optional.push_back("mesh-detection");
         }
         if (options.anchors) optional.push_back("anchors");
+        // Both are about the real world a see-through session shows; a browser that has neither leaves them out.
+        if (augmented_ && options.depth) optional.push_back("depth-sensing");
+        if (augmented_ && options.light) optional.push_back("light-estimation");
+        depthWanted_ = lightWanted_ = false;
         keepsAnchors_ = options.anchors;
         asksRoom_ = options.room;
         asks_.clear();
@@ -476,6 +487,8 @@ public:
         handTracking_ = handTracking_ || hands;
         seenFrame_ = true;
         serial = ++serial_;
+        if (depthWanted_) read_depth(data);
+        if (lightWanted_) read_light(data.light);
         if (roomWanted_) read_room(page_->room());
         if (keepsAnchors_) read_anchors(page_->anchors(asks_json()));
         return true;
@@ -485,6 +498,8 @@ public:
 
     // The last room is kept while nobody wants it: the page sends it again only when it changes.
     void set_room_wanted(bool on) override { roomWanted_ = on; }
+    void set_depth_wanted(bool on, bool) override { depthWanted_ = on; }  // the hands are cut out of the picture later
+    void set_light_wanted(bool on) override { lightWanted_ = on; }
     real_room::RoomPtr room() const override { return roomWanted_ && open_ && running() ? room_ : nullptr; }
 
     // A browser asks as the session starts, and gives no feature it lacks or the player refused.
@@ -561,6 +576,50 @@ private:
     bool asksRoom_ = false;
     std::vector<anchors::Request> asks_;
     anchors::SetPtr anchors_;
+
+    bool depthWanted_ = false, lightWanted_ = false;
+    std::vector<float> depth_;
+    u64 depthSerial_ = 0;
+
+    // The page's picture was measured from the views of the same frame.
+    void read_depth(FrameData& data) {
+        if (data.eyeCount != 2) return;
+        depth_.resize(kDepthSize);
+        const std::size_t written = page_->depth(depth_.data(), depth_.size());
+        if (written < 2 || written > depth_.size()) return;
+        const int width = whole(depth_[0], 0, kDepthSide), height = whole(depth_[1], 0, kDepthSide);
+        const std::size_t count = 2 * static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        if (count == 0 || written < 2 + count) return;
+        auto picture = std::make_shared<real_depth::Picture>();
+        picture->width = width;
+        picture->height = height;
+        picture->meters.assign(depth_.begin() + 2, depth_.begin() + 2 + static_cast<std::ptrdiff_t>(count));
+        picture->serial = ++depthSerial_;
+        data.depth.picture = std::move(picture);
+        for (std::size_t i = 0; i < 2; ++i) {
+            const Fov& fov = data.eyes[i].fov;
+            data.depth.views[i] = {data.eyes[i].pose, fov.left, fov.right, fov.up, fov.down};
+        }
+    }
+
+    void read_light(real_light::Estimate& out) {
+        double n[kLightSize]{};
+        if (page_->light(n, kLightSize) != kLightSize) return;
+        const auto number = [&n](std::size_t i) { return static_cast<float>(finite_or(n[i], 0.0)); };
+        out.valid = true;
+        out.ambient = real_light::clamped({number(0) * real_light::kShAverage, number(1) * real_light::kShAverage,
+                                           number(2) * real_light::kShAverage});
+        const Vec3 to{number(3), number(4), number(5)};
+        const Quat space{number(9), number(10), number(11), number(12)};
+        const Vec3 color = real_light::clamped({number(6), number(7), number(8)});
+        const float size = length(to);
+        if (size > 0.5f && size < 2.0f && (color.x > 0 || color.y > 0 || color.z > 0)) {
+            const float turn = std::sqrt(space.x * space.x + space.y * space.y + space.z * space.z + space.w * space.w);
+            out.toMain = normalize(turn > 0.5f && turn < 2.0f ? normalize(space).rotate(to) : to);
+            out.mainColor = color;
+            out.hasMain = true;
+        }
+    }
 
     std::string asks_json() {
         if (asks_.empty()) return "";

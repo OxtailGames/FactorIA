@@ -1341,6 +1341,7 @@ xr::SessionOptions Engine::Impl::xr_session_options() const {
     options.room = project.xr.room;
     options.anchors = project.xr.anchors;
     options.depth = project.xr.depth;
+    options.light = project.xr.light;
     options.refreshRate = static_cast<float>(project.xr.refreshRate);
     options.cpuLevel = project.xr.cpuLevel;
     options.gpuLevel = project.xr.gpuLevel;

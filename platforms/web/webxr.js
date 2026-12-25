@@ -13,7 +13,7 @@ var FA_XR_JOINTS = (() => {
     return names;
 })();
 
-// Returns the page object {prepare, request, end, status, frame, room, anchors, haptic, relabel}. `env` is everything it touches:
+// Returns the page object {prepare, request, end, status, frame, room, anchors, depth, light, haptic, relabel}. `env` is everything it touches:
 // {nav, win, doc, canvas(), gl(), addFramebuffer(fb) -> name, removeFramebuffer(name), frame(release)}.
 function faWebXr(env) {
     const nav = env['nav'];
@@ -27,6 +27,7 @@ function faWebXr(env) {
     const MAX_ANCHORS = 64;
     const MAX_REPLIES = 64;
     const MAX_PIECES = 256, MAX_OUTLINE = 256, MAX_VERTICES = 65535, MAX_INDICES = 3 * 131072;
+    const DEPTH_SIDE = 160, LIGHT = 13;
 
     const support = {'immersive-vr': 'unknown', 'immersive-ar': 'unknown'};
     let asked = false;
@@ -122,8 +123,15 @@ function faWebXr(env) {
         hide();
         let promise;
         try {
-            promise = nav.xr.requestSession(
-                mine.mode, {'requiredFeatures': mine.required, 'optionalFeatures': mine.optional});
+            const init = {'requiredFeatures': mine.required, 'optionalFeatures': mine.optional};
+            // The engine reads depth on the CPU: a browser that only hands it to the GPU says so (depthUsage).
+            if (mine.optional.includes('depth-sensing')) {
+                init['depthSensing'] = {
+                    'usagePreference': ['cpu-optimized', 'gpu-optimized'],
+                    'dataFormatPreference': ['luminance-alpha', 'float32']
+                };
+            }
+            promise = nav.xr.requestSession(mine.mode, init);
         } catch (e) {
             promise = Promise.reject(e);
         }
@@ -277,7 +285,7 @@ function faWebXr(env) {
             width = Math.max(...xs) - Math.min(...xs);
             depth = Math.max(...zs) - Math.min(...zs);
         }
-        return JSON.stringify({
+        const told = {
             'secure': secure(), 'api': !!nav.xr, 'policy': allowed(), 'vr': support['immersive-vr'],
             'ar': support['immersive-ar'], 'id': s.id, 'phase': s.phase,
             'visibility': (s.session && s.session.visibilityState) || 'visible',
@@ -288,7 +296,9 @@ function faWebXr(env) {
             'fbWidth': layer ? layer.framebufferWidth : 0, 'fbHeight': layer ? layer.framebufferHeight : 0,
             'boundsWidth': width, 'boundsDepth': depth,
             'features': s.session && s.session.enabledFeatures ? Array.from(s.session.enabledFeatures) : []
-        });
+        };
+        if (s.session && s.session.depthUsage) told['depthUsage'] = s.session.depthUsage;
+        return JSON.stringify(told);
     }
 
     // {flags, position, orientation} of an XRPose (or XRView with `of` its transform), zeros without one.
@@ -601,6 +611,75 @@ function faWebXr(env) {
         return json;
     }
 
+    // The depth of the frame being given, into `out` (a Float32Array): width, height, then each view's distances in
+    // metres along the view, rows from the top (0: not measured). Sampled from the browser's picture, whatever its size
+    // and orientation (getDepthInMeters takes a place of the view). Returns the numbers written.
+    function depth(out) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || !f.getDepthInformation) return 0;
+        if (mine.session.depthUsage === 'gpu-optimized' || !granted(mine.session, 'depth-sensing')) return 0;
+        const viewer = f.getViewerPose(mine.refSpace);
+        if (!viewer) return 0;
+        const seen = [null, null];
+        try {
+            for (const view of viewer.views) {
+                const info = f.getDepthInformation(view);
+                if (info) seen[view.eye === 'right' ? 1 : 0] = info;
+            }
+            const first = seen[0] || seen[1];  // one view: both eyes have it
+            if (!first) return 0;
+            const width = Math.min(first.width | 0, DEPTH_SIDE), height = Math.min(first.height | 0, DEPTH_SIDE);
+            if (width < 1 || height < 1 || out.length < 2 + 2 * width * height) return 0;
+            out[0] = width;
+            out[1] = height;
+            let at = 2;
+            for (let eye = 0; eye < 2; eye++) {
+                const info = seen[eye] || first;
+                for (let y = 0; y < height; y++) {
+                    for (let x = 0; x < width; x++)
+                        out[at++] = +info.getDepthInMeters((x + 0.5) / width, (y + 0.5) / height) || 0;
+                }
+            }
+            return at;
+        } catch (e) {
+            return 0;  // no picture in this frame
+        }
+    }
+
+    // The light estimate of the frame being given, into `out`: the first spherical harmonic, the direction and
+    // intensity of the main light, and the orientation of the probe's space. The probe is asked for the first time.
+    function light(out) {
+        const mine = now;
+        const f = mine.current;
+        if (!f || mine.phase !== 'running' || !f.getLightEstimate || out.length < LIGHT) return 0;
+        if (mine.probe === undefined) {
+            mine.probe = null;
+            if (mine.session.requestLightProbe && granted(mine.session, 'light-estimation')) {
+                mine.session.requestLightProbe().then((probe) => { mine.probe = probe; }, () => {});
+            }
+        }
+        if (!mine.probe) return 0;
+        let found;
+        try {
+            found = f.getLightEstimate(mine.probe);
+        } catch (e) {
+            return 0;
+        }
+        const sh = found && found.sphericalHarmonicsCoefficients;
+        if (!sh || sh.length < 3) return 0;
+        const to = found.primaryLightDirection, strength = found.primaryLightIntensity;
+        const at = mine.probe.probeSpace ? f.getPose(mine.probe.probeSpace, mine.refSpace) : null;
+        const q = at ? at.transform.orientation : null;
+        out.set([
+            sh[0], sh[1], sh[2],
+            to ? to.x : 0, to ? to.y : 0, to ? to.z : 0,
+            strength ? strength.x : 0, strength ? strength.y : 0, strength ? strength.z : 0,
+            q ? q.x : 0, q ? q.y : 0, q ? q.z : 0, q ? q.w : 1
+        ]);
+        return LIGHT;
+    }
+
     function haptic(hand, amplitude, ms) {
         const session = now.session;
         if (!session) return;
@@ -642,6 +721,6 @@ function faWebXr(env) {
     ask();
     return {
         'prepare': prepare, 'request': request, 'end': stop, 'status': status, 'frame': frame, 'haptic': haptic,
-        'relabel': relabel, 'room': room, 'anchors': anchors
+        'relabel': relabel, 'room': room, 'anchors': anchors, 'depth': depth, 'light': light
     };
 }

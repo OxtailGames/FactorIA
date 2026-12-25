@@ -229,7 +229,8 @@ void register_xr_origin_components(TypeRegistry& r) {
                "In mixed reality, light the scene as the room is lit where the headset or browser estimates it: its "
                "ambient colour becomes SceneSettings.ambientLight and its main direction, colour and strength the "
                "scene's directional light. Drawing only: nothing of the scene changes, and its own light is back when "
-               "the estimate is lost.");
+               "the estimate is lost. A browser gives one with "
+               "factoria.json \"xr\": {\"light\": true}; xr.simulate \"light\" gives one anywhere.");
     r.add<XRTracked>(
          "XRTracked",
          "Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and "

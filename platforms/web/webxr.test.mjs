@@ -561,3 +561,54 @@ test('every anchor request is answered, also one that changes nothing', async ()
     const numbers = last.replies.map((r) => r.number);
     assert.equal(new Set(numbers).size, numbers.length);
 });
+
+test('the depth and the light of a frame, where the browser gives them to the CPU', async () => {
+    const world = makeWorld();
+    await world.enter({optional: ['depth-sensing', 'light-estimation']});
+    assert.deepEqual(world.log.requests[0].init.depthSensing, {
+        usagePreference: ['cpu-optimized', 'gpu-optimized'],
+        dataFormatPreference: ['luminance-alpha', 'float32'],
+    });
+    let probes = 0;
+    Object.assign(world.session, {
+        enabledFeatures: ['depth-sensing', 'light-estimation'],
+        depthUsage: 'cpu-optimized',
+        requestLightProbe: () => { probes++; return Promise.resolve({probeSpace: {pose: transform(0, 0, 0)}}); },
+    });
+    // A picture bigger than what is sampled, whose distance tells where it was asked.
+    const picture = (near) => ({width: 320, height: 2, getDepthInMeters: (x, y) => near + x + 10 * y});
+    let got;
+    world.env['frame'] = (release) => {
+        if (release) return;
+        const out = new Float32Array(2 + 2 * 160 * 160);
+        const light = new Float64Array(13);
+        got = {depth: world.page.depth(out), out, light: world.page.light(light), numbers: light};
+    };
+    const frame = {
+        ...xrFrame(),
+        getDepthInformation: (view) => picture(view.eye === 'right' ? 100 : 1),
+        getLightEstimate: () => ({
+            sphericalHarmonicsCoefficients: new Float32Array([1, 2, 3]),
+            primaryLightDirection: {x: 0, y: 1, z: 0},
+            primaryLightIntensity: {x: 4, y: 5, z: 6},
+        }),
+    };
+    world.session.run(frame);
+    assert.equal(got.depth, 2 + 2 * 160 * 2);
+    assert.deepEqual([got.out[0], got.out[1]], [160, 2]);
+    const near = (at, value) => assert.ok(Math.abs(got.out[at] - value) < 1e-4, `${got.out[at]} != ${value}`);
+    near(2, 1 + 0.5 / 160 + 2.5);  // the left eye, first row
+    near(2 + 160, 1 + 0.5 / 160 + 7.5);
+    near(2 + 320, 100 + 0.5 / 160 + 2.5);  // the right eye
+    assert.equal(got.light, 0, 'the probe is asked for first');
+    await tick();
+    world.session.run(frame);
+    assert.equal(got.light, 13);
+    assert.deepEqual(Array.from(got.numbers), [1, 2, 3, 0, 1, 0, 4, 5, 6, 0, 0, 0, 1]);
+    assert.equal(probes, 1);
+
+    world.session.depthUsage = 'gpu-optimized';
+    world.session.run(frame);
+    assert.equal(got.depth, 0);
+    assert.equal(world.status().depthUsage, 'gpu-optimized');
+});

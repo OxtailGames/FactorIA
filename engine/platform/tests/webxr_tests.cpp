@@ -74,6 +74,21 @@ struct FakePage final : web::Page {
         std::copy(numbers.begin(), numbers.end(), out);
         return numbers.size();
     }
+    std::vector<float> depthSays;
+    std::vector<double> lightSays;
+    int depthAsked = 0, lightAsked = 0;
+    std::size_t depth(float* out, std::size_t capacity) override {
+        ++depthAsked;
+        if (depthSays.size() > capacity) return 0;
+        std::copy(depthSays.begin(), depthSays.end(), out);
+        return depthSays.size();
+    }
+    std::size_t light(double* out, std::size_t capacity) override {
+        ++lightAsked;
+        if (lightSays.size() > capacity) return 0;
+        std::copy(lightSays.begin(), lightSays.end(), out);
+        return lightSays.size();
+    }
     void haptic(int hand, double amplitude, double) override { vibrated.emplace_back(hand, amplitude); }
     void relabel(const std::string& text) override { labels.push_back(text); }
 };
@@ -507,3 +522,70 @@ TEST_CASE("webxr: what the player gave is what the running session enabled") {
     CHECK(session.access(Need::Room) == Access::Granted);
     session.close();
 }
+
+TEST_CASE("webxr: the depth and the light are read only when they are wanted, from a session that sees through") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    options.depth = true;
+    options.light = true;
+    const auto asked = [&](const char* feature) {
+        const Json& optional = page.asked.at("optional");
+        return std::find(optional.begin(), optional.end(), Json(feature)) != optional.end();
+    };
+    REQUIRE(session.start(options).ok());
+    CHECK_FALSE(asked("depth-sensing"));  // an immersive-vr session shows nothing real
+    CHECK_FALSE(asked("light-estimation"));
+    session.close();
+
+    options.page.augmented = true;
+    page.said["ar"] = "yes";
+    REQUIRE(session.start(options).ok());
+    CHECK(asked("depth-sensing"));
+    CHECK(asked("light-estimation"));
+    page.said["phase"] = "running";
+    page.said["features"] = {"local-floor", "depth-sensing", "light-estimation"};
+    const auto frame = [&] {
+        session.poll();
+        Frame f = session.begin_frame();
+        REQUIRE(f);
+        FrameData data = f.data();
+        REQUIRE(f.end().ok());
+        return data;
+    };
+    page.depthSays = {2, 1, 1.5f, 0, 2.5f, 3};
+    page.lightSays = {1, 2, 3, 0, 0, -1, 4, 5, 600, 0, std::sqrt(0.5), 0, std::sqrt(0.5)};
+    const FrameData idle = frame();
+    CHECK(page.depthAsked == 0);
+    CHECK(page.lightAsked == 0);
+    CHECK_FALSE(idle.depth.picture);
+    CHECK_FALSE(idle.light.valid);
+    CHECK(session.info().environmentDepth);
+    CHECK(session.info().lightEstimation);
+
+    session.set_depth_wanted(true, true);
+    session.set_light_wanted(true);
+    const FrameData seen = frame();
+    REQUIRE(seen.depth.picture);
+    CHECK(seen.depth.picture->width == 2);
+    CHECK(seen.depth.picture->height == 1);
+    CHECK(seen.depth.picture->meters == std::vector<float>{1.5f, 0.0f, 2.5f, 3.0f});
+    CHECK(seen.depth.views[1].pose.position.x == seen.eyes[1].pose.position.x);
+    CHECK(seen.depth.views[1].left == seen.eyes[1].fov.left);
+    REQUIRE(seen.light.valid);
+    CHECK(seen.light.ambient.y == doctest::Approx(2 * real_light::kShAverage));
+    REQUIRE(seen.light.hasMain);
+    CHECK(seen.light.toMain.x == doctest::Approx(-1.0));  // the probe's space is turned a quarter
+    CHECK(seen.light.mainColor.z == 16.0f);                // what a page says is bounded
+    CHECK(frame().depth.picture->serial != seen.depth.picture->serial);
+
+    // A picture that says more than it holds, and a browser that hands the depth to the GPU alone.
+    page.depthSays = {160, 160, 1.0f};
+    CHECK_FALSE(frame().depth.picture);
+    page.said["depthUsage"] = "gpu-optimized";
+    session.poll();
+    CHECK_FALSE(session.info().environmentDepth);
+    session.close();
+}
+

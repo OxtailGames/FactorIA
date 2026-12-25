@@ -736,7 +736,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
         const std::vector<std::string> keys = {
             "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",     "stereo",   "room",    "anchors",
-            "depth", "msaa",           "renderScale",        "refreshRate", "cpuLevel", "gpuLevel"};
+            "depth", "light",          "msaa",               "renderScale", "refreshRate", "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(
@@ -760,6 +760,7 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
         FA_TRY(read_bool(*it, "room", "/xr", s.xr.room));
         FA_TRY(read_bool(*it, "anchors", "/xr", s.xr.anchors));
         FA_TRY(read_bool(*it, "depth", "/xr", s.xr.depth));
+        FA_TRY(read_bool(*it, "light", "/xr", s.xr.light));
         if (auto st = it->find("stereo"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -1295,6 +1296,10 @@ constexpr const char* kSchemaText =
         "depth": {
           "type": "boolean",
           "description": "Default false. Real things hide virtual ones in mixed reality (XROrigin.realOcclusion): a headset or browser is asked for the depth of the surroundings, and the system may ask the player. The depth stays on the device. Without it only xr.simulate measures any."
+        },
+        "light": {
+          "type": "boolean",
+          "description": "Default false. The light of the player's room lights the scene in mixed reality (XROrigin.lightEstimation): a browser is asked for its estimate. Without it only xr.simulate gives one."
         },
         "stereo": {
           "type": "string",
