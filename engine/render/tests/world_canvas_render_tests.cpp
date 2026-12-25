@@ -35,12 +35,8 @@ Entity canvas(World& w, Color color, Vec2 panel = {800, 600}, Entity* panelOut =
     return e;
 }
 
-bool is_red(const Color& c) {
-    return c.r > 0.7f && c.g < 0.25f && c.b < 0.25f;
-}
-bool is_green(const Color& c) {
-    return c.g > 0.5f && c.r < 0.3f;
-}
+bool is_red(const Color& c) { return c.r > 0.7f && c.g < 0.25f && c.b < 0.25f; }
+bool is_green(const Color& c) { return c.g > 0.5f && c.r < 0.3f; }
 
 const Color kRed{1, 0, 0, 1};
 

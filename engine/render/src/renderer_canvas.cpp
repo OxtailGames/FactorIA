@@ -214,10 +214,11 @@ std::vector<CanvasWork> Renderer::Impl::prepare_canvases(World& world) {
         if (w <= 0 || h <= 0) return;
         if (pixels + std::int64_t(w) * h > kMaxCanvasPixels) {
             if (!canvasBudgetWarned)
-                FA_WARN("render",
-                        "The WorldCanvas of '{}' is not drawn: the canvases of a world together hold at most {} pixels. "
-                        "Hint: make canvases smaller (WorldCanvas.size) or lower their pixelsPerMetre",
-                        world.info(e).name, kMaxCanvasPixels);
+                FA_WARN(
+                    "render",
+                    "The WorldCanvas of '{}' is not drawn: the canvases of a world together hold at most {} pixels. "
+                    "Hint: make canvases smaller (WorldCanvas.size) or lower their pixelsPerMetre",
+                    world.info(e).name, kMaxCanvasPixels);
             canvasBudgetWarned = true;
             return;
         }

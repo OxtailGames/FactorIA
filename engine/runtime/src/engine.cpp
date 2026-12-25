@@ -7,6 +7,7 @@
 #include "engine_impl.h"
 #include "fa/runtime/xr_interaction.h"
 #include "xr_hand_look.h"
+#include "xr_canvas.h"
 #include "xr_play.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
@@ -1187,6 +1188,7 @@ void Engine::Impl::simulate_step() {
                             xr_apply_head(world, input.xr_tracking());
                         xr_apply_tracked(world, input.xr_tracking());
                     };
+                    hands.stickTaken = {ui.canvas_scrolls("left"), ui.canvas_scrolls("right")};
                     xr_interaction_step(hands);
                 }
                 // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
@@ -1363,6 +1365,7 @@ void Engine::Impl::frame_end(double dt, int fixedSteps, bool profiled) {
         ProfSystemScope prof(ProfSystem::Ui);
         // Text a plugin's platform keyboard returned (api->submit_text), for the field that took it.
         for (const std::string& typed : plugin_take_submitted_text()) ui.submit_text(world, typed);
+        ui.set_canvas_pointers(xr_canvas_pointers(world, input, physics, ui, float(dt)));
         ui.update(world, input, design_size(), float(dt), measure());
         // The timed reveal of screen-space Text (Text.revealSpeed) runs on the frame time like the UI: a dialogue box keeps
         // typing at time.scale 0. Its events are dispatched with the UI's just below.

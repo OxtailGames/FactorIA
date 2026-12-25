@@ -182,21 +182,25 @@ struct UiPageAim {
 };
 using UiPageAimFn = std::function<UiPageAim(Entity widget)>;
 
+// A ray that looks for a canvas: the camera's through the mouse, a controller's, a hand's or the eyes'. blockedAt: how
+// far along it something solid stands, which hides what is behind (not the canvases drawn on top).
+struct UiCanvasRay {
+    Vec3 origin, direction;
+    float blockedAt = 1.0e9f;
+};
+
 // A pointer on a WorldCanvas this frame: a mouse, a controller's or a hand's ray, a finger tip. Each one hovers,
 // presses and drags on its own; the ui.* events it causes carry its name as `pointer`.
 struct UiCanvasPointer {
     std::string name;     // "mouse", "left", "right", "gaze"
     Entity canvas;        // the canvas it is on; kNullEntity: on none (a press it holds goes on until `down` drops)
     Vec2 px{};            // canvas pixels
-    bool down = false;    // button, trigger or finger tip pressing
+    bool down = false;    // button or trigger held
     float scroll = 0.0f;  // wheel or stick this frame, in wheel notches (up = positive)
-};
-
-// The ray of the camera through a screen point (design pixels), for the mouse on canvases. blockedAt: how far along it
-// something solid stands, which hides what is behind (not the canvases drawn on top).
-struct UiCanvasRay {
-    Vec3 origin, direction;
-    float blockedAt = 1.0e9f;
+    // With either of these the UI finds `canvas` and `px` itself: along `ray`, or where the finger tip at `tip` (world)
+    // touches one. A tip near a canvas wins over the ray and presses by crossing the surface, not by `down`.
+    std::optional<UiCanvasRay> ray{};
+    std::optional<Vec3> tip{};
 };
 using UiCanvasRayFn = std::function<std::optional<UiCanvasRay>(Vec2 screen)>;
 
@@ -297,6 +301,9 @@ public:
     // The canvas on which the pointer `name` holds a press (kNullEntity: none), so its owner can go on reporting the
     // point on that canvas while the drag leaves it.
     Entity canvas_pressed(std::string_view name) const;
+    // Whether the pointer `name` is over a ScrollList of a canvas that has more to show: its stick scrolls, so the game
+    // leaves it alone.
+    bool canvas_scrolls(std::string_view name) const;
     // Where the mouse goes through the camera to reach the canvas, or nothing: what the last update() found.
     Entity mouse_canvas() const { return mouseCanvas_; }
 
@@ -463,7 +470,11 @@ private:
         Vec2 start{}, last{};
         float scrollStart = 0.0f;
         bool down = false, scrolling = false;
+        Entity armed;  // the canvas the finger tip was last seen in front of
+        bool poking = false, overList = false;
     };
+    // Where a pointer with a ray or a finger tip is, into its canvas, px and down.
+    void resolve_canvas_pointer(const World& world, CanvasState& state, UiCanvasPointer& pointer) const;
     std::vector<CanvasState> canvasStates_;
     std::vector<UiCanvasPointer> canvasInput_;
     UiCanvasRayFn canvasRay_;

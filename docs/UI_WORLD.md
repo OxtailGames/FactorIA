@@ -68,3 +68,22 @@ The UI events are the screen's (`ui.click`, `ui.change`, `ui.hover`, and `ui.pre
 `Interactable`), with one more field on a canvas: `pointer`, `"mouse"`, `"left"`, `"right"` or `"gaze"`.
 
 Screen-only for now: drag and drop, tooltips, chart hover and the events of a `CameraView`.
+
+## With a headset
+
+Each hand is a pointer of its own, `"left"` or `"right"`, with no component to add:
+
+- **Ray**: from the hand's aim pose. The trigger (a bare hand: the pinch) presses at 0.6 and lets go under 0.4. A ray
+  that ends on a canvas does not far-grab what is behind it ([XR_INTERACTION.md](XR_INTERACTION.md)).
+- **Poke**: the finger tip of a bare hand (a controller: the point it aims from). Within 5 cm in front of a canvas the
+  finger takes over from the ray. It presses `pokeDepth` metres past the surface and lets go `pokeRelease` metres back
+  in front of it, and only a finger that was seen in front presses: one that comes from behind does nothing. Dragging
+  the finger scrolls a list.
+- **Stick**: up and down scrolls the list the hand points at. While it does, that stick neither turns nor moves the
+  player.
+- **Eyes**: with bare hands, a headset that tracks the eyes and `"xr": {"eyeGaze": true}`, a pinch of a hand whose own
+  ray is on no panel presses what the eyes look at (`"gaze"`). Recordings do not keep the gaze, so a replay does not
+  repeat these presses.
+
+A hand that holds something (`XRGrabber.held`) neither points nor pokes. Without a headset (`xr.stop`) none of this
+runs; `xr.simulate` drives it all in a test ([XR.md](XR.md), "Testing without a headset").

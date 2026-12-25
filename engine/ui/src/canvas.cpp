@@ -17,6 +17,39 @@ namespace {
 
 constexpr float kScrollSlop = 12.0f;  // canvas pixels a press travels before it drags the list instead
 constexpr float kInFront = 0.02f;     // metres something solid may stand in front of a canvas without hiding it
+constexpr float kPokeHover = 0.05f;   // metres in front of a canvas where a finger tip hovers instead of the ray
+constexpr float kPokeArm = 0.15f;     // ...and where it counts as having come from the front
+constexpr float kPokeBehind = 0.1f;   // metres past the surface where a finger tip is no longer on it
+
+// The canvas a ray points at; with `held`, only that one (a press stays on the canvas it went down on).
+struct Pick {
+    Entity canvas;
+    Vec2 px{};
+};
+Pick pick_canvas(const World& w, const UiCanvasRay& ray, Entity held) {
+    Pick best;
+    if (held) {
+        if (w.alive(held))
+            if (const std::optional<CanvasHit> hit = canvas_raycast(w, held, ray.origin, ray.direction, 1.0e9f))
+                best = {held, hit->px};
+        return best;
+    }
+    bool bestOnTop = false;
+    float bestDistance = 0.0f;
+    for (Entity e : w.entities()) {
+        const WorldCanvas* c = w.get<WorldCanvas>(e);
+        if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
+        const std::optional<CanvasHit> hit = canvas_raycast(w, e, ray.origin, ray.direction, 1.0e9f);
+        // Only the front is pointed at: a doubleSided canvas seen from behind is a picture.
+        if (!hit || !hit->front || (!c->onTop && hit->distance > ray.blockedAt + kInFront)) continue;
+        // What is drawn over the scene takes the pointer before what stands in it.
+        if (best.canvas && (bestOnTop != c->onTop ? bestOnTop : bestDistance <= hit->distance)) continue;
+        best = {e, hit->px};
+        bestOnTop = c->onTop;
+        bestDistance = hit->distance;
+    }
+    return best;
+}
 
 void emit_pointer(World& w, const char* name, Entity source, const std::string& pointer, Json value = nullptr) {
     Json data = Json::object({{"id", w.id_of(source)}, {"pointer", pointer}});
@@ -78,30 +111,71 @@ std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Ve
     if (!held && overScreenUi) return pointer;
     const std::optional<UiCanvasRay> ray = canvasRay_(screen);
     if (!ray) return pointer;
-    if (held) {
-        if (w.alive(held))
-            if (const std::optional<CanvasHit> hit = canvas_raycast(w, held, ray->origin, ray->direction, 1.0e9f)) {
-                pointer.canvas = mouseCanvas_ = held;
-                pointer.px = hit->px;
-            }
-        return pointer;
-    }
-    bool bestOnTop = false;
-    float bestDistance = 0.0f;
-    for (Entity e : w.entities()) {
-        const WorldCanvas* c = w.get<WorldCanvas>(e);
-        if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
-        const std::optional<CanvasHit> hit = canvas_raycast(w, e, ray->origin, ray->direction, 1.0e9f);
-        // Only the front is pointed at: a doubleSided canvas seen from behind is a picture.
-        if (!hit || !hit->front || (!c->onTop && hit->distance > ray->blockedAt + kInFront)) continue;
-        // What is drawn over the scene takes the pointer before what stands in it.
-        if (pointer.canvas && (bestOnTop != c->onTop ? bestOnTop : bestDistance <= hit->distance)) continue;
-        pointer.canvas = mouseCanvas_ = e;
-        pointer.px = hit->px;
-        bestOnTop = c->onTop;
-        bestDistance = hit->distance;
-    }
+    // A button that was already down stays on what it went down on, even on nothing.
+    const bool wasDown = std::any_of(canvasStates_.begin(), canvasStates_.end(),
+                                     [](const CanvasState& s) { return s.name == "mouse" && s.down; });
+    if (wasDown && !held) return pointer;
+    const Pick pick = pick_canvas(w, *ray, held);
+    pointer.canvas = mouseCanvas_ = pick.canvas;
+    pointer.px = pick.px;
     return pointer;
+}
+
+bool UiSystem::canvas_scrolls(std::string_view name) const {
+    return std::any_of(canvasStates_.begin(), canvasStates_.end(),
+                       [name](const CanvasState& s) { return s.name == name && s.overList; });
+}
+
+void UiSystem::resolve_canvas_pointer(const World& w, CanvasState& s, UiCanvasPointer& p) const {
+    // A press of the button or trigger is the ray's until it is let go.
+    if (p.tip && (!s.down || s.poking)) {
+        const bool pressing = s.poking && s.down;
+        Entity canvas;
+        CanvasProbe probe;
+        if (pressing) {
+            // The canvas pressed, wherever over its plane the finger slides.
+            if (w.alive(s.canvas) && w.has<WorldCanvas>(s.canvas))
+                if (const std::optional<CanvasProbe> at = canvas_probe(w, s.canvas, *p.tip)) {
+                    canvas = s.canvas;
+                    probe = *at;
+                }
+        } else {
+            for (Entity e : w.entities()) {
+                const WorldCanvas* c = w.get<WorldCanvas>(e);
+                if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
+                const std::optional<CanvasProbe> at = canvas_probe(w, e, *p.tip);
+                if (!at || !at->inside || at->front > kPokeArm || at->front < -kPokeBehind) continue;
+                if (canvas && std::fabs(probe.front) <= std::fabs(at->front)) continue;
+                canvas = e;
+                probe = *at;
+            }
+        }
+        if (!canvas) {
+            s.armed = kNullEntity;
+        } else {
+            const WorldCanvas& c = *w.get<WorldCanvas>(canvas);
+            if (probe.front > 0.0f) s.armed = canvas;
+            // Only a finger that was seen in front presses: never one that comes from behind.
+            const bool down = pressing ? probe.front < c.pokeRelease && probe.front > -kPokeBehind
+                                       : s.armed == canvas && probe.front <= -c.pokeDepth;
+            const bool touching = down || s.down || (s.armed == canvas && probe.front <= kPokeHover);
+            if (touching) {
+                s.poking = true;
+                p.canvas = canvas;
+                p.px = probe.px;
+                p.down = down;
+                return;
+            }
+        }
+    }
+    s.poking = false;
+    if (p.ray) {
+        const Pick pick = s.down && !s.canvas ? Pick{} : pick_canvas(w, *p.ray, s.down ? s.canvas : kNullEntity);
+        p.canvas = pick.canvas;
+        p.px = pick.px;
+    } else if (p.tip) {
+        p.canvas = kNullEntity;
+    }
 }
 
 void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const VisualMeasure& measure,
@@ -137,15 +211,17 @@ void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const Vi
         canvasStates_.erase(canvasStates_.begin() + std::ptrdiff_t(i));
     }
 
-    for (const UiCanvasPointer& p : pointers) {
+    for (const UiCanvasPointer& given : pointers) {
         std::size_t index = 0;
-        while (index < canvasStates_.size() && canvasStates_[index].name != p.name) ++index;
+        while (index < canvasStates_.size() && canvasStates_[index].name != given.name) ++index;
         if (index == canvasStates_.size()) {
             CanvasState fresh;
-            fresh.name = p.name;
+            fresh.name = given.name;
             canvasStates_.push_back(std::move(fresh));
         }
         CanvasState& s = canvasStates_[index];
+        UiCanvasPointer p = given;
+        if (p.tip || p.ray) resolve_canvas_pointer(w, s, p);
         const WorldCanvas* component = p.canvas && w.alive(p.canvas) ? w.get<WorldCanvas>(p.canvas) : nullptr;
         const Entity canvas =
             component && component->interactable && w.active_in_hierarchy(p.canvas) ? p.canvas : kNullEntity;
@@ -235,10 +311,11 @@ void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const Vi
         s.down = p.down;
         s.last = at;
 
-        if (p.scroll != 0.0f && on) {
-            const Entity listEntity = scroll_list_at(w, canvas, design, at);
+        const Entity listEntity = on ? scroll_list_at(w, canvas, design, at) : kNullEntity;
+        const bool scrolls = listEntity && ui_detail::scrollable(w, listEntity, design, measure);
+        s.overList = scrolls;
+        if (p.scroll != 0.0f) {
             if (listEntity) {
-                const bool scrolls = ui_detail::scrollable(w, listEntity, design, measure);
                 ScrollList& list = *w.get<ScrollList>(listEntity);
                 list.scroll -= p.scroll * list.scrollSpeed;
                 // As on the screen, a list with more to show keeps the mouse wheel from the game.
