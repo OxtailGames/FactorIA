@@ -653,7 +653,7 @@ TEST_CASE("xr session: a frame that was begun is always ended") {
     CHECK_FALSE(session.begin_frame());  // one at a time
     CHECK(fake.runtime.calls("xrWaitFrame") == 2);
     xr::Frame moved = std::move(held);
-    CHECK_FALSE(held);
+    CHECK_FALSE(held);  // NOLINT(bugprone-use-after-move): a moved frame is empty
     CHECK(moved.end().ok());
     CHECK(fake.runtime.calls("xrEndFrame") == 2);
     moved = session.begin_frame();
