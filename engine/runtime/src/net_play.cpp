@@ -291,6 +291,8 @@ void NetPlaySession::advance(double seconds) {
 }
 
 void NetPlaySession::clean_network() {
+    for (int who = 1; who <= clients(); ++who)  // the round trip to report is that of the network the game played on
+        played_.push_back(status(who).value("rttMs", Json(0)));
     for (std::unique_ptr<Engine>& client : clients_) client->net_hub().simulate({}, 0);
 }
 
@@ -458,7 +460,10 @@ Json NetPlaySession::status(int who) const {
     const Json info = session.info();
     const bool joined = session.role() == SessionRole::Server || session.joined() || session.match_running();
     Json out = Json::object({{"client", who}, {"joined", joined}});
-    if (info.contains("rttMs")) out["rttMs"] = rounded_values(info["rttMs"]);
+    if (who > 0 && static_cast<std::size_t>(who) <= played_.size())
+        out["rttMs"] = played_[static_cast<std::size_t>(who - 1)];
+    else if (info.contains("rttMs"))
+        out["rttMs"] = rounded_values(info["rttMs"]);
     if (const auto it = info.find("prediction"); it != info.end() && it->contains("corrections"))
         out["corrections"] = (*it)["corrections"];
     if (const auto it = info.find("match"); it != info.end())

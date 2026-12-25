@@ -23,6 +23,12 @@ backend has no timer, and the effects folded into the `post` pass are not timed 
 factoria.json (PERFORMANCE.md, "Job threads"). The profiler only runs while the panel is open or a play session records, so a closed panel costs
 nothing. Edit mode shows nothing: nothing runs.
 
+The **Network** tab shows the multiplayer session of the game that plays (or, chosen above it, of a device linked with
+`project.live`): bytes per second in and out, a row for each peer (round trip, loss, what its values cost, its path), the
+prediction corrections or rollbacks per second, and a sortable table of what each entity, or on the server each field,
+costs. A click on an entity selects it in the Hierarchy. Rates are the average of the last two seconds, read twice a
+second from `net.info` and `net.stats`. Without a session it says so ([../MULTIPLAYER.md](../MULTIPLAYER.md#finding-out-what-goes-wrong)).
+
 ## Level generator
 View > Level generator makes a new level from a small one you drew (the command `tilemap.generate`, AI_GUIDE.md section 9.8) and
 shows it as a plan of coloured cells, one colour per tile (brighter for the tiles the sample marks as solid, a yellow dot where

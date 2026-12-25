@@ -120,7 +120,8 @@ private:
 
     Engine& server_;
     std::map<std::pair<std::uint32_t, std::size_t>, Watched> watched_;  // by net id and field
-    std::set<std::string> loaded_;                                      // drawn entities the server had before the run
+    std::set<std::string> loaded_;  // drawn entities the server had before the run
+    std::vector<Json> played_;  // each client's round trip when the network was made good for the quiet end
     NetPlayOptions options_;
     std::vector<std::unique_ptr<Engine>> clients_;
     std::vector<std::unique_ptr<Transport>> clientEnds_;

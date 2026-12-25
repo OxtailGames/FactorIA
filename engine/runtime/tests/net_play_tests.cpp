@@ -100,13 +100,52 @@ game.autoplay((bot) => ({ score: bot.client, actions: bot.rng.chance(0.5) ? ["ju
         CHECK(client["client"] == i + 1);
         CHECK(client["joined"] == true);
         CHECK(client["score"] == i + 1);  // bot.client
+        CHECK(client["rttMs"].get<double>() >= 60);  // of the bad network, not of the quiet end
         CHECK(client["scriptErrors"].empty());
         const Json mine = project.session_file(result, "client-" + std::to_string(i + 1) + "/session.json");
         CHECK(mine["source"] == "auto");
         CHECK(mine["score"] == i + 1);
     }
     CHECK(result["score"] == 0);
-    CHECK(project.session_file(result, "session.json")["auto"]["net"]["clients"] == 2);
+    const Json net = project.session_file(result, "session.json")["auto"]["net"];
+    CHECK(net["clients"] == 2);
+    // What each replicated field cost and did: what net.check reads.
+    CHECK(net["traffic"]["clients"] == 2);
+    REQUIRE(net["traffic"]["entities"].size() == 1);
+    CHECK(net["traffic"]["entities"][0]["entity"] == "block");
+    const Json moved = net["traffic"]["entities"][0]["fields"][0];
+    CHECK(moved["field"] == "Transform.position");
+    CHECK(moved["bytes"].get<int>() > 0);
+    CHECK(moved["changes"].get<int>() > 100);
+}
+
+TEST_CASE("net play: the gem scrum example, its own bot on a server and two clients") {
+    const stdfs::path copy = fs::make_temp_dir("fa_net_scrum").value();
+    std::error_code ec;
+    stdfs::copy("examples/gem-scrum", copy, stdfs::copy_options::recursive, ec);
+    REQUIRE_FALSE(ec);
+    EngineConfig config;
+    config.projectDir = fs::path_to_utf8(copy);
+    config.graphics = false;
+    PlayAutoOptions options = players(2, 10);
+    options.net.delayMs = 60;
+    options.net.jitterMs = 10;
+    options.net.loss = 0.02;
+    const auto played = play_auto(config, options);
+    REQUIRE_MESSAGE(played.ok(), (played.ok() ? std::string() : played.error().message));
+    const Json& result = played.value();
+    CAPTURE(result.dump(2));
+    CHECK(result["netProblems"].empty());
+    CHECK(result["differences"].empty());
+    double gems = result["score"].get<double>();
+    REQUIRE(result["clients"].size() == 2);
+    for (const Json& client : result["clients"]) {
+        CHECK(client["joined"] == true);
+        CHECK(client["scriptErrors"].empty());
+        gems += client["score"].get<double>();
+    }
+    CHECK(gems >= 1);
+    stdfs::remove_all(copy, ec);
 }
 
 TEST_CASE("net play: a client whose world is not the server's is told apart, entity and field") {

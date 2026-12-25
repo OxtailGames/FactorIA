@@ -10,6 +10,10 @@
     { "id": "hud", "name": "HUD", "components": {
       "Transform": { "position": [12, 8, 0] },
       "Text": { "text": "", "fontSize": 16, "layer": 200, "space": "screen" },
-      "Script": { "path": "scripts/hud.js" } } }
+      "Script": { "path": "scripts/hud.js" } } },
+    { "id": "lobby", "name": "Lobby", "components": {
+      "Transform": { "position": [200, 110, 0] },
+      "Text": { "text": "", "fontSize": 16, "layer": 210, "space": "screen" },
+      "Script": { "path": "scripts/lobby.js" } } }
   ]
 }

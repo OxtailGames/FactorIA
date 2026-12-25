@@ -632,9 +632,9 @@ struct Check {
                     heaviest = field;
                 }
                 if (changes > 0) moved.insert(field);
-                if (bytes <= 0) {
+                if (bytes <= 0 && samples >= kEnoughSamples) {  // one spawned at the very end has had no turn yet
                     unsent[field].push_back({entity, name});
-                } else if (samples >= kEnoughSamples && changes <= 0) {
+                } else if (bytes > 0 && samples >= kEnoughSamples && changes <= 0) {
                     still[field].push_back({entity, name});
                 } else if (samples >= kEnoughSamples && changes >= 0.9 * (samples - 1) &&
                            range <= 3 * std::max(step, 1e-3) && range > 0) {

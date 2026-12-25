@@ -1,4 +1,4 @@
-// The scores and the two keys that start a session. Every machine draws it from what it has been told.
+// The scores and the two keys that start a session by address (lobby.js is the way without one). Every machine draws it from what it has been told.
 import { Behaviour, game, input, net, scene, world } from "factoria";
 
 export default class Hud extends Behaviour {
@@ -20,7 +20,7 @@ export default class Hud extends Behaviour {
       .sort((a, b) => a.slot - b.slot);
     const scores = players.map((b) => `P${b.slot + 1}${b.isMine ? " (you)" : ""}: ${b.score}`).join("   ");
     const session = {
-      off: `H host   J join ${this.address}`,
+      off: `H host   J join ${this.address}   L find a lobby`,
       server: `hosting, ${net.peers.length} joined`,
       client: net.joined ? "joined" : "joining...",
     }[net.role];

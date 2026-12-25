@@ -769,3 +769,38 @@ a test. `session.step(frames)` steps the server and every client; `game.step` st
 `session.server` is the server's status. `differences()` compares with the last 60 stepped frames of the server, so give
 the clients some steps without input first. The session closes with its test. An error a client logs fails the test
 like the server's.
+
+## Finding out what goes wrong
+
+**While it runs.** The editor's Profiler has a **Network** tab: bytes per second in and out, round trip and loss for each
+peer, corrections and rollbacks per second, and what each entity and field costs
+([editor/EDITOR_REVIEW.md](editor/EDITOR_REVIEW.md#view--profiler)). The numbers are the ones of `net.info` and
+`net.stats`, which also run on a device linked with `project.live`, so an agent reads the same ones.
+
+**Before it ships.** `net.check` reads the project's scenes, prefabs and scripts, and with `session` the traffic a
+`play.auto {clients}` run recorded:
+
+```bash
+factoria call play.auto '{"clients": 2, "seconds": 60, "net": {"delayMs": 60, "loss": 0.02}}'   # answers a `session`
+factoria call net.check '{"session": "20260105-101500-auto"}'
+```
+
+It answers `findings`, each with `kind`, `severity`, where (`file`, `line`, `entity`, `field`), `why` and `fix`:
+
+| `kind` | What it means | Needs a session |
+| --- | --- | --- |
+| `desync` | Rollback or lockstep machines computed different states | yes |
+| `foreignWrite` | A hook writes a replicated value on every machine; or a client ended with a value the server never had | the second |
+| `openCall` | Any client may make a call whose handler writes a score, money, health or the like | no |
+| `unseenSpawn` | The server spawns something drawn without `Networked`: no client sees it | no |
+| `overBudget` | One entity costs more than `budget` bytes a second for each client (2048) | yes |
+| `noisyField` | A field changes in almost every frame by a difference nobody sees | yes |
+| `shortRelevance` | A relevance distance shorter than an orthographic camera sees | no |
+| `unusedCall` | A declared call no script makes by name | no |
+| `idleField` (info) | A field that never changed on any entity that has it | yes |
+| `unsentField` (info) | A field that was never sent to a client | yes |
+
+The files are read, not run. A call or a prefab named at run time is not followed, and a script that asks `isServer`,
+`isMine`, `owns` or `role` anywhere is trusted, so an empty answer is not a proof. A rollback or lockstep session has no
+traffic per field: only its desyncs and differences are read. `net.check` does not measure a real network: two machines,
+a phone on mobile data and Steam are for you to try.
