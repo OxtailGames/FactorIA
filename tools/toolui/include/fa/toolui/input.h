@@ -219,6 +219,7 @@ struct Interaction {
     bool shortcutScope = false;  // the shortcuts inside it work while the focus is inside it
     Dismiss dismiss = Dismiss::None;
     FocusGroup group = FocusGroup::None;
+    bool groupAtSelected = false;  // Tab enters the group at its selected node, not where it was last
     Shortcut shortcut;  // presses the node from the keyboard
 };
 

@@ -14,16 +14,22 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "fa/core/json.h"
 #include "fa/core/math.h"
 #include "fa/render/text_layout.h"
+#include "fa/toolui/decor.h"
 #include "fa/toolui/draw_list.h"
 #include "fa/toolui/input.h"
 #include "fa/toolui/layout.h"
 #include "fa/toolui/text.h"
 #include "fa/toolui/theme.h"
+
+namespace fa {
+class Clipboard;
+}
 
 namespace fa::toolui {
 
@@ -60,6 +66,8 @@ enum class Role : std::uint8_t {
     Progress,
     Canvas,
     Alert,
+    Radio,
+    Splitter,
     Count
 };
 std::string_view node_role_name(Role role);  // "button", "textField"...
@@ -99,6 +107,8 @@ struct NodeDesc {
     TextLook look;
     bool enabled = true;
     Text reason;  // why it is disabled: what a tooltip shows
+    Text tooltip;  // what a tooltip says about it (Ui::tooltip_of)
+    Decor decor;   // how it is painted
     bool shown = true;
     bool selected = false;
     Layout layout;
@@ -116,6 +126,8 @@ struct Node {
     std::string text;  // drawn inside, in the language in use
     Json value;
     std::string reason;  // why it is disabled
+    std::string tooltip;
+    Decor decor;
     TextLook look;
     Layout layout;
     std::optional<Overlay> overlay;
@@ -135,6 +147,7 @@ struct Node {
     Vec2 contentSize;                                        // of a scroll area: its content
     Vec2 scroll;                                             // and how far it is scrolled
     std::shared_ptr<const render::UiTextLayout> textLayout;  // the text at the width it got
+    float textShift = 0.0f;                                  // pixels a text with a caret is moved left to show it
 
     NodeIndex parent = kNoNode, firstChild = kNoNode, nextSibling = kNoNode;
     int depth = 0;
@@ -156,6 +169,20 @@ struct Node {
 
 struct LayoutScratch;  // layout.cpp
 struct InputState;     // input_state.h
+
+// The thumb of a scroll area's bar, pixels of the framebuffer; all zero when that axis has nothing to scroll.
+Rect scroll_thumb(const Node& node, const Theme& theme, float scale, bool vertical);
+// The whole strip the thumb moves in.
+Rect scroll_track(const Node& node, const Theme& theme, float scale, bool vertical);
+// Where the text of a node is drawn, pixels of the framebuffer: its padding, centred in the height, minus textShift.
+Vec2 text_origin(const Node& node, const Theme& theme, float scale);
+
+// The text of a node of a build that has ended: what a widget with a caret or a selection needs to find the character
+// under the pointer while it declares the next one.
+struct PlacedText {
+    std::shared_ptr<const render::UiTextLayout> layout;  // null: the node had no text, or did not ask (Decor::located)
+    Vec2 origin;                                         // pixels of the framebuffer (text_origin)
+};
 
 // The tree of one window. One thread.
 class Ui {
@@ -203,9 +230,34 @@ public:
     std::size_t error_count() const { return errorCount_; }  // also the ones past kMaxErrors
     const std::string& window() const { return window_; }
     const Strings& strings() const { return strings_; }
+    const Theme& theme() const { return theme_; }  // of the build
     float scale() const { return scale_; }
     std::uint64_t builds() const { return build_; }
     bool building() const { return building_; }
+
+    // ---- What the widgets need ------------------------------------------------------------------------------------------
+    // A scope groups what is shared by several widgets (the width of a form's name column): the id of the innermost one,
+    // the window's while there is none. begin() forgets them all.
+    void push_scope(std::string_view id) { scopes_.emplace_back(id); }
+    void pop_scope() {
+        if (!scopes_.empty()) scopes_.pop_back();
+    }
+    std::string_view scope() const { return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back()); }
+    // While on, every node declared says it came from data (build_from_data).
+    void set_declaring_data(bool on) { declaringData_ = on; }
+    bool declaring_data() const { return declaringData_; }
+    // The user's setting: false hides the name of the buttons that allow it, which then show only their icon.
+    void set_button_names(bool on);
+    bool button_names() const { return buttonNames_; }
+    // Where the text fields copy and paste; a clipboard of this window until one is given. It must outlive the Ui.
+    void set_clipboard(Clipboard* clipboard) { clipboard_ = clipboard; }
+    Clipboard& clipboard();
+    // Shows a node as hovered, pressed or focused (by the keyboard) without any event: for galleries and tests. Bits of
+    // preview::. Holds until the next begin().
+    void set_preview(std::string_view id, std::uint8_t states);
+    // What a tooltip of a node says: why it is off, else its tooltip, else the whole of a text that was cut in it or in a
+    // child of it. "" when there is nothing to say.
+    std::string tooltip_of(NodeIndex node) const;
 
     // ---- What is kept from build to build, by id ------------------------------------------------------------------------
     // The state of type T of `id`, made with T{} when there is none. The reference holds until the state is forgotten:
@@ -225,6 +277,8 @@ public:
     std::size_t retained() const { return retained_.size(); }
     // Where `id` was in the last build that declared it; empty when unknown.
     Rect last_rect(std::string_view id) const;
+    // Of a node declared with Decor::located.
+    PlacedText last_text(std::string_view id) const;
 
     // The scroll offset of a scroll area, logical units from the top left; end() keeps it inside the content.
     void set_scroll(std::string_view id, Vec2 offset);
@@ -319,6 +373,8 @@ private:
         bool fromData = false, foreign = false;
         Rect lastRect;
         Vec2 scroll;  // logical
+        float textShift = 0.0f;  // of a text with a caret, pixels
+        PlacedText placed;
         std::vector<Slot> slots;
     };
     struct Hash {
@@ -338,6 +394,8 @@ private:
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
+    void place_carets();  // the shift of the texts with a caret and the input method's rectangle
+    std::uint8_t preview_of(std::string_view id) const;
     // input.cpp: around a build, and the pieces of the routing.
     void begin_input();
     void end_input();
@@ -366,6 +424,8 @@ private:
     bool allowed(NodeIndex node, NodeIndex modal) const;
     bool can_focus(NodeIndex node, NodeIndex modal) const;
     bool scroll_by(NodeIndex area, Vec2& logical);  // what it takes is set to 0
+    bool press_bar(NodeIndex hit, Vec2 pointer);    // a press on a scroll bar; false: there is none there
+    void drag_bar(Vec2 pointer);
     void note(const Node& node, const char* event, const Json& value = nullptr);
 
     std::string window_;
@@ -392,6 +452,11 @@ private:
     std::uint64_t build_ = 0;
     int forgetAfter_ = 8;
     std::string focus_, hot_, pressed_;
+    std::vector<std::string> scopes_;
+    std::vector<std::pair<std::string, std::uint8_t>> previews_;
+    bool declaringData_ = false, buttonNames_ = true;
+    Clipboard* clipboard_ = nullptr;
+    std::shared_ptr<Clipboard> ownClipboard_;
     std::shared_ptr<InputState> io_;
 };
 

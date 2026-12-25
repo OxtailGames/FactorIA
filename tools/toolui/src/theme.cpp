@@ -20,6 +20,7 @@ static_assert(!kRoleNames.back().empty(), "one name per colour role");
 constexpr std::array<std::string_view, 5> kFontKeys = {"small", "body", "strong", "title", "display"};
 constexpr std::array<std::string_view, 7> kSpaceKeys = {"x2", "x4", "x6", "x8", "x12", "x16", "x24"};
 constexpr std::array<std::string_view, 4> kRadiusKeys = {"none", "small", "medium", "large"};
+constexpr std::array<std::string_view, 7> kSizeKeys = {"control", "box", "switch", "bar", "grip", "name", "field"};
 
 struct Rgb {
     std::uint32_t rgb;
@@ -229,7 +230,7 @@ std::vector<std::string> theme_problems(const Theme& theme) {
 Result<Theme> theme_from_json(const Json& json) {
     if (!json.is_object())
         return make_error("the theme is not an object", "write {\"base\": \"dark\", \"colors\": {}}");
-    constexpr std::array<std::string_view, 10> kKeys = {"base",  "name",      "colors",     "fonts",    "spaces",
+    constexpr std::array<std::string_view, 11> kKeys = {"base",  "name",      "colors",     "fonts",    "spaces", "sizes",
                                                         "radii", "lineWidth", "focusWidth", "iconSize", "shadowBlur"};
     for (const auto& [key, value] : json.items())
         if (std::find(kKeys.begin(), kKeys.end(), std::string_view(key)) == kKeys.end())
@@ -266,6 +267,9 @@ Result<Theme> theme_from_json(const Json& json) {
     if (const auto it = json.find("radii"); it != json.end()) {
         if (auto r = read_scale(*it, "/radii", kRadiusKeys, theme.radii, 0, 64); !r) return r.error();
     }
+    if (const auto it = json.find("sizes"); it != json.end()) {
+        if (auto r = read_scale(*it, "/sizes", kSizeKeys, theme.sizes, 1, 2000); !r) return r.error();
+    }
     const auto number = [&](const char* key, float lo, float hi, float& out) -> Result<void> {
         const auto it = json.find(key);
         if (it == json.end()) return {};
@@ -296,6 +300,7 @@ Json theme_to_json(const Theme& theme) {
     out["fonts"] = scale(kFontKeys, theme.fonts);
     out["spaces"] = scale(kSpaceKeys, theme.spaces);
     out["radii"] = scale(kRadiusKeys, theme.radii);
+    out["sizes"] = scale(kSizeKeys, theme.sizes);
     out["lineWidth"] = theme.lineWidth;
     out["focusWidth"] = theme.focusWidth;
     out["iconSize"] = theme.iconSize;

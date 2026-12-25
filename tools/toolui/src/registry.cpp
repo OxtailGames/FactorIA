@@ -44,7 +44,7 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
 }
 
 // A point of the node where the pointer would act on it and on nothing else.
-Result<Vec2> reach(const Ui& ui, const Node& node) {
+Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
     if (const NodeIndex dialog = ui.blocking_modal(index); dialog != kNoNode)
         return cannot(ui, node.id, "the dialog '" + std::string(ui.node(dialog).id) + "' is open",
@@ -62,7 +62,11 @@ Result<Vec2> reach(const Ui& ui, const Node& node) {
                                        {0.1f, 0.1f}, {0.9f, 0.1f}, {0.1f, 0.9f}, {0.9f, 0.9f}};
     for (const auto& at : kAt) {
         const Vec2 p{std::floor(x0 + w * at[0]), std::floor(y0 + h * at[1])};
-        if (ui.target_at(p.x, p.y) != index) continue;
+        NodeIndex target = ui.target_at(p.x, p.y);
+        if (throughParts)  // a value given on a part that takes none goes to the widget it is in
+            while (target != kNoNode && target != index && !ui.node(target).input.set && !ui.node(target).overlay)
+                target = ui.node(target).parent;
+        if (target != index) continue;
         for (const NodeIndex open : ui.closed_by_press(ui.node_at(p.x, p.y)))
             if (ui.node(open).input.dismiss == Dismiss::Swallow)
                 return cannot(ui, node.id,
@@ -130,7 +134,7 @@ Result<InputResult> registry_set(Ui& ui, std::string_view id, const Json& value)
     if (node.enabled && !node.input.set)
         return cannot(ui, id, "it takes no value",
                       "The \"actions\" of the registry say what can be done to it: \"set\" is one of them.");
-    const Result<Vec2> at = reach(ui, node);
+    const Result<Vec2> at = reach(ui, node, true);
     if (!at) return at.error();
     InputEvent event = InputEvent::move(at.value().x, at.value().y, ui.now());
     event.type = EventType::SetValue;
@@ -160,6 +164,7 @@ Json registry_node(const Node& node) {
     if (!node.value.is_null()) out["value"] = rounded(node.value);
     out["rect"] = {int(node.rect.x), int(node.rect.y), int(node.rect.w), int(node.rect.h)};
     out["enabled"] = node.enabled;
+    if (!node.tooltip.empty()) out["tooltip"] = node.tooltip;
     if (!node.enabled) out["reason"] = node.reason;
     out["shown"] = node.visible();
     out["focused"] = node.focused;

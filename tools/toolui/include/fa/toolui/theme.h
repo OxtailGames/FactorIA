@@ -44,6 +44,17 @@ enum class ColorRole : std::uint8_t {
 enum class FontStep : std::uint8_t { Small, Body, Strong, Title, Display, Count };  // 11, 12, 13, 16, 22
 enum class Space : std::uint8_t { X2, X4, X6, X8, X12, X16, X24, Count };           // 2, 4, 6, 8, 12, 16, 24
 enum class Radius : std::uint8_t { None, Small, Medium, Large, Count };             // 0, 3, 5, 8
+// The scale of sizes of the controls.
+enum class Size : std::uint8_t {
+    Control,  // 24: the height of a button, a field and a row
+    Box,      // 14: a checkbox and a radio
+    Switch,   // 28: the width of a switch (its height is the box's)
+    Bar,      // 8: the width of a scroll bar
+    Grip,     // 8: the width of what drags a splitter or a column
+    Name,     // 140: the name column of a form
+    Field,    // 160: a text field
+    Count
+};
 
 inline constexpr std::size_t kColorRoles = std::size_t(ColorRole::Count);
 
@@ -58,6 +69,7 @@ struct Theme {
     std::array<float, std::size_t(FontStep::Count)> fonts{11, 12, 13, 16, 22};
     std::array<float, std::size_t(Space::Count)> spaces{2, 4, 6, 8, 12, 16, 24};
     std::array<float, std::size_t(Radius::Count)> radii{0, 3, 5, 8};
+    std::array<float, std::size_t(Size::Count)> sizes{24, 14, 28, 8, 8, 140, 160};
     float lineWidth = 1.0f;    // of a thin line, in pixels of the device (not scaled: always one pixel)
     float focusWidth = 2.0f;   // of the focus ring
     float iconSize = 16.0f;    // of an icon
@@ -70,6 +82,7 @@ struct Theme {
     float font(FontStep step) const { return fonts[std::size_t(step)]; }
     float space(Space step) const { return spaces[std::size_t(step)]; }
     float radius(Radius step) const { return radii[std::size_t(step)]; }
+    float size(Size step) const { return sizes[std::size_t(step)]; }
 };
 
 // A logical length in whole pixels of a window at `scale` (at least 1 for a length above 0).
@@ -83,8 +96,8 @@ float contrast_ratio(const Color& a, const Color& b);
 std::vector<std::string> theme_problems(const Theme& theme);
 
 // A theme written as JSON: {"base": "dark"|"light", "name", "colors": {"surface": "#rrggbb" or "#rrggbbaa", ...},
-// "fonts": {"small".."display"}, "spaces": {"x2".."x24"}, "radii": {"none".."large"}, "lineWidth", "focusWidth",
-// "iconSize", "shadowBlur"}. Everything is optional and comes from the built-in theme of `base` (dark). An unknown key or
+// "fonts": {"small".."display"}, "spaces": {"x2".."x24"}, "radii": {"none".."large"}, "sizes": {"control", "box",
+// "switch", "bar", "grip", "name", "field"}, "lineWidth", "focusWidth", "iconSize", "shadowBlur"}. Everything is optional and comes from the built-in theme of `base` (dark). An unknown key or
 // a bad value is an error that names its JSON pointer and what to write; nothing is half read.
 Result<Theme> theme_from_json(const Json& json);
 // The full theme, in the form theme_from_json reads back.
