@@ -474,6 +474,11 @@ struct StereoView {
     // Where the screen-space items are on the eyes: x in -1..1 is the panel's width, and its height follows the window's
     // shape. To world space.
     Mat4 panel;
+    // Draw those items as a picture of their own for a headset's runtime to show on that plane (a quad layer), not into
+    // the eyes. Where the items need what is behind them they stay in the eyes (Renderer::panel_why).
+    bool panelLayer = false;
+    // From the headset's tracking space, in which a runtime takes the pose of a layer, to the world.
+    Mat4 tracking = Mat4::identity();
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
     StereoPasses passes = StereoPasses::Auto;
     // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
@@ -605,6 +610,11 @@ public:
     // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
     // else why not.
     std::string foveation_block() const;
+    // Where the last stereo frame's screen-space items are for the headset: nowhere, in the two eyes, or in a picture of
+    // their own that is a layer of the runtime's. panel_why: why they are in the eyes although a layer was asked ("" else).
+    enum class PanelDrawn : std::uint8_t { None, Eyes, Layer };
+    PanelDrawn panel_drawn() const;
+    std::string panel_why() const;
     // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
     bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies

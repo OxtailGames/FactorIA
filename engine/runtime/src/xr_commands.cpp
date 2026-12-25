@@ -109,6 +109,29 @@ Json foveation_json(Engine::Impl& I, const XrPlay& play) {
     return out;
 }
 
+// XROrigin.uiLayer and where the last picture put the screen-space items for the headset (docs/XR.md, "The panel").
+Json ui_layer_json(Engine::Impl& I) {
+    const Entity origin = xr_active_origin(I.world);
+    const XROrigin* settings = origin != kNullEntity ? std::as_const(I.world).get<XROrigin>(origin) : nullptr;
+    if (!settings) return Json{};
+    using Drawn = Renderer::PanelDrawn;
+    const Drawn drawn = I.renderer && I.renderer->stereo() ? I.renderer->panel_drawn() : Drawn::None;
+    Json out = Json::object({{"setting", settings->uiLayer == XrUiLayer::Off ? "off" : "auto"},
+                             {"drawn", drawn == Drawn::Layer  ? "layer"
+                                       : drawn == Drawn::Eyes ? "eyes"
+                                                              : "none"}});
+    if (drawn == Drawn::Layer) return out;
+    std::string why;
+    if (settings->uiDistance <= 0.0f)
+        why = "XROrigin.uiDistance is 0: the screen-space items are not shown in the headset";
+    else if (!I.renderer || !I.renderer->stereo())
+        why = "no picture is drawn in two eyes";
+    else if (why = I.ui_layer_block(*settings); why.empty())
+        why = drawn == Drawn::Eyes ? I.renderer->panel_why() : "the last picture had no screen-space item";
+    out["why"] = why;
+    return out;
+}
+
 // What xr.info and the commands that change the session answer.
 Json session_json(Engine::Impl& I) {
     if (from_recording(I)) {
@@ -129,6 +152,9 @@ Json session_json(Engine::Impl& I) {
     add_scene(out, I.world);
     if (play) out["stereo"] = I.renderer && I.renderer->stereo();
     if (play) out["foveation"] = foveation_json(I, *play);
+    if (play) {
+        if (const Json layer = ui_layer_json(I); layer.is_object()) out["uiLayer"] = layer;
+    }
     if (play && I.renderer && I.renderer->stereo()) {
         const RenderStats st = I.renderer->stats(false);
         if (!st.stereoPasses.empty()) {  // "onePass" or "twoPass", and why: the last picture's (docs/design/XR.md)
@@ -169,7 +195,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {\"eye\"} shows them. "
          "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
          "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
-         "`foveation`: {setting, method: \"shadingRate\" or \"none\", level 0-3, eyeTracked, why}. `timing` (a real "
+         "`foveation`: {setting, method: \"shadingRate\" or \"none\", level 0-3, eyeTracked, why}. `uiLayer` (a scene "
+         "with a XROrigin): {setting, drawn: \"layer\", \"eyes\" or \"none\", why}. `timing` (a real "
          "session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs}. "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "

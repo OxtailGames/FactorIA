@@ -909,8 +909,17 @@ void Engine::Impl::sync_stereo() {
         view.hasPanel = true;
         view.panel = place * Mat4::translate(Vec3{0, height, -settings->uiDistance}) *
                      Mat4::scale(Vec3{0.6f * settings->uiDistance, 0.6f * settings->uiDistance, 1});
+        view.panelLayer = ui_layer_block(*settings).empty();
+        view.tracking = place * xrPlay->tracking_to_origin(*settings);
     }
     renderer->set_stereo(&view);
+}
+
+std::string Engine::Impl::ui_layer_block(const XROrigin& origin) const {
+    if (origin.uiLayer == XrUiLayer::Off) return "XROrigin.uiLayer is off";
+    if (!xrPlay || xrPlay->simulated()) return "a simulated headset has no compositor to give a layer to";
+    if (!xrGraphics) return "the session takes no images from the engine (xr.info \"images\"), so no layer either";
+    return xrGraphics->panel_block();
 }
 
 void Engine::Impl::draw(double dt, bool settled) {

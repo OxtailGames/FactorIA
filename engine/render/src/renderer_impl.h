@@ -1147,6 +1147,27 @@ struct Renderer::Impl {
     // The half of stereoWide that is eye `eye`'s, over the whole game target.
     void split_eye(int eye);
     Target mirrorImage;            // what the window shows in a stereo frame
+    // The layers of a headset (renderer_xr_layers.cpp): this frame's, and the picture of the screen-space items.
+    std::vector<render::XrQuad> xrQuads;
+    Target panelImage;
+    Renderer::PanelDrawn panelDrawn = Renderer::PanelDrawn::None;
+    std::string panelWhy;
+    // A picture of display values premultiplied by alpha as a layer of this frame: `place` puts its unit square, x and y
+    // in -1..1 with its front +Z, in the world; radius > 0 bends it round a cylinder.
+    void add_quad_layer(gpu::View source, int width, int height, const Mat4& place, float radius = 0.0f);
+    // Leaves an image of a headset's runtime, just drawn into, in the state the runtime takes it back in.
+    void hand_to_runtime(gpu::Image image);
+    // Of the screen-space items made ready in `ctx`: whether there are any, why they need what is behind them (""
+    // = they can be drawn on their own), and the size they are laid out in.
+    struct HudFacts {
+        bool any = false;
+        std::string readsBehind;
+        int width = 1, height = 1;
+    };
+    HudFacts hud_facts(const DrawContext& ctx) const;
+    void hud_picture(DrawContext& ctx, const Target& into);  // the items alone, over transparent, filling `into`
+    // The screen-space items of `hud` as a layer on the panel. False: they stay in the eyes, panelWhy says why.
+    bool plan_panel_layer(DrawContext& hud, const HudFacts& facts, const std::vector<ResourceId>& reads);
     bool eyesDrawn = false;        // eyeImage holds pictures
     std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
     bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
@@ -1174,10 +1195,14 @@ struct Renderer::Impl {
     void plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame, const std::vector<std::uint64_t>& shows);
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
-    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false);
+    // `decode`: `dst` is an sRGB format, which encodes what it is given; `premultiplied` (with it): `src` holds display
+    // values premultiplied by its alpha, and `dst` gets them premultiplied in linear light.
+    void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false,
+                   bool premultiplied = false);
     // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
     // the panel's own plane), which has no clip rectangles.
-    void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label);
+    // `clear`: over a transparent picture instead of what `into` holds.
+    void hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear = false);
     // The histories of a camera's job (TAA, motion, 2D GI, custom passes) are one per eye.
     static std::uint64_t history_key(const Frame& fr, int eye) {
         return fr.cam.entity.bits() | (eye == 1 ? std::uint64_t(1) << 63 : 0);

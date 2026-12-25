@@ -73,7 +73,7 @@ the same shadows, levels of detail and exposure.
 Not on the eyes:
 
 - The screen-space UI and HUD, unless `XROrigin.uiDistance` is above 0: then they are on a flat panel that many metres
-  in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns.
+  in front of the origin, 1.2 times as wide as it is far. It stays there when the head turns ("The panel" below).
 - Depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur and sun shafts,
   because the two pictures would not agree. `XROrigin.screenEffects: true` draws them anyway.
 - Ray tracing and path tracing, occlusion culling (hierarchical, `Occluder`, portals and areas), upscalers, the display
@@ -81,6 +81,29 @@ Not on the eyes:
 - The other cameras of the scene: only the player's head is drawn, so there is no split screen.
 
 The editor's view of a scene stays the camera's until you press Play.
+
+### The panel
+
+Drawn into the eyes, the `uiDistance` panel is sampled twice: into the eye's picture and again by the headset's
+compositor, which blurs small text. `XROrigin.uiLayer: "auto"` (the default) hands it to the OpenXR runtime as a layer
+of its own, a quad, which the headset samples once; `"off"` always draws it in the eyes. The layer has the place and
+size of the panel in the eyes, and it is over the whole scene: nothing in the world covers the panel either way, and no
+screen effect of the eyes changes it.
+
+The alpha of the layer is premultiplied, in linear light: the compositor mixes a translucent part with the scene after
+decoding both from sRGB, while the panel drawn in the eyes, like the window, mixes the stored values. Opaque parts look
+the same; a translucent one does not: a 50% black background dims the scene less in the layer.
+
+The panel is drawn in the eyes instead, and `xr.info` `uiLayer` says `"drawn": "eyes"` and why, when:
+
+- `uiLayer` is `off`;
+- the headset is simulated (`xr.simulate`), or the session takes no images from the engine: there is no compositor;
+- an item of the panel reads what is behind it (blend `multiply`, or a 2D effect), which a layer of its own cannot;
+- the image of the layer cannot be made, by the engine or by the runtime (a runtime's refusal is remembered until XR
+  is restarted).
+
+In a session that sends the layer, `game.screenshot {"eye"}` does not have the panel: it takes the eyes' pictures, and
+the panel is not in them. The window shows the screen-space UI over the left eye as ever.
 
 ### One pass or two
 

@@ -65,6 +65,9 @@ public:
     // Transform is what is drawn), without a frame, or while the orientation is not valid.
     std::optional<xr::Tracking> frame_tracking() const;
     const xr::Tracking& tracking() const { return tracking_; }  // of this frame, what the next step reads
+    // From the runtime's space, in which the views and layers are placed, to the space of the XROrigin entity: the
+    // recentre and the height added without a floor.
+    Mat4 tracking_to_origin(const XROrigin& origin) const;
     // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
     std::array<int, 2> eye_size() const;
     Json describe() const;  // for xr.info

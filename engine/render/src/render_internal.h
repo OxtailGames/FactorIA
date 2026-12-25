@@ -2954,6 +2954,14 @@ struct DebugDrawData {
 
 inline std::uint32_t pack_color(const Color& c) { return c.to_rgba8(); }
 
+// A picture a headset's runtime shows as a layer of its own over the eyes (xr_layers.h).
+struct XrQuad {
+    gpu::View texture;  // display values, premultiplied by alpha
+    int width = 0, height = 0;
+    Mat4 place;           // the picture's unit square, x and y in -1..1 with its front +Z, in the tracking space
+    float radius = 0.0f;  // > 0: bent round a cylinder of this radius (metres), where the runtime has cylinders
+};
+
 }  // namespace fa::render
 
 namespace fa {
@@ -2972,6 +2980,7 @@ struct RendererDeviceAccess {
     struct EyePictures {
         std::uint64_t serial = 0;
         int width = 0, height = 0;
+        std::vector<render::XrQuad> quads;  // the layers over them, the first one lowest
     };
     static EyePictures eye_pictures(const Renderer& renderer);
     // Records in the frame's list a copy of eye `eye` (0 left, 1 right) over the whole of `image`, of an sRGB format,
@@ -2979,7 +2988,10 @@ struct RendererDeviceAccess {
     // when there is no eye picture.
     static bool copy_eye(Renderer& renderer, int eye, gpu::Image image, gpu::View dst, gpu::PixelFormat format,
                          int width, int height);
-    // Submits what copy_eye recorded (as capture() does).
+    // The same for the picture of a layer: premultiplied in linear light, as a compositor blends it.
+    static bool copy_layer(Renderer& renderer, const render::XrQuad& quad, gpu::Image image, gpu::View dst,
+                           gpu::PixelFormat format, int width, int height);
+    // Submits what copy_eye and copy_layer recorded (as capture() does).
     static void commit(Renderer& renderer);
 };
 }  // namespace fa

@@ -246,6 +246,8 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     if (!fallback.empty()) request.optional.push_back(fallback);
     SessionInput::add_extensions(options, request.optional);
     add_performance_extensions(request.optional);
+    if (options.graphics)
+        for (const char* name : options.graphics->optional_extensions()) request.optional.emplace_back(name);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();

@@ -96,6 +96,7 @@ struct State {
     void* makeContext = nullptr;
     std::uint64_t shown[2] = {0, 0};
     std::optional<std::array<XrPosef, 2>> layerPoses;  // of the last frame's projection layer
+    std::vector<fa_xr_fake::LayerInfo> layers;         // of the last frame
     std::string vulkanInstanceExtensions, vulkanDeviceExtensions;
     void* vulkanPhysicalDevice = nullptr;
     PFN_fa_vkVoidFunction vulkanLoader = nullptr;  // vkGetInstanceProcAddr of the instance made through the runtime
@@ -970,6 +971,42 @@ XrResult check_projection(const XrCompositionLayerProjection& layer) {
     return XR_SUCCESS;
 }
 
+// A quad or cylinder layer's image and place; false (with a violation) when it may not be submitted.
+bool check_flat(XrSpace space, const XrSwapchainSubImage& sub, const XrPosef& pose, fa_xr_fake::LayerInfo& out) {
+    if (!find(to_id(space), Kind::Space, "xrEndFrame")) return false;
+    const Object* swapchain = find(to_id(sub.swapchain), Kind::Swapchain, "xrEndFrame");
+    if (!swapchain) return false;
+    if (!swapchain->released || swapchain->acquired >= 0) {
+        violation("layer_swapchain_not_released");
+        return false;
+    }
+    const XrRect2Di& rect = sub.imageRect;
+    if (rect.offset.x < 0 || rect.offset.y < 0 || rect.extent.width <= 0 || rect.extent.height <= 0 ||
+        static_cast<std::uint32_t>(rect.offset.x + rect.extent.width) > swapchain->width ||
+        static_cast<std::uint32_t>(rect.offset.y + rect.extent.height) > swapchain->height ||
+        sub.imageArrayIndex >= swapchain->layers) {
+        violation("layer_rect");
+        return false;
+    }
+    const XrQuaternionf& q = pose.orientation;
+    if (std::abs(q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w - 1.0f) > 0.01f) {
+        violation("layer_orientation");
+        return false;
+    }
+    out.position[0] = pose.position.x;
+    out.position[1] = pose.position.y;
+    out.position[2] = pose.position.z;
+    out.orientation[0] = q.x;
+    out.orientation[1] = q.y;
+    out.orientation[2] = q.z;
+    out.orientation[3] = q.w;
+    out.rectWidth = rect.extent.width;
+    out.rectHeight = rect.extent.height;
+    if (swapchain->last >= 0 && static_cast<std::size_t>(swapchain->last) < swapchain->images.size())
+        out.image = swapchain->images[static_cast<std::size_t>(swapchain->last)];
+    return true;
+}
+
 XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* info) {
     FA_XR_ENTER("xrEndFrame");
     if (!session_ok(session, "xrEndFrame")) return XR_ERROR_HANDLE_INVALID;
@@ -986,8 +1023,38 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     if (blend != (option("additive", 0) != 0 ? 2 : 1)) violation("end_frame_blend_mode");
     g.shown[0] = g.shown[1] = 0;
     g.layerPoses.reset();
+    g.layers.clear();
+    if (info->layerCount > 16) {
+        violation("layer_count");
+        return XR_ERROR_LAYER_INVALID;
+    }
     for (std::uint32_t i = 0; i < info->layerCount; ++i) {
         ++g.calls["layer"];
+        fa_xr_fake::LayerInfo seen;
+        seen.type = static_cast<int>(info->layers[i]->type);
+        seen.flags = info->layers[i]->layerFlags;
+        if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_QUAD) {
+            const auto& quad = *reinterpret_cast<const XrCompositionLayerQuad*>(info->layers[i]);
+            if (!check_flat(quad.space, quad.subImage, quad.pose, seen)) return XR_ERROR_LAYER_INVALID;
+            seen.eyeVisibility = static_cast<int>(quad.eyeVisibility);
+            seen.width = quad.size.width;
+            seen.height = quad.size.height;
+            ++g.calls["quadLayer"];
+        }
+        if (info->layers[i]->type == XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR) {
+            if (g.enabled.count(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME) == 0) {
+                violation("layer_extension_not_enabled");
+                return XR_ERROR_LAYER_INVALID;
+            }
+            const auto& bent = *reinterpret_cast<const XrCompositionLayerCylinderKHR*>(info->layers[i]);
+            if (!check_flat(bent.space, bent.subImage, bent.pose, seen)) return XR_ERROR_LAYER_INVALID;
+            seen.eyeVisibility = static_cast<int>(bent.eyeVisibility);
+            seen.radius = bent.radius;
+            seen.centralAngle = bent.centralAngle;
+            seen.aspectRatio = bent.aspectRatio;
+            ++g.calls["cylinderLayer"];
+        }
+        g.layers.push_back(seen);
         if (info->layers[i]->type != XR_TYPE_COMPOSITION_LAYER_PROJECTION) continue;
         ++g.calls["projectionLayer"];
         const auto& layer = *reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
@@ -1328,6 +1395,16 @@ bool control_layer_pose(int view, float position[3], float orientation[4]) {
     std::copy(q, q + 4, orientation);
     return true;
 }
+int control_layer_count() {
+    std::lock_guard lock(g_mutex);
+    return static_cast<int>(g.layers.size());
+}
+bool control_layer(int index, fa_xr_fake::LayerInfo* out) {
+    std::lock_guard lock(g_mutex);
+    if (index < 0 || static_cast<std::size_t>(index) >= g.layers.size()) return false;
+    *out = g.layers[static_cast<std::size_t>(index)];
+    return true;
+}
 void control_vulkan_extensions(const char* instance, const char* device) {
     std::lock_guard lock(g_mutex);
     g.vulkanInstanceExtensions = instance;
@@ -1419,7 +1496,7 @@ FA_XR_FAKE_EXPORT const fa_xr_fake::Control* fa_xr_fake_control() {
                                              control_shown,
                                              control_vulkan_extensions,
                                              control_vulkan_physical_device,
-                                             control_layer_pose,
+                                             control_layer_pose, control_layer_count, control_layer,
                                              control_profile,
                                              control_input,
                                              control_pose,

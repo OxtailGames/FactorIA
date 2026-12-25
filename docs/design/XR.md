@@ -18,6 +18,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 | `include/fa/platform/xr_runtime.h`, `xr_swapchain.h` | an opened runtime (library, negotiation, instance) and one swapchain, for bindings |
 | `include/fa/platform/openxr_graphics.h`, `xr_gl.h` | the graphics structures of the four APIs, declared by hand; the current OpenGL context (WGL, GLX) |
 | `engine/render/.../xr_graphics.*` | `render::XrGraphics`, the binding that puts the eyes into the headset |
+| `engine/render/src/xr_images.*`, `xr_layers.*`, `renderer_xr_layers.cpp` | the swapchains, the layers over the eyes and the panel's picture |
 | `src/xr/xr_discovery.*` | finding and reading the runtime's manifest |
 | `src/xr/xr_system*` | what differs per operating system: elevation, environment, registry, dynamic libraries |
 | `src/xr/xr_session.cpp` | the states, the frame loop, `probe` |
@@ -212,6 +213,24 @@ lists both sides.
 renderer does not draw the scene into it directly: the eye targets stay its own and are copied (`copy_eye`). They hold
 display values (already sRGB encoded) and the view of the swapchain image is sRGB, so the copy decodes first: the image
 ends with the same bytes, not encoded twice.
+
+### Layers
+
+`xr_graphics.cpp` sends the projection layer and, over it, the quads the renderer lists for the frame
+(`EyePictures::quads`, filled by `Renderer::Impl::add_quad_layer`: a picture of the engine, its size, the matrix that
+places a unit square (x and y from -1 to 1, front +Z) in the world, and a radius when it is bent).
+`renderer_xr_layers.cpp` makes the panel's one; `xr_layers.*` makes the runtime's structure of each
+(`XrCompositionLayerQuad`, or `XrCompositionLayerCylinderKHR` for a bent one where the runtime has
+`XR_KHR_composition_layer_cylinder`, else flat) and holds one swapchain per quad (`XrImages`, `xr_images.*`, which the
+eyes use too), made again when the size changes and released in the frame it is written. A swapchain the runtime
+refuses is remembered (`XrGraphics::panel_block`), so the next frame draws the panel in the eyes; the refusal is
+forgotten when the session ends.
+
+A quad's picture holds display values with premultiplied alpha, as the screen-space items are blended. The copy
+(`blit.glsl`, `encode.x` -2) divides by alpha, decodes sRGB and multiplies again, and the sRGB view of the swapchain
+encodes it: premultiplied linear, the layer flag `BLEND_TEXTURE_SOURCE_ALPHA` without `UNPREMULTIPLIED_ALPHA`. The
+pose is in the session's LOCAL (or STAGE) space: the renderer takes the quad from the world into it with
+`StereoView::tracking`, which is the origin's placement times the recentre (`XrPlay::tracking_to_origin`).
 
 ### A frame
 

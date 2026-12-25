@@ -7310,14 +7310,44 @@ void Renderer::Impl::hud_pass(DrawContext& ctx, const Target& into, const char* 
     ctx.fr.displayOverLinear = saveOver;
 }
 
-void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label) {
+Renderer::Impl::HudFacts Renderer::Impl::hud_facts(const DrawContext& ctx) const {
+    HudFacts out;
+    out.width = std::max(1, ctx.env.targetW);
+    out.height = std::max(1, ctx.env.targetH);
+    for (const std::vector<QuadBatch>* list : {&ctx.gScreen.batches, &ctx.gDebugScreen.batches}) {
+        for (const QuadBatch& b : *list) {
+            out.any = true;
+            if (b.blend == BlendMode::Multiply)
+                out.readsBehind =
+                    "a screen-space item multiplies what is behind it (blend multiply): a layer has nothing behind it";
+            else if (b.effect != 0)
+                out.readsBehind = "a screen-space item is a 2D effect, which reads what is behind it";
+        }
+    }
+    return out;
+}
+
+void Renderer::Impl::hud_picture(DrawContext& ctx, const Target& into) {
+    // The items at the picture's size: clip rectangles are in pixels of it.
+    const JobEnv env = ctx.env;
+    const float scale = renderScale;
+    ctx.env.physW = into.w;
+    ctx.env.physH = into.h;
+    renderScale = static_cast<float>(into.w) / static_cast<float>(std::max(1, env.targetW));
+    hud_into(ctx, into, nullptr, "ui-panel-layer", true);
+    ctx.env = env;
+    renderScale = scale;
+}
+
+void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear) {
     const JobEnv saved = job_env();
     set_job_env(ctx.env);
     const bool linear = ctx.fr.linear, over = ctx.fr.displayOverLinear;
     ctx.fr.displayOverLinear = linear;  // `into` holds display values, as in hud_pass after a final pass
     ctx.fr.linear = false;
     PassDesc p = pass_into(into, label);
-    p.colorLoad = gpu::LoadAction::Load;
+    p.colorLoad = clear ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
+    p.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
     p.colorStore = gpu::StoreAction::Store;
     p.depthLoad = gpu::LoadAction::Clear;
     p.clearDepth = 1.0f;

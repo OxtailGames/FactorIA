@@ -29,6 +29,8 @@ public:
     virtual std::string_view extension() const = 0;
     // Another extension the API can work with ("" for none): a runtime with either of the two will do.
     virtual std::string_view fallback_extension() const { return {}; }
+    // Extensions it uses where the runtime has them (layers of its own): enabled for the session when offered.
+    virtual std::vector<const char*> optional_extensions() const { return {}; }
     // Held around xrBeginFrame and xrEndFrame, which may use the graphics queue (Vulkan asks that the application
     // synchronises it with its own submissions). Empty for the APIs that need none.
     virtual std::unique_lock<std::mutex> queue_lock() { return {}; }

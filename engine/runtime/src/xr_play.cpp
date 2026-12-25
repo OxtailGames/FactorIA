@@ -923,6 +923,12 @@ void write_pose(World& world, Entity e, const Vec3& position, const Vec3& rotati
 
 }  // namespace
 
+Mat4 XrPlay::tracking_to_origin(const XROrigin& origin) const {
+    return Mat4::translate(Vec3{0, missing_floor(origin, tracking_), 0}) *
+           Mat4::from_quat(Quat::from_euler_deg({0, -heading_, 0})) *
+           Mat4::translate(Vec3{-centre_.x, -centre_.y, -centre_.z});
+}
+
 bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point, xr::Pose& out) {
     if (track == XrTrack::Gaze) {
         out = tracking.gaze;

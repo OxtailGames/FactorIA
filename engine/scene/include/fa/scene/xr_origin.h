@@ -17,6 +17,8 @@ class World;
 struct TypeInfo;
 
 enum class XrSpace : std::int32_t { Floor, Stage, Local };
+// How the uiDistance panel reaches a headset.
+enum class XrUiLayer : std::int32_t { Auto, Off };
 
 // See the doc strings in xr_origin.cpp (they are the documentation AIs read).
 struct XROrigin {
@@ -27,6 +29,7 @@ struct XROrigin {
     float nearClip = 0.0f;
     float farClip = 0.0f;
     float uiDistance = 0.0f;
+    XrUiLayer uiLayer = XrUiLayer::Auto;
     bool screenEffects = false;
 };
 
