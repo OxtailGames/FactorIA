@@ -20,6 +20,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 | `include/fa/platform/xr_runtime.h`, `xr_swapchain.h` | an opened runtime (library, negotiation, instance) and one swapchain, for bindings |
 | `include/fa/platform/openxr_graphics.h`, `xr_gl.h` | the graphics structures of the four APIs, declared by hand; the current OpenGL context (WGL, GLX) |
 | `engine/render/.../xr_graphics.*` | `render::XrGraphics`, the binding that puts the eyes into the headset |
+| `engine/render/src/xr_images.*`, `xr_layers.*`, `renderer_xr_layers.cpp` | the swapchains, the layers over the eyes and the panel's picture |
 | `src/xr/xr_discovery.*` | finding and reading the runtime's manifest |
 | `src/xr/xr_system*` | what differs per operating system: elevation, environment, registry, dynamic libraries |
 | `src/xr/xr_session.cpp` | the states, the frame loop, `probe` |
@@ -215,6 +216,46 @@ renderer does not draw the scene into it directly: the eye targets stay its own 
 display values (already sRGB encoded) and the view of the swapchain image is sRGB, so the copy decodes first: the image
 ends with the same bytes, not encoded twice.
 
+### Layers
+
+`xr_graphics.cpp` sends the projection layer and, over it, the quads the renderer lists for the frame
+(`EyePictures::quads`, filled by `Renderer::Impl::add_quad_layer`: a picture of the engine, its size, the matrix that
+places a unit square (x and y from -1 to 1, front +Z) in the world, and a radius when it is bent).
+`renderer_xr_layers.cpp` makes the panel's one; `xr_layers.*` makes the runtime's structure of each
+(`XrCompositionLayerQuad`, or `XrCompositionLayerCylinderKHR` for a bent one where the runtime has
+`XR_KHR_composition_layer_cylinder`, else flat) and holds one swapchain per quad (`XrImages`, `xr_images.*`, which the
+eyes use too), made again when the size changes and released in the frame it is written. A swapchain the runtime
+refuses is remembered (`XrGraphics::panel_block`), so the next frame draws the panel in the eyes; the refusal is
+forgotten when the session ends.
+
+A quad's picture holds display values with premultiplied alpha, as the screen-space items are blended. The copy
+(`blit.glsl`, `encode.x` -2) divides by alpha, decodes sRGB and multiplies again, and the sRGB view of the swapchain
+encodes it: premultiplied linear, the layer flag `BLEND_TEXTURE_SOURCE_ALPHA` without `UNPREMULTIPLIED_ALPHA`. The
+pose is in the session's LOCAL (or STAGE) space: the renderer takes the quad from the world into it with
+`StereoView::tracking`, which is the origin's placement times the recentre (`XrPlay::tracking_to_origin`).
+
+**Depth** (`XrCompositionLayerDepthInfoKHR`, chained to each projection view). The engine asks `StereoView::depth` for
+it (`Engine::sync_stereo`): `IfThere` takes the view depth a prepass of the frame leaves anyway, `Prepass` makes
+`plan_prepass` draw one (which rules out one pass for both eyes), `None` where the runtime, its swapchain formats or
+`xr.depthLayer` say no. The frame graph pass `eye-depth:<eye>` turns that R16F/R32F view depth into the window depth
+of the eye's own projection, `d = f / (f - n) * (1 - n / viewDepth)` (0 at `nearZ`, 1 at `farZ`, not reversed), and 1
+where no mesh was drawn (`xr_depth.glsl`); `copy_depth` writes it into the runtime's D32F image with a depth-only pass
+(`gl_FragDepth`). `nearZ` and `farZ` are the clip planes in metres of the room: the world planes divided by the
+player's scale (`StereoView::unitsPerMetre`). The depth swapchains are made at the first frame that has a depth; a
+runtime that refuses them is not asked again in that session, and the pictures go on without.
+
+**Motion (not made).** A layer that lets the runtime synthesize every other frame (`XR_FB_space_warp`, which the
+specification marks deprecated by `XR_EXT_frame_synthesis`) takes, per eye, the motion of each pixel's surface as
+current minus previous normalized device coordinates, x, y and z, camera and objects together, with a depth image. The
+engine's velocity image cannot give it: it is RG16F (`uvPrev - uvCurr`), so how far a moving object came closer or
+went away is in no image, and a pixel no object wrote holds a sentinel (the camera's own motion would be rebuilt from
+the depth, which is only a shader). It needs a third channel: `mesh_common.glsl` carries clip x, y and w of both
+frames and would carry z too, `quad_motion.glsl` likewise, and every pipeline that writes the image would need a second
+variant for an RGBA16F target. Also needed: velocity asked for the eyes' jobs, the runtime's recommended image size
+(`XrSystemSpaceWarpPropertiesFB`), `appSpaceDeltaPose` from how `XrPlay::tracking_to_origin` changed since the frame
+before, and a check on a headset of the Y direction each graphics API's device coordinates have, which the
+specification's pages do not settle. No setting, extension or `render.supports` row exists for it.
+
 ### A frame
 
 With a new picture: acquire and wait both eyes, copy, submit, release, and send one projection layer with the pose and
@@ -224,6 +265,12 @@ the runtime does not want an image (`shouldRender`) nothing is copied and the fr
 A frame whose images cannot be had releases what it acquired, is logged once and makes new swapchains the next time.
 Three in a row stop the images until XR is started again; the session and its poses go on. A lost session or instance
 destroys the swapchains with the session and the game goes on flat; `xr.start` makes another.
+
+The pose's age (`xr.info` `timing.latencyMs`) is the frame's predicted display time minus the runtime's "now" read right
+after the views were located. `XrTime` has no epoch a program may assume, so "now" is converted by the runtime itself
+from the system's monotonic clock (`xr_system_posix.cpp`, `xr_system_win32.cpp`): the two extensions are asked for as
+optional, and without one `FrameData::posesReadTime` stays 0 and the answer is `"unknown"`. The simulation never reads
+it.
 
 ### The window
 

@@ -778,14 +778,15 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
 
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
-        const std::vector<std::string> keys = {"start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",
-                                               "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
+        const std::vector<std::string> keys = {"start",    "pauseUnfocused", "handsAsControllers", "eyeGaze",
+                                               "stereo",   "msaa",           "renderScale",        "refreshRate",
+                                               "cpuLevel", "gpuLevel",       "foveation",          "depthLayer"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(at("/xr/" + e.key()) + ": there is no setting '" + e.key() + "'",
                                   did_you_mean(e.key(), keys) +
                                       " It takes start, pauseUnfocused, handsAsControllers, eyeGaze, stereo, msaa, "
-                                      "renderScale, refreshRate, cpuLevel and gpuLevel.");
+                                      "renderScale, refreshRate, cpuLevel, gpuLevel, foveation and depthLayer.");
         if (auto st = it->find("start"); st != it->end() && !st->is_null()) {
             const std::vector<std::string> modes = {"off", "auto", "required"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
@@ -822,11 +823,33 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
                                   "1 is the size the headset recommends; 0.8 draws 64% of its pixels.");
             s.xr.renderScale = scale;
         }
+        if (auto fv = it->find("foveation"); fv != it->end() && !fv->is_null()) {
+            const std::vector<std::string> levels = {"off", "low", "medium", "high", "dynamic"};
+            const std::string level = fv->is_string() ? fv->get<std::string>() : std::string();
+            if (std::find(levels.begin(), levels.end(), level) == levels.end())
+                return make_error(at("/xr/foveation") +
+                                      ": expected \"off\", \"low\", \"medium\", \"high\" or "
+                                      "\"dynamic\", got " +
+                                      fv->dump(),
+                                  did_you_mean(level, levels) + " \"dynamic\" follows the GPU's load.");
+            s.xr.foveation = level;
+        }
+        if (auto dl = it->find("depthLayer"); dl != it->end() && !dl->is_null()) {
+            const std::vector<std::string> modes = {"auto", "off", "prepass"};
+            const std::string mode = dl->is_string() ? dl->get<std::string>() : std::string();
+            if (std::find(modes.begin(), modes.end(), mode) == modes.end())
+                return make_error(at("/xr/depthLayer") + ": expected \"auto\", \"off\" or \"prepass\", got " +
+                                      dl->dump(),
+                                  did_you_mean(mode, modes) + " \"auto\" sends the depth when the frame has one.");
+            s.xr.depthLayer = mode;
+        }
         if (auto rr = it->find("refreshRate"); rr != it->end() && !rr->is_null()) {
-            const double rate = rr->is_number() ? rr->get<double>() : -1.0;
+            const bool automatic = rr->is_string() && rr->get<std::string>() == "auto";
+            const double rate = automatic ? 0.0 : rr->is_number() ? rr->get<double>() : -1.0;
             if (!(rate == 0.0 || (rate >= 30.0 && rate <= 240.0)))
-                return make_error(at("/xr/refreshRate") + ": expected 0 or a rate from 30 to 240, got " + rr->dump(),
-                                  "0 keeps the headset's own; xr.info lists the rates its display takes.");
+                return make_error(at("/xr/refreshRate") + ": expected \"auto\" or a rate from 30 to 240, got " +
+                                      rr->dump(),
+                                  "\"auto\" keeps the headset's own; xr.info lists the rates its display takes.");
             s.xr.refreshRate = rate;
         }
         for (const char* key : {"cpuLevel", "gpuLevel"}) {
@@ -1351,8 +1374,18 @@ constexpr const char* kSchemaText =
           "description": "Size of a headset's eye images against the size it recommends. Default 1; 0.8 draws 64% of the pixels."
         },
         "refreshRate": {
-          "type": "number",
-          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default 0: the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+          "anyOf": [{ "type": "number" }, { "const": "auto" }],
+          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default \"auto\" (or 0): the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+        },
+        "foveation": {
+          "type": "string",
+          "enum": ["off", "low", "medium", "high", "dynamic"],
+          "description": "Shade the edges of each eye's picture more coarsely, where the lenses blur it anyway (variable rate shading: Vulkan and Direct3D 12 GPUs that have it; xr.info says whether it is on and why not). Default off. dynamic follows the GPU's load. With eyeGaze on a headset that follows the eyes, the sharp part follows the look."
+        },
+        "depthLayer": {
+          "type": "string",
+          "enum": ["auto", "off", "prepass"],
+          "description": "Hand the depth of each eye to a headset's runtime with the picture (XR_KHR_composition_layer_depth), which corrects the picture for the head's movement with it. Default auto: when the runtime takes it and the frame draws a depth prepass anyway. prepass draws one for it (the opaque meshes once more per eye, and two passes for the eyes); off never. xr.info says whether it is sent and why not."
         },
         "cpuLevel": {
           "type": "string",

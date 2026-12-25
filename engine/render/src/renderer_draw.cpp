@@ -374,6 +374,8 @@ struct Renderer::Impl::DrawContext {
         gpu::StoreAction finalStore = gpu::StoreAction::Store;
         TargetFormat format;
     } sceneCopy;
+    // Foveation: the shading rate image of this eye job's scene passes (none: every pixel).
+    gpu::View shadingRate{};
     // M73.5: a mesh of this camera scatters light (MeshRenderer.subsurface) and the camera can draw it (plan_job): the job declares the "sss-draw" pass
     // (sss_draw_pass), the stack the blur and add passes (SssFx), and the scene uniforms carry the camera's view for the shader's visibility test.
     bool sssOn = false;
@@ -3609,6 +3611,7 @@ std::string Renderer::Impl::one_pass_block(const DrawContext& ctx, const World& 
                "without shaderClipDistance draw two passes)";
     if (!ctx.fr.wantWorld || !ctx.doMainPass) return "the camera draws no world";
     if (ctx.partial || !ctx.clearByLoad) return "the camera does not clear the whole picture";
+    if (stereoView->depth == render::EyeDepth::Prepass) return "xr.depthLayer \"prepass\" draws the depth of each eye";
     if (ctx.doPrepass) return "an effect reads the depth of the scene (a depth prepass is drawn)";
     // The first eye's plans answer for both, except what is each camera's own: one eye can be under water and the other not.
     if (postfx3d_on() && (!qualityOn || quality.waterDepth) &&
@@ -5291,14 +5294,16 @@ bool Renderer::Impl::plan_prepass(DrawContext& ctx) {
     const bool debugPass = debugView != DebugView::None && debugView != DebugView::Cascades &&
                            debugView != DebugView::Occlusion && !is_counting_view(debugView) &&
                            (debugView != DebugView::MotionVectors || ctx.collectPrev);
+    // An eye whose depth a headset's runtime was promised (xr.depthLayer "prepass").
+    const bool eyeDepthAsked = ctx.plan.eye >= 0 && stereoView && stereoView->depth == render::EyeDepth::Prepass;
     if (!(ctx.plan.gi || ctx.hiz || pp.needsDepth || pp.needsNormals || (pp.needsVelocity && ctx.collectPrev) ||
-          pp.needsGbuffer || debugPass))
+          pp.needsGbuffer || debugPass || eyeDepthAsked))
         return false;
     bool anyMesh = false;
     for (const MeshBatch& b : ctx.opaqueBatches) anyMesh = anyMesh || b.mainCount > 0;
     // A custom post pass that reads the depth gets the prepass of a camera with no opaque mesh too: it is cleared to
     // "nothing drawn".
-    if (!(anyMesh || pp.custom.reads_prepass()) || !gpu.prepass_ready())
+    if (!(anyMesh || pp.custom.reads_prepass() || eyeDepthAsked) || !gpu.prepass_ready())
         return false;  // prepass_ready logs once why it is not
     // Made now (and given back to the pool) so that a GPU that refuses the image is one warning here, not a failed pass.
     TransientDesc d;
@@ -6448,6 +6453,7 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         }
         const bool last = sc.next + 1 >= sc.copyAt.size();
         PassDesc cp = pass_into(gameTarget, "game-scene");
+        cp.shadingRate = ctx.shadingRate;
         cp.colorLoad = gpu::LoadAction::Load;
         cp.depthLoad = gpu::LoadAction::Load;
         cp.stencilLoad = gpu::LoadAction::Load;
@@ -6803,6 +6809,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.clearDepth = 1.0f;
         mp.stencilLoad = gpu::LoadAction::Clear;
         gpu::CommandList& cl = gpu.commands();
+        ctx.shadingRate = foveation_view(cl, plan.eye, shared, shared ? stereoWide.w : gameTarget.w,
+                                         shared ? stereoWide.h : gameTarget.h);
+        mp.shadingRate = ctx.shadingRate;
+        if (ctx.shadingRate.id) stats.foveation = std::min(stereoView->foveation, 3);
         cl.begin_pass(mp);
         if (partial) apply_view(cl, camPx);
 
@@ -7100,6 +7110,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         bool fogDrawn = false;
         // The path tracer's picture over the opaque one (premultiplied: where its primary rays missed or the raster has something nearer, the
         // raster stays). It has its own occlusion, so the ambient occlusion below is not applied over it; the fog is.
+        // These cover what is already drawn, edges of meshes included: in a pass drawn at a shading rate (foveation) they
+        // are shaded at every pixel, or blocks of them would leave stair-stepped halos round silhouettes.
+        const bool rated = ctx.shadingRate.id != 0;
+        if (rated) cl.set_full_rate(true);
         bool pathTraceDrawn = false;
         const gpu::Pipeline keepOver = ctx.pathTrace.img && ctx.pathTrace.img->ran && ctx.pathTrace.img->texture.id
                                            ? gpu.blit_keep_over_pipeline(mp.format)
@@ -7139,6 +7153,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 fogDrawn = true;
             }
         }
+        if (rated) cl.set_full_rate(false);
         // Planned with its prepass, but the prepass image or the draw failed: the scene's own fog was already switched off for this
         // camera, so the opaque meshes show none. Said once (a frame later the plan is made again and may succeed).
         if (ctx.postPlan.fogFx.fog && !fogDrawn && !fogMissingWarned) {
@@ -7183,6 +7198,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 cp.depthStore = gpu::StoreAction::Store;
                 cp.stencilStore = gpu::StoreAction::Store;
             }
+            cp.shadingRate = ctx.shadingRate;
             cl.begin_pass(cp);
             if (partial) apply_view(cl, camPx);
         }
@@ -7297,14 +7313,44 @@ void Renderer::Impl::hud_pass(DrawContext& ctx, const Target& into, const char* 
     ctx.fr.displayOverLinear = saveOver;
 }
 
-void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label) {
+Renderer::Impl::HudFacts Renderer::Impl::hud_facts(const DrawContext& ctx) const {
+    HudFacts out;
+    out.width = std::max(1, ctx.env.targetW);
+    out.height = std::max(1, ctx.env.targetH);
+    for (const std::vector<QuadBatch>* list : {&ctx.gScreen.batches, &ctx.gDebugScreen.batches}) {
+        for (const QuadBatch& b : *list) {
+            out.any = true;
+            if (b.blend == BlendMode::Multiply)
+                out.readsBehind =
+                    "a screen-space item multiplies what is behind it (blend multiply): a layer has nothing behind it";
+            else if (b.effect != 0)
+                out.readsBehind = "a screen-space item is a 2D effect, which reads what is behind it";
+        }
+    }
+    return out;
+}
+
+void Renderer::Impl::hud_picture(DrawContext& ctx, const Target& into) {
+    // The items at the picture's size: clip rectangles are in pixels of it.
+    const JobEnv env = ctx.env;
+    const float scale = renderScale;
+    ctx.env.physW = into.w;
+    ctx.env.physH = into.h;
+    renderScale = static_cast<float>(into.w) / static_cast<float>(std::max(1, env.targetW));
+    hud_into(ctx, into, nullptr, "ui-panel-layer", true);
+    ctx.env = env;
+    renderScale = scale;
+}
+
+void Renderer::Impl::hud_into(DrawContext& ctx, const Target& into, const Mat4* panel, const char* label, bool clear) {
     const JobEnv saved = job_env();
     set_job_env(ctx.env);
     const bool linear = ctx.fr.linear, over = ctx.fr.displayOverLinear;
     ctx.fr.displayOverLinear = linear;  // `into` holds display values, as in hud_pass after a final pass
     ctx.fr.linear = false;
     PassDesc p = pass_into(into, label);
-    p.colorLoad = gpu::LoadAction::Load;
+    p.colorLoad = clear ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
+    p.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
     p.colorStore = gpu::StoreAction::Store;
     p.depthLoad = gpu::LoadAction::Clear;
     p.clearDepth = 1.0f;
@@ -7479,6 +7525,7 @@ void Renderer::Impl::build_graph(DrawContext& ctx) {
         pdsc.format = gpu.prepass_target_format();
         pdsc.label = plan.name + "/prepass";  // resource names are unique in a graph, and every camera has its own
         prepassRes = graph.create_transient(pdsc);
+        jobPrepass = prepassRes;
         ctx.postPlan.prepass = PrepassRef{prepassRes, &transient_targets()};
         // M76: the motion vectors, a second attachment of the same pass (RG16F, the size of the prepass). The pass writes both, so whoever
         // reads one lists the pass before it in the graph; PostPlan::velocity is valid from here on only when the GPU made the image.

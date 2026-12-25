@@ -2,6 +2,7 @@
 #include "xr/xr_system.h"
 
 #include <cstdlib>
+#include <ctime>
 #include <string>
 
 #include "fa/core/fs.h"
@@ -38,6 +39,25 @@ std::optional<std::filesystem::path> environment_path(const char* name) {
 }
 
 std::optional<std::filesystem::path> registry_active_runtime() { return std::nullopt; }
+
+const char* clock_extension() { return openxr::XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME; }
+const char* clock_function() { return "xrConvertTimespecTimeToTimeKHR"; }
+
+std::optional<std::int64_t> runtime_now(openxr::PFN_xrVoidFunction convert, openxr::XrInstance instance) {
+#if defined(__EMSCRIPTEN__)
+    (void)convert;
+    (void)instance;
+    return std::nullopt;
+#else
+    using Convert = openxr::XrResult(FA_XRAPI_PTR*)(openxr::XrInstance, const timespec*, openxr::XrTime*);
+    timespec at{};
+    openxr::XrTime time = 0;
+    if (!convert || clock_gettime(CLOCK_MONOTONIC, &at) != 0 ||
+        !openxr::succeeded(reinterpret_cast<Convert>(convert)(instance, &at, &time)))
+        return std::nullopt;
+    return time;
+#endif
+}
 
 std::uint32_t thread_id() {
 #if defined(__linux__)

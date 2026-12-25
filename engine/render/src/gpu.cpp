@@ -23,6 +23,7 @@
 #include "shaders/quad_motion.glsl.h"
 #include "shaders/post.glsl.h"
 #include "shaders/blit.glsl.h"
+#include "shaders/xr_depth.glsl.h"
 #include "shaders/light.glsl.h"
 #include "shaders/mesh.glsl.h"
 #include "shaders/quad.glsl.h"
@@ -472,10 +473,11 @@ void Gpu::shutdown() {
     pacedFrame_ = pacerCopyFrame_ = 0;
     pacerFailed_ = false;
     blitKeepOverFailed_ = false;
-    for (gpu::Shader* s : {&quad_shader_, &quadPlainShader_, &mesh_shader_, &sky_shader_, &shadow_shader_,
-                           &blit_shader_, &blitKeepShader_, &blitKeepOverShader_, &meshSkinShader_, &shadowSkinShader_,
-                           &meshLodShader_, &meshSkinLodShader_, &prepassLodShader_, &prepassSkinLodShader_,
-                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_, &meshSkinMorphLodShader_})
+    for (gpu::Shader* s : {&quad_shader_,     &quadPlainShader_,     &mesh_shader_,          &sky_shader_,
+                           &shadow_shader_,   &blit_shader_,         &blitKeepShader_,       &blitKeepOverShader_,
+                           &meshSkinShader_,  &shadowSkinShader_,    &xrDepthConvertShader_, &xrDepthWriteShader_,
+                           &meshLodShader_,   &meshSkinLodShader_,   &prepassLodShader_,     &prepassSkinLodShader_,
+                           &meshMorphShader_, &meshSkinMorphShader_, &meshMorphLodShader_,   &meshSkinMorphLodShader_})
         drop_shader(*s);
     for (gpu::Shader* group :
          {shadowMorphShader_, prepassMorphShader_, prepassMorphLodShader_, gbufferMorphShader_, debugViewMorphShader_})
@@ -1053,6 +1055,35 @@ gpu::Pipeline Gpu::blit_keep_pipeline(const TargetFormat& format) {
     d.faceWinding = gpu::FaceWinding::Ccw;
     d.label = "blit-keep";
     return find_or_make(key, format, d);
+}
+
+gpu::Pipeline Gpu::xr_depth_convert_pipeline(const TargetFormat& format) {
+    if (!xrDepthConvertShader_.id)
+        xrDepthConvertShader_ = make_builtin(xr_depth_xr_depth_convert_shader_desc, "xr_depth_convert");
+    PipelineKey key{0x2900u};
+    gpu::PipelineDesc d{};
+    d.shader = xrDepthConvertShader_;
+    d.layout.attrs[ATTR_xr_depth_xr_depth_convert_pos].format = gpu::VertexFormat::Float2;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = false;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "xr-depth-convert";
+    return find_or_make(key, format, d);
+}
+
+gpu::Pipeline Gpu::xr_depth_write_pipeline() {
+    if (!xrDepthWriteShader_.id)
+        xrDepthWriteShader_ = make_builtin(xr_depth_xr_depth_write_shader_desc, "xr_depth_write");
+    PipelineKey key{0x2a00u};
+    gpu::PipelineDesc d{};
+    d.shader = xrDepthWriteShader_;
+    d.layout.attrs[ATTR_xr_depth_xr_depth_write_pos].format = gpu::VertexFormat::Float2;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = true;
+    d.colorCount = 0;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.label = "xr-depth-write";
+    return find_or_make(key, TargetFormat{gpu::PixelFormat::None, gpu::PixelFormat::Depth, 1}, d);
 }
 
 // The same copy blended over what the target holds as a premultiplied image: One, OneMinusSrcAlpha (the path tracer's picture over the raster's).

@@ -65,6 +65,7 @@ struct PageLayer {
 struct FrameData {
     i64 displayTime = 0;    // when the frame will be seen: nanoseconds of the runtime's clock
     i64 displayPeriod = 0;  // nanoseconds between two frames of the display
+    i64 posesReadTime = 0;  // when the poses below were read, on the same clock as displayTime; 0: not known
     bool shouldRender = false;
     Pose head;
     std::array<Eye, 2> eyes{};                  // left, right

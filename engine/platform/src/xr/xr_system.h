@@ -27,6 +27,12 @@ std::optional<AndroidHost> android_host();
 // The system's id of this thread, as XR_KHR_android_thread_settings takes it (0 where the system has none to give).
 std::uint32_t thread_id();
 
+// The instance extension that converts this system's monotonic clock into a runtime's time, and its function.
+const char* clock_extension();
+const char* clock_function();
+// Now on the runtime's clock, by `convert` (clock_function() of `instance`); nothing without it or when it fails.
+std::optional<std::int64_t> runtime_now(openxr::PFN_xrVoidFunction convert, openxr::XrInstance instance);
+
 // A loaded dynamic library, unloaded by the destructor.
 class Library {
 public:

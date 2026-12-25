@@ -67,6 +67,17 @@ void Renderer::set_stereo(const render::StereoView* view) {
 
 bool Renderer::stereo() const { return impl_ && impl_->stereoView.has_value(); }
 
+std::string Renderer::foveation_block() const {
+    if (!initialized()) return "the renderer has no graphics";
+    const gpu::Device& device = impl_->gpu.device();
+    if (device.features().shadingRateImage) return {};
+    const std::string backend = device.info().name;
+    if (backend == "vulkan")
+        return "this GPU has no shading rate attachment (VK_KHR_fragment_shading_rate, attachmentFragmentShadingRate)";
+    if (backend == "d3d12") return "this GPU has no shading rate image (D3D12 variable rate shading tier 2)";
+    return "the " + backend + " GPU layer has no variable rate shading (Vulkan and D3D12 have it)";
+}
+
 bool Renderer::capture_eye(int eye, Image& out, std::string* error) {
     if (!initialized() || !impl_->eyesDrawn || eye < 0 || eye > 1) {
         if (error) *error = "there is no eye picture: the last frame was not drawn in two eyes";
@@ -211,9 +222,15 @@ void Renderer::Impl::split_eye(int eye) {
 }
 
 void Renderer::Impl::free_stereo_images() {
+    free_rate_images();
     destroy_target(gpu.device(), stereoWide);
     for (Target& t : eyeImage) destroy_target(gpu.device(), t);
     destroy_target(gpu.device(), mirrorImage);
+    destroy_target(gpu.device(), panelImage);
+    for (Target& t : eyeDepth) destroy_target(gpu.device(), t);
+    panelFailedW = panelFailedH = eyeDepthFailedW = eyeDepthFailedH = 0;
+    eyeDepthDrawn = false;
+    xrQuads.clear();
     eyesDrawn = false;
     mirrorActive = false;
 }
@@ -221,7 +238,7 @@ void Renderer::Impl::free_stereo_images() {
 // `src` (the part `region` of it, in uv: x, y, width, height) over the whole of `dst`, stored as `src` is (GL: bottom row
 // first). `decode`: `dst` is an sRGB format, which encodes what is written to it.
 void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label,
-                               bool decode) {
+                               bool decode, bool premultiplied) {
     PassDesc p = pass_into(dst, label);
     p.colorLoad = gpu::LoadAction::DontCare;
     p.colorStore = gpu::StoreAction::Store;
@@ -241,7 +258,7 @@ void Renderer::Impl::blit_into(Target& dst, gpu::View src, bool encode, const Ve
     u.region[3] = region.w;
     apply_uniforms(cl, UB_blit_blit_vs_params, u);
     blit_blit_fs_params_t fu{};
-    fu.encode[0] = decode ? -1.0f : encode ? 1.0f : 0.0f;
+    fu.encode[0] = premultiplied ? -2.0f : decode ? -1.0f : encode ? 1.0f : 0.0f;
     apply_uniforms(cl, UB_blit_blit_fs_params, fu);
     cl.draw(0, 3, 1);
     cl.end_pass();
@@ -258,6 +275,10 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     eyes.targetW = stereoView->width;
     eyes.targetH = stereoView->height;
     stereoExposure = {};
+    eyeDepthDrawn = false;
+    depthWhy.clear();
+    xrQuads.clear();  // before the eyes are planned: what is planned with them may add its own
+    bool depth = images && stereoView->depth != render::EyeDepth::None;
     for (int i = 0; i < 2; ++i) {
         graph.set_resource_suffix(i == 0 ? "" : "~1");  // the second eye declares the same names
         postCams.clear();
@@ -269,8 +290,11 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         plan.post = &stereoFrame->eyes[0];
         plan.shows = shows;
         frameShown = {};
+        jobPrepass = {};
         plan_job(world, i == 0 ? left : right, plan);
         set_job_env(window);
+        const CameraInfo& lens = stereoFrame->eyes[std::size_t(i)];
+        depth = depth && plan_eye_depth(i, jobPrepass, lens.nearPlane, lens.farPlane);
         GraphPass copy;
         copy.name = "eye-copy:" + std::to_string(i);
         if (frameShown.valid()) copy.reads.push_back(frameShown);
@@ -284,9 +308,13 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
         graph.add_pass(std::move(copy));
     }
     graph.set_resource_suffix("");
+    eyeDepthDrawn = depth;
 
-    // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye.
+    // The screen-space items: made ready once, drawn over the window's picture and on the panel in front of each eye
+    // (or into a picture of their own, a layer of the headset's runtime: renderer_xr_layers.cpp).
     hudJob = nullptr;
+    panelDrawn = Renderer::PanelDrawn::None;
+    panelWhy.clear();
     std::vector<ResourceId> reads;
     if (hudFrame) {
         JobEnv env = window;
@@ -326,7 +354,9 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     };
     graph.add_pass(std::move(mirror));
     // After the mirror, which draws the items flat.
-    if (hud && stereoView->hasPanel) {
+    const HudFacts facts = hud ? hud_facts(*hud) : HudFacts{};
+    if (hud && stereoView->hasPanel && facts.any && !(stereoView->panelLayer && plan_panel_layer(*hud, facts, reads))) {
+        panelDrawn = Renderer::PanelDrawn::Eyes;
         const Mat4 shape = Mat4::scale(Vec3{1.0f, float(mirrorH) / float(mirrorW), 1.0f});
         for (int i = 0; i < 2; ++i) {
             const Mat4 toClip = stereoFrame->eyes[std::size_t(i)].viewProj * stereoView->panel * shape;
@@ -346,6 +376,18 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
 
 // ---- the copy of the eyes into a headset's images (xr_graphics.cpp) -------------------------------------------------
 
+void Renderer::Impl::hand_to_runtime(gpu::Image image, gpu::NativeState state) {
+    // The explicit backends track states: a runtime takes a colour image back as RENDER_TARGET /
+    // COLOR_ATTACHMENT_OPTIMAL and a depth image as DEPTH_WRITE / DEPTH_STENCIL_ATTACHMENT_OPTIMAL.
+    const gpu::Backend backend = gpu.device().backend();
+    if (backend != gpu::Backend::D3d12 && backend != gpu::Backend::Vulkan) return;
+    const gpu::NativeUse use{image, {}, state};
+    gpu::CommandList& list = gpu.commands();
+    if (list.begin_native({&use, 1})) {
+        if (Result<void> r = list.end_native(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
+    }
+}
+
 RendererDeviceAccess::EyePictures RendererDeviceAccess::eye_pictures(const Renderer& renderer) {
     EyePictures out;
     const Renderer::Impl* im = renderer.impl_.get();
@@ -356,6 +398,10 @@ RendererDeviceAccess::EyePictures RendererDeviceAccess::eye_pictures(const Rende
     out.serial = im->eyesSerial;
     out.width = side(im->stereoView->width);
     out.height = side(im->stereoView->height);
+    out.quads = im->xrQuads;
+    out.depth = im->eyeDepthDrawn;
+    out.nearZ = im->eyeDepthNear;
+    out.farZ = im->eyeDepthFar;
     return out;
 }
 
@@ -370,15 +416,7 @@ bool RendererDeviceAccess::copy_eye(Renderer& renderer, int eye, gpu::Image imag
     target.format.color = format;
     // The eye's picture holds display values and `format` is an sRGB one: the same bytes end up in the image.
     im->blit_into(target, im->eyeImage[std::size_t(eye)].texView, false, Vec4{}, "eye-submit", true);
-    // The explicit backends track states: RENDER_TARGET / COLOR_ATTACHMENT_OPTIMAL is what the runtime takes back.
-    const gpu::Backend backend = im->gpu.device().backend();
-    if (backend == gpu::Backend::D3d12 || backend == gpu::Backend::Vulkan) {
-        const gpu::NativeUse use{image, {}, gpu::NativeState::RenderTarget};
-        gpu::CommandList& list = im->gpu.commands();
-        if (list.begin_native({&use, 1})) {
-            if (Result<void> r = list.end_native(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
-        }
-    }
+    im->hand_to_runtime(image);
     return true;
 }
 

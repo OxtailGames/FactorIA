@@ -95,6 +95,10 @@ public:
     virtual void set_viewport_f(float x, float y, float width, float height, bool originTopLeft = true) = 0;
     // The scissor rectangle in pixels; the whole attachment until set.
     virtual void set_scissor(int x, int y, int width, int height, bool originTopLeft = true) = 0;
+    // Inside a pass with PassDesc::shadingRate: `full` draws what follows at every pixel (a full-screen effect over what
+    // is already drawn, which blocks of pixels would leave with stair-stepped edges), until turned off or the pass ends.
+    // It takes effect at once, before or after set_pipeline. Nothing to do in a pass without a rate.
+    virtual void set_full_rate(bool full) = 0;
     // Draws `count` vertices (or indices, with an index buffer) from `base`, `instances` times.
     virtual void draw(int base, int count, int instances = 1) = 0;
     // The same with a vertex offset added to every index and a first instance (Features::drawBaseVertex /

@@ -379,6 +379,7 @@ struct RenderStats {
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
+    int foveation = 0;      // StereoView::foveation as the eyes' passes were shaded with it (0: every pixel)
     // How many times, since the renderer was made, the 3D scene it builds (one per frame, and one per capture_world of an
     // entity's subtree) had more distinct meshes, textures, materials or pipelines than a sort key holds, so its opaque meshes
     // were sorted by the slower comparator instead. The picture is the same; 0 is normal. Unlike the other counters this one is
@@ -464,6 +465,9 @@ struct StereoEye {
     Quat turn{};
     float left = -0.785398f, right = 0.785398f, up = 0.785398f, down = -0.785398f;
 };
+// The depth of the eyes for a headset's runtime: none, the one the frame's effects have it draw anyway (the depth
+// prepass), or that prepass drawn for it.
+enum class EyeDepth : std::uint8_t { None, IfThere, Prepass };
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -477,10 +481,22 @@ struct StereoView {
     // Where the screen-space items are on the eyes: x in -1..1 is the panel's width, and its height follows the window's
     // shape. To world space.
     Mat4 panel;
+    // Draw those items as a picture of their own for a headset's runtime to show on that plane (a quad layer), not into
+    // the eyes. Where the items need what is behind them they stay in the eyes (Renderer::panel_why).
+    bool panelLayer = false;
+    // From the headset's tracking space, in which a runtime takes the pose of a layer, to the world.
+    Mat4 tracking = Mat4::identity();
+    EyeDepth depth = EyeDepth::None;
+    float unitsPerMetre = 1.0f;  // the player's size: a runtime takes the planes of the depth in metres
     bool screenEffects = false;  // keep the post effects that are off in two eyes (design/XR.md)
     StereoPasses passes = StereoPasses::Auto;
     // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
     int samples = 1;
+    // Foveated shading of the eyes' scene passes: 0 off, 1 low, 2 medium, 3 high (docs/XR.md, "Foveation"). Only on a
+    // GPU with a shading rate image (Renderer::foveation_block says why not). `gaze`: where the player looks, a direction
+    // in the head camera's axes; unset, each eye's lens straight ahead.
+    int foveation = 0;
+    std::optional<Vec3> gaze;
 };
 }  // namespace render
 
@@ -607,6 +623,20 @@ public:
     // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
     void present_layer(const xr::PageLayer& layer);
     bool stereo() const;
+    // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
+    // else why not.
+    std::string foveation_block() const;
+    // Where the last stereo frame's screen-space items are for the headset: nowhere, in the two eyes, or in a picture of
+    // their own that is a layer of the runtime's. panel_why: why they are in the eyes although a layer was asked ("" else).
+    enum class PanelDrawn : std::uint8_t { None, Eyes, Layer };
+    PanelDrawn panel_drawn() const;
+    std::string panel_why() const;
+    // "" when the last stereo frame kept the depth of both eyes that StereoView::depth asked for; else why it has none.
+    std::string depth_why() const;
+    // That depth of eye 0 (left) or 1 (right) as window depth, 0 at the near plane and 1 at the far plane and where
+    // nothing opaque was drawn, one value per pixel of the eye's picture, rows as the backend stores them. Needs compute
+    // (the readback of a float image). False + `error` without one.
+    bool capture_eye_depth(int eye, std::vector<float>& out, int& width, int& height, std::string* error = nullptr);
     // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
     bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies

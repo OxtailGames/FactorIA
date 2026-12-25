@@ -137,6 +137,7 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_INSTANCE_PROPERTIES = 32,
     XR_TYPE_FRAME_WAIT_INFO = 33,
     XR_TYPE_COMPOSITION_LAYER_PROJECTION = 35,
+    XR_TYPE_COMPOSITION_LAYER_QUAD = 36,
     XR_TYPE_REFERENCE_SPACE_CREATE_INFO = 37,
     XR_TYPE_EVENT_DATA_REFERENCE_SPACE_CHANGE_PENDING = 40,
     XR_TYPE_VIEW_CONFIGURATION_VIEW = 41,
@@ -150,6 +151,8 @@ enum XrStructureType : std::int32_t {
     XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO = 56,
     XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO = 57,
     XR_TYPE_INSTANCE_CREATE_INFO_ANDROID_KHR = 1000008000,
+    XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR = 1000010000,
+    XR_TYPE_COMPOSITION_LAYER_CYLINDER_KHR = 1000017000,
     XR_TYPE_LOADER_INIT_INFO_ANDROID_KHR = 1000089000,
     // The graphics APIs (their structures are in openxr_graphics.h).
     XR_TYPE_GRAPHICS_BINDING_OPENGL_WIN32_KHR = 1000023000,
@@ -217,6 +220,8 @@ enum XrSessionState : std::int32_t {
 
 enum XrEyeVisibility : std::int32_t {
     XR_EYE_VISIBILITY_BOTH = 0,
+    XR_EYE_VISIBILITY_LEFT = 1,
+    XR_EYE_VISIBILITY_RIGHT = 2,
     XR_EYE_VISIBILITY_MAX_ENUM = 0x7FFFFFFF,
 };
 
@@ -233,6 +238,14 @@ inline constexpr XrFlags64 XR_VIEW_STATE_POSITION_TRACKED_BIT = 8;
 inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT = 0x1;
 inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT = 0x2;
 inline constexpr XrFlags64 XR_SWAPCHAIN_USAGE_SAMPLED_BIT = 0x20;
+
+// XrCompositionLayerFlags. Without UNPREMULTIPLIED the runtime takes the colour as premultiplied by the alpha.
+inline constexpr XrFlags64 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT = 0x2;
+inline constexpr XrFlags64 XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT = 0x4;
+
+// XR_KHR_composition_layer_cylinder, XR_KHR_composition_layer_depth
+inline constexpr const char* XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME = "XR_KHR_composition_layer_cylinder";
+inline constexpr const char* XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME = "XR_KHR_composition_layer_depth";
 
 // ---------------------------------------------------------------------------
 // Structures
@@ -483,6 +496,43 @@ struct XrCompositionLayerProjection {
     const XrCompositionLayerProjectionView* views;
 };
 
+// A flat picture in space: `pose` is the middle of it, its front faces +Z, `size` in metres.
+struct XrCompositionLayerQuad {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 layerFlags;
+    XrSpace space;
+    XrEyeVisibility eyeVisibility;
+    XrSwapchainSubImage subImage;
+    XrPosef pose;
+    XrExtent2Df size;
+};
+
+// A picture bent round the axis through `pose` (the player sees it from inside, towards -Z).
+struct XrCompositionLayerCylinderKHR {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 layerFlags;
+    XrSpace space;
+    XrEyeVisibility eyeVisibility;
+    XrSwapchainSubImage subImage;
+    XrPosef pose;
+    float radius;
+    float centralAngle;
+    float aspectRatio;  // width over height of the arc
+};
+
+// Chained to a projection view: the depth of its picture. `nearZ`/`farZ` are metres at `minDepth`/`maxDepth`.
+struct XrCompositionLayerDepthInfoKHR {
+    XrStructureType type;
+    const void* next;
+    XrSwapchainSubImage subImage;
+    float minDepth;
+    float maxDepth;
+    float nearZ;
+    float farZ;
+};
+
 struct XrSwapchainCreateInfo {
     XrStructureType type;
     const void* next;
@@ -593,6 +643,10 @@ using PFN_xrSetAndroidApplicationThreadKHR = XrResult(FA_XRAPI_PTR*)(XrSession, 
 // ---------------------------------------------------------------------------
 inline constexpr const char* XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME = "XR_FB_display_refresh_rate";
 inline constexpr const char* XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME = "XR_EXT_performance_settings";
+// The system's monotonic clock as an XrTime: Linux, Android and Apple by timespec, Windows by its performance counter.
+inline constexpr const char* XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME = "XR_KHR_convert_timespec_time";
+inline constexpr const char* XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME =
+    "XR_KHR_win32_convert_performance_counter_time";
 
 struct XrEventDataDisplayRefreshRateChangedFB {
     XrStructureType type;
@@ -693,6 +747,16 @@ FA_XR_SIZE(XrCompositionLayerProjectionView, 96, 88);
 FA_XR_AT(XrCompositionLayerProjectionView, subImage, 64, 56);
 FA_XR_SIZE(XrCompositionLayerProjection, 48, 32);
 FA_XR_AT(XrCompositionLayerProjection, views, 40, 28);
+FA_XR_SIZE(XrCompositionLayerQuad, 112, 104);
+FA_XR_AT(XrCompositionLayerQuad, subImage, 40, 32);
+FA_XR_AT(XrCompositionLayerQuad, pose, 72, 64);
+FA_XR_AT(XrCompositionLayerQuad, size, 100, 92);
+FA_XR_SIZE(XrCompositionLayerCylinderKHR, 112, 104);
+FA_XR_AT(XrCompositionLayerCylinderKHR, pose, 72, 64);
+FA_XR_AT(XrCompositionLayerCylinderKHR, aspectRatio, 108, 100);
+FA_XR_SIZE(XrCompositionLayerDepthInfoKHR, 64, 56);
+FA_XR_AT(XrCompositionLayerDepthInfoKHR, subImage, 16, 8);
+FA_XR_AT(XrCompositionLayerDepthInfoKHR, minDepth, 48, 40);
 FA_XR_SIZE(XrSwapchainCreateInfo, 64, 56);
 FA_XR_AT(XrSwapchainCreateInfo, format, 32, 24);
 FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);

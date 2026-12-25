@@ -208,6 +208,11 @@ void register_xr_origin_components(TypeRegistry& r) {
             "wide as it is far, at heightWithoutFloor (at the origin's height with space local), fixed to the origin "
             "and not to the head. 0 = the eyes get no screen-space UI (the window still shows it).")
         .range(0, 100)
+        .enum_field("uiLayer", &XROrigin::uiLayer, {"auto", "off"},
+                    "How the uiDistance panel reaches the headset: auto = as a layer of the runtime's own (a quad), "
+                    "which the headset samples once instead of twice, where the session takes the engine's images and "
+                    "the items can be drawn on their own (no multiply blend or 2D effect among them); off = drawn into "
+                    "the two eyes. xr.info uiLayer says which way it went and why.")
         .field("screenEffects", &XROrigin::screenEffects,
                "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "
                "depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur "

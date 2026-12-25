@@ -92,8 +92,35 @@
           "description": "Size of a headset's eye images against the size it recommends. Default 1; 0.8 draws 64% of the pixels."
         },
         "refreshRate": {
-          "type": "number",
-          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default 0: the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "const": "auto"
+            }
+          ],
+          "description": "Display refreshes per second asked of the headset (30 to 240), where its runtime can (XR_FB_display_refresh_rate). Default \"auto\" (or 0): the headset's own. xr.info lists the rates the display takes and says when this one is not among them."
+        },
+        "foveation": {
+          "type": "string",
+          "enum": [
+            "off",
+            "low",
+            "medium",
+            "high",
+            "dynamic"
+          ],
+          "description": "Shade the edges of each eye's picture more coarsely, where the lenses blur it anyway (variable rate shading: Vulkan and Direct3D 12 GPUs that have it; xr.info says whether it is on and why not). Default off. dynamic follows the GPU's load. With eyeGaze on a headset that follows the eyes, the sharp part follows the look."
+        },
+        "depthLayer": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "off",
+            "prepass"
+          ],
+          "description": "Hand the depth of each eye to a headset's runtime with the picture (XR_KHR_composition_layer_depth), which corrects the picture for the head's movement with it. Default auto: when the runtime takes it and the frame draws a depth prepass anyway. prepass draws one for it (the opaque meshes once more per eye, and two passes for the eyes); off never. xr.info says whether it is sent and why not."
         },
         "cpuLevel": {
           "type": "string",

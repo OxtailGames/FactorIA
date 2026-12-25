@@ -594,6 +594,15 @@ void D3d12Device::init_caps() {
         caps_[i] = c;
     }
     init_ray_tracing();
+    // A shading rate image (foveated rendering, M124) is variable rate shading tier 2.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6{};
+    features_.shadingRateImage = false;
+    if (SUCCEEDED(device_->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof o6)) &&
+        o6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_2 && o6.ShadingRateImageTileSize > 0) {
+        features_.shadingRateImage = true;
+        limits_.shadingRateTile = int(o6.ShadingRateImageTileSize);
+        limits_.shadingRateMaxSide = o6.AdditionalShadingRatesSupported ? 4 : 2;
+    }
 }
 
 // After the device hooks (init): a hook may have replaced device_, and these are its answers.

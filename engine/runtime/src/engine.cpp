@@ -214,8 +214,29 @@ void Engine::Impl::sync_dynamic_resolution() {
 // frames late), the seconds after a scene load (shaders compile, assets arrive) and, where the GPU timer never
 // answers (a driver that reports every query as disjoint), the GPU time is given up for the time between frames.
 void Engine::Impl::dynamic_resolution_tick(double dt) {
-    // Not in a headset: its own frames set the pace, and the eyes' size is the session's.
-    if (!renderer || cfg.editorMode || !dynRes.settings().enabled || renderer->stereo()) return;
+    if (!renderer || cfg.editorMode) return;
+    // A headset's frames are timed for xr.info and for the foveation even with the dynamic resolution off.
+    const bool headset = xrPlay && renderer->stereo();
+    if (!headset) xrTargetMs = 0.0;
+    if (!headset && std::exchange(xrGpuTimed, false))
+        renderer->set_gpu_frame_timing(dynRes.settings().enabled && windowed && !injectedFrameMs);
+    if (!headset && !dynRes.settings().enabled) return;
+    if (headset && !dynRes.settings().enabled) {
+        gpuFrameScratch.clear();
+        if (injectedGpuMs) {
+            if (*injectedGpuMs >= 0.0) gpuFrameScratch.push_back(*injectedGpuMs);
+        } else if (!xrPlay->simulated() && renderer->gpu_timing_supported()) {
+            renderer->set_gpu_frame_timing(true);
+            xrGpuTimed = true;
+            renderer->take_gpu_frame_ms(gpuFrameScratch);
+        }
+        for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
+        return;
+    }
+    if (headset && !injectedGpuMs && !injectedFrameMs && windowed) {
+        renderer->set_gpu_frame_timing(true);
+        xrGpuTimed = true;
+    }
     double sample = -1.0;
     bool exact = false;
     const char* source = "none";
@@ -234,6 +255,8 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
             } else {
                 renderer->take_gpu_frame_ms(gpuFrameScratch);
             }
+            if (headset)
+                for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
             if (!gpuFrameScratch.empty()) {
                 double sum = 0.0;
                 for (double v : gpuFrameScratch) sum += v;
@@ -262,7 +285,12 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
         --dynSettle;
         sample = -1.0;
     }
-    const double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    // In a headset the budget is its display's: a GPU time leaves room for the runtime's own work, and the time between
+    // frames (which the headset pins at its period) is held at it.
+    const double budget = headset ? xrPlay->timing().budget_ms() : 0.0;
+    xrTargetMs = budget > 0.0 ? (exact ? 0.85 * budget : budget) : 0.0;
+    if (xrTargetMs > 0.0) target = xrTargetMs;
     if (sample > 3.0 * target)
         sample = 3.0 * target;  // a hitch (a load, a window drag) moves the average, not the whole way
     if (dynRes.update(sample, dt * 1000.0, target, exact)) {
@@ -824,6 +852,15 @@ void Engine::set_force_touch(bool on) {
     I.renderStale = true;
 }
 
+int Engine::Impl::xr_foveation_level() const {
+    const std::string& s = project.xr.foveation;
+    if (s == "low") return 1;
+    if (s == "medium") return 2;
+    if (s == "high") return 3;
+    if (s == "dynamic") return xrPlay ? xrPlay->timing().dynamic_level() : 1;
+    return 0;
+}
+
 void Engine::Impl::sync_stereo() {
     // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
     const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
@@ -874,17 +911,33 @@ void Engine::Impl::sync_stereo() {
     view.nearClip = settings->nearClip * scale;
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
+    view.unitsPerMetre = scale;
+    if (xrGraphics && !xrPlay->simulated() && project.xr.depthLayer != "off" && xrGraphics->depth_block().empty())
+        view.depth = project.xr.depthLayer == "prepass" ? render::EyeDepth::Prepass : render::EyeDepth::IfThere;
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;
     view.samples = project.xr.msaa;
+    view.foveation = xr_foveation_level();
+    // Where the player looks, for a headset that says and a game that asked for it; else the lenses' middle.
+    if (project.xr.eyeGaze && data->gaze.orientationValid)
+        view.gaze = toHead.rotate(data->gaze.orientation.rotate(Vec3{0, 0, -1}));
     if (settings->uiDistance > 0.0f) {
         const float height = settings->space == XrSpace::Local ? 0.0f : settings->heightWithoutFloor;
         view.hasPanel = true;
         view.panel = place * Mat4::translate(Vec3{0, height, -settings->uiDistance}) *
                      Mat4::scale(Vec3{0.6f * settings->uiDistance, 0.6f * settings->uiDistance, 1});
+        view.panelLayer = ui_layer_block(*settings).empty();
+        view.tracking = place * xrPlay->tracking_to_origin(*settings);
     }
     renderer->set_stereo(&view);
+}
+
+std::string Engine::Impl::ui_layer_block(const XROrigin& origin) const {
+    if (origin.uiLayer == XrUiLayer::Off) return "XROrigin.uiLayer is off";
+    if (!xrPlay || xrPlay->simulated()) return "a simulated headset has no compositor to give a layer to";
+    if (!xrGraphics) return "the session takes no images from the engine (xr.info \"images\"), so no layer either";
+    return xrGraphics->panel_block();
 }
 
 void Engine::Impl::draw(double dt, bool settled) {
@@ -1133,6 +1186,10 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         // and a step played again have theirs already.
         if (!resimulating && !replaying && !xrReplay && (xrPlay || xrStartPending || xrOffPending))
             xr_frame_begin(dt, fixedSteps);
+        // A headset shows 72 to 120 frames a second of a simulation at another rate: with one on, what moves is drawn
+        // between the last two steps whatever render.interpolation says (only drawing reads it). Head and hands are
+        // drawn from the frame's own pose (xr_draw_late).
+        world.interp().enabled = project.renderInterpolation || input.xr_tracking().state != xr::SessionState::Off;
         xr_update_hold();
         if (profiled && rewind) rewind->frame_input(dt, fixedSteps, false);
         // In a match, a handler that runs here runs on one machine: what it does to the world the others do not do.
@@ -3436,7 +3493,7 @@ render::DynamicResolutionState Engine::dynamic_resolution_state() const {
     if (!s.enabled) return st;
     st.scale = I.dynamic_factor();
     st.frameMs = I.dynRes.smoothedMs();
-    st.targetMs = render::dynamic_target_ms(s, I.refreshHz);
+    st.targetMs = I.xrTargetMs > 0.0 ? I.xrTargetMs : render::dynamic_target_ms(s, I.refreshHz);
     st.source = I.dynSource;
     return st;
 }
@@ -3678,6 +3735,11 @@ void Engine::profile_latency(std::string* driver, std::string* reason) {
         why = "no frame was presented while this was measured";
     if (driver) *driver = name;
     if (reason) *reason = why;
+}
+
+double Engine::profile_headset_budget_ms() const {
+    const Impl& I = *impl_;
+    return I.xrPlay && I.renderer && I.renderer->stereo() ? I.xrPlay->timing().budget_ms() : 0.0;
 }
 
 Json Engine::profile_frame_generation() {

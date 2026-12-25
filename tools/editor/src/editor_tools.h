@@ -74,6 +74,8 @@ struct ProfilerView {
     std::string gpuReason = "no GPU time yet";
     double gpuMs = 0;  // smoothed; valid when haveGpu
     bool haveGpu = false;
+    // What one frame has with a headset on (Engine::profile_headset_budget_ms): the frame graph's budget line; 0: none.
+    double headsetBudgetMs = 0;
     // The input-to-present time of the engine's low-latency measurement (M78): smoothed; valid when haveLatency. The editor draws in
     // its own loop, which has none, so the row says why.
     double latencyMs = 0;

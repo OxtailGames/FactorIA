@@ -21,8 +21,10 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // The swapchain cases make a native window of their own (TestWindow below).
@@ -1202,6 +1204,72 @@ TEST_CASE("vulkan: a clear-only pass fills its colour attachment") {
     const std::string bad = first_mismatch(read_rgba8(*dev, t.image, 4, 4), 4, 4, 1,
                                            [](int, int) { return std::array<int, 4>{255, 64, 0, 255}; });
     CHECK_MESSAGE(bad.empty(), bad);
+    CHECK_MESSAGE(all_errors(*dev).empty(), all_errors(*dev));
+}
+
+TEST_CASE("vulkan: a shading rate image shades one fragment per block, and every pixel after set_full_rate") {
+    auto dev = make_vk();
+    if (!dev) return;
+    if (!dev->features().shadingRateImage) {
+        MESSAGE("vulkan: skipped, this device takes no shading rate attachment (VK_KHR_fragment_shading_rate)");
+        return;
+    }
+    const Shader shader = dev->make_shader(from_sg(*vktest_where_shader_desc(SG_BACKEND_VULKAN)));
+    REQUIRE_MESSAGE(dev->state(shader) == ResourceState::Valid, all_errors(*dev));
+    const Pipeline pip = dev->make_pipeline(render_desc(shader, PixelFormat::Rgba8));
+    REQUIRE_MESSAGE(dev->state(pip) == ResourceState::Valid, all_errors(*dev));
+    constexpr int kSide = 64;
+    const int tile = dev->limits().shadingRateTile;
+    REQUIRE(tile > 0);
+    const int across = (kSide + tile - 1) / tile;
+    const int block = dev->limits().shadingRateMaxSide >= 4 ? 4 : 2;
+    ImageDesc rd;
+    rd.usage.shadingRate = true;
+    rd.usage.writeTransient = true;
+    rd.width = across;
+    rd.height = across;
+    rd.pixelFormat = PixelFormat::R8Ui;
+    rd.label = "rates";
+    const Image rates = dev->make_image(rd);
+    ViewDesc rv;
+    rv.texture.image = rates;
+    const View rated = dev->make_view(rv);
+    REQUIRE_MESSAGE(dev->state(rated) == ResourceState::Valid, all_errors(*dev));
+    const std::vector<std::uint8_t> values(std::size_t(across) * std::size_t(across),
+                                           block == 4 ? kShadingRate4x4 : kShadingRate2x2);
+    CommandList& list = dev->begin_commands("rates");
+    ImageWrite w;
+    w.data = range_of(values);
+    w.bytesPerRow = across;
+    w.dst.image = rates;
+    w.size = {across, across, 1};
+    list.write_image(w);
+    // 0: every pixel, asked before the pipeline; 1: asked after it (the pipeline already bound); 2: a pass of its own
+    // that asks nothing (end_pass forgot the switch); 3: switched on and off again.
+    std::array<Target, 4> targets;
+    for (int i = 0; i < 4; ++i) {
+        targets[std::size_t(i)] = make_target(*dev, Attach::Color, kSide, kSide, PixelFormat::Rgba8);
+        PassDesc pass = color_pass(targets[std::size_t(i)], PixelFormat::Rgba8, Color{});
+        pass.shadingRate = rated;
+        list.begin_pass(pass);
+        if (i == 0 || i == 3) list.set_full_rate(true);
+        list.set_pipeline(pip);
+        if (i == 1) list.set_full_rate(true);
+        if (i == 3) list.set_full_rate(false);
+        list.draw(0, 3);
+        list.end_pass();
+    }
+    submit_and_finish(*dev, list);
+    const int whole = kSide * kSide, coarse = (kSide / block) * (kSide / block);
+    const std::array<int, 4> shaded = {whole, whole, coarse, coarse};
+    for (int i = 0; i < 4; ++i) {
+        // Each fragment wrote where it was shaded, so the different texels of the picture count the fragments.
+        const std::vector<std::uint8_t> px = read_rgba8(*dev, targets[std::size_t(i)].image, kSide, kSide);
+        std::set<std::pair<int, int>> seen;
+        for (std::size_t p = 0; p + 3 < px.size(); p += 4) seen.insert({px[p], px[p + 1]});
+        INFO("pass " << i << ", blocks of " << block);
+        CHECK(int(seen.size()) == shaded[std::size_t(i)]);
+    }
     CHECK_MESSAGE(all_errors(*dev).empty(), all_errors(*dev));
 }
 

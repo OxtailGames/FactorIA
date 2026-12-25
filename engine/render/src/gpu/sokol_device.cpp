@@ -1261,6 +1261,9 @@ void SokolCommandList::set_scissor(int x, int y, int width, int height, bool ori
     sg_apply_scissor_rect(x, y, width, height, originTopLeft);
 }
 
+// sokol_gfx draws no pass at a shading rate (Features::shadingRateImage is off).
+void SokolCommandList::set_full_rate(bool) {}
+
 void SokolCommandList::draw(int base, int count, int instances) {
     device_.check_thread("CommandList::draw");
     sg_draw(base, count, instances);
@@ -1756,7 +1759,9 @@ Image SokolDevice::import_image(const ImageImport& import) {
         return {};
     }
     sg_image_desc d{};
-    d.usage.color_attachment = true;
+    const bool depth = pixel_format_caps(import.format).depth;
+    d.usage.color_attachment = !depth;
+    d.usage.depth_stencil_attachment = depth;
     d.width = import.width;
     d.height = import.height;
     d.pixel_format = static_cast<sg_pixel_format>(import.format);

@@ -258,8 +258,13 @@ std::string import_problem(const ImageImport& import, const PixelFormatCaps& cap
     if (import.handle == 0) return "the native handle is null";
     if (import.width <= 0 || import.height <= 0)
         return "the size is " + std::to_string(import.width) + "x" + std::to_string(import.height);
-    if (!caps.render || caps.depth)
+    if (caps.depth) {
+        if (import.format != PixelFormat::Depth)
+            return std::string("pixelFormat ") + pixel_format_name(import.format) +
+                   ": of the depth formats only DEPTH (32-bit float) can be imported";
+    } else if (!caps.render) {
         return std::string("pixelFormat ") + pixel_format_name(import.format) + " cannot be a colour attachment";
+    }
     return {};
 }
 

@@ -21,6 +21,7 @@ const char* command_kind_name(CommandKind kind) {
         case CommandKind::SetUniforms: return "set_uniforms";
         case CommandKind::SetViewport: return "set_viewport";
         case CommandKind::SetScissor: return "set_scissor";
+        case CommandKind::SetFullRate: return "set_full_rate";
         case CommandKind::Draw: return "draw";
         case CommandKind::Dispatch: return "dispatch";
         case CommandKind::WriteBuffer: return "write_buffer";
@@ -533,6 +534,9 @@ Image RecordingDevice::make_image(const ImageDesc& d) {
     if (d.usage.storageImage && !caps.write)
         add(what, std::string("pixelFormat ") + pixel_format_name(info.format) +
                       " cannot be a storage image on this device (PixelFormatCaps::write)");
+    if (d.usage.shadingRate && (info.format != PixelFormat::R8Ui || info.type != ImageType::Tex2d || info.mips != 1 ||
+                                info.samples != 1 || attachment || d.usage.storageImage))
+        add(what, "a shading rate image is a 2D R8Ui image of 1 mip level and 1 sample, not an attachment or storage");
     if (info.samples > 1 && !attachment) add(what, "sampleCount above 1 needs an attachment usage");
     if (info.samples > 1 && !caps.msaa)
         add(what, std::string("pixelFormat ") + pixel_format_name(info.format) + " cannot be multisampled");
@@ -558,7 +562,9 @@ Image RecordingDevice::import_image(const ImageImport& in) {
         return {};
     }
     ImageInfo info;
-    info.usage.colorAttachment = true;
+    const bool depth = pixel_format_caps(in.format).depth;
+    info.usage.colorAttachment = !depth;
+    info.usage.depthStencilAttachment = depth;
     info.width = in.width;
     info.height = in.height;
     info.format = in.format;
@@ -1577,6 +1583,8 @@ void RecordingCommandList::begin_pass(const PassDesc& p) {
     use_view(p.color1);
     use_view(p.resolve);
     use_view(p.depth);
+    const View rated = device_.features_.shadingRateImage ? p.shadingRate : View{};
+    use_view(rated);
     if (p.swapchain && attachments)
         fail(cmd, "the pass names both the swapchain and attachments",
              "a pass draws into the window (swapchain) or into views, not both");
@@ -1627,6 +1635,13 @@ void RecordingCommandList::begin_pass(const PassDesc& p) {
                  "resolve only a multisampled pass (PassDesc::format.samples above 1)");
         check(p.resolve, ViewType::ResolveAttachment, "resolve", p.format.color, false);
     }
+    if (rated.id) {
+        const auto* e = s.views.live(rated.id);
+        const auto* im = e && e->info.type == ViewType::Texture ? s.images.live(e->info.resource) : nullptr;
+        if (!im || !im->info.usage.shadingRate)
+            fail(cmd, "PassDesc::shadingRate is not a texture view of an image with ImageUsage::shadingRate",
+                 "make the image R8Ui with usage.shadingRate and give the pass a ViewDesc::texture view of it");
+    }
     if (p.swapchain && p.format.color == PixelFormat::None && p.format.depth == PixelFormat::None)
         fail(cmd, "the swapchain pass has an empty PassDesc::format, so no pipeline can match it",
              "make the pass with PassDesc::for_swapchain(swapchain, device.environment_defaults())");
@@ -1637,7 +1652,8 @@ void RecordingCommandList::begin_pass(const PassDesc& p) {
     bindingsApplied_ = false;
     uniformsApplied_ = 0;
     record(CommandKind::BeginPass, p.color.id, {},
-           "begin_pass " + quoted(passLabel_) + (p.swapchain ? " swapchain " : " ") + format_text(p.format));
+           "begin_pass " + quoted(passLabel_) + (p.swapchain ? " swapchain " : " ") + format_text(p.format) +
+               (rated.id ? " shading-rate" : ""));
 }
 
 void RecordingCommandList::begin_compute_pass(const char* label) {
@@ -1959,6 +1975,12 @@ void RecordingCommandList::set_scissor(int x, int y, int width, int height, bool
            "set_scissor " + std::to_string(x) + " " + std::to_string(y) + " " + std::to_string(width) + " " +
                std::to_string(height));
     require_pass("set_scissor", PassState::Render);
+}
+
+void RecordingCommandList::set_full_rate(bool full) {
+    std::lock_guard<std::mutex> lock(device_.mutex_);
+    record(CommandKind::SetFullRate, 0, {full ? 1 : 0}, full ? "set_full_rate 1" : "set_full_rate 0");
+    require_pass("set_full_rate", PassState::Render);
 }
 
 void RecordingCommandList::draw(int base, int count, int instances) { draw_ex(base, count, instances, 0, 0); }

@@ -247,6 +247,9 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     if (!fallback.empty()) request.optional.push_back(fallback);
     SessionInput::add_extensions(options, request.optional);
     add_performance_extensions(request.optional);
+    request.optional.emplace_back(sys::clock_extension());  // to say how old the poses of a frame are when it is seen
+    if (options.graphics)
+        for (const char* name : options.graphics->optional_extensions()) request.optional.emplace_back(name);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -361,6 +364,7 @@ public:
         data.displayPeriod = frame_.predictedDisplayPeriod;
         data.shouldRender = frame_.shouldRender != 0;
         if (!locate(data)) return false;  // the session went away
+        data.posesReadTime = sys::runtime_now(clock_, rt_->instance).value_or(0);
         serial = serial_;
         return true;
     }
@@ -431,6 +435,7 @@ private:
         }
         bound_ = true;  // session_ending is called also when what follows fails half way
         rt_->name_render_thread(session_);
+        clock_ = rt_->has(sys::clock_extension()) ? rt_->lookup(sys::clock_function()) : nullptr;
         if (Result<void> s = create_spaces(options.origin); !s) return s;
         input_.create(*rt_, session_, system->id, options, info_);
         apply_performance(*rt_, session_, options, info_);
@@ -697,6 +702,7 @@ private:
     u64 serial_ = 0;
     bool frameOpen_ = false, viewsValid_ = false;
     XrFrameState frame_{};
+    PFN_xrVoidFunction clock_ = nullptr;  // sys::clock_function(); null: the runtime cannot convert this clock
     std::array<XrView, 2> views_{};
     std::vector<const XrCompositionLayerBaseHeader*> layers_;
     SessionInput input_;

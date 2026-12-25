@@ -17,6 +17,8 @@
 #include "fa/platform/xr_swapchain.h"
 #include "gpu/device.h"
 #include "render_internal.h"
+#include "xr_images.h"
+#include "xr_layers.h"
 
 #if defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -44,6 +46,18 @@ constexpr Format kD3d11Formats[] = {{29, gpu::PixelFormat::Srgb8A8}};
 constexpr Format kD3d12Formats[] = {{29, gpu::PixelFormat::Srgb8A8}, {91, gpu::PixelFormat::Sbgr8A8}};
 constexpr Format kVulkanFormats[] = {{43, gpu::PixelFormat::Srgb8A8}, {50, gpu::PixelFormat::Sbgr8A8}};
 constexpr Format kGlFormats[] = {{0x8C43, gpu::PixelFormat::Srgb8A8}};
+
+// DXGI_FORMAT_D32_FLOAT, VK_FORMAT_D32_SFLOAT, GL_DEPTH_COMPONENT32F: the depth image the engine writes.
+constexpr std::int64_t depth_format_of(XrApi api) {
+    switch (api) {
+        case XrApi::D3d11:
+        case XrApi::D3d12: return 40;
+        case XrApi::Vulkan: return 126;
+        case XrApi::OpenGL:
+        case XrApi::OpenGLES: break;
+    }
+    return 0x8CAC;
+}
 
 std::span<const Format> formats_of(XrApi api) {
     switch (api) {
@@ -165,6 +179,19 @@ public:
         if (api_ == XrApi::Vulkan) return openxr::XR_KHR_VULKAN_ENABLE_EXTENSION_NAME;
         return {};
     }
+    std::vector<const char*> optional_extensions() const override {
+        return {openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
+                openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME};
+    }
+    std::string panel_block() const override { return stopped_.empty() ? quads_.refused() : stopped_; }
+    std::string depth_block() const override {
+        if (!stopped_.empty()) return stopped_;
+        if (!runtime_ || !runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_DEPTH_EXTENSION_NAME))
+            return "the headset's runtime has no XR_KHR_composition_layer_depth";
+        if (depthFormat_ == 0) return "the headset's runtime offers no 32-bit float depth image";
+        return depthRefused_;
+    }
+    bool depth_sent() const override { return depthSent_ && submitted_ != 0 && failures_ == 0; }
 
     std::unique_lock<std::mutex> queue_lock() override {
         gpu::Device* dev = api_ == XrApi::Vulkan ? device() : nullptr;
@@ -187,6 +214,7 @@ public:
 
     void attach(Renderer* renderer) override {
         if (renderer_ && renderer_ != renderer) {
+            quads_.destroy(device());
             destroy_images();
             stale_ = true;
         }
@@ -322,6 +350,9 @@ public:
             break;
         }
         if (format_.value == 0) return no_format(offered);
+        const std::int64_t depth = depth_format_of(api_);
+        depthFormat_ = std::find(offered.begin(), offered.end(), depth) != offered.end() ? depth : 0;
+        depthRefused_.clear();
 
         const auto side = [](std::uint32_t px) { return static_cast<int>(std::clamp<std::uint32_t>(px, 1u, 16384u)); };
         maxWidth_ = side(std::min(views[0].maxImageRectWidth, views[1].maxImageRectWidth));
@@ -346,7 +377,7 @@ public:
         if (pictures.serial == 0) return;
         if (pictures.serial == submitted_ && !stale_) {
             // No new picture: the runtime shows the images released last, where they were drawn from.
-            push_layer(frame.space, out);
+            push_layers(frame.space, out);
             return;
         }
         restore_state();
@@ -355,7 +386,7 @@ public:
         if (stale_ || width != width_ || height != height_) {
             if (Result<void> r = make_swapchains(width, height); !r) {
                 failures_ = kFailureLimit;
-                log(LogLevel::Error, "xr", "the headset gets no more images: " + r.error().to_string());
+                stop(r.error().to_string());
                 return;
             }
             stale_ = false;
@@ -370,13 +401,32 @@ public:
             }
             index[i] = *acquired;
         }
+        quads_.acquire(api_, *runtime_, session_, *dev, format_.value, format_.pixel, pictures.quads,
+                       [this] { return queue_lock(); });
+        std::array<u32, 2> depthIndex{};
+        const bool depth = pictures.depth && depth_block().empty() && acquire_depth(*dev, depthIndex);
         restore_state();  // after the acquires and waits, right before the renderer draws again
         for (std::size_t i = 0; i < eyes_.size(); ++i)
             RendererDeviceAccess::copy_eye(*renderer_, static_cast<int>(i), eyes_[i].images[index[i]],
                                            eyes_[i].views[index[i]], format_.pixel, width_, height_);
+        quads_.copy(*renderer_, format_.pixel, pictures.quads);
+        if (depth)
+            for (std::size_t i = 0; i < depth_.size(); ++i)
+                RendererDeviceAccess::copy_depth(*renderer_, static_cast<int>(i), depth_[i].images[depthIndex[i]],
+                                                 depth_[i].views[depthIndex[i]], width_, height_);
         RendererDeviceAccess::commit(*renderer_);
+        quads_.release([this] { return queue_lock(); });
+        depthSent_ = depth;
+        if (depth) {
+            bool back = true;
+            for (XrImages& one : depth_) back = release(one) && back;
+            if (!back) {
+                depthSent_ = false;
+                refuse_depth("xrReleaseSwapchainImage failed for a depth image");
+            }
+        }
         bool released = true;
-        for (Eye& eye : eyes_) released = release(eye) && released;
+        for (XrImages& eye : eyes_) released = release(eye) && released;
         if (!released) {
             failed("xrReleaseSwapchainImage failed");
             return;
@@ -391,26 +441,37 @@ public:
             view.fov = frame.views[i].fov;
             view.subImage.swapchain = eyes_[i].chain.handle();
             view.subImage.imageRect.extent = {width_, height_};
+            if (!depthSent_) continue;
+            // Window depth as the engine writes it: 0 on the near plane, 1 on the far one, not reversed.
+            openxr::XrCompositionLayerDepthInfoKHR& info = depthInfos_[i];
+            info = {};
+            info.type = openxr::XR_TYPE_COMPOSITION_LAYER_DEPTH_INFO_KHR;
+            info.subImage.swapchain = depth_[i].chain.handle();
+            info.subImage.imageRect.extent = {width_, height_};
+            info.minDepth = 0.0f;
+            info.maxDepth = 1.0f;
+            info.nearZ = pictures.nearZ;
+            info.farZ = pictures.farZ;
+            view.next = &info;
         }
-        push_layer(frame.space, out);
+        push_layers(frame.space, out);
     }
 
     void session_ending(xr::Runtime&) override {
+        quads_.destroy(device());
         destroy_images();
         runtime_ = nullptr;
         session_ = {};
         format_ = {};
         submitted_ = 0;
         failures_ = 0;
+        stopped_.clear();
         stale_ = false;
+        depthFormat_ = 0;
+        depthRefused_.clear();
     }
 
 private:
-    struct Eye {
-        xr::Swapchain chain;
-        std::vector<gpu::Image> images;
-        std::vector<gpu::View> views;
-    };
     static constexpr int kFailureLimit = 3;  // frames in a row without images before it gives up
 
     gpu::Device* device() const { return renderer_ ? RendererDeviceAccess::device(*renderer_) : nullptr; }
@@ -585,50 +646,10 @@ private:
                      "choose another graphics backend for the game, or another OpenXR runtime"};
     }
 
-    // The numbers of a swapchain's images, out of the structure of the API.
-    template <class Structure, class Read>
-    static Result<std::vector<std::uint64_t>> image_handles(const xr::Swapchain& chain, u32 count,
-                                                            openxr::XrStructureType type, Read read) {
-        Structure blank{};
-        blank.type = type;
-        std::vector<Structure> images(count, blank);
-        if (Result<void> r = chain.images(reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()), count);
-            !r)
-            return r.error();
-        std::vector<std::uint64_t> out;
-        for (const Structure& image : images) out.push_back(read(image));
-        return out;
-    }
-
-    Result<std::vector<std::uint64_t>> handles_of(const xr::Swapchain& chain, u32 count) const {
-        const auto pointer = [](const auto& image) {
-            return static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(image.texture));
-        };
-        const auto number = [](const auto& image) { return static_cast<std::uint64_t>(image.image); };
-        switch (api_) {
-            case XrApi::D3d11:
-                return image_handles<openxr::XrSwapchainImageD3D11KHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR, pointer);
-            case XrApi::D3d12:
-                return image_handles<openxr::XrSwapchainImageD3D12KHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_D3D12_KHR, pointer);
-            case XrApi::Vulkan:
-                return image_handles<openxr::XrSwapchainImageVulkanKHR>(
-                    chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_VULKAN_KHR, number);
-            case XrApi::OpenGL:
-            case XrApi::OpenGLES: break;
-        }
-        if (api_ == XrApi::OpenGLES)
-            return image_handles<openxr::XrSwapchainImageOpenGLESKHR>(
-                chain, count, openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR, number);
-        return image_handles<openxr::XrSwapchainImageOpenGLKHR>(chain, count,
-                                                                openxr::XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_KHR, number);
-    }
-
     // One swapchain per eye. The one place that chooses the layout of the images.
     Result<void> make_swapchains(int width, int height) {
         destroy_images();
-        for (Eye& eye : eyes_) {
+        for (XrImages& eye : eyes_) {
             if (Result<void> r = make_eye(eye, width, height); !r) {
                 destroy_images();
                 return r;
@@ -639,46 +660,55 @@ private:
         return {};
     }
 
-    Result<void> make_eye(Eye& eye, int width, int height) {
-        openxr::XrSwapchainCreateInfo info{};
-        info.type = openxr::XR_TYPE_SWAPCHAIN_CREATE_INFO;
-        info.usageFlags = openxr::XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
-        info.format = format_.value;
-        info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
-        info.width = static_cast<std::uint32_t>(width);
-        info.height = static_cast<std::uint32_t>(height);
-        Result<xr::Swapchain> made = xr::Swapchain::create(*runtime_, session_, info);
-        if (!made) return made.error();
-        eye.chain = std::move(made).value();
-        const Result<u32> count = eye.chain.image_count();
-        if (!count) return count.error();
-        if (*count == 0 || *count > 16)
-            return Error{"The headset's runtime made a swapchain without images",
-                         "restart the headset's software and try again"};
-        const Result<std::vector<std::uint64_t>> handles = handles_of(eye.chain, *count);
-        if (!handles) return handles.error();
-        restore_state();  // the runtime's calls may use the OpenGL context that sokol keeps a cache of
+    Result<void> make_eye(XrImages& eye, int width, int height) {
         gpu::Device* dev = device();
-        for (const std::uint64_t handle : *handles) {
-            gpu::ImageImport import;
-            import.handle = handle;
-            import.width = width;
-            import.height = height;
-            import.format = format_.pixel;
-            import.label = "headset image";
-            const gpu::Image image = dev->import_image(import);
-            eye.images.push_back(image);
-            gpu::ViewDesc desc;
-            desc.colorAttachment.image = image;
-            desc.label = "headset image";
-            const bool imported = dev->state(image) == gpu::ResourceState::Valid;
-            eye.views.push_back(imported ? dev->make_view(desc) : gpu::View{});
-            if (!imported || dev->state(eye.views.back()) != gpu::ResourceState::Valid)
-                return Error{"The graphics device cannot draw into the headset's images (" +
-                                 std::string(gpu::pixel_format_name(format_.pixel)) + ")",
-                             "see the gpu lines of the log"};
+        if (!dev) return Error{"There is no graphics device to draw the headset's images with", ""};
+        XrImageDesc desc;
+        desc.format = format_.value;
+        desc.pixel = format_.pixel;
+        desc.width = width;
+        desc.height = height;
+        return make_xr_images(api_, *runtime_, session_, *dev, desc, eye);
+    }
+
+    // The depth swapchains, made when a frame first brings a depth, and an image of each. False: the frame goes
+    // without; a runtime that refuses them is not asked again in this session.
+    bool acquire_depth(gpu::Device& dev, std::array<u32, 2>& index) {
+        for (XrImages& one : depth_) {
+            if (!one.images.empty()) continue;
+            XrImageDesc desc;
+            desc.format = depthFormat_;
+            desc.pixel = gpu::PixelFormat::Depth;
+            desc.usage =
+                openxr::XR_SWAPCHAIN_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | openxr::XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+            desc.width = width_;
+            desc.height = height_;
+            if (Result<void> r = make_xr_images(api_, *runtime_, session_, dev, desc, one); !r) {
+                refuse_depth("the headset's runtime gave no depth swapchain: " + r.error().to_string());
+                return false;
+            }
         }
-        return {};
+        for (std::size_t i = 0; i < depth_.size(); ++i) {
+            const Result<u32> acquired = depth_[i].chain.acquire(queue_lock());
+            if (!acquired || *acquired >= depth_[i].views.size()) {
+                for (std::size_t k = 0; k < i; ++k) release(depth_[k]);
+                refuse_depth(acquired ? std::string("the runtime gave a depth image it does not have")
+                                      : acquired.error().to_string());
+                return false;
+            }
+            index[i] = *acquired;
+        }
+        return true;
+    }
+
+    // No depth for the rest of the session: the pictures go on without it.
+    void refuse_depth(const std::string& why) {
+        depthRefused_ = why;
+        log(LogLevel::Warn, "xr", "the headset gets no depth layer: " + why);
+        gpu::Device* dev = device();
+        if (dev)
+            if (Result<void> r = dev->wait_idle(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
+        for (XrImages& one : depth_) destroy_xr_images(dev, one);
     }
 
     void destroy_images() {
@@ -687,20 +717,15 @@ private:
         if (dev && !eyes_[0].images.empty()) {
             if (Result<void> r = dev->wait_idle(); !r) log(LogLevel::Warn, "xr", r.error().to_string());
         }
-        for (Eye& eye : eyes_) {
-            if (dev) {
-                for (const gpu::View view : eye.views) dev->destroy_view(view);
-                for (const gpu::Image image : eye.images) dev->destroy_image(image);
-            }
-            eye.views.clear();
-            eye.images.clear();
-            eye.chain.destroy();
-        }
+        for (XrImages& eye : eyes_) destroy_xr_images(dev, eye);
+        for (XrImages& one : depth_) destroy_xr_images(dev, one);
+        depthSent_ = false;
+        for (openxr::XrCompositionLayerProjectionView& view : projectionViews_) view.next = nullptr;
         width_ = height_ = 0;
         submitted_ = 0;
     }
 
-    bool release(Eye& eye) {
+    bool release(XrImages& eye) {
         const std::unique_lock<std::mutex> queue = queue_lock();
         return static_cast<bool>(eye.chain.release());
     }
@@ -710,11 +735,16 @@ private:
         if (failures_ == 0) log(LogLevel::Warn, "xr", "a frame did not reach the headset: " + why);
         ++failures_;
         stale_ = true;
-        if (failures_ == kFailureLimit)
-            log(LogLevel::Error, "xr", "the headset gets no more images until XR is started again: " + why);
+        if (failures_ == kFailureLimit) stop(why);
     }
 
-    void push_layer(openxr::XrSpace space, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
+    void stop(const std::string& why) {
+        stopped_ = "the headset gets no more images until XR is started again: " + why;
+        log(LogLevel::Error, "xr", stopped_);
+    }
+
+    // The layers of a frame, the lowest first: the two eyes, then what goes over them.
+    void push_layers(openxr::XrSpace space, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
         if (submitted_ == 0) return;
         projection_ = {};
         projection_.type = openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION;
@@ -722,6 +752,7 @@ private:
         projection_.viewCount = static_cast<std::uint32_t>(projectionViews_.size());
         projection_.views = projectionViews_.data();
         out.push_back(reinterpret_cast<const openxr::XrCompositionLayerBaseHeader*>(&projection_));
+        quads_.push(space, runtime_ && runtime_->has(openxr::XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME), out);
     }
 
     const XrApi api_;
@@ -739,7 +770,13 @@ private:
     xr::GlBinding gl_{};
     const void* glBinding_ = nullptr;
 
-    std::array<Eye, 2> eyes_{};
+    std::array<XrImages, 2> eyes_{};
+    std::array<XrImages, 2> depth_{};  // the depth of each eye (XR_KHR_composition_layer_depth)
+    XrQuadLayers quads_;               // the layers over the eyes
+    std::int64_t depthFormat_ = 0;     // 0: the runtime offers none
+    std::string depthRefused_;         // why this session gets no depth ("" = it may)
+    bool depthSent_ = false;           // the views of the projection layer carry the depth
+    std::array<openxr::XrCompositionLayerDepthInfoKHR, 2> depthInfos_{};
     Format format_{};
     std::string gpuName_;
     int width_ = 0, height_ = 0, maxWidth_ = 0, maxHeight_ = 0;
@@ -747,6 +784,7 @@ private:
     std::uint64_t submitted_ = 0;  // the eye pictures the images hold (EyePictures::serial)
     bool stale_ = false;           // the swapchains are remade before the next images
     int failures_ = 0;             // frames in a row whose images could not be had
+    std::string stopped_;          // why no frame reaches the headset any more, after kFailureLimit of them
 
     std::array<openxr::XrCompositionLayerProjectionView, 2> projectionViews_{};
     openxr::XrCompositionLayerProjection projection_{};

@@ -231,6 +231,7 @@ The simulation moves in fixed steps (`physics.fixedHz`, 60 by default). On a 120
 the picture repeats a pose and then jumps. `"render": { "interpolation": true }` in `factoria.json` (default `false`) draws
 every entity at the pose BETWEEN its last two fixed steps, `alpha = time since the latest step / fixed step` of the way from the
 older to the newer one. The picture runs one step (16.7 ms at 60 Hz) behind the simulation, which is what makes it smooth.
+With a headset on it works this way even when the setting is off (docs/XR.md, "Frame timing").
 
 - **Only the drawing changes.** The blend is applied by `World::drawn_matrix`, like shake and squash; it is never written to
   `Transform`. Scripts, physics, commands, bounds, audio, picking and saved scenes always see the real, latest pose

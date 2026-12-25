@@ -70,6 +70,7 @@ constexpr double kMaxFrameDt = 0.25;  // Engine::frame clamps dt to this (a repl
 // for a game that owns a window (not headless, not the editor's game view); window_control.cpp.
 class XrPlay;
 class XrOwnership;
+struct XROrigin;
 
 class AppWindowControl final : public WindowControl {
 public:
@@ -409,8 +410,13 @@ struct Engine::Impl {
     bool flatPicture = false;     // an .exr: the head camera's own view, not the eyes
     bool warnedFlatHead = false;  // the headset is on and the head camera is orthographic: said once
     void sync_stereo();           // before a picture: the two eyes of the headset, or one view
-    bool resimulating = false;    // steps already run are played again: nothing towards the outside happens twice
-    std::uint64_t fixedStep = 0;  // fixed simulation steps run so far (several per frame when the frame was slow)
+    // Why XROrigin.uiDistance's panel is not a layer of the runtime's own ("" = it can be).
+    std::string ui_layer_block(const XROrigin& origin) const;
+    int xr_foveation_level() const;  // factoria.json xr.foveation as 0 (off) to 3 (high), now
+    bool xrGpuTimed = false;         // the headset turned the renderer's GPU timing on
+    double xrTargetMs = 0.0;         // the dynamic resolution's GPU target while a headset sets it; 0: the window's
+    bool resimulating = false;       // steps already run are played again: nothing towards the outside happens twice
+    std::uint64_t fixedStep = 0;     // fixed simulation steps run so far (several per frame when the frame was slow)
     bool paused = false;
     bool wasUserPaused =
         false;  // scripts.user_time_scale() was 0 at the start of the last frame (pad rumble stops on the edge)

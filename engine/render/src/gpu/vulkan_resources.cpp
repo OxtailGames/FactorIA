@@ -353,6 +353,9 @@ Image VulkanDevice::make_image(const ImageDesc& desc) {
         error = "a depth image is a 2D, cube or array depth attachment (not storage, colour or 3D)";
     else if (u.depthStencilAttachment && !depth)
         error = std::string("a depth attachment needs a depth format, not ") + pixel_format_name(rec.format);
+    else if (u.shadingRate && (rec.format != PixelFormat::R8Ui || rec.type != ImageType::Tex2d || rec.mips != 1 ||
+                               rec.samples != 1 || attachment || u.storageImage))
+        error = "a shading rate image is a 2D R8Ui image of 1 mip level and 1 sample, not an attachment or storage";
 
     VkImageCreateInfo ci{};
     if (error.empty()) {
@@ -363,6 +366,8 @@ Image VulkanDevice::make_image(const ImageDesc& desc) {
         if (u.colorAttachment || u.resolveAttachment) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (u.depthStencilAttachment) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         if (u.storageImage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
+        if (u.shadingRate && features_.shadingRateImage)
+            usage |= VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
         ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         if (rec.type == ImageType::Cube) ci.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         // a colour attachment view is a 2D view of one depth slice of a 3D image (not on every portability device)
@@ -515,16 +520,20 @@ Image VulkanDevice::import_image(const ImageImport& import) {
     t->image = static_cast<VkImage>(import.handle);
 #endif
     t->external = true;  // the owner's: never destroyed here
-    t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
-    t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    const bool depth = pixel_format_caps(import.format).depth;
+    t->aspects = depth ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
+    t->usage = depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     t->format = vk_format(import.format);
-    t->states.assign(1,
-                     SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    t->states.assign(
+        1, depth ? SubState{VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                            VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT, VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT}
+                 : SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                            VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
     ImageRecord rec;
     rec.tracked = std::move(t);
     rec.type = ImageType::Tex2d;
-    rec.usage.colorAttachment = true;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
     rec.format = import.format;
     rec.width = import.width;
     rec.height = import.height;

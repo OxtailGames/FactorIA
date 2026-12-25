@@ -220,9 +220,11 @@ struct ProjectSettings {
         std::string stereo = "auto";  // "auto", "onePass" or "twoPass": how the two eyes are drawn (docs/design/XR.md)
         int msaa = 1;                 // 1, 2 or 4: samples per pixel of the eyes' images
         double renderScale = 1.0;     // 0.5 to 1.5: the eyes' images, against the size the headset recommends
-        double refreshRate = 0.0;     // display refreshes per second asked of the headset; 0 leaves its own
-        std::string cpuLevel;         // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"; "" leaves the
-        std::string gpuLevel;         // headset's own choice
+        std::string foveation = "off";    // "off", "low", "medium", "high" or "dynamic" (follows the GPU's load)
+        std::string depthLayer = "auto";  // "auto", "off" or "prepass": the depth handed to the headset (docs/XR.md)
+        double refreshRate = 0.0;         // display refreshes per second asked of the headset; 0 leaves its own
+        std::string cpuLevel;             // "powerSavings", "sustainedLow", "sustainedHigh" or "boost"; "" leaves the
+        std::string gpuLevel;             // headset's own choice
     };
     XrSettings xr;
     // "net": {"server": {...}} (docs/EXPORTING.md, "A server of its own"): what a player started as a server hosts

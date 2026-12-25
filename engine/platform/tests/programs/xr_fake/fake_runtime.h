@@ -28,6 +28,26 @@ inline constexpr const char* kRequirementsFunction = "xrGetFakeGraphicsRequireme
 using SwapchainImageMaker = std::uint64_t (*)(void* context, std::int64_t format, std::uint32_t width,
                                               std::uint32_t height);
 
+// One layer of the last xrEndFrame, as it was submitted.
+struct LayerInfo {
+    int type = 0;  // XrStructureType
+    std::uint64_t flags = 0;
+    int eyeVisibility = 0;  // quad and cylinder
+    float position[3] = {0, 0, 0}, orientation[4] = {0, 0, 0, 1};
+    float width = 0, height = 0;                          // a quad's size, metres
+    float radius = 0, centralAngle = 0, aspectRatio = 0;  // a cylinder's
+    int rectWidth = 0, rectHeight = 0;                    // of the sub-image
+    std::uint64_t image = 0;                              // the image released last into its swapchain
+};
+
+// The depth chained to a view of the last frame's projection layer (XrCompositionLayerDepthInfoKHR).
+struct DepthInfo {
+    float minDepth = 0, maxDepth = 0, nearZ = 0, farZ = 0;
+    int rectWidth = 0, rectHeight = 0;
+    std::int64_t format = 0;  // of its swapchain
+    std::uint64_t image = 0;  // the image released last into it
+};
+
 // Everything a test says to the runtime. Events reach the program through xrPollEvent, in order.
 struct Control {
     // Back to the defaults: a connected headset, OpenXR 1.1, XR_MND_headless, the head at (0, 1.6, 0).
@@ -73,6 +93,12 @@ struct Control {
     void (*vulkanPhysicalDevice)(void* device);
     // The pose (x, y, z and x, y, z, w) of one view of the last frame's projection layer; false without a layer.
     bool (*layerPose)(int view, float position[3], float orientation[4]);
+    // The layers of the last frame, in the order they were submitted (quads and cylinders with their values, the
+    // projection layer by its type).
+    int (*layerCount)();
+    bool (*layer)(int index, LayerInfo* out);
+    // The depth of one view of the last frame's projection layer; false when the view carries none.
+    bool (*depth)(int view, DepthInfo* out);
     // Controllers, hands and eyes. "handTracking" and "eyeGaze" of set() (1) say whether the headset has them.
     void (*profile)(int hand, const char* profile);  // the profile bound to a hand (0 left, 1 right); "": none
     void (*input)(int hand, const char* component, float x, float y);  // "/input/trigger/value"; y for a stick

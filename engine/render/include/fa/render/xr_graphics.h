@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -48,6 +49,12 @@ public:
     // After the runtime's calls of a frame: on OpenGL the runtime shares the context, so the GPU layer forgets the
     // state it remembers. Nothing elsewhere.
     virtual void restore_state() = 0;
+    // Why the session takes no layer for the screen-space panel ("" = it does): the runtime refused its swapchain.
+    virtual std::string panel_block() const = 0;
+    // Why the session takes no depth of the eyes ("" = it does): no XR_KHR_composition_layer_depth, no 32-bit float
+    // depth image, or a swapchain it refused. depth_sent: the projection layer of the last frame carried it.
+    virtual std::string depth_block() const = 0;
+    virtual bool depth_sent() const = 0;
 };
 
 // One per renderer: it may serve one session after another.

@@ -6,6 +6,7 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,6 +19,7 @@
 #include "fa/platform/xr.h"
 #include "fa/platform/xr_hands.h"
 #include "fa/scene/xr_origin.h"
+#include "xr_timing.h"
 
 namespace fa {
 
@@ -73,9 +75,15 @@ public:
     // Transform is what is drawn), without a frame, or while the orientation is not valid.
     std::optional<xr::Tracking> frame_tracking() const;
     const xr::Tracking& tracking() const { return tracking_; }  // of this frame, what the next step reads
+    // From the runtime's space, in which the views and layers are placed, to the space of the XROrigin entity: the
+    // recentre and the height added without a floor.
+    Mat4 tracking_to_origin(const XROrigin& origin) const;
     // The pixels of one eye's image: what the runtime recommends, or the simulated headset's size.
     std::array<int, 2> eye_size() const;
     Json describe() const;  // for xr.info
+    // What the frames of this headset cost (fed by frame_end; the engine adds the GPU times).
+    XrTiming& timing() { return timing_; }
+    const XrTiming& timing() const { return timing_; }
 
 private:
     void haptics(const std::vector<HapticRequest>& requests);
@@ -109,6 +117,10 @@ private:
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames
     bool restoreVsync_ = false;
     bool paced_ = false;
+    XrTiming timing_;
+    // Of the headset frame that is open: when its wait ended, and how long that wait was (a real session only).
+    std::chrono::steady_clock::time_point begun_{};
+    double waitMs_ = 0;
 };
 
 // Where the head is in the space of an XROrigin with these settings (metres, before the origin's own transform):

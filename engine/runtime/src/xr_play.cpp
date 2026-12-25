@@ -10,6 +10,7 @@
 #include "engine_impl.h"
 #include "fa/core/command.h"
 #include "fa/core/log.h"
+#include "fa/core/profiler.h"
 #include "fa/core/strings.h"
 #include "fa/core/web_host.h"
 #include "fa/platform/app.h"
@@ -592,7 +593,10 @@ void XrPlay::poll_session() {
 
 xr::Tracking XrPlay::sample_session() {
     poll_session();
+    const auto asked = std::chrono::steady_clock::now();
     openFrame_ = session_->begin_frame();  // waits for the headset
+    begun_ = std::chrono::steady_clock::now();
+    waitMs_ = std::chrono::duration<double, std::milli>(begun_ - asked).count();
     pace(static_cast<bool>(openFrame_));
     xr::Tracking t = tracking_;
     t.state = session_->state();
@@ -717,7 +721,31 @@ std::optional<xr::Tracking> XrPlay::frame_tracking() const {
 
 void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
     haptics(requests);
+    if (!openFrame_) {
+        if (simulated_) {  // no display to miss a frame of, but its period is the budget
+            XrFrameSample made;
+            made.displayPeriod = data_.displayPeriod;
+            made.drawn = true;  // the eyes are drawn: a GPU time given to it moves the dynamic foveation
+            timing_.frame(made);
+        }
+        return;
+    }
+    XrFrameSample sample;
+    sample.displayTime = data_.displayTime;
+    sample.displayPeriod = data_.displayPeriod;
+    sample.posesReadTime = data_.posesReadTime;
+    sample.drawn = data_.shouldRender;
+    sample.waitMs = waitMs_;
+    sample.cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun_).count();
     (void)openFrame_.end();
+    timing_.frame(sample);
+    // In the profiler (perf.profile): the wait for the headset as a zone, and a frame over the display's period.
+    if (Profiler::on()) {
+        Profiler::get().add_zone("headset:wait", waitMs_);
+        const double spent = std::max(*sample.cpuMs, timing_.gpu_ms().value_or(0.0));
+        if (timing_.budget_ms() > 0.0 && spent > timing_.budget_ms())
+            Profiler::get().add_over_budget("headset.frame", spent, timing_.budget_ms());
+    }
 }
 
 void XrPlay::idle(const std::vector<HapticRequest>& requests) {
@@ -725,7 +753,10 @@ void XrPlay::idle(const std::vector<HapticRequest>& requests) {
     if (!session_) return;
     poll_session();
     haptics(requests);
-    openFrame_ = session_->begin_frame();
+    const auto asked = std::chrono::steady_clock::now();
+    openFrame_ = session_->begin_frame();  // waits for the headset, paused or not
+    begun_ = std::chrono::steady_clock::now();
+    waitMs_ = std::chrono::duration<double, std::milli>(begun_ - asked).count();
     pace(static_cast<bool>(openFrame_));
     // What a paused engine draws has the poses of the frame it is sent in.
     data_ = openFrame_ ? openFrame_.data() : xr::FrameData{};
@@ -781,6 +812,7 @@ Json XrPlay::describe() const {
         if (!info.eyeGazeProblem.empty()) out["eyeGazeProblem"] = info.eyeGazeProblem;
         if (!info.inputProblem.empty()) out["inputProblem"] = info.inputProblem;
         performance_json(info, out);
+        out["timing"] = timing_.describe();
     }
     if (simulated_) {
         out["eyeGaze"] = eyeGaze_;  // as with a real headset: asked for, and this one grants it
@@ -904,6 +936,12 @@ void write_pose(World& world, Entity e, const Vec3& position, const Vec3& rotati
 }
 
 }  // namespace
+
+Mat4 XrPlay::tracking_to_origin(const XROrigin& origin) const {
+    return Mat4::translate(Vec3{0, missing_floor(origin, tracking_), 0}) *
+           Mat4::from_quat(Quat::from_euler_deg({0, -heading_, 0})) *
+           Mat4::translate(Vec3{-centre_.x, -centre_.y, -centre_.z});
+}
 
 bool xr_tracked_pose(const xr::Tracking& tracking, XrTrack track, XrPoint point, xr::Pose& out) {
     if (track == XrTrack::Gaze) {

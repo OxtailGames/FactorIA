@@ -583,6 +583,7 @@ public:
     void set_viewport(int x, int y, int width, int height, bool originTopLeft) override;
     void set_viewport_f(float x, float y, float width, float height, bool originTopLeft) override;
     void set_scissor(int x, int y, int width, int height, bool originTopLeft) override;
+    void set_full_rate(bool full) override;
     void draw(int base, int count, int instances) override;
     void draw_ex(int base, int count, int instances, int baseVertex, int baseInstance) override;
     void dispatch(int x, int y, int z) override;
@@ -697,6 +698,8 @@ private:
     Com<ID3D12GraphicsCommandList> list_;
     // The same list as an ID3D12GraphicsCommandList4 (the DXR calls), queried when the device traces rays (M79).
     Com<ID3D12GraphicsCommandList4> list4_;
+    Com<ID3D12GraphicsCommandList5> list5_;       // the shading rate calls (only on a device with a shading rate image)
+    bool passShadingRate_ = false;                // the open pass set one: end_pass takes it off
     Com<ID3D12CommandAllocator> fixupAllocator_;  // the fix-up list submit() records before this one
     Com<ID3D12GraphicsCommandList> fixup_;
     // The tokens of other queues its work waits for (Device::wait_list; reset by open()), mapped to real queues.

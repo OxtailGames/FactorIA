@@ -31,6 +31,7 @@ Result<void> D3d12CommandList::create(const char* what, QueueKind kind) {
     ID3D12Device* dev = device_.device_.get();
     // A list made for another queue before: its fix-up list goes too (its type must be the queue's).
     list4_.reset();
+    list5_.reset();
     list_.reset();
     allocator_.reset();
     fixup_.reset();
@@ -53,6 +54,7 @@ Result<void> D3d12CommandList::create(const char* what, QueueKind kind) {
     list_->Close();  // made open: closed here, so open() can always Reset it
     // The DXR calls (M79): only on a device that traces rays (build_blas and the others refuse otherwise).
     if (device_.device5_) list4_ = list_.as<ID3D12GraphicsCommandList4>();
+    if (device_.features_.shadingRateImage) list5_ = list_.as<ID3D12GraphicsCommandList5>();
     return {};
 }
 
@@ -95,6 +97,7 @@ Result<void> D3d12CommandList::open(const char* label) {
     resolveDst_.reset();
     reset_bind_state();
     passAttachments_.clear();
+    passShadingRate_ = false;  // Reset() cleared the list's own state
     return {};
 }
 
@@ -263,7 +266,7 @@ void D3d12CommandList::begin_pass(const PassDesc& pass) {
         std::uint32_t mip = 0, layer = 0;  // layer 0 for a 3D image (its slice is a depth slice)
         bool bound = false;
     };
-    Attachment color, color1, resolve, depth;
+    Attachment color, color1, resolve, depth, rate;
     std::string error;
     // Held until the clears read the attachments' CPU descriptors: a view destroyed on the render thread meanwhile may
     // have its descriptor freed at once (wait_idle), and the make_* call that takes it again writes it under this lock,
@@ -304,6 +307,7 @@ void D3d12CommandList::begin_pass(const PassDesc& pass) {
         look(pass.color1, ViewType::ColorAttachment, "colour attachment 1 (PassDesc::color1)", color1);
         look(pass.resolve, ViewType::ResolveAttachment, "the resolve attachment (PassDesc::resolve)", resolve);
         look(pass.depth, ViewType::DepthStencilAttachment, "the depth attachment (PassDesc::depth)", depth);
+        if (list5_) look(pass.shadingRate, ViewType::Texture, "the shading rate image (PassDesc::shadingRate)", rate);
     }
     if (error.empty() && !color.bound && !depth.bound)
         error = "it has no attachment (hint: set PassDesc::color or PassDesc::depth to a view)";
@@ -318,6 +322,15 @@ void D3d12CommandList::begin_pass(const PassDesc& pass) {
                 error = "its attachments differ in size (" + std::to_string(first.width) + "x" +
                         std::to_string(first.height) + " and " + std::to_string(a->width) + "x" +
                         std::to_string(a->height) + ") (hint: every attachment of a pass has the same size)";
+    }
+    if (error.empty() && rate.bound) {
+        const std::uint32_t tile = std::uint32_t(device_.limits_.shadingRateTile);
+        if (rate.format != PixelFormat::R8Ui)
+            error = "its shading rate image is not R8Ui (PassDesc::shadingRate)";
+        else if (rate.width < (first.width + tile - 1) / tile || rate.height < (first.height + tile - 1) / tile)
+            error = "its shading rate image is " + std::to_string(rate.width) + "x" + std::to_string(rate.height) +
+                    " texels, too few for " + std::to_string(first.width) + "x" + std::to_string(first.height) +
+                    " pixels (hint: ceil(side / Limits::shadingRateTile) texels per side)";
     }
     if (error.empty() && resolve.bound && (color.samples < 2 || resolve.format != color.format))
         error = std::string("it resolves a colour attachment that ") +
@@ -356,7 +369,17 @@ void D3d12CommandList::begin_pass(const PassDesc& pass) {
     if (depth.bound)
         for (std::uint32_t p = 0; p < depth.t->planes; ++p)
             require_plain(depth.t, depth.t->subresource(depth.mip, depth.layer, p), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    if (rate.bound)
+        require_plain(rate.t, rate.t->subresource(rate.mip, rate.layer, 0), D3D12_RESOURCE_STATE_SHADING_RATE_SOURCE);
     flush_barriers();
+    if (rate.bound) {
+        // The image's rates replace the draws' own (1x1): every pixel block is the one its tile says.
+        const D3D12_SHADING_RATE_COMBINER combiners[2] = {D3D12_SHADING_RATE_COMBINER_PASSTHROUGH,
+                                                          D3D12_SHADING_RATE_COMBINER_OVERRIDE};
+        list5_->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
+        list5_->RSSetShadingRateImage(rate.t->resource.get());
+        passShadingRate_ = true;
+    }
     list_->OMSetRenderTargets(rtvCount, rtvCount ? rtvs : nullptr, FALSE, depth.bound ? &depth.handle : nullptr);
     if (color.bound && clears(pass.colorLoad)) {
         const float c[4] = {pass.clearColor.r, pass.clearColor.g, pass.clearColor.b, pass.clearColor.a};
@@ -436,6 +459,11 @@ void D3d12CommandList::end_pass() {
         list_->ResolveSubresource(resolveDst_->resource.get(), resolveDstSub_, resolveSrc_->resource.get(),
                                   resolveSrcSub_, resolveFormat_);
         empty_ = false;
+    }
+    if (passShadingRate_) {
+        list5_->RSSetShadingRateImage(nullptr);
+        list5_->RSSetShadingRate(D3D12_SHADING_RATE_1X1, nullptr);
+        passShadingRate_ = false;
     }
     passState_ = PassState::None;
     passFailed_ = false;
@@ -882,6 +910,20 @@ void D3d12CommandList::set_viewport(int x, int y, int width, int height, bool or
 
 void D3d12CommandList::set_viewport_f(float x, float y, float width, float height, bool originTopLeft) {
     apply_viewport("set_viewport_f", x, y, width, height, originTopLeft);
+}
+
+void D3d12CommandList::set_full_rate(bool full) {
+    FA_D3D12_REQUIRE_OPEN("set_full_rate");
+    if (passState_ != PassState::Render) {
+        fail("set_full_rate", "outside a render pass (hint: begin_pass() first)");
+        return;
+    }
+    if (!passShadingRate_) return;
+    // Passthrough twice keeps the draws' own 1x1; override lets the image's tiles replace it again.
+    const D3D12_SHADING_RATE_COMBINER combiners[2] = {D3D12_SHADING_RATE_COMBINER_PASSTHROUGH,
+                                                      full ? D3D12_SHADING_RATE_COMBINER_PASSTHROUGH
+                                                           : D3D12_SHADING_RATE_COMBINER_OVERRIDE};
+    list5_->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
 }
 
 void D3d12CommandList::set_scissor(int x, int y, int width, int height, bool originTopLeft) {

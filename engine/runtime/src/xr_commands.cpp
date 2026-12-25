@@ -89,6 +89,72 @@ bool recording_has_headset(const Engine::Impl& I) {
            (I.resimulating && I.xrPlay);
 }
 
+// factoria.json xr.foveation and what the last picture did with it (docs/XR.md, "Foveation").
+Json foveation_json(Engine::Impl& I, const XrPlay& play) {
+    const std::string& setting = I.project.xr.foveation;
+    const int used = I.renderer && I.renderer->stereo() ? I.renderer->stats(false).foveation : 0;
+    Json out = Json::object({{"setting", setting}, {"method", used > 0 ? "shadingRate" : "none"}, {"level", used}});
+    out["eyeTracked"] = used > 0 && I.project.xr.eyeGaze && play.frame().gaze.orientationValid;
+    if (used > 0) return out;
+    std::string why;
+    if (setting == "off")
+        why = "factoria.json \"xr\": {\"foveation\"} is off";
+    else if (!I.renderer || !I.renderer->stereo())
+        why = "no picture is drawn in two eyes";
+    else if (const std::string block = I.renderer->foveation_block(); !block.empty())
+        why = block +
+              "; a runtime's foveated images (XR_FB_foveation) are not used: the eyes are drawn into the engine's own "
+              "images and copied into the runtime's, so they would save nothing";
+    else
+        why = I.xr_foveation_level() == 0 ? "dynamic: the GPU has time to spare" : "no eye has been drawn yet";
+    out["why"] = why;
+    return out;
+}
+
+// XROrigin.uiLayer and where the last picture put the screen-space items for the headset (docs/XR.md, "The panel").
+Json ui_layer_json(Engine::Impl& I) {
+    const Entity origin = xr_active_origin(I.world);
+    const XROrigin* settings = origin != kNullEntity ? std::as_const(I.world).get<XROrigin>(origin) : nullptr;
+    if (!settings) return Json{};
+    using Drawn = Renderer::PanelDrawn;
+    const Drawn drawn = I.renderer && I.renderer->stereo() ? I.renderer->panel_drawn() : Drawn::None;
+    Json out = Json::object({{"setting", settings->uiLayer == XrUiLayer::Off ? "off" : "auto"},
+                             {"drawn", drawn == Drawn::Layer  ? "layer"
+                                       : drawn == Drawn::Eyes ? "eyes"
+                                                              : "none"}});
+    if (drawn == Drawn::Layer) return out;
+    std::string why;
+    if (settings->uiDistance <= 0.0f)
+        why = "XROrigin.uiDistance is 0: the screen-space items are not shown in the headset";
+    else if (!I.renderer || !I.renderer->stereo())
+        why = "no picture is drawn in two eyes";
+    else if (why = I.ui_layer_block(*settings); why.empty())
+        why = drawn == Drawn::Eyes ? I.renderer->panel_why() : "the last picture had no screen-space item";
+    out["why"] = why;
+    return out;
+}
+
+// xr.depthLayer and whether the last picture went to the runtime with its depth (docs/XR.md, "Depth").
+Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
+    const std::string& setting = I.project.xr.depthLayer;
+    const bool sent = I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
+    Json out = Json::object({{"setting", setting}, {"sent", sent}});
+    if (sent) return out;
+    std::string why;
+    if (setting == "off")
+        why = "factoria.json \"xr\": {\"depthLayer\"} is off";
+    else if (play.simulated())
+        why = "a simulated headset has no compositor to give a depth to";
+    else if (!I.xrGraphics)
+        why = "the session takes no images from the engine (xr.info \"images\"), so no depth either";
+    else if (why = I.xrGraphics->depth_block(); why.empty()) {
+        why = I.renderer && I.renderer->stereo() ? I.renderer->depth_why() : "no picture is drawn in two eyes";
+        if (why.empty()) why = "no picture with its depth has reached the headset yet";
+    }
+    out["why"] = why;
+    return out;
+}
+
 // What xr.info and the commands that change the session answer.
 Json session_json(Engine::Impl& I) {
     if (from_recording(I)) {
@@ -108,6 +174,11 @@ Json session_json(Engine::Impl& I) {
     }
     add_scene(out, I.world);
     if (play) out["stereo"] = I.renderer && I.renderer->stereo();
+    if (play) out["foveation"] = foveation_json(I, *play);
+    if (play) {
+        if (const Json layer = ui_layer_json(I); layer.is_object()) out["uiLayer"] = layer;
+        out["depthLayer"] = depth_layer_json(I, *play);
+    }
     if (play && I.renderer && I.renderer->stereo()) {
         const RenderStats st = I.renderer->stats(false);
         if (!st.stereoPasses.empty()) {  // "onePass" or "twoPass", and why: the last picture's (docs/design/XR.md)
@@ -148,6 +219,12 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`stereo` (with a headset on): the last picture was drawn in two eyes; game.screenshot {\"eye\"} shows them. "
          "`stereoPasses` then says whether both were drawn in one pass (\"onePass\") or one after the other "
          "(\"twoPass\") and `stereoWhy` why (factoria.json \"xr\": {\"stereo\"}). "
+         "`foveation`: {setting, method: \"shadingRate\" or \"none\", level 0-3, eyeTracked, why}. `uiLayer` (a scene "
+         "with a XROrigin): {setting, drawn: \"layer\", \"eyes\" or \"none\", why}. `depthLayer`: {setting, "
+         "sent (the last picture reached the headset with its depth), why}. `timing` (a real "
+         "session): {frames, missedFrames, periodMs, budgetMs, waitMs, cpuMs, gpuMs, latencyMs: from the poses read to "
+         "the "
+         "frame seen, or \"unknown\"}. "
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "
          "web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its "
