@@ -192,8 +192,8 @@ dynamic moves it as physics says, so give a static or kinematic one, or a child.
 The command `xr.anchor {"do": "create"|"save"|"load"|"remove"|"list"}` does the same from outside a script.
 
 The save data holds, under the storage key "xr.anchors", each saved name and what the headset calls that anchor. A new
-session starts with no anchors: the game loads the ones it wants. Calling `create`, `save` or `load` with no headset
-session is an error.
+session starts with no anchors: the game loads the ones it wants. Calling `create`, `save`, `load` (of a saved name) or
+`remove` with no headset session is an error, and changes nothing in the save data.
 
 What keeps them:
 

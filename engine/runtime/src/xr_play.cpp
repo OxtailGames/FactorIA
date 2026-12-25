@@ -884,10 +884,10 @@ void XrPlay::pass_anchors() {
         if (r.kind == anchors::Request::Kind::Remove)
             refusedAnchors_.remove(r.name);
         else
-            refusedAnchors_.fail(
-                r.name, refused ? "the player did not allow anchors (game.xr.permission(\"anchors\"))"
-                                : "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
-                                  "\"Anchors\": the project setting \"xr\": {\"anchors\": true})");
+            refusedAnchors_.fail(r.name,
+                                 refused ? "the player did not allow anchors (game.xr.permission(\"anchors\"))"
+                                         : "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
+                                           "\"Anchors\": the project setting \"xr\": {\"anchors\": true})");
     }
 }
 

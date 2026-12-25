@@ -2999,11 +2999,12 @@
       anchorName(name, "remove(name)");
       const record = anchorRecord();
       const before = record[name];
+      // Asked first: with no session it throws, and the save data still says what the headset keeps.
+      anchorAsk("remove(name)", 3, name, ZERO, ZERO, typeof before === "string" ? before : "");
       if (Object.prototype.hasOwnProperty.call(record, name)) {
         delete record[name];
         storage.set(ANCHOR_KEY, record);
       }
-      N.xrAnchorRequest(3, name, 0, 0, 0, 0, 0, 0, typeof before === "string" ? before : "");
     },
     get(name) {
       anchorName(name, "get(name)");

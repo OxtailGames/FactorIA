@@ -3380,7 +3380,7 @@
       },
       {
        "sig": "remove(name: string): void",
-       "doc": "The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here."
+       "doc": "The headset and the save data forget it: anchorRemoved follows, also when there is no anchor of that name here. With no headset session it throws and nothing is forgotten."
       },
       {
        "sig": "get(name: string): XrAnchor | null",

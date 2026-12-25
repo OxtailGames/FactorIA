@@ -1030,8 +1030,7 @@ TEST_CASE("xr session: anchors as XR_FB_spatial_entity keeps them") {
         CHECK(after(Kind::Remove, "nothing") == "removed nothing");
         CHECK(after(Kind::Remove, "nothing") == "removed nothing");
         CHECK(after(Kind::Remove, "lamp") == "removed lamp");
-        for (std::size_t i = 1; i < anchors::kMaxAnchors; ++i)
-            REQUIRE(ask(Kind::Create, std::to_string(i).c_str()));
+        for (std::size_t i = 1; i < anchors::kMaxAnchors; ++i) REQUIRE(ask(Kind::Create, std::to_string(i).c_str()));
         frames(3);
         last = session.anchors();
         REQUIRE(last->anchors.size() == anchors::kMaxAnchors);

@@ -136,6 +136,23 @@ TEST_CASE("room: a delta written and read gives the same room") {
     auto gone = apply_delta(*second, delta_to_json(b, nullptr), "/room");
     REQUIRE(gone);
     CHECK_FALSE(*gone);
+
+    // The points of the meshes are capped over the whole room, not for each change.
+    const auto scans = [&](int from, int count) {
+        Json set = Json::array();
+        Piece big = scanned;
+        big.vertices.resize(kMaxMeshVertices);
+        for (int i = 0; i < count; ++i) {
+            big.id = "scan" + std::to_string(from + i);
+            set.push_back(to_json(big));
+        }
+        return Json{{"set", set}};
+    };
+    auto full = apply_delta(nullptr, scans(0, 4), "/room");
+    REQUIRE(full);
+    auto over = apply_delta(*full, scans(4, 1), "/room");
+    REQUIRE_FALSE(over);
+    CHECK(over.error().message.find("262144") != std::string::npos);
 }
 
 TEST_CASE("room: a room written by hand is refused with where and why") {

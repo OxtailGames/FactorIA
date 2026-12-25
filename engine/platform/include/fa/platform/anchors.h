@@ -23,7 +23,7 @@ namespace fa::anchors {
 
 inline constexpr std::size_t kMaxAnchors = 64;
 inline constexpr std::size_t kMaxName = 64;
-inline constexpr std::size_t kMaxId = 256;  // of what the device calls a saved anchor
+inline constexpr std::size_t kMaxId = 256;      // of what the device calls a saved anchor
 inline constexpr std::size_t kMaxReplies = 64;  // the latest answers about names that hold no anchor
 
 // Pending: asked for, no answer yet. Tracked: its pose is good. Lost: it was tracked and the headset does not see where
@@ -113,8 +113,8 @@ public:
     // full Book answers with a Reply instead.
     void fail(const std::string& name, const std::string& error);
     void refuse(const std::string& name, const std::string& error);  // a Reply: it failed, and there is no anchor of it
-    void remove(const std::string& name);                           // forgets it, there or not, and answers
-    void erase(std::string_view name);                              // forgets it and says nothing: it is replaced
+    void remove(const std::string& name);                            // forgets it, there or not, and answers
+    void erase(std::string_view name);                               // forgets it and says nothing: it is replaced
     void clear();
     void reset();  // a new session: holds nothing and set() is null again, and the numbers go on
     const Anchor* find(std::string_view name) const;

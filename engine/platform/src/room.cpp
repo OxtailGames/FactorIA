@@ -412,6 +412,12 @@ Result<RoomPtr> apply_delta(const RoomPtr& previous, const Json& delta, const st
                 pieces.insert(at, std::move(made));
         }
     }
+    // The cap is the room's, whatever each change holds of it.
+    std::size_t vertices = 0;
+    for (const PiecePtr& p : pieces) vertices += p->vertices.size();
+    if (vertices > kMaxRoomVertices)
+        return Error{pointer + "/set: the meshes of the room would have more than 262144 points together",
+                     "simplify them, or remove pieces first"};
     auto out = std::make_shared<Room>();
     out->pieces = std::move(pieces);
     return RoomPtr(std::move(out));

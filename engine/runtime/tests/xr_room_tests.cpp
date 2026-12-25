@@ -298,6 +298,14 @@ TEST_CASE("xr room: navigation walks on the real floor") {
     frames(e, 5);
     const Json path = call(e, "nav.find_path", {{"from", {-2, 0, 3}}, {"to", {2, 0, -3}}});
     CHECK(path.value("found", false));
+    // The pieces hang from the XROrigin, and the NavMesh goes where they go.
+    const float before = e.world().world_position(e.world().find("room-nav")).x;
+    call(e, "scene.set_component",
+         {{"id", "player"}, {"component", "Transform"}, {"fields", {{"position", {10, 0, 0}}}}});
+    frames(e, 2);
+    const float moved = e.world().world_position(e.world().find("room-nav")).x - before;
+    CHECK(moved > 9.0f);
+    CHECK(moved < 11.0f);
     report(e, "none");
     frames(e, 2);
     CHECK(e.world().find("room-nav") == kNullEntity);

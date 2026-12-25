@@ -272,7 +272,6 @@ void update_room_entities(World& world, const real_room::RoomPtr& room, const xr
     const bool on = settings && settings->enabled && room;
     const RealRoom cfg = on ? *settings : RealRoom{};  // a copy: making entities may move the component
 
-    bool changed = false;
     std::map<std::string, Entity, std::less<>> there;
     std::vector<Entity> gone;
     for (Entity e : read.entities_with<RealPiece>()) {
@@ -284,7 +283,6 @@ void update_room_entities(World& world, const real_room::RoomPtr& room, const xr
             gone.push_back(e);
     }
     for (Entity e : gone) destroy_piece(world, e, cache);
-    changed = !gone.empty();
 
     const XROrigin* o = on ? read.get<XROrigin>(origin) : nullptr;
     const float up =
@@ -303,16 +301,16 @@ void update_room_entities(World& world, const real_room::RoomPtr& room, const xr
             if (starts_default(read.get<RealPiece>(e)->made)) keep_mesh(world, e, cfg, p, cache);
             if (read.get<RealPiece>(e)->version != static_cast<std::int32_t>(std::min<u32>(p->version, 0x7fffffffu))) {
                 shape_piece(world, e, cfg, *p);
-                changed = true;
             }
             place(world, e, p->position + Vec3{0, up, 0}, normalize(p->orientation).to_euler_deg());
         }
     }
-    // The NavMesh follows what changed; a room that stays costs it nothing.
+    // The NavMesh follows the pieces and the XROrigin they hang from: it is looked at every step while the game walks
+    // on the room, and written (which bakes it again) only when its place or size differ.
     bool navThere = false;
     for (Entity e : read.entities_with<NavMesh3D>())
         navThere = navThere || (read.info(e).streamedProxy && read.info(e).name == kNavName);
-    if (changed || navThere != (on && cfg.navigation && !room->pieces.empty()))
+    if (navThere || (on && cfg.navigation && !room->pieces.empty()))
         keep_nav(world, on ? &cfg : nullptr, origin, room, up);
 }
 

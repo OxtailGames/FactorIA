@@ -207,6 +207,14 @@ TEST_CASE("xr anchors: what is saved is in the save data and is found again afte
     CHECK(js(e, "game.xr.anchors.saved().length").get<int>() == 1);
     js(e, "game.xr.anchors.remove('poster')");
     CHECK(js(e, "game.xr.anchors.saved().length").get<int>() == 0);
+
+    // With no session nothing can be forgotten: it says so and the save data stays.
+    js(e, "storage.set('xr.anchors', " + record.dump() + ")");
+    call(e, "xr.stop");
+    frames(e, 3);
+    REQUIRE(js(e, "game.xr.state").get<std::string>() == "off");
+    CHECK(js(e, "try { game.xr.anchors.remove('poster'); false } catch (x) { true }").get<bool>());
+    CHECK(js(e, "game.xr.anchors.saved().length").get<int>() == 1);
 }
 
 TEST_CASE("xr anchors: a game that asks twice hears twice, and removing what is not there is answered") {

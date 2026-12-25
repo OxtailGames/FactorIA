@@ -2049,8 +2049,9 @@ void Renderer::Impl::gather_meshes(DrawContext& ctx) {
             mi.visible = mi.noCull || box_in_frustum(fr.cam.viewProj, z01, mi.bmin, mi.bmax, mi.model);
         }
     });
-    // The surfaces of the player's room (RealSurface.onlyInPassthrough) are there only over the real world.
-    if (world.any<RealSurface>() && !(see_through() && stereoView->seeThrough.background))
+    // The surfaces of the player's room (RealSurface.onlyInPassthrough) are there only over the real world, which only the
+    // eyes see: another camera of the same frame draws none.
+    if (world.any<RealSurface>() && !(ctx.plan.eye >= 0 && see_through() && stereoView->seeThrough.background))
         for (MeshItem& mi : meshes) {
             if (!mi.visible || mi.entity.is_null()) continue;
             const RealSurface* surface = std::as_const(world).get<RealSurface>(mi.entity);
