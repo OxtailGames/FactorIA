@@ -51,8 +51,7 @@ public:
     void decode(Gpu& gpu, Target& dst, gpu::View eye);
     // The window's picture: the part `region` of `eye` over what stands for the real world (`picture` for
     // RealWorld::Picture).
-    void real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture, const SeeThrough& see,
-              const Vec4& region);
+    void real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture, const SeeThrough& see, const Vec4& region);
     void free_targets(gpu::Device& device);
 
 private:

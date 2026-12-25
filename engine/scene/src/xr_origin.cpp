@@ -212,10 +212,11 @@ void register_xr_origin_components(TypeRegistry& r) {
                "Also draw on the eyes the effects they leave out by default because the two pictures would not agree: "
                "depth of field, motion blur, film grain, vignette, chromatic aberration, lens distortion, radial blur "
                "and sun shafts.")
-        .enum_field("background", &XROrigin::background, {"scene", "passthrough"},
-                    "What is behind the things of the scene for the player of a headset: scene (the sky or the camera's "
-                    "clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, "
-                    "and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.");
+        .enum_field(
+            "background", &XROrigin::background, {"scene", "passthrough"},
+            "What is behind the things of the scene for the player of a headset: scene (the sky or the camera's "
+            "clearColor) or passthrough (the real world: no sky is drawn). A headset that cannot see through, "
+            "and a game without a headset, draw the scene (xr.info says which). docs/XR_MIXED_REALITY.md.");
     r.add<XRTracked>(
          "XRTracked",
          "Keeps this entity at a hand (or the gaze) of the headset's player: give it to a child of the XROrigin and "

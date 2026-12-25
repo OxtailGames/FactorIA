@@ -32,7 +32,7 @@ meshes ignore it.
 ### Where the headset cannot show the real world
 
 The game is drawn as if nothing had been asked: the sky is there and a `RealSurface` is the ordinary mesh it is, so give
-it a material that reads well then, or hide it from a script when `xr.info` says `passthrough.available` is false.
+it a material that reads well then.
 `xr.info` also says whether it is on and how (`method`: the runtime's alpha blending, its passthrough layer, or the
 additive display of clear glasses).
 

@@ -834,18 +834,20 @@ TEST_CASE("xr session: showing the real world by a blend mode, else by the passt
     Fake fake;
     xr::SessionOptions options = fake.options();
     xr::Session session;
+    std::shared_ptr<FakeBinding> binding;  // with one, the frames have images, as a game that draws
     const auto frames = [&](bool see) {
         session.set_passthrough(see);
         for (int i = 0; i < 2; ++i) {
             xr::Frame frame = session.begin_frame();
             REQUIRE(frame);
+            if (binding) binding->draw();
             REQUIRE(frame.end().ok());
         }
     };
     SUBCASE("a headset with alpha blending takes it, only for the frames that show the room") {
         fake.runtime.set("alpha", 1);
         fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
-        auto binding = std::make_shared<FakeBinding>();
+        binding = std::make_shared<FakeBinding>();
         options.graphics = binding;
         REQUIRE(session.start(options).ok());
         session.poll();
@@ -869,6 +871,9 @@ TEST_CASE("xr session: showing the real world by a blend mode, else by the passt
     }
     SUBCASE("without one, the layer of XR_FB_passthrough goes under the game's while it is asked for") {
         fake.runtime.extension("XR_FB_passthrough", 1);
+        fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+        binding = std::make_shared<FakeBinding>();
+        options.graphics = binding;
         REQUIRE(session.start(options).ok());
         session.poll();
         CHECK(session.info().passthrough == "layer");

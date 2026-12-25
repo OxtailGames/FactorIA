@@ -326,7 +326,8 @@ void Renderer::Impl::plan_stereo(World& world, Frame& left, Frame& right, Frame*
     mirror.execute = [this, hud, crop](const PassContext&) {
         if (see_through()) {
             const render::SeeThrough& see = stereoView->seeThrough;
-            TextureAsset* picture = see.realWorld == render::RealWorld::Picture ? assets->texture(see.picture) : nullptr;
+            TextureAsset* picture =
+                see.realWorld == render::RealWorld::Picture ? assets->texture(see.picture) : nullptr;
             seeThroughFx.real(gpu, mirrorImage, eyeImage[0].texView, picture ? picture->view : assets->white()->view,
                               see, crop);
         } else {

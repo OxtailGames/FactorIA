@@ -371,8 +371,7 @@ public:
         if (!frameOpen_ || serial != serial_) return {};  // the session ended it already
         layers_.clear();
         const bool show = frame_.shouldRender != 0 && viewsValid_;
-        if (const XrCompositionLayerBaseHeader* real =
-                passthrough_.layer(*rt_, session_, seeThrough_ && show, info_))
+        if (const XrCompositionLayerBaseHeader* real = passthrough_.layer(*rt_, session_, seeThrough_ && show, info_))
             layers_.push_back(real);  // under the game's
         const bool alpha = seeThrough_ && !info_.passthrough.empty();
         if (show) binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime, alpha}, layers_);

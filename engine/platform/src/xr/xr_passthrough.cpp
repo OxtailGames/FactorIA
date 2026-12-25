@@ -91,8 +91,7 @@ const XrCompositionLayerBaseHeader* SessionPassthrough::layer(Runtime& rt, XrSes
 
 void SessionPassthrough::destroy(Runtime& rt) {
     if (layer_ != XrPassthroughLayerFB{}) {
-        if (const auto f =
-                reinterpret_cast<PFN_xrDestroyPassthroughLayerFB>(rt.lookup("xrDestroyPassthroughLayerFB")))
+        if (const auto f = reinterpret_cast<PFN_xrDestroyPassthroughLayerFB>(rt.lookup("xrDestroyPassthroughLayerFB")))
             (void)f(layer_);
     }
     if (passthrough_ != XrPassthroughFB{}) {

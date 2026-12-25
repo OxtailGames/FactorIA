@@ -9,7 +9,8 @@ void register_real_world_components(TypeRegistry& r) {
          "RealSurface",
          "Shows the real world where this entity's mesh is, for a headset that can see through (or xr.simulate): the "
          "mesh of its MeshRenderer is used as a shape only, its material is not seen. What is in front of it is drawn "
-         "as usual and what is behind it is hidden, so it is a window out of a virtual room (show hole), or stands for a "
+         "as usual and what is behind it is hidden, so it is a window out of a virtual room (show hole), or stands for "
+         "a "
          "real table that hides what goes under it. show shadows lets the real floor through and darkens it where the "
          "scene's directional light is blocked. While nothing can see through, the mesh draws as usual. Set "
          "MeshRenderer.castShadows false on a surface that stands for a real one. docs/XR_MIXED_REALITY.md.",

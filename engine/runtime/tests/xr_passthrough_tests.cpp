@@ -23,8 +23,8 @@ constexpr double kDt = 1.0 / 60.0;
 
 std::string box(const char* id, const std::string& position, const std::string& scale, const std::string& color,
                 const std::string& more = "") {
-    return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position +
-           R"(,"scale":)" + scale + R"(},"MeshRenderer":{"mesh":"cube","color":")" + color + R"("})" + more + "}}";
+    return std::string(R"({"id":")") + id + R"(","components":{"Transform":{"position":)" + position + R"(,"scale":)" +
+           scale + R"(},"MeshRenderer":{"mesh":"cube","color":")" + color + R"("})" + more + "}}";
 }
 
 struct Room {
@@ -127,10 +127,7 @@ int differing(const Image& a, const Image& b) {
         CHECK(std::abs(got.a - (A)) <= (tolerance));                                                                   \
     } while (false)
 
-
-std::string card(const std::string& more = "") {
-    return box("card", "[0,1.6,-2]", "[0.8,0.8,0.01]", "#ff2010", more);
-}
+std::string card(const std::string& more = "") { return box("card", "[0,1.6,-2]", "[0.8,0.8,0.01]", "#ff2010", more); }
 
 }  // namespace
 
@@ -196,8 +193,8 @@ TEST_CASE("xr passthrough: glass, fog, bloom, grading and antialiasing keep the 
 
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
     // A portal in front of a red card, over the sky of an opaque background.
-    const std::string things = card() + "," +
-                               box("portal", "[0,1.6,-1]", "[0.2,0.2,0.01]", "#808080", R"(,"RealSurface":{})");
+    const std::string things =
+        card() + "," + box("portal", "[0,1.6,-1]", "[0.2,0.2,0.01]", "#808080", R"(,"RealSurface":{})");
     for (const char* xr : {R"("stereo":"onePass")", R"("stereo":"twoPass")"}) {
         CAPTURE(xr);
         const Room room("scene", things, "{}", "", xr);
@@ -213,10 +210,9 @@ TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real worl
 }
 
 TEST_CASE("xr passthrough: a shadows surface darkens the real floor where something shades it, and nowhere else") {
-    const std::string things =
-        box("floor", "[0,-0.05,-3]", "[6,0.1,6]", "#ffffff",
-            R"(,"RealSurface":{"show":"shadows","shadowStrength":0.6})") +
-        "," + box("table", "[0,1.0,-3]", "[1,0.1,1]", "#ff2010") + R"(,
+    const std::string things = box("floor", "[0,-0.05,-3]", "[6,0.1,6]", "#ffffff",
+                                   R"(,"RealSurface":{"show":"shadows","shadowStrength":0.6})") +
+                               "," + box("table", "[0,1.0,-3]", "[1,0.1,1]", "#ff2010") + R"(,
         {"id":"sun","components":{"Transform":{"rotation":[-90,0,0]},"Light":{"type":"directional","castShadows":true}}})";
     const Room room("passthrough", things);
     Shot shot;

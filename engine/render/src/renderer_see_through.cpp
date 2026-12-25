@@ -216,7 +216,7 @@ void SeeThroughFx::real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture,
         fu.kind[0] = see.realWorld == RealWorld::Picture   ? 3.0f
                      : see.realWorld == RealWorld::Color   ? 2.0f
                      : see.realWorld == RealWorld::Pattern ? 1.0f
-                                                                   : 0.0f;
+                                                           : 0.0f;
         fu.color[0] = see.color.x;
         fu.color[1] = see.color.y;
         fu.color[2] = see.color.z;
