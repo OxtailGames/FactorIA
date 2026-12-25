@@ -102,7 +102,9 @@ TEST_CASE("xr depth: a prepass is drawn under MSAA too") {
     if (!connect(e, runtime, owner)) return;
     frames(e, 8);
     fa_xr_fake::DepthInfo depth;
-    REQUIRE_MESSAGE(runtime.depth(1, &depth), depth_info(e).dump());
+    // Before the assertion: doctest holds its lock while it writes a message, and depth_info asserts too.
+    const std::string state = depth_info(e).dump();
+    REQUIRE_MESSAGE(runtime.depth(1, &depth), state);
     CHECK(pass_drawn(e, "eye-depth:0"));
     CHECK(std::string(runtime.violations()) == "");
 }
@@ -156,7 +158,9 @@ TEST_CASE("xr depth: auto sends the depth a frame draws for its effects and no o
     if (!connect(e, runtime, owner)) return;
     frames(e, 8);
     fa_xr_fake::DepthInfo depth;
-    REQUIRE_MESSAGE(runtime.depth(0, &depth), depth_info(e).dump());
+    // Before the assertion: doctest holds its lock while it writes a message, and depth_info asserts too.
+    const std::string state = depth_info(e).dump();
+    REQUIRE_MESSAGE(runtime.depth(0, &depth), state);
     CHECK(depth_info(e).value("sent", false));
     CHECK(std::string(runtime.violations()) == "");
 }
