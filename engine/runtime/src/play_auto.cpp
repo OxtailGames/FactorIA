@@ -1310,6 +1310,7 @@ struct NetRun {
                 });
             }
             session->advance(dt);
+            session->watch();
         }
     }
 
@@ -1371,6 +1372,9 @@ struct NetRun {
         for (const Json& n : net["notes"]) server.notes.push_back(n.get<std::string>());
         server.autoInfo["net"] = net;
         server.autoInfo["net"]["differences"] = differences;
+        // Kept in session.json only (net.check reads it): large, and not for the answer.
+        if (Json traffic = session->traffic(server.durationSec); !traffic.empty())
+            server.autoInfo["net"]["traffic"] = std::move(traffic);
         out["net"] = std::move(net);
         out["clients"] = std::move(clients);
         out["differences"] = differences;

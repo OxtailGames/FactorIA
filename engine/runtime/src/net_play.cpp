@@ -49,6 +49,31 @@ bool read_value(Engine& engine, Entity e, const NetField& field, Json& out) {
     return true;
 }
 
+// Every number inside a value, in order; at most 16 (a vector, a color, a small array).
+void numbers_of(const Json& value, std::vector<double>& out) {
+    if (out.size() >= 16) return;
+    if (value.is_number()) {
+        out.push_back(value.get<double>());
+    } else if (value.is_array() || value.is_object()) {
+        for (const Json& v : value) numbers_of(v, out);
+    }
+}
+
+// The entities of `engine` that are drawn and not replicated, as their names, leaving out the ids in `skip`.
+std::vector<std::pair<std::string, std::string>> drawn_alone(Engine& engine, const std::set<std::string>& skip) {
+    World& world = engine.world();
+    std::map<std::string, std::string> found;  // id -> name
+    const auto add = [&](Entity e) {
+        if (world.get<Networked>(e)) return;
+        const std::string& id = world.id_of(e);
+        if (!skip.contains(id)) found.emplace(id, world.info(e).name);
+    };
+    world.each<Sprite>([&](Entity e, Sprite&) { add(e); });
+    world.each<Text>([&](Entity e, Text&) { add(e); });
+    world.each<MeshRenderer>([&](Entity e, MeshRenderer&) { add(e); });
+    return {found.begin(), found.end()};
+}
+
 // Whether `got` is what the server had at some time of `seen`: a number within their range (a client draws between two of
 // them), anything else equal to one.
 bool within(const Json& got, const std::vector<const Json*>& seen, double tolerance, bool angle) {
@@ -140,6 +165,7 @@ Result<std::unique_ptr<NetPlaySession>> NetPlaySession::start(Engine& server, co
     if (host.role() != SessionRole::Off || host.harnessed())
         return make_error("this engine is already in a session", "Call net.leave (or close the other one) first.");
     std::unique_ptr<NetPlaySession> session(new NetPlaySession(server, options));
+    for (const auto& [id, name] : drawn_alone(server, {})) session->loaded_.insert(id);
 
     std::vector<std::unique_ptr<Transport>> serverEnds;
     for (int i = 0; i < options.clients; ++i) {
@@ -288,6 +314,80 @@ void NetPlaySession::sample() {
             if (seen.values.size() > kNetPlayHistory) seen.values.pop_front();
         }
     }
+}
+
+void NetPlaySession::watch() {
+    Replication::State& s = *Replication::of(server_).s_;
+    if (!s.server || s.match) return;
+    World& world = server_.world();
+    for (const auto& [netId, entity] : s.server->entities) {
+        if (!world.alive(entity.e)) continue;
+        for (std::size_t i = 0; i < entity.fields.size() && i < entity.values.size(); ++i) {
+            const NetField& field = entity.fields[i];
+            Json value;
+            if (!read_value(server_, entity.e, field, value)) continue;
+            Watched& seen = watched_[{netId, i}];
+            if (seen.samples == 0) {
+                seen.entity = world.id_of(entity.e);
+                seen.name = world.info(entity.e).name;
+                seen.field = field.key();
+                seen.step = static_cast<double>(field.step);
+            } else if (value != seen.last) {
+                ++seen.changes;
+            }
+            ++seen.samples;
+            seen.bytes = (entity.values[i].sentBits + 7) / 8;
+            std::vector<double> numbers;
+            numbers_of(value, numbers);
+            for (std::size_t n = 0; n < numbers.size(); ++n) {
+                if (n >= seen.low.size()) {
+                    seen.low.push_back(numbers[n]);
+                    seen.high.push_back(numbers[n]);
+                }
+                seen.low[n] = std::min(seen.low[n], numbers[n]);
+                seen.high[n] = std::max(seen.high[n], numbers[n]);
+            }
+            seen.last = std::move(value);
+        }
+    }
+}
+
+Json NetPlaySession::traffic(double seconds) const {
+    if (watched_.empty()) return Json::object();
+    Json entities = Json::array();
+    std::uint32_t current = 0;
+    for (const auto& [key, seen] : watched_) {  // by net id: the fields of an entity are together
+        if (entities.empty() || key.first != current) {
+            current = key.first;
+            entities.push_back(Json::object({{"entity", seen.entity}, {"fields", Json::array()}}));
+            if (!seen.name.empty()) entities.back()["name"] = seen.name;
+        }
+        double range = 0;
+        for (std::size_t n = 0; n < seen.low.size(); ++n) range = std::max(range, seen.high[n] - seen.low[n]);
+        entities.back()["fields"].push_back(Json::object({{"field", seen.field},
+                                                          {"bytes", seen.bytes},
+                                                          {"samples", seen.samples},
+                                                          {"changes", seen.changes},
+                                                          {"range", std::round(range * 1e4) / 1e4},
+                                                          {"step", std::round(seen.step * 1e5) / 1e5}}));
+    }
+    // What the server drew alone: more of a name than any client has.
+    std::map<std::string, int> server, most;
+    for (const auto& [id, name] : drawn_alone(server_, loaded_)) ++server[name];
+    for (const auto& client : clients_) {
+        std::map<std::string, int> here;
+        for (const auto& [id, name] : drawn_alone(*client, loaded_)) ++here[name];
+        for (const auto& [name, count] : here) most[name] = std::max(most[name], count);
+    }
+    Json unseen = Json::array();
+    for (const auto& [name, count] : server) {
+        const int missing = count - (most.contains(name) ? most.at(name) : 0);
+        if (missing > 0 && unseen.size() < 20) unseen.push_back(Json::object({{"name", name}, {"count", missing}}));
+    }
+    return Json::object({{"seconds", std::round(seconds * 1000) / 1000},
+                         {"clients", clients()},
+                         {"entities", std::move(entities)},
+                         {"unseen", std::move(unseen)}});
 }
 
 Json NetPlaySession::differences(std::size_t perClient) const {

@@ -11,6 +11,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <memory>
 #include <string>
 #include <utility>
@@ -79,6 +80,14 @@ public:
     // server's entity order. Entities the server does not send to a client (relevance) are not compared.
     Json differences(std::size_t perClient = 20) const;
 
+    // Once a frame of a replicate run: what each replicated value did, for traffic().
+    void watch();
+    // What net.check reads of a finished replicate run: {seconds, clients, entities: [{entity, fields: [{field, bytes,
+    // samples, changes, range, step}]}], unseen: [{name, count}]}. `changes` counts the frames a value differed from the
+    // frame before, `range` is the widest a number of it went; `unseen` are drawn entities without Networked that the
+    // server made during the run and no client has. {} without one.
+    Json traffic(double seconds) const;
+
     // Runs `work` as machine `who` (0 the server, 1.. a client): the warnings and errors logged meanwhile are its own.
     void run_as(int who, const std::function<void()>& work);
     const std::vector<std::string>& logged(int who) const { return logged_[static_cast<std::size_t>(who)]; }
@@ -101,7 +110,17 @@ private:
         std::deque<Json> values;
     };
 
+    struct Watched {
+        std::string entity, name, field;
+        std::uint64_t bytes = 0, samples = 0, changes = 0;
+        double step = 0;
+        Json last;
+        std::vector<double> low, high;  // of each number of the value
+    };
+
     Engine& server_;
+    std::map<std::pair<std::uint32_t, std::size_t>, Watched> watched_;  // by net id and field
+    std::set<std::string> loaded_;                                      // drawn entities the server had before the run
     NetPlayOptions options_;
     std::vector<std::unique_ptr<Engine>> clients_;
     std::vector<std::unique_ptr<Transport>> clientEnds_;

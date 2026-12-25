@@ -13,6 +13,7 @@
 #include "fa/tooling/material_graph.h"
 #include "fa/tooling/graphics_settings.h"
 #include "fa/tooling/menu_kit.h"
+#include "fa/tooling/net_check.h"
 #include "fa/tooling/credits.h"
 #include "fa/tooling/perf.h"
 #include "fa/tooling/project_graph.h"
@@ -47,6 +48,7 @@ void register_tooling_commands(CommandRegistry& registry, const std::string& pro
     register_fs_commands(registry, projectDir);
     register_asset_commands(registry, projectDir);
     register_validate_commands(registry, projectDir);
+    register_net_check_commands(registry, projectDir);
     register_project_graph_commands(registry, projectDir);
     register_ui_lint_commands(registry, projectDir);
     register_shader_commands(registry, projectDir);
