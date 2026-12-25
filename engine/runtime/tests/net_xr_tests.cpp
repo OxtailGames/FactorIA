@@ -61,12 +61,22 @@ export default class Trace extends Behaviour {
 }
 )JS";
 
-std::string thing(const std::string& id, const std::string& position, const std::string& grabbable = "{}") {
+// The hands that let a thing go, as its script on this machine heard.
+const char* kFreed = R"JS(
+import { Behaviour } from "factoria";
+export default class Freed extends Behaviour {
+  onRelease(hand) { (this.freed ||= []).push(hand.id); }
+}
+)JS";
+
+// `noted`: with that script.
+std::string thing(const std::string& id, const std::string& position, const std::string& grabbable = "{}",
+                  bool noted = false) {
     return std::format(
         R"({{"id":"{}","components":{{"Transform":{{"position":{}}},"Collider3D":{{"size":[0.2,0.2,0.2]}},
-      "RigidBody3D":{{"mass":1,"gravityScale":0,"linearDamping":2,"angularDamping":2}},"XRGrabbable":{},
+      "RigidBody3D":{{"mass":1,"gravityScale":0,"linearDamping":2,"angularDamping":2}},"XRGrabbable":{},{}
       "Networked":{{"fields":["Transform.position","Transform.rotation"],"relevance":"always"}}}}}})",
-        id, position, grabbable);
+        id, position, grabbable, noted ? R"("Script":{"path":"freed.js"},)" : "");
 }
 
 struct Node {
@@ -100,14 +110,15 @@ struct Machines {
     std::uint64_t now = 0;  // microseconds; a frame is one step of every engine
     std::unique_ptr<Node> server, client;
 
-    explicit Machines(const std::string& grabbable = "{}", bool traced = false) {
+    explicit Machines(const std::string& grabbable = "{}", bool traced = false, bool noted = false) {
         put("trace.js", kTrace);
+        put("freed.js", kFreed);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.nethands",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
         put("main.scene.json", std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
               {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}]}})",
                                            rig_of("host"), rig_of("guest", traced),
-                                           thing("ball", "[0.2,1,-0.3]", grabbable), thing("rock", "[20,1,0]")));
+                                           thing("ball", "[0.2,1,-0.3]", grabbable, noted), thing("rock", "[20,1,0]")));
         server = start();
         client = start();
     }
@@ -152,8 +163,9 @@ struct Machines {
 
 // A replicate session: the client's rig is its own, and both headsets are on with their hands at the ball.
 struct Pair : Machines {
-    explicit Pair(const std::string& grabbable = "{}", const ServerOptions& options = {}, bool traced = false)
-        : Machines(grabbable, traced) {
+    explicit Pair(const std::string& grabbable = "{}", const ServerOptions& options = {}, bool traced = false,
+                  bool noted = false)
+        : Machines(grabbable, traced, noted) {
         auto [a, b] = make_memory_pair();
         REQUIRE(server->net->host(std::move(a), options));
         REQUIRE(client->net->join(std::move(b)));
@@ -298,9 +310,17 @@ TEST_CASE("net xr: with no limit of reach, what is far is given too") {
 }
 
 TEST_CASE("net xr: a second player takes a thing out of the first one's hand as the thing says") {
-    Pair game;
+    ScriptArenaOn arena;
+    Pair game("{}", {}, false, true);
     Node& server = *game.server;
     Node& client = *game.client;
+    // The hands whose release the ball's script has heard of on a machine: that machine's own player's.
+    const auto let_go = [](Node& node) {
+        auto r = node.engine.commands().call(
+            "script.eval", Json::object({{"code", "(world.find('ball').behaviour.freed || []).join()"}}));
+        REQUIRE_MESSAGE(r.ok, r.error.dump());
+        return r.result["value"].get<std::string>();
+    };
     server.move("right", kAtBall, 2, 1);
     game.step(30);
     REQUIRE(server.held("hostRight") == server.find("ball"));
@@ -309,6 +329,8 @@ TEST_CASE("net xr: a second player takes a thing out of the first one's hand as 
     CHECK(client.held("guestRight") == client.find("ball"));
     CHECK(server.held("hostRight") == kNullEntity);
     CHECK(server.owner("ball") == game.peer());
+    CHECK(let_go(server) == "hostRight");
+    CHECK(let_go(client) == "");
 
     // And back: the server takes it, and the client's hand lets go.
     server.move("right", kAtBall, 2, 0);
@@ -318,6 +340,7 @@ TEST_CASE("net xr: a second player takes a thing out of the first one's hand as 
     CHECK(server.held("hostRight") == server.find("ball"));
     CHECK(client.held("guestRight") == kNullEntity);
     CHECK(server.owner("ball") == 0);
+    CHECK(let_go(client) == "guestRight");
 }
 
 TEST_CASE("net xr: a thing that no second hand may take stays with the first player") {
