@@ -168,6 +168,26 @@ TEST_CASE("toolui layout: what does not fit a wrapping row goes to the next line
     CHECK(w.at("after").rect.y == 38);
 }
 
+TEST_CASE("toolui layout: what is declared under keyed() in a wrapping row wraps too") {
+    Window w;
+    w.width = 100;
+    w.build([](Ui& ui) {
+        Layout row;
+        row.wrap = true;
+        row.align = Align::Start;
+        row.gap = Space::X4;
+        ui.row("r", row);
+        ui.keyed("k");
+        for (int i = 0; i < 5; ++i) ui.leaf(std::to_string(i), box(40, 10));
+        ui.close();
+        ui.close();
+        ui.leaf("after", box(10, 10));
+    });
+    CHECK_RECT(w.at("r/k/1").rect, 44, 0, 40, 10);
+    CHECK_RECT(w.at("r/k/2").rect, 0, 14, 40, 10);
+    CHECK_RECT(w.at("after").rect, 0, 38, 10, 10);
+}
+
 TEST_CASE("toolui layout: a wrapping text grows down, another is cut with an ellipsis") {
     const std::string long_text = "a sentence that is far too long for the narrow place it has been given to stand in";
     Window w;

@@ -318,7 +318,8 @@ TEST_CASE("toolui widgets: an option says its own tooltip and reason, or the gro
         const ChoiceProps props{.name = literal_text("Tool"),
                                 .choices = {{"a", literal_text("A")},
                                             {"b", literal_text("B"), {}, true, {}, literal_text("Own")},
-                                            {"c", literal_text("C"), {}, false, literal_text("Not here")}},
+                                            {"c", literal_text("C"), {}, false, literal_text("Not here")},
+                                            {"d", literal_text("D"), {}, false}},
                                 .tooltip = literal_text("Group"),
                                 .enabled = enabled,
                                 .reason = literal_text("Locked")};
@@ -330,6 +331,7 @@ TEST_CASE("toolui widgets: an option says its own tooltip and reason, or the gro
         CHECK(told(s, g + "/a") == "test/" + g + "/a: Group");
         CHECK(told(s, g + "/b") == "test/" + g + "/b: Own");
         CHECK(told(s, g + "/c") == "test/" + g + "/c: Not here");
+        CHECK(told(s, g + "/d").find("Locked") == std::string::npos);  // the group is not what stops it
     }
     enabled = false;
     s.frame();

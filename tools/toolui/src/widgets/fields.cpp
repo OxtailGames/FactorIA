@@ -236,8 +236,8 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
                 const bool redo = input.key == UiKey::Y || shift;
                 if (redo ? !history.redo(edit) : !history.undo(edit)) break;
                 note_change(was.text);
-                // Back to where the typing began, with nothing more to undo: there is no step for the host.
-                if (state.editing && edit.text == state.before && !history.can_undo()) {
+                // Back to where the typing began: there is no step for the host.
+                if (state.editing && edit.text == state.before) {
                     state.editing = false;
                     ui.edit_cancel(id);
                     out.cancelled = true;
@@ -339,7 +339,8 @@ TextFieldResult text_field(Ui& ui, std::string_view key, const TextFieldProps& p
     root.name = props.name;
     root.secret = props.password;
     if (!props.password) root.value = edit.text;
-    root.input.passUndo = !history.can_undo();
+    // Not in the middle of an edit, not even one whose first steps are forgotten: the host has not been told of it yet.
+    root.input.passUndo = !history.can_undo() && !state.editing;
     root.input.passRedo = !history.can_redo();
     root.input.text = root.input.focus = root.input.click = root.input.drag = root.input.set = true;
     root.input.hover = true;

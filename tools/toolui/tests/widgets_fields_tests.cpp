@@ -399,6 +399,16 @@ TEST_CASE("toolui widgets: undo and redo are the field's while it has steps, the
     s.press(UiKey::Y, ctrl);  // nothing left to redo
     CHECK(f.value == "one two");
 
+    // The steps outlive the edit; undoing a second edit to where it began ends it all the same.
+    s.press(UiKey::Enter);
+    s.ui.take_edits();
+    const int cancels = f.cancels;
+    s.type(" more");
+    while (f.cancels == cancels && f.value != "one two") s.press(UiKey::Z, ctrl);
+    CHECK(f.value == "one two");
+    CHECK(f.cancels == cancels + 1);
+    CHECK(hostUndo == 2);
+
     s.clipboard.set("!!");
     s.press(UiKey::V, ctrl);
     CHECK(f.value == "one two!!");

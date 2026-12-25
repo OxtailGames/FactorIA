@@ -383,8 +383,10 @@ NodeIndex Ui::keyed(std::string_view key) {
         d.layout.direction = around.direction;
         d.layout.gap = around.gap;
         d.layout.align = around.align;
+        d.layout.justify = around.justify;
+        d.layout.wrap = around.wrap;
     }
-    d.layout.shrink = 0.0f;
+    d.layout.shrink = d.layout.wrap ? 1.0f : 0.0f;
     return open(key, d);
 }
 
