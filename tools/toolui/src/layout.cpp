@@ -225,7 +225,7 @@ struct Pass {
             byWidth = n.look.wrap;
         }
         // With a height of its own a wrapping column knows where it breaks: it is as wide as all its columns.
-        if (!row && n.layout.wrap && flowing > 0) {
+        if (!row && n.layout.wrap && flowing > 0 && !scrolls_down(n)) {
             const int columns = columns_width(n);
             if (columns >= 0) width = minWidth = columns;
         }
@@ -259,7 +259,7 @@ struct Pass {
     }
 
     // -1 when neither its height nor a maximum says how tall it is.
-    int columns_width(const Node& n) const {
+    int columns_width(const Node& n) {
         const int fixed = asked_px(n.layout.height, scale), most = asked_px(n.layout.maxHeight, scale);
         int tall = fixed >= 0 && most >= 0 ? std::min(fixed, most) : std::max(fixed, most);
         if (tall < 0) return -1;
@@ -271,12 +271,13 @@ struct Pass {
         for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes[c].nextSibling) {
             if (!in_flow(nodes[c])) continue;
             const Node::Metrics& m = nodes[c].metrics;
-            if (!first && used + gap(n) + m.prefHeight > room) {
+            const int high = height_at(c, m.prefWidth);  // a text with a maximum width takes several lines
+            if (!first && used + gap(n) + high > room) {
                 before += static_cast<long long>(widest) + gap(n);
                 widest = 0;
                 first = true;
             }
-            used = first ? m.prefHeight : used + gap(n) + m.prefHeight;
+            used = first ? high : used + gap(n) + high;
             widest = std::max(widest, m.prefWidth);
             first = false;
         }

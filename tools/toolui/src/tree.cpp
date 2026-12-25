@@ -163,14 +163,20 @@ void Ui::end() {
     }
 }
 
+// A buffer kept for the next build, unless it is a big one: a long text that moves from node to node (a log under a list
+// that grows) would leave its size in each of them.
+static std::string kept(std::string& s) {
+    constexpr std::size_t kMost = 1024;
+    return s.capacity() <= kMost ? std::move(s) : std::string();
+}
+
 NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) {
     const NodeIndex index = NodeIndex(count_);
     if (count_ == nodes_.size()) nodes_.emplace_back();
     ++count_;
     Node& n = nodes_[index];
     // The strings keep their buffers, so building the same tree again does not allocate them again.
-    std::string kind = std::move(n.kind), name = std::move(n.name), text = std::move(n.text),
-                reason = std::move(n.reason);
+    std::string kind = kept(n.kind), name = kept(n.name), text = kept(n.text), reason = kept(n.reason);
     n = Node{};
     n.kind = std::move(kind);
     n.name = std::move(name);

@@ -533,6 +533,38 @@ TEST_CASE("toolui layout: a wrapping column with a height of its own is as wide 
     CHECK(w.at("r/next").rect.x == 120);
 }
 
+TEST_CASE("toolui layout: a wrapping column counts the lines of its texts, and one that scrolls is a single column") {
+    for (const bool scrolls : {false, true}) {
+        CAPTURE(scrolls);
+        Window w;
+        w.build([&](Ui& ui) {
+            ui.row("r");
+            Layout column;
+            column.wrap = true;
+            column.height = 100;
+            if (scrolls) column.scroll = ScrollAxis::Y;
+            ui.column("c", column);
+            for (int i = 0; i < 4; ++i) {
+                TextLook look;
+                look.wrap = true;
+                Layout narrow;
+                narrow.maxWidth = 50;
+                ui.text(std::to_string(i), literal_text("one two three four five"), look, narrow);
+            }
+            ui.close();
+            ui.close();
+        });
+        const Node& c = w.at("r/c");
+        if (scrolls) {
+            CHECK(c.rect.w == 50);
+        } else {
+            CHECK(c.rect.w > 50);
+            const Node& last = w.at("r/c/3");
+            CHECK(last.rect.x + last.rect.w <= c.rect.x + c.rect.w);
+        }
+    }
+}
+
 TEST_CASE("toolui layout: at its own preferred width a text is one line, whole") {
     static constexpr const char* kPieces[] = {"a",  "i",    "W",   "m",    " ",       "il", "fi", "AV",
                                               "To", "r.",   "123", "7:45", "é",       "ñ",  "—",  "…",
