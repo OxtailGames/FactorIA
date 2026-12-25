@@ -3624,6 +3624,11 @@ void Engine::profile_latency(std::string* driver, std::string* reason) {
     if (reason) *reason = why;
 }
 
+double Engine::profile_headset_budget_ms() const {
+    const Impl& I = *impl_;
+    return I.xrPlay && I.renderer && I.renderer->stereo() ? I.xrPlay->timing().budget_ms() : 0.0;
+}
+
 Json Engine::profile_frame_generation() {
     Json j = frame_generation_report();
     if (j.is_object() && !j.empty() &&

@@ -643,6 +643,10 @@ using PFN_xrSetAndroidApplicationThreadKHR = XrResult(FA_XRAPI_PTR*)(XrSession, 
 // ---------------------------------------------------------------------------
 inline constexpr const char* XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME = "XR_FB_display_refresh_rate";
 inline constexpr const char* XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME = "XR_EXT_performance_settings";
+// The system's monotonic clock as an XrTime: Linux, Android and Apple by timespec, Windows by its performance counter.
+inline constexpr const char* XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME = "XR_KHR_convert_timespec_time";
+inline constexpr const char* XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME =
+    "XR_KHR_win32_convert_performance_counter_time";
 
 struct XrEventDataDisplayRefreshRateChangedFB {
     XrStructureType type;

@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <deque>
 #include <limits>
 #include <map>
@@ -24,8 +25,11 @@
 #include "fake_input_state.h"
 
 #if defined(_WIN32)
+union _LARGE_INTEGER;  // what xrConvertWin32PerformanceCounterToTimeKHR takes; never read here
+using ClockReading = _LARGE_INTEGER;
 #define FA_XR_FAKE_EXPORT extern "C" __declspec(dllexport)
 #else
+using ClockReading = timespec;
 #define FA_XR_FAKE_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
@@ -1258,6 +1262,15 @@ XrResult FA_XRAPI_CALL fakeReleaseSwapchainImage(XrSwapchain swapchain, const Xr
     return XR_SUCCESS;
 }
 
+// xrConvertTimespecTimeToTimeKHR and xrConvertWin32PerformanceCounterToTimeKHR: the clock given is not read.
+XrResult FA_XRAPI_CALL fakeConvertTime(XrInstance instance, const ClockReading* clock, XrTime* out) {
+    FA_XR_ENTER("xrConvertTime");
+    if (!find(to_id(instance), Kind::Instance, "xrConvertTime")) return XR_ERROR_HANDLE_INVALID;
+    if (!clock || !out) return XR_ERROR_VALIDATION_FAILURE;
+    *out = g.predicted - static_cast<XrTime>(option("poseAgeUs", 25000)) * 1000;
+    return XR_SUCCESS;
+}
+
 XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* name, PFN_xrVoidFunction* out) {
     std::lock_guard lock(g_mutex);
     ++g.calls["xrGetInstanceProcAddr"];
@@ -1337,6 +1350,14 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
         FA_XR_GIVE(LocateHandJointsEXT)
     }
 #undef FA_XR_GIVE
+    // The time conversions: "now" is poseAgeUs before the frame's predicted display time, whatever the system's clock.
+    if ((wanted == "xrConvertTimespecTimeToTimeKHR" &&
+         g.enabled.count(XR_KHR_CONVERT_TIMESPEC_TIME_EXTENSION_NAME) != 0) ||
+        (wanted == "xrConvertWin32PerformanceCounterToTimeKHR" &&
+         g.enabled.count(XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME) != 0)) {
+        *out = reinterpret_cast<PFN_xrVoidFunction>(&fakeConvertTime);
+        return XR_SUCCESS;
+    }
     // The extension functions of the real graphics APIs, given when their extension is enabled.
     const auto give = [&](const char* extension, const char* function, auto* made) {
         if (wanted != function || g.enabled.count(extension) == 0) return false;

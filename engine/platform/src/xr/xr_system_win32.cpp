@@ -41,6 +41,19 @@ std::optional<AndroidHost> android_host() { return std::nullopt; }
 
 std::uint32_t thread_id() { return 0; }
 
+const char* clock_extension() { return openxr::XR_KHR_WIN32_CONVERT_PERFORMANCE_COUNTER_TIME_EXTENSION_NAME; }
+const char* clock_function() { return "xrConvertWin32PerformanceCounterToTimeKHR"; }
+
+std::optional<std::int64_t> runtime_now(openxr::PFN_xrVoidFunction convert, openxr::XrInstance instance) {
+    using Convert = openxr::XrResult(FA_XRAPI_PTR*)(openxr::XrInstance, const LARGE_INTEGER*, openxr::XrTime*);
+    LARGE_INTEGER at{};
+    openxr::XrTime time = 0;
+    if (!convert || !QueryPerformanceCounter(&at) ||
+        !openxr::succeeded(reinterpret_cast<Convert>(convert)(instance, &at, &time)))
+        return std::nullopt;
+    return time;
+}
+
 std::optional<std::filesystem::path> registry_active_runtime() {
     const wchar_t* key = L"SOFTWARE\\Khronos\\OpenXR\\1";
     DWORD bytes = 0;

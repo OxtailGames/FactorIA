@@ -13,6 +13,7 @@ namespace fa {
 struct XrFrameSample {
     i64 displayTime = 0;           // when the frame will be seen, in nanoseconds; 0: the runtime did not say
     i64 displayPeriod = 0;         // nanoseconds between two refreshes of the display
+    i64 posesReadTime = 0;         // when the frame's poses were read, on displayTime's clock; 0: not known
     bool drawn = false;            // the runtime asked for a picture: a frame that is not drawn is never missed
     std::optional<double> waitMs;  // in xrWaitFrame, waiting for the headset
     std::optional<double> cpuMs;   // from there to the frame handed back
@@ -43,6 +44,7 @@ private:
     i64 missed_ = 0;
     double periodMs_ = 0;
     std::optional<double> waitMs_, cpuMs_, gpuMs_;  // smoothed
+    std::optional<double> latencyMs_;               // from the poses read to the frame seen, smoothed
     int level_ = 1;
     int high_ = 0;  // frames in a row the load asks for a coarser level
     int low_ = 0;   // and for a finer one

@@ -723,6 +723,7 @@ void XrPlay::frame_end(const std::vector<HapticRequest>& requests) {
     XrFrameSample sample;
     sample.displayTime = data_.displayTime;
     sample.displayPeriod = data_.displayPeriod;
+    sample.posesReadTime = data_.posesReadTime;
     sample.drawn = data_.shouldRender;
     sample.waitMs = waitMs_;
     sample.cpuMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begun_).count();

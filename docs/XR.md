@@ -205,7 +205,14 @@ With a session `xr.info` `timing` says `frames` drawn, `missedFrames` (refreshes
 each counted once), `periodMs` and `budgetMs` (the display's period), `waitMs` (spent waiting for the headset), `cpuMs`
 (from that wait to the frame handed back) and `gpuMs` where the GPU can be timed. The times are smoothed. While the
 profiler records (`perf.profile`, `docs/PERFORMANCE.md`), the wait is the zone `headset:wait` and a frame over the
-period is the over-budget entry `headset.frame`. The time from the pose to the display is not measured.
+period is the over-budget entry `headset.frame`. The editor's **View > Profiler** draws a line at the period across its
+frame graph.
+
+`latencyMs` is the age the head's pose has when the frame is seen: from the moment the frame's poses were read to the
+display time the runtime predicts for that frame. It is the figure the runtime's own late correction has to cover, not a
+measurement of the light leaving the screen. It needs the runtime to say what time it is in its own clock
+(`XR_KHR_convert_timespec_time`, on Windows `XR_KHR_win32_convert_performance_counter_time`); without that, and in a
+simulated headset, it is `"unknown"`.
 
 With the dynamic resolution on (`render.dynamic_resolution`) a headset's budget replaces the window's target: 85% of
 the display's period where the GPU is timed (the rest is the runtime's), the period itself where only the time between

@@ -118,6 +118,36 @@ TEST_CASE("xr commands: xr.info says why a runtime cannot be used") {
     CHECK(r.at("problem").value("hint", "") != "");
 }
 
+TEST_CASE("xr commands: xr.info says how old the poses are when a frame is seen, where the runtime converts the clock") {
+#if defined(_WIN32)
+    const char* extension = "XR_KHR_win32_convert_performance_counter_time";
+#else
+    const char* extension = "XR_KHR_convert_timespec_time";
+#endif
+    for (const bool offered : {true, false}) {
+        CAPTURE(offered);
+        XrProject p;
+        const fa_xr_fake::Control& runtime = fa_xr_fake::control();
+        runtime.reset();
+        if (offered) runtime.extension(extension, 1);
+        runtime.set("poseAgeUs", 18000);
+        xr::set_default_runtime_manifest(fa_xr_fake::manifest());
+        Engine engine;
+        std::string err;
+        REQUIRE_MESSAGE(engine.init(p.config(), nullptr, &err), err);
+        REQUIRE(engine.commands().call("xr.start", Json::object()).ok);
+        for (int i = 0; i < 5; ++i) engine.frame(1.0 / 60.0);
+        const Json r = info(engine);
+        REQUIRE(r.contains("timing"));
+        REQUIRE(r.at("timing").contains("latencyMs"));
+        if (offered)
+            CHECK(r.at("timing").at("latencyMs") == 18.0);
+        else
+            CHECK(r.at("timing").at("latencyMs") == "unknown");
+        CHECK(std::string(runtime.violations()) == "");
+    }
+}
+
 TEST_CASE("xr commands: a player without XR has no xr.info") {
     XrProject p;
     struct ProfileScope {

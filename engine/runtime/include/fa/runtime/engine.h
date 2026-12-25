@@ -568,6 +568,9 @@ public:
     // The frame generation readout of the profile (ProfileSummary::set_frame_generation): the renderer's report, or a "off" block that says why
     // nothing was generated (the setting is off, a headless run, no provider).
     Json profile_frame_generation();
+    // What one frame has with a headset on, in ms (its display's period: xr.info timing); 0 without one or before the
+    // first frame it showed. The editor's Profiler panel draws its frame graph's budget line there.
+    double profile_headset_budget_ms() const;
 
     // Loading trace (EngineConfig::traceLoads, fa/core/load_trace.h). begin_load_trace starts a new one (a play session of the
     // editor starts here; a trace already running is ended first, its order handed to loadOrderSink); loading_report is the

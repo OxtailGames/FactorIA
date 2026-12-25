@@ -49,6 +49,26 @@ struct Project {
 
 }  // namespace
 
+TEST_CASE("xr timing: the age of the poses when the frame is seen, or unknown") {
+    XrTiming timing;
+    CHECK(timing.describe().at("latencyMs") == "unknown");
+    XrFrameSample sample;
+    sample.displayTime = 1'000'000'000;
+    sample.displayPeriod = 11'111'111;
+    sample.drawn = true;
+    timing.frame(sample);  // a runtime that converts no clock
+    CHECK(timing.describe().at("latencyMs") == "unknown");
+    sample.posesReadTime = sample.displayTime + 5;  // poses read after the frame was seen: a broken clock
+    timing.frame(sample);
+    sample.posesReadTime = 1;
+    sample.displayTime = 3'000'000'000;  // three seconds: another broken clock
+    timing.frame(sample);
+    CHECK(timing.describe().at("latencyMs") == "unknown");
+    sample.posesReadTime = sample.displayTime - 24'000'000;
+    timing.frame(sample);
+    CHECK(timing.describe().at("latencyMs") == 24.0);
+}
+
 TEST_CASE("xr timing: each refresh without a new frame is counted once") {
     XrTiming t;
     for (int i = 0; i < 10; ++i) t.frame(shown(i));
@@ -95,6 +115,23 @@ TEST_CASE("xr timing: the dynamic foveation level follows the GPU's load and set
     CHECK(blind.dynamic_level() == 2);
     for (int i = 0; i < 200; ++i) blind.frame(shown(102 + i));
     CHECK(blind.dynamic_level() == 1);
+}
+
+TEST_CASE("xr timing: the frame graph's budget is the headset's period, and nothing without a headset") {
+    const Project project("{}");
+    EngineConfig c;
+    c.projectDir = project.dir.generic_string();
+    c.headless = true;
+    c.hotReload = false;
+    c.memoryStorage = true;
+    Engine e;
+    std::string err;
+    REQUIRE_MESSAGE(e.init(c, nullptr, &err), err);
+    e.frame(1.0 / 60.0);
+    CHECK(e.profile_headset_budget_ms() == 0.0);
+    REQUIRE(e.commands().call("xr.simulate", {{"size", {200, 200}}, {"refreshRate", 90}}).ok);
+    for (int i = 0; i < 3; ++i) e.frame(1.0 / 90.0);
+    CHECK(e.profile_headset_budget_ms() == doctest::Approx(1000.0 / 90.0).epsilon(0.001));
 }
 
 TEST_CASE("xr timing: a simulated headset's dynamic foveation follows the GPU times it is given") {

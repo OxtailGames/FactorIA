@@ -264,6 +264,12 @@ A frame whose images cannot be had releases what it acquired, is logged once and
 Three in a row stop the images until XR is started again; the session and its poses go on. A lost session or instance
 destroys the swapchains with the session and the game goes on flat; `xr.start` makes another.
 
+The pose's age (`xr.info` `timing.latencyMs`) is the frame's predicted display time minus the runtime's "now" read right
+after the views were located. `XrTime` has no epoch a program may assume, so "now" is converted by the runtime itself
+from the system's monotonic clock (`xr_system_posix.cpp`, `xr_system_win32.cpp`): the two extensions are asked for as
+optional, and without one `FrameData::posesReadTime` stays 0 and the answer is `"unknown"`. The simulation never reads
+it.
+
 ### The window
 
 The window shows the mirror. While the headset paces the frames it must not wait for the monitor or slow a hidden

@@ -13,6 +13,7 @@ constexpr double kIdle = 0.60;  // finer
 constexpr int kUpAfter = 30;
 constexpr int kDownAfter = 180;
 constexpr i64 kMostMissedAtOnce = 1000;  // a clock that jumps is not a million missed frames
+constexpr i64 kMostLatency = 1'000'000'000;  // ns: a longer wait for a frame to be seen is a broken clock
 
 void smooth(std::optional<double>& value, std::optional<double> sample) {
     if (!sample || !std::isfinite(*sample) || *sample < 0.0) return;
@@ -27,6 +28,8 @@ void XrTiming::frame(const XrFrameSample& s) {
     if (s.displayPeriod > 0) periodMs_ = double(s.displayPeriod) * 1.0e-6;
     smooth(waitMs_, s.waitMs);
     smooth(cpuMs_, s.cpuMs);
+    if (s.posesReadTime > 0 && s.displayTime > s.posesReadTime && s.displayTime - s.posesReadTime < kMostLatency)
+        smooth(latencyMs_, double(s.displayTime - s.posesReadTime) * 1.0e-6);
     if (!s.drawn || s.displayPeriod <= 0) {
         lastDisplayTime_ = 0;  // nothing was due: the next drawn frame starts counting again
         return;
@@ -75,6 +78,8 @@ Json XrTiming::describe() const {
     if (waitMs_) out["waitMs"] = rounded(*waitMs_);
     if (cpuMs_) out["cpuMs"] = rounded(*cpuMs_);
     if (gpuMs_) out["gpuMs"] = rounded(*gpuMs_);
+    // Said also when unknown: a runtime without the time conversion has no clock the poses can be dated on.
+    out["latencyMs"] = latencyMs_ ? Json(rounded(*latencyMs_)) : Json("unknown");
     return out;
 }
 
