@@ -6716,8 +6716,12 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
     const bool shared = plan.eye >= 0 && one_pass_frame();
     if (shared && plan.eye == 1) {
         split_eye(1);
+        if (see_through()) see_through_cover(1);
         return;
     }
+    // An eye that sees the real world through (renderer_see_through.h).
+    const bool seeEye = plan.eye >= 0 && see_through();
+    const bool seeBehind = seeEye && stereoView->seeThrough.background;
     const int eyeW = gameTarget.w, eyeH = gameTarget.h;
     const Px halfPx[2] = {Px{0, 0, eyeW, eyeH}, Px{eyeW, 0, eyeW, eyeH}};
     const Px widePx{0, 0, 2 * eyeW, eyeH};
@@ -6766,6 +6770,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
         const Color clearScene = to_scene(fr.cam.clearColor, fr.linear);
         mp.clearColor = {clearScene.r, clearScene.g, clearScene.b, clearScene.a};
+        if (seeEye)  // behind the scene: nothing, or the camera's colour that covers all of the real world
+            mp.clearColor = seeBehind ? gpu::Color{0.0f, 0.0f, 0.0f, 0.0f}
+                                      : gpu::Color{clearScene.r, clearScene.g, clearScene.b, 1.0f};
         // The debug view of the prepass draws over the multisampled image next, so it must be kept.
         // (the wide image of both eyes is read through its resolve: its samples are not kept)
         mp.colorStore = (msaa && (shared || ((plan.last || plan.view) && !hudAfterBloom && !ctx.debugPrepass)))
@@ -6811,7 +6818,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
 
         // sky. Not for a studio camera (Camera.lighting = studio paints its clearColor). The editor's Viewport has no
         // camera of its own: it shows what the scene's cameras draw, so it draws the sky exactly when the game does.
-        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky) {
+        if (fr.wantWorld && fr.cam.perspective && fr.cam.clear && !fr.cam.studio && !fr.cam.noSky && !seeBehind) {
             // SceneSettings.skyMaterial draws the sky through its own program (same vertex stage, same uniform blocks,
             // plus the material's block and textures); anything wrong with it keeps the gradient. The meshes'
             // reflections and ambient light follow the sky that is drawn here when it is a material (plan_env bakes
@@ -7149,6 +7156,28 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                      "Hint: turn PostProcess.fogEnabled off, or lower the render scale if the GPU is out of memory.");
         }
 
+        // Seeing through: the opaque picture covers the real world whatever alpha its materials left, and the
+        // RealSurfaces open it up again, before anything blended is drawn over them.
+        if (seeEye) {
+            if (partial) apply_view(cl, camPx);
+            seeThroughFx.cover(gpu, mp.format);
+            ++stats.drawCalls;
+            SeeThroughShadows sun{&ctx.shadowU, sizeof(ctx.shadowU)};
+            sun.atlas = ctx.doShadows && ctx.shadowTgt.color.id ? ctx.shadowTgt.texView : ctx.white->view;
+            sun.toSun = -ctx.lightDirForShadow;
+            sun.sun = ctx.shadowLight >= 0;
+            const auto surfaces = [&](const CameraInfo& eye) {
+                see_through_surfaces(ctx.world, ctx.opaque, sun, mp.format, eye);
+                see_through_surfaces(ctx.world, ctx.blended, sun, mp.format, eye);
+            };
+            if (shared) {
+                per_eye([&](const CameraInfo& eye, const Px&) { surfaces(eye); });
+                apply_view(cl, widePx);
+            } else {
+                surfaces(fr.cam);
+            }
+        }
+
         // Transmission (renderer_xmit.h): the opaque picture is finished here. The pass ends (the multisampled picture is resolved), the picture is
         // copied into the refraction atlas, and the pass goes on from what it stored (colour, depth, stencil LOAD): the blended meshes, which see
         // the atlas at view 28, then everything drawn after them. A copy that cannot be made leaves ctx.xmit.on off: the plain blend.
@@ -7241,6 +7270,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.sceneCopy.handle = 0;
         ctx.sceneCopy.view = {};
         if (shared) split_eye(0);
+        if (seeEye) see_through_cover(plan.eye);
     }  // doMainPass
 }
 

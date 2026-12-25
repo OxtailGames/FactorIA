@@ -346,7 +346,7 @@ public:
         if (pictures.serial == 0) return;
         if (pictures.serial == submitted_ && !stale_) {
             // No new picture: the runtime shows the images released last, where they were drawn from.
-            push_layer(frame.space, out);
+            push_layer(frame, out);
             return;
         }
         restore_state();
@@ -392,7 +392,7 @@ public:
             view.subImage.swapchain = eyes_[i].chain.handle();
             view.subImage.imageRect.extent = {width_, height_};
         }
-        push_layer(frame.space, out);
+        push_layer(frame, out);
     }
 
     void session_ending(xr::Runtime&) override {
@@ -714,11 +714,13 @@ private:
             log(LogLevel::Error, "xr", "the headset gets no more images until XR is started again: " + why);
     }
 
-    void push_layer(openxr::XrSpace space, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
+    void push_layer(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) {
         if (submitted_ == 0) return;
         projection_ = {};
         projection_.type = openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION;
-        projection_.space = space;
+        projection_.space = frame.space;
+        // Seeing through: the images' alpha, premultiplied, is where the scene covers the real world.
+        if (frame.blendAlpha) projection_.layerFlags = openxr::XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
         projection_.viewCount = static_cast<std::uint32_t>(projectionViews_.size());
         projection_.views = projectionViews_.data();
         out.push_back(reinterpret_cast<const openxr::XrCompositionLayerBaseHeader*>(&projection_));

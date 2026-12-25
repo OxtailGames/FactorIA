@@ -20,6 +20,7 @@ struct FrameLayers {
     openxr::XrSpace space{};                // the space of the views' poses
     std::span<const openxr::XrView> views;  // left, right: where each eye looks from
     openxr::XrTime displayTime = 0;
+    bool blendAlpha = false;  // the images' alpha (premultiplied) says where the real world shows
 };
 
 class GraphicsBinding {

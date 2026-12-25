@@ -39,6 +39,11 @@ public:
     // CommandError on a bad option, and then nothing changes.
     void simulate(const Json& options, u64 step, bool localSpace);
     bool simulated() const;
+    // Seeing the real world (docs/XR_MIXED_REALITY.md). Whether the headset can show it, what stands for it in the
+    // simulated one (xr.simulate "realWorld"), and whether the frame being drawn does.
+    bool can_see_through() const;
+    std::string simulated_real_world() const;
+    void set_see_through(bool on);
     void stop();  // the next frames end the session; done() then
     // factoria.json "xr": {"handsAsControllers"}: a tracked hand's pinch and fist are the trigger and the grip.
     void set_hands_as_controllers(bool on) { handsAsControllers_ = on; }
@@ -104,6 +109,7 @@ private:
     bool handsAsControllers_ = true;
     bool eyeGaze_ = false;
     double renderScale_ = 1.0;
+    bool seeingThrough_ = false;
     bool vibrating_ = false;                                          // a controller may still be vibrating
     std::array<std::array<xr::Pose, 2>, xr::kHandCount> previous_{};  // each hand's grip and aim of the frame before
     std::array<xr::HandGestures, xr::kHandCount> gestures_{};         // of each bare hand, between frames

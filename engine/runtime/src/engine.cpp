@@ -39,6 +39,7 @@
 #include "fa/scene/feel.h"
 #include "fa/scene/interpolation.h"
 #include "fa/scene/mesh_surface.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/terrain_spline.h"
 #include "fa/script/script_budget.h"
 #include "fa/scene/animation.h"
@@ -827,6 +828,7 @@ void Engine::Impl::sync_stereo() {
                 world.id_of(head));
     if (camera) warnedFlatHead = flat;
     if (!camera || !settings || flat) {
+        if (xrPlay) xrPlay->set_see_through(false);
         renderer->set_stereo(nullptr);
         return;
     }
@@ -859,6 +861,24 @@ void Engine::Impl::sync_stereo() {
     view.nearClip = settings->nearClip * scale;
     view.farClip = settings->farClip * scale;
     view.screenEffects = settings->screenEffects;
+    // Seeing through: where the origin asks for the real world behind the scene, or something is a RealSurface.
+    render::SeeThrough& see = view.seeThrough;
+    see.background = settings->background == XrBackground::Passthrough;
+    see.on = (see.background || !world.entities_with<RealSurface>().empty()) && xrPlay->can_see_through();
+    see.background = see.background && see.on;
+    xrPlay->set_see_through(see.on);
+    if (const std::string real = see.on ? xrPlay->simulated_real_world() : std::string(); !real.empty()) {
+        Color colour;
+        if (real == "pattern") {
+            see.realWorld = render::RealWorld::Pattern;
+        } else if (parse_color(real, colour)) {
+            see.realWorld = render::RealWorld::Color;
+            see.color = {colour.r, colour.g, colour.b, 1.0f};
+        } else {
+            see.realWorld = render::RealWorld::Picture;
+            see.picture = real;
+        }
+    }
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;

@@ -9,6 +9,7 @@
 
 #include "engine_impl.h"
 #include "fa/core/command.h"
+#include "fa/core/json.h"
 #include "fa/core/log.h"
 #include "fa/core/strings.h"
 #include "fa/core/web_host.h"
@@ -302,6 +303,7 @@ struct XrPlay::Simulated {
     int width = 1024, height = 1024;
     float refreshRate = 90;
     std::string state = "focused";
+    std::string realWorld = "pattern";  // what stands for the room where the headset sees through; "none": it cannot
     bool controls = true;
     std::vector<Key> path;  // the first key is where the path started
     u64 pathStart = 0;
@@ -341,7 +343,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
 void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     known_keys(a,
                {"position", "rotation", "lookAt", "room", "floor", "eyeDistance", "fov", "size", "refreshRate", "state",
-                "path", "controls", "hands", "gaze"},
+                "path", "controls", "hands", "gaze", "realWorld"},
                "xr.simulate");
     Simulated next;
     if (simulated_) {
@@ -388,6 +390,16 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
             refuse("there is no state '" + wanted + "'",
                    did_you_mean(wanted, states) + " It takes focused, visible, asleep, lost and quit.");
         next.state = wanted;
+    }
+    if (auto it = a.find("realWorld"); it != a.end()) {
+        const std::string wanted = it->is_string() ? it->get<std::string>() : std::string();
+        Color colour;
+        if (wanted != "pattern" && wanted != "none" && !parse_color(wanted, colour) &&
+            (wanted.find('.') == std::string::npos || wanted.size() > 1000))
+            refuse("'realWorld' must be \"pattern\", a colour, the path of a picture of the project, or \"none\"",
+                   "{\"realWorld\": \"#808080\"} or {\"realWorld\": \"textures/room.png\"}; \"none\" is a headset "
+                   "that cannot see through.");
+        next.realWorld = wanted;
     }
     if (auto it = a.find("controls"); it != a.end()) {
         if (!it->is_boolean()) refuse("'controls' must be true or false", "{\"controls\": false}");
@@ -450,6 +462,18 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
                       : simulated_->state == "lost"   ? xr::SessionState::Lost
                       : simulated_->state == "quit"   ? xr::SessionState::Off
                                                       : xr::SessionState::Focused;
+}
+
+bool XrPlay::can_see_through() const {
+    if (simulated_) return simulated_->realWorld != "none";
+    return session_ && !waiting() && !session_->info().passthrough.empty();
+}
+
+std::string XrPlay::simulated_real_world() const { return simulated_ ? simulated_->realWorld : std::string(); }
+
+void XrPlay::set_see_through(bool on) {
+    seeingThrough_ = on;
+    if (session_) session_->set_passthrough(on);
 }
 
 void XrPlay::stop() {
@@ -759,6 +783,14 @@ Json XrPlay::describe() const {
                                       {"width", info.imageWidth},
                                       {"height", info.imageHeight},
                                       {"count", info.imageCount}});
+    Json real = Json::object({{"available", can_see_through()}, {"on", seeingThrough_}});
+    if (simulated_) {
+        real["method"] = can_see_through() ? "simulated" : "";
+        real["realWorld"] = simulated_->realWorld;
+    } else if (session_) {
+        real["method"] = session_->info().passthrough;
+    }
+    out["passthrough"] = real;
     Json hands = Json::object();
     for (std::size_t h = 0; h < tracking_.hands.size(); ++h) {
         const xr::HandState& hand = tracking_.hands[h];

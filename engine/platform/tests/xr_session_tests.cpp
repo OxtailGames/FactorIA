@@ -62,6 +62,7 @@ struct FakeBinding final : xr::GraphicsBinding {
     bool release = true;  // false: a frame whose images were never drawn gives no layer
     bool failCreation = false;
     int ended = 0, layerCalls = 0;
+    bool blendAlpha = false;  // of the last frame's layers
 
     std::string_view extension() const override { return fa_xr_fake::kGraphicsExtension; }
     Result<void> requirements(xr::Runtime& rt, openxr::XrSystemId system) override {
@@ -105,6 +106,7 @@ struct FakeBinding final : xr::GraphicsBinding {
     }
     void layers(const xr::FrameLayers& frame, std::vector<const openxr::XrCompositionLayerBaseHeader*>& out) override {
         ++layerCalls;
+        blendAlpha = frame.blendAlpha;
         if (!release) return;
         views.assign(frame.views.size(), openxr::XrCompositionLayerProjectionView{});
         for (std::size_t i = 0; i < views.size(); ++i) {
@@ -826,6 +828,67 @@ TEST_CASE("xr probe: what is installed, closed again before it returns") {
 TEST_CASE("xr session: names of the states") {
     CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
     CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
+}
+
+TEST_CASE("xr session: showing the real world by a blend mode, else by the passthrough layer") {
+    Fake fake;
+    xr::SessionOptions options = fake.options();
+    xr::Session session;
+    const auto frames = [&](bool see) {
+        session.set_passthrough(see);
+        for (int i = 0; i < 2; ++i) {
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            REQUIRE(frame.end().ok());
+        }
+    };
+    SUBCASE("a headset with alpha blending takes it, only for the frames that show the room") {
+        fake.runtime.set("alpha", 1);
+        fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+        auto binding = std::make_shared<FakeBinding>();
+        options.graphics = binding;
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "alphaBlend");
+        for (const bool see : {false, true}) {
+            session.set_passthrough(see);
+            xr::Frame frame = session.begin_frame();
+            REQUIRE(frame);
+            binding->draw();
+            REQUIRE(frame.end().ok());
+            CHECK(binding->blendAlpha == see);
+            CHECK(fake.runtime.calls("seeThroughFrame3") == (see ? 1 : 0));
+        }
+        session.close();
+    }
+    SUBCASE("a headset of clear glasses adds") {
+        fake.runtime.set("additive", 1);
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "additive");
+    }
+    SUBCASE("without one, the layer of XR_FB_passthrough goes under the game's while it is asked for") {
+        fake.runtime.extension("XR_FB_passthrough", 1);
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough == "layer");
+        frames(false);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 0);
+        frames(true);
+        CHECK(fake.runtime.calls("xrCreatePassthroughFB") == 1);
+        CHECK(fake.runtime.calls("passthroughUnder") == 2);
+        frames(false);
+        CHECK(fake.runtime.calls("xrPassthroughPauseFB") == 1);
+        session.close();
+        CHECK(std::string(fake.runtime.history()).find("passthrough destroyed\n") != std::string::npos);
+    }
+    SUBCASE("a headset that cannot see through says so, and nothing changes") {
+        REQUIRE(session.start(options).ok());
+        session.poll();
+        CHECK(session.info().passthrough.empty());
+        frames(true);
+        CHECK(fake.runtime.calls("passthroughUnder") == 0);
+    }
 }
 
 TEST_CASE("xr session: the refresh rate and the processor levels asked of the headset") {

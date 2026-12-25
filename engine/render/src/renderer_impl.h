@@ -56,6 +56,7 @@
 #include "renderer_dof.h"
 #include "renderer_fog.h"
 #include "renderer_underwater.h"
+#include "renderer_see_through.h"
 #include "renderer_volumetric.h"
 #include "renderer_subsurface.h"
 #include "renderer_custom_post.h"
@@ -1162,6 +1163,15 @@ struct Renderer::Impl {
     void plan_stereo(World& world, Frame& left, Frame& right, Frame* hudFrame, const std::vector<std::uint64_t>& shows);
     bool make_stereo_images(int mirrorW, int mirrorH);
     void free_stereo_images();
+
+    // ---- Seeing the real world (renderer_see_through.cpp; design/XR.md, "Seeing through") ----
+    SeeThroughFx seeThroughFx;
+    bool see_through() const { return player_features().has(Feature::XR) && stereoView && stereoView->seeThrough.on; }
+    // The RealSurfaces among `items`, drawn for `cam` into the pass that is open.
+    void see_through_surfaces(World& world, const std::vector<MeshItem>& items, const SeeThroughShadows& shadows,
+                              const TargetFormat& format, const CameraInfo& cam);
+    // Keeps the alpha of eye `eye`'s scene, which the effects after the main pass do not.
+    void see_through_cover(int eye);
     void blit_into(Target& dst, gpu::View src, bool encode, const Vec4& region, const char* label, bool decode = false);
     // The screen-space items of `ctx` over `into`, in a pass of their own: flat, or on the plane `panel` (clip space from
     // the panel's own plane), which has no clip rectangles.

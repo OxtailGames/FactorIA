@@ -318,6 +318,7 @@ Info info_of(const Status& s, bool augmented) {
             info.eyeHeight = info.maxEyeHeight = static_cast<u32>(s.height);
             info.blendMode = std::string(camel_blend(s.blendMode));
             info.blendModes = {info.blendMode};
+            if (info.blendMode != "opaque") info.passthrough = info.blendMode;  // an immersive-ar session
         }
         info.spacesKnown = !s.spaces.empty();
         for (const std::string& name : s.spaces) info.referenceSpaces.push_back(camel_space(name));

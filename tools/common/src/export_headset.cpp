@@ -187,6 +187,8 @@ HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze) {
         m.manifestAttributes = "\n    android:installLocation=\"auto\"";
         m.features.push_back(feature("android.hardware.vr.headtracking", true, "1"));
         m.features.push_back(feature("oculus.software.handtracking", false));  // controllers and hands
+        // Passthrough (XROrigin.background, RealSurface): without it the headset shows black behind the game.
+        m.features.push_back(feature("com.oculus.feature.PASSTHROUGH", false));
         m.permissions.push_back("com.oculus.permission.HAND_TRACKING");
         if (eyeGaze) {
             m.features.push_back(feature("oculus.software.eye_tracking", false));

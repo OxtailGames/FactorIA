@@ -28,6 +28,7 @@ public:
     virtual bool pending() const { return false; }  // open() waits for a gesture of the player (a browser)
     virtual bool asking() const { return false; }   // of pending(): the browser is already asking the player
     virtual void relabel(const std::string&) {}
+    virtual void set_passthrough(bool) {}  // a browser composites an AR layer by its alpha with nothing to say
 };
 
 }  // namespace fa::xr::detail

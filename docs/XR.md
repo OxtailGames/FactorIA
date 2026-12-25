@@ -315,6 +315,11 @@ In a replay no command touches a headset or a runtime: `xr.start` succeeds if th
 did without one, `xr.info` answers `{headset, replay: true, state}`, and `xr.stop`, `xr.recenter` and `xr.simulate`
 change nothing.
 
+## Mixed reality
+
+`XROrigin.background` `"passthrough"` shows the player's surroundings behind the scene, and `RealSurface` opens holes
+onto them or shows the scene's shadows on the real floor: [XR_MIXED_REALITY.md](XR_MIXED_REALITY.md).
+
 ## Is there a headset?
 
 ```bash
@@ -392,8 +397,8 @@ launch that it has no headset; otherwise it does what `"auto"` does.
 
 `key` is a key of the project's translations and follows the game's language; `text` shows when there is none.
 `framebufferScale` (0.25 to 2) trades sharpness for speed and `foveation` (0 to 1) takes resolution from the edges of
-each eye where the browser can. `"mode": "ar"` asks for an augmented session; the engine does not yet make the
-background see-through for it.
+each eye where the browser can. `"mode": "ar"` asks for an augmented session, where a scene with
+`XROrigin.background` `"passthrough"` shows the player's surroundings ([XR_MIXED_REALITY.md](XR_MIXED_REALITY.md)).
 
 No button appears where there is no headset, and `xr.start` fails saying why:
 

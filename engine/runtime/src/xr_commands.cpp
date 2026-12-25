@@ -151,7 +151,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`images` (a real session that draws into the headset): the graphics API, the GPU, the format and size of "
          "each eye's images and how many there are; absent in the editor, in a run with no window, on Metal, the "
          "web and OpenGL ES outside Android. A real session has been tried only with the simulated runtime of its "
-         "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). See docs/XR.md.",
+         "tests: not yet verified on a headset (`factoria feedback` sends what you see on one). "
+         "`passthrough` (with a headset on): {available (it can show the real world), on (the eyes' pictures are "
+         "see-through now), method: \"alphaBlend\"|\"additive\"|\"layer\"|\"simulated\", realWorld (the "
+         "simulated one)}. See docs/XR.md and docs/XR_MIXED_REALITY.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},
         [&I](const Json& a) {
             no_arguments(a, "xr.info");
@@ -234,7 +237,10 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "\"triggerTouch\"...], gesture \"open\"|\"pinch\"|\"fist\"|\"point\" and amount (0 to 1) of a bare "
          "hand, tracked}; false takes a hand away. A path key may have `hands` too: places and amounts move between "
          "keys, buttons and gestures change at them. gaze {rotation} or {lookAt}, false: none (factoria.json \"xr\": "
-         "{\"eyeGaze\": true}). The pose takes effect "
+         "{\"eyeGaze\": true}). realWorld: what the simulated headset has behind the scene in the window "
+         "(XROrigin.background \"passthrough\" and RealSurface; game.screenshot {\"eye\"} keeps the alpha): "
+         "\"pattern\" (default), a colour (\"#406080\"), the project path of a picture, or \"none\": a headset "
+         "that cannot show the real world. The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
@@ -244,6 +250,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "room":{"type":"object","description":"{width, depth} metres of the play area; 0: none."},
             "floor":{"type":"boolean","description":"false: the runtime has no floor."},
             "eyeDistance":{"type":"number","description":"Metres between the eyes."},
+            "realWorld":{"type":"string","description":"pattern, a colour, the path of a picture or none."},
             "fov":{"type":"object","description":"{left, right, up, down} degrees of each eye."},
             "size":{"type":"array","items":{"type":"number"},"description":"[width, height] of one eye's image."},
             "refreshRate":{"type":"number","description":"Frames per second of the display."},

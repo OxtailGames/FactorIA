@@ -619,6 +619,54 @@ enum XrPerfSettingsLevelEXT : std::int32_t {
 using PFN_xrPerfSettingsSetPerformanceLevelEXT = XrResult(FA_XRAPI_PTR*)(XrSession, XrPerfSettingsDomainEXT,
                                                                          XrPerfSettingsLevelEXT);
 
+// XR_FB_passthrough: the cameras' picture as a layer under the game's, for runtimes with no see-through blend mode.
+inline constexpr const char* XR_FB_PASSTHROUGH_EXTENSION_NAME = "XR_FB_passthrough";
+inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_CREATE_INFO_FB = static_cast<XrStructureType>(1000118001);
+inline constexpr XrStructureType XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB = static_cast<XrStructureType>(1000118002);
+inline constexpr XrStructureType XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB = static_cast<XrStructureType>(1000118003);
+inline constexpr XrFlags64 XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB = 1;
+inline constexpr XrFlags64 XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT = 2;
+enum XrPassthroughLayerPurposeFB : std::int32_t {
+    XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB = 0,
+    XR_PASSTHROUGH_LAYER_PURPOSE_MAX_ENUM_FB = 0x7FFFFFFF,
+};
+#if UINTPTR_MAX > 0xffffffffu
+using XrPassthroughFB = struct XrPassthroughFB_T*;
+using XrPassthroughLayerFB = struct XrPassthroughLayerFB_T*;
+#else
+using XrPassthroughFB = std::uint64_t;
+using XrPassthroughLayerFB = std::uint64_t;
+#endif
+struct XrPassthroughCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+};
+struct XrPassthroughLayerCreateInfoFB {
+    XrStructureType type;
+    const void* next;
+    XrPassthroughFB passthrough;
+    XrFlags64 flags;
+    XrPassthroughLayerPurposeFB purpose;
+};
+struct XrCompositionLayerPassthroughFB {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 flags;
+    XrSpace space;
+    XrPassthroughLayerFB layerHandle;
+};
+using PFN_xrCreatePassthroughFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPassthroughCreateInfoFB*,
+                                                          XrPassthroughFB*);
+using PFN_xrDestroyPassthroughFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrPassthroughStartFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrPassthroughPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughFB);
+using PFN_xrCreatePassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrSession, const XrPassthroughLayerCreateInfoFB*,
+                                                               XrPassthroughLayerFB*);
+using PFN_xrDestroyPassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+using PFN_xrPassthroughLayerPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+using PFN_xrPassthroughLayerResumeFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
+
 // ---------------------------------------------------------------------------
 // Layout checks
 // ---------------------------------------------------------------------------
@@ -699,6 +747,9 @@ FA_XR_SIZE(XrSwapchainImageBaseHeader, 16, 8);
 FA_XR_SIZE(XrSwapchainImageAcquireInfo, 16, 8);
 FA_XR_SIZE(XrSwapchainImageWaitInfo, 24, 16);
 FA_XR_SIZE(XrSwapchainImageReleaseInfo, 16, 8);
+FA_XR_SIZE(XrPassthroughCreateInfoFB, 24, 16);
+FA_XR_SIZE(XrPassthroughLayerCreateInfoFB, 40, 32);
+FA_XR_SIZE(XrCompositionLayerPassthroughFB, 40, 32);
 FA_XR_SIZE(XrNegotiateLoaderInfo, 40, 40);
 FA_XR_AT(XrNegotiateLoaderInfo, minApiVersion, 24, 24);
 FA_XR_SIZE(XrNegotiateRuntimeRequest, 40, 32);

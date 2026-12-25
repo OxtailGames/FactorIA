@@ -31,6 +31,7 @@
 #include "fa/scene/voxel_grid.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/xr_interaction.h"
+#include "fa/scene/real_world.h"
 #include "fa/scene/xr_origin.h"
 
 namespace fa {
@@ -6654,6 +6655,7 @@ void register_builtin_components(TypeRegistry& r, FeatureSet fs) {
     register_networked_components(r);          // fa/scene/networked.h (M123)
     if (feature_on(fs, Feature::XR)) {
         register_xr_origin_components(r);       // fa/scene/xr_origin.h
+        register_real_world_components(r);      // fa/scene/real_world.h
         register_xr_interaction_components(r);  // fa/scene/xr_interaction.h
     } else {
         mark_feature_components_unavailable(r, Feature::XR);

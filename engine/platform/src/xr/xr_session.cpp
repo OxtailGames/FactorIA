@@ -16,6 +16,7 @@
 #include "fa/platform/xr_binding.h"
 #include "xr/xr_discovery.h"
 #include "xr/xr_input.h"
+#include "xr/xr_passthrough.h"
 #include "xr/xr_performance.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
@@ -247,6 +248,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     if (!fallback.empty()) request.optional.push_back(fallback);
     SessionInput::add_extensions(options, request.optional);
     add_performance_extensions(request.optional);
+    add_passthrough_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -368,8 +370,12 @@ public:
     Result<void> end_frame(u64 serial) override {
         if (!frameOpen_ || serial != serial_) return {};  // the session ended it already
         layers_.clear();
-        if (frame_.shouldRender != 0 && viewsValid_)
-            binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime}, layers_);
+        const bool show = frame_.shouldRender != 0 && viewsValid_;
+        if (const XrCompositionLayerBaseHeader* real =
+                passthrough_.layer(*rt_, session_, seeThrough_ && show, info_))
+            layers_.push_back(real);  // under the game's
+        const bool alpha = seeThrough_ && !info_.passthrough.empty();
+        if (show) binding_->layers(FrameLayers{origin_, views_, frame_.predictedDisplayTime, alpha}, layers_);
         const XrResult r = submit(layers_);
         if (succeeded(r)) return {};
         Error why = rt_->failure("xrEndFrame", r);
@@ -384,6 +390,8 @@ public:
     void stop_haptics(Hand hand) override {
         if (rt_ && running_) input_.stop_haptics(*rt_, hand);
     }
+
+    void set_passthrough(bool on) override { seeThrough_ = on; }
 
     SessionState state() const override { return state_; }
     bool running() const override { return running_; }
@@ -434,6 +442,7 @@ private:
         if (Result<void> s = create_spaces(options.origin); !s) return s;
         input_.create(*rt_, session_, system->id, options, info_);
         apply_performance(*rt_, session_, options, info_);
+        passthrough_.create(*rt_, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -599,7 +608,7 @@ private:
         XrFrameEndInfo end{};
         end.type = XR_TYPE_FRAME_END_INFO;
         end.displayTime = frame_.predictedDisplayTime;
-        end.environmentBlendMode = blend_;
+        end.environmentBlendMode = passthrough_.blend(blend_, seeThrough_ && !layers.empty());
         end.layerCount = static_cast<std::uint32_t>(layers.size());
         end.layers = layers.empty() ? nullptr : layers.data();
         frameOpen_ = false;
@@ -625,6 +634,7 @@ private:
             finish_frame();
             if (session_ != XrSession{}) {
                 input_.destroy(*rt_);
+                passthrough_.destroy(*rt_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -635,7 +645,7 @@ private:
         binding_.reset();
         session_ = XrSession{};
         head_ = origin_ = XrSpace{};
-        bound_ = running_ = frameOpen_ = stopRequested_ = lost_ = viewsValid_ = false;
+        bound_ = running_ = frameOpen_ = stopRequested_ = lost_ = viewsValid_ = seeThrough_ = false;
         std::lock_guard lock(registry().mutex);
         if (registry().owner == this) {
             registry().owner = nullptr;
@@ -700,6 +710,8 @@ private:
     std::array<XrView, 2> views_{};
     std::vector<const XrCompositionLayerBaseHeader*> layers_;
     SessionInput input_;
+    SessionPassthrough passthrough_;
+    bool seeThrough_ = false;  // of the frame being drawn
 };
 
 }  // namespace
@@ -774,6 +786,10 @@ Result<void> Session::start(const SessionOptions& options) {
 
 bool Session::pending() const { return backend_ && backend_->pending(); }
 bool Session::asking() const { return backend_ && backend_->asking(); }
+
+void Session::set_passthrough(bool on) {
+    if (backend_) backend_->set_passthrough(on);
+}
 
 void Session::relabel(const std::string& buttonText) {
     if (backend_) backend_->relabel(buttonText);

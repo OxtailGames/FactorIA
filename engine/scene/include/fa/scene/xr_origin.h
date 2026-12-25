@@ -17,6 +17,7 @@ class World;
 struct TypeInfo;
 
 enum class XrSpace : std::int32_t { Floor, Stage, Local };
+enum class XrBackground : std::int32_t { Scene, Passthrough };
 
 // See the doc strings in xr_origin.cpp (they are the documentation AIs read).
 struct XROrigin {
@@ -28,6 +29,7 @@ struct XROrigin {
     float farClip = 0.0f;
     float uiDistance = 0.0f;
     bool screenEffects = false;
+    XrBackground background = XrBackground::Scene;
 };
 
 enum class XrTrack : std::int32_t { LeftHand, RightHand, Gaze };

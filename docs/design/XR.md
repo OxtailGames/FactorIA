@@ -488,3 +488,24 @@ engine's are involved, and nothing reads the framebuffer back.
 **The context.** `makeXRCompatible` may lose a WebGL context that was made on another adapter, and the engine cannot
 rebuild one. So the player wraps `getContext` to ask for `xrCompatible` before sokol makes the context, when the project
 has XR settings.
+
+## Seeing through
+
+The alpha of an eye's picture is how much the scene covers of the real world, the colour premultiplied by it. It is made
+only in a frame that sees through (the headset can, and `XROrigin.background` is `passthrough` or an entity has a
+`RealSurface`); every other frame records the passes and pipelines it always did (`renderer_see_through.cpp`).
+
+- The main pass of an eye clears to transparent and skips the sky when the background is passthrough (else to alpha 1).
+- After the opaque meshes and the fog, before anything blended: a triangle at the far plane writes alpha 1 where the
+  depth says something is (materials may leave any alpha), and each `RealSurface` mesh is drawn again over itself,
+  writing nothing (a hole) or black with the darkness of the sun's shadow as alpha.
+- The alpha is copied aside at the end of the main pass, before the effects, which do not keep it. The copy of each
+  eye's finished picture premultiplies its colour by that alpha, in display values; a pixel brighter than its coverage
+  (a glow) keeps its coverage and adds its light.
+- The window shows that picture over the simulated real world. The headset's sRGB images get it decoded as premultiplied
+  colour, and the projection layer says `BLEND_TEXTURE_SOURCE_ALPHA`.
+
+The session decides how once, and each frame whether: the blend mode `ALPHA_BLEND` if the runtime offers it, else
+an `XR_FB_passthrough` layer under the projection layer, created the first time it is needed and paused while it is
+not, else the mode `ADDITIVE` of a runtime that has no opaque one (clear glasses) (`xr_passthrough.cpp`). A browser composes an `immersive-ar` session by the layer's alpha itself.
+

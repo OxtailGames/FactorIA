@@ -1,0 +1,270 @@
+// Seeing the real world through the eyes' pictures (renderer_see_through.h).
+#include "renderer_impl.h"
+
+#include "shader_cache.h"
+
+#include "shaders/passthrough.glsl.h"
+
+#include "fa/core/log.h"
+#include "fa/scene/real_world.h"
+
+#include <algorithm>
+#include <cstring>
+
+namespace fa::render {
+
+namespace {
+
+constexpr int kDoubleSided = 1, kMirroredSide = 2;  // variants of the surface pipeline
+
+gpu::Bindings fullscreen(Gpu& gpu) {
+    gpu::Bindings b;
+    b.vertexBuffers[0] = gpu.fullscreen_triangle();
+    return b;
+}
+
+}  // namespace
+
+bool SeeThroughFx::ready(gpu::Device& device, Prog prog) {
+    int& state = state_[std::size_t(prog)];
+    if (state != 0) return state > 0;
+    gpu::Shader s;
+    switch (prog) {
+        case Prog::Alpha:
+            s = make_shader(device, gpu::generated_shader_desc(device, pt_alpha_shader_desc), "see_through_alpha");
+            break;
+        case Prog::Surface: {
+            gpu::ShaderDesc sd = gpu::generated_shader_desc(device, pt_surface_shader_desc);
+            s = make_shader(device, sd, "see_through_surface");
+            break;
+        }
+        case Prog::Compose:
+            s = make_shader(device, gpu::generated_shader_desc(device, pt_compose_shader_desc), "see_through_compose");
+            break;
+        case Prog::Real:
+        default: s = make_shader(device, gpu::generated_shader_desc(device, pt_real_shader_desc), "see_through_real");
+    }
+    if (device.state(s) != gpu::ResourceState::Valid) {
+        if (s.id) device.destroy_shader(s);
+        state = -1;
+        FA_ERROR("render",
+                 "Seeing the real world is unavailable: a shader of it failed to compile for this graphics backend "
+                 "(see the log lines above). The eyes show the scene alone. Hint: update the graphics driver.");
+        return false;
+    }
+    shaders_[std::size_t(prog)] = s;
+    state = 1;
+    return true;
+}
+
+gpu::Pipeline SeeThroughFx::pipeline(gpu::Device& device, Prog prog, const TargetFormat& format, int variant) {
+    if (!ready(device, prog)) return {};
+    for (const Entry& e : pipelines_)
+        if (e.prog == prog && e.variant == variant && e.format == format) return e.pipeline;
+    gpu::PipelineDesc d;
+    d.shader = shaders_[std::size_t(prog)];
+    d.depth.pixelFormat = format.depth;
+    d.depth.compare = gpu::CompareFunc::Always;
+    d.depth.writeEnabled = false;
+    d.colors[0].pixelFormat = format.color;
+    d.sampleCount = format.samples;
+    d.faceWinding = gpu::FaceWinding::Ccw;
+    d.layout.attrs[0].format = gpu::VertexFormat::Float2;
+    switch (prog) {
+        case Prog::Alpha:
+            d.depth.compare = gpu::CompareFunc::Greater;
+            d.colors[0].writeMask = gpu::ColorMask::A;
+            d.label = "see-through-alpha";
+            break;
+        case Prog::Surface:
+            d.layout.buffers[0].stride = static_cast<int>(sizeof(MeshVertex));
+            d.layout.attrs[ATTR_pt_surface_pos].format = gpu::VertexFormat::Float3;
+            d.layout.attrs[ATTR_pt_surface_pos].offset = 0;
+            d.layout.attrs[ATTR_pt_surface_normal].format = gpu::VertexFormat::Float3;
+            d.layout.attrs[ATTR_pt_surface_normal].offset = 12;
+            d.indexType = gpu::IndexType::Uint32;
+            d.depth.compare = gpu::CompareFunc::LessEqual;
+            d.depth.writeEnabled = true;
+            d.cullMode = (variant & kDoubleSided) ? gpu::CullMode::None : gpu::CullMode::Back;
+            if (variant & kMirroredSide) d.faceWinding = gpu::FaceWinding::Cw;
+            d.label = "see-through-surface";
+            break;
+        case Prog::Compose: d.label = "see-through-compose"; break;
+        case Prog::Real:
+        default: d.label = "see-through-real"; break;
+    }
+    const gpu::Pipeline p = device.make_pipeline(d);
+    if (device.state(p) != gpu::ResourceState::Valid) FA_ERROR("render", "failed to create pipeline '{}'", d.label);
+    pipelines_.push_back({prog, format, variant, p});
+    return p;
+}
+
+void SeeThroughFx::cover(Gpu& gpu, const TargetFormat& format) {
+    const gpu::Pipeline p = pipeline(gpu.device(), Prog::Alpha, format, 0);
+    if (!p.id) return;
+    gpu::CommandList& cl = gpu.commands();
+    cl.set_pipeline(p);
+    cl.set_bindings(fullscreen(gpu));
+    cl.draw(0, 3, 1);
+}
+
+void SeeThroughFx::surface(Gpu& gpu, const TargetFormat& format, const SubMesh& part, bool mirrored,
+                           const SeeThroughSurface& s, const void* shadowBlock, std::size_t shadowBytes,
+                           gpu::View shadowAtlas) {
+    if (!part.vb.id || !part.ib.id || part.indexCount <= 0 || shadowBytes != sizeof(pt_fa_shadows_t)) return;
+    const int variant = (part.doubleSided ? kDoubleSided : 0) | (mirrored ? kMirroredSide : 0);
+    const gpu::Pipeline p = pipeline(gpu.device(), Prog::Surface, format, variant);
+    if (!p.id) return;
+    gpu::CommandList& cl = gpu.commands();
+    cl.set_pipeline(p);
+    gpu::Bindings b;
+    b.vertexBuffers[0] = part.vb;
+    b.indexBuffer = part.ib;
+    b.indexBufferOffset = part.ibOffset;
+    b.views[VIEW_pt_fa_shadow_tex] = shadowAtlas;
+    b.samplers[SMP_pt_smp_pt] = gpu.sampler(SamplerKind::Nearest);
+    cl.set_bindings(b);
+    pt_surf_vs_params_t vu{};
+    const Mat4 mvp = s.viewProj * s.model;
+    std::memcpy(vu.mvp, mvp.m, sizeof(vu.mvp));
+    std::memcpy(vu.model, s.model.m, sizeof(vu.model));
+    cl.set_uniforms(UB_pt_surf_vs_params, gpu::Range{&vu, sizeof(vu)});
+    pt_surf_fs_params_t fu{};
+    fu.mode[0] = s.shadows >= 0.0f ? 1.0f : 0.0f;
+    fu.mode[1] = std::clamp(s.shadows, 0.0f, 1.0f);
+    fu.sun[0] = s.toSun.x;
+    fu.sun[1] = s.toSun.y;
+    fu.sun[2] = s.toSun.z;
+    fu.sun[3] = s.sun ? 1.0f : 0.0f;
+    cl.set_uniforms(UB_pt_surf_fs_params, gpu::Range{&fu, sizeof(fu)});
+    cl.set_uniforms(UB_pt_fa_shadows, gpu::Range{shadowBlock, shadowBytes});
+    cl.draw(0, part.indexCount, 1);
+}
+
+Target* SeeThroughFx::coverage(gpu::Device& device, int eye, int width, int height) {
+    Target& t = coverage_[std::size_t(eye)];
+    if (t.color.id && t.w == width && t.h == height) return &t;
+    destroy_target(device, t);
+    TargetDesc d;
+    d.label = eye == 0 ? "eye-cover-left" : "eye-cover-right";
+    d.width = width;
+    d.height = height;
+    d.colorFormat = gpu::PixelFormat::Rgba8;
+    d.depthFormat = gpu::PixelFormat::None;
+    t = make_target(device, d);
+    if (t.valid(device)) return &t;
+    destroy_target(device, t);
+    FA_ERROR("render", "Seeing through: cannot create a {}x{} image of an eye's coverage", width, height);
+    return nullptr;
+}
+
+void SeeThroughFx::compose_pass(Gpu& gpu, Target& dst, gpu::View color, gpu::View cover, bool linear, bool decodeEye) {
+    PassDesc pass = pass_into(dst, decodeEye ? "eye-submit" : "eye-compose");
+    pass.colorLoad = gpu::LoadAction::Clear;
+    pass.clearColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    pass.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(pass);
+    if (const gpu::Pipeline p = pipeline(gpu.device(), Prog::Compose, pass.format, 0); p.id) {
+        cl.set_pipeline(p);
+        gpu::Bindings b = fullscreen(gpu);
+        b.views[VIEW_pt_tex_color] = color;
+        b.views[VIEW_pt_tex_cover] = cover;
+        b.samplers[SMP_pt_smp] = gpu.sampler(SamplerKind::Linear);
+        cl.set_bindings(b);
+        pt_full_vs_params_t vu{};
+        vu.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;
+        cl.set_uniforms(UB_pt_full_vs_params, gpu::Range{&vu, sizeof(vu)});
+        pt_compose_params_t fu{};
+        fu.mode[0] = linear ? 1.0f : 0.0f;
+        fu.mode[1] = decodeEye ? 1.0f : 0.0f;
+        cl.set_uniforms(UB_pt_compose_params, gpu::Range{&fu, sizeof(fu)});
+        cl.draw(0, 3, 1);
+    }
+    cl.end_pass();
+}
+
+void SeeThroughFx::compose(Gpu& gpu, Target& dst, gpu::View color, gpu::View cover, bool linear) {
+    compose_pass(gpu, dst, color, cover, linear, false);
+}
+
+void SeeThroughFx::decode(Gpu& gpu, Target& dst, gpu::View eye) { compose_pass(gpu, dst, eye, eye, false, true); }
+
+void SeeThroughFx::real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture, const SeeThrough& see,
+                        const Vec4& region) {
+    PassDesc pass = pass_into(dst, "mirror");
+    pass.colorLoad = gpu::LoadAction::Clear;
+    pass.clearColor = {0.0f, 0.0f, 0.0f, 1.0f};
+    pass.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& cl = gpu.commands();
+    cl.begin_pass(pass);
+    if (const gpu::Pipeline p = pipeline(gpu.device(), Prog::Real, pass.format, 0); p.id) {
+        cl.set_pipeline(p);
+        gpu::Bindings b = fullscreen(gpu);
+        b.views[VIEW_pt_tex_eye] = eye;
+        b.views[VIEW_pt_tex_real] = picture;
+        b.samplers[SMP_pt_smp] = gpu.sampler(SamplerKind::Linear);
+        cl.set_bindings(b);
+        pt_full_vs_params_t vu{};
+        vu.flip[0] = gpu.is_gl() ? 1.0f : 0.0f;
+        vu.region[0] = region.x;
+        vu.region[1] = region.y;
+        vu.region[2] = region.z;
+        vu.region[3] = region.w;
+        cl.set_uniforms(UB_pt_full_vs_params, gpu::Range{&vu, sizeof(vu)});
+        pt_real_params_t fu{};
+        fu.kind[0] = see.realWorld == RealWorld::Picture   ? 3.0f
+                     : see.realWorld == RealWorld::Color   ? 2.0f
+                     : see.realWorld == RealWorld::Pattern ? 1.0f
+                                                                   : 0.0f;
+        fu.color[0] = see.color.x;
+        fu.color[1] = see.color.y;
+        fu.color[2] = see.color.z;
+        fu.color[3] = 1.0f;
+        cl.set_uniforms(UB_pt_real_params, gpu::Range{&fu, sizeof(fu)});
+        cl.draw(0, 3, 1);
+    }
+    cl.end_pass();
+}
+
+void SeeThroughFx::free_targets(gpu::Device& device) {
+    for (Target& t : coverage_) destroy_target(device, t);
+}
+
+// ---- the renderer's side ------------------------------------------------------------------------------------------
+
+static_assert(sizeof(pt_fa_shadows_t) == sizeof(mesh_fa_shadows_t) && UB_pt_fa_shadows == UB_mesh_fa_shadows,
+              "a RealSurface reads the shadow block of the meshes");
+
+}  // namespace fa::render
+
+namespace fa {
+
+void Renderer::Impl::see_through_surfaces(World& world, const std::vector<MeshItem>& items,
+                                          const SeeThroughShadows& shadows, const TargetFormat& format,
+                                          const CameraInfo& cam) {
+    for (const MeshItem& mi : items) {
+        if (!mi.visible || !mi.mesh || mi.entity.is_null() || mi.terrain || mi.impostor || mi.anim) continue;
+        const RealSurface* rs = world.get<RealSurface>(mi.entity);
+        if (!rs) continue;
+        SeeThroughSurface s;
+        s.model = mi.model;
+        s.viewProj = cam.drawViewProj;
+        if (rs->show == RealSurfaceShow::Shadows) s.shadows = std::clamp(rs->shadowStrength, 0.0f, 1.0f);
+        s.sun = shadows.sun;
+        s.toSun = shadows.toSun;
+        const bool mirrored = winds_backwards(mi, cam.view);
+        for (const SubMesh& part : mi.mesh->parts) {
+            seeThroughFx.surface(gpu, format, part, mirrored, s, shadows.block, shadows.bytes, shadows.atlas);
+            ++stats.drawCalls;
+        }
+    }
+}
+
+void Renderer::Impl::see_through_cover(int eye) {
+    if (eye < 0 || eye > 1) return;
+    if (Target* t = seeThroughFx.coverage(gpu.device(), eye, gameTarget.w, gameTarget.h))
+        blit_into(*t, gameTarget.texView, false, Vec4{}, "eye-cover");
+}
+
+}  // namespace fa

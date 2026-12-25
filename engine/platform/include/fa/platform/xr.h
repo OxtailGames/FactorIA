@@ -101,6 +101,9 @@ struct Info {
     u32 maxEyeWidth = 0, maxEyeHeight = 0;
     std::vector<std::string> blendModes;  // "opaque", "additive", "alphaBlend"
     std::string blendMode;                // the one a session uses
+    // Of a session: how the headset can show the real world, "alphaBlend", "additive" or "layer" (XR_FB_passthrough);
+    // "" when it cannot.
+    std::string passthrough;
 
     bool spacesKnown = false;                  // reference spaces can only be listed by a session
     std::vector<std::string> referenceSpaces;  // "view", "local", "localFloor", "stage"
@@ -230,6 +233,10 @@ public:
     void close();  // ends everything now, without waiting for the runtime
     // Waits for the runtime's next frame and begins it. Empty when the session is not running or a frame is open.
     Frame begin_frame();
+    // Whether the frame being drawn shows the real world behind its images (Info::passthrough says how the headset
+    // can): their alpha, premultiplied, then says where. Read when the frame ends.
+    void set_passthrough(bool on);
+
     // Vibrates the controller of one hand: amplitude 0..1, `seconds` (0: the shortest pulse it has), `frequency` in
     // hertz (0: the controller's own). Nothing without a controller, or while the game is not focused.
     void haptic(Hand hand, float amplitude, float seconds, float frequency = 0.0f);

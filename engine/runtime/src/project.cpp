@@ -3095,7 +3095,7 @@ constexpr const char* kSchemaText =
                 "mode": {
                   "type": "string",
                   "enum": ["vr", "ar"],
-                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session. The background is not see-through yet: the game still covers it."
+                  "description": "\"vr\" (the default): an immersive-vr session. \"ar\": an immersive-ar session, where XROrigin.background \"passthrough\" shows the player's surroundings (docs/XR_MIXED_REALITY.md)."
                 },
                 "button": {
                   "type": "object",

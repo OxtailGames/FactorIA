@@ -367,6 +367,54 @@ XrResult FA_XRAPI_CALL fakeSetPerformanceLevel(XrSession session, XrPerfSettings
     return XR_SUCCESS;
 }
 
+// XR_FB_passthrough: one set of cameras and one layer. The history says what became of them.
+XrResult FA_XRAPI_CALL fakeCreatePassthrough(XrSession session, const XrPassthroughCreateInfoFB* info,
+                                             XrPassthroughFB* out) {
+    FA_XR_ENTER("xrCreatePassthroughFB");
+    if (!find(to_id(session), Kind::Session, "xrCreatePassthroughFB") || !out) return XR_ERROR_HANDLE_INVALID;
+    typed(info->type, XR_TYPE_PASSTHROUGH_CREATE_INFO_FB, "XrPassthroughCreateInfoFB");
+    *out = reinterpret_cast<XrPassthroughFB>(static_cast<std::uintptr_t>(0x51));
+    g.history += "passthrough created\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeDestroyPassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrDestroyPassthroughFB");
+    g.history += "passthrough destroyed\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeStartPassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrPassthroughStartFB");
+    g.history += "passthrough started\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakePausePassthrough(XrPassthroughFB) {
+    FA_XR_ENTER("xrPassthroughPauseFB");
+    g.history += "passthrough paused\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeCreatePassthroughLayer(XrSession session, const XrPassthroughLayerCreateInfoFB* info,
+                                                  XrPassthroughLayerFB* out) {
+    FA_XR_ENTER("xrCreatePassthroughLayerFB");
+    if (!find(to_id(session), Kind::Session, "xrCreatePassthroughLayerFB") || !out) return XR_ERROR_HANDLE_INVALID;
+    typed(info->type, XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB, "XrPassthroughLayerCreateInfoFB");
+    *out = reinterpret_cast<XrPassthroughLayerFB>(static_cast<std::uintptr_t>(0x52));
+    g.history += "passthrough layer created\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeDestroyPassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrDestroyPassthroughLayerFB");
+    g.history += "passthrough layer destroyed\n";
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakePausePassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrPassthroughLayerPauseFB");
+    return XR_SUCCESS;
+}
+XrResult FA_XRAPI_CALL fakeResumePassthroughLayer(XrPassthroughLayerFB) {
+    FA_XR_ENTER("xrPassthroughLayerResumeFB");
+    return XR_SUCCESS;
+}
+
 XrResult FA_XRAPI_CALL fakeCreateInstance(const XrInstanceCreateInfo* info, XrInstance* out) {
     FA_XR_ENTER("xrCreateInstance");
     if (!info || !out) return XR_ERROR_VALIDATION_FAILURE;
@@ -508,6 +556,7 @@ XrResult FA_XRAPI_CALL fakeEnumerateEnvironmentBlendModes(XrInstance instance, X
     if (!system_ok(instance, system, "xrEnumerateEnvironmentBlendModes")) return XR_ERROR_SYSTEM_INVALID;
     std::vector<XrEnvironmentBlendMode> modes{XR_ENVIRONMENT_BLEND_MODE_ADDITIVE};
     if (option("additive", 0) == 0) modes.insert(modes.begin(), XR_ENVIRONMENT_BLEND_MODE_OPAQUE);
+    if (option("alpha", 0) != 0) modes.push_back(XR_ENVIRONMENT_BLEND_MODE_ALPHA_BLEND);
     return enumerate(modes, capacity, count, out);
 }
 
@@ -983,7 +1032,12 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
     g.frameBegun = false;
     if (info->displayTime != g.predicted) violation("end_frame_wrong_time");
     const int blend = static_cast<int>(info->environmentBlendMode);
-    if (blend != (option("additive", 0) != 0 ? 2 : 1)) violation("end_frame_blend_mode");
+    // What the engine asks for, or for a frame that shows the real world a mode of the headset that sees through.
+    const bool sees = (blend == 2) || (blend == 3 && option("alpha", 0) != 0);
+    if (blend != (option("additive", 0) != 0 ? 2 : 1) && !sees) violation("end_frame_blend_mode");
+    if (sees) ++g.calls["seeThroughFrame" + std::to_string(blend)];
+    if (info->layerCount > 0 && info->layers[0]->type == XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB)
+        ++g.calls["passthroughUnder"];
     g.shown[0] = g.shown[1] = 0;
     g.layerPoses.reset();
     for (std::uint32_t i = 0; i < info->layerCount; ++i) {
@@ -993,6 +1047,7 @@ XrResult FA_XRAPI_CALL fakeEndFrame(XrSession session, const XrFrameEndInfo* inf
         const auto& layer = *reinterpret_cast<const XrCompositionLayerProjection*>(info->layers[i]);
         const XrResult r = check_projection(layer);
         if (r != XR_SUCCESS) return r;
+        if ((layer.layerFlags & XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT) != 0) ++g.calls["alphaLayer"];
         g.layerPoses = std::array<XrPosef, 2>{layer.views[0].pose, layer.views[1].pose};
         for (std::uint32_t v = 0; v < layer.viewCount && v < 2; ++v) {
             const auto it = g.objects.find(to_id(layer.views[v].subImage.swapchain));
@@ -1229,6 +1284,16 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
     const char* vulkan2 = XR_KHR_VULKAN_ENABLE2_EXTENSION_NAME;
     const char* gl = XR_KHR_OPENGL_ENABLE_EXTENSION_NAME;
     const char* gles = XR_KHR_OPENGL_ES_ENABLE_EXTENSION_NAME;
+    const char* real = XR_FB_PASSTHROUGH_EXTENSION_NAME;
+    if (give(real, "xrCreatePassthroughFB", &fakeCreatePassthrough) ||
+        give(real, "xrDestroyPassthroughFB", &fakeDestroyPassthrough) ||
+        give(real, "xrPassthroughStartFB", &fakeStartPassthrough) ||
+        give(real, "xrPassthroughPauseFB", &fakePausePassthrough) ||
+        give(real, "xrCreatePassthroughLayerFB", &fakeCreatePassthroughLayer) ||
+        give(real, "xrDestroyPassthroughLayerFB", &fakeDestroyPassthroughLayer) ||
+        give(real, "xrPassthroughLayerPauseFB", &fakePausePassthroughLayer) ||
+        give(real, "xrPassthroughLayerResumeFB", &fakeResumePassthroughLayer))
+        return XR_SUCCESS;
     if (give(d3d11, kD3d11Requirements, &fakeGetD3DRequirements<kD3d11Requirements>) ||
         give(d3d12, kD3d12Requirements, &fakeGetD3DRequirements<kD3d12Requirements>) ||
         give(gl, kGlRequirements, &fakeGetVersionRequirements<kGlRequirements>) ||

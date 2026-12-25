@@ -464,6 +464,19 @@ struct StereoEye {
     Quat turn{};
     float left = -0.785398f, right = 0.785398f, up = 0.785398f, down = -0.785398f;
 };
+// What stands for the real world in the window's picture of a stereo frame the player sees through: nothing (black: a
+// headset shows the real one by itself), a test pattern, one colour or a picture (xr.simulate).
+enum class RealWorld { None, Pattern, Color, Picture };
+
+// Seeing the real world through the eyes' pictures (XROrigin.background, RealSurface; docs/XR_MIXED_REALITY.md).
+struct SeeThrough {
+    bool on = false;          // the eyes' alpha says how much they cover of the real world (premultiplied)
+    bool background = false;  // nothing is painted behind the scene: no sky, a transparent clear
+    RealWorld realWorld = RealWorld::None;
+    Vec4 color{0, 0, 0, 1};  // RealWorld::Color, display values
+    std::string picture;     // RealWorld::Picture, a project texture
+};
+
 struct StereoView {
     Entity head = kNullEntity;  // the camera the two eyes are (XROrigin.camera); perspective
     int width = 0, height = 0;  // of one eye, in pixels (the render scale applies to it)
@@ -481,6 +494,7 @@ struct StereoView {
     StereoPasses passes = StereoPasses::Auto;
     // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
     int samples = 1;
+    SeeThrough seeThrough;
 };
 }  // namespace render
 
