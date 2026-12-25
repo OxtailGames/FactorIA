@@ -21,6 +21,9 @@ void UiSystem::copy_state_from(const UiSystem& other) {
     pointerOverUi_ = other.pointerOverUi_;
     wheelConsumed_ = other.wheelConsumed_;
     pointerPos_ = other.pointerPos_;
+    canvasStates_ = other.canvasStates_;
+    canvasInput_ = other.canvasInput_;
+    mouseCanvas_ = other.mouseCanvas_;
     scrollToFocus_ = other.scrollToFocus_;
     clock_ = other.clock_;
     caretStart_ = other.caretStart_;

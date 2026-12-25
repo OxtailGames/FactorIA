@@ -1,0 +1,274 @@
+// The pointers of the UI in the world (docs/UI_WORLD.md): a mouse, controller rays and finger tips on WorldCanvas
+// widgets. Each pointer hovers, presses, drags and scrolls on its own, so two hands can work at once.
+#include <algorithm>
+#include <cmath>
+
+#include "fa/scene/world_canvas.h"
+#include "fa/ui/ui.h"
+#include "ui_internal.h"
+
+namespace fa {
+
+using ui_detail::Item;
+using ui_detail::slider_value_at;
+using ui_detail::snap_slider;
+
+namespace {
+
+constexpr float kScrollSlop = 12.0f;  // canvas pixels a press travels before it drags the list instead
+constexpr float kInFront = 0.02f;     // metres something solid may stand in front of a canvas without hiding it
+
+void emit_pointer(World& w, const char* name, Entity source, const std::string& pointer, Json value = nullptr) {
+    Json data = Json::object({{"id", w.id_of(source)}, {"pointer", pointer}});
+    if (!value.is_null()) data["value"] = std::move(value);
+    w.events().game.push_back(GameEvent{name, std::move(data), source});
+}
+
+bool under(const World& w, Entity e, Entity scope) {
+    for (Entity a = e; a; a = w.parent(a))
+        if (a == scope) return true;
+    return false;
+}
+
+// The innermost ScrollList of a canvas under a point of it.
+Entity scroll_list_at(const World& w, Entity canvas, Vec2 design, Vec2 p) {
+    Entity found;
+    int foundDepth = -1;
+    if (!w.any<ScrollList>()) return found;
+    const Entity modal = ui_detail::canvas_modal(w, canvas);
+    for (Entity e : w.entities()) {
+        if (!w.has<ScrollList>(e) || !w.active_in_hierarchy(e) || canvas_of(w, e) != canvas) continue;
+        if (modal && !under(w, e, modal)) continue;
+        if (!ui_contains(w, e, design, p) || !ui_clip_contains(w, e, design, p)) continue;
+        const int depth = ui_detail::depth_of(w, e);
+        if (depth >= foundDepth) {
+            found = e;
+            foundDepth = depth;
+        }
+    }
+    return found;
+}
+
+}  // namespace
+
+Entity UiSystem::canvas_pressed(std::string_view name) const {
+    for (const CanvasState& s : canvasStates_)
+        if (s.name == name && s.down) return s.canvas;
+    return kNullEntity;
+}
+
+bool UiSystem::canvas_hovered(Entity e) const {
+    return std::any_of(canvasStates_.begin(), canvasStates_.end(), [e](const CanvasState& s) { return s.hover == e; });
+}
+
+bool UiSystem::canvas_held(Entity e) const {
+    return std::any_of(canvasStates_.begin(), canvasStates_.end(), [e](const CanvasState& s) { return s.press == e; });
+}
+
+// The mouse is always a pointer while the game has a canvas, on one or not, so a button held from elsewhere never
+// presses what it is dragged onto.
+std::optional<UiCanvasPointer> UiSystem::mouse_canvas_pointer(const World& w, Vec2 screen, bool overScreenUi, bool down) {
+    mouseCanvas_ = kNullEntity;
+    if (!canvasRay_ || !w.any<WorldCanvas>()) return std::nullopt;
+    UiCanvasPointer pointer;
+    pointer.name = "mouse";
+    pointer.down = down;
+    const Entity held = canvas_pressed("mouse");
+    if (!held && overScreenUi) return pointer;
+    const std::optional<UiCanvasRay> ray = canvasRay_(screen);
+    if (!ray) return pointer;
+    if (held) {
+        if (w.alive(held))
+            if (const std::optional<CanvasHit> hit = canvas_raycast(w, held, ray->origin, ray->direction, 1.0e9f)) {
+                pointer.canvas = mouseCanvas_ = held;
+                pointer.px = hit->px;
+            }
+        return pointer;
+    }
+    bool bestOnTop = false;
+    float bestDistance = 0.0f;
+    for (Entity e : w.entities()) {
+        const WorldCanvas* c = w.get<WorldCanvas>(e);
+        if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
+        const std::optional<CanvasHit> hit = canvas_raycast(w, e, ray->origin, ray->direction, 1.0e9f);
+        if (!hit || (!c->onTop && hit->distance > ray->blockedAt + kInFront)) continue;
+        // What is drawn over the scene takes the pointer before what stands in it.
+        if (pointer.canvas && (bestOnTop != c->onTop ? bestOnTop : bestDistance <= hit->distance)) continue;
+        pointer.canvas = mouseCanvas_ = e;
+        pointer.px = hit->px;
+        bestOnTop = c->onTop;
+        bestDistance = hit->distance;
+    }
+    return pointer;
+}
+
+void UiSystem::update_canvas_pointers(World& w, Input& in, Vec2 design, const VisualMeasure& measure,
+                                      const std::vector<Item>& items, const std::optional<UiCanvasPointer>& mouse) {
+    if (canvasStates_.empty() && canvasInput_.empty() && !mouse) return;
+    std::vector<UiCanvasPointer> pointers;
+    if (mouse) pointers.push_back(*mouse);
+    pointers.insert(pointers.end(), canvasInput_.begin(), canvasInput_.end());
+
+    auto find = [&](Entity e) -> const Item* {
+        for (const Item& it : items)
+            if (it.e == e) return &it;
+        return nullptr;
+    };
+    auto custom_alive = [&](Entity e) { return e && w.alive(e) && ui_detail::is_custom(w, e); };
+    // Lets a pointer's press go without a click: it was taken by a scroll, or its pointer or widget went away.
+    auto cancel = [&](CanvasState& s) {
+        if (custom_alive(s.press)) emit_pointer(w, "ui.release", s.press, s.name, Json(false));
+        s.press = kNullEntity;
+    };
+    auto set_hover = [&](CanvasState& s, Entity e) {
+        if (e == s.hover) return;
+        if (custom_alive(s.hover)) emit_pointer(w, "ui.hover", s.hover, s.name, Json(false));
+        if (custom_alive(e)) emit_pointer(w, "ui.hover", e, s.name, Json(true));
+        s.hover = e;
+    };
+    for (std::size_t i = canvasStates_.size(); i-- > 0;) {
+        const std::string& name = canvasStates_[i].name;
+        if (std::any_of(pointers.begin(), pointers.end(), [&](const UiCanvasPointer& p) { return p.name == name; }))
+            continue;
+        cancel(canvasStates_[i]);
+        set_hover(canvasStates_[i], kNullEntity);
+        canvasStates_.erase(canvasStates_.begin() + std::ptrdiff_t(i));
+    }
+
+    for (const UiCanvasPointer& p : pointers) {
+        std::size_t index = 0;
+        while (index < canvasStates_.size() && canvasStates_[index].name != p.name) ++index;
+        if (index == canvasStates_.size()) {
+            CanvasState fresh;
+            fresh.name = p.name;
+            canvasStates_.push_back(std::move(fresh));
+        }
+        CanvasState& s = canvasStates_[index];
+        const WorldCanvas* component = p.canvas && w.alive(p.canvas) ? w.get<WorldCanvas>(p.canvas) : nullptr;
+        const Entity canvas =
+            component && component->interactable && w.active_in_hierarchy(p.canvas) ? p.canvas : kNullEntity;
+        const bool pressedNow = p.down && !s.down;
+        if (!s.down) s.canvas = canvas;  // a held pointer stays on the canvas it went down on
+        const bool on = canvas && canvas == s.canvas;
+        const Vec2 at = on ? p.px : s.last;
+        if (s.press) {
+            const Item* held = find(s.press);
+            if (!held || !held->interactable) cancel(s);
+        }
+
+        Entity hover;
+        if (on && !s.scrolling) {
+            int layer = 0;
+            for (const Item& it : items) {
+                if (it.canvas != canvas || !it.interactable || !ui_detail::item_contains(it, at)) continue;
+                if (!ui_clip_contains(w, it.e, design, at)) continue;
+                if (!hover || it.layer >= layer) {
+                    hover = it.e;
+                    layer = it.layer;
+                }
+            }
+        }
+        set_hover(s, hover);
+
+        if (pressedNow) {
+            s.start = at;
+            s.scrolling = false;
+            s.list = on ? scroll_list_at(w, canvas, design, at) : kNullEntity;
+            if (s.list) s.scrollStart = w.get<ScrollList>(s.list)->scroll;
+            if (hover) {
+                s.press = hover;
+                set_focus(w, hover);
+                if (custom_alive(hover)) emit_pointer(w, "ui.press", hover, s.name);
+            }
+        }
+        const float scale = ui_scale_clamped(w.ui_scale());
+        if (p.down && on && s.list && !s.scrolling && std::fabs(at.y - s.start.y) > kScrollSlop * scale) {
+            // A slider and a text field keep the drag for themselves.
+            const Item* held = s.press ? find(s.press) : nullptr;
+            const Interactable* ia = held && held->custom ? w.get<Interactable>(s.press) : nullptr;
+            const bool keeps = held && (held->kind == UiKind::Slider || held->kind == UiKind::TextField ||
+                                        (ia && ia->kind == InteractableKind::Slider));
+            if (!keeps && w.alive(s.list) && ui_detail::scrollable(w, s.list, design, measure)) {
+                cancel(s);
+                set_hover(s, kNullEntity);
+                s.scrolling = true;
+            }
+        }
+        if (s.scrolling && on && w.alive(s.list))
+            if (ScrollList* list = w.get<ScrollList>(s.list))
+                list->scroll = s.scrollStart - (at.y - s.start.y) / scale;
+
+        if (s.press) {
+            if (const Item* held = find(s.press); held && on) drag_slider(w, *held, at, design, s.name);
+            if (on && p.down && focus_ == s.press)
+                if (TextField* tf = w.get<TextField>(s.press))
+                    field_pointer(w, s.press, *tf, in, design, at, pressedNow, p.down, measure);
+        }
+        if (!p.down) {
+            if (s.press) {
+                const bool inside = s.hover == s.press;
+                if (ui_detail::is_custom(w, s.press)) {
+                    emit_pointer(w, "ui.release", s.press, s.name, Json(inside));
+                    if (inside) {
+                        Interactable& ia = *w.get<Interactable>(s.press);
+                        if (ia.kind == InteractableKind::Button) {
+                            emit_pointer(w, "ui.click", s.press, s.name);
+                        } else if (ia.kind == InteractableKind::Toggle) {
+                            ia.on = !ia.on;
+                            emit_pointer(w, "ui.change", s.press, s.name, Json(ia.on));
+                        }
+                    }
+                } else if (inside) {
+                    if (ui_kind(w, s.press) == UiKind::Button) {
+                        emit_pointer(w, "ui.click", s.press, s.name);
+                    } else if (Toggle* t = w.get<Toggle>(s.press)) {
+                        t->value = !t->value;
+                        emit_pointer(w, "ui.change", s.press, s.name, Json(t->value));
+                    }
+                }
+                s.press = kNullEntity;
+            }
+            s.list = kNullEntity;
+            s.scrolling = false;
+        }
+        s.down = p.down;
+        s.last = at;
+
+        if (p.scroll != 0.0f && on) {
+            const Entity listEntity = scroll_list_at(w, canvas, design, at);
+            if (listEntity) {
+                const bool scrolls = ui_detail::scrollable(w, listEntity, design, measure);
+                ScrollList& list = *w.get<ScrollList>(listEntity);
+                list.scroll -= p.scroll * list.scrollSpeed;
+                // As on the screen, a list with more to show keeps the mouse wheel from the game.
+                if (scrolls && p.name == "mouse") {
+                    wheelConsumed_ = true;
+                    in.consume_mouse_wheel();
+                }
+            }
+        }
+    }
+}
+
+void UiSystem::drag_slider(World& w, const Item& item, Vec2 at, Vec2 design, const std::string& pointer) {
+    if (item.custom) {
+        Interactable* ia = w.get<Interactable>(item.e);
+        if (!ia || ia->kind != InteractableKind::Slider) return;
+        const float t = ui_detail::track_fraction(item, at);
+        const float v = snap_slider(*ia, ia->min + t * (std::max(ia->min, ia->max) - ia->min));
+        if (v != ia->value) {
+            ia->value = v;
+            emit_pointer(w, "ui.change", item.e, pointer, to_json(ia->value));
+        }
+        return;
+    }
+    Slider* s = w.get<Slider>(item.e);
+    if (!s) return;
+    const float v = slider_value_at(w, item, *s, at, design);
+    if (v != s->value) {
+        s->value = v;
+        emit_pointer(w, "ui.change", item.e, pointer, to_json(s->value));
+    }
+}
+
+}  // namespace fa

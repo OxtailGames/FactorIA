@@ -64,6 +64,10 @@ struct CanvasProbe {
 // Where a point is relative to the surface (a finger tip).
 std::optional<CanvasProbe> canvas_probe(const World& w, Entity canvas, Vec3 point);
 
+// How far a ray goes before an active canvas takes it (maxDistance when none does): what stands further is behind a
+// panel, so a pointing hand does not take it.
+float canvas_ray_limit(const World& w, Vec3 origin, Vec3 unitDir, float maxDistance);
+
 // How tall one canvas pixel appears on screen, in screen pixels, at `distance` metres with a vertical field of view of
 // `fovDegrees` and a viewport `viewportHeight` pixels tall; and the mip level a trilinear sampler picks for it (0 = the
 // full picture, never negative).

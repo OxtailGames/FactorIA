@@ -34,6 +34,10 @@
 
 namespace fa {
 
+namespace ui_detail {
+struct Item;  // a widget a pointer can act on (engine/ui/src/ui_internal.h)
+}
+
 // `actions` (factoria.json input.actions, may be null) plus the default bindings of the ui_* actions that it does not
 // define itself.
 Json ui_with_default_actions(const Json& actions);
@@ -54,6 +58,9 @@ Entity ui_widget_at(const World& world, Vec2 designSize, Vec2 p, Entity ignore =
 // The modal Panel that scopes the input right now: the active Panel with `modal` and the highest layer (the later entity on a
 // tie), or kNullEntity. ui_widget_at() and the UiSystem treat only it and its descendants as reachable while there is one.
 Entity ui_modal_panel(const World& world);
+// ui_widget_at() looks at screen widgets only. This is the same for the widgets of a WorldCanvas (world_canvas.h), with
+// `p` in the canvas's pixels.
+Entity ui_canvas_widget_at(const World& world, Entity canvas, Vec2 p, Entity ignore = kNullEntity);
 // True when `e` is an Interactable widget: the component is there and the entity is not also a Button, Toggle, Slider or TextField
 // (then the built-in widget wins and the Interactable is ignored).
 bool ui_is_interactable(const World& world, Entity e);
@@ -175,6 +182,24 @@ struct UiPageAim {
 };
 using UiPageAimFn = std::function<UiPageAim(Entity widget)>;
 
+// A pointer on a WorldCanvas this frame: a mouse, a controller's or a hand's ray, a finger tip. Each one hovers,
+// presses and drags on its own; the ui.* events it causes carry its name as `pointer`.
+struct UiCanvasPointer {
+    std::string name;     // "mouse", "left", "right", "gaze"
+    Entity canvas;        // the canvas it is on; kNullEntity: on none (a press it holds goes on until `down` drops)
+    Vec2 px{};            // canvas pixels
+    bool down = false;    // button, trigger or finger tip pressing
+    float scroll = 0.0f;  // wheel or stick this frame, in wheel notches (up = positive)
+};
+
+// The ray of the camera through a screen point (design pixels), for the mouse on canvases. blockedAt: how far along it
+// something solid stands, which hides what is behind (not the canvases drawn on top).
+struct UiCanvasRay {
+    Vec3 origin, direction;
+    float blockedAt = 1.0e9f;
+};
+using UiCanvasRayFn = std::function<std::optional<UiCanvasRay>(Vec2 screen)>;
+
 // Where a click on a widget of the game goes (UiSystem::click_aim).
 struct UiClickAim {
     std::optional<Vec2> point;  // design pixels; nullopt when the widget cannot be clicked, `problem` says why
@@ -264,6 +289,16 @@ public:
     // True when the wheel of the last update() scrolled a ScrollList under the pointer: Input::mouse_wheel() reads 0 for
     // the rest of that frame, so scripts and the game do not also zoom or scroll with it.
     bool wheel_consumed() const { return wheelConsumed_; }
+
+    // ---- WorldCanvas pointers. The mouse (or the virtual pointer) is followed through set_canvas_ray; a headset's rays
+    // and finger tips are given here before update(), and stay until given again.
+    void set_canvas_ray(UiCanvasRayFn fn) { canvasRay_ = std::move(fn); }
+    void set_canvas_pointers(std::vector<UiCanvasPointer> pointers) { canvasInput_ = std::move(pointers); }
+    // The canvas on which the pointer `name` holds a press (kNullEntity: none), so its owner can go on reporting the
+    // point on that canvas while the drag leaves it.
+    Entity canvas_pressed(std::string_view name) const;
+    // Where the mouse goes through the camera to reach the canvas, or nothing: what the last update() found.
+    Entity mouse_canvas() const { return mouseCanvas_; }
 
     // The camera projection the world-space Interactable widgets are hit-tested with (see UiProjectFn). Empty = the default.
     void set_world_projection(UiProjectFn project) { project_ = std::move(project); }
@@ -419,6 +454,28 @@ private:
         warnedBaked_;  // laid-out children whose position looks baked by an older engine, already reported
     std::unordered_set<u64>
         placed_;  // what the running layout pass gave a layout offset (the rest is cleared at its end)
+
+    // What a canvas pointer is doing, kept from one update() to the next.
+    struct CanvasState {
+        std::string name;
+        Entity canvas, hover, press;
+        Entity list;  // the ScrollList under the press: a drag scrolls it
+        Vec2 start{}, last{};
+        float scrollStart = 0.0f;
+        bool down = false, scrolling = false;
+    };
+    std::vector<CanvasState> canvasStates_;
+    std::vector<UiCanvasPointer> canvasInput_;
+    UiCanvasRayFn canvasRay_;
+    Entity mouseCanvas_;
+    std::optional<UiCanvasPointer> mouse_canvas_pointer(const World& world, Vec2 screen, bool overScreenUi, bool down);
+    void update_canvas_pointers(World& world, Input& input, Vec2 designSize, const VisualMeasure& measure,
+                                const std::vector<ui_detail::Item>& items,
+                                const std::optional<UiCanvasPointer>& mouse);
+    bool canvas_hovered(Entity e) const;
+    bool canvas_held(Entity e) const;
+    // A press that drags a slider, as the screen pointer does; ui.change carries the pointer's name.
+    void drag_slider(World& world, const ui_detail::Item& item, Vec2 at, Vec2 design, const std::string& pointer);
 
     Entity focus_, hover_, press_;
     Entity hoverFocused_;  // the hovered Interactable whose focusOnHover entry already moved the focus

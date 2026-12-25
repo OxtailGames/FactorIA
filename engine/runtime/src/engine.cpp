@@ -1628,6 +1628,23 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
         Renderer* r = I.renderer.get();
         return pointer && r && r->initialized() && !r->cameras().empty() && !r->design_to_view(*pointer);
     });
+    // The mouse on a panel in the world (WorldCanvas): the ray of the camera that draws under it, and how far along it
+    // something solid stands.
+    I.ui.set_canvas_ray([&I](Vec2 screen) -> std::optional<UiCanvasRay> {
+        Renderer* r = I.renderer.get();
+        UiCanvasRay ray;
+        if (r && r->initialized() && !r->cameras().empty()) {
+            if (!r->design_to_view(screen)) return std::nullopt;  // a bar of the low-resolution picture
+            r->screen_ray(screen, ray.origin, ray.direction, r->camera_at(screen));
+        } else if (!r && !I.cpuCameras.all().empty()) {
+            I.cpuCameras.screen_ray(screen, ray.origin, ray.direction, I.cpuCameras.camera_at(screen));
+        } else {
+            return std::nullopt;
+        }
+        if (const auto hit = I.physics.raycast3d(I.world, ray.origin, ray.direction, 1000.0f))
+            ray.blockedAt = hit->distance;
+        return ray;
+    });
     I.ui.set_surface_pointer(make_ui_surface_pointer(I));  // the pointer through a render target shown on a mesh
     I.ui.set_page_aim(make_ui_page_aim(I));  // ...and the way back: where to click a widget only such a mesh shows
 

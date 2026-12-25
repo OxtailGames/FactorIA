@@ -152,6 +152,17 @@ std::optional<CanvasProbe> canvas_probe(const World& w, Entity canvas, Vec3 poin
     return CanvasProbe{pixels_of(*c, s, p.y), localFront < 0.0f ? -away : away, over(*c, s, p.y)};
 }
 
+float canvas_ray_limit(const World& w, Vec3 origin, Vec3 unitDir, float maxDistance) {
+    if (!w.any<WorldCanvas>()) return maxDistance;
+    float limit = maxDistance;
+    for (Entity e : w.entities()) {
+        const WorldCanvas* c = w.get<WorldCanvas>(e);
+        if (!c || !c->interactable || !w.active_in_hierarchy(e)) continue;
+        if (const std::optional<CanvasHit> hit = canvas_raycast(w, e, origin, unitDir, limit)) limit = hit->distance;
+    }
+    return limit;
+}
+
 float canvas_texel_size(float pixelsPerMetre, float distance, float fovDegrees, float viewportHeight) {
     const float tanHalf = std::tan(radians(std::clamp(fovDegrees, 1.0f, 179.0f)) * 0.5f);
     const float perMetre = viewportHeight / (2.0f * std::max(distance, 0.01f) * tanHalf);
