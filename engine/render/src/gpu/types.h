@@ -537,8 +537,8 @@ struct ImageUsage {
     bool writeUnsealed = false;           // sokol; unused by the engine today
     bool writeTransient = false;          // rewritten with CommandList::write_image
     bool copySrc = false;
-    bool copyDst = false;    // a destination of copy_buffer_to_image
-    bool immutable = false;  // explicit immutability (the default when nothing else is set)
+    bool copyDst = false;      // a destination of copy_buffer_to_image
+    bool immutable = false;    // explicit immutability (the default when nothing else is set)
     bool shadingRate = false;  // a PassDesc::shadingRate image (R8Ui, kShadingRate* values; Features::shadingRateImage)
 };
 

@@ -212,8 +212,28 @@ void Engine::Impl::sync_dynamic_resolution() {
 // frames late), the seconds after a scene load (shaders compile, assets arrive) and, where the GPU timer never
 // answers (a driver that reports every query as disjoint), the GPU time is given up for the time between frames.
 void Engine::Impl::dynamic_resolution_tick(double dt) {
-    // Not in a headset: its own frames set the pace, and the eyes' size is the session's.
-    if (!renderer || cfg.editorMode || !dynRes.settings().enabled || renderer->stereo()) return;
+    if (!renderer || cfg.editorMode) return;
+    // A headset's frames are timed for xr.info and for the foveation even with the dynamic resolution off.
+    const bool headset = xrPlay && renderer->stereo();
+    if (!headset && std::exchange(xrGpuTimed, false))
+        renderer->set_gpu_frame_timing(dynRes.settings().enabled && windowed && !injectedFrameMs);
+    if (!headset && !dynRes.settings().enabled) return;
+    if (headset && !dynRes.settings().enabled) {
+        gpuFrameScratch.clear();
+        if (injectedGpuMs) {
+            if (*injectedGpuMs >= 0.0) gpuFrameScratch.push_back(*injectedGpuMs);
+        } else if (!xrPlay->simulated() && renderer->gpu_timing_supported()) {
+            renderer->set_gpu_frame_timing(true);
+            xrGpuTimed = true;
+            renderer->take_gpu_frame_ms(gpuFrameScratch);
+        }
+        for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
+        return;
+    }
+    if (headset && !injectedGpuMs && !injectedFrameMs && windowed) {
+        renderer->set_gpu_frame_timing(true);
+        xrGpuTimed = true;
+    }
     double sample = -1.0;
     bool exact = false;
     const char* source = "none";
@@ -232,6 +252,8 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
             } else {
                 renderer->take_gpu_frame_ms(gpuFrameScratch);
             }
+            if (headset)
+                for (double v : gpuFrameScratch) xrPlay->timing().gpu(v);
             if (!gpuFrameScratch.empty()) {
                 double sum = 0.0;
                 for (double v : gpuFrameScratch) sum += v;
@@ -260,7 +282,11 @@ void Engine::Impl::dynamic_resolution_tick(double dt) {
         --dynSettle;
         sample = -1.0;
     }
-    const double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    double target = render::dynamic_target_ms(dynRes.settings(), refreshHz);  // 0: the default rate
+    // In a headset the budget is its display's: a GPU time leaves room for the runtime's own work, and the time between
+    // frames (which the headset pins at its period) is held at it.
+    if (const double budget = headset ? xrPlay->timing().budget_ms() : 0.0; budget > 0.0)
+        target = exact ? 0.85 * budget : budget;
     if (sample > 3.0 * target)
         sample = 3.0 * target;  // a hitch (a load, a window drag) moves the average, not the whole way
     if (dynRes.update(sample, dt * 1000.0, target, exact)) {
@@ -809,6 +835,15 @@ void Engine::set_force_touch(bool on) {
     I.renderStale = true;
 }
 
+int Engine::Impl::xr_foveation_level() const {
+    const std::string& s = project.xr.foveation;
+    if (s == "low") return 1;
+    if (s == "medium") return 2;
+    if (s == "high") return 3;
+    if (s == "dynamic") return xrPlay ? xrPlay->timing().dynamic_level() : 1;
+    return 0;
+}
+
 void Engine::Impl::sync_stereo() {
     // A replay touches no headset, and the editor's view of a scene that is not playing is the camera's.
     const xr::FrameData* data = xrPlay && !xrReplay && (!cfg.editorMode || playWorld) ? &xrPlay->frame() : nullptr;
@@ -863,6 +898,10 @@ void Engine::Impl::sync_stereo() {
                   : project.xr.stereo == "onePass" ? render::StereoPasses::One
                                                    : render::StereoPasses::Auto;
     view.samples = project.xr.msaa;
+    view.foveation = xr_foveation_level();
+    // Where the player looks, for a headset that says and a game that asked for it; else the lenses' middle.
+    if (project.xr.eyeGaze && data->gaze.orientationValid)
+        view.gaze = toHead.rotate(data->gaze.orientation.rotate(Vec3{0, 0, -1}));
     if (settings->uiDistance > 0.0f) {
         const float height = settings->space == XrSpace::Local ? 0.0f : settings->heightWithoutFloor;
         view.hasPanel = true;

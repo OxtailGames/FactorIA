@@ -934,8 +934,7 @@ VkRenderPass VulkanDevice::render_pass(const RenderPassKey& key, std::string& er
         rateDesc.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         rateDesc.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
         rateDesc.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        rateDesc.initialLayout = rateDesc.finalLayout =
-            VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+        rateDesc.initialLayout = rateDesc.finalLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
         add2(rateDesc);
         auto ref2 = [](const VkAttachmentReference& a, VkImageAspectFlags aspect) {
             VkAttachmentReference2 b{};
@@ -950,9 +949,9 @@ VkRenderPass VulkanDevice::render_pass(const RenderPassKey& key, std::string& er
         const VkAttachmentReference2 resolve2[2] = {ref2(resolveRefs[0], VK_IMAGE_ASPECT_COLOR_BIT),
                                                     ref2(resolveRefs[1], VK_IMAGE_ASPECT_COLOR_BIT)};
         const VkAttachmentReference2 depth2 = ref2(depthRef, VK_IMAGE_ASPECT_DEPTH_BIT);
-        const VkAttachmentReference2 rate2 = ref2(
-            {std::uint32_t(att2.size() - 1), VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR},
-            VK_IMAGE_ASPECT_COLOR_BIT);
+        const VkAttachmentReference2 rate2 =
+            ref2({std::uint32_t(att2.size() - 1), VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR},
+                 VK_IMAGE_ASPECT_COLOR_BIT);
         VkFragmentShadingRateAttachmentInfoKHR rate{};
         rate.sType = VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR;
         rate.pFragmentShadingRateAttachment = &rate2;

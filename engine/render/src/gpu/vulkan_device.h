@@ -1629,7 +1629,7 @@ private:
     bool syncValidation_ = false;
     bool debugUtils_ = false;
     bool portability_ = false;
-    bool shadingRate_ = false;  // VK_KHR_fragment_shading_rate with attachment rates was turned on
+    bool shadingRate_ = false;                  // VK_KHR_fragment_shading_rate with attachment rates was turned on
     std::vector<std::string> extensionsInUse_;  // instance and device (native_extensions)
     bool imageView2DOn3D_ = true;
     bool imageView2DOn3DReal_ = true;  // what the device has (imageView2DOn3D_ may be turned off by a test)

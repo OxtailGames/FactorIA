@@ -374,6 +374,8 @@ struct Renderer::Impl::DrawContext {
         gpu::StoreAction finalStore = gpu::StoreAction::Store;
         TargetFormat format;
     } sceneCopy;
+    // Foveation: the shading rate image of this eye job's scene passes (none: every pixel).
+    gpu::View shadingRate{};
     // M73.5: a mesh of this camera scatters light (MeshRenderer.subsurface) and the camera can draw it (plan_job): the job declares the "sss-draw" pass
     // (sss_draw_pass), the stack the blur and add passes (SssFx), and the scene uniforms carry the camera's view for the shader's visibility test.
     bool sssOn = false;
@@ -6448,6 +6450,7 @@ void Renderer::Impl::draw_group(DrawContext& ctx, const std::vector<QuadBatch>& 
         }
         const bool last = sc.next + 1 >= sc.copyAt.size();
         PassDesc cp = pass_into(gameTarget, "game-scene");
+        cp.shadingRate = ctx.shadingRate;
         cp.colorLoad = gpu::LoadAction::Load;
         cp.depthLoad = gpu::LoadAction::Load;
         cp.stencilLoad = gpu::LoadAction::Load;
@@ -6803,6 +6806,10 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         mp.clearDepth = 1.0f;
         mp.stencilLoad = gpu::LoadAction::Clear;
         gpu::CommandList& cl = gpu.commands();
+        ctx.shadingRate = foveation_view(cl, plan.eye, shared, shared ? stereoWide.w : gameTarget.w,
+                                         shared ? stereoWide.h : gameTarget.h);
+        mp.shadingRate = ctx.shadingRate;
+        if (ctx.shadingRate.id) stats.foveation = std::min(stereoView->foveation, 3);
         cl.begin_pass(mp);
         if (partial) apply_view(cl, camPx);
 
@@ -7183,6 +7190,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                 cp.depthStore = gpu::StoreAction::Store;
                 cp.stencilStore = gpu::StoreAction::Store;
             }
+            cp.shadingRate = ctx.shadingRate;
             cl.begin_pass(cp);
             if (partial) apply_view(cl, camPx);
         }

@@ -366,7 +366,8 @@ Image VulkanDevice::make_image(const ImageDesc& desc) {
         if (u.colorAttachment || u.resolveAttachment) usage |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
         if (u.depthStencilAttachment) usage |= VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
         if (u.storageImage) usage |= VK_IMAGE_USAGE_STORAGE_BIT;
-        if (u.shadingRate && features_.shadingRateImage) usage |= VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
+        if (u.shadingRate && features_.shadingRateImage)
+            usage |= VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR;
         ci.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
         if (rec.type == ImageType::Cube) ci.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
         // a colour attachment view is a 2D view of one depth slice of a 3D image (not on every portability device)

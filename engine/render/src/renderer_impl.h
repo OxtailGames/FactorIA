@@ -1151,6 +1151,18 @@ struct Renderer::Impl {
     std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
     bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
     bool warnedStereoHead = false;
+    // Foveation (renderer_foveation.cpp): the rate images of eye 0, eye 1 and both eyes in one pass.
+    struct RateImage {
+        gpu::Image image;
+        gpu::View view;
+        int w = 0, h = 0;       // in texels
+        std::uint64_t key = 0;  // of what was last written into it
+    };
+    std::array<RateImage, 3> rateImages;
+    // The shading rate image of a pass of eye `eye` over an image of width x height (`shared`: of both eyes side by
+    // side), written through `cl` when it changed, so before that list's pass begins. None (id 0) when it is not foveated.
+    gpu::View foveation_view(gpu::CommandList& cl, int eye, bool shared, int width, int height);
+    void free_rate_images();
     struct StereoExposure {  // the first eye's adapted exposure, used by both
         AutoExposure* exposure = nullptr;
         ResourceId ev;

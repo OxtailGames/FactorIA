@@ -1637,7 +1637,8 @@ void VulkanDevice::init_caps() {
                                           rate.minFragmentShadingRateAttachmentTexelSize.height);
         const std::uint32_t hi = std::min(rate.maxFragmentShadingRateAttachmentTexelSize.width,
                                           rate.maxFragmentShadingRateAttachmentTexelSize.height);
-        if (lo > 0 && lo <= hi && (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR)) {
+        if (lo > 0 && lo <= hi &&
+            (r8.optimalTilingFeatures & VK_FORMAT_FEATURE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR)) {
             features_.shadingRateImage = true;
             l.shadingRateTile = int(std::clamp(std::uint32_t(16), lo, hi));
             l.shadingRateMaxSide = rate.maxFragmentSize.width >= 4 && rate.maxFragmentSize.height >= 4 ? 4 : 2;

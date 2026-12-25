@@ -375,6 +375,7 @@ struct RenderStats {
     // A frame of two eyes (set_stereo): "onePass" or "twoPass", and why. Both empty in a flat frame.
     std::string stereoPasses, stereoWhy;
     int stereoSamples = 0;  // the MSAA samples of the eyes' images (0 in a flat frame)
+    int foveation = 0;      // StereoView::foveation as the eyes' passes were shaded with it (0: every pixel)
     // How many times, since the renderer was made, the 3D scene it builds (one per frame, and one per capture_world of an
     // entity's subtree) had more distinct meshes, textures, materials or pipelines than a sort key holds, so its opaque meshes
     // were sorted by the slower comparator instead. The picture is the same; 0 is normal. Unlike the other counters this one is
@@ -477,6 +478,11 @@ struct StereoView {
     StereoPasses passes = StereoPasses::Auto;
     // MSAA of the eyes' images, 1, 2 or 4. Above 1 the post effects that read the depth of the scene are not drawn.
     int samples = 1;
+    // Foveated shading of the eyes' scene passes: 0 off, 1 low, 2 medium, 3 high (docs/XR.md, "Foveation"). Only on a
+    // GPU with a shading rate image (Renderer::foveation_block says why not). `gaze`: where the player looks, a direction
+    // in the head camera's axes; unset, each eye's lens straight ahead.
+    int foveation = 0;
+    std::optional<Vec3> gaze;
 };
 }  // namespace render
 
@@ -596,6 +602,9 @@ public:
     // screen-space items over it). nullptr: back to one picture, as before.
     void set_stereo(const render::StereoView* view);
     bool stereo() const;
+    // "" when this renderer's GPU layer can shade a picture at a coarser rate away from a point (StereoView::foveation);
+    // else why not.
+    std::string foveation_block() const;
     // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
     bool capture_eye(int eye, Image& out, std::string* error = nullptr);
     // The quality layer of the graphics presets (fa/render/graphics_preset.h, docs/UPSCALING_PRESETS.md "Graphics presets"): limits the renderer applies

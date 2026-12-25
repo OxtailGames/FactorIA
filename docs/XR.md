@@ -125,7 +125,8 @@ A headset shows each eye many times a second on a small processor, and a late fr
 |---|---|
 | `msaa` | 1 (default), 2 or 4 samples, as above |
 | `renderScale` | 0.5 to 1.5, default 1: the eyes' images against the size the headset recommends, never above the size it takes. Under 1 saves GPU time |
-| `refreshRate` | 30 to 240 Hz, or 0 (default) for the headset's own. Asked through `XR_FB_display_refresh_rate` |
+| `refreshRate` | 30 to 240 Hz, or `"auto"` (default, also 0) for the headset's own. Asked through `XR_FB_display_refresh_rate` |
+| `foveation` | `off` (default), `low`, `medium`, `high` or `dynamic`: see "Foveation" below |
 | `cpuLevel`, `gpuLevel` | `powerSavings`, `sustainedLow`, `sustainedHigh` or `boost`: a hint of how much clock the game needs, through `XR_EXT_performance_settings` |
 
 For a headset with a phone's processor start with `"msaa": 4, "cpuLevel": "sustainedHigh", "gpuLevel":
@@ -133,6 +134,28 @@ For a headset with a phone's processor start with `"msaa": 4, "cpuLevel": "susta
 proposes this in a warning when `msaa` is not written, and changes nothing by itself. A rate the display has not, or a
 runtime without one of the two extensions, is a warning in the log and `performanceProblem` in `xr.info`; the game goes
 on. The simulated headset keeps its own size and rate.
+
+### Foveation
+
+A headset's lenses blur the edges of each eye's picture, so those pixels need not all be shaded. `"foveation"` shades
+them in blocks: `low` keeps the middle whole and shades the outer part 2 by 1 and 2 by 2; `medium` starts sooner and
+goes to 4 by 4 at the far edge (2 by 2 on a GPU that stops there); `high` sooner still. `dynamic` starts at `low` and
+moves between off and `high` with the GPU's load: coarser while a frame takes more than 85% of the display's period,
+finer again after a while under 60% (where the GPU cannot be timed, coarser at a missed frame).
+
+The way is variable rate shading with a rate image, on **Vulkan** (`VK_KHR_fragment_shading_rate`) and **Direct3D 12**
+(variable rate shading tier 2) GPUs that have it. Direct3D 11, Metal, OpenGL and WebGPU have no way in this engine and
+shade every pixel. A runtime's own foveated images (`XR_FB_foveation`) are not used: the eyes are drawn into images of
+the engine and copied into the runtime's, so that would save nothing. `xr.info` `foveation` says which way is on, at
+what level and, when none is, why; `render.supports` `xrFoveation` says it before a headset is there.
+
+With `"eyeGaze": true` and a headset that follows the eyes, the whole-rate part is where the player looks; otherwise it
+is straight ahead of each lens. It changes only when the look crosses to another tile of the rate image.
+
+Only the passes that shade the eyes' 3D scene are coarser: the sky, meshes, terrain, water, glass and particles.
+Shadow maps, the depth and normal pass, ambient occlusion, reflections, temporal antialiasing and the rest of the post
+effects, the origin's UI panel and the copy into the headset's images are done at every pixel, so no effect that reads
+neighbouring pixels sees the blocks' borders in its own result.
 
 ## Controllers and hands
 
@@ -335,6 +358,7 @@ when a program opens them.
 | `spaces`, `bounds` | the reference spaces and the play area in metres (from a running session, or a runtime with headless sessions) |
 | `refreshRate`, `refreshRates` | from a running session of a runtime that tells them: the display's rate and those it offers, in Hz |
 | `performanceProblem` | what of `refreshRate`, `cpuLevel` and `gpuLevel` the headset did not take, and why |
+| `foveation` | with a session or `xr.simulate`: `setting`, `method` (`shadingRate` or `none`), `level` 0 to 3, `eyeTracked`, `why` |
 | `tested` | that the engine has only met its simulated runtime: not yet verified on a headset |
 | `images` | while a session draws into the headset: `api`, `gpu`, `format`, `width`, `height` of each eye's image and their `count` |
 | `problem` | `message` and `hint`: why a runtime that is installed cannot be used |

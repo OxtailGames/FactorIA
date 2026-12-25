@@ -65,6 +65,17 @@ void Renderer::set_stereo(const render::StereoView* view) {
 
 bool Renderer::stereo() const { return impl_ && impl_->stereoView.has_value(); }
 
+std::string Renderer::foveation_block() const {
+    if (!initialized()) return "the renderer has no graphics";
+    const gpu::Device& device = impl_->gpu.device();
+    if (device.features().shadingRateImage) return {};
+    const std::string backend = device.info().name;
+    if (backend == "vulkan")
+        return "this GPU has no shading rate attachment (VK_KHR_fragment_shading_rate, attachmentFragmentShadingRate)";
+    if (backend == "d3d12") return "this GPU has no shading rate image (D3D12 variable rate shading tier 2)";
+    return "the " + backend + " GPU layer has no variable rate shading (Vulkan and D3D12 have it)";
+}
+
 bool Renderer::capture_eye(int eye, Image& out, std::string* error) {
     if (!initialized() || !impl_->eyesDrawn || eye < 0 || eye > 1) {
         if (error) *error = "there is no eye picture: the last frame was not drawn in two eyes";
@@ -209,6 +220,7 @@ void Renderer::Impl::split_eye(int eye) {
 }
 
 void Renderer::Impl::free_stereo_images() {
+    free_rate_images();
     destroy_target(gpu.device(), stereoWide);
     for (Target& t : eyeImage) destroy_target(gpu.device(), t);
     destroy_target(gpu.device(), mirrorImage);
