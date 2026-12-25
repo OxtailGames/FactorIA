@@ -86,6 +86,7 @@ struct XRSocket {
     Entity captured = kNullEntity;  // the thing `from*` were taken from; another one in `holds` was written
     Entity released =
         kNullEntity;  // just taken out and still inside what carries the socket: they pass until they part
+    float away = 0.0f;  // seconds what another machine places has been shown elsewhere (a session)
 };
 
 enum class XrMechanismKind : std::int32_t { Lever, Wheel, Slider, Door, Button, Dial };

@@ -7,6 +7,11 @@
 namespace fa::xrkit {
 namespace {
 
+// Of a thing another machine places (a session): how far beyond the radius, and for how long, it is shown before the
+// socket forgets it. What it is shown at trails what the socket is on by the round trip.
+constexpr float kAwayReach = 1.0f;     // metres
+constexpr float kAwaySeconds = 0.5f;
+
 std::vector<Entity> sockets_of(const World& world) {
     std::vector<Entity> out = world.entities_with<XRSocket>();
     std::sort(out.begin(), out.end(), [](Entity a, Entity b) { return a.bits() < b.bits(); });
@@ -109,6 +114,21 @@ void step_sockets(Frame& frame) {
                 continue;
             }
             XRSocket& mine = *world.get<XRSocket>(socket);
+            // Another machine says where it is (a session): it is not moved from here, and this socket forgets it
+            // once another player has it or it is shown somewhere else.
+            if (const Networked* n = read.get<Networked>(thing); n && n->remote) {
+                const bool theirs = n->owner > 0 && n->owner != read.net_peer();
+                mine.away = length(read.world_position(thing) - place) > mine.radius + kAwayReach ? mine.away + dt : 0;
+                mine.captured = kNullEntity;  // should it be this machine's again, it comes from where it is then
+                if (theirs || mine.away >= kAwaySeconds) {
+                    empty_socket(world, socket, mine);
+                } else {
+                    for (Entity carrier : carriers_of(read, socket, thing)) frame.ignored.emplace_back(carrier, thing);
+                    show_preview(world, mine.preview, false);
+                }
+                continue;
+            }
+            mine.away = 0;
             if (mine.captured != thing) {  // `holds` was written: it comes from where it is now
                 mine.captured = thing;
                 mine.progress = 0.0f;

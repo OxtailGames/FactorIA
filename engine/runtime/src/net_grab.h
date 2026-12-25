@@ -45,6 +45,7 @@ private:
         bool flying = false;      // a client let go and still says where it is
         std::uint64_t heard = 0;  // the tick of the ask or of the newest pose
         std::uint64_t thrown = 0;
+        DVec3 from;  // where it was let go (absolute), while it flies
         std::uint64_t seq = 0;
         bool posed = false;
         DVec3 position;

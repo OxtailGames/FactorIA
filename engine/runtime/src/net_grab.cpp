@@ -24,6 +24,7 @@ constexpr int kMaxGrips = 8;             // things one client may have at a time
 constexpr double kAsksPerSecond = 20;    // of one client
 constexpr float kMaxSpeed = 50.0f;       // m/s of a pose a client says (the kit throws no harder)
 constexpr float kMaxSpin = 2300.0f;      // deg/s, the same
+constexpr float kThrowSlack = 5.0f;      // metres a flight may be ahead of its time: one for the whole flight
 constexpr float kAtRest = 0.05f;         // m/s below which a thrown thing has stopped
 constexpr float kAtRestSpin = 5.0f;      // deg/s
 constexpr double kAskPatience = 10.0;    // seconds a client waits for an answer
@@ -189,6 +190,10 @@ void NetGrab::server_ask(Peer& peer, std::uint32_t netId, Entity e) {
         return refuse(peer, netId);
     auto it = grips_.find(e.bits());
     if (it != grips_.end() && it->second.peer == peer.id) {  // caught again, its own throw
+        if (it->second.flying && !within_reach(peer.id, {}, e, true)) {  // a hand reaches no further in the air
+            end_grip(it, true);
+            return refuse(peer, netId);
+        }
         it->second.flying = false;
         it->second.heard = s_.tick;
         return;
@@ -271,12 +276,15 @@ bool NetGrab::on_grab(Peer& peer, BitReader& in) {
                           (s_.allow(peer.grabMoves, s_.tick_rate() * kMaxGrips) && (!grip.posed || seq > grip.seq)));
     if (good) {
         const Vec3 local = world.to_local(pose.position);
-        if (flying || grip.flying) {  // no faster than a throw goes
-            const double since = static_cast<double>(std::max<std::uint64_t>(1, s_.tick - grip.heard));
-            const float far_as = kMaxSpeed * static_cast<float>(since / s_.tick_rate()) + 1.0f;
-            good = length(local - world.world_position(e)) <= far_as;
-        } else {
+        const bool caught = kind == kMove && grip.flying && !flying;
+        if (caught || (!flying && !grip.flying)) {
             good = within_reach(peer.id, local, e, false);
+        } else {  // no further from where it was let go than a throw goes in that time
+            const DVec3 from = grip.flying ? grip.from : world.to_absolute(world.world_position(e));
+            const std::uint64_t ticks = grip.flying ? s_.tick - grip.thrown : 0;
+            const float far_as =
+                kMaxSpeed * static_cast<float>(static_cast<double>(ticks) / s_.tick_rate()) + kThrowSlack;
+            good = length(local - world.to_local(from)) <= far_as;
         }
     }
     if (kind == kDrop) {
@@ -285,7 +293,10 @@ bool NetGrab::on_grab(Peer& peer, BitReader& in) {
         return true;
     }
     if (!good) return true;
-    if (flying && !grip.flying) grip.thrown = s_.tick;
+    if (flying && !grip.flying) {
+        grip.thrown = s_.tick;
+        grip.from = world.to_absolute(world.world_position(e));
+    }
     grip.flying = flying;
     grip.heard = s_.tick;
     grip.seq = seq;
@@ -353,7 +364,7 @@ void NetGrab::drop_peer(std::uint32_t peer, bool leaves) {
         Grip& grip = it->second;
         const auto next = std::next(it);
         if (grip.peer == peer) {
-            end_grip(it, !leaves || (grip.before > 0 && grip.before != gone));
+            end_grip(it, !leaves || grip.before != gone);  // the server's (0) is given back to it too
         } else if (leaves && grip.before == gone) {  // it was the leaver's, and another player has it
             grip.before = 0;
             const Networked* n = world.alive(grip.e) ? std::as_const(world).get<Networked>(grip.e) : nullptr;

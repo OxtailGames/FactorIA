@@ -110,15 +110,18 @@ struct Machines {
     std::uint64_t now = 0;  // microseconds; a frame is one step of every engine
     std::unique_ptr<Node> server, client;
 
-    explicit Machines(const std::string& grabbable = "{}", bool traced = false, bool noted = false) {
+    // `more`: further entities of the scene, each after a comma.
+    explicit Machines(const std::string& grabbable = "{}", bool traced = false, bool noted = false,
+                      const std::string& more = "") {
         put("trace.js", kTrace);
         put("freed.js", kFreed);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.nethands",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
         put("main.scene.json", std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
-              {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}]}})",
+              {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}{}]}})",
                                            rig_of("host"), rig_of("guest", traced),
-                                           thing("ball", "[0.2,1,-0.3]", grabbable, noted), thing("rock", "[20,1,0]")));
+                                           thing("ball", "[0.2,1,-0.3]", grabbable, noted), thing("rock", "[20,1,0]"),
+                                           more));
         server = start();
         client = start();
     }
@@ -164,8 +167,8 @@ struct Machines {
 // A replicate session: the client's rig is its own, and both headsets are on with their hands at the ball.
 struct Pair : Machines {
     explicit Pair(const std::string& grabbable = "{}", const ServerOptions& options = {}, bool traced = false,
-                  bool noted = false)
-        : Machines(grabbable, traced, noted) {
+                  bool noted = false, const std::string& more = "")
+        : Machines(grabbable, traced, noted, more) {
         auto [a, b] = make_memory_pair();
         REQUIRE(server->net->host(std::move(a), options));
         REQUIRE(client->net->join(std::move(b)));
@@ -196,6 +199,29 @@ Json match_info(Node& node) {
 }
 
 float apart(const Vec3& a, const Vec3& b) { return length(a - b); }
+
+// A socket of the scene, at where the ball is.
+const char* kHolster = R"(,{"id":"holster","components":{"Transform":{"position":[0.2,1,-0.3]},
+    "XRSocket":{"radius":0.15,"holds":"ball","snapTime":0}}})";
+
+Entity in_holster(Node& node) { return std::as_const(node.world()).get<XRSocket>(node.find("holster"))->holds; }
+
+// A Msg::Grab as a client's own code would write it, or one that does not keep to it. `at`: a pose with it (kind 1).
+void send_grab(Node& node, std::uint8_t kind, std::uint32_t netId, std::uint64_t seq = 0, const Vec3* at = nullptr) {
+    Replication::State& s = ReplicationTestAccess::state(*node.net);
+    BitWriter out;
+    out.u8(static_cast<std::uint8_t>(Msg::Grab));
+    out.varuint(s.client->generation);
+    out.u8(kind);
+    out.varuint(netId);
+    if (kind == 1) {
+        out.varuint(seq);
+        out.flag(true);  // flying
+        for (const float v : {at->x, at->y, at->z}) out.f64(v);
+        for (const float v : {0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}) out.f32(v);
+    }
+    s.send(s.links.front(), s.client->server, out, Delivery::ReliableOrdered, kWorldChannel);
+}
 
 // A way in that nobody arrives through: what the next server opens (players reach it by a pair of their own).
 class Door final : public Transport {
@@ -561,4 +587,102 @@ TEST_CASE("net xr: a host that leaves while a player holds a thing does not leav
     CHECK(holder.held("guestRight") == kNullEntity);
     CHECK(next->owner("ball") == 0);
     CHECK(holder.owner("ball") == 0);
+}
+
+TEST_CASE("net xr: a holster forgets what another player draws from it, and follows the server meanwhile") {
+    Pair game("{}", {}, false, false, kHolster);
+    Node& server = *game.server;
+    Node& client = *game.client;
+    REQUIRE(in_holster(client) == client.find("ball"));
+    server.move("right", kAtBall, 2, 1);
+    REQUIRE(game.until([&] { return server.held("hostRight") == server.find("ball"); }, 60));
+    server.move("right", {2.0f, 1.2f, -0.3f}, 30, 1);
+    game.step(120);
+    CHECK(in_holster(server) == kNullEntity);
+    CHECK(in_holster(client) == kNullEntity);
+    CHECK(apart(client.where("ball"), server.where("ball")) < 0.05f);
+}
+
+TEST_CASE("net xr: what a client puts in a socket is taken out of it by another player") {
+    Pair game("{}", {}, false, false,
+              R"(,{"id":"holster","components":{"Transform":{"position":[0.6,1.2,-0.3]},"XRSocket":{"radius":0.15}}})");
+    Node& server = *game.server;
+    Node& client = *game.client;
+    client.move("right", kAtBall, 2, 1);
+    REQUIRE(game.until([&] { return server.owner("ball") == game.peer(); }, 60));
+    client.move("right", kAside, 30, 1);
+    game.step(60);
+    client.move("right", kAside, 1, 0);
+    REQUIRE(game.until([&] { return in_holster(server) == server.find("ball") && server.owner("ball") == 0; }, 120));
+    client.move("right", {0.2f, 1.0f, -0.3f}, 5, 0);
+    game.step(30);
+    CHECK(in_holster(client) == client.find("ball"));
+
+    server.move("right", kAside, 30, 0);
+    game.step(30);
+    server.move("right", kAside, 1, 1);
+    REQUIRE(game.until([&] { return server.held("hostRight") == server.find("ball"); }, 60));
+    server.move("right", {2.0f, 1.2f, -0.3f}, 30, 1);
+    game.step(120);
+    CHECK(in_holster(client) == kNullEntity);
+    CHECK(apart(client.where("ball"), server.where("ball")) < 0.05f);
+}
+
+TEST_CASE("net xr: a client that asks and moves by turns flies a thing no further than its hand and a throw") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    const std::uint32_t ball = std::as_const(client.world()).get<Networked>(client.find("ball"))->netId;
+    const Vec3 start = server.where("ball");
+    // From here the client's engine stands still: it says only what is written here.
+    const auto frame = [&](int frames) {
+        for (int f = 0; f < frames; ++f) {
+            game.now += 16'667;
+            server.engine.step(1);
+        }
+    };
+
+    // Catches itself again, throws 4 m on from there, and again.
+    send_grab(client, 0, ball);
+    frame(2);
+    REQUIRE(server.owner("ball") == game.peer());
+    float furthest = 0;
+    for (std::uint64_t i = 1; i <= 60; ++i) {
+        const Vec3 to = server.where("ball") + Vec3{4, 0, 0};
+        send_grab(client, 1, ball, i, &to);
+        frame(4);
+        send_grab(client, 0, ball);  // caught, it says, wherever it is
+        frame(4);
+        furthest = std::max(furthest, apart(server.where("ball"), start));
+    }
+    CHECK(furthest < 15.0f);  // the reach (6 m) and one throw's slack: not 4 m more each time
+    CHECK(furthest > 3.0f);   // and it did fly
+
+    // Many poses in one tick, each a little further: the flight is measured from where it was let go, once.
+    frame(200);  // the server takes it back
+    REQUIRE(server.owner("ball") == 0);
+    const Vec3 rock = server.where("ball");
+    server.world().set_world_position(server.find("guest"), rock);
+    send_grab(client, 0, ball);
+    frame(2);
+    REQUIRE(server.owner("ball") == game.peer());
+    for (std::uint64_t i = 1; i <= 40; ++i) {
+        const Vec3 to = rock + Vec3{static_cast<float>(i), 0, 0};
+        send_grab(client, 1, ball, i, &to);
+    }
+    frame(1);
+    CHECK(apart(server.where("ball"), rock) < 7.0f);
+}
+
+TEST_CASE("net xr: what a leaving player only had in hand is the server's again, whatever its onOwnerLeft") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    server.world().get<Networked>(server.find("ball"))->onOwnerLeft = NetOwnerLeft::Despawn;
+    client.move("right", kAtBall, 2, 1);
+    REQUIRE(game.until([&] { return server.owner("ball") == game.peer(); }, 60));
+    client.net->leave("left");
+    game.step(30);
+    REQUIRE(server.world().find_by_id("ball") != kNullEntity);
+    CHECK(server.owner("ball") == 0);
 }
