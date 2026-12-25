@@ -212,3 +212,19 @@ TEST_CASE("command features: the hint of a development command does not offer th
     CHECK(hint.find("full web player") == std::string::npos);
     CHECK(hint.find("Remove the call to game.screenshot") != std::string::npos);
 }
+
+TEST_CASE("command features: an engine starts without an error about a command its player leaves out") {
+    // commands.cpp declares what every command may touch; one that the profile cuts and command_features() does not name
+    // would be reported as missing each time that player starts.
+    TempProject p;
+    for (const FeatureSet& profile : {FeatureSet::full(), FeatureSet::playable()}) {
+        if (kFeaturesFixed && !(profile == player_features())) continue;
+        ProfileScope scope(profile);
+        Engine e;
+        std::string err;
+        REQUIRE_MESSAGE(e.init(headless_config(p), nullptr, &err), err);
+        const Json state = e.state();
+        for (const Json& line : state["recentLogs"])
+            CHECK_MESSAGE(line.value("category", "") != "command", line.dump());
+    }
+}

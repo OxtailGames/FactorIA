@@ -12,6 +12,7 @@
 #include "fa/platform/net/lan.h"
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
+#include "net_call.h"
 
 using namespace fa;
 using namespace fa::net;
@@ -75,12 +76,12 @@ struct Node {
         engine.step(1);
     }
     Json call(const char* command, const Json& args) {
-        auto r = engine.commands().call(command, args);
+        auto r = net_call(engine, command, args);
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         return r.result;
     }
     std::string refused(const char* command, const Json& args) {
-        auto r = engine.commands().call(command, args);
+        auto r = net_call(engine, command, args);
         CHECK_FALSE(r.ok);
         return r.error.dump();
     }

@@ -18,6 +18,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/net_codec.h"
 #include "fa/scene/networked.h"
+#include "net_call.h"
 #include "fa/scene/serialize.h"
 #include "fa/scene/world.h"
 
@@ -35,8 +36,8 @@ const char* kArena = R"({"format":"factoria.scene/1","entities":[
   {"id":"crate","components":{"Transform":{"position":[1,2,0]},"Networked":{}}},
   {"id":"door","components":{"Transform":{"position":[3,0,0]},"Networked":{"relevance":"always"}}},
   {"id":"hero","components":{"Transform":{},"Sprite":{},"Script":{"path":"scripts/hero.js"},
-     "Networked":{"fields":["Transform","Sprite.color","Sprite.texture","Script.score","BoneAttachment.target"],
-                  "relevance":"always"}, "BoneAttachment":{}}},
+     "Networked":{"fields":["Transform","Sprite.color","Sprite.texture","Script.score","Joint2D.connected"],
+                  "relevance":"always"}, "Joint2D":{}}},
   {"id":"ball","components":{"Transform":{"position":[0,50,0]},"Collider2D":{},"RigidBody2D":{"gravityScale":0},
      "Networked":{"relevance":"always"}}}]})";
 
@@ -305,13 +306,13 @@ TEST_CASE("replication: parents and active state follow, and entity references w
     REQUIRE(rig.until([&] { return client.net->joined(); }));
     World& world = rig.server->world();
     const Entity bullet = rig.spawn({1, 1, 0});
-    world.get<BoneAttachment>(rig.server->find("hero"))->target = bullet;
+    world.get<Joint2D>(rig.server->find("hero"))->connected = bullet;
     world.set_parent(rig.server->find("door"), bullet, false);
     world.set_active(rig.server->find("crate"), false);
     rig.step(20);
     const Entity replica = client.replica(rig.id_of(bullet));
     REQUIRE(replica != kNullEntity);
-    CHECK(client.world().get<BoneAttachment>(client.find("hero"))->target == replica);
+    CHECK(client.world().get<Joint2D>(client.find("hero"))->connected == replica);
     CHECK(client.world().parent(client.find("door")) == replica);
     CHECK_FALSE(client.world().get<EntityInfo>(client.find("crate"))->active);
 }
@@ -567,7 +568,7 @@ TEST_CASE("replication: the server's scene change takes the clients along, and a
 TEST_CASE("replication: the net commands host and join over UDP on this machine") {
     Rig rig;
     auto call = [](Node& node, const char* name, const Json& args = Json::object()) {
-        auto r = node.engine.commands().call(name, args);
+        auto r = net_call(node.engine, name, args);
         INFO(name << " " << r.error.dump());
         REQUIRE(r.ok);
         return r.result;
@@ -583,8 +584,8 @@ TEST_CASE("replication: the net commands host and join over UDP on this machine"
     const std::string address = hosted["addresses"][0].get<std::string>();
     CHECK(address.rfind("127.0.0.1:", 0) == 0);
     call(*client, "net.join", Json::object({{"server", address}, {"serverKey", hosted["publicKey"]}}));
-    CHECK_FALSE(client->engine.commands().call("net.join", Json::object({{"server", address}})).ok);
-    CHECK_FALSE(client->engine.commands().call("net.host", Json::object({{"port", 0}})).ok);
+    CHECK_FALSE(net_call(client->engine, "net.join", Json::object({{"server", address}})).ok);
+    CHECK_FALSE(net_call(client->engine, "net.host", Json::object({{"port", 0}})).ok);
     for (int i = 0; i < 200'000 && !client->net->joined(); ++i) {
         rig.server->engine.step(1);
         client->engine.step(1);

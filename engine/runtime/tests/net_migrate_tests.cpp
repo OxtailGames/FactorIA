@@ -20,6 +20,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/networked.h"
 #include "fa/scene/world.h"
+#include "net_call.h"
 #include "script_arena_env.h"
 
 using namespace fa;
@@ -186,7 +187,7 @@ struct Node {
     std::string heard() { return eval("heard.join(', ')").get<std::string>(); }
     bool server() const { return net->role() == SessionRole::Server; }
     Json info() {
-        auto r = engine.commands().call("net.info", Json::object());
+        auto r = net_call(engine, "net.info", Json::object());
         REQUIRE(r.ok);
         return r.result;
     }
@@ -559,7 +560,7 @@ TEST_CASE("net migration: over UDP the next host listens where the one that left
         engines.back()->step(1);
     }
     const auto call = [](Engine& engine, const char* command, const Json& args) {
-        auto r = engine.commands().call(command, args);
+        auto r = net_call(engine, command, args);
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         return r.result;
     };

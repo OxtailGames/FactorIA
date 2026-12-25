@@ -17,6 +17,7 @@
 #include "fa/runtime/engine.h"
 #include "fa/runtime/replication.h"
 #include "fa/scene/networked.h"
+#include "net_call.h"
 
 using namespace fa;
 using namespace fa::net;
@@ -371,7 +372,7 @@ TEST_CASE("net scripts: a narrowed behaviour runs on the server, and the server 
     CHECK(rig.server->eval("world.find('boss').behaviour.started") == true);
     CHECK(a.eval("world.find('boss').behaviour.started") == false);
 
-    auto info = a.engine.commands().call("net.info", Json::object());
+    auto info = net_call(a.engine, "net.info", Json::object());
     REQUIRE(info.ok);
     REQUIRE(info.result.contains("narrowed"));
     CHECK(info.result["narrowed"][0]["script"] == "scripts/boss.js");

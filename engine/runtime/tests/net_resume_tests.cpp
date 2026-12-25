@@ -18,6 +18,7 @@
 #include "fa/scene/components.h"
 #include "fa/scene/networked.h"
 #include "fa/scene/world.h"
+#include "net_call.h"
 #include "script_arena_env.h"
 
 using namespace fa;
@@ -316,7 +317,7 @@ TEST_CASE("net resume: a predicted character stands still while the link is down
         return n;
     };
     const auto predicted = [&] {
-        const auto info = client.engine.commands().call("net.info", Json::object());
+        const auto info = net_call(client.engine, "net.info", Json::object());
         const auto it = info.result.find("prediction");
         return it != info.result.end() ? it->value("entities", 0) : 0;
     };

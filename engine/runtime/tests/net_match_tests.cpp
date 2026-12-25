@@ -22,6 +22,7 @@
 #include "fa/scene/world.h"
 #include "fa/script/script.h"
 #include "fa_test_paths.h"
+#include "net_call.h"
 #include "script_arena_env.h"
 #include "../src/net_internal.h"
 #include "../src/net_match.h"
@@ -161,7 +162,7 @@ struct Node {
     std::string log() { return eval("world.find('rules').behaviour.log").get<std::string>(); }
     void hold(const std::string& action, bool down = true) { engine.input().set_action_override(action, down); }
     Json info() {
-        auto r = engine.commands().call("net.info", Json::object());
+        auto r = net_call(engine, "net.info", Json::object());
         INFO(r.error.dump());
         REQUIRE(r.ok);
         const auto it = r.result.find("match");
@@ -384,7 +385,7 @@ TEST_CASE("net match: a machine with other scripts is refused with the reason") 
         node->engine.step(1);
     }
     CHECK(node->net->role() == SessionRole::Off);
-    auto r = node->engine.commands().call("net.info", Json::object());
+    auto r = net_call(node->engine, "net.info", Json::object());
     REQUIRE(r.ok);
     CHECK(r.result.value("disconnected", "").find("scripts") != std::string::npos);
 }
@@ -556,7 +557,7 @@ Rules.prototype.onStart = function () {
         if (e.message.find("outside the steps") != std::string::npos) ++warnings;
     CHECK(warnings == 1);
     // Leaving gives the machine its own time scale back.
-    REQUIRE(client.engine.commands().call("net.leave", Json::object()).ok);
+    REQUIRE(net_call(client.engine, "net.leave", Json::object()).ok);
     client.engine.step(2);
     CHECK(client.eval("time.scale").get<double>() == doctest::Approx(0.25));
 }
@@ -598,7 +599,7 @@ TEST_CASE("net match: a replay saved inside the project plays back, whatever els
     play(rig, client, 120);
     const std::uint64_t before = project_folder_data_hash(rig.project.dir);
     for (const char* path : {"replays/final.json", "match.json"}) {
-        const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object({{"path", path}}));
+        const auto saved = net_call(rig.server->engine, "net.replay_save", Json::object({{"path", path}}));
         INFO(saved.error.dump());
         REQUIRE(saved.ok);
     }
@@ -606,7 +607,7 @@ TEST_CASE("net match: a replay saved inside the project plays back, whatever els
     rig.project.write("perf.json", "{}");
     rig.project.write("recordings/walk.json", R"({"frames":{},"timing":{}})");
     CHECK(project_folder_data_hash(rig.project.dir) == before);
-    const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+    const auto saved = net_call(rig.server->engine, "net.replay_save", Json::object());
     REQUIRE(saved.ok);
     auto again = rig.start();
     const auto played = again->net->play(saved.result["replay"]["match"]);
@@ -630,7 +631,7 @@ TEST_CASE("net match: a spectator that comes late runs the same match, and the s
         watcher.net->add_listener([&](const NetEvent& e) { joined += e.type == NetEvent::Type::Joined ? 1 : 0; });
         REQUIRE(rig.until([&] { return watcher.info().value("running", false); }));
         CHECK(joined == 1);
-        INFO(watcher.engine.commands().call("net.info", Json::object()).result.dump());
+        INFO(net_call(watcher.engine, "net.info", Json::object()).result.dump());
         play(rig, client, 250);
         REQUIRE(rig.until([&] { return watcher.stat("step") + 20 >= rig.server->stat("step"); }, 600));
         rig.step(60);
@@ -646,7 +647,7 @@ TEST_CASE("net match: a spectator that comes late runs the same match, and the s
         CHECK_FALSE(command.ok);
 
         // The replay: every step that was settled, played by a machine with no session.
-        const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+        const auto saved = net_call(rig.server->engine, "net.replay_save", Json::object());
         INFO(saved.error.dump());
         REQUIRE(saved.ok);
         const Json match = saved.result["replay"]["match"];
@@ -707,7 +708,7 @@ TEST_CASE("net match: a spectator is kept as far behind as was asked, and a repl
     Rig replicated(SessionMode::Replicate);
     Node& viewer = replicated.spectate();
     REQUIRE(replicated.until([&] { return viewer.net->role() == SessionRole::Off; }, 300));
-    const auto info = viewer.engine.commands().call("net.info", Json::object());
+    const auto info = net_call(viewer.engine, "net.info", Json::object());
     CHECK(info.result.value("disconnected", "").find("join it as a player") != std::string::npos);
 }
 
@@ -1051,7 +1052,7 @@ TEST_CASE("net match: a player away longer than the match waits is out, and told
     const int alone = rig.server->stat("step");
     wire.reachable = true;
     REQUIRE(rig.until([&] { return client.net->role() == SessionRole::Off; }, 600));
-    const auto info = client.engine.commands().call("net.info", Json::object());
+    const auto info = net_call(client.engine, "net.info", Json::object());
     CHECK(info.result.value("disconnected", "").find("does not keep a place") != std::string::npos);
     CHECK(rig.server->stat("step") > alone);
 }
@@ -1080,7 +1081,7 @@ TEST_CASE("net match: a machine that only watches writes nothing of the player's
     REQUIRE(rig.until([&] { return rig.running(); }));
     play(rig, client, 90);
     CHECK(seen() == 1);  // a player's machine does write
-    const auto saved = rig.server->engine.commands().call("net.replay_save", Json::object());
+    const auto saved = net_call(rig.server->engine, "net.replay_save", Json::object());
     REQUIRE(saved.ok);
     const Json match = saved.result["replay"]["match"];
     forget();

@@ -308,7 +308,8 @@ TEST_CASE("engine: a second engine does not draw with the graphics of the first"
         CHECK(second.runtime_impl().startupProblems.front().find("graphics = false") != std::string::npos);
         second.step(2);
     }
-    CHECK(first.commands().call("game.screenshot", Json{{"path", "after.png"}}).ok);
+    if (first.commands().has("game.screenshot"))  // a development command: the small player has none
+        CHECK(first.commands().call("game.screenshot", Json{{"path", "after.png"}}).ok);
     first.shutdown();
     Engine third;  // the graphics are free again
     REQUIRE_MESSAGE(third.init(headless_cfg(p), nullptr, &err), err);
