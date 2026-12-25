@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "fa/core/command.h"
+#include "fa/core/det_math.h"
 #include "fa/core/strings.h"
 
 namespace fa {
@@ -193,7 +194,7 @@ real_depth::Frame xr_without_hands(const real_depth::Frame& frame,
     std::shared_ptr<real_depth::Picture> out;
     for (std::size_t view = 0; view < frame.views.size(); ++view) {
         const real_depth::View& v = frame.views[view];
-        const float left = std::tan(v.left), right = std::tan(v.right), up = std::tan(v.up), down = std::tan(v.down);
+        const float left = det::tan(v.left), right = det::tan(v.right), up = det::tan(v.up), down = det::tan(v.down);
         for (std::size_t i = 0; i < side; ++i) {
             const float z = in.meters[view * side + i];
             if (!(z > 0.0f)) continue;
@@ -222,7 +223,7 @@ real_depth::Frame xr_without_hands(const real_depth::Frame& frame,
 
 void RealLightShown::update(const real_light::Estimate& now, bool wanted, double seconds) {
     constexpr double kSeconds = 0.4;  // two thirds of a change are done in this long
-    const float k = static_cast<float>(1.0 - std::exp(-std::clamp(seconds, 0.0, 0.25) / kSeconds));
+    const float k = static_cast<float>(1.0 - det::f64::exp(-std::clamp(seconds, 0.0, 0.25) / kSeconds));
     if (wanted && now.valid) {
         if (weight <= 0.0f) {
             light = now;
