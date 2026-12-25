@@ -166,18 +166,18 @@ struct ListResult : WidgetResult {
 // ---- List ------------------------------------------------------------------------------------------------------------
 
 struct ListProps {
-    Text name;                           // what it is, for the registry and for tools
-    const ListModel* model = nullptr;    // the rows; null: none
-    Selection* selection = nullptr;      // null: the list keeps it
-    bool multiple = true;                // Shift and Cmd/Ctrl select more than one
-    bool renamable = false;              // F2 renames the row of the cursor
-    Text placeholder;                    // shown while there are no rows
+    Text name;                                         // what it is, for the registry and for tools
+    const ListModel* model = nullptr;                  // the rows; null: none
+    Selection* selection = nullptr;                    // null: the list keeps it
+    bool multiple = true;                              // Shift and Cmd/Ctrl select more than one
+    bool renamable = false;                            // F2 renames the row of the cursor
+    Text placeholder;                                  // shown while there are no rows
     std::function<void(Ui&, const RowInfo&)> content;  // what a row holds; else its icon and its text
     std::function<void(Ui&, const RowInfo&)> tail;     // at the right end of a row: small buttons
-    DragSource drag;                     // rows can be dragged
-    DropCheck accept;                    // things can be dropped on it
-    bool dropBetween = true;             // between two rows
-    bool dropInto = false;               // into a row
+    DragSource drag;                                   // rows can be dragged
+    DropCheck accept;                                  // things can be dropped on it
+    bool dropBetween = true;                           // between two rows
+    bool dropInto = false;                             // into a row
     Text tooltip;
     bool enabled = true;
     Text reason;
@@ -232,10 +232,10 @@ public:
 
 // What the user made of the columns; a host saves and gives it back.
 struct TableState {
-    std::vector<std::string> order;       // column keys; the ones not here follow, in the order declared
-    std::map<std::string, float> width;   // the ones resized, logical units
+    std::vector<std::string> order;      // column keys; the ones not here follow, in the order declared
+    std::map<std::string, float> width;  // the ones resized, logical units
     std::set<std::string> hidden;
-    std::string sort;                     // the column the rows are sorted by, "" the model's order
+    std::string sort;  // the column the rows are sorted by, "" the model's order
     bool descending = false;
 };
 
@@ -251,8 +251,8 @@ struct TableProps {
     std::vector<TableColumn> columns;
     TableState* state = nullptr;  // null: the table keeps it
     Selection* selection = nullptr;
-    int frozen = 0;      // the first columns shown, which do not scroll sideways
-    bool cells = false;  // cells are selected, not rows
+    int frozen = 0;                                  // the first columns shown, which do not scroll sideways
+    bool cells = false;                              // cells are selected, not rows
     std::function<void(Ui&, const CellInfo&)> cell;  // what a cell holds; else its text
     bool multiple = true;
     bool renamable = false;

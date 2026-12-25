@@ -84,8 +84,8 @@ std::string row_id(std::string_view prefix, std::string_view key) {
 
 View::View(Ui& ui, std::string_view key, ViewSpec spec, const ListModel* model, ListResult& out)
     : ui_(ui), key_(key), spec_(std::move(spec)), model_(model), out_(out), id_(ui.child_id(key)),
-      viewId_(id_ + "/view"), bodyId_(viewId_ + "/rows"), barId_(viewId_ + "/bar"),
-      mem_(ui.state<ViewState>(id_)), selection_(spec_.selection ? spec_.selection : &mem_.own) {}
+      viewId_(id_ + "/view"), bodyId_(viewId_ + "/rows"), barId_(viewId_ + "/bar"), mem_(ui.state<ViewState>(id_)),
+      selection_(spec_.selection ? spec_.selection : &mem_.own) {}
 
 float View::line_height() const { return ui_.theme().size(Size::Control); }
 float View::body_width() const { return ui_.theme().size(Size::Field); }
@@ -153,8 +153,7 @@ void View::follow() {
     if (mem_.offset > 0.0 && lines_ > 0 && !mem_.anchorKey.empty()) {
         const std::size_t at = line_at(mem_.offset) * cols_;
         if (at >= count_ || model_->key(at) != mem_.anchorKey)
-            if (const auto i = model_->index_of(mem_.anchorKey))
-                mem_.offset = line_top(*i / cols_) + mem_.anchorDelta;
+            if (const auto i = model_->index_of(mem_.anchorKey)) mem_.offset = line_top(*i / cols_) + mem_.anchorDelta;
     }
     if (mem_.placed) {
         const float now = ui_.scroll_offset(bodyId_).y;
@@ -407,8 +406,7 @@ void View::key(const FieldInput& input) {
     const bool none = selection_->cursor.empty();
     const std::size_t last = count_ - 1;
     const std::size_t was = std::min(mem_.cursorRow, last);  // of a cursor whose row went away
-    const std::size_t pitchLines =
-        std::max<std::size_t>(1, std::size_t(view_ / double(lineHeight_ + line_gap())));
+    const std::size_t pitchLines = std::max<std::size_t>(1, std::size_t(view_ / double(lineHeight_ + line_gap())));
     const std::size_t page = (pitchLines > 1 ? pitchLines - 1 : 1) * cols_;
     const auto back = [&](std::size_t step) -> std::size_t {
         if (!cursor) return none ? 0 : was ? was - 1 : 0;
@@ -778,8 +776,8 @@ void View::declare() {
         const float y = at.y - float(mem_.offset);
         if (y + at.h >= 0.0f && y <= float(view_)) {
             Overlay where;
-            where.rect = Rect{body_.x + at.x * scale_, body_.y + std::max(0.0f, y) * scale_, at.w * scale_,
-                              at.h * scale_};
+            where.rect =
+                Rect{body_.x + at.x * scale_, body_.y + std::max(0.0f, y) * scale_, at.w * scale_, at.h * scale_};
             where.side = Side::Center;
             NodeDesc mark;
             mark.kind = "dropMark";
@@ -912,10 +910,10 @@ void declare_list(DataNode& node) {
             items.push_back(std::move(one));
         }
     }
-    const bool same = held.model.items.size() == items.size() &&
-                      std::equal(items.begin(), items.end(), held.model.items.begin(), [](const auto& a, const auto& b) {
-                          return a.key == b.key && a.text == b.text && a.icon == b.icon;
-                      });
+    const bool same =
+        held.model.items.size() == items.size() &&
+        std::equal(items.begin(), items.end(), held.model.items.begin(),
+                   [](const auto& a, const auto& b) { return a.key == b.key && a.text == b.text && a.icon == b.icon; });
     if (!same) {
         held.model.items = std::move(items);
         held.model.changed();
@@ -936,8 +934,7 @@ void declare_list(DataNode& node) {
     props.placeholder = widget::text_value(node.props, "placeholder");
     widget::common_from_data(props, node);
     const auto chosen = [&] {
-        if (!props.multiple)
-            return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
+        if (!props.multiple) return held.selection.keys.empty() ? Json("") : Json(*held.selection.keys.begin());
         Json out = Json::array();
         for (const std::string& key : held.selection.keys) out.push_back(key);
         return out;

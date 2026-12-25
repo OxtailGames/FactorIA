@@ -94,12 +94,12 @@ void titled(Ui& ui, const char* key, const char* title) {
 }  // namespace
 
 void views_page(Ui& ui, std::uint32_t picture) {
-    static const VectorModel layers = named({"Sky", "Mountains", "Trees", "Ground", "Player", "Rain", "Fog"}, Icon::File);
+    static const VectorModel layers =
+        named({"Sky", "Mountains", "Trees", "Ground", "Player", "Rain", "Fog"}, Icon::File);
     static const VectorModel targets = named({"Characters", "Levels", "Effects", "Trash"}, Icon::Folder);
-    static const VectorModel files =
-        named({"hero.png", "jump.wav", "bat.png", "level.json", "slime.png", "a name too long for its tile.png",
-               "tiles.png", "title.ogg"},
-              Icon::File);
+    static const VectorModel files = named({"hero.png", "jump.wav", "bat.png", "level.json", "slime.png",
+                                            "a name too long for its tile.png", "tiles.png", "title.ogg"},
+                                           Icon::File);
     static const VectorModel none;
     static const Scenes scenes;
     static const Assets assets;
@@ -129,22 +129,35 @@ void views_page(Ui& ui, std::uint32_t picture) {
     titled(ui, "a", "List: two selected, one under the pointer, buttons at the end");
     ui.set_preview("views/page/top/a/list/view/rows/Ground", preview::kHot);
     list(ui, "list",
-         {.name = literal_text("Layers"), .model = &layers, .selection = &layersChosen, .tail = eye,
+         {.name = literal_text("Layers"),
+          .model = &layers,
+          .selection = &layersChosen,
+          .tail = eye,
           .layout = sized(220, 200)});
     ui.close();
 
     titled(ui, "b", "Tree");
     tree(ui, "tree",
-         {.name = literal_text("Scene"), .model = &scenes, .selection = &sceneChosen, .open = &open, .startOpen = true,
+         {.name = literal_text("Scene"),
+          .model = &scenes,
+          .selection = &sceneChosen,
+          .open = &open,
+          .startOpen = true,
           .layout = sized(220, 200)});
     ui.close();
 
     titled(ui, "c", "Table: sorted, first column frozen, cells selected");
     table(ui, "table",
-          {.name = literal_text("Assets"), .model = &assets,
-           .columns = {{"name", literal_text("Name"), 120}, {"size", literal_text("Size"), 80},
+          {.name = literal_text("Assets"),
+           .model = &assets,
+           .columns = {{"name", literal_text("Name"), 120},
+                       {"size", literal_text("Size"), 80},
                        {"kind", literal_text("Kind"), 100}},
-           .state = &sorted, .selection = &cellsChosen, .frozen = 1, .cells = true, .layout = sized(300, 200)});
+           .state = &sorted,
+           .selection = &cellsChosen,
+           .frozen = 1,
+           .cells = true,
+           .layout = sized(300, 200)});
     ui.close();
     ui.close();
 
@@ -152,30 +165,45 @@ void views_page(Ui& ui, std::uint32_t picture) {
     titled(ui, "d", "Grid of pictures");
     ui.set_preview("views/page/bottom/d/grid/view/rows/jump.wav", preview::kHot);
     grid(ui, "grid",
-         {.name = literal_text("Files"), .model = &files, .selection = &filesChosen, .tile = 80,
-          .thumbnails = &thumbnails, .layout = sized(420, 340)});
+         {.name = literal_text("Files"),
+          .model = &files,
+          .selection = &filesChosen,
+          .tile = 80,
+          .thumbnails = &thumbnails,
+          .layout = sized(420, 340)});
     ui.close();
 
     titled(ui, "e", "Renaming");
     list(ui, "rename",
-         {.name = literal_text("Names"), .model = &layers, .selection = &renamed, .renamable = true,
+         {.name = literal_text("Names"),
+          .model = &layers,
+          .selection = &renamed,
+          .renamable = true,
           .layout = sized(170, 200)});
     ui.close();
 
     titled(ui, "f", "Dragged into a folder");
     list(ui, "drop",
-         {.name = literal_text("Folders"), .model = &targets, .accept = takes, .dropInto = true,
+         {.name = literal_text("Folders"),
+          .model = &targets,
+          .accept = takes,
+          .dropInto = true,
           .layout = sized(170, 140)});
     ui.close();
 
     ui.open("g", group(Direction::Column, Space::X4));
     label(ui, "empty", {.text = literal_text("Empty, and off"), .dim = true, .font = FontStep::Small});
     list(ui, "none",
-         {.name = literal_text("Nothing"), .model = &none, .placeholder = literal_text("No files yet"),
+         {.name = literal_text("Nothing"),
+          .model = &none,
+          .placeholder = literal_text("No files yet"),
           .layout = sized(170, 60)});
     list(ui, "off",
-         {.name = literal_text("Off"), .model = &targets, .enabled = false,
-          .reason = literal_text("Not while the game runs"), .layout = sized(170, 110)});
+         {.name = literal_text("Off"),
+          .model = &targets,
+          .enabled = false,
+          .reason = literal_text("Not while the game runs"),
+          .layout = sized(170, 110)});
     ui.close();
     ui.close();
     ui.close();

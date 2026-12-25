@@ -48,9 +48,7 @@ int TableModel::compare(std::size_t a, std::size_t b, std::string_view column) c
     const bool left = number_of(x, u), right = number_of(y, v);
     if (left != right) return left ? -1 : 1;
     if (left) return u < v ? -1 : u > v ? 1 : 0;
-    const auto lower = [](char c) {
-        return static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c);
-    };
+    const auto lower = [](char c) { return static_cast<unsigned char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c); };
     for (std::size_t i = 0; i < x.size() && i < y.size(); ++i)
         if (lower(x[i]) != lower(y[i])) return lower(x[i]) < lower(y[i]) ? -1 : 1;
     return x.size() < y.size() ? -1 : x.size() > y.size() ? 1 : 0;
@@ -66,8 +64,8 @@ std::vector<std::string> shown_columns(const TableState& state, const std::vecto
 
 bool set_column_hidden(TableState& state, const std::vector<TableColumn>& columns, const std::string& column,
                        bool hidden) {
-    const bool known = std::any_of(columns.begin(), columns.end(),
-                                   [&](const TableColumn& c) { return c.key == column; });
+    const bool known =
+        std::any_of(columns.begin(), columns.end(), [&](const TableColumn& c) { return c.key == column; });
     if (!known) return false;
     if (!hidden) return state.hidden.erase(column) > 0;
     if (state.hidden.count(column) || shown_columns(state, columns).size() <= 1) return false;
@@ -213,9 +211,8 @@ private:
     }
 
     bool rebuild() {
-        const bool sortable = std::any_of(props_.columns.begin(), props_.columns.end(), [&](const TableColumn& c) {
-            return c.key == state_.sort && c.sortable;
-        });
+        const bool sortable = std::any_of(props_.columns.begin(), props_.columns.end(),
+                                          [&](const TableColumn& c) { return c.key == state_.sort && c.sortable; });
         const std::string by = sortable ? state_.sort : std::string();
         // Another order is not followed: the view stays where it is.
         if (table_.rows.built && (table_.rows.sort != by || table_.rows.descending != state_.descending))
@@ -508,8 +505,8 @@ private:
             case UiKey::Left:
             case UiKey::Right: {
                 const std::size_t c = column_at(selection().column).value_or(0);
-                const std::size_t next = input.key == UiKey::Left ? (c > 0 ? c - 1 : 0)
-                                                                   : std::min(c + 1, shown_.size() - 1);
+                const std::size_t next =
+                    input.key == UiKey::Left ? (c > 0 ? c - 1 : 0) : std::min(c + 1, shown_.size() - 1);
                 selection().column = shown_[next].spec->key;
                 if (!extend) {
                     selection().anchorColumn = selection().column;

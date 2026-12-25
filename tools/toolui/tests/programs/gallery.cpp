@@ -471,8 +471,8 @@ int run(const std::filesystem::path& out) {
             if (!icons.flush(*painter, &error)) return fail("icon atlas", error);
             if (!glyphs.flush(*painter, &error)) return fail("glyph atlas", error);
             list.resolve_pages([&](int page) { return glyphs.view(page); });
-            const std::string name = std::string("toolui_views_") + (theme.dark ? "dark" : "light") + "_" +
-                                     std::to_string(factor) + "x.png";
+            const std::string name =
+                std::string("toolui_views_") + (theme.dark ? "dark" : "light") + "_" + std::to_string(factor) + "x.png";
             if (const int code = save(headless, *painter, list, width, height, out / name)) return code;
         }
     }

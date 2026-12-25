@@ -225,7 +225,7 @@ struct Interaction {
     // A drag that starts here is the nearest ancestor's with `drag` (a row of a list: the list's, which stays declared
     // when the row scrolls out).
     bool dragUp = false;
-    Shortcut shortcut;             // presses the node from the keyboard
+    Shortcut shortcut;  // presses the node from the keyboard
 };
 
 // One key or piece of text that reached a node, in the order it arrived.
@@ -244,10 +244,10 @@ struct Response {
     bool focusGained = false, focusLost = false;
     int clicks = 0;  // times it was pressed: pointer, Enter, Space, its shortcut
     bool doubleClicked = false;
-    bool context = false;    // its context menu was asked for
+    bool context = false;        // its context menu was asked for
     std::uint8_t modifiers = 0;  // mods:: bits held at the press of the last click, context menu or start of a drag
-    bool middle = false;     // the middle button (closing a tab)
-    bool dismissed = false;  // Escape or a press outside: stop declaring it
+    bool middle = false;         // the middle button (closing a tab)
+    bool dismissed = false;      // Escape or a press outside: stop declaring it
     bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
     Vec2 dragTotal;  // logical units from where the press began
     Vec2 dragDelta;  // logical units since the last build

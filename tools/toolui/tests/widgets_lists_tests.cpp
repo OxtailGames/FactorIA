@@ -585,7 +585,10 @@ TEST_CASE("tree: a hundred thousand nodes, three deep") {
     std::size_t declared = 0;
     Stage s([&](Ui& ui) {
         declared = tree(ui, "t",
-                        {.name = literal_text("Many"), .model = &f, .selection = &selection, .startOpen = true,
+                        {.name = literal_text("Many"),
+                         .model = &f,
+                         .selection = &selection,
+                         .startOpen = true,
                          .layout = toolui_test::sized(240, 240)})
                        .declared;
     });
@@ -664,7 +667,8 @@ struct Tabled {
         : stage([this](Ui& ui) {
               TableResult r = table(ui, "t", props);
               laid = laid || r.layoutChanged;
-              if (r.activated || r.renamed || r.dropped || r.changed || r.copied || r.headerContext || !r.remove.empty())
+              if (r.activated || r.renamed || r.dropped || r.changed || r.copied || r.headerContext ||
+                  !r.remove.empty())
                   last = r;
           }) {
         stage.ui.set_clipboard(&clipboard);
@@ -898,9 +902,12 @@ TEST_CASE("table: 100,000 rows declare only the ones seen, sorted too") {
     std::size_t declared = 0;
     Stage s([&](Ui& ui) {
         declared = table(ui, "t",
-                         {.name = literal_text("Big"), .model = &model,
-                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}}, .state = &state,
-                          .selection = &selection, .layout = toolui_test::sized(240, 240)})
+                         {.name = literal_text("Big"),
+                          .model = &model,
+                          .columns = {{"a", literal_text("A"), 100}, {"b", literal_text("B"), 100}},
+                          .state = &state,
+                          .selection = &selection,
+                          .layout = toolui_test::sized(240, 240)})
                        .declared;
     });
     s.frame();
@@ -995,7 +1002,7 @@ TEST_CASE("grid: as many tiles to a line as fit, moved through by the four arrow
     g.press(UiKey::Left);
     g.press(UiKey::Up, mods::kShift);
     CHECK(g.selection.cursor == "k4");
-    CHECK(g.selection.keys.size() == 5);  // k4..k8
+    CHECK(g.selection.keys.size() == 5);               // k4..k8
     toolui_test::click(g.stage, Gridded::tile("k6"));  // on a line in sight
     g.build();
     CHECK(g.selection.keys.size() == 1);
@@ -1222,12 +1229,15 @@ TEST_CASE("drag: the edges of a long list scroll, and a closed node held over op
     Stage s([&](Ui& ui) {
         ui.open("panels", side_by_side());
         list(ui, "l",
-             {.name = literal_text("Long"), .model = &many, .accept = [](const DragData&, const DropPlace&) {
-                  return drop_accept();
-              },
+             {.name = literal_text("Long"),
+              .model = &many,
+              .accept = [](const DragData&, const DropPlace&) { return drop_accept(); },
               .layout = toolui_test::sized(200, 240)});
         tree(ui, "t",
-             {.name = literal_text("Files"), .model = &folders, .selection = &selection, .open = &open,
+             {.name = literal_text("Files"),
+              .model = &folders,
+              .selection = &selection,
+              .open = &open,
               .accept = [](const DragData&, const DropPlace&) { return drop_accept(); },
               .layout = toolui_test::sized(200, 240)});
         ui.close();
@@ -1382,7 +1392,7 @@ void time_view(const char* what, const std::function<ListResult(Ui&)>& declare) 
     CHECK(shown > 500);  // the frames did scroll
     const double frame = between(scrolling) / kFrames;
     MESSAGE(std::string(what) << ", 100,000 rows: first build " << first << " ms, then " << frame << " ms a frame ("
-                 << declared << " rows declared)");
+                              << declared << " rows declared)");
     CHECK(s.ui.errors().empty());
     CHECK(declared > 4);
     CHECK(declared < 80);
@@ -1403,16 +1413,21 @@ TEST_CASE("lists: what a hundred thousand rows cost") {
     });
     time_view("table", [&](Ui& ui) -> ListResult {
         return table(ui, "x",
-                     {.name = literal_text("Ta"), .model = &rows,
-                      .columns = {{"name", literal_text("Name")}, {"size", literal_text("Size")},
-                                  {"kind", literal_text("Kind")}, {"date", literal_text("Date")}}});
+                     {.name = literal_text("Ta"),
+                      .model = &rows,
+                      .columns = {{"name", literal_text("Name")},
+                                  {"size", literal_text("Size")},
+                                  {"kind", literal_text("Kind")},
+                                  {"date", literal_text("Date")}}});
     });
     time_view("grid", [&](Ui& ui) { return grid(ui, "x", {.name = literal_text("G"), .model = &rows}); });
     TableState sorted;
     sorted.sort = "name";
     time_view("table sorted by a column", [&](Ui& ui) -> ListResult {
         return table(ui, "x",
-                     {.name = literal_text("Ta"), .model = &rows, .columns = {{"name", literal_text("Name")}},
+                     {.name = literal_text("Ta"),
+                      .model = &rows,
+                      .columns = {{"name", literal_text("Name")}},
                       .state = &sorted});
     });
     struct Uneven : Counted {

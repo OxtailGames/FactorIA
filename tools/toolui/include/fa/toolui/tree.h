@@ -452,7 +452,7 @@ private:
     void add_error(std::string path, std::string pointer, std::string message, std::string hint);
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
-    void lay_out();       // layout.cpp
+    void lay_out();  // layout.cpp
     // drag.cpp: around a build and at the end of a press.
     void drag_begin();
     void drag_picture();

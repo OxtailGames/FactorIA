@@ -94,8 +94,8 @@ struct InputState {
     Rect caretRect;
 
     // ---- What happened ----------------------------------------------------------------------------------------------
-    std::unordered_map<std::string, Response> pending;   // since the last begin()
-    std::unordered_map<std::string, Response> current;   // what the build in progress reads
+    std::unordered_map<std::string, Response> pending;  // since the last begin()
+    std::unordered_map<std::string, Response> current;  // what the build in progress reads
     // ---- Drag and drop, views of many rows --------------------------------------------------------------------------
     DragState drag;
     std::map<std::string, std::string, std::less<>> reveals;  // view id -> the key to show

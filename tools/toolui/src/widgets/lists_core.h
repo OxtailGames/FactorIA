@@ -13,14 +13,14 @@
 
 namespace fa::toolui::lists {
 
-inline constexpr std::size_t kOverscan = 1;          // lines declared past each end of what is seen
-inline constexpr std::size_t kMaxRowName = 1024;     // bytes of a row's text that are shown
-inline constexpr std::size_t kMaxRowKey = 100;       // a longer key is hashed in the row's id
-inline constexpr std::size_t kMaxFind = 128;         // bytes typed to find a row
-inline constexpr double kFindSeconds = 1.0;          // after this long, typing starts a new search
-inline constexpr double kOpenSeconds = 0.6;          // a closed node held over opens
-inline constexpr float kEdgeSpeed = 480.0f;          // logical units a second while a drag is at an edge
-inline constexpr float kMaxRowHeight = 4096.0f;      // of a mixed row
+inline constexpr std::size_t kOverscan = 1;       // lines declared past each end of what is seen
+inline constexpr std::size_t kMaxRowName = 1024;  // bytes of a row's text that are shown
+inline constexpr std::size_t kMaxRowKey = 100;    // a longer key is hashed in the row's id
+inline constexpr std::size_t kMaxFind = 128;      // bytes typed to find a row
+inline constexpr double kFindSeconds = 1.0;       // after this long, typing starts a new search
+inline constexpr double kOpenSeconds = 0.6;       // a closed node held over opens
+inline constexpr float kEdgeSpeed = 480.0f;       // logical units a second while a drag is at an edge
+inline constexpr float kMaxRowHeight = 4096.0f;   // of a mixed row
 
 // The key of the node of a row, and the id it gets under `prefix`.
 std::string row_node_key(std::string_view key);
@@ -32,7 +32,7 @@ struct Declared {
 
 // Kept by the view's id.
 struct ViewState {
-    Selection own;  // the selection of a view that was given none
+    Selection own;        // the selection of a view that was given none
     double offset = 0.0;  // of the rows, logical units from their top
     float given = 0.0f;   // what the scroll area was told, to see a scroll that came from elsewhere
     bool placed = false;
@@ -84,14 +84,14 @@ protected:
     virtual std::size_t columns(float /*widthPx*/) const { return 1; }
     virtual float line_height() const;  // of lines of one height
     virtual float line_gap() const { return 0.0f; }
-    virtual float body_width() const;                  // what the rows would like to be given
+    virtual float body_width() const;                       // what the rows would like to be given
     virtual std::size_t wanted_lines() const { return 8; }  // and how many lines, at most
-    virtual bool even_lines() const { return false; }  // every line line_height(), whatever the model says
-    virtual bool bar_room() const { return false; }    // the room of the scroll bar is kept while there is none
-    virtual void read_input() {}                       // its own input, before the shared one
+    virtual bool even_lines() const { return false; }       // every line line_height(), whatever the model says
+    virtual bool bar_room() const { return false; }         // the room of the scroll bar is kept while there is none
+    virtual void read_input() {}                            // its own input, before the shared one
     virtual bool key_input(const FieldInput&) { return false; }
     virtual void row_input(std::size_t /*row*/, const Declared&) {}
-    virtual bool refresh() { return false; }           // the model is another after the input
+    virtual bool refresh() { return false; }  // the model is another after the input
     virtual void declare_row(std::size_t row, const std::string& nodeKey);
     virtual std::optional<std::size_t> item_at(double x, double y) const;  // logical, from the top left of the rows
     virtual DropPlace place_at(double x, double y) const;
@@ -145,7 +145,7 @@ protected:
     std::string id_, viewId_, bodyId_, barId_;
     ViewState& mem_;
     float scale_ = 1.0f;
-    Rect body_;  // where the rows were, pixels
+    Rect body_;          // where the rows were, pixels
     double view_ = 0.0;  // the height seen, logical
     bool measured_ = false;
     float lineHeight_ = 24.0f;
