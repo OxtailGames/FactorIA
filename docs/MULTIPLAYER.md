@@ -175,6 +175,7 @@ the server does with `if (!net.isServer) return;`.
 | `game.on("netDisconnected", ({ reason }))` | a client | the session ended without `net.leave` |
 | `game.on("netReconnecting", ({ peer }))`, `netReconnected` | the server and that client | [When somebody drops](#when-somebody-drops) |
 | `game.on("netRoom", ({ code }))` | the server | its relay room has a code |
+| `game.on("netHost", ({ peer, wasLocal }))` | the new host and its clients | another player is the server now ([host migration](#host-migration)) |
 | method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart`, when it has run |
 | method `onOwnerChanged(peer)` | server and clients | this entity's owner changed |
 | method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values) |
@@ -492,7 +493,61 @@ back. What it owned stays its own until it is given up; then
 The client shows a secret it was given when it joined. Without `serverKey` it shows it to whoever answers at that
 address.
 
-**The host** is not replaced: when the server leaves or dies, the session ends on every client (`netDisconnected`).
+**The host.** Without host migration (the default), when the server leaves or dies the session ends on every client
+(`netDisconnected`).
+
+## Host migration
+
+With `"network": {"migration": "known"}` (or `net.host({ migration: "known" })`), another player takes the server's
+place when it leaves or dies, and the others follow it. Only in `replicate` mode: a match of
+[inputs](#games-that-run-the-same-on-every-machine) refuses it.
+
+```js
+game.on("netReconnecting", () => hud.show("The host left..."));
+game.on("netHost", ({ peer, wasLocal }) => {      // peer: who is the server now
+  hud.hide();
+  if (wasLocal) restartTheRoundClock();           // this machine is the server: rebuild what is not replicated
+});
+// The server ends the session for everybody instead of handing it over:
+net.leave({ end: true });
+```
+
+| `migration` | What the next host knows | Cost |
+|---|---|---|
+| `"off"` (default) | the session ends with its server | none |
+| `"known"` | what it was told: entities outside its interest are as its scene has them, spawned ones are gone | a few hundred bytes when the list of heirs or of players changes |
+| `"full"` | everything: the first heir is sent every entity, wherever it is | that player's bandwidth and memory grow with the world |
+
+**Who.** The server keeps the list of who comes next: the lowest measured delay first, then the lowest number, at most
+8, and sends it to everybody when it changes. Nobody votes, so everybody who holds the same list agrees. On the list are
+players that joined and can be a server: not spectators, not browsers except through a relay, not somebody connected
+with `reconnectSeconds` 0. `net.info` shows it (`migration.heirs`).
+
+**What happens.** The first on the list becomes the server with the world it has: network ids, peer numbers, owners and
+teams stay, `net.localPeer` of the new host is the number it had, behaviours with `static runsOn = "server"` start
+there, and `net.isServer` turns true. The others show `netReconnecting` and join it as a reconnection: they load the
+server's scene again, keep their number and their entities, and get `netHost`. The place of each of them is kept for at
+least 30 s; the old host's entities follow `Networked.onOwnerLeft`. If the first cannot, the next one takes its turn.
+
+**What is lost.** What only the old server knew: state that is not in `Networked` components (your script variables:
+keep it in components, or rebuild it in `netHost`), reliable calls waiting for a player that was away, and, with
+`"known"`, what was outside the new host's interest. The new host stops predicting its own characters. A LAN
+advertisement is not carried over.
+
+**The way to it.** Through a [relay](NETWORKING_REALTIME.md#through-a-relay) the room and its code stay: the relay gives
+the room only to a player the host named, about 8 s after the host is gone (at once when it left), and new players join
+by the same code. Players that had reached a server with a room by its address are dropped. With direct connections the
+next host listens on the port the old one used, at the address the old server saw it at: that works on a LAN or with
+open ports, not behind a router that forwards to one machine only. A client first tries the old server again for 6 s,
+then each heir for 6 s.
+
+**Trust and privacy.** Whoever takes over is the server: a hostile successor can do what a hostile host can, and nothing
+more. It is sent, with the list, only hashes of the others' reconnection tokens: they let it recognise them, not pose as
+them. With direct connections **every player is told the addresses and public keys of the heirs**, and with `"full"`
+the first heir receives every entity, also those only their owner or team may see: leave migration off where that
+matters. Two lists can differ for a moment (a change in flight when the host dies): through a relay the newest one
+decides; with direct connections two groups could go on apart, and a player whose own network failed may end up hosting
+alone.
 
 ## Games that run the same on every machine
 
@@ -701,7 +756,7 @@ default fields of an entity take 10.7 bytes in this encoding and the entity as J
 - Replays record inputs, not what arrives from the network: a replay of a client does not reproduce a session.
 - A session cannot follow a world that goes back: rewinding and the snapshots are refused while one runs (a rollback
   match takes its own steps back, which is not `game.restore`).
-- No host migration: a session ends with its server.
+- Without [host migration](#host-migration) a session ends with its server; with it, only in `replicate` mode.
 - A client cannot change the scene; `scene.load` there is an error that says so.
 - At most 65 536 replicated entities a client; a spawned entity tree travels as at most 64 KB of JSON.
 - At most 4096 different lists of fields and precisions in a session: past that, an entity's fields do not travel and the

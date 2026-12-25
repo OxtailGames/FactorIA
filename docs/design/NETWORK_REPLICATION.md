@@ -16,6 +16,7 @@ it: [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md).
 | `engine/runtime/src/net_{input,history,predict,hits}.cpp` | peers' input, prediction, judging hits ([NETWORK_PREDICTION.md](NETWORK_PREDICTION.md)) |
 | `engine/runtime/src/net_{match,match_feed,desync,sync_test}.cpp` | rollback and lockstep, spectators, desyncs ([NETWORK_MATCH.md](NETWORK_MATCH.md)) |
 | `engine/runtime/src/net_resume.cpp` | the place kept for a lost connection, and coming back |
+| `engine/runtime/src/net_migrate.cpp` | who takes the server's place, and taking it |
 | `engine/runtime/src/net_discovery.cpp` | relay rooms and LAN discovery as ways into a session |
 | `engine/runtime/src/net_lobby.cpp` | the engine's side of lobbies, and the session a lobby starts |
 | `engine/services/src/lobby.cpp` | the lobby server (`fa::lobby::Book`), run by a relay and by the fake platform |
@@ -61,8 +62,8 @@ channel 1 the state.
 
 | Message | From | Delivery | Content |
 |---|---|---|---|
-| `Hello` | client | reliable | magic, protocol, game version, component hashes; when coming back, the peer number, its secret and the newest reliable call it has had |
-| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON, seconds a lost place is kept and the secret to take it back |
+| `Hello` | client | reliable | magic, protocol, game version, component hashes; when coming back, the peer number, its secret and the newest reliable call it has had; whether it could be a host, and its public key |
+| `Welcome` | server | reliable | peer id, generation, scene, roster hash, fixed step, whether the world came from JSON, seconds a lost place is kept and the secret to take it back; the peer number of the host |
 | `Reject` | server | reliable | why, signatures of up to 8 components |
 | `Ready` | client | reliable | generation, roster hash |
 | `World` | server | reliable | sequence, tick, operations: `Layout`, `Spawn`, `Update`, `Despawn`, `Detach`, `Gone` |
@@ -75,6 +76,7 @@ channel 1 the state.
 | `Input` | client | unreliable | every step: hash of the action names, the unacknowledged frames of input |
 | `InputAck` | server | unreliable | the input used, how many wait, every value of the peer's predicted entities |
 | `SpawnKeys` | server | reliable | which entities about to be spawned the client has already made |
+| `Heirs` | server | reliable | who takes its place, and for them what it takes ([host migration](#host-migration)) |
 
 `generation` counts the server's scene loads, so an answer about a scene that is gone is ignored. A `Spawn` names its
 entity in one of five ways: an entry of the roster, a stable id (streamed), a part of a spawned tree (root and position),
@@ -135,9 +137,32 @@ would carry the same messages (`lobby.send` in, the event `lobby` out). Decision
 - A server that answers `noHello` has forgotten the client (the fake platform after a reset): the client takes the
   connection as lost. Commands that wait (`net.lobby.*`, `net.discover`) keep serving the open session.
 
-**Host migration is not done**: the session ends with its server. It needs a succession order the server gives, the relay
-to hand the room over to that successor only, and a client's replication state turned into a server's (spawn sources
-included).
+## Host migration
+
+`net_migrate.cpp`; the user's side is in [MULTIPLAYER.md](../MULTIPLAYER.md#host-migration). Replicate mode only.
+
+- **The order is data, not an election.** The server evaluates the candidates a few times a second (round trip in steps
+  of 6 ticks, then peer id), reorders at most once a second, and sends `Heirs` reliably when the bytes change: a list
+  number, the mode, up to 8 heirs (peer; with direct connections address and public key) and, to the heirs only, the
+  *estate*: next peer and network id numbers, the server's options, and per player its number, team and the hash of its
+  reconnection token.
+- **The relay** learns the list from the connection that holds the room (its own `Heirs` message: member ids), never
+  from a client. A room whose host is silent for 8 s, or left, goes to a `Create` of the same code by the first member
+  listed; each next one 4 s later. It waits 60 s for one, and an older list number changes nothing. The old host that
+  wakes up after somebody took over is told so and ends its session.
+- **Taking over** (`take_over`): the client's remotes become the server's entities with their ids, kinds and layout
+  numbers; entities it had hidden come back; networked entities it was never told of get new ids; everybody else gets
+  an *away* place, the same one a reconnection uses, so the others resync by that road and no second protocol exists.
+  `Welcome` names the peer number of the host, which is how a client knows it changed (`netHost`).
+- **Telling a dead host from a dead line.** A client treats a timeout, or a server that closed without ending the
+  session, as the host being gone; a polite `net.leave` says so, `end: true` does not. With direct connections the
+  client retries the old server first, so a short cut of its own line ends in a plain reconnection.
+- **Threat model.** A successor is trusted as a host is. The estate gives it no secret of another player (token hashes).
+  A client cannot name itself: the list comes from the host, and the relay checks it. What migration discloses is in
+  the user's page.
+- **Not covered.** Rollback and lockstep matches (every machine has everything; `NetMatch::handover()` says what a new
+  host would need); a direct session across routers that forward to one machine only; a partition with direct
+  connections, which can leave two servers.
 
 ## Baselines and loss
 

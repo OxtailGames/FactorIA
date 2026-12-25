@@ -199,7 +199,9 @@ tool of the engine: no game ships with it.
 - Limits, all adjustable: 100 rooms, 16 players per room (at most 32), 8 hosts and clients per address, 1 MiB/s passed on
   per room (one client gets half of it while others send), 30 attempts per minute from one address, an IPv6 one counted
   by its /64, a link-local one whole (so that codes cannot be guessed by trying; a player coming back to their own place is not counted), 30 s of
-  silence before a peer leaves. A WebSocket connection in no room for 15 s is closed. A room ends when its host leaves.
+  silence before a peer leaves. A WebSocket connection in no room for 15 s is closed. A room ends when its host leaves,
+  unless the game uses [host migration](MULTIPLAYER.md#host-migration): then it waits up to a minute for one of the
+  players the host named.
 
 - `--lobbies` (command: `lobbies`) also runs [lobbies](MULTIPLAYER.md#lobbies-and-matchmaking) on the same two
   ports, at most `--max-lobbies` (1000) of them. A game names the relay in `"network": {"relay": "host:port"}`; for that
