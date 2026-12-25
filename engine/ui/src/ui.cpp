@@ -679,7 +679,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
 
     if (in.action_pressed("ui_submit") && focus_) {
         const UiKind kind = ui_kind(w, focus_);
-        if (kind == UiKind::Button) {
+        if (kind == UiKind::Button && keyboard_keeps_focus(w, focus_)) {
+            submitKey_ = focus_;  // held, it shows accents or repeats like under a pointer
+            in.consume_action("ui_submit");
+        } else if (kind == UiKind::Button) {
             emit(w, "ui.click", focus_);
             in.consume_action("ui_submit");  // handled: a script that reads the same key later does not act on it too
         } else if (kind == UiKind::Toggle) {
@@ -697,6 +700,10 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
                 in.consume_action("ui_submit");
             }
         }
+    }
+    if (submitKey_ && (submitKey_ != focus_ || !in.action_down("ui_submit"))) {
+        if (submitKey_ == focus_) emit(w, "ui.click", focus_);  // moved away while held: nothing is typed
+        submitKey_ = kNullEntity;
     }
     const bool navCancel = in.action_pressed("ui_cancel");
     if (navCancel && !drag_.active) emit(w, "ui.cancel", focus_);   // while dragging, cancel ends the drag instead
@@ -887,7 +894,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
         UiControl* c = control_of(w, it.e);
         c->focused = it.e == focus_;
         c->hovered = it.e == hover_ || canvas_hovered(it.e);
-        c->pressed = it.e == press_ || canvas_held(it.e);
+        c->pressed = it.e == press_ || it.e == submitKey_ || canvas_held(it.e);
         if (TextField* tf = w.get<TextField>(it.e)) {
             tf->caret = it.e == focus_ && std::fmod(clock_ - caretStart_, 1.0f) < 0.5f;
             tf->clamp_indices();

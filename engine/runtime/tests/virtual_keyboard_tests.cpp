@@ -331,6 +331,44 @@ TEST_CASE("virtual keyboard: the device's own keyboard comes up where no keyboar
     }
 }
 
+TEST_CASE("virtual keyboard: a pad holds A on a key for its accents, and Backspace repeats") {
+    Flat flat("gamepad", "es", true);
+    flat.start();
+    flat.pad("A");
+    REQUIRE(the_keyboard(flat.world()) != kNullEntity);
+    const auto hold = [&](const std::string& token, int frames) {
+        const Entity key = key_named(flat.world(), token);
+        REQUIRE(key != kNullEntity);
+        flat.engine.ui()->set_focus(flat.world(), key);
+        flat.call("game.input", R"({"gamepad":{"buttons":{"A":true}}})");
+        flat.frames(frames);
+    };
+    const auto release = [&] {
+        flat.call("game.input", R"({"gamepad":{"buttons":{"A":false}}})");
+        flat.frames(2);
+    };
+    hold("a", 2);
+    CHECK(flat.text().empty());  // typed when let go, as under a pointer
+    CHECK(flat.world().get<Button>(key_named(flat.world(), "a"))->pressed);
+    release();
+    CHECK(flat.text() == "a");
+    hold("a", 40);
+    CHECK(key_named(flat.world(), "á") != kNullEntity);
+    release();
+    CHECK(flat.text() == "a");  // the hold showed the accents instead
+    hold("á", 2);
+    release();
+    CHECK(flat.text() == "aá");
+    hold("{backspace}", 60);
+    CHECK(flat.text().empty());  // repeats while held
+    release();
+    // Moving on while A is down types nothing.
+    hold("q", 2);
+    flat.pad("DpadRight");
+    release();
+    CHECK(flat.text().empty());
+}
+
 TEST_CASE("virtual keyboard: a project adds a layout, a bad one falls back, and \"off\" opens none") {
     {
         Flat flat("always", "codes");

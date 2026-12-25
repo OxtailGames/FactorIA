@@ -494,6 +494,7 @@ private:
     Entity kbFocus_;    // the TextField the keyboard was last opened (or closed) for
     Entity kbPressed_;  // the TextField held down at the last update
     std::vector<KeyHold> kbHolds_;
+    Entity submitKey_;  // a key of a keyboard that ui_submit (a pad's A, Enter) holds down: it types on release
 
     // What a canvas pointer is doing, kept from one update() to the next.
     struct CanvasState {
