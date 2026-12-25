@@ -326,6 +326,7 @@ int Editor::run() {
         }
     d.vsync = !autotest_;
     d.highDpi = true;
+    probe_ = FrameProbe::from_env();
     d.init = [this] { on_init(); };
     d.frame = [this](double dt) { on_frame(dt); };
     d.cleanup = [this] { on_cleanup(); };
@@ -1442,6 +1443,7 @@ void Editor::save_focused_document() {
 }
 
 void Editor::on_frame(double dt) {
+    if (probe_) probe_->begin_frame();
     // Everything the UI thread does in a frame (the panels, the share tick, the commands it runs for the AI and MCP) waits at most
     // 0.3 s for a feedback lock another program holds; the caller shows "busy, try again" and the next tick retries.
     const ShareWaitCap uiWait(ui_lock_wait_sec());
@@ -1549,6 +1551,7 @@ void Editor::on_frame(double dt) {
     // After the commit, before this callback returns: window screenshots read the frame just drawn (ui::read_backbuffer).
     bool wantShot = false;
     if (autotest_) autotest_post_frame(wantShot);
+    if (probe_) probe_->end_frame();
 }
 
 // ------------------------------------------------------------------------------------------

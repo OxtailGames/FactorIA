@@ -15,6 +15,7 @@
 #include "d3d11_present.h"
 #include "fa/platform/app.h"
 #include "fa/platform/loop_waker.h"
+#include "sokol_app.h"
 #include "sokol_window.h"
 
 namespace fa {
@@ -121,5 +122,7 @@ void app_note_event() {
 bool app_draws_on_demand() { return frame_loop::g_on.load(); }
 
 std::uint64_t app_skipped_turns() { return frame_loop::g_loop.skipped; }
+
+bool app_window_hidden() { return sapp_isvalid() && fa_sapp_window_hidden(); }
 
 }  // namespace fa

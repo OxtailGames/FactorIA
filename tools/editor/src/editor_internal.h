@@ -68,6 +68,7 @@
 #include "ai_asset_approval.h"
 #include "ai_memory_model.h"
 #include "cell_edit.h"
+#include "frame_probe.h"
 #include "ai_chat.h"
 #include "ai_runs.h"
 #include "ai_usage.h"
@@ -2548,6 +2549,7 @@ public:
     void feedback_apply_retrospective();  // every frame: takes the answer of the thread, if there is one
 
     // AI
+    std::unique_ptr<FrameProbe> probe_;  // FA_EDITOR_PROBE (scripts/editor-baseline)
     MainThreadQueue queue_;
     std::mutex aiMu_;
     ai::AiConfig aiConfig_;

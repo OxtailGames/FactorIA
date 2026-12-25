@@ -109,6 +109,8 @@ void app_note_event();
 bool app_draws_on_demand();
 // Turns of the loop that ran no frame since the app started (it slept, or waited for a hidden window's next frame).
 std::uint64_t app_skipped_turns();
+// The window is minimised, or (macOS) wholly covered. false without a window, on mobile and on the web.
+bool app_window_hidden();
 
 // Desktop: blocks until the window closes, returns desc.exit_code(). On macOS sapp_run() never returns (Cocoa ends the
 // process after cleanup), so run_app exits the process with that code there: code after run_app does not run.

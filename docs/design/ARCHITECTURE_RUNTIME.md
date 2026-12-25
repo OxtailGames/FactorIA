@@ -226,6 +226,27 @@ request is `(method, args)` and gets one answer, a result or `{code, message, hi
   every connection without events; reconnects with backoff run in `factoria.js` on the engine clock.
 Docs: [PLATFORM.md](../PLATFORM.md), [NETWORKING.md](../NETWORKING.md), [ANALYTICS.md](../ANALYTICS.md).
 
+## Draw on demand (tools)
+A game runs a frame on every refresh of the display. A tool (the editor) sets `AppDesc::needs_frame` and runs one only
+when something asks: the answer (`FrameRequest`: always, work waiting, something moving, a deadline) goes with the
+events and wakes into `FramePacer` (`fa/platform/frame_pacer.h`, pure, tested with a fake clock). After an event frames
+go on for 4 frames and 0.75 s; a hidden window gets at most one frame each 0.25 s unless work waits. `app_wake()` (any
+thread) signals `LoopWaker` once until the loop takes it, so a thousand wakes are one frame. With `needs_frame` empty
+nothing of this runs: `frame_loop::begin_turn` returns at once and a game's loop is as before.
+
+What skipping a frame means per backend (`frame_loop.cpp`, hooks in `sokol_impl*`):
+
+| Window | What a turn without a frame does | What stays on screen | Cost while idle |
+|---|---|---|---|
+| macOS, Metal | pauses sokol_app's display link (the 60 Hz timer of a covered window); an event, a wake or a timer resumes it, a wake runs a frame at once | the last drawable of the `CAMetalLayer` (none is acquired) | no callback at all |
+| Windows, D3D11 | sleeps inside the frame callback (`MsgWaitForMultipleObjectsEx`); not inside the modal move/size loop | the flip-model swapchain's last buffer (no `Present`) | one wake per deadline |
+| Linux, GLX | holds back sokol_app's `glXSwapBuffers` and sleeps in `poll` on the X connection and the wake pipe; `Expose` is taken as an event | the front buffer | one wake per deadline |
+| Windows D3D12, Vulkan (a GPU device that claimed the window) | as the platform above: the device presents from the frame, which does not run | its last presented image | as above |
+| Linux EGL, macOS OpenGL, Android, iOS, web | not supported: a frame every time (`app_draws_on_demand()` is false) | | as before |
+
+The dt of the frame after a sleep is the real time since the last frame, clamped to 0.25 like every dt: a tool that
+keeps a clock of its own reads one. Numbers of the editor before and after: [TOOLUI_BASELINE.md](TOOLUI_BASELINE.md).
+
 ## Secret store
 `fa/platform/secret_store.h` keeps per-app keys and monotonic counters in the operating system's store, for what a game must
 not be able to forge or roll back from its own files: a save key that mixes in a secret the save folder does not hold, and a
