@@ -1102,4 +1102,75 @@ void fa_sapp_web_route_events(void) {
 }
 #endif  // __EMSCRIPTEN__
 
+// ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
+bool fa_sapp_loop_can_sleep(void) {
+#if defined(_SAPP_WIN32) && !defined(_SAPP_ANY_GL)
+    return true;  // D3D11: sokol_app presents nothing, the presenter does it after the game's frame
+#elif defined(_SAPP_LINUX) && defined(_SAPP_GLX)
+    return true;
+#else
+    return false;  // Android, the web, and a window sokol_app swaps after every callback with no way to hold it (EGL)
+#endif
+}
+
+bool fa_sapp_window_hidden(void) {
+#if defined(_SAPP_WIN32)
+    return _sapp.win32.hwnd && IsIconic(_sapp.win32.hwnd);
+#elif defined(_SAPP_LINUX)
+    XWindowAttributes attributes;
+    if (!_sapp.x11.display || !XGetWindowAttributes(_sapp.x11.display, _sapp.x11.window, &attributes)) return false;
+    return attributes.map_state != IsViewable;  // iconified windows are unmapped
+#else
+    return false;
+#endif
+}
+
+int fa_sapp_display_fd(void) {
+#if defined(_SAPP_LINUX)
+    return _sapp.x11.display ? ConnectionNumber(_sapp.x11.display) : -1;
+#else
+    return -1;
+#endif
+}
+
+bool fa_sapp_input_pending(void) {
+#if defined(_SAPP_LINUX)
+    return _sapp.x11.display && XPending(_sapp.x11.display) > 0;  // XPending also sends what is still buffered
+#else
+    return false;
+#endif
+}
+
+bool fa_sapp_take_expose(void) {
+    bool exposed = false;
+#if defined(_SAPP_LINUX)
+    XEvent event;
+    while (_sapp.x11.display && XCheckTypedWindowEvent(_sapp.x11.display, _sapp.x11.window, Expose, &event))
+        exposed = true;
+#endif
+    return exposed;
+}
+
+#if defined(_SAPP_GLX)
+static PFNGLXSWAPBUFFERSPROC fa_loop_swap;  // sokol_app's swap while a turn without a frame holds it back
+#endif
+
+void fa_sapp_loop_hold_present(bool held) {
+#if defined(_SAPP_GLX)
+    if (held && !fa_loop_swap && fa_gl_surface.state == 0) {  // (a GPU device's window has no swap to hold)
+        fa_loop_swap = _sapp.glx.SwapBuffers;
+        _sapp.glx.SwapBuffers = fa_glx_no_swap;
+    } else if (!held && fa_loop_swap) {
+        _sapp.glx.SwapBuffers = fa_loop_swap;
+        fa_loop_swap = 0;
+    }
+#else
+    (void)held;
+#endif
+}
+
+void fa_sapp_loop_pause(double seconds) { (void)seconds; }  // macOS only (sokol_impl_apple.m)
+void fa_sapp_loop_resume(void) {}
+void fa_sapp_loop_kick(bool (*frame_wanted)(void)) { (void)frame_wanted; }
+
 #endif  // !__APPLE__

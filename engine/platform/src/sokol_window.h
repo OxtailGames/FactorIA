@@ -139,6 +139,26 @@ bool fa_sapp_edr(fa_sapp_edr_screen* out);
 // losing it). app.cpp calls it once, when the app starts.
 void fa_sapp_web_route_events(void);
 
+// ---- Draw on demand (frame_loop.cpp) --------------------------------------------------------------------------------
+// The loop can run a turn without a frame and without presenting one: Windows (D3D11, sokol_app presents nothing there),
+// macOS (Metal), Linux with sokol_app's GLX window. false everywhere else.
+bool fa_sapp_loop_can_sleep(void);
+// The window is minimised, or (macOS) wholly covered.
+bool fa_sapp_window_hidden(void);
+// Linux: the descriptor of the X connection (-1 elsewhere), whether Xlib holds events it has read and not handed out, and
+// whether an Expose came (sokol_app drops it).
+int fa_sapp_display_fd(void);
+bool fa_sapp_input_pending(void);
+bool fa_sapp_take_expose(void);
+// Linux: while held, the swap sokol_app does after its frame callback does nothing.
+void fa_sapp_loop_hold_present(bool held);
+// macOS: stops what calls the frame callback (the display link, or the timer of a covered window), for at most `seconds`
+// (< 0: until resume), and starts it again. kick: any thread; on the main thread soon after, when `frame_wanted` still
+// says so, resumes and runs a frame at once.
+void fa_sapp_loop_pause(double seconds);
+void fa_sapp_loop_resume(void);
+void fa_sapp_loop_kick(bool (*frame_wanted)(void));
+
 #ifdef __cplusplus
 }
 #endif

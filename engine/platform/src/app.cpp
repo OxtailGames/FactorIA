@@ -39,6 +39,7 @@
 #include "ime_android.h"
 #endif
 #include "d3d11_present.h"
+#include "frame_loop.h"
 #include "sokol_window.h"
 #include "sokol_gfx.h"
 #include "sokol_glue.h"
@@ -250,6 +251,7 @@ void on_init() {
     android_end_attach();  // from here on a destroyed activity runs the game's end on this thread (activity_end_android.cpp)
 #endif
     if (g.desc.init) g.desc.init();
+    frame_loop::start(g.desc.needs_frame, g.desc.pacing);
 }
 
 #if defined(__ANDROID__)
@@ -303,7 +305,9 @@ void on_frame() {
     g.lastWasXr = false;
     g.lastFrameMs = now;
 #endif
+    if (!frame_loop::begin_turn(dt)) return;  // draw on demand: nothing wanted a frame
     run_frame(dt);
+    frame_loop::end_frame();
 }
 
 #if defined(FA_WEB_XR)
@@ -342,6 +346,7 @@ std::string restore_gl_surface() {
 #endif
 
 void on_cleanup() {
+    frame_loop::stop();
 #if defined(__APPLE__) && !TARGET_OS_IPHONE
     g.watchdog.reset();
 #endif
@@ -382,6 +387,7 @@ void on_cleanup() {
 }
 
 void on_event(const sapp_event* e) {
+    app_note_event();  // draw on demand: frames run again
     Input* in = g.desc.input;
     switch (e->type) {
         case SAPP_EVENTTYPE_KEY_DOWN:
@@ -786,6 +792,7 @@ void app_request_quit() {
 #else
     g.quitFromApp = true;
     sapp_request_quit();
+    app_note_event();  // a sleeping loop (draw on demand) closes the window on its next frame
 #endif
 }
 void app_cancel_quit() {
