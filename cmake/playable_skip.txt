@@ -663,3 +663,5 @@ file: xr_stereo_tests.cpp
 file: xr_images_tests.cpp
 # xr_web_tests.cpp: a browser's headset is Feature::XR, which a playable has not
 file: xr_web_tests.cpp
+# xr_passthrough_tests.cpp: seeing the real world is a headset's, Feature::XR, which a playable has not
+file: xr_passthrough_tests.cpp
