@@ -2550,7 +2550,9 @@ bool Engine::capture_picture(double scale, Image* display, ImageF* linear, std::
         I.renderer->set_screen_items(false);
         I.renderStale = true;
     }
-    const bool canDraw = !I.inFrame && (guard.on || !I.windowed || I.cfg.editorMode || I.frame == 0);
+    // A picture from another point of view is drawn here in any case: a game window's own frames never show it.
+    const bool canDraw =
+        !I.inFrame && (guard.on || I.captureView.has_value() || !I.windowed || I.cfg.editorMode || I.frame == 0);
     // A game window does not wait for GeometryCache frames while it plays, a picture that is asked for does: it shows the
     // cache frame of `time`, drawn again when what is on screen is older (never from inside a frame).
     struct CacheWaitGuard {
