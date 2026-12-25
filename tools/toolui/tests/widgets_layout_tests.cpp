@@ -9,11 +9,13 @@ using toolui_test::middle;
 using toolui_test::Stage;
 
 TEST_CASE("toolui widgets: a form row has its name, its control, the mark of a change and the way back") {
-    bool changed = true;
+    bool changed = true, refused = false;
     FormRowResult row;
     Stage s([&](Ui& ui) {
-        row = form_row(ui, "a", {.name = literal_text("Gravity"), .changed = changed, .resettable = true},
-                       [&] { text_field(ui, "f", {.name = literal_text("Gravity"), .value = "9.8"}); });
+        row = form_row(ui, "a", {.name = literal_text("Gravity"), .changed = changed, .resettable = true}, [&] {
+            text_field(ui, "f", {.name = literal_text("Gravity"), .value = "9.8",
+                                 .error = refused ? literal_text("Too strong") : Text()});
+        });
         form_row(ui, "b", {.name = literal_text("Wind"), .resettable = true},
                  [&] { text_field(ui, "f", {.name = literal_text("Wind")}); });
     });
@@ -36,6 +38,14 @@ TEST_CASE("toolui widgets: a form row has its name, its control, the mark of a c
     s.focus("a/reset");
     s.press(UiKey::Enter);
     CHECK(row.reset);
+    // A message under the control: the name, the mark and Reset stay beside its first line.
+    refused = true;
+    s.frame();
+    CHECK(s.at("a/control").rect.h > 24.0f);
+    CHECK(s.at("a/name").rect.y == s.at("a/control").rect.y);
+    CHECK(s.at("a/name").rect.h == 24.0f);
+    CHECK(s.at("a/mark").rect.y == s.at("a/name").rect.y);
+    CHECK(s.at("a/reset").rect.y == s.at("a/name").rect.y);
 }
 
 TEST_CASE("toolui widgets: the names of a section share a width that its edge drags") {

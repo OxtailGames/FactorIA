@@ -352,6 +352,11 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
                 "Show the text a part at a time.");
 }
 
+Direction Ui::direction() const {
+    if (stack_.empty() || stack_.back().node == kNoNode) return Direction::Column;
+    return nodes_[stack_.back().node].layout.direction;
+}
+
 NodeIndex Ui::open(std::string_view key, const NodeDesc& desc) {
     const NodeIndex index = declare(key, desc);
     if (building_) stack_.push_back({index, kNoNode, 0});

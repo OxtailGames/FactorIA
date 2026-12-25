@@ -248,6 +248,9 @@ WidgetResult label(Ui& ui, std::string_view key, const LabelProps& props) {
         desc.input.click = desc.input.focus = desc.input.hover = true;
     }
     widget::apply_common(desc, props);
+    // A column stretches its children: a link stays as wide as its text, so a click beside it does nothing.
+    if (props.link && desc.layout.alignSelf == Align::Auto && ui.direction() == Direction::Column)
+        desc.layout.alignSelf = Align::Start;
     if (!props.tooltip.empty()) desc.input.hover = true;
     if (props.selectable) {
         const std::string text = ui.strings().resolve(props.text);

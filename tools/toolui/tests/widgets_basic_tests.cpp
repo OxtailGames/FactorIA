@@ -37,6 +37,7 @@ TEST_CASE("toolui widgets: a label cut short says the whole text, a link is pres
     });
     CHECK(s.ui.tooltip_of(NodeIndex(&s.at("long") - &s.ui.node(0))) == kLong);
     CHECK(s.at("link").role == Role::Link);
+    CHECK(s.at("link").rect.w < s.at("pick").rect.w);  // as wide as its text, not as the column
     s.click_on("link");
     CHECK(link.clicked);
     s.focus("link");

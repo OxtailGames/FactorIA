@@ -40,7 +40,6 @@ void leaf_of(Ui& ui, std::string_view key, Skin skin, float width, float height)
     desc.layout.width = width;
     desc.layout.height = height;
     desc.layout.shrink = 0.0f;
-    desc.layout.alignSelf = Align::Center;
     desc.decor.skin = skin;
     ui.leaf(key, desc);
 }
@@ -85,7 +84,7 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     NodeDesc row;
     row.kind = "formRow";
     row.layout.direction = Direction::Row;
-    row.layout.align = Align::Center;
+    row.layout.align = Align::Start;  // a control with a message under it keeps the name beside its first line
     row.layout.gap = Space::X4;
     row.layout.shrink = 0.0f;
     widget::apply_common(row, props);
@@ -98,6 +97,7 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     name.decor.ink = ColorRole::TextDim;
     name.decor.tip = true;
     name.layout.width = column.width;
+    name.layout.height = ui.theme().size(Size::Control);
     name.layout.shrink = 1.0f;
     name.layout.minWidth = std::min(column.width, kMinName);
     ui.leaf("name", name);
@@ -120,6 +120,8 @@ void form_row_begin(Ui& ui, std::string_view key, const FormRowProps& props) {
     control.kind = "column";
     control.layout.grow = 1.0f;
     control.layout.minWidth = 0.0f;
+    control.layout.minHeight = ui.theme().size(Size::Control);
+    control.layout.justify = Justify::Center;
     ui.open("control", control);
 }
 
@@ -133,7 +135,8 @@ FormRowResult form_row_end(Ui& ui, std::string_view key, const FormRowProps& pro
     out.focused = reset.focused;
     out.reset = out.clicked = reset.clicked();
 
-    leaf_of(ui, "mark", props.changed ? Skin::Mark : Skin::Ghost, kMarkSize, kMarkSize);
+    // As high as a control: the dot is drawn in its middle.
+    leaf_of(ui, "mark", props.changed ? Skin::Mark : Skin::Ghost, kMarkSize, ui.theme().size(Size::Control));
     if (props.resettable) {
         NodeDesc button;
         button.layout.height = ui.theme().size(Size::Control);

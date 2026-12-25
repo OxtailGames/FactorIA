@@ -137,7 +137,7 @@ struct Painter {
         const bool held = own.enabled && (own.hot || own.pressed);
         const bool focused = own.focused && own.focusVisible;
         if (node.decor.skin == Skin::Grip && !held && !focused) return;
-        const float width = focused ? pixels(theme.focusWidth) : line();
+        const float width = focused || held ? pixels(theme.focusWidth) : line();
         const Color ink = color(focused ? ColorRole::Focus : held ? ColorRole::LineStrong : ColorRole::Line);
         if (node.rect.h >= node.rect.w)
             list.rect(centred(node.rect, width, node.rect.h), ink);

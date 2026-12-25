@@ -243,6 +243,8 @@ public:
         if (!scopes_.empty()) scopes_.pop_back();
     }
     std::string_view scope() const { return scopes_.empty() ? std::string_view(window_) : std::string_view(scopes_.back()); }
+    // Which way the open node lays out its children (Column while there is none).
+    Direction direction() const;
     // While on, every node declared says it came from data (build_from_data).
     void set_declaring_data(bool on) { declaringData_ = on; }
     bool declaring_data() const { return declaringData_; }
