@@ -562,7 +562,9 @@ struct ImageDesc {
 };
 
 // An image that something else made (a headset runtime's swapchain image), for Device::import_image: the device draws
-// into it and never destroys it.
+// into it and never destroys it. With format PixelFormat::Depth it is a depth texture to read instead (a headset's depth
+// of the surroundings): a shader samples it, and a pass may name one layer as its depth attachment, which leaves a
+// Vulkan image in the layout its owner gave it.
 struct ImageImport {
     // ID3D11Texture2D*, ID3D12Resource*, VkImage, the GL texture name or id<MTLTexture>, as a number.
     std::uint64_t handle = 0;
@@ -570,6 +572,9 @@ struct ImageImport {
     int height = 0;
     // The format of the views made of it (a D3D resource may be typeless).
     PixelFormat format = PixelFormat::None;
+    int layers = 1;  // above 1: an array texture (depth only, which has at least 2)
+    // The VkFormat of the image where it is not the one `format` stands for (a 16 bit depth); 0: that one.
+    std::uint32_t nativeFormat = 0;
     const char* label = "imported image";
 };
 

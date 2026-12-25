@@ -18,17 +18,23 @@ namespace fa::real_depth {
 // The largest side of a measured picture that is taken (a source that gives a larger one is cut down to it).
 inline constexpr int kMaxSide = 1024;
 
+// A headset's own depth image, ready to be read by the renderer: ids of views of the graphics device, made by the
+// session's graphics binding. Its values are the window depth of a projection from nearZ to farZ of its Picture.
+struct NativeImage {
+    std::uint32_t sample = 0;  // a texture view of an array with one layer per view (0: there is no such image)
+    // Where the image has to be handed back as a depth attachment (Vulkan): the view of each layer; 0 elsewhere.
+    std::array<std::uint32_t, 2> giveBack{};
+    bool bottomRow = false;  // its rows go from the bottom (OpenGL)
+};
+
 // The distances of one measurement, for each of two views.
 struct Picture {
     int width = 0, height = 0;  // of each view
     // Metres along the view's forward axis, rows from the top: width * height of the first view, then of the second.
-    // 0 (and anything not finite): not measured. Empty when `texture` holds the picture.
+    // 0 (and anything not finite): not measured. Empty when `image` holds the picture.
     std::vector<float> meters;
-    // The headset's own image instead: a depth texture of the graphics API with one layer per view (the GL texture
-    // name), rows from the bottom, holding the window depth of a projection from nearZ to farZ (farZ <= nearZ: no far
-    // plane). 0: the picture is `meters`.
-    std::uint64_t texture = 0;
-    float nearZ = 0.0f, farZ = 0.0f;
+    NativeImage image;                // the headset's own image instead
+    float nearZ = 0.0f, farZ = 0.0f;  // of `image`'s projection (farZ <= nearZ: no far plane)
     std::uint64_t serial = 0;  // another number for other contents
 };
 

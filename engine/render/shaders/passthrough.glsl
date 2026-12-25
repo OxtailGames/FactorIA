@@ -248,5 +248,35 @@ void main() {
 @program alpha vs_far fs_alpha
 @program surface vs_surface fs_surface
 @program compose vs fs_compose
+// A headset's own depth image (a layer per eye, holding the window depth of a projection from `near` to `far`) into
+// metres with the rows from the top, which is what fs_depth reads.
+@fs fs_unpack
+layout(binding=0) uniform texture2DArray tex_native;
+layout(binding=0) uniform sampler smp_native;
+@image_sample_type tex_native unfilterable_float
+@sampler_type smp_native nonfiltering
+
+layout(binding=1) uniform unpack_params {
+    vec4 unpack;  // x = near, y = far (at most near: no far plane), z = the layer, w = 1: its rows go from the bottom
+};
+in vec2 uv;
+in vec2 uv_top;
+out vec4 frag_color;
+
+void main() {
+    ivec3 size = textureSize(sampler2DArray(tex_native, smp_native), 0);
+    // A fragment's place in the target is the texel it writes, whichever way the API counts its rows.
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    if (unpack.w > 0.5) { p.y = size.y - 1 - p.y; }
+    float d = texelFetch(sampler2DArray(tex_native, smp_native), ivec3(p, int(unpack.z)), 0).r;
+    float m = 0.0;  // not measured: nothing, or beyond the far plane
+    if (d > 0.0 && d < 1.0) {
+        m = unpack.y > unpack.x ? unpack.x * unpack.y / (unpack.y - d * (unpack.y - unpack.x)) : unpack.x / (1.0 - d);
+    }
+    frag_color = vec4(m, 0.0, 0.0, 1.0);
+}
+@end
+
 @program real vs fs_real
 @program depth vs fs_depth
+@program unpack vs fs_unpack

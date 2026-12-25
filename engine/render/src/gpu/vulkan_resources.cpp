@@ -515,16 +515,29 @@ Image VulkanDevice::import_image(const ImageImport& import) {
     t->image = static_cast<VkImage>(import.handle);
 #endif
     t->external = true;  // the owner's: never destroyed here
-    t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
-    t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-    t->format = vk_format(import.format);
-    t->states.assign(1,
-                     SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                              VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    const bool depth = import.format == PixelFormat::Depth;
+    t->format = import.nativeFormat ? static_cast<VkFormat>(import.nativeFormat) : vk_format(import.format);
+    t->layers = static_cast<std::uint32_t>(import.layers);
+    if (depth) {
+        // As a runtime hands over a depth swapchain image, and wants it back.
+        t->aspects = VK_IMAGE_ASPECT_DEPTH_BIT;
+        t->usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT;
+        t->states.assign(t->layers, SubState{VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL,
+                                             VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT,
+                                             VK_ACCESS_2_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT});
+    } else {
+        t->aspects = VK_IMAGE_ASPECT_COLOR_BIT;
+        t->usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        t->states.assign(
+            1, SubState{VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                        VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT});
+    }
     ImageRecord rec;
     rec.tracked = std::move(t);
-    rec.type = ImageType::Tex2d;
-    rec.usage.colorAttachment = true;
+    rec.type = import.layers > 1 ? ImageType::Array : ImageType::Tex2d;
+    rec.usage.colorAttachment = !depth;
+    rec.usage.depthStencilAttachment = depth;
+    rec.slices = import.layers;
     rec.format = import.format;
     rec.width = import.width;
     rec.height = import.height;
@@ -721,7 +734,9 @@ View VulkanDevice::make_view(const ViewDesc& desc) {
                 VkImageViewCreateInfo vi{};
                 vi.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
                 vi.image = im->tracked->image;
-                vi.format = vk_format(im->format);
+                // An imported depth image may have another depth format than the one `format` stands for.
+                vi.format = im->tracked->external && pixel_format_depth(im->format) ? im->tracked->format
+                                                                                    : vk_format(im->format);
                 vi.components = {VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY,
                                  VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY};
                 vi.subresourceRange.aspectMask = im->tracked->aspects;

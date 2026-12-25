@@ -2,6 +2,7 @@
 // layers of each frame. One implementation per graphics API; every call is on the session's thread.
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <span>
@@ -10,6 +11,7 @@
 
 #include "fa/core/types.h"
 #include "fa/platform/openxr.h"
+#include "fa/platform/real_sense.h"
 #include "fa/platform/xr.h"
 #include "fa/platform/xr_runtime.h"
 
@@ -55,6 +57,23 @@ public:
         (void)frame;
         (void)out;
     }
+    // The two-call function of a swapchain that is not an XrSwapchain (the surroundings' depth): fills `capacity`
+    // XrSwapchainImage*KHR structures, or says how many there are.
+    using EnumerateImages = std::function<openxr::XrResult(std::uint32_t capacity, std::uint32_t* count,
+                                                           openxr::XrSwapchainImageBaseHeader* images)>;
+    // Whether this API can read the runtime's depth images (XR_META_environment_depth).
+    virtual bool reads_depth() const { return false; }
+    // The session made a depth swapchain of `width` by `height` with a layer per eye: what the renderer reads of each
+    // of its images, in the order of the enumeration. Empty: it cannot be read. Kept until depth_closing.
+    virtual std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width,
+                                                              int height) {
+        (void)enumerate;
+        (void)width;
+        (void)height;
+        return {};
+    }
+    // Before that swapchain is destroyed: release what depth_images made.
+    virtual void depth_closing() {}
     // Before xrDestroySession, also when session_created failed or the session is lost: destroy the swapchains.
     virtual void session_ending(Runtime& runtime) { (void)runtime; }
 };

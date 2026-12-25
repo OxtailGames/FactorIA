@@ -43,7 +43,7 @@ struct SeeThroughDepth {
 
 class SeeThroughFx {
 public:
-    enum class Prog { Alpha, Surface, Compose, Real, Depth, Count };
+    enum class Prog { Alpha, Surface, Compose, Real, Depth, Unpack, Count };
 
     // False when the program does not compile on this graphics backend (said once).
     bool ready(gpu::Device& device, Prog prog);
@@ -53,6 +53,9 @@ public:
     void surface(Gpu& gpu, const TargetFormat& format, const SubMesh& part, bool mirrored, const SeeThroughSurface& s,
                  const void* shadowBlock, std::size_t shadowBytes, gpu::View shadowAtlas);
 
+    // Turns a headset's own depth image into the pictures depth() reads (once per frame, outside any pass). The draws
+    // it made (0: nothing to turn, or it was done).
+    int unpack(Gpu& gpu, const real_depth::Picture& picture);
     // Lowers the colour and coverage of what the pass drew where the surroundings are nearer, and writes their depth.
     // The draws it made (0: nothing to draw with).
     int depth(Gpu& gpu, const TargetFormat& format, const SeeThroughDepth& d);
@@ -90,6 +93,9 @@ private:
         std::uint64_t writtenFrame = 0;
     };
     std::array<DepthImage, 2> depthImages_{};
+    // The same of a headset's own image, drawn by unpack(): which picture it holds and in which frame it was drawn.
+    std::array<Target, 2> unpacked_{};
+    std::uint64_t unpackedSerial_ = 0, unpackedFrame_ = 0;
     gpu::View depth_image(Gpu& gpu, const real_depth::Picture& picture, int view);
 };
 

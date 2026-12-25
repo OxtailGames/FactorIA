@@ -44,6 +44,9 @@ bool SeeThroughFx::ready(gpu::Device& device, Prog prog) {
         case Prog::Depth:
             s = make_shader(device, gpu::generated_shader_desc(device, pt_depth_shader_desc), "see_through_depth");
             break;
+        case Prog::Unpack:
+            s = make_shader(device, gpu::generated_shader_desc(device, pt_unpack_shader_desc), "see_through_unpack");
+            break;
         case Prog::Real:
         default: s = make_shader(device, gpu::generated_shader_desc(device, pt_real_shader_desc), "see_through_real");
     }
@@ -93,6 +96,7 @@ gpu::Pipeline SeeThroughFx::pipeline(gpu::Device& device, Prog prog, const Targe
             d.label = "see-through-surface";
             break;
         case Prog::Compose: d.label = "see-through-compose"; break;
+        case Prog::Unpack: d.label = "see-through-unpack"; break;
         case Prog::Depth: {
             d.depth.compare = gpu::CompareFunc::Less;
             d.depth.writeEnabled = true;
@@ -195,9 +199,78 @@ gpu::View SeeThroughFx::depth_image(Gpu& gpu, const real_depth::Picture& picture
     return d.view;
 }
 
+int SeeThroughFx::unpack(Gpu& gpu, const real_depth::Picture& picture) {
+    const int w = picture.width, h = picture.height;
+    if (!picture.image.sample || w <= 0 || h <= 0 || w > real_depth::kMaxSide || h > real_depth::kMaxSide) return 0;
+    if (unpackedSerial_ == picture.serial && unpackedFrame_ == gpu.frame() + 1) return 0;
+    gpu::Device& device = gpu.device();
+    gpu::CommandList& cl = gpu.commands();
+    int draws = 0;
+    for (std::size_t view = 0; view < 2; ++view) {
+        Target& t = unpacked_[view];
+        if (!t.color.id || t.w != w || t.h != h) {
+            destroy_target(device, t);
+            TargetDesc desc;
+            desc.label = "see-through-unpack";
+            desc.width = w;
+            desc.height = h;
+            desc.colorFormat = gpu::PixelFormat::R32F;
+            t = make_target(device, desc);
+            if (!t.valid(device)) {
+                destroy_target(device, t);
+                return 0;
+            }
+        }
+        const gpu::Pipeline p = pipeline(device, Prog::Unpack, t.format, 0);
+        if (!p.id) return 0;
+        cl.begin_pass(pass_into(t, "see-through-unpack"));
+        cl.set_pipeline(p);
+        gpu::Bindings b = fullscreen(gpu);
+        b.views[VIEW_pt_tex_native] = gpu::View{picture.image.sample};
+        b.samplers[SMP_pt_smp_native] = gpu.sampler(SamplerKind::Nearest);
+        cl.set_bindings(b);
+        pt_full_vs_params_t vu{};
+        cl.set_uniforms(UB_pt_full_vs_params, gpu::Range{&vu, sizeof(vu)});
+        pt_unpack_params_t fu{};
+        fu.unpack[0] = picture.nearZ;
+        fu.unpack[1] = picture.farZ;
+        fu.unpack[2] = static_cast<float>(view);
+        fu.unpack[3] = picture.image.bottomRow ? 1.0f : 0.0f;
+        cl.set_uniforms(UB_pt_unpack_params, gpu::Range{&fu, sizeof(fu)});
+        cl.draw(0, 3, 1);
+        cl.end_pass();
+        ++draws;
+    }
+    // Sampling moved a Vulkan image out of the layout it came in: a pass that only names it as its depth attachment
+    // puts it back, as the runtime wants it before xrEndFrame.
+    for (const std::uint32_t layer : picture.image.giveBack) {
+        if (!layer) continue;
+        gpu::PassDesc back;
+        back.label = "see-through-depth-back";
+        back.depth = gpu::View{layer};
+        back.format.color = gpu::PixelFormat::None;
+        back.format.depth = gpu::PixelFormat::Depth;
+        back.format.samples = 1;
+        back.depthLoad = gpu::LoadAction::Load;
+        back.depthStore = gpu::StoreAction::Store;
+        cl.begin_pass(back);
+        cl.end_pass();
+    }
+    unpackedSerial_ = picture.serial;
+    unpackedFrame_ = gpu.frame() + 1;
+    return draws;
+}
+
 int SeeThroughFx::depth(Gpu& gpu, const TargetFormat& format, const SeeThroughDepth& d) {
     if (!d.picture || format.depth == gpu::PixelFormat::None) return 0;
-    const gpu::View image = depth_image(gpu, *d.picture, d.view);
+    gpu::View image;
+    if (d.picture->image.sample) {
+        // Drawn by unpack() before the pass: nothing of another frame or picture is read.
+        if (d.view >= 0 && d.view < 2 && unpackedSerial_ == d.picture->serial && unpackedFrame_ == gpu.frame() + 1)
+            image = unpacked_[std::size_t(d.view)].texView;
+    } else {
+        image = depth_image(gpu, *d.picture, d.view);
+    }
     if (!image.id) return 0;
     const gpu::Pipeline p = pipeline(gpu.device(), Prog::Depth, format, 0);
     if (!p.id) return 0;
@@ -320,6 +393,8 @@ void SeeThroughFx::real(Gpu& gpu, Target& dst, gpu::View eye, gpu::View picture,
 
 void SeeThroughFx::free_targets(gpu::Device& device) {
     for (Target& t : coverage_) destroy_target(device, t);
+    for (Target& t : unpacked_) destroy_target(device, t);
+    unpackedSerial_ = unpackedFrame_ = 0;
     for (DepthImage& d : depthImages_) {
         if (d.view.id) device.destroy_view(d.view);
         if (d.image.id) device.destroy_image(d.image);
@@ -355,6 +430,11 @@ void Renderer::Impl::see_through_surfaces(World& world, const std::vector<MeshIt
             ++stats.drawCalls;
         }
     }
+}
+
+void Renderer::Impl::see_through_unpack() {
+    const SeeThrough& see = stereoView->seeThrough;
+    if (see.depth.picture) stats.drawCalls += seeThroughFx.unpack(gpu, *see.depth.picture);
 }
 
 void Renderer::Impl::see_through_depth(const TargetFormat& format, int eye, const CameraInfo& cam) {

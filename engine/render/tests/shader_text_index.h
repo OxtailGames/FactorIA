@@ -239,6 +239,7 @@ static const sg_shader_desc* (*const kShaderDescs[])(sg_backend) = {
     &pt_depth_shader_desc,
     &pt_real_shader_desc,
     &pt_surface_shader_desc,
+    &pt_unpack_shader_desc,
     &post_post_shader_desc,
     &prepass_view_prepass_view_shader_desc,
     &probe_blit_shader_desc,

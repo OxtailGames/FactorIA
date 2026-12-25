@@ -19,6 +19,7 @@
 #include "xr/xr_passthrough.h"
 #include "xr/xr_performance.h"
 #include "xr/xr_anchors_fb.h"
+#include "xr/xr_env_depth.h"
 #include "xr/xr_planes.h"
 #include "xr/xr_system.h"
 #include "fa/platform/xr_runtime.h"
@@ -253,6 +254,7 @@ Result<std::unique_ptr<Runtime>> open_for(const Manifest& manifest, const Sessio
     add_passthrough_extensions(request.optional);
     add_plane_extensions(request.optional);
     add_anchor_extensions(request.optional);
+    if (options.depth) add_depth_extensions(request.optional);
     request.android = sys::android_host();
     Result<std::unique_ptr<Runtime>> runtime = Runtime::open(manifest, request);
     if (!runtime) return runtime.error();
@@ -371,6 +373,7 @@ public:
         planes_.want(roomWanted_ && access(Need::Room) == Access::Granted);
         planes_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
         anchors_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
+        update_depth(data);
         serial = serial_;
         return true;
     }
@@ -400,6 +403,19 @@ public:
 
     void set_passthrough(bool on) override { seeThrough_ = on; }
     void set_room_wanted(bool on) override { roomWanted_ = on; }
+    void set_depth_wanted(bool on, bool hands) override {
+        depthWanted_ = on;
+        depthHands_ = hands;
+    }
+    // The depth of the surroundings needs what the room needs: the player's permission.
+    void update_depth(FrameData& data) {
+        if (!depth_.supported()) return;
+        bool allowed = depthWanted_;
+#if defined(__ANDROID__)
+        allowed = allowed && headset_access(Need::Room) == Access::Granted;
+#endif
+        depth_.update(*rt_, session_, origin_, frame_.predictedDisplayTime, allowed, depthHands_, *binding_, data);
+    }
     Access access(Need need) override {
         if (need == Need::Room ? !planes_.supported() : !anchors_.supported()) return Access::Unavailable;
         if (need == Need::Room && planes_.refused()) return Access::Refused;
@@ -465,6 +481,7 @@ private:
         passthrough_.create(*rt_, system->id, info_);
         planes_.create(*rt_, system->id);
         anchors_.create(*rt_, system->id, options.anchors);
+        depth_.create(*rt_, system->id, *binding_, info_);
         return binding_->session_created(*rt_, session_, system->views);
     }
 
@@ -661,6 +678,7 @@ private:
                 passthrough_.destroy(*rt_);
                 planes_.destroy(*rt_);
                 anchors_.destroy(*rt_);
+                depth_.destroy(*rt_, *binding_);
                 if (bound_) binding_->session_ending(*rt_);
                 if (head_ != XrSpace{}) rt_->api.xrDestroySpace(head_);
                 if (origin_ != XrSpace{}) rt_->api.xrDestroySpace(origin_);
@@ -739,7 +757,10 @@ private:
     SessionPassthrough passthrough_;
     SessionPlanes planes_;
     SessionAnchors anchors_;
+    SessionDepth depth_;
     bool roomWanted_ = false;
+    bool depthWanted_ = false;
+    bool depthHands_ = true;
     bool seeThrough_ = false;  // of the frame being drawn
 };
 

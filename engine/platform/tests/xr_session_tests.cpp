@@ -128,6 +128,26 @@ struct FakeBinding final : xr::GraphicsBinding {
         ++ended;
         swapchains.clear();
     }
+
+    // The depth of the surroundings: the runtime's images, each with a number of this test's own to be sampled by.
+    bool readsDepth = true, depthHeld = false;
+    int depthWidth = 0, depthHeight = 0;
+    bool reads_depth() const override { return readsDepth; }
+    std::vector<real_depth::NativeImage> depth_images(const EnumerateImages& enumerate, int width,
+                                                      int height) override {
+        std::uint32_t count = 0;
+        REQUIRE(openxr::succeeded(enumerate(0, &count, nullptr)));
+        std::vector<fa_xr_fake::SwapchainImageFake> images(count);
+        REQUIRE(openxr::succeeded(
+            enumerate(count, &count, reinterpret_cast<openxr::XrSwapchainImageBaseHeader*>(images.data()))));
+        std::vector<real_depth::NativeImage> out(count);
+        for (std::uint32_t i = 0; i < count; ++i) out[i].sample = images[i].image + 1000;
+        depthHeld = true;
+        depthWidth = width;
+        depthHeight = height;
+        return out;
+    }
+    void depth_closing() override { depthHeld = false; }
 };
 
 }  // namespace
@@ -828,6 +848,111 @@ TEST_CASE("xr probe: what is installed, closed again before it returns") {
 TEST_CASE("xr session: names of the states") {
     CHECK(std::string(xr::to_string(xr::SessionState::Off)) == "off");
     CHECK(std::string(xr::to_string(xr::SessionState::Lost)) == "lost");
+}
+
+TEST_CASE("xr session: how far the real surroundings are, where the headset measures it") {
+    Fake fake;
+    fake.runtime.extension("XR_META_environment_depth", 1);
+    fake.runtime.extension(fa_xr_fake::kGraphicsExtension, 1);
+    const auto binding = std::make_shared<FakeBinding>();
+    xr::SessionOptions options = fake.options();
+    options.graphics = binding;
+    options.depth = true;
+    xr::Session session;
+    // Frames asking for the depth (or not); the picture of the last one.
+    const auto frames = [&](bool wanted, bool hands = true, int count = 2) {
+        real_depth::Frame last;
+        for (int i = 0; i < count; ++i) {
+            session.set_depth_wanted(wanted, hands);
+            session.poll();
+            xr::Frame frame = session.begin_frame();
+            binding->draw();
+            last = frame.data().depth;
+            CHECK(frame.end().ok());
+        }
+        return last;
+    };
+    SUBCASE("nothing is made before a game wants it, then a picture each frame, and it stops with the game") {
+        fake.start(session, options);
+        CHECK(session.info().environmentDepth);
+        CHECK_FALSE(frames(false).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+        const real_depth::Frame one = frames(true);
+        REQUIRE(one.picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(binding->depthWidth == 64);
+        CHECK(binding->depthHeight == 64);
+        CHECK(one.picture->width == 64);
+        CHECK(one.picture->meters.empty());
+        CHECK(one.picture->image.sample >= 1200);
+        CHECK(one.picture->nearZ == doctest::Approx(0.1f));
+        CHECK(one.picture->farZ == 0.0f);
+        CHECK(one.views[1].pose.position.x == doctest::Approx(0.03f));
+        CHECK(one.views[1].right == doctest::Approx(1.0f));
+        CHECK(one.views[1].down == doctest::Approx(-0.8f));
+        const real_depth::Frame two = frames(true, true, 1);
+        REQUIRE(two.picture);
+        CHECK(two.picture->serial > one.picture->serial);
+        CHECK(two.picture->image.sample != one.picture->image.sample);  // the runtime's next image
+        const int acquired = fake.runtime.calls("xrAcquireEnvironmentDepthImageMETA");
+        CHECK_FALSE(frames(false).picture);
+        CHECK(fake.runtime.calls("xrStopEnvironmentDepthProviderMETA") == 1);
+        CHECK(fake.runtime.calls("xrAcquireEnvironmentDepthImageMETA") == acquired);
+        CHECK(frames(true).picture);
+        CHECK(fake.runtime.calls("xrStartEnvironmentDepthProviderMETA") == 2);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 0);
+        session.close();
+        CHECK_FALSE(binding->depthHeld);
+        const std::string history = fake.runtime.history();
+        CHECK(history.find("depth images destroyed\n") < history.find("depth provider destroyed\n"));
+    }
+    SUBCASE("the hands are left out on request, where the headset can") {
+        fake.start(session, options);
+        frames(true, false);
+        frames(true, false);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 1);
+        CHECK(std::string(fake.runtime.history()).find("depth leaves the hands out\n") != std::string::npos);
+        frames(true, true);
+        CHECK(std::string(fake.runtime.history()).find("depth keeps the hands\n") != std::string::npos);
+        session.close();
+        fake.runtime.set("depthHands", 0);
+        fake.start(session, options);
+        CHECK(frames(true, false).picture);
+        CHECK(fake.runtime.calls("xrSetEnvironmentDepthHandRemovalMETA") == 2);
+    }
+    SUBCASE("nothing to hand out yet is no failure") {
+        fake.runtime.set("depthNotAvailable", 1);
+        fake.start(session, options);
+        CHECK_FALSE(frames(true).picture);
+        fake.runtime.set("depthNotAvailable", 0);
+        CHECK(frames(true).picture);
+    }
+    SUBCASE("a runtime that refuses turns it off, and the frames go on") {
+        fake.start(session, options);
+        REQUIRE(frames(true).picture);
+        fake.runtime.fail("xrAcquireEnvironmentDepthImageMETA", openxr::XR_ERROR_RUNTIME_FAILURE, 0, 1);
+        CHECK_FALSE(frames(true, true, 1).picture);
+        CHECK_FALSE(binding->depthHeld);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 1);
+        CHECK(session.state() == SessionState::Focused);
+    }
+    SUBCASE("a headset that does not measure, or a graphics API that cannot read it, says so") {
+        SUBCASE("the headset") { fake.runtime.set("depth", 0); }
+        SUBCASE("the graphics API") { binding->readsDepth = false; }
+        fake.start(session, options);
+        CHECK_FALSE(session.info().environmentDepth);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+    }
+    SUBCASE("a project that does not ask for it does not get the extension") {
+        options.depth = false;
+        fake.start(session, options);
+        CHECK_FALSE(session.info().environmentDepth);
+        CHECK_FALSE(frames(true).picture);
+        CHECK(fake.runtime.calls("xrCreateEnvironmentDepthProviderMETA") == 0);
+    }
 }
 
 TEST_CASE("xr session: showing the real world by a blend mode, else by the passthrough layer") {

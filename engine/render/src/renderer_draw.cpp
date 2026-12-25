@@ -6733,6 +6733,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
     // An eye that sees the real world through (renderer_see_through.h).
     const bool seeEye = plan.eye >= 0 && see_through();
     const bool seeBehind = seeEye && stereoView->seeThrough.background;
+    if (seeBehind) see_through_unpack();
     const int eyeW = gameTarget.w, eyeH = gameTarget.h;
     const Px halfPx[2] = {Px{0, 0, eyeW, eyeH}, Px{eyeW, 0, eyeW, eyeH}};
     const Px widePx{0, 0, 2 * eyeW, eyeH};

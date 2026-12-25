@@ -424,6 +424,10 @@ Image D3d12Device::import_image(const ImageImport& import) {
         report("gpu d3d12: import_image '" + label + "': " + why);
         return {};
     }
+    if (import.format == PixelFormat::Depth) {
+        report("gpu d3d12: import_image '" + label + "': a depth texture cannot be imported on this backend");
+        return {};
+    }
     auto* const resource = reinterpret_cast<ID3D12Resource*>(static_cast<std::uintptr_t>(import.handle));
     auto t = std::make_shared<TrackedResource>();
     resource->AddRef();  // released with the record; the owner keeps its own reference

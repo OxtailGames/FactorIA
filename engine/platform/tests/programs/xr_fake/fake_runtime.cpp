@@ -38,7 +38,7 @@ constexpr XrTime kStartTime = 1'000'000'000;
 constexpr float kEyeHeight = 1.6f;
 constexpr std::uint32_t kImages = 3;
 
-enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker, PlaneDetector };
+enum class Kind { Instance, Session, Space, Swapchain, ActionSet, Action, HandTracker, PlaneDetector, DepthProvider, DepthSwapchain };
 
 struct Object {
     Kind kind = Kind::Instance;
@@ -189,6 +189,7 @@ bool typed(XrStructureType type, XrStructureType wanted, const char* what) {
 XrResult lost_result() { return g.instanceLost ? XR_ERROR_INSTANCE_LOST : XR_ERROR_SESSION_LOST; }
 
 #include "fake_planes.inl"
+#include "fake_depth.inl"
 
 // ---------------------------------------------------------------------------
 // Events and session states
@@ -1310,6 +1311,18 @@ XrResult FA_XRAPI_CALL fakeGetInstanceProcAddr(XrInstance instance, const char* 
         give(planes, "xrGetPlaneDetectionStateEXT", &fakeGetPlaneDetectionState) ||
         give(planes, "xrGetPlaneDetectionsEXT", &fakeGetPlaneDetections) ||
         give(planes, "xrGetPlanePolygonBufferEXT", &fakeGetPlanePolygonBuffer))
+        return XR_SUCCESS;
+    const char* depth = XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME;
+    if (give(depth, "xrCreateEnvironmentDepthProviderMETA", &fakeCreateDepthProvider) ||
+        give(depth, "xrDestroyEnvironmentDepthProviderMETA", &fakeDestroyDepthProvider) ||
+        give(depth, "xrStartEnvironmentDepthProviderMETA", &fakeStartDepth) ||
+        give(depth, "xrStopEnvironmentDepthProviderMETA", &fakeStopDepth) ||
+        give(depth, "xrCreateEnvironmentDepthSwapchainMETA", &fakeCreateDepthSwapchain) ||
+        give(depth, "xrDestroyEnvironmentDepthSwapchainMETA", &fakeDestroyDepthSwapchain) ||
+        give(depth, "xrGetEnvironmentDepthSwapchainStateMETA", &fakeGetDepthSwapchainState) ||
+        give(depth, "xrEnumerateEnvironmentDepthSwapchainImagesMETA", &fakeEnumerateDepthImages) ||
+        give(depth, "xrAcquireEnvironmentDepthImageMETA", &fakeAcquireDepthImage) ||
+        give(depth, "xrSetEnvironmentDepthHandRemovalMETA", &fakeSetDepthHandRemoval))
         return XR_SUCCESS;
     const char* entity = XR_FB_SPATIAL_ENTITY_EXTENSION_NAME;
     const char* storage = XR_FB_SPATIAL_ENTITY_STORAGE_EXTENSION_NAME;

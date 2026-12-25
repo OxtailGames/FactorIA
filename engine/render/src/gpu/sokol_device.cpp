@@ -1756,7 +1756,14 @@ Image SokolDevice::import_image(const ImageImport& import) {
         return {};
     }
     sg_image_desc d{};
-    d.usage.color_attachment = true;
+    // sokol takes a depth format only for an image made as an attachment; a depth that is read is never one here.
+    const bool depth = import.format == PixelFormat::Depth;
+    d.usage.color_attachment = !depth;
+    d.usage.depth_stencil_attachment = depth;
+    if (import.layers > 1) {
+        d.type = SG_IMAGETYPE_ARRAY;
+        d.num_slices = import.layers;
+    }
     d.width = import.width;
     d.height = import.height;
     d.pixel_format = static_cast<sg_pixel_format>(import.format);

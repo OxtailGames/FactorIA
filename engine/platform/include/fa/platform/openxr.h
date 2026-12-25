@@ -676,6 +676,98 @@ using PFN_xrDestroyPassthroughLayerFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLay
 using PFN_xrPassthroughLayerPauseFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
 using PFN_xrPassthroughLayerResumeFB = XrResult(FA_XRAPI_PTR*)(XrPassthroughLayerFB);
 
+// XR_META_environment_depth: how far the real surroundings are from each eye, as a depth image of the graphics API with
+// a layer per view, new in every frame it is acquired in.
+inline constexpr const char* XR_META_ENVIRONMENT_DEPTH_EXTENSION_NAME = "XR_META_environment_depth";
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_PROVIDER_CREATE_INFO_META =
+    static_cast<XrStructureType>(1000291000);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_CREATE_INFO_META =
+    static_cast<XrStructureType>(1000291001);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_SWAPCHAIN_STATE_META =
+    static_cast<XrStructureType>(1000291002);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_ACQUIRE_INFO_META =
+    static_cast<XrStructureType>(1000291003);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_VIEW_META = static_cast<XrStructureType>(1000291004);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_IMAGE_META = static_cast<XrStructureType>(1000291005);
+inline constexpr XrStructureType XR_TYPE_ENVIRONMENT_DEPTH_HAND_REMOVAL_SET_INFO_META =
+    static_cast<XrStructureType>(1000291006);
+inline constexpr XrStructureType XR_TYPE_SYSTEM_ENVIRONMENT_DEPTH_PROPERTIES_META =
+    static_cast<XrStructureType>(1000291007);
+// A success: the runtime has no depth picture yet.
+inline constexpr XrResult XR_ENVIRONMENT_DEPTH_NOT_AVAILABLE_META = static_cast<XrResult>(1000291000);
+
+#if UINTPTR_MAX > 0xffffffffu
+using XrEnvironmentDepthProviderMETA = struct XrEnvironmentDepthProviderMETA_T*;
+using XrEnvironmentDepthSwapchainMETA = struct XrEnvironmentDepthSwapchainMETA_T*;
+#else
+using XrEnvironmentDepthProviderMETA = std::uint64_t;
+using XrEnvironmentDepthSwapchainMETA = std::uint64_t;
+#endif
+
+struct XrSystemEnvironmentDepthPropertiesMETA {  // chained to XrSystemProperties
+    XrStructureType type;
+    void* next;
+    XrBool32 supportsEnvironmentDepth;
+    XrBool32 supportsHandRemoval;
+};
+struct XrEnvironmentDepthProviderCreateInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+};
+struct XrEnvironmentDepthSwapchainCreateInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrFlags64 createFlags;
+};
+struct XrEnvironmentDepthSwapchainStateMETA {
+    XrStructureType type;
+    void* next;
+    std::uint32_t width;
+    std::uint32_t height;
+};
+struct XrEnvironmentDepthImageAcquireInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrSpace space;
+    XrTime displayTime;
+};
+struct XrEnvironmentDepthImageViewMETA {
+    XrStructureType type;
+    const void* next;
+    XrFovf fov;
+    XrPosef pose;
+};
+struct XrEnvironmentDepthImageMETA {
+    XrStructureType type;
+    const void* next;
+    std::uint32_t swapchainIndex;
+    float nearZ;
+    float farZ;  // at most nearZ: no far plane
+    XrEnvironmentDepthImageViewMETA views[2];
+};
+struct XrEnvironmentDepthHandRemovalSetInfoMETA {
+    XrStructureType type;
+    const void* next;
+    XrBool32 enabled;
+};
+using PFN_xrCreateEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(
+    XrSession, const XrEnvironmentDepthProviderCreateInfoMETA*, XrEnvironmentDepthProviderMETA*);
+using PFN_xrDestroyEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrStartEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrStopEnvironmentDepthProviderMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA);
+using PFN_xrCreateEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(
+    XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthSwapchainCreateInfoMETA*, XrEnvironmentDepthSwapchainMETA*);
+using PFN_xrDestroyEnvironmentDepthSwapchainMETA = XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA);
+using PFN_xrEnumerateEnvironmentDepthSwapchainImagesMETA =
+    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA, std::uint32_t, std::uint32_t*, XrSwapchainImageBaseHeader*);
+using PFN_xrGetEnvironmentDepthSwapchainStateMETA =
+    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthSwapchainMETA, XrEnvironmentDepthSwapchainStateMETA*);
+using PFN_xrAcquireEnvironmentDepthImageMETA = XrResult(FA_XRAPI_PTR*)(
+    XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthImageAcquireInfoMETA*, XrEnvironmentDepthImageMETA*);
+using PFN_xrSetEnvironmentDepthHandRemovalMETA =
+    XrResult(FA_XRAPI_PTR*)(XrEnvironmentDepthProviderMETA, const XrEnvironmentDepthHandRemovalSetInfoMETA*);
+
 // XR_EXT_plane_detection: the flat surfaces of the player's room, asked for and answered some frames later.
 inline constexpr const char* XR_EXT_PLANE_DETECTION_EXTENSION_NAME = "XR_EXT_plane_detection";
 inline constexpr XrStructureType XR_TYPE_PLANE_DETECTOR_CREATE_INFO_EXT = static_cast<XrStructureType>(1000429001);
@@ -1067,6 +1159,15 @@ FA_XR_SIZE(XrSystemPassthroughPropertiesFB, 24, 12);
 FA_XR_SIZE(XrPassthroughCreateInfoFB, 24, 16);
 FA_XR_SIZE(XrPassthroughLayerCreateInfoFB, 40, 32);
 FA_XR_SIZE(XrCompositionLayerPassthroughFB, 40, 32);
+FA_XR_SIZE(XrSystemEnvironmentDepthPropertiesMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthProviderCreateInfoMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthSwapchainCreateInfoMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthSwapchainStateMETA, 24, 16);
+FA_XR_SIZE(XrEnvironmentDepthImageAcquireInfoMETA, 32, 24);
+FA_XR_SIZE(XrEnvironmentDepthImageViewMETA, 64, 52);
+FA_XR_SIZE(XrEnvironmentDepthImageMETA, 160, 124);
+FA_XR_AT(XrEnvironmentDepthImageMETA, views, 32, 20);
+FA_XR_SIZE(XrEnvironmentDepthHandRemovalSetInfoMETA, 24, 12);
 FA_XR_SIZE(XrNegotiateLoaderInfo, 40, 40);
 FA_XR_AT(XrNegotiateLoaderInfo, minApiVersion, 24, 24);
 FA_XR_SIZE(XrNegotiateRuntimeRequest, 40, 32);

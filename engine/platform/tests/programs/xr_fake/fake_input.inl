@@ -533,6 +533,12 @@ void fill_system_chain(void* next) {
             planes->supportedFeatures =
                 option("planes", 1) != 0 ? XR_PLANE_DETECTION_CAPABILITY_PLANE_DETECTION_BIT_EXT : 0;
             next = planes->next;
+        } else if (type == XR_TYPE_SYSTEM_ENVIRONMENT_DEPTH_PROPERTIES_META) {
+            auto* depth = static_cast<XrSystemEnvironmentDepthPropertiesMETA*>(next);
+            if (g.enabled.count("XR_META_environment_depth") == 0) violation("chain_without_extension:depth");
+            depth->supportsEnvironmentDepth = option("depth", 1) != 0 ? 1 : 0;
+            depth->supportsHandRemoval = option("depthHands", 1) != 0 ? 1 : 0;
+            next = const_cast<void*>(depth->next);
         } else {
             violation("chain_unknown");
             return;
