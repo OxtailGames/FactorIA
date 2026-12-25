@@ -2,15 +2,26 @@
 #include <algorithm>
 
 #include "fa/scene/networked.h"
+#include "fa/scene/xr_origin.h"
 #include "xr_interaction_common.h"
 
 namespace fa::xrkit {
 namespace {
 
 // Of a thing another machine places (a session): how far beyond the radius, and for how long, it is shown before the
-// socket forgets it. What it is shown at trails what the socket is on by the round trip.
+// socket forgets it. What it is shown at trails what the socket is on by the round trip. Not so on the rig of this
+// machine's player (below).
 constexpr float kAwayReach = 1.0f;  // metres
 constexpr float kAwaySeconds = 0.5f;
+
+// A holster, a belt: it goes where this machine's player goes, before anything another machine says of it.
+bool on_own_rig(const World& world, Entity socket) {
+    if (network_elsewhere(world, socket)) return false;
+    int budget = 32;
+    for (Entity p = socket; p != kNullEntity && budget > 0; --budget, p = world.parent(p))
+        if (world.get<XROrigin>(p)) return true;
+    return false;
+}
 
 std::vector<Entity> sockets_of(const World& world) {
     std::vector<Entity> out = world.entities_with<XRSocket>();
@@ -115,9 +126,11 @@ void step_sockets(Frame& frame) {
             }
             XRSocket& mine = *world.get<XRSocket>(socket);
             // Another machine says where it is (a session): it is not moved from here, and this socket forgets it
-            // once another player has it or it is shown somewhere else.
-            if (const Networked* n = read.get<Networked>(thing); n && n->remote) {
-                const bool theirs = n->owner > 0 && n->owner != read.net_peer();
+            // once another player has it or it is shown somewhere else. On this player's own rig only the first:
+            // what nobody else has stays on the belt.
+            const Networked* placer = read.get<Networked>(thing);
+            const bool theirs = placer && placer->remote && placer->owner > 0 && placer->owner != read.net_peer();
+            if (placer && placer->remote && (theirs || !on_own_rig(read, socket))) {
                 mine.away = length(read.world_position(thing) - place) > mine.radius + kAwayReach ? mine.away + dt : 0;
                 mine.captured = kNullEntity;  // should it be this machine's again, it comes from where it is then
                 if (theirs || mine.away >= kAwaySeconds) {

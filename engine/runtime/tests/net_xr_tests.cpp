@@ -22,6 +22,7 @@
 #include "fa/scene/networked.h"
 #include "fa/scene/world.h"
 #include "fa/scene/xr_interaction.h"
+#include "fa/scene/xr_origin.h"
 #include "fa/script/script.h"
 #include "../src/net_internal.h"
 #include "../src/net_rig.h"
@@ -796,6 +797,8 @@ void stick(Node& node, float forward) {
 
 // How far apart what two machines have of one entity is.
 float differ(Node& a, Node& b, const std::string& id) { return apart(a.where(id), b.where(id)); }
+// And two entities of one machine.
+float differ_of(Node& node, const std::string& a, const std::string& b) { return apart(node.where(a), node.where(b)); }
 
 }  // namespace
 
@@ -1031,4 +1034,48 @@ TEST_CASE("net xr: a rig the game moves while its headset is off is heard from t
     CHECK(apart(server.where("guest"), {102, 0, 0}) < 0.02f);
     CHECK(apart(client.where("guest"), {102, 0, 0}) < 0.02f);
     CHECK(differ(client, server, "guestRight") < 0.02f);
+}
+
+TEST_CASE("net xr: what a client puts on its own belt goes with it, without waiting for the server") {
+    Pair game;
+    Node& server = *game.server;
+    Node& client = *game.client;
+    const auto belt_of = [](Node& node) {
+        World& world = node.world();
+        const Entity belt = world.create("belt", "belt");
+        world.set_parent(belt, node.find("guest"));
+        world.get<Transform>(belt)->position = {0.2f, 1.0f, 0.3f};
+        XRSocket& socket = world.add<XRSocket>(belt);
+        socket.radius = 0.15f;
+        socket.snapTime = 0;
+    };
+    belt_of(server);
+    belt_of(client);
+    const auto worn = [](Node& node) { return std::as_const(node.world()).get<XRSocket>(node.find("belt"))->holds; };
+
+    client.move("right", kAtBall, 2, 1);
+    REQUIRE(game.until([&] { return server.owner("ball") == game.peer(); }, 60));
+    client.move("right", {0.2f, 1.0f, 0.3f}, 20, 1);
+    game.step(30);
+    client.move("right", {0.2f, 1.0f, 0.3f}, 1, 0);
+    game.step(5);
+    client.move("right", kAside, 10, 0);
+    REQUIRE(game.until([&] { return server.owner("ball") == 0; }, 300));  // lying still: the server's again
+    game.step(30);
+    REQUIRE(worn(client) == client.find("ball"));
+    CHECK(worn(server) == server.find("ball"));
+
+    // The player walks: the belt on its own machine never trails, whatever the server's copy says of the thing.
+    give_legs(client);
+    stick(client, 1);
+    for (int i = 0; i < 90; ++i) {
+        game.step();
+        CAPTURE(i);
+        REQUIRE(worn(client) == client.find("ball"));
+        REQUIRE(differ_of(client, "ball", "belt") < 0.001f);
+    }
+    stick(client, 0);
+    game.step(60);
+    CHECK(client.where("guest").z != doctest::Approx(0));
+    CHECK(differ(client, server, "ball") < 0.05f);
 }
