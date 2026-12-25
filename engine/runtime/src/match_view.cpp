@@ -52,7 +52,10 @@ void Engine::Impl::leave_match_view() {
     self->put_scales(local.textSet ? self->text_scale() : local.textScale,
                      local.uiSet ? self->ui_scale() : local.uiScale);
     if (!local.language.empty() && i18n.language() == i18n.default_language()) {
-        (void)i18n.set_language(local.language);
+        if (!local.languageSet)
+            (void)i18n.set_language(local.language);
+        else
+            apply_fallback_fonts();
         apply_localization();
     }
     scripts.set_in_match_step(false);

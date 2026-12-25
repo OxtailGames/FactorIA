@@ -579,7 +579,7 @@ A step computes **only** from the scene, the entities' fields, what the scripts 
 every step back and runs it again, and runs the whole thing twice. It names the first step, entity, component and field
 that differ, and fails on any script error. Run it from the command line after a change of the game's rules (it runs
 the game itself, so a test or a JS tool cannot call it). It loads the scene that was running again when it ends, and
-is refused while the world has changes its scene file does not hold (`scene.save` or `scene.reload` first).
+is refused while the world has changes its scene file does not hold (`scene.reload` first, or `scene.save` to keep them).
 
 ### Rollback
 

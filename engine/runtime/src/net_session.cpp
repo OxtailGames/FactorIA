@@ -593,7 +593,7 @@ bool Replication::match_steps(double /*dt*/, int steps) {
     const bool nested = std::exchange(s.processing, true);
     const bool ran = s.match->steps(steps);
     // The server's steps do not run in a match, and with them what it does for its connections.
-    if (ran && s.role == SessionRole::Server && !s.leaving && s.match->running()) server_match_frame(s);
+    if (ran && s.role == SessionRole::Server && !s.leaving && s.match->running()) server_match_frame(s, steps);
     s.processing = nested;
     if (s.leaving && !nested) s.teardown();
     flush_scripts(s);

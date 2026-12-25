@@ -173,6 +173,8 @@ Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSe
             return r;
     } else if (auto r = copy_game(p, files, outRoot / "game"); !r.ok()) {
         return r;
+    } else if (!o.live) {
+        if (auto w = write_data_hash(p, outRoot / "game"); !w.ok()) return w;
     }
     if (setup.prebuilt)
         if (auto r = write_ios_prebuilt_project(setup, outRoot, o.live); !r.ok()) return r;

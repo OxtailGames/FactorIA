@@ -42,8 +42,8 @@ A step, the scene load that starts the match and a change of scene run inside `E
 (`match_view.cpp`): design size = the project's, no safe area, text scale 1, the project's `ui.scale` and default
 language, the engine's own text measurer, no renderer behind the script API, and `set_in_match_step` for the guards. The
 window keeps drawing its own layout; `to_match_space` moves the sampled pointers from it to the view's (the same widget
-under them, else the same offset from the middle). What the machine's preset caps (crowd agents, animation rates) is
-lifted while a match runs. Stingers with nothing playing are left out.
+under them, else the same offset from the middle). The preset's cap of agents in a Crowd is
+lifted while a match runs; what it caps of the drawing stays. Stingers with nothing playing are left out.
 
 ## Inputs
 

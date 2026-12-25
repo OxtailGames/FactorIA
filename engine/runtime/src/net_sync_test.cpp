@@ -272,7 +272,7 @@ Result<Json> Replication::sync_test(const SyncTestOptions& options) {
     const std::size_t entitiesBefore = I.world.entity_count();
     if (entitiesBefore > 0 && (I.world.revision() != I.savedRevision || entitiesBefore != I.savedEntities))
         return Error{"net.sync_test loads scenes, and this world has changes its scene file does not hold",
-                     "Save it first (scene.save) or load the scene again (scene.reload)."};
+                     "Load the scene again (scene.reload), or save it if the changes are meant to stay (scene.save)."};
 
     const auto began = std::chrono::steady_clock::now();
     I.scripts.forget_logged_errors();  // one logged before the test is one the test must see

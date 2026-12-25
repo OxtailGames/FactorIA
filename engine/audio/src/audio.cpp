@@ -3976,6 +3976,11 @@ Result<void> Audio::music_play_stinger(World& world, Entity e, const MusicStinge
     const float attack = spec.duckAttack, release = spec.duckRelease;
     if (!spec.section.empty()) {
         const int index = playing->map.section_index(spec.section);
+        if (index < 0 && spec.quietIfSilent) {
+            FA_WARN("audio", "music.playStinger: song '{}' has no section '{}'. {} The stinger is left out.",
+                    playing->path, spec.section, did_you_mean(spec.section, playing->map.section_names()));
+            return {};
+        }
         if (index < 0)
             return make_error("music.playStinger: song '" + playing->path + "' has no section '" + spec.section +
                                   "'. " + did_you_mean(spec.section, playing->map.section_names()),

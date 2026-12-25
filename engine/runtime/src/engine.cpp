@@ -500,7 +500,9 @@ void Engine::Impl::apply_project_settings() {
 }
 
 CrowdLimits Engine::Impl::crowd_limits() const {
-    return matchRunning ? CrowdLimits{} : CrowdLimits::from(graphicsLimits);
+    CrowdLimits limits = CrowdLimits::from(graphicsLimits);
+    if (matchRunning) limits.maxAgents = CrowdLimits{}.maxAgents;
+    return limits;
 }
 
 Vec2 Engine::Impl::design_size() const {

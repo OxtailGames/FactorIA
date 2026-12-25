@@ -138,6 +138,9 @@ bool texture_block_compressed(const Json& manifest, const std::string& path, int
 // Copies the project files `files` (project-relative) into `dest`, keeping their paths. A file in p.staged is copied from
 // there instead.
 Result<void> copy_game(const Project& p, const std::vector<std::string>& files, const stdfs::path& dest);
+// net::kDataHashFile next to them, the hash of the whole project: what an export leaves out (export.exclude) must not make
+// a match take the exported game for another one. Not in a --live export, whose files change while it runs.
+Result<void> write_data_hash(const Project& p, const stdfs::path& dest);
 // Writes a text file (creating its folders); `executable` also sets the exec bits.
 Result<void> write_text(const stdfs::path& path, const std::string& text, bool executable = false);
 // A version name that is safe in a Gradle / Xcode setting.

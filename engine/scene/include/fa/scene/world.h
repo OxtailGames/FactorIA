@@ -119,7 +119,8 @@ public:
     // generation `floor` in one order (lowest first), and a new slot starts there too, so two worlds give the entities
     // made next the same handles, whatever each held before. A later clear() raises the floor above every handle given.
     // A `floor` above the generations given so far keeps a handle of before the match from naming an entity of it; a script
-    // holds a handle as one number, exact while the generation is under 2^21.
+    // holds a handle as one number, exact while the generation is under 2^21. A `floor` below one of an earlier match brings
+    // generations back: whoever keeps handles across matches lets go of them first.
     void set_canonical_slots(std::uint32_t floor);
 
     // Active = EntityInfo.active and all ancestors active. Answered from the hierarchy cache (see world_matrix). What hangs

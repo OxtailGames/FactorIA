@@ -173,7 +173,7 @@ NetMatch::NetMatch(Replication::State& s, const MatchOptions& options, bool watc
 }
 
 NetMatch::~NetMatch() {
-    if (phase_ == Phase::Waiting) return;
+    if (!began_) return;  // nothing was changed that has to go back
     I_.scripts.set_net_live(false);
     if (watching_) {
         I_.scripts.set_outside_muted(false);
@@ -265,6 +265,7 @@ void NetMatch::start_message(BitReader& in) {
 std::string NetMatch::begin() {
     if (I_.sceneFromJson || I_.currentScene.empty())
         return "a match starts from a scene file, and this game's world did not come from one (scene.load it)";
+    began_ = true;
     if (watching_) {  // nothing is saved, bought or unlocked on the machine that only looks
         storage_ = I_.scripts.storage_mode();
         I_.scripts.set_storage_mode(StorageMode::Memory);
@@ -274,6 +275,7 @@ std::string NetMatch::begin() {
     I_.scripts.reset_modules();
     I_.world.set_canonical_slots(slotBase_);
     const InputState neutral = neutral_input(actions_.size());
+    framed_->keep_settings_of(I_.input);
     std::swap(I_.input, *framed_);
     I_.input.write_state(neutral);
     for (int p = 0; p < kMaxPlayers; ++p) I_.input.write_player_state(p, neutral);
@@ -292,6 +294,7 @@ std::string NetMatch::begin() {
     applying_ = false;
     I_.input.end_framed_frame();
     std::swap(I_.input, *framed_);
+    I_.input.keep_settings_of(*framed_);  // what the scene chose as it loaded (a hidden cursor)
     if (!ok) {
         I_.matchRunning = false;
         I_.scripts.set_user_time_scale(scaleBefore_);
@@ -407,6 +410,7 @@ void NetMatch::drop_outside_change() {
 // The change a step asked for, once nothing before it can be undone.
 void NetMatch::change_scene() {
     holdStep_ = 0;
+    framed_->keep_settings_of(I_.input);
     std::swap(I_.input, *framed_);
     applying_ = true;
     {
@@ -415,6 +419,7 @@ void NetMatch::change_scene() {
     }
     applying_ = false;
     std::swap(I_.input, *framed_);
+    I_.input.keep_settings_of(*framed_);
 }
 
 std::uint64_t NetMatch::confirmed() const {
@@ -568,10 +573,9 @@ void NetMatch::run_step(bool replay) {
     std::swap(I_.input, *framed_);
     ++step_;
     if (I_.hasPendingScene && holdStep_ == 0) holdStep_ = step_;
-    if (!replay) {
-        I_.input.keep_settings_of(*framed_);  // a rebind or a hidden cursor the game asked for is this machine's too
-        stepMs_ = since_ms(start);
-    }
+    // A rebind or a hidden cursor the game asked for is this machine's too; a step played again may ask for the first time.
+    I_.input.keep_settings_of(*framed_);
+    if (!replay) stepMs_ = since_ms(start);
 }
 
 void NetMatch::before_step() {

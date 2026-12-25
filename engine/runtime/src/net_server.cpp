@@ -1238,8 +1238,8 @@ void join_match(State& s) {
 
 void server_remove(State& s, std::uint32_t id) { remove_peer(s, id); }
 
-void server_match_frame(State& s) {
-    ++s.tick;
+void server_match_frame(State& s, int steps) {
+    s.tick += static_cast<std::uint64_t>(std::max(0, steps));
     drop_stuck(s);
     drop_refused(s);
     join_match(s);  // one that lost its connection and is back

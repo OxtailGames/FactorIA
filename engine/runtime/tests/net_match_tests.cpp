@@ -1294,6 +1294,48 @@ TEST_CASE("net match: machines that differ in all that is theirs run the same ma
         }
 }
 
+// What a script chooses for the machine inside a step, or as the match loads its scene, is still chosen after it.
+TEST_CASE("net match: what a step asks of the machine is done on every machine and stays") {
+    Rig rig(SessionMode::Rollback, 2, [](const Project& project) {
+        differing_scene(project);
+        project.write("factoria.json", R"({"format":"factoria.project/1","name":"Differ","id":"com.example.differ",
+          "mainScene":"scenes/ring.scene.json","display":{"width":320,"height":180},
+          "network":{"hosts":["stats.example.com"],"purpose":"Stats."},
+          "analytics":{"endpoint":"https://stats.example.com/events","batch":2,"flushSeconds":5},
+          "localization":{"defaultLanguage":"en","languages":["en","es"]}})");
+        project.write("scripts/rules.js", R"JS(
+import { analytics, Behaviour, game, i18n, input } from "factoria";
+export default class Rules extends Behaviour {
+  steps = 0;
+  sent = "";
+  onStart() { input.mouse.visible = false; }
+  onFixedUpdate() {
+    if (++this.steps === 20) i18n.setLanguage("en");
+    if (this.steps !== 30) return;
+    try {
+      analytics.setConsent(true);
+      this.sent = [analytics.event("a"), analytics.event("b"), analytics.event("c")].join();
+    } catch (e) { this.sent = String(e.message); }
+  }
+}
+)JS");
+    });
+    rig.otherMachine = other_machine;
+    Node& client = rig.connect(link_of(40, 0.0), 3);
+    CHECK(client.engine.i18n()->language() == "es");
+    REQUIRE(rig.until([&] { return rig.running(); }));
+    rig.step(10);
+    CHECK_FALSE(client.engine.input().mouse_visible());
+    CHECK(client.engine.i18n()->language() == "es");  // its own, until the game chooses another
+    rig.step(120);
+    for (Node* n : {rig.server.get(), &client}) {
+        CHECK_FALSE(n->engine.input().mouse_visible());
+        CHECK(n->engine.i18n()->language() == "en");
+        CHECK(n->eval("world.find('rules').behaviour.sent") == "true,true,true");
+    }
+    rig.check_same(*rig.server, client);
+}
+
 TEST_CASE("net match: the push duel plays the same on two machines that differ") {
     for (const SessionMode mode : {SessionMode::Rollback, SessionMode::Lockstep}) {
         CAPTURE(static_cast<int>(mode));

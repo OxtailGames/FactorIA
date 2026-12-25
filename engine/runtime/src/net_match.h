@@ -258,6 +258,7 @@ private:
     bool inStep_ = false;
     int cooldown_ = 0;
     std::uint64_t delayChangedUs_ = 0;
+    bool began_ = false;           // begin() changed the game: the destructor puts it back
     double scaleBefore_ = 1.0;     // time.scale as the game had it: a match's starts at 1
     std::map<int, Entity> grabs_;  // Engine::Impl::to_match_space
     std::uint64_t stalledSinceUs_ = 0;

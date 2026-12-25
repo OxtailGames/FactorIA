@@ -4968,6 +4968,14 @@
     return out;
   }
 
+  // The date the services keep with what they send or store, "YYYY-MM-DD" in UTC. game.today() refuses inside a step of a
+  // match; this one never reaches the game's state.
+  function svcToday() {
+    const t = N.today(0);
+    const pad = (n, w) => String(n).padStart(w, "0");
+    return `${pad(t[8], 4)}-${pad(t[9], 2)}-${pad(t[10], 2)}`;
+  }
+
   function analyticsFlush(why) {
     let cfg;
     try { cfg = analyticsCfg("analytics.flush()"); } catch (e) { return Promise.reject(e); }
@@ -4975,7 +4983,7 @@
     if (an.inflight) return an.inflight;
     const batch = an.queue.splice(0, AN_LIMITS.batch);
     const s = svcSettings();
-    const body = { game: s.id, version: s.version, sentOn: game.today().utc.iso,
+    const body = { game: s.id, version: s.version, sentOn: svcToday(),
                    events: batch.map((e) => ({ name: e.name, props: e.props, t: e.t })) };
     const copy = () => body.events.map((e) => ({ name: e.name, props: Object.assign({}, e.props), t: e.t }));
     const gen = anGen;
@@ -5027,7 +5035,7 @@
     setConsent(yes) {
       analyticsCfg("analytics.setConsent(yes)");
       if (typeof yes !== "boolean") throw new Error(`analytics.setConsent(yes) expects true or false, but got ${inspect(yes)}`);
-      N.storageSet(SVC_KEY_CONSENT, { consent: yes ? "granted" : "denied", on: game.today().utc.iso });
+      N.storageSet(SVC_KEY_CONSENT, { consent: yes ? "granted" : "denied", on: svcToday() });
       if (!yes) an.queue = [];
     },
     // event(name, props?): queues one event; true when queued, false when the player has not consented (nothing is kept).
@@ -5078,7 +5086,7 @@
       if (r.ok && r.text.length <= RC_LIMITS.bytes) { try { obj = r.json(); } catch (e) { obj = null; } }
       if (rcValid(obj)) {  // the whole answer or nothing: a bad answer never reaches the values
         rc.values = obj; rc.source = "remote";
-        N.storageSet(SVC_KEY_CONFIG, { values: obj, on: game.today().utc.iso });
+        N.storageSet(SVC_KEY_CONFIG, { values: obj, on: svcToday() });
       } else {
         console.warn(`remoteConfig: ${cfg.url} ${r.ok ? `did not answer a JSON object of at most ${RC_LIMITS.keys} keys and ${RC_LIMITS.bytes} bytes` : `answered status ${r.status}`}: keeping the ${rc.source} values`);
       }

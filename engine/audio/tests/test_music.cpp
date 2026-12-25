@@ -602,6 +602,14 @@ TEST_CASE("music player: a clip stinger starts on the bar line and ducks the mus
     CHECK_FALSE(r.ok());
     spec.section = "intro";
     CHECK_FALSE(idle.audio.music_play_stinger(idle.world, idle.e, spec).ok());  // both given
+    // A section the song does not have is a mistake, but a step of a match goes on without the stinger.
+    PlayerFx fx;
+    fx.step(0.7);
+    MusicStingerSpec missing;
+    missing.section = "nowhere";
+    CHECK_FALSE(fx.audio.music_play_stinger(fx.world, fx.e, missing).ok());
+    missing.quietIfSilent = true;
+    CHECK(fx.audio.music_play_stinger(fx.world, fx.e, missing).ok());
 }
 
 TEST_CASE(

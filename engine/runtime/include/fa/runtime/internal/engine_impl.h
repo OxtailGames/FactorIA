@@ -486,13 +486,14 @@ struct Engine::Impl {
     struct LocalScreen {                      // what the view puts back
         EdgeInsets safe;
         float textScale = 1.0f, uiScale = 1.0f;
-        std::string language;                 // "" = the view did not change it
-        bool textSet = false, uiSet = false;  // a step chose a new one: it stays
+        std::string language;                                      // "" = the view did not change it
+        bool textSet = false, uiSet = false, languageSet = false;  // a step chose a new one: it stays
     } localScreen;
     // The pointer of this machine's input, moved from the screen it draws to the one the steps see. `grabs`: what each
     // pointer that is held down began on (0 the mouse, 1 + id a finger), kept between calls.
     void to_match_space(InputState& state, std::map<int, Entity>& grabs);
-    // The limits of the Crowds: the graphics preset's, or in a match the engine's own (the preset only draws fewer).
+    // The limits of the Crowds: the graphics preset's. In a match a Crowd holds as many agents on every machine, and the
+    // preset only draws fewer.
     CrowdLimits crowd_limits() const;
     void frame_game(double dt);  // the part of frame_end that changes the game
     void frame_present(double dt, int fixedSteps, bool profiled);
