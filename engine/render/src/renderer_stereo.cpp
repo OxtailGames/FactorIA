@@ -42,7 +42,7 @@ void Renderer::Impl::drop_depth_effects(PostStack& stack) {
 }
 
 void Renderer::set_stereo(const render::StereoView* view) {
-    if (!initialized()) return;
+    if (!initialized() || !player_features().has(Feature::XR)) return;  // (a build without XR drops the rest)
     Impl& im = *impl_;
     if (!view) {
         if (!im.stereoView) return;

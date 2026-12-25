@@ -1285,7 +1285,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
     // The 3D phases (M89): a player without Mesh3D gathers, lights, shadows, culls and batches no mesh (the frame has only the
     // feel's flash to carry). Without Lighting3D the world has no 3D light (the meshes are lit by the ambient term only).
     // Both eyes in one pass: the first eye's job draws the meshes of both, the second only takes its half of that picture.
-    const bool drawnByFirstEye = plan.eye == 1 && stereoFrame && stereoFrame->onePass;
+    const bool drawnByFirstEye = plan.eye == 1 && one_pass_frame();
     if (mesh3d_on() && !drawnByFirstEye) {
         // Two eyes: what is drawn is chosen from the head (one culling volume, one set of levels of detail and cascades).
         std::optional<CameraInfo> eye;
@@ -1634,7 +1634,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
             false;  // the glow goes into the resolved image: the multisampled one is not drawn over again
         ctx.doMainPass = fr.wantWorld;
     }
-    if (plan.eye == 0 && stereoFrame) {
+    if (player_features().has(Feature::XR) && plan.eye == 0 && stereoFrame) {
         const std::string why = one_pass_block(ctx);
         stereoFrame->onePass = why.empty();
         stats.stereoPasses = stereoFrame->onePass ? "onePass" : "twoPass";
@@ -1642,7 +1642,7 @@ void Renderer::Impl::plan_job(World& world, Frame& fr, const JobPlan& plan) {
         stats.stereoSamples = gameTarget.samples;
     }
     upload_instances(ctx);
-    if (plan.eye == 0 && stereoFrame && stereoFrame->onePass) upload_stereo_instances(ctx);
+    if (plan.eye == 0 && one_pass_frame()) upload_stereo_instances(ctx);
     scene_uniforms(ctx);
     light_plan(ctx);
     gi2d_plan(ctx);
@@ -3741,7 +3741,7 @@ void Renderer::Impl::upload_lights(DrawContext& ctx) {
     int directional = 0;
     while (directional < int(lights.size()) && lights[std::size_t(directional)].rank < 2) ++directional;
     // Both eyes in one pass read one set of clusters: those of the frustum that holds what both see.
-    const bool shared = ctx.plan.eye >= 0 && stereoFrame && stereoFrame->onePass;
+    const bool shared = ctx.plan.eye >= 0 && one_pass_frame();
     const CameraInfo& view = shared ? stereoFrame->cull : fr.cam;
     ClusterCamera cam;
     cam.viewProj = view.viewProj;
@@ -6689,7 +6689,7 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
         ctx.fuBlend.fa_env_sky[3] = 0.0f;
     }
     // Both eyes in one pass (M124): the first eye's job draws the two side by side into stereoWide, the second takes its half.
-    const bool shared = plan.eye >= 0 && stereoFrame && stereoFrame->onePass;
+    const bool shared = plan.eye >= 0 && one_pass_frame();
     if (shared && plan.eye == 1) {
         split_eye(1);
         return;
@@ -6736,7 +6736,9 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
             ctx.waterRt.view = ctx.waterRt.img->texture;
         for (WaterDraw& d : ctx.waterDraws) d.params[kWaterRowReflect][1] = ctx.waterRt.view.id ? 1.0f : 0.0f;
         PassDesc mp = shared ? pass_into(stereoWide, "eyes")
-                             : pass_into(gameTarget, plan.view ? "view" : fr.wantWorld ? "game" : "game-hud");
+                             : pass_into(gameTarget, plan.view      ? "view"
+                                                     : fr.wantWorld ? "game"
+                                                                    : "game-hud");
         mp.colorLoad = clearByLoad ? gpu::LoadAction::Clear : gpu::LoadAction::Load;
         const Color clearScene = to_scene(fr.cam.clearColor, fr.linear);
         mp.clearColor = {clearScene.r, clearScene.g, clearScene.b, clearScene.a};
@@ -6929,10 +6931,11 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
                     const bool doubled = shared && !perEye;
                     if (perEye && pd.mat && pd.mat->full && !warnedStereoPerEye) {
                         warnedStereoPerEye = true;
-                        FA_INFO("render",
-                                "The material {} draws with its own vertex stage (mode \"full\"), so one-pass stereo draws "
-                                "it once for each eye.",
-                                pd.mat->path);
+                        FA_INFO(
+                            "render",
+                            "The material {} draws with its own vertex stage (mode \"full\"), so one-pass stereo draws "
+                            "it once for each eye.",
+                            pd.mat->path);
                     }
                     for (int pass = 0; pass < passCount; ++pass) {
                         const bool hull = outlined && pass == 1;
@@ -7164,44 +7167,44 @@ void Renderer::Impl::main_pass(DrawContext& ctx, const PassContext& pc) {
 
         // quad groups: the world's, the debug items and the HUD of a camera (drawn once over each half in one pass)
         const auto draw_quads = [&](const CameraInfo& cam, const Px& px) {
-        ctx.sceneCopy.live = sceneSplits;
-        draw_group(ctx, gWorld.batches, cam.drawViewProj, cam.perspective, px, litMode, nullptr,
-                   ctx.postPlan.fogFx.fog ? &ctx.postPlan.fogFx : nullptr);
-        ctx.sceneCopy.live = false;
-        draw_group(ctx, gDebugWorld.batches, cam.drawViewProj, false, px);
-        if (!fr.debugLines.empty()) {
-            cl.set_pipeline(gpu.quad_pipeline(false, true));
-            quad_vs_params_t u{};
-            copy_mat(u.view_proj, cam.drawViewProj);
-            u.cspace[0] = fr.linear ? 1.0f : 0.0f;
-            apply_uniforms(cl, UB_quad_vs_params, u);
-            quad_quad_fs_params_t unlit{};
-            apply_uniforms(cl, UB_quad_quad_fs_params, unlit);
-            gpu::Bindings b;
-            const gpu::View white = assets->white()->view;
-            b.vertexBuffers[0] = vbuf;
-            b.vertexBufferOffsets[0] = int(lineFirst * sizeof(Vertex2D));
-            b.views[VIEW_quad_tex] = white;
-            b.views[VIEW_quad_normal_tex] = white;
-            b.views[VIEW_quad_light_tex] = white;
-            b.views[VIEW_quad_shadow_tex] = white;
-            b.views[VIEW_quad_fx_emissive_tex] =
-                white;  // the quad program declares them all: every view needs a handle
-            b.views[VIEW_quad_fx_cookie_tex] = white;
-            b.views[VIEW_quad_fx_gi_tex] = white;
-            b.views[VIEW_quad_fa_fx_tex] = white;
-            b.samplers[SMP_quad_fa_fx_smp] = gpu.sampler(SamplerKind::Nearest);
-            b.samplers[SMP_quad_smp] = gpu.sampler(SamplerKind::Nearest);
-            b.samplers[SMP_quad_light_smp] = gpu.sampler(SamplerKind::LinearClamp);
-            b.samplers[SMP_quad_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
-            cl.set_bindings(b);
-            cl.draw(0, int(fr.debugLines.size()), 1);
-            ++stats.drawCalls;
-        }
-        if (drawHudInPass) {
-            draw_group(ctx, gScreen.batches, screenProj, false, shared ? px : fullPx, 0);
-            draw_group(ctx, gDebugScreen.batches, screenProj, false, shared ? px : fullPx, 0);
-        }
+            ctx.sceneCopy.live = sceneSplits;
+            draw_group(ctx, gWorld.batches, cam.drawViewProj, cam.perspective, px, litMode, nullptr,
+                       ctx.postPlan.fogFx.fog ? &ctx.postPlan.fogFx : nullptr);
+            ctx.sceneCopy.live = false;
+            draw_group(ctx, gDebugWorld.batches, cam.drawViewProj, false, px);
+            if (!fr.debugLines.empty()) {
+                cl.set_pipeline(gpu.quad_pipeline(false, true));
+                quad_vs_params_t u{};
+                copy_mat(u.view_proj, cam.drawViewProj);
+                u.cspace[0] = fr.linear ? 1.0f : 0.0f;
+                apply_uniforms(cl, UB_quad_vs_params, u);
+                quad_quad_fs_params_t unlit{};
+                apply_uniforms(cl, UB_quad_quad_fs_params, unlit);
+                gpu::Bindings b;
+                const gpu::View white = assets->white()->view;
+                b.vertexBuffers[0] = vbuf;
+                b.vertexBufferOffsets[0] = int(lineFirst * sizeof(Vertex2D));
+                b.views[VIEW_quad_tex] = white;
+                b.views[VIEW_quad_normal_tex] = white;
+                b.views[VIEW_quad_light_tex] = white;
+                b.views[VIEW_quad_shadow_tex] = white;
+                b.views[VIEW_quad_fx_emissive_tex] =
+                    white;  // the quad program declares them all: every view needs a handle
+                b.views[VIEW_quad_fx_cookie_tex] = white;
+                b.views[VIEW_quad_fx_gi_tex] = white;
+                b.views[VIEW_quad_fa_fx_tex] = white;
+                b.samplers[SMP_quad_fa_fx_smp] = gpu.sampler(SamplerKind::Nearest);
+                b.samplers[SMP_quad_smp] = gpu.sampler(SamplerKind::Nearest);
+                b.samplers[SMP_quad_light_smp] = gpu.sampler(SamplerKind::LinearClamp);
+                b.samplers[SMP_quad_shadow_smp] = gpu.sampler(SamplerKind::Nearest);
+                cl.set_bindings(b);
+                cl.draw(0, int(fr.debugLines.size()), 1);
+                ++stats.drawCalls;
+            }
+            if (drawHudInPass) {
+                draw_group(ctx, gScreen.batches, screenProj, false, shared ? px : fullPx, 0);
+                draw_group(ctx, gDebugScreen.batches, screenProj, false, shared ? px : fullPx, 0);
+            }
         };
         if (shared)
             per_eye(draw_quads);

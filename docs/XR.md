@@ -85,7 +85,8 @@ The editor's view of a scene stays the camera's until you press Play.
 
 `"xr": {"stereo"}` in `factoria.json` chooses how the two eyes are drawn:
 
-- `"auto"` (the default) draws both in one pass where it can: about half the draw calls of the scene.
+- `"auto"` (the default) draws both in one pass wherever it can: the meshes of both eyes go in the same draw calls, so
+  the CPU has less to record. It does not make the GPU faster: a game whose frame time the GPU sets can compare the two.
 - `"onePass"` asks for the same.
 - `"twoPass"` draws each eye on its own.
 

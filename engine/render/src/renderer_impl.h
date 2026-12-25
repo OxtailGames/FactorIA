@@ -27,6 +27,7 @@
 #include "fa/core/strings.h"
 #include "fa/core/load_trace.h"
 #include "fa/core/asset_manifest.h"
+#include "fa/core/features.h"
 #include "fa/core/log.h"
 #include "fa/core/profiler.h"
 #include "fa/scene/text_fit.h"
@@ -1128,8 +1129,10 @@ struct Renderer::Impl {
     };
     std::optional<StereoFrame> stereoFrame;  // this frame's, while it draws two eyes
     std::array<Target, 2> eyeImage;          // what each eye shows, display values
-    Target stereoWide;                       // one pass: the scene of both eyes side by side, as the game target but twice as wide
-    bool warnedStereoPerEye = false;         // one note: a material that one pass draws once per eye
+    Target stereoWide;  // one pass: the scene of both eyes side by side, as the game target but twice as wide
+    // This frame draws both eyes in one pass. A build without XR folds it to false and drops what only one pass reaches.
+    bool one_pass_frame() const { return player_features().has(Feature::XR) && stereoFrame && stereoFrame->onePass; }
+    bool warnedStereoPerEye = false;  // one note: a material that one pass draws once per eye
     bool warnedStereoSamples = false, warnedStereoEffects = false;  // one note each about "xr": {"msaa"}
     // The samples of the game target: the renderer's own, or the eyes' MSAA where the GPU can multisample the scene.
     int game_samples();
@@ -1140,10 +1143,10 @@ struct Renderer::Impl {
     void upload_stereo_instances(DrawContext& ctx);
     // The half of stereoWide that is eye `eye`'s, over the whole game target.
     void split_eye(int eye);
-    Target mirrorImage;                      // what the window shows in a stereo frame
-    bool eyesDrawn = false;                  // eyeImage holds pictures
-    std::uint64_t eyesSerial = 0;            // grows with each frame drawn in two eyes (RendererDeviceAccess)
-    bool mirrorActive = false;               // the finished picture of the frame is mirrorImage
+    Target mirrorImage;            // what the window shows in a stereo frame
+    bool eyesDrawn = false;        // eyeImage holds pictures
+    std::uint64_t eyesSerial = 0;  // grows with each frame drawn in two eyes (RendererDeviceAccess)
+    bool mirrorActive = false;     // the finished picture of the frame is mirrorImage
     bool warnedStereoHead = false;
     struct StereoExposure {  // the first eye's adapted exposure, used by both
         AutoExposure* exposure = nullptr;

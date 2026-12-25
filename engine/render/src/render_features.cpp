@@ -166,9 +166,10 @@ std::vector<FeatureDef> build_table() {
          "Reported only: the engine traces with inline ray queries in compute shaders and never uses them."});
     // Two eyes in one pass (M124): the device's answer (Features::clipDistance), like ray tracing's rows.
     t.push_back(
-        {"singlePassStereo", FeatureKind::Capability,
-         bit(FeatureBackend::Metal) | bit(FeatureBackend::D3d11), "", nullptr,
-         "A headset's two eyes drawn in one pass (instanced double-wide, docs/design/XR.md): Metal, Direct3D 11 and 12, "
+        {"singlePassStereo", FeatureKind::Capability, bit(FeatureBackend::Metal) | bit(FeatureBackend::D3d11), "",
+         nullptr,
+         "A headset's two eyes drawn in one pass (instanced double-wide, docs/design/XR.md): Metal, Direct3D 11 and "
+         "12, "
          "and Vulkan with shaderClipDistance. OpenGL, GLES3 and WebGL2 draw the eyes in two passes. Which one a frame "
          "used, and why, is in render stats and xr.info; factoria.json \"xr\": {\"stereo\"} chooses."});
     // The engine features built on them.

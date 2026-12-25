@@ -200,7 +200,7 @@ void Renderer::Impl::update_editor_copy() {
 
 int Renderer::Impl::game_samples() {
     const int base = gpu.sample_count();
-    if (!stereoView || stereoView->samples <= base) return base;
+    if (!player_features().has(Feature::XR) || !stereoView || stereoView->samples <= base) return base;
     if (!gpu.device().pixel_format_caps(gpu.scene_format()).msaa) {
         if (!warnedStereoSamples) {
             warnedStereoSamples = true;

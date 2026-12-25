@@ -66,6 +66,24 @@
         "eyeGaze": {
           "type": "boolean",
           "description": "Default false. Follow where the eyes look, on a headset that can. Stores and Android ask the player for this permission and the game for a reason, so only a game that uses the gaze sets it. The gaze is personal data: recordings do not keep it."
+        },
+        "stereo": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "onePass",
+            "twoPass"
+          ],
+          "description": "How a headset's two eyes are drawn. Default auto. auto and onePass draw both in one pass wherever the graphics backend and the camera's effects allow it (Metal, Direct3D 11 and 12, Vulkan) and in two otherwise; twoPass always draws one eye after the other. render stats and xr.info say which one a frame used and why."
+        },
+        "msaa": {
+          "type": "integer",
+          "enum": [
+            1,
+            2,
+            4
+          ],
+          "description": "Samples per pixel of a headset's eye images (multisample antialiasing). Default 1 (off). With 2 or 4 the post effects that read the depth of the scene (ambient occlusion, reflections, the fog and outline of PostProcess, sun shafts, depth of field, motion blur, temporal antialiasing) are not drawn in the eyes. A GPU that cannot multisample the scene's format draws with 1."
         }
       },
       "additionalProperties": false

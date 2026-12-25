@@ -371,18 +371,18 @@ struct PixelFormatCaps {
 
 // Optional features of the device (sg_features).
 struct Features {
-    bool originTopLeft = false;                        // framebuffer y goes down (D3D, Metal, Vulkan)
-    bool clipDistance = false;                         // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
-    bool imageClampToBorder = false;                   // Wrap::ClampToBorder works
-    bool mrtIndependentBlendState = false;             // each colour target can blend differently
-    bool mrtIndependentWriteMask = false;              // each colour target can have its own ColorMask
-    bool compute = false;                              // compute passes and storage buffers / images
-    bool msaaTextureBindings = false;                  // a multisampled image can be bound as a texture
-    bool separateBufferTypes = false;                  // index and vertex buffers are separate kinds (WebGL2)
-    bool drawBaseVertex = false;                       // CommandList::draw_ex's baseVertex works
-    bool drawBaseInstance = false;                     // CommandList::draw_ex's baseInstance works
-    bool dualSourceBlending = false;                   // the Src1 blend factors work
-    bool vertexFormatInt10N2 = false;                  // VertexFormat::Int10N2 works
+    bool originTopLeft = false;             // framebuffer y goes down (D3D, Metal, Vulkan)
+    bool clipDistance = false;              // the vertex stage's gl_ClipDistance clips (two eyes in one pass, M124)
+    bool imageClampToBorder = false;        // Wrap::ClampToBorder works
+    bool mrtIndependentBlendState = false;  // each colour target can blend differently
+    bool mrtIndependentWriteMask = false;   // each colour target can have its own ColorMask
+    bool compute = false;                   // compute passes and storage buffers / images
+    bool msaaTextureBindings = false;       // a multisampled image can be bound as a texture
+    bool separateBufferTypes = false;       // index and vertex buffers are separate kinds (WebGL2)
+    bool drawBaseVertex = false;            // CommandList::draw_ex's baseVertex works
+    bool drawBaseInstance = false;          // CommandList::draw_ex's baseInstance works
+    bool dualSourceBlending = false;        // the Src1 blend factors work
+    bool vertexFormatInt10N2 = false;       // VertexFormat::Int10N2 works
     bool copyBufferToImageRelaxedBufferType = false;   // any buffer can be the source of copy_buffer_to_image
     bool copyBufferToImageRelaxedBytesPerRow = false;  // copy_buffer_to_image accepts any row pitch
     bool glTextureViews = false;                       // GL: views can name a mip/slice range of an image

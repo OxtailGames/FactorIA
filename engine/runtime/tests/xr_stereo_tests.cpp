@@ -49,8 +49,8 @@ struct StereoGame {
     explicit StereoGame(const std::string& entities, const std::string& settings = "{}",
                         const std::string& stereo = "auto", int msaa = 1) {
         put("factoria.json", R"({"format":"factoria.project/1","name":"Eyes","id":"com.example.eyes",
-              "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"stereo":")" + stereo +
-                                 R"(","msaa":)" + std::to_string(msaa) + "}}");
+              "mainScene":"main.scene.json","display":{"width":200,"height":200},"xr":{"stereo":")" +
+                                 stereo + R"(","msaa":)" + std::to_string(msaa) + "}}");
         put("main.scene.json",
             R"({"format":"factoria.scene/1","settings":)" + settings + R"(,"entities":[)" + entities + "]}");
     }

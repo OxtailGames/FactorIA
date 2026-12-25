@@ -332,6 +332,28 @@ samples resolve inside the main pass and are not stored; the resolved image is t
 (`eye-copy`), so the headset's swapchain is not the resolve attachment itself. `drop_depth_effects` takes the effects
 that read the depth off the eyes' post stacks, so an MSAA picture needs no depth prepass and stays in one pass.
 
+### Cost, and what `auto` picks
+
+`auto` draws one pass whenever the backend and the frame can. The rule does not look at the scene: one pass always
+records less on the CPU, and the engine cannot tell from a frame whether the CPU or the GPU limits it on a backend
+with no GPU timer. It costs the GPU one more copy of each eye (its half of `stereoWide`). Measured on an Apple M5
+(Metal, Release, 1440x1584 per eye, two example scenes whose frame time the GPU sets; frame = wall time per redraw
+with no readback, CPU = process CPU time of the same redraws):
+
+| Scene | Picture | Frame ms | CPU ms | Draws |
+|---|---|---|---|---|
+| gem-roller | flat (one camera) | 2.31 | 0.49 | 18 |
+| | two passes | 2.58 to 2.66 | 1.12 to 1.14 | 27 |
+| | one pass | 2.67 to 2.83 | 0.73 to 1.01 | 19 |
+| | one pass, MSAA 4x | 3.28 | 1.05 | 19 |
+| larkspur-lodge (ground) | flat (one camera) | 11.21 | 1.60 | 199 |
+| | two passes | 14.16 to 14.51 | 2.56 to 2.74 | 399 |
+| | one pass | 14.46 to 14.62 | 1.85 to 1.86 | 267 |
+| | one pass, MSAA 4x | 17.38 | 1.98 | 267 |
+
+So on this machine one pass is not faster in frame time (2 to 5 % slower, the copy) and takes 20 to 35 % less CPU
+than two passes. No headset GPU has been measured.
+
 Not built or not checked:
 
 - No runtime other than the simulated one has been given an image. In particular the engine has not run the headset

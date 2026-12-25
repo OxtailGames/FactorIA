@@ -758,7 +758,8 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
             const std::vector<std::string> modes = {"auto", "onePass", "twoPass"};
             const std::string mode = st->is_string() ? st->get<std::string>() : std::string();
             if (std::find(modes.begin(), modes.end(), mode) == modes.end())
-                return make_error(at("/xr/stereo") + ": expected \"auto\", \"onePass\" or \"twoPass\", got " + st->dump(),
+                return make_error(at("/xr/stereo") + ": expected \"auto\", \"onePass\" or \"twoPass\", got " +
+                                      st->dump(),
                                   did_you_mean(mode, modes) + " \"auto\" draws both eyes in one pass where it can.");
             s.xr.stereo = mode;
         }
