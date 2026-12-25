@@ -19,8 +19,8 @@ const char* kItems = R"(,
 struct PanelGame : Game {
     // `origin`: the members of the XROrigin; `items`: entities beside the player, each with its leading comma.
     explicit PanelGame(const std::string& origin = R"("uiDistance":2)", const std::string& items = kItems,
-                       const char* start = "auto", const std::string& transform = "{}")
-        : Game(start) {
+                       const char* start = "auto", const std::string& transform = "{}", const char* xrExtra = "")
+        : Game(start, R"("Transform":{},"XROrigin":{})", xrExtra) {
         put("main.scene.json", std::string(R"({"format":"factoria.scene/1","entities":[
             {"id":"player","components":{"Transform":)") +
                                    transform + R"(,"XROrigin":{)" + origin + R"(}},"children":[
@@ -236,6 +236,34 @@ TEST_CASE("xr layers: a session lost with the panel's swapchain alive destroys i
         call(e, "xr.start");
         frames(e, 8);
         CHECK(runtime.calls("quadLayer") > quads);
+    }
+    CHECK(std::string(runtime.violations()) == "");
+}
+
+TEST_CASE("xr layers: the depth and the panel go up together, in order, and a lost session takes both") {
+    PanelGame game(R"("uiDistance":2)", kItems, "auto", "{}", R"(,"depthLayer":"prepass")");
+    const fa_xr_fake::Control& runtime = simulated();
+    runtime.extension("XR_KHR_composition_layer_depth", 1);
+    Owner owner;
+    XR_GAME(e, game, game.config(render::XrApi::D3d11));
+    if (!connect(e, runtime, owner)) return;
+    int made = runtime.calls("xrCreateSwapchain");
+    for (const bool afterLoss : {false, true}) {
+        CAPTURE(afterLoss);
+        frames(e, 8);
+        CHECK(runtime.calls("xrCreateSwapchain") == made + 5);  // two eyes, the depth of each and the panel
+        const std::vector<fa_xr_fake::LayerInfo> sent = layers(runtime);
+        REQUIRE(sent.size() == 2);
+        CHECK(sent[0].type == openxr::XR_TYPE_COMPOSITION_LAYER_PROJECTION);  // the scene under the panel
+        CHECK(sent[1].type == openxr::XR_TYPE_COMPOSITION_LAYER_QUAD);
+        fa_xr_fake::DepthInfo left, right;
+        CHECK(runtime.depth(0, &left));
+        CHECK(runtime.depth(1, &right));
+        runtime.act("lossPending", 0);
+        frames(e, 6);
+        CHECK(runtime.liveHandles() == 0);
+        made = runtime.calls("xrCreateSwapchain");  // xr.start makes some of them itself
+        call(e, "xr.start");
     }
     CHECK(std::string(runtime.violations()) == "");
 }
