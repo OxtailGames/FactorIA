@@ -231,7 +231,8 @@ void RealLightShown::update(const real_light::Estimate& now, bool wanted, double
             if (now.hasMain) {
                 if (light.hasMain) {
                     const Vec3 to = lerp(light.toMain, now.toMain, k);
-                    light.toMain = dot(to, to) > 1.0e-6f ? normalize(to) : now.toMain;
+                    // Between two opposite ways there is no turn to follow: it takes the new one.
+                    light.toMain = dot(light.toMain, now.toMain) > -0.99f ? normalize(to) : now.toMain;
                     light.mainColor = lerp(light.mainColor, now.mainColor, k);
                 } else {
                     light.toMain = now.toMain;

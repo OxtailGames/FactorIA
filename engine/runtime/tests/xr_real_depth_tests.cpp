@@ -1,5 +1,6 @@
 // Real things in front of virtual ones (M124, docs/XR_MIXED_REALITY.md): the simulated headset measures a depth of its
-// surroundings, and the eyes' pictures lose what is behind it, in colour and in coverage.
+// surroundings, and the eyes' pictures lose what is behind it, in colour and in coverage. It also estimates the room's
+// light, which lights the eyes where XROrigin.lightEstimation asks.
 #include <doctest.h>
 
 #include <cstdlib>
@@ -242,4 +243,111 @@ TEST_CASE("xr depth: what xr.simulate is given is checked") {
         const auto refused = e.commands().call("xr.simulate", {{"depth", bad}});
         CHECK_FALSE(refused.ok);
     }
+}
+
+namespace {
+
+constexpr const char* kLit =
+    R"({"id":"card","components":{"Transform":{"position":[0,1.6,-2],"scale":[0.8,0.8,0.01]},
+        "MeshRenderer":{"mesh":"cube","color":"#ffffff"}}},
+       {"id":"sun","components":{"Transform":{"rotation":[0,180,0]},"Light":{"type":"directional","intensity":1}}})";
+constexpr const char* kLitOrigin = R"("background":"passthrough","lightEstimation":true)";
+constexpr int kUnlit = 6;  // a face no light reaches is (4, 4, 5) after the tonemap, not quite black
+
+struct Lit {
+    Engine e;
+    Image image;
+    // The middle of the left eye after `frames` more frames.
+    Px after(const Json& light, int frames = 150) {
+        std::string err;
+        call(e, "xr.simulate", {{"position", {0, 1.6, 0}}, {"size", {64, 64}}, {"light", light}});
+        for (int i = 0; i < frames; ++i) e.frame(kDt);
+        REQUIRE_MESSAGE(e.renderer()->capture_eye(0, image, &err), err);
+        return at(image, 32, 32);
+    }
+};
+
+bool start(Lit& lit, const Scene& scene) {
+    std::string err;
+    REQUIRE_MESSAGE(lit.e.init(scene.config(), nullptr, &err), err);
+    if (lit.e.renderer()) return true;
+    MESSAGE("no graphics on this machine: skipped");
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("xr light: the room's colours and direction light the eyes, and the scene's own come back") {
+    for (const char* xr : {R"("stereo":"onePass")", R"("stereo":"twoPass","msaa":4)"}) {
+        CAPTURE(xr);
+        const Scene scene(kLit, kLitOrigin, xr);
+        Lit lit;
+        if (!start(lit, scene)) return;
+        const Px own = lit.after(false, 4);
+        const Image ownImage = lit.image;
+        CHECK(own.r > 60);
+        CHECK(std::abs(own.r - own.b) < 30);
+        // All of it from where the player stands, red, with no ambient.
+        const Px red = lit.after({{"ambient", {0, 0, 0}}, {"direction", {0, 0, 1}}, {"color", {1, 0, 0}}});
+        CHECK(red.r > 60);
+        CHECK(red.g <= kUnlit);
+        CHECK(red.b <= kUnlit);
+        CHECK(red.a == 255);
+        // From behind the card: the face the eyes see is not lit by it.
+        const Px behind = lit.after({{"ambient", {0, 0, 0}}, {"direction", {0, 0, -1}}, {"color", {1, 0, 0}}});
+        CHECK(behind.r <= kUnlit);
+        // No direction brighter than the rest: the ambient colour lights alone, and the sun is out.
+        const Px green = lit.after({{"ambient", {0, 0.5, 0}}});
+        CHECK(green.g > 60);
+        CHECK(green.r <= kUnlit);
+        CHECK(green.b <= kUnlit);
+        CHECK(lit.e.world().settings().ambientLight.g == lit.e.world().settings().ambientLight.r);
+        const Px back = lit.after(false);
+        CHECK(back.r == own.r);
+        CHECK(differing(lit.image, ownImage) == 0);
+    }
+}
+
+TEST_CASE("xr light: a scene without a directional light gets the room's, and cameras that are not eyes do not") {
+    const Scene scene(
+        R"({"id":"card","components":{"Transform":{"position":[0,1.6,-2],"scale":[0.8,0.8,0.01]},
+            "MeshRenderer":{"mesh":"cube","color":"#ffffff"}}})",
+        kLitOrigin);
+    Lit lit;
+    if (!start(lit, scene)) return;
+    std::string err;
+    Renderer::CameraCapture spec;
+    spec.camera = lit.e.world().find("head");
+    spec.width = spec.height = 64;
+    Image before, after;
+    lit.after(false, 4);
+    REQUIRE_MESSAGE(lit.e.renderer()->capture_camera(lit.e.world(), spec, before, &err), err);
+    const Px red = lit.after({{"ambient", {0, 0, 0}}, {"direction", {0, 0, 1}}, {"color", {1, 0, 0}}});
+    CHECK(red.r > 60);
+    CHECK(red.g <= kUnlit);
+    REQUIRE_MESSAGE(lit.e.renderer()->capture_camera(lit.e.world(), spec, after, &err), err);
+    CHECK(differing(before, after) == 0);
+}
+
+TEST_CASE("xr light: without XROrigin.lightEstimation, or in a world of its own, nothing changes and nothing costs") {
+    const Json light = {{"ambient", {0, 0, 0}}, {"direction", {0, 0, 1}}, {"color", {1, 0, 0}}};
+    for (const char* origin : {R"("background":"passthrough")", R"("background":"scene","lightEstimation":true)"}) {
+        CAPTURE(origin);
+        const Scene scene(kLit, origin);
+        Shot without, with;
+        if (!shoot(scene, without, false, Json::object(), 20)) return;
+        REQUIRE(shoot(scene, with, false, {{"light", light}}, 20));
+        CHECK(differing(without.left, with.left) == 0);
+        CHECK(differing(without.right, with.right) == 0);
+        CHECK(with.drawCalls == without.drawCalls);
+        CHECK(with.info["lightEstimation"]["on"] == false);
+    }
+    // Asked for and there: other colours in as many draws.
+    const Scene scene(kLit, kLitOrigin);
+    Shot without, with;
+    if (!shoot(scene, without, false, Json::object(), 20)) return;
+    REQUIRE(shoot(scene, with, false, {{"light", light}}, 20));
+    CHECK(differing(without.left, with.left) > 0);
+    CHECK(with.drawCalls == without.drawCalls);
+    CHECK(with.info["lightEstimation"]["on"] == true);
 }

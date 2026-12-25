@@ -2497,6 +2497,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
         directional(0.8f, 0.1f, 0.45f, Vec3{0.7f, 0.8f, 1.0f}, 0.32f);     // fill
         directional(0.3f, 0.55f, -0.8f, Vec3{1.0f, 1.0f, 1.0f}, 0.5f);     // rim
     }
+    const float room = room_light_weight(plan.eye);
+    if (room > 0.0f) room_sun(lights, lightDirForShadow, room, fr.linear);
     // The shadow caster in slot 0, then the other directional lights, then point and spot lights by relevance; what the
     // shader's arrays cannot hold is left out.
     const int droppedNow = select_lights(lights, size_t(kMaxLights));
@@ -2527,7 +2529,8 @@ void Renderer::Impl::collect_lights(DrawContext& ctx) {
             ctx.physSunColor[0] = sun.color.x;
             ctx.physSunColor[1] = sun.color.y;
             ctx.physSunColor[2] = sun.color.z;
-            if (wss.skyModel == SkyModel::Physical && wss.skyTintsSun && wss.skyMaterial.empty() &&
+            // A sun that is the room's light is not dimmed by a sky nobody sees.
+            if (wss.skyModel == SkyModel::Physical && wss.skyTintsSun && wss.skyMaterial.empty() && room == 0.0f &&
                 physSky.ready(gpu)) {  // the gradient is not tinted
                 float f[3];
                 sky_sun_light_factor(physical_sky_settings(wss), sun.pos.y, f);
@@ -3951,6 +3954,8 @@ void Renderer::Impl::scene_uniforms(DrawContext& ctx) {
     // Colours the author picked are sRGB values; a linear scene computes with linear light (sky, fog and ambient, below, and the
     // main pass's sky and clear colour read these).
     ss.ambientLight = to_scene(ss.ambientLight, fr.linear);
+    if (const float room = room_light_weight(ctx.plan.eye); room > 0.0f)
+        ss.ambientLight = room_ambient(ss.ambientLight, room, fr.linear);
     ss.fogColor = to_scene(ss.fogColor, fr.linear);
     ss.skyColor = to_scene(ss.skyColor, fr.linear);
     ss.horizonColor = to_scene(ss.horizonColor, fr.linear);

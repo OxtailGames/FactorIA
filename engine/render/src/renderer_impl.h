@@ -1167,6 +1167,16 @@ struct Renderer::Impl {
     // ---- Seeing the real world (renderer_see_through.cpp; design/XR.md, "Seeing through") ----
     SeeThroughFx seeThroughFx;
     bool see_through() const { return player_features().has(Feature::XR) && stereoView && stereoView->seeThrough.on; }
+    // How much of the room's light (SeeThrough::light) lights what eye `eye` draws; 0 for every other camera.
+    float room_light_weight(int eye) const {
+        if (eye < 0 || !see_through() || !stereoView->seeThrough.background) return 0.0f;
+        return std::clamp(stereoView->seeThrough.lightWeight, 0.0f, 1.0f);
+    }
+    // The room's light over the scene's: its ambient colour, and its main direction, colour and strength in the sun of
+    // `lights` (the shadow caster, else the brightest directional light, else one of its own). `shadowDir` follows the
+    // sun where it is the one that casts the shadows.
+    Color room_ambient(const Color& scene, float weight, bool linear) const;
+    void room_sun(std::vector<LightData>& lights, Vec3& shadowDir, float weight, bool linear) const;
     // The RealSurfaces among `items`, drawn for `cam` into the pass that is open.
     void see_through_surfaces(World& world, const std::vector<MeshItem>& items, const SeeThroughShadows& shadows,
                               const TargetFormat& format, const CameraInfo& cam);

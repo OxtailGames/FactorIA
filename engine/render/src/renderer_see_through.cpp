@@ -1,6 +1,7 @@
 // Seeing the real world through the eyes' pictures (renderer_see_through.h).
 #include "renderer_impl.h"
 
+#include "color_space.h"
 #include "shader_cache.h"
 
 #include "shaders/passthrough.glsl.h"
@@ -430,6 +431,54 @@ void Renderer::Impl::see_through_surfaces(World& world, const std::vector<MeshIt
             ++stats.drawCalls;
         }
     }
+}
+
+namespace {
+
+// The estimate is linear light; a scene that is not linear adds sRGB values up.
+Vec3 in_scene_space(const Vec3& light, bool linear) {
+    return linear ? light : Vec3{linear_to_srgb(light.x), linear_to_srgb(light.y), linear_to_srgb(light.z)};
+}
+
+}  // namespace
+
+Color Renderer::Impl::room_ambient(const Color& scene, float weight, bool linear) const {
+    const Vec3 room = in_scene_space(real_light::clamped(stereoView->seeThrough.light.ambient), linear);
+    return {scene.r + (room.x - scene.r) * weight, scene.g + (room.y - scene.g) * weight,
+            scene.b + (room.z - scene.b) * weight, scene.a};
+}
+
+void Renderer::Impl::room_sun(std::vector<LightData>& lights, Vec3& shadowDir, float weight, bool linear) const {
+    const real_light::Estimate& light = stereoView->seeThrough.light;
+    LightData* sun = nullptr;
+    for (LightData& l : lights)
+        if (l.pos.w == 0.0f && (!sun || l.rank < sun->rank || (l.rank == sun->rank && l.score > sun->score))) sun = &l;
+    // A room with no direction brighter than the rest is all ambient: the sun goes out.
+    const Vec3 toMain = light.hasMain ? normalize(light.toMain) : Vec3{0, 1, 0};
+    const Vec3 color = light.hasMain ? in_scene_space(real_light::clamped(light.mainColor), linear) : Vec3{};
+    if (!sun) {
+        if (!light.hasMain) return;
+        LightData own;
+        own.pos = Vec4{toMain, 0.0f};
+        own.color = Vec4{color * weight, 0.0f};
+        own.dir = Vec4{-toMain, 1.0f};
+        own.rank = 1;
+        own.score = std::max({color.x, color.y, color.z}) * weight;
+        lights.push_back(own);
+        return;
+    }
+    const Vec3 was{sun->pos.x, sun->pos.y, sun->pos.z};
+    Vec3 to = was;
+    if (light.hasMain) {
+        to = was + (toMain - was) * weight;
+        to = dot(to, to) > 1e-6f ? normalize(to) : toMain;  // half way between two opposite ones
+    }
+    const Vec3 mixed = Vec3{sun->color.x, sun->color.y, sun->color.z} * (1.0f - weight) + color * weight;
+    sun->pos = Vec4{to, 0.0f};
+    sun->dir = Vec4{-to, sun->dir.w};
+    sun->color = Vec4{mixed, sun->color.w};
+    sun->score = std::max({mixed.x, mixed.y, mixed.z});
+    if (sun->rank == 0) shadowDir = -to;
 }
 
 void Renderer::Impl::see_through_unpack() {
