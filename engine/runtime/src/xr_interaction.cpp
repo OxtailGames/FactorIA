@@ -22,8 +22,7 @@ void set_world_rotation(World& world, Entity e, Quat rotation) {
     Transform* t = world.get<Transform>(e);
     if (!t) return;
     const Entity parent = world.parent(e);
-    const Quat local =
-        parent == kNullEntity ? rotation : world_rotation(world, parent).conjugate() * rotation;
+    const Quat local = parent == kNullEntity ? rotation : world_rotation(world, parent).conjugate() * rotation;
     t->rotation = normalize(local).to_euler_deg();
 }
 
@@ -133,8 +132,7 @@ Hand hand_of(const Frame& frame, Entity e, const XRGrabber& grabber) {
         const xr::HandState& state = tracking.hands[static_cast<std::size_t>(side)];
         const XrTrack track = side == 0 ? XrTrack::LeftHand : XrTrack::RightHand;
         xr::Pose grip, aim, poke;
-        if (state.source == xr::HandSource::None || !xr_tracked_pose(tracking, track, XrPoint::Grip, grip))
-            return out;
+        if (state.source == xr::HandSource::None || !xr_tracked_pose(tracking, track, XrPoint::Grip, grip)) return out;
         const Mat4 space = xr_world_from_tracking(world, tracking);
         const Entity origin = xr_active_origin(world);
         const Quat turn = origin == kNullEntity ? Quat{} : world_rotation(world, origin);
@@ -153,10 +151,9 @@ Hand hand_of(const Frame& frame, Entity e, const XRGrabber& grabber) {
             out.angular = state.grip.angularValid ? turn.rotate(state.grip.angularVelocity) : Vec3{};
             out.velocityValid = true;
         }
-        const float strength =
-            state.joints.active
-                ? std::max(xr::pinch_strength(state.joints, 1), xr::grab_strength(state.joints))
-                : state.controls.grip;
+        const float strength = state.joints.active
+                                   ? std::max(xr::pinch_strength(state.joints, 1), xr::grab_strength(state.joints))
+                                   : state.controls.grip;
         // Two thresholds, so a value that trembles at one does not take and drop.
         out.down = grabber.action.empty() ? strength >= (wasDown ? 0.4f : 0.6f) : action;
     } else {

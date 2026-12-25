@@ -53,8 +53,7 @@ bool may_land(Frame& frame, const XRLocomotion& l, Entity origin, const RaycastH
     if (l.teleportMask != -1) {
         const Collider3D* c = read.get<Collider3D>(hit.entity);
         const int layer = c ? c->layer : 0;
-        if (layer < 0 || layer > 31 || (static_cast<std::uint32_t>(l.teleportMask) & (1u << layer)) == 0u)
-            return false;
+        if (layer < 0 || layer > 31 || (static_cast<std::uint32_t>(l.teleportMask) & (1u << layer)) == 0u) return false;
     }
     if (l.teleportTags.is_array() && !l.teleportTags.empty()) {
         bool tagged = false;
@@ -64,8 +63,7 @@ bool may_land(Frame& frame, const XRLocomotion& l, Entity origin, const RaycastH
         if (!tagged) return false;
     }
     if (l.navMesh) {
-        const Result<NavPath> path =
-            frame.ctx.physics.nav_find_path(world, read.world_position(origin), hit.point);
+        const Result<NavPath> path = frame.ctx.physics.nav_find_path(world, read.world_position(origin), hit.point);
         if (!path || !path->found) return false;
     }
     // Room to stand: a small sphere above the point, clear of everything solid.
@@ -96,8 +94,7 @@ void aim_arc(Frame& frame, XRLocomotion& l, Entity origin, Vec3 from, Vec3 direc
         const Vec3 segment = next - point;
         const float d = length(segment);
         if (d > 1e-5f) {
-            const auto hit =
-                frame.ctx.physics.raycast3d(frame.ctx.world, point, segment * (1.0f / d), d, options);
+            const auto hit = frame.ctx.physics.raycast3d(frame.ctx.world, point, segment * (1.0f / d), d, options);
             if (hit) {
                 l.aimPoint = hit->point;
                 l.aimValid = may_land(frame, l, origin, *hit);
@@ -112,8 +109,7 @@ void aim_arc(Frame& frame, XRLocomotion& l, Entity origin, Vec3 from, Vec3 direc
 void place_marker(World& world, const XRLocomotion& l) {
     if (l.marker == kNullEntity || !world.alive(l.marker)) return;
     const bool show = l.aiming && l.aimValid;
-    if (std::as_const(world).info(l.marker).active != show)
-        world.unedited([&] { world.set_active(l.marker, show); });
+    if (std::as_const(world).info(l.marker).active != show) world.unedited([&] { world.set_active(l.marker, show); });
     if (show) set_world_pose(world, l.marker, l.aimPoint, Quat::axis_angle_deg({0, 1, 0}, l.aimYaw));
 }
 
@@ -259,10 +255,12 @@ void step_locomotion(Frame& frame) {
     if (l.climb) {
         for (const auto& [grabber, hand] : frame.hands) {
             const XRGrabber& g = *read.get<XRGrabber>(grabber);
-            if (!hand.present || g.held == kNullEntity || !read.alive(g.held) || g.memory.size() <= memory::kCount) continue;
+            if (!hand.present || g.held == kNullEntity || !read.alive(g.held) || g.memory.size() <= memory::kCount)
+                continue;
             const XRGrabbable* what = read.get<XRGrabbable>(g.held);
             if (!what || what->mode != XrGrabMode::Climb || !is_below(read, grabber, origin)) continue;
-            if (g.memory[memory::kCount] < newest) newest = g.memory[memory::kCount], climbing = &hand, grip = g.heldPosition;
+            if (g.memory[memory::kCount] < newest)
+                newest = g.memory[memory::kCount], climbing = &hand, grip = g.heldPosition;
         }
     }
 

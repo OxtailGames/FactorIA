@@ -30,17 +30,14 @@ void store(XRGrabber& g, const Memory& m) {
 }
 
 int flags(const Memory& m) { return static_cast<int>(m[kFlags]); }
-void set_flag(Memory& m, int flag, bool on) {
-    m[kFlags] = static_cast<float>(on ? flags(m) | flag : flags(m) & ~flag);
-}
+void set_flag(Memory& m, int flag, bool on) { m[kFlags] = static_cast<float>(on ? flags(m) | flag : flags(m) & ~flag); }
 
 Vec3 vec_at(const Memory& m, std::size_t i) { return {m[i], m[i + 1], m[i + 2]}; }
 void put(Memory& m, std::size_t i, Vec3 v) { m[i] = v.x, m[i + 1] = v.y, m[i + 2] = v.z; }
 
 Vec3 scale_of(const World& world, Entity e) {
     const Mat4 m = world.world_matrix(e);
-    return {length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})),
-            length(m.transform_dir({0, 0, 1}))};
+    return {length(m.transform_dir({1, 0, 0})), length(m.transform_dir({0, 1, 0})), length(m.transform_dir({0, 0, 1}))};
 }
 
 bool is_thing(const World& world, Entity e) {
@@ -122,15 +119,14 @@ Entity best(const Frame& frame, const std::vector<Entity>& all, Entity grabber, 
         }
     }
     if (near != kNullEntity) return near;
-    std::stable_sort(pointed.begin(), pointed.end(),
-                     [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(pointed.begin(), pointed.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     for (std::size_t i = 0; i < std::min<std::size_t>(pointed.size(), 4); ++i) {
         const Entity e = pointed[i].second;
         const Vec3 to = centre_of(world, e) - hand.rayOrigin;
         RaycastOptions options;
         options.ignore = own;
-        const auto hit = frame.ctx.physics.raycast3d(frame.ctx.world, hand.rayOrigin, normalize(to), length(to),
-                                                     options);
+        const auto hit =
+            frame.ctx.physics.raycast3d(frame.ctx.world, hand.rayOrigin, normalize(to), length(to), options);
         if (!hit || is_below(world, hit->entity, e)) {
             far = true;
             return e;
@@ -175,8 +171,7 @@ void release(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, bool throwIt
             Memory theirs = load(next);
             set_flag(theirs, kSecond, false);
             theirs[kHasPrevious] = 0.0f, theirs[kCount] = 0.0f;
-            if (const Hand* hand = hand_for(frame, other); hand && hand->present)
-                as_held(world, next, *hand, thing);
+            if (const Hand* hand = hand_for(frame, other); hand && hand->present) as_held(world, next, *hand, thing);
             store(next, theirs);
             passed = true;
         }
@@ -302,8 +297,7 @@ void drive(Frame& frame, Entity thing, Vec3 at, Quat turn, float strength, float
     const Vec3 delta = at + turn.rotate(centre) - (world.world_position(thing) + now.rotate(centre));
     // Capped, so that a light thing pushed against a wall does not dig into it.
     const float d = length(delta), most = std::min(strength / mass, 80.0f);
-    const Vec3 wanted =
-        d > 1e-6f ? delta * (std::min({d / dt, std::sqrt(2.0f * most * d), 12.0f}) / d) : Vec3{};
+    const Vec3 wanted = d > 1e-6f ? delta * (std::min({d / dt, std::sqrt(2.0f * most * d), 12.0f}) / d) : Vec3{};
     const Vec3 gravity = world.settings().gravity3D * rb.gravityScale;
     rb.velocity = rb.velocity + capped(wanted - rb.velocity - gravity * dt, most * dt);
 
@@ -311,9 +305,8 @@ void drive(Frame& frame, Entity thing, Vec3 at, Quat turn, float strength, float
     const float alpha = std::min(torque / std::max(mass * r * r * 0.4f, 0.0005f * mass + 1e-6f), 400.0f);
     const Vec3 error = turn_between(now, turn);
     const float angle = length(error);
-    const Vec3 spin = angle > 1e-6f
-                          ? error * (std::min({angle / dt, std::sqrt(2.0f * alpha * angle), 30.0f}) / angle)
-                          : Vec3{};
+    const Vec3 spin =
+        angle > 1e-6f ? error * (std::min({angle / dt, std::sqrt(2.0f * alpha * angle), 30.0f}) / angle) : Vec3{};
     const Vec3 current = rb.angularVelocity * (kPi / 180.0f);
     rb.angularVelocity = (current + capped(spin - current, alpha * dt)) * (180.0f / kPi);
 }

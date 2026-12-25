@@ -1504,10 +1504,10 @@
   // The lifecycle methods the engine calls by name (script_behaviours.cpp, script_system.cpp).
   const HOOKS = ["onStart", "onEnable", "onDisable", "onUpdate", "onFixedUpdate", "onLateUpdate", "onDestroy",
     "onCollisionEnter", "onCollisionExit", "onTriggerEnter", "onTriggerExit", "onEvent",
-    "onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress"];
+    "onHover", "onGrab", "onRelease", "onSocket", "onUnsocket", "onValue", "onPress", "onTeleport"];
   const HOOK_ARGS = { onStart: 0, onEnable: 0, onDisable: 0, onUpdate: 1, onFixedUpdate: 1, onLateUpdate: 1, onDestroy: 0,
     onCollisionEnter: 2, onCollisionExit: 1, onTriggerEnter: 1, onTriggerExit: 1, onEvent: 3,
-    onHover: 2, onGrab: 1, onRelease: 1, onSocket: 1, onUnsocket: 1, onValue: 2, onPress: 2 };
+    onHover: 2, onGrab: 1, onRelease: 1, onSocket: 1, onUnsocket: 1, onValue: 2, onPress: 2, onTeleport: 2 };
   // Methods that were meant to be hooks but are never called: a hook without its `on` (update, fixedUpdate, Start) or a
   // near-miss of a name that starts with `on` (onupdate, onStrat). Helpers (loadLevel, clickCell) are not near a hook.
   // `factoria validate`: the same, plus the fields that shadow a Behaviour member (needs a throw-away instance).

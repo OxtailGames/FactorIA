@@ -842,7 +842,7 @@ private:
     bool chainsMarked_ = false;  // some body has chain iterations / drag from a previous step
     Broadphase3D bp_;  // fat boxes of the bodies with a shape; payload = index in bodies_ (renumbered every step)
     std::unordered_map<std::uint64_t, std::size_t> index_;  // entity bits -> index in bodies_
-    std::vector<std::pair<Entity, Entity>> ignored_;  // set_ignored_pairs: derived from the world, not state
+    std::vector<std::pair<Entity, Entity>> ignored_;        // set_ignored_pairs: derived from the world, not state
     std::uint64_t nextSeq_ = 1;
     Vec3 lastGravity_{1e30f, 1e30f, 1e30f};  // a changed scene gravity wakes every body
     const World* lastWorld_ = nullptr;

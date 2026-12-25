@@ -73,7 +73,8 @@ void step_mechanisms(Frame& frame) {
                         float turned = at;
                         if (static_cast<int>(mine.memory[memory::kFlags]) & memory::kFresh) {
                             mine.memory[memory::kJointOffset] = x - at;
-                            mine.memory[memory::kFlags] = static_cast<float>(static_cast<int>(mine.memory[memory::kFlags]) & ~memory::kFresh);
+                            mine.memory[memory::kFlags] =
+                                static_cast<float>(static_cast<int>(mine.memory[memory::kFlags]) & ~memory::kFresh);
                         } else if (hinge) {
                             turned = mine.memory[memory::kScale] + wrapped(at - mine.memory[memory::kScale]);
                         }
@@ -145,12 +146,12 @@ void step_mechanisms(Frame& frame) {
         const float before = first ? 0.0f : m.shown;
         const float value = first || std::fabs(measured - before) >= 0.0019f ? measured : before;
         const std::int32_t step =
-            m.steps > 1 ? static_cast<std::int32_t>(std::round(clamp(value, 0.0f, 1.0f) *
-                                                               static_cast<float>(m.steps - 1)))
-                        : 0;
+            m.steps > 1
+                ? static_cast<std::int32_t>(std::round(clamp(value, 0.0f, 1.0f) * static_cast<float>(m.steps - 1)))
+                : 0;
         const bool changed = !first && (value != before || step != m.step);
-        const bool ticked = m.steps > 1 ? step != m.step
-                                        : m.tick > 0.0f && std::floor(value / m.tick) != std::floor(before / m.tick);
+        const bool ticked =
+            m.steps > 1 ? step != m.step : m.tick > 0.0f && std::floor(value / m.tick) != std::floor(before / m.tick);
         m.value = value;
         m.shown = value;
         m.step = step;

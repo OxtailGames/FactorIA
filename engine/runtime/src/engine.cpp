@@ -1183,7 +1183,8 @@ void Engine::Impl::simulate_step() {
                         return true;
                     };
                     hands.replaceTracked = [this] {
-                        if (input.xr_tracking().state != xr::SessionState::Off) xr_apply_head(world, input.xr_tracking());
+                        if (input.xr_tracking().state != xr::SessionState::Off)
+                            xr_apply_head(world, input.xr_tracking());
                         xr_apply_tracked(world, input.xr_tracking());
                     };
                     xr_interaction_step(hands);

@@ -1,4 +1,4 @@
-#include <doctest/doctest.h>
+#include <doctest.h>
 
 #include "fa/scene/components.h"
 #include "fa/scene/world.h"
@@ -13,8 +13,7 @@ TEST_CASE("xr comfort: the vignette is added to the cameras of a moving player o
     const Entity head = world.create("head");
     const Entity other = world.create("minimap");
     world.set_parent(head, player);
-    XRLocomotion mover;
-    world.add<XRLocomotion>(player, mover);
+    world.add<XRLocomotion>(player);
 
     std::shared_ptr<const render::PostStack> stack;
     apply_comfort_vignette(world, head, stack, Vec2{0.5f, 0.5f});

@@ -33,9 +33,10 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .range(0, 45)
         .enum_field("farGrab", &XRGrabber::farGrab, {"pull", "hold"},
                     "What a far grab does: pull the thing to the hand, or hold it where it is and move it from there.")
-        .field("strength", &XRGrabber::strength,
-               "Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, "
-               "one too heavy is not lifted.")
+        .field(
+            "strength", &XRGrabber::strength,
+            "Force of the hand on a body it holds, newtons (never more than 8 g of acceleration): a heavy body lags, "
+            "one too heavy is not lifted.")
         .range(0, 100000)
         .field("torque", &XRGrabber::torque, "Torque of the hand on a body it holds, newton metres.")
         .range(0, 100000)
@@ -67,9 +68,10 @@ void register_xr_interaction_components(TypeRegistry& r) {
          "walls and is thrown on release; without one it follows the hand exactly. docs/XR_INTERACTION.md.",
          "XR")
         .field("enabled", &XRGrabbable::enabled, "False = it cannot be taken.")
-        .enum_field("mode", &XRGrabbable::mode, {"auto", "physics", "kinematic", "climb"},
-                    "auto = physics with a dynamic body, else kinematic. climb = it does not move: holding it moves the "
-                    "player (a hold on a wall, a ladder rung).")
+        .enum_field(
+            "mode", &XRGrabbable::mode, {"auto", "physics", "kinematic", "climb"},
+            "auto = physics with a dynamic body, else kinematic. climb = it does not move: holding it moves the "
+            "player (a hold on a wall, a ladder rung).")
         .field("nearGrab", &XRGrabbable::nearGrab, "Can be taken by hand (within the grabber's radius).")
         .field("farGrab", &XRGrabbable::farGrab, "Can be taken with the far ray.")
         .field("attach", &XRGrabbable::attach,
@@ -92,7 +94,7 @@ void register_xr_interaction_components(TypeRegistry& r) {
         .range(0.01f, 1000)
         .field("throwScale", &XRGrabbable::throwScale, "Speed of a throw of this thing, times the grabber's.")
         .range(0, 10)
-        .field("highlight", &XRGrabbable::highlight, "Draw an outline on it while a hand could take it.");
+        .field("highlight", &XRGrabbable::highlight, "Draw it lighter while a hand could take it.");
 
     r.add<XRSocket>(
          "XRSocket",

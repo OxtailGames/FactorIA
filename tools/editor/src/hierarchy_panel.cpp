@@ -196,6 +196,83 @@ void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
     ImGui::EndMenu();
 }
 
+// The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
+void Editor::hierarchy_interaction_menu(const std::string& parentId) {
+    if (!TypeRegistry::global().find("XRGrabbable")) return;  // a build or a project without XR
+    struct Ready {
+        const char *label, *key, *entity;
+    };
+    static constexpr Ready kReady[] = {
+        {"XR player", "player",
+         R"({"components":{"Transform":{},"XROrigin":{},"XRLocomotion":{}},"children":[
+             {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+             {"name":"Right hand","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
+             {"name":"Left hand","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}},
+             {"name":"Right hand model","components":{"Transform":{},"XRHand":{"hand":"right"}}},
+             {"name":"Left hand model","components":{"Transform":{},"XRHand":{"hand":"left"}}}]})"},
+        {"Grabbable box", "box",
+         R"({"components":{"Transform":{"position":[0,1,0],"scale":[0.2,0.2,0.2]},"MeshRenderer":{"mesh":"cube"},
+             "Collider3D":{},"RigidBody3D":{"mass":1},"XRGrabbable":{}}})"},
+        {"Socket", "socket", R"({"components":{"Transform":{"position":[0,1,0]},"XRSocket":{}}})"},
+        {"Lever", "lever",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.06,0.4,0.06]},
+             "RigidBody3D":{"mass":1},"XRMechanism":{"kind":"lever"},
+             "Joint3D":{"type":"hinge","anchor":[0,-0.2,0],"axis":[1,0,0],"useLimits":true,"lowerLimit":-45,
+                        "upperLimit":45}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.06,0.4,0.06]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Wheel", "wheel",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.4,0.4,0.05]},
+             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"wheel"},
+             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-180,"upperLimit":180}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.4,0.4,0.05]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Drawer", "drawer",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.3,0.15,0.3]},
+             "RigidBody3D":{"mass":2},"XRMechanism":{"kind":"slider"},
+             "Joint3D":{"type":"slider","axis":[0,0,1],"useLimits":true,"lowerLimit":0,"upperLimit":0.3}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.3,0.15,0.3]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Door", "door",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.9,2,0.05]},
+             "RigidBody3D":{"mass":10},"XRMechanism":{"kind":"door"},
+             "Joint3D":{"type":"hinge","anchor":[-0.45,0,0],"axis":[0,1,0],"useLimits":true,"lowerLimit":0,
+                        "upperLimit":110}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.9,2,0.05]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Push button", "button",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.04,0.1]},
+             "RigidBody3D":{"mass":0.2},"XRMechanism":{"kind":"button"},
+             "Joint3D":{"type":"slider","axis":[0,-1,0],"useLimits":true,"lowerLimit":0,"upperLimit":0.03}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.04,0.1]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"},
+        {"Dial", "dial",
+         R"({"components":{"Transform":{"position":[0,1,0]},"Collider3D":{"size":[0.1,0.1,0.04]},
+             "RigidBody3D":{"mass":0.3},"XRMechanism":{"kind":"dial","steps":5},
+             "Joint3D":{"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135}},
+             "children":[{"name":"Look","components":{"Transform":{"scale":[0.1,0.1,0.04]},
+                          "MeshRenderer":{"mesh":"cube"}}}]})"}};
+    const bool open = ImGui::BeginMenu("Create interaction");
+    at_track("tree:ctx:interaction");
+    if (!open) return;
+    for (const Ready& ready : kReady) {
+        if (ImGui::MenuItem(ready.label)) {
+            Json spec = Json::parse(ready.entity);
+            spec["name"] = ready.label;
+            Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+            if (!parentId.empty()) args["parent"] = parentId;
+            std::string err;
+            CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+            if (!r.ok)
+                notify("Could not create the entity: " + err, 2);
+            else
+                select_id(r.result.value("id", std::string()));
+        }
+        at_track(std::string("tree:ctx:interaction:") + ready.key);
+    }
+    ImGui::EndMenu();
+}
+
 void Editor::hierarchy_destroy_selection() {
     const std::vector<std::string> ids = selection_roots();  // a destroyed entity takes its children with it
     if (ids.empty()) return;
@@ -341,6 +418,7 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
         if (ImGui::MenuItem("Create empty child")) hierarchy_spawn(id, "New Entity");
         at_track("tree:ctx:child");
         hierarchy_soft_body_menu(id);
+        hierarchy_interaction_menu(id);
         const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
         if (ImGui::MenuItem(("Duplicate" + many).c_str())) hierarchy_duplicate_selection();
         at_track("tree:ctx:duplicate");
@@ -459,6 +537,7 @@ void Editor::draw_hierarchy_panel() {
         ImGui::SetItemTooltip("An entity with a GeometryCache: choose its .fageo in the Inspector");
         at_track("tree:ctx:geocache");
         hierarchy_soft_body_menu("");
+        hierarchy_interaction_menu("");
         ImGui::EndPopup();
     }
     ImGui::EndChild();

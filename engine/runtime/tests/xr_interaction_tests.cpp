@@ -55,8 +55,8 @@ struct Room {
         for (const auto& [name, text] : scripts) put("scripts/" + name, text);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.hands",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
-        put("main.scene.json", R"({"format":"factoria.scene/1","entities":[)" + player +
-                                   (entities.empty() ? "" : "," + entities) + "]}");
+        put("main.scene.json",
+            R"({"format":"factoria.scene/1","entities":[)" + player + (entities.empty() ? "" : "," + entities) + "]}");
         EngineConfig c;
         c.projectDir = dir.generic_string();
         c.headless = true;
@@ -85,12 +85,10 @@ struct Room {
     }
     void hands(const std::string& json) { call("xr.simulate", Json{{"hands", Json::parse(json)}}); }
     // Moves a hand there over `steps` steps, its controls as `held` says.
-    void move(const std::string& side, Vec3 to, int steps, const std::string& held = R"("grip":1)",
-              int after = 0) {
+    void move(const std::string& side, Vec3 to, int steps, const std::string& held = R"("grip":1)", int after = 0) {
         const std::string hand = "{\"position\":[" + std::to_string(to.x) + "," + std::to_string(to.y) + "," +
                                  std::to_string(to.z) + "]" + (held.empty() ? "" : "," + held) + "}";
-        call("xr.simulate", Json{{"path", Json::array({{{"step", steps},
-                                                        {"hands", {{side, Json::parse(hand)}}}}})}});
+        call("xr.simulate", Json{{"path", Json::array({{{"step", steps}, {"hands", {{side, Json::parse(hand)}}}}})}});
         frames(steps + after);
     }
     World& world() { return engine.world(); }
@@ -377,7 +375,6 @@ TEST_CASE("xr interaction: a hand climbs by pulling a fixed hold down, and letti
     CHECK(room.where("player").y == doctest::Approx(0.0f).epsilon(0.02));
 }
 
-
 namespace {
 
 // The session's say on who may take what: "asked" for the first `waits` questions about a thing, then the answer.
@@ -486,4 +483,102 @@ TEST_CASE("xr interaction: a restored snapshot holds what was held, and goes on 
     REQUIRE(room.engine.restore(at).ok());
     CHECK(room.held("rightHand") == room.find("box"));
     CHECK(rest() == first);
+}
+
+TEST_CASE("xr interaction: a thing goes from hand to hand, sits at its attach point and grows between two hands") {
+    const std::string still = R"(,"RigidBody3D":{"mass":1,"gravityScale":0})";
+    Room room(box("rod", "[0.3,1,-0.4]", "[0.2,0.2,0.2]", 1.0f, "{}", still) + "," +
+              box("tool", "[1,1,-0.4]", "[0.1,0.1,0.1]", 1.0f,
+                  R"({"attach":true,"attachPosition":[0.01,-0.05,0],"farGrab":false})", still) +
+              "," +
+              box("ball", "[0,1,-1]", "[0.2,0.2,0.2]", 1.0f,
+                  R"({"secondHand":"scale","maxScale":1.5,"minScale":0.6,"farGrab":false})", still) +
+              "," + fixed("card", "[-1,1,-0.4]", "[0.1,0.1,0.02]", R"(,"XRGrabbable":{})"));
+    // Hand to hand.
+    room.move("right", {0.42f, 1.0f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(2);
+    REQUIRE(room.held("rightHand") == room.find("rod"));
+    room.move("left", {0.18f, 1.0f, -0.4f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"left":{"grip":1}})");
+    room.frames(2);
+    CHECK(room.held("leftHand") == room.find("rod"));
+    CHECK(room.held("rightHand") == kNullEntity);
+    room.hands(R"({"right":{"grip":0},"left":{"grip":0}})");
+    room.frames(2);
+    // Attach points: the right hand holds the point that is said, the left one its mirror.
+    room.move("right", {1.0f, 1.0f, -0.3f}, 20, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(30);
+    REQUIRE(room.held("rightHand") == room.find("tool"));
+    CHECK(length(room.where("tool") - Vec3{0.99f, 1.05f, -0.3f}) < 0.01f);
+    room.hands(R"({"right":{"grip":0}})");
+    room.frames(2);
+    room.world().set_world_position(room.find("tool"), {-0.6f, 1.0f, -0.4f});
+    room.move("left", {-0.6f, 1.0f, -0.3f}, 40, R"("grip":0)", 2);
+    room.hands(R"({"left":{"grip":1}})");
+    room.frames(30);
+    REQUIRE(room.held("leftHand") == room.find("tool"));
+    CHECK(length(room.where("tool") - Vec3{-0.59f, 1.05f, -0.3f}) < 0.01f);
+    room.hands(R"({"left":{"grip":0}})");
+    room.frames(2);
+    // A thing with no body follows the hand exactly, and stays where it is let go.
+    room.move("left", {-1.0f, 1.0f, -0.35f}, 30, R"("grip":0)", 2);
+    room.hands(R"({"left":{"grip":1}})");
+    room.frames(2);
+    REQUIRE(room.held("leftHand") == room.find("card"));
+    room.move("left", {-1.0f, 1.4f, -0.35f}, 20, R"("grip":1)", 3);
+    CHECK(room.where("card").y == doctest::Approx(1.4f).epsilon(0.01));
+    room.hands(R"({"left":{"grip":0}})");
+    room.frames(30);
+    CHECK(room.where("card").y == doctest::Approx(1.4f).epsilon(0.01));
+    // Two hands apart and together: the size follows, within its limits.
+    room.move("right", {0.13f, 1.0f, -1.0f}, 30, R"("grip":0)", 2);
+    room.hands(R"({"right":{"grip":1}})");
+    room.frames(2);
+    REQUIRE(room.held("rightHand") == room.find("ball"));
+    room.move("left", {-0.13f, 1.0f, -1.0f}, 40, R"("grip":0)", 2);
+    room.hands(R"({"left":{"grip":1}})");
+    room.frames(2);
+    REQUIRE(room.held("leftHand") == room.find("ball"));
+    room.move("left", {-0.5f, 1.0f, -1.0f}, 30, R"("grip":1)", 5);
+    CHECK(room.get<Transform>("ball").scale.x == doctest::Approx(1.5f).epsilon(0.02));
+    room.move("left", {0.08f, 1.0f, -1.0f}, 30, R"("grip":1)", 5);
+    CHECK(room.get<Transform>("ball").scale.x == doctest::Approx(0.6f).epsilon(0.02));
+}
+
+TEST_CASE("xr interaction: a wheel is turned, a dial stops on a step, and a script hears the values") {
+    const std::string listener = R"(import { Behaviour } from "factoria";
+    export default class Thing extends Behaviour {
+      onValue(by, value) { if (value > 0.6 || value < 0.4) this.entity.addTag("moved"); }
+    })";
+    const std::string hinge = R"({"type":"hinge","axis":[0,0,1],"useLimits":true,"lowerLimit":-135,"upperLimit":135})";
+    std::string wheel = jointed("wheel", "[0.5,1,-0.5]", "[0.3,0.3,0.05]", 1.0f, hinge, R"({"kind":"wheel"})");
+    wheel.replace(wheel.size() - 2, 2, R"(,"Script":{"path":"scripts/thing.js"}}})");
+    Room room(wheel + "," +
+                  jointed("dial", "[-0.5,1,-0.5]", "[0.1,0.1,0.04]", 0.3f, hinge, R"({"kind":"dial","steps":5})"),
+              kPlayer, {{"thing.js", listener}});
+    room.frames(30);
+    CHECK(room.get<XRMechanism>("dial").step == 2);
+    const auto turn = [&](const char* side, const char* hand, const char* id, float centre, float radius,
+                          float degrees) {
+        const auto at = [&](float angle) {
+            return Vec3{centre - radius * std::sin(radians(angle)), 1.0f + radius * std::cos(radians(angle)), -0.5f};
+        };
+        room.move(side, at(0.0f), 20, R"("grip":0)", 2);
+        room.hands(std::string(R"({")") + side + R"(":{"grip":1}})");
+        room.frames(2);
+        REQUIRE(room.held(hand) == room.find(id));
+        for (int i = 1; i <= 8; ++i) room.move(side, at(degrees * static_cast<float>(i) / 8.0f), 5);
+        room.frames(20);
+        room.hands(std::string(R"({")") + side + R"(":{"grip":0}})");
+        room.frames(60);
+    };
+    turn("right", "rightHand", "wheel", 0.5f, 0.12f, 90.0f);
+    CHECK(std::fabs(room.get<XRMechanism>("wheel").value - 0.5f) == doctest::Approx(0.333f).epsilon(0.08));
+    CHECK(room.world().has_tag(room.find("wheel"), "moved"));
+    turn("left", "leftHand", "dial", -0.5f, 0.06f, 60.0f);
+    const XRMechanism& dial = room.get<XRMechanism>("dial");
+    CHECK(dial.step != 2);
+    CHECK(dial.value == doctest::Approx(static_cast<float>(dial.step) / 4.0f).epsilon(0.02));
 }

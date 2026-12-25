@@ -794,6 +794,10 @@
        "doc": "This XRMechanism button went down or came up."
       },
       {
+       "sig": "onTeleport?(by: null, point: [number, number, number]): void",
+       "doc": "This XRLocomotion player was teleported to point (its feet, world metres)."
+      },
+      {
        "sig": "onEvent?(name: string, data: any, source: Entity | null): void",
        "doc": "Any world.emit event."
       }

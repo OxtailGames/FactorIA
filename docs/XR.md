@@ -117,6 +117,9 @@ scene draws with 1.
 
 ## Controllers and hands
 
+Grabbing, throwing, sockets, levers and buttons, teleport and the other ways of moving are components of their own:
+[XR_INTERACTION.md](XR_INTERACTION.md).
+
 ### Actions
 
 The headset's controls are bindings of the engine's input, like keys and pad buttons: `input.actions` of

@@ -49,8 +49,8 @@ Entity xr_active_origin(const World& world) {
 
 Mat4 xr_tracking_to_world(const World& world, Entity origin, bool floorOrigin) {
     const XROrigin* o = world.get<XROrigin>(origin);
-    const float up = (o && o->space != XrSpace::Local && !floorOrigin ? o->heightWithoutFloor : 0.0f) +
-                     (o ? o->heightOffset : 0.0f);
+    const float up =
+        (o && o->space != XrSpace::Local && !floorOrigin ? o->heightWithoutFloor : 0.0f) + (o ? o->heightOffset : 0.0f);
     return world.world_matrix(origin) * Mat4::translate(Vec3{0, up, 0});
 }
 

@@ -10,6 +10,7 @@
 #include "fa/scene/spring_bones.h"
 #include "fa/scene/tilemap.h"
 #include "ui_backend.h"
+#include "xr_gizmo.h"
 
 namespace fa::editor {
 
@@ -663,6 +664,11 @@ void Editor::draw_viewport() {
             static const int boxEdges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3},
                                                 {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
             for (auto& ed : boxEdges) dl->AddLine(c8[ed[0]], c8[ed[1]], IM_COL32(80, 200, 255, 220), 1.5f);
+        }
+        if (!primary_is_ortho()) {
+            Vec3 eye, forward;
+            r->screen_ray(Vec2{tw * 0.5f, th * 0.5f}, eye, forward);
+            draw_xr_gizmo(dl, w, sel, eye, forward, [&](Vec3 p) { return to_vp(r->world_to_screen(p)); });
         }
         if (w.has<RealtimeGI>(sel) && !primary_is_ortho()) {
             Vec3 eye, forward;

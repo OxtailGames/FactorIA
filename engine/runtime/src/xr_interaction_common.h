@@ -14,13 +14,13 @@ namespace fa::xrkit {
 
 // XRGrabber.memory: the working numbers of a hold (empty = nothing; one number = only the control's edge).
 namespace memory {
-inline constexpr std::size_t kWasDown = 0;    // the grab control was held the step before
-inline constexpr std::size_t kFlags = 1;      // kArrived, kSecond, kAsking, kFresh
-inline constexpr std::size_t kDistance = 2;   // between the hands when the second one came
-inline constexpr std::size_t kScale = 3;      // the thing's scale then; on a mechanism, the hand's value before
+inline constexpr std::size_t kWasDown = 0;      // the grab control was held the step before
+inline constexpr std::size_t kFlags = 1;        // kArrived, kSecond, kAsking, kFresh
+inline constexpr std::size_t kDistance = 2;     // between the hands when the second one came
+inline constexpr std::size_t kScale = 3;        // the thing's scale then; on a mechanism, the hand's value before
 inline constexpr std::size_t kJointOffset = 4;  // a mechanism: its value minus the hand's
 inline constexpr std::size_t kHasPrevious = 5, kPreviousAt = 6, kPreviousTurn = 9;  // the pose asked for before
-inline constexpr std::size_t kCount = 13;     // samples gathered; climbing, the steps held
+inline constexpr std::size_t kCount = 13;  // samples gathered; climbing, the steps held
 inline constexpr std::size_t kSamples = 14, kSampleCount = 8, kSize = kSamples + kSampleCount * 6;
 inline constexpr int kArrived = 1, kSecond = 2, kAsking = 4, kFresh = 8;
 }  // namespace memory
@@ -32,7 +32,7 @@ struct Hand {
     Vec3 position{};       // where it holds
     Quat rotation{};
     Vec3 rayOrigin{}, rayDirection{0, 0, -1};
-    Vec3 poke{};  // the finger tip
+    Vec3 poke{};                 // the finger tip
     Vec3 velocity{}, angular{};  // m/s, rad/s
     bool velocityValid = false;
     bool down = false;  // the grab control is held

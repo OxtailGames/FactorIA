@@ -75,12 +75,13 @@ TEST_CASE("snapshot members: every piece of physics state is known to the snapsh
                   "seen shaped shapedCells shapedCount sliverNoted solid stamp th tw");
     check_members("Physics2D::JointRec", body_of(two, "JointRec"),
                   "joint referenceAngle restLength seen shape tuning type");
-    check_members("Physics3D", three,
-                  "awakeStale_ bodies_ bpDirty_ bp_ bruteQueries_ chainsMarked_ frozenDirty_ frozenLayout_ frozen_ "
-                  "ignored_ impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ layoutGen_ navOrder_ navs_ "
-                  "nextSeq_ rows_ sc_ settings_ shapesLimitsGen_ shapes_ skipped_ stepCounter_ syncCounter_ "
-                  "touchingNext_ touching_ voxelRevision_ voxelShapes_ voxelTerrainWarned_ warm_ wheelByEntity_ "
-                  "wheelInput_ wheelNear_ wheelSeen_ wheelStates_ wheeledBodies_ wheelsHanded_ wheels_");
+    check_members(
+        "Physics3D", three,
+        "awakeStale_ bodies_ bpDirty_ bp_ bruteQueries_ chainsMarked_ frozenDirty_ frozenLayout_ frozen_ "
+        "ignored_ impacts_ index_ jointOrder_ joints_ lastDt_ lastGravity_ lastWorld_ layoutGen_ navOrder_ navs_ "
+        "nextSeq_ rows_ sc_ settings_ shapesLimitsGen_ shapes_ skipped_ stepCounter_ syncCounter_ "
+        "touchingNext_ touching_ voxelRevision_ voxelShapes_ voxelTerrainWarned_ warm_ wheelByEntity_ "
+        "wheelInput_ wheelNear_ wheelSeen_ wheelStates_ wheeledBodies_ wheelsHanded_ wheels_");
     check_members("Physics3D::Body", body_of(three, "Body"),
                   "angDamping angVel applyWeight asleep ax boxStale carriedByPlatforms carry center chainDrag charMass "
                   "character comW damping data doll dollPart e enabled force friction gravityScale group gscale half "

@@ -1489,6 +1489,8 @@ public:
     void draw_inspector_panel();
     void draw_hierarchy_node(Entity e, const std::string& filter);
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
+    void
+    hierarchy_interaction_menu(const std::string& parentId);  // "Create interaction": the kit of docs/XR_INTERACTION.md
     void hierarchy_soft_body_menu(
         const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
