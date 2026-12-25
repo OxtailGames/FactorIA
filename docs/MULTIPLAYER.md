@@ -418,7 +418,8 @@ const match = await net.quickMatch({ players: 2, data: { mode: "duel" } });
 |---|---|---|
 | `net.lobby.create(opts)`; `net.lobby.create` | anybody | `name`, `maxPlayers` (8; at most 64), `public` (true), `data`, `player`, `memberData`, `token`, `server` |
 | `net.lobby.list({filter, limit})`; `net.lobby.list` | anybody | public lobbies of this game and version with room, at most 50 |
-| `net.lobby.join(codeOrId)`; `net.lobby.join` | anybody | by the code, or by the id of a listed one |
+| `net.lobby.join(codeOrId)`; `net.lobby.join` | anybody | by the code, by the id of a listed one, or by an invitation (`{invite}`) |
+| `net.lobby.invite()`; `net.lobby.invite` | a member | answers `{invite}`: what a friend joins with ([Invitations](#invitations)) |
 | `net.quickMatch(opts)`; `net.quick_match` | anybody | the first public lobby that fits `data` and `players`, or a new one, in one step of the server |
 | `net.lobby.leave()`; `net.lobby.leave` | a member | the lobby passes to its next member when its owner leaves |
 | `net.lobby.setMember({name, data, ready})`, `setReady()`; `set_member`, `set_ready` | a member | |
@@ -426,7 +427,7 @@ const match = await net.quickMatch({ players: 2, data: { mode: "duel" } });
 | `net.lobby.kick(id)`; `net.lobby.kick` | the owner | who is kicked cannot come back to that lobby for a minute |
 | `net.lobby.chat(text)`; `net.lobby.chat` | a member | at most 512 bytes; everybody gets it, the sender too |
 | `net.lobby.start(opts)`; `net.lobby.start` | the owner | hosts and tells the members how to join |
-| `net.lobby.info()`; `net.lobby.info` | anybody | `{provider, server?, lobby, you}` |
+| `net.lobby.info()`; `net.lobby.info` | anybody | `{provider, server?, lobby, you, invite?}` |
 
 Every script request but `info` answers with a Promise. A call that cannot be made (not in a lobby, not its owner, an
 unknown option) throws; what the server refuses (no such lobby, full, a wrong token, too many requests) rejects.
@@ -440,6 +441,7 @@ A lobby's `data` is flat: at most 32 keys with strings, numbers and booleans, 2 
 | `game.on("netLobbyChat", ({ from, name, text }))` | somebody said something |
 | `game.on("netLobbyLeft", ({ reason }))` | out without asking: `"kicked"`, `"expired"` or `"disconnected"` |
 | `game.on("netLobbyStarted", ({ error }))` | the owner started the game and this engine is joining it (`netJoined` follows); `error` says why it could not try |
+| `game.on("netInvite", ({ invite, from? }))` | this player was invited: by the platform, or the game was started with an invitation |
 
 **Starting.** `net.lobby.start()` opens a room for the game on a relay (`{relay}`, else the lobby server, else
 `network.relay`), waits for its code and tells the members, who join it with the host's key, so that nobody else passes
@@ -461,11 +463,29 @@ gone) rejects, and ends the session it had opened; one that was already running 
   with its next request. It knows a kicked player by its address, so whoever shares it is kept out of that lobby too.
   With a relay token, making a lobby asks for it (`token`); joining does not. **Over UDP the engine does not check the lobby server's identity**: on a network you do not trust, use
   `wss://`.
-- **The platform's** (a store's lobbies, such as Steam's): the engine has the interface, and the fake backend of tests
-  and development runs implements it in memory. **No store backend implements it yet**: in an exported game the request
-  fails and says to set `network.relay`.
+- **The platform's** (a store's lobbies): the fake backend of tests and development runs keeps them in memory, and the
+  bundled [Steam plugin](platform/PLATFORM_BACKENDS.md#steam-steamworks) uses Steam's matchmaking. A backend with no
+  lobbies (the others, and `none`) fails the request and says to set `network.relay`. A platform lobby is only where
+  the players meet: the game itself still travels through a relay or a direct address, so give `network.relay`, or
+  start with `{port, address, advertise}`.
 
 A lobby's owner decides where the members connect to. Join lobbies of people you would join a game of.
+
+### Invitations
+
+`net.lobby.invite()` answers `{invite}`, a string to get to a friend. From your relay (and the fake platform) it is
+`"lobby:ABC234"`, and you pass it on yourself. With Steam it is `"+connect_lobby <id>"`, and Steam's own dialog to
+invite friends opens too.
+
+```js
+game.on("netInvite", ({ invite, from }) => net.lobby.join({ invite }));   // ask the player first
+const info = net.lobby.info();
+if (info.invite) net.lobby.join({ invite: info.invite.invite });          // one that arrived before anybody listened
+```
+
+A game started with an invitation hears it as `netInvite` after it starts: the player reads `+connect_lobby <id>` (what
+Steam adds to the command line) or `+net_invite <invite>` from its arguments. `net.lobby.info()` keeps the last one
+until it is used. Nothing is joined unless your script or a command does it.
 
 ## When somebody drops
 

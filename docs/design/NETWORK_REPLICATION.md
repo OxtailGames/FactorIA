@@ -115,7 +115,7 @@ state to reconcile. The secret is only as private as the link: without a pinned 
 
 **Lobbies** are messages of their own (`fa/services/lobby.h`), JSON, one server (`Book`) with two hosts: a relay, over the
 transport on the relay's ports (datagrams that do not start `'F' 'R'`), and the fake platform, in memory. A store backend
-would carry the same messages (`lobby.send` in, the event `lobby` out). Decisions:
+carries the same messages (`lobby.send` in, the event `lobby` out; the Steam plugin's `lobby.cpp`). Decisions:
 
 - Everything is bounded before it is read: message size and depth, names, data keys, members, lobbies, replies. Each
   connection has a message rate and each lobby a change rate, because a change is sent to all. Entering or leaving a
@@ -134,6 +134,13 @@ would carry the same messages (`lobby.send` in, the event `lobby` out). Decision
 - `start` hands the members what `net.join` takes plus the host's key; they validate its shape and join. The lobby ends
   there: the session has its own membership. A start that fails ends the session it opened; losing the lobby server
   answers it like any pending request.
+- A platform's lobbies are a backend service, `lobbies` (plugin ABI 7), not one of `platform.*`: no new member in the
+  plugin's table, so an older plugin loads as it did, and a plugin lists the service only to an engine that knows it.
+- An invitation is a string of at most 128 bytes, `lobby:<code>` or `+connect_lobby <id>`, so it fits a command line
+  and a store's "join" field. Receiving one joins nothing: the game decides. One with no `from` that repeats the last is
+  dropped, because a game started by an invitation hears it from its command line and from the platform.
+- The Steam plugin answers messages one at a time (its calls are asynchronous, and each answer must keep its order),
+  gives each a deadline, and bounds and checks all lobby and member data, which other people's computers wrote.
 - A server that answers `noHello` has forgotten the client (the fake platform after a reset): the client takes the
   connection as lost. Commands that wait (`net.lobby.*`, `net.discover`) keep serving the open session.
 
