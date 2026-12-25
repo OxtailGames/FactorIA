@@ -84,10 +84,9 @@ std::shared_ptr<real_depth::Picture> distances(int side, const std::function<flo
 }
 
 int coverage(const Image& image, int x, int y) {
-    return image.rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) +
-                       static_cast<std::size_t>(x)) *
-                          4 +
-                      3];
+    return image
+        .rgba[(static_cast<std::size_t>(y) * static_cast<std::size_t>(image.width) + static_cast<std::size_t>(x)) * 4 +
+              3];
 }
 
 }  // namespace
@@ -97,8 +96,8 @@ TEST_CASE("real depth: a real thing hides what is 3 cm and 1.5 % farther than it
     REQUIRE(g.ok);
     Stage stage;
     // The card is 1.995 m away: hidden from 1.93 m and nearer.
-    for (const auto& [meters, hidden] : {std::pair{1.8f, true}, std::pair{1.92f, true}, std::pair{1.95f, false},
-                                         std::pair{2.02f, false}}) {
+    for (const auto& [meters, hidden] :
+         {std::pair{1.8f, true}, std::pair{1.92f, true}, std::pair{1.95f, false}, std::pair{2.02f, false}}) {
         CAPTURE(meters);
         const float m = meters;
         const auto eyes = stage.shoot(stage.from_the_eyes(distances(64, [m](float, float) { return m; })));
@@ -203,10 +202,9 @@ TEST_CASE("real depth: a headset's own depth image hides virtual things, a layer
     const gpu::NativeImage native = device.native_image(owner);
     gpu::ImageImport import;
     import.handle = native.glTexture != 0 ? native.glTexture
-                    : native.vkImage != 0
-                        ? native.vkImage
-                        : static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(
-                              native.resource ? native.resource : native.texture));
+                    : native.vkImage != 0 ? native.vkImage
+                                          : static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(
+                                                native.resource ? native.resource : native.texture));
     import.width = import.height = 8;
     import.format = gpu::PixelFormat::Depth;
     import.layers = 2;

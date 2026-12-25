@@ -239,7 +239,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "`passthrough` (with a headset on): {available (it can show the real world), on (the eyes' pictures are "
          "see-through now), method: \"alphaBlend\"|\"additive\"|\"layer\"|\"simulated\", realWorld (the "
          "simulated one)}. `environmentDepth` {available (it measures the surroundings), on (real things hide virtual "
-         "ones now), handsCanBeLeftOut (XROrigin.realOcclusionHands: false can be followed), size [width, height] of what it measures}. `lightEstimation` {available, on; while on: weight "
+         "ones now), handsCanBeLeftOut (XROrigin.realOcclusionHands: false can be followed), size [width, height] of "
+         "what it measures}. `lightEstimation` {available, on; while on: weight "
          "(0 to 1, how much of the estimate is shown), ambient [r, g, b], direction (to the main light), color}. "
          "See docs/XR.md and docs/XR_MIXED_REALITY.md.",
          parse_schema(R"({"type":"object","properties":{}})"), true, "xr"},

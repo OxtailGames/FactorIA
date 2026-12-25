@@ -129,16 +129,16 @@ struct Info {
 
     // Of a session: the interaction profile of each hand ("" while the runtime has none: no controller yet).
     std::array<std::string, kHandCount> profiles;
-    bool handTracking = false;        // the runtime and the headset track bare hands
-    bool environmentDepth = false;    // how far the real surroundings are can be measured (SessionOptions::depth)
+    bool handTracking = false;      // the runtime and the headset track bare hands
+    bool environmentDepth = false;  // how far the real surroundings are can be measured (SessionOptions::depth)
     bool environmentDepthWithoutHands = false;  // ... and the player's hands can be left out of it
-    bool lightEstimation = false;     // the light of the real surroundings can be estimated
-    bool eyeGaze = false;             // the eyes are followed (asked for, and granted)
-    std::string eyeGazeProblem;       // asked for and not given: why
-    float refreshRate = 0.0f;         // the display's, 0 when the runtime does not tell
-    std::vector<float> refreshRates;  // the ones the display takes (empty: not told)
-    std::string performanceProblem;   // a refresh rate or level asked for and not given: why
-    std::string inputProblem;         // why the session has no controllers
+    bool lightEstimation = false;               // the light of the real surroundings can be estimated
+    bool eyeGaze = false;                       // the eyes are followed (asked for, and granted)
+    std::string eyeGazeProblem;                 // asked for and not given: why
+    float refreshRate = 0.0f;                   // the display's, 0 when the runtime does not tell
+    std::vector<float> refreshRates;            // the ones the display takes (empty: not told)
+    std::string performanceProblem;             // a refresh rate or level asked for and not given: why
+    std::string inputProblem;                   // why the session has no controllers
 
     SessionState state = SessionState::Off;  // of the session of this process
     // Of a session whose images reach the headset (its graphics binding says them); empty otherwise.
