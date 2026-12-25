@@ -50,6 +50,18 @@ struct Eye {
     Fov fov;
 };
 
+// A rectangle of a layer's framebuffer, in its pixels, origin bottom left (as WebGL counts).
+struct LayerViewport {
+    int x = 0, y = 0, width = 0, height = 0;
+};
+
+// Of a session in a browser: the framebuffer the eyes are drawn into (the XRWebGLLayer's), valid while this frame is open.
+struct PageLayer {
+    u32 framebuffer = 0;  // the GL name of the framebuffer; 0: none (every native session)
+    int width = 0, height = 0;
+    std::array<LayerViewport, 2> eyes{};  // left, right
+};
+
 struct FrameData {
     i64 displayTime = 0;    // when the frame will be seen: nanoseconds of the runtime's clock
     i64 displayPeriod = 0;  // nanoseconds between two frames of the display
@@ -59,6 +71,7 @@ struct FrameData {
     u32 eyeCount = 0;                           // 0 when the views could not be located
     std::array<HandState, kHandCount> hands{};  // left, right, at displayTime
     Pose gaze;                                  // SessionOptions::eyeGaze and a headset that has it
+    PageLayer layer;                            // of a browser's session (fa/platform/webxr.h)
 };
 
 // The room the player marked, centred on the stage origin, in metres.
@@ -130,6 +143,17 @@ struct SessionOptions {
     bool eyeGaze = false;      // follow the eyes: stores and Android ask the player for it, so only a game that uses it
     // From prepare(): start() takes its runtime instead of opening another one.
     std::shared_ptr<PreparedRuntime> prepared;
+    // Of a browser's headset (docs/XR.md, "In the browser"); a native session reads none of it.
+    struct Page {
+        bool augmented = false;                   // "immersive-ar" instead of "immersive-vr"
+        std::string buttonText = "Enter VR";      // of the page's button, already translated
+        std::string buttonColor = "#ffffff";      // its text, a CSS colour
+        std::string buttonBackground = "#000000c0";  // behind it, a CSS colour
+        bool buttonCentre = false;                // in the middle of the page instead of at the bottom
+        float framebufferScale = 1.0f;            // XRWebGLLayer framebufferScaleFactor
+        float foveation = -1.0f;                  // fixed foveation 0..1; negative: the browser's own
+    };
+    Page page;
 };
 
 // Opens the runtime `options` name, with the instance extensions of their graphics binding, and calls the binding's
@@ -181,6 +205,11 @@ public:
     // Finds the runtime, opens it and creates a session. The state is then Waiting; frames are wanted once poll() has
     // seen the runtime get ready. An error leaves the state Error and nothing open. One session per process.
     Result<void> start(const SessionOptions& options = {});
+    // In a browser a session needs a gesture of the player: true while start() waits for it (the state stays Off and the
+    // page shows its button). stop() ends the wait.
+    bool pending() const;
+    // The text of the page's button while it waits (the game's language may change meanwhile).
+    void relabel(const std::string& buttonText);
     // Reads the runtime's events and begins and ends the session when it says so. Cheap; call it every game frame.
     PollResult poll();
     // Asks the runtime to end the session: the state goes through Stopping to Off over the next polls. A session that

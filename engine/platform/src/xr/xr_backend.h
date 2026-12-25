@@ -1,6 +1,9 @@
-// What is behind a fa::xr::Session. The one backend today is OpenXR (xr_session.cpp); a browser's headset would be
-// another, behind the same public types.
+// What is behind a fa::xr::Session: OpenXR (xr_session.cpp) or a browser's WebXR (webxr.cpp), behind the same public
+// types.
 #pragma once
+
+#include <memory>
+#include <string>
 
 #include "fa/platform/xr.h"
 
@@ -22,6 +25,16 @@ public:
     virtual bool running() const = 0;
     virtual Error error() const = 0;
     virtual Info info() const = 0;
+    virtual bool pending() const { return false; }  // open() waits for a gesture of the player (a browser)
+    virtual void relabel(const std::string&) {}
 };
 
+}  // namespace fa::xr::detail
+
+namespace fa::xr::web {
+class Page;
+}
+
+namespace fa::xr::detail {
+std::shared_ptr<Backend> make_web_backend(std::shared_ptr<web::Page> page);  // webxr.cpp
 }  // namespace fa::xr::detail
