@@ -2472,7 +2472,7 @@ jobs:
         run: |
           sudo apt-get install -y clang
           ver=$(clang --version | sed -n 's/.*version \([0-9]*\)\..*/\1/p' | head -n 1)
-          sudo apt-get install -y "llvm-${ver}"
+          sudo apt-get install -y "llvm-${ver}" "lld-${ver}"
           echo "LLVM_COV=llvm-cov-${ver}" >> "$GITHUB_ENV"
           echo "LLVM_PROFDATA=llvm-profdata-${ver}" >> "$GITHUB_ENV"
 
@@ -2503,11 +2503,15 @@ jobs:
           # GitHub lost it twice (M93), and two at once lost it again while linking the editor's binaries (0.30.0, 0.30.1).
           # So links run one at a time, and the objects carry line tables only (-gline-tables-only): llvm-cov reads the
           # coverage mapping, not the debug info, and full Debug info is most of what the linker holds in memory.
+          # With swap too the runner was lost (0.79.0), so lld links, in a fraction of GNU ld's memory, and three jobs run
+          # instead of the runner's four, which leaves it a core to answer GitHub with.
           cmake -S . -B build/coverage -G Ninja -DCMAKE_BUILD_TYPE=Debug \
               -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DFA_COVERAGE=ON \
               -DCMAKE_C_FLAGS_DEBUG="-O0 -gline-tables-only" -DCMAKE_CXX_FLAGS_DEBUG="-O0 -gline-tables-only" \
-              -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link
-          cmake --build build/coverage -- -k 0
+              -DCMAKE_JOB_POOLS=link=1 -DCMAKE_JOB_POOL_LINK=link \
+              -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+              -DCMAKE_MODULE_LINKER_FLAGS=-fuse-ld=lld
+          cmake --build build/coverage -j3 -- -k 0
           ccache --show-stats --verbose
 
       # Trim, save and prune: see the linux job.
