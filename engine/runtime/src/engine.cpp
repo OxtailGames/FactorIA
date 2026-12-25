@@ -914,8 +914,8 @@ void Engine::Impl::sync_stereo() {
     view.screenEffects = settings->screenEffects;
     view.unitsPerMetre = scale;
     // An operating system's compositor wants the depth too, to move the picture to where the head went.
-    const bool keepsDepth = xrPlay->takes_eye_images() ||
-                            (xrGraphics && !xrPlay->simulated() && xrGraphics->depth_block().empty());
+    const bool keepsDepth =
+        xrPlay->takes_eye_images() || (xrGraphics && !xrPlay->simulated() && xrGraphics->depth_block().empty());
     if (keepsDepth && project.xr.depthLayer != "off")
         view.depth = project.xr.depthLayer == "prepass" ? render::EyeDepth::Prepass : render::EyeDepth::IfThere;
     view.passes = project.xr.stereo == "twoPass"   ? render::StereoPasses::Two
@@ -960,7 +960,7 @@ void Engine::Impl::draw(double dt, bool settled) {
     for (const auto& [e, scroll] : scrolls)
         if (ScrollList* s = world.get<ScrollList>(e)) s->scroll = scroll;
     if (input.force_touch() || matchRunning)
-        ui.sync_touch_controls(world, input, design_size());  // a scene loaded since the last step
+        ui.sync_touch_controls(world, input, design_size());      // a scene loaded since the last step
     if (xrPlay && !xrReplay && !cfg.editorMode) xrPlay->latch();  // the newest poses a compositor has
     sync_stereo();
     renderer->begin_frame();

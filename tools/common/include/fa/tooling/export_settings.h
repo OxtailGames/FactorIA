@@ -153,6 +153,13 @@ struct IosExportSettings {
     bool operator==(const IosExportSettings&) const = default;
 };
 
+// export.visionos (Apple Vision Pro); the rest of that export's settings are export.ios's. Edited in factoria.json only:
+// save_export_settings leaves it as it is.
+struct VisionosExportSettings {
+    std::string immersion = "full";  // "full" | "mixed": the immersive space of a game for the headset
+    bool operator==(const VisionosExportSettings&) const = default;
+};
+
 // export.pack of factoria.json: how a --release export (desktop and web) builds game.pak (fa/core/pack.h,
 // docs/exporting/EXPORTING_DESKTOP.md, "Release build"). Edited in factoria.json only: save_export_settings leaves it as it is.
 struct PackExportSettings {
@@ -308,6 +315,7 @@ struct ProjectExportSettings {
     LinuxExportSettings linux;
     AndroidExportSettings android;
     IosExportSettings ios;
+    VisionosExportSettings visionos;
     std::string projectVersion;  // "version" of factoria.json as read (not written back); derived defaults use it
     std::vector<std::string> projectLanguages;  // localization.languages of factoria.json as read (not written back)
 

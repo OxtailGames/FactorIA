@@ -5,6 +5,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 ## Pages
 
 - ["In the browser"](#in-the-browser), at the end: the second provider, WebXR.
+- ["On visionOS"](#on-visionos), after it: the third, the operating system's own compositor.
 
 - [docs/XR_INTERACTION.md](../XR_INTERACTION.md): the components for hands and moving (for users).
 
@@ -24,6 +25,7 @@ What the engine does with a headset today and what the next pieces plug into. Fo
 | `src/xr/xr_discovery.*` | finding and reading the runtime's manifest |
 | `src/xr/xr_system*` | what differs per operating system: elevation, environment, registry, dynamic libraries |
 | `src/xr/xr_session.cpp` | the states, the frame loop, `probe` |
+| `src/xr/xr_compositor.*`, `compositor_host_visionos.mm`, `eye_copy_apple.mm` | the session over visionOS's compositor ("On visionOS") |
 | `include/fa/platform/xr_types.h` | `SessionState`, `Pose`, `Tracking`: what `Input` and recordings hold |
 | `engine/scene/.../xr_origin.h` | the `XROrigin` component and what is wrong with a scene's |
 | `engine/runtime/src/xr_play.*` | the session in the game's loop, the simulated headset |
@@ -535,3 +537,27 @@ engine's are involved, and nothing reads the framebuffer back.
 **The context.** `makeXRCompatible` may lose a WebGL context that was made on another adapter, and the engine cannot
 rebuild one. So the player wraps `getContext` to ask for `xrCompatible` before sokol makes the context, when the project
 has XR settings.
+
+## On visionOS
+
+Compositor Services is a third `detail::Backend` (`src/xr/xr_compositor.cpp`): `Session::start` takes it when the app's
+shell has registered a `compositor::Host` (`set_host`), so the renderer and the runtime have no line that asks for
+visionOS. The host is the frame calls of the system and the device anchor; `compositor_host_visionos.mm` is the real
+one (Compositor Services and ARKit world tracking), and `tests/xr_compositor_tests.cpp` drives the backend with a fake.
+There are no swapchains and no graphics binding: the renderer draws the eyes into images of its own, hands them to the
+session (`Session::submit`, `takes_eye_images`) and `eye_copy_apple.mm` copies colour and depth into the textures of the
+frame's drawable, through its rasterization rate map where the layer has one (so foveation saves no shading).
+
+**A frame.** `begin_frame` asks the compositor for the next frame, opens the update half and locates the eyes at the
+predicted time. `latch`, called just before the renderer draws, ends the update, waits for the optimal input time, opens
+the submission half, takes the drawable and reads the device anchor again. `end_frame` presents: the images of the frame,
+or an empty drawable when nothing was drawn (black, or the room in a mixed space).
+
+**The app.** sokol_app is not built for visionOS. `app_visionos.mm` implements the `sapp_*` functions the engine calls;
+`platforms/visionos/shell/FactoriaApp.swift` is the SwiftUI app. An immersive game (`xr.start` other than `"off"`) opens
+an `ImmersiveSpace` with a `CompositorLayer`, and its loop runs on a thread of its own: it waits while the layer is
+paused (with the engine's suspend and resume events) and ends the process when the layer is invalidated, since the main
+thread belongs to SwiftUI. A game without a headset opens a window with an `MTKView`.
+
+**What is missing.** Hands and spatial events (look-and-pinch), and the room's planes, meshes and anchors: they plug into
+the backend (`Backend`'s controls and hands) and the host. A mixed space shows the room where nothing wrote depth.

@@ -58,7 +58,7 @@
 namespace fa::xr {
 struct PageLayer;  // fa/platform/xr.h
 struct EyeImages;
-}
+}  // namespace fa::xr
 
 namespace fa::gpu {
 struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)

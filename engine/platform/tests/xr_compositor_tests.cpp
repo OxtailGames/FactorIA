@@ -72,7 +72,8 @@ public:
         drawable.viewCount = viewCount;
         for (u32 i = 0; i < 2; ++i) {
             drawable.views[i].deviceFromView = Mat4::translate(Vec3{i == 0 ? -0.032f : 0.032f, 0, 0});
-            drawable.views[i].projection = i == 0 ? projection(-1.5f, 1.0f, 1.2f, -1.0f) : projection(-1.0f, 1.5f, 1.2f, -1.0f);
+            drawable.views[i].projection =
+                i == 0 ? projection(-1.5f, 1.0f, 1.2f, -1.0f) : projection(-1.0f, 1.5f, 1.2f, -1.0f);
         }
         drawable.width = 1920;
         drawable.height = 1824;

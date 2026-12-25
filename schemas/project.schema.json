@@ -3035,6 +3035,21 @@
               }
             }
           }
+        },
+        "visionos": {
+          "type": "object",
+          "description": "Apple Vision Pro export (factoria export --platform visionos), edited here in factoria.json. The export also takes export.ios's iconBackground, teamId, buildNumber, usesNonExemptEncryption and privacy. See docs/EXPORTING.md, \"Apple Vision Pro\".",
+          "properties": {
+            "immersion": {
+              "type": "string",
+              "enum": [
+                "full",
+                "mixed"
+              ],
+              "default": "full",
+              "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws nothing that writes depth; it needs xr.depthLayer other than \"off\"."
+            }
+          }
         }
       }
     },

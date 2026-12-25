@@ -36,7 +36,7 @@ std::string ProjectExportSettings::icon_for(const std::string& platform) const {
         own = &linux.icon;
     else if (platform == "android")
         own = &android.icon;
-    else if (platform == "ios")
+    else if (platform == "ios" || platform == "visionos")  // the two Apple apps of one game share it
         own = &ios.icon;
     return own && !own->empty() ? *own : icon;
 }
@@ -52,7 +52,7 @@ bool mesh_step_enabled(const std::string& mode, bool quantizeStep, const std::st
     // auto: compression is lossless, so every platform has it; quantisation loses a little and saves memory the phones and
     // browsers are short of, so only those get it.
     if (!quantizeStep) return true;
-    return platform == "android" || platform == "ios" || platform == "web";
+    return platform == "android" || platform == "ios" || platform == "visionos" || platform == "web";
 }
 
 int android_version_code_from(const std::string& v) {
@@ -1075,6 +1075,17 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                                "signing", "signingCerts", "vulkanPlayer", "headset"}));
     }
 
+    void visionos(const Json& o, const std::string& base, VisionosExportSettings& s) {
+        std::string immersion;
+        if (take_string(o, base, "immersion", immersion, "Use \"full\" or \"mixed\".")) {
+            if (immersion == "full" || immersion == "mixed")
+                s.immersion = immersion;
+            else
+                error(base + "/immersion", "'" + immersion + "' is not an immersion style",
+                      "Use \"full\" (the game is all the player sees) or \"mixed\" (the room shows behind).");
+        }
+        unknown_keys(o, base, names_of({"immersion"}));
+    }
     void ios(const Json& o, const std::string& base, IosExportSettings& s) {
         take_path(o, base, "icon", s.icon);
         take_hex_color(o, base, "iconBackground", s.iconBackground);
@@ -1295,6 +1306,7 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
     known.push_back("meshes");
     known.push_back("keepAssetSource");
     known.push_back("licenseCheck");
+    known.push_back("visionos");
     r.unknown_keys(exp, "/export", known);
     if (auto b = exp.find("scriptBytecode"); b != exp.end() && !b->is_null()) {
         if (!b->is_boolean())
@@ -1554,6 +1566,8 @@ ExportSettingsParse parse_export_settings(const Json& pj) {
         r.android(*o, "/export/android", s.android);
     if (const Json* o = r.object_member(exp, "/export", "ios", "{\"teamId\": \"ABCDE12345\"}"))
         r.ios(*o, "/export/ios", s.ios);
+    if (const Json* o = r.object_member(exp, "/export", "visionos", "{\"immersion\": \"mixed\"}"))
+        r.visionos(*o, "/export/visionos", s.visionos);
     return r.result;
 }
 

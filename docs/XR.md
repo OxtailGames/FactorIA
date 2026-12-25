@@ -3,7 +3,8 @@
 The engine finds the OpenXR runtime of the machine, runs a headset session in the game's loop, moves the scene's
 camera with the player's head, draws the picture of each eye, reads the controllers, the hands and the eyes and, in a
 game window on Windows or Linux or in an [Android headset](#android-headsets), hands the pictures to the headset. A web
-export does the same in a browser's headset ("On the web"). Everything below has been run only against the simulated
+export does the same in a browser's headset ("On the web"), and a visionOS export over the system's compositor
+([Exporting](EXPORTING.md#apple-vision-pro)). Everything below has been run only against the simulated
 runtime and the fake browser of the engine's tests: never against a real runtime, and not yet verified on a headset.
 
 ## First steps
@@ -454,16 +455,20 @@ because they name code to load.
 `simulated` means built and tested against the simulated runtime only, `fake browser` against the browser objects the
 tests make. `not run` means built for that system and never run on it. `not built` means it does not exist.
 
-| Function | Windows | Linux | macOS | Android headsets | Web |
-|---|---|---|---|---|---|
-| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | fake browser |
-| Session states, loss and restart | simulated | simulated | simulated | not run | fake browser |
-| Head and eye poses | simulated | simulated | simulated | not run | fake browser |
-| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | fake browser |
-| `xr.simulate` | built | built | built | not run | not run |
-| A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run |
-| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run |
-| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) |
+| Function | Windows | Linux | macOS | Android headsets | Web | visionOS |
+|---|---|---|---|---|---|---|
+| Find the runtime (`xr.info`) | simulated | simulated | simulated (`XR_RUNTIME_JSON` only; no maker ships a headset runtime for macOS) | not run (broker answers tested as data) | fake browser | not run (always the system's own) |
+| Session states, loss and restart | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| Head and eye poses | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| `XROrigin`, the camera that follows the head | simulated | simulated | simulated | not run | fake browser | fake compositor |
+| `xr.simulate` | built | built | built | not run | not run | not run |
+| A picture for each eye (window, `game.screenshot`) | not run | not run | simulated | not run | not run | not run |
+| Images in the headset | simulated (Direct3D 11; Direct3D 12, Vulkan and OpenGL not run) | simulated (Vulkan; OpenGL not run) | not built | not run (Vulkan, OpenGL ES) | not run | not run (compiled for device and simulator) |
+| Controllers, hands, gaze, haptics | simulated | simulated | simulated | not run | fake browser (no gaze) | game controllers not run; hands, gaze and haptics not built |
+
+visionOS is the Apple Vision Pro app of `factoria export --platform visionos`
+([Exporting](EXPORTING.md#apple-vision-pro)): its session is made of the system's compositor, not of an OpenXR runtime.
+It has been compiled and linked, and never run on a device or in a simulator.
 
 ## On the web
 

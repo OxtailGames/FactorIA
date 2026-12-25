@@ -142,8 +142,8 @@ Json ui_layer_json(Engine::Impl& I) {
 Json depth_layer_json(Engine::Impl& I, const XrPlay& play) {
     const std::string& setting = I.project.xr.depthLayer;
     const bool compositor = play.takes_eye_images();
-    const bool sent = compositor ? play.eye_depth_sent()
-                                 : I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
+    const bool sent =
+        compositor ? play.eye_depth_sent() : I.xrGraphics && !play.simulated() && I.xrGraphics->depth_sent();
     Json out = Json::object({{"setting", setting}, {"sent", sent}});
     if (sent) return out;
     std::string why;

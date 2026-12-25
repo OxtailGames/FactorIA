@@ -584,6 +584,18 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
 Result<void> export_ios(const ExportOptions& o, const Project& p, const MobileSetup& setup, const stdfs::path& outRoot,
                         const std::vector<std::string>& files, const Image& icon, ExportReport& report);
 
+// export.ios.privacy plus what the engine adds for this game (analytics), with a next step that says so: the privacy
+// manifest of the iOS and the visionOS app.
+IosPrivacySettings app_privacy_settings(const Project& p, ExportReport& report);
+
+// ---- visionos (export_visionos.cpp) ------------------------------------------------------------------
+
+// The game, build_visionos.sh and what the app needs next to it. `setup` is an engine checkout (there are no prebuilt
+// visionOS players); `icon` empty = no icon.
+Result<void> export_visionos(const ExportOptions& o, const Project& p, const MobileSetup& setup,
+                             const stdfs::path& outRoot, const std::vector<std::string>& files, const Image& icon,
+                             ExportReport& report);
+
 // export.protect on iOS (export_protect_ios.cpp): the app's player is linked by Xcode after the export, so the keys go
 // to the build as the 120 bytes of the slot that matter (marker, version, flags, mask, masked pack key, public key; the
 // pack key is hidden behind the mask as in the finished app, the signing seed is never in it), written to

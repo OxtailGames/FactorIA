@@ -21,6 +21,7 @@ struct XcodeFacts {
     bool licenseProblem = false;  // xcodebuild asked for the license
     bool iphoneos = false;
     bool simulator = false;
+    bool vision = false;  // the visionOS SDK (xros)
 };
 
 struct Captured {
@@ -71,6 +72,7 @@ XcodeFacts look_at_xcode(const SetupContext& ctx) {
     const Captured sdks = capture(ctx, {"xcodebuild", "-showsdks"});
     f.iphoneos = sdks.out.find("-sdk iphoneos") != std::string::npos;
     f.simulator = sdks.out.find("-sdk iphonesimulator") != std::string::npos;
+    f.vision = sdks.out.find("-sdk xros") != std::string::npos;
     return f;
 }
 
@@ -91,6 +93,11 @@ SetupComponent xcode_status(const SetupContext& ctx) {
     if (f.fullXcode && !f.version.empty() && f.iphoneos && f.simulator) {
         c.state = "installed";
         c.details = f.version + " with the iOS and iOS Simulator platforms (developer folder " + f.developerDir + ").";
+        // A platform of its own, which an iOS game does not need: it never changes the state.
+        c.details += f.vision
+                         ? " The visionOS platform is installed too."
+                         : " The visionOS platform is not: an export for Apple Vision Pro needs it (Xcode > Settings "
+                           "> Components > visionOS, several GB).";
         return c;
     }
     if (!f.fullXcode) {
