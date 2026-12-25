@@ -20,7 +20,7 @@ Three ways to read it, all with the same `profile` section:
 With a headset on, what a frame has is its display's period and not the window's rate: the profile lists the frames over
 it as `overBudget` `headset.frame` (the wait for the headset is the zone `headset:wait`), the Profiler panel draws a line
 at that budget across its frame graph, and `xr.info` `timing` has the missed frames and the age of the pose when a frame
-is seen (XR.md, "Frame timing").
+is seen (XR.md, "Frame timing") (repository only, not in the binary).
 
 ```
 profile: {
