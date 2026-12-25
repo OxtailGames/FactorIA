@@ -56,7 +56,9 @@ struct TipStage {
         stage.frame();
     }
     bool shown() { return stage.has("tooltip"); }
-    std::string text(const std::string& part) { return stage.has("tooltip/" + part) ? stage.at("tooltip/" + part).text : ""; }
+    std::string text(const std::string& part) {
+        return stage.has("tooltip/" + part) ? stage.at("tooltip/" + part).text : "";
+    }
 };
 
 bool overlap(const Rect& a, const Rect& b) {

@@ -292,11 +292,14 @@ void widgets_page(Ui& ui) {
 namespace {
 
 std::vector<menus::Item> scene_menu() {
-    std::vector<menus::Item> items{menus::action("New Scene", [] {}), menus::action("Open...", [] {}),
-                                   menus::action("Save", [] {}, false), menus::separator(),
-                                   menus::action("Show Grid", [] {}),
-                                   menus::submenu("Recent", {menus::action("level_one", [] {}),
-                                                             menus::action("level_two", [] {})})};
+    std::vector<menus::Item> items{
+        menus::action("New Scene", [] {}),
+        menus::action("Open...", [] {}),
+        menus::action(
+            "Save", [] {}, false),
+        menus::separator(),
+        menus::action("Show Grid", [] {}),
+        menus::submenu("Recent", {menus::action("level_one", [] {}), menus::action("level_two", [] {})})};
     items[0].shortcut = "Mod+N";
     items[0].icon = Icon::Add;
     items[1].shortcut = "Mod+O";
@@ -325,19 +328,21 @@ void OverlayScene::declare(Ui& ui) {
         {.key = "rock", .name = literal_text("Rock"), .group = literal_text("Nature"), .icon = Icon::Add},
         {.key = "tree", .name = literal_text("Tree"), .group = literal_text("Nature")},
         {.key = "lamp", .name = literal_text("Lamp"), .group = literal_text("Town")},
-        {.key = "bench", .name = literal_text("Bench"), .group = literal_text("Town"), .enabled = false,
+        {.key = "bench",
+         .name = literal_text("Bench"),
+         .group = literal_text("Town"),
+         .enabled = false,
          .reason = literal_text("No picture yet")},
     };
     const Text actions = literal_text("Actions"), files = literal_text("Files");
     const std::vector<SearchEntry> entries{
         {.key = "save", .name = literal_text("Save"), .section = actions, .shortcut = "Cmd+S", .icon = Icon::Save},
         {.key = "save_as", .name = literal_text("Save As..."), .section = actions},
-        {.key = "sand", .name = literal_text("sand.png"), .section = files,
-         .detail = literal_text("assets/textures")},
+        {.key = "sand", .name = literal_text("sand.png"), .section = files, .detail = literal_text("assets/textures")},
     };
     ui.open("tools", row_of());
-    button(ui, "camera", {.name = literal_text("Camera"), .tooltip = literal_text("How the scene is looked at."),
-                          .layout = {}});
+    button(ui, "camera",
+           {.name = literal_text("Camera"), .tooltip = literal_text("How the scene is looked at."), .layout = {}});
     DropDownProps drop;
     drop.name = literal_text("Object");
     drop.options = options;
@@ -375,9 +380,10 @@ void OverlayScene::declare(Ui& ui) {
                 });
         sheet(ui, "settings", {.name = literal_text("Scene settings"), .over = "overlays/page/view"}, [&] {
             checkbox(ui, "shadows", {.name = literal_text("Shadows"), .value = CheckState::On});
-            button(ui, "bake", {.name = literal_text("Bake lights"),
-                                .shortcut = Shortcut{UiKey::F5},
-                                .tooltip = literal_text("Computes the light of the level once, ahead of the game.")});
+            button(ui, "bake",
+                   {.name = literal_text("Bake lights"),
+                    .shortcut = Shortcut{UiKey::F5},
+                    .tooltip = literal_text("Computes the light of the level once, ahead of the game.")});
         });
     }
     dialogs.declare(ui);
@@ -392,9 +398,10 @@ void OverlayScene::drive(Ui& ui, int pass) {
             ui.feed(InputEvent::typed("sa"));
         }
         if (scene == Scene::Dialog)
-            dialogs.confirm("delete", literal_text("Delete level_one?"),
-                            literal_text("Its file is moved to the trash. Scenes that open it will not find it."),
-                            literal_text("Delete"), [](bool) {}, true);
+            dialogs.confirm(
+                "delete", literal_text("Delete level_one?"),
+                literal_text("Its file is moved to the trash. Scenes that open it will not find it."),
+                literal_text("Delete"), [](bool) {}, true);
     }
     if (scene == Scene::Menu && pass >= 1 && pass <= 4)  // down to the submenu, and into it
         ui.feed(InputEvent::key_down(pass == 4 ? UiKey::Right : UiKey::Down));

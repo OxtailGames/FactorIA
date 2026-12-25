@@ -129,7 +129,7 @@ std::vector<SearchEntry> menu_search_entries(std::span<const menus::Item> items,
 struct SearchBoxProps {
     Text name;
     Text placeholder;
-    std::span<const SearchEntry> entries;    // read during the call only
+    std::span<const SearchEntry> entries;        // read during the call only
     std::vector<std::string>* recent = nullptr;  // if given: what was chosen goes to its front (20 are kept)
     Text tooltip;
     bool enabled = true;
@@ -261,10 +261,10 @@ PopoverResult popover(Ui& ui, std::string_view key, const PopoverProps& props, C
 // A panel along one side of another, over it: the settings of the scene over the scene. It has a title and an X, its
 // content scrolls, what it does not cover keeps working, and Escape closes it.
 struct SheetProps {
-    Text name;           // its title
-    std::string over;    // the id of the panel it lies over
+    Text name;                // its title
+    std::string over;         // the id of the panel it lies over
     Side side = Side::Right;  // of that panel: Right, Left, Below (its bottom) or Above
-    float size = 0.0f;   // its width (Right, Left) or height, logical units; 0: twice the size of a field
+    float size = 0.0f;        // its width (Right, Left) or height, logical units; 0: twice the size of a field
 };
 PopoverResult sheet_begin(Ui& ui, std::string_view key, const SheetProps& props);
 void sheet_end(Ui& ui, const PopoverResult& result);

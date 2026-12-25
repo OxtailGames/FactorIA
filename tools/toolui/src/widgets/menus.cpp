@@ -81,9 +81,8 @@ std::vector<Level> levels_of(const std::vector<Item>& root, const std::string& p
             break;
         }
         if (state.built.size() <= d)
-            state.built.push_back(item->lazyChildren
-                                      ? std::make_shared<const std::vector<Item>>(item->lazyChildren())
-                                      : nullptr);
+            state.built.push_back(item->lazyChildren ? std::make_shared<const std::vector<Item>>(item->lazyChildren())
+                                                     : nullptr);
         const std::vector<Item>* items = state.built[d] ? state.built[d].get() : &item->children;
         std::string below = up.panel + "/sub:" + menus::escaped_key(state.open[d]);
         levels.push_back({items, item_keys(*items), std::move(below)});
@@ -409,7 +408,8 @@ void declare_menu_button(DataNode& node) {
     widget::common_from_data(props, node);
     props.name = node.name;
     if (const auto it = node.props.find("items"); it != node.props.end()) props.items = items_from(node.ui, *it);
-    if (const std::string icon = widget::text_prop(node.props, "icon"); !icon.empty()) props.icon = icon_from_name(icon);
+    if (const std::string icon = widget::text_prop(node.props, "icon"); !icon.empty())
+        props.icon = icon_from_name(icon);
     const MenuResult result = menu_button(node.ui, node.key, props);
     if (!result.chosen.empty()) node.ui.note_choice(node.ui.child_id(node.key), result.chosen);
 }
@@ -505,14 +505,14 @@ std::string fold_for_search(std::string_view text) {
 
 bool menu_heading_to(Vec2 from, Vec2 to, const Rect& submenu) {
     if (submenu.w <= 0.0f || submenu.h <= 0.0f || from.x < 0.0f) return false;
-    const float near = submenu.x >= from.x ? submenu.x : submenu.x + submenu.w;
-    const Vec2 a = from, b{near, submenu.y}, c{near, submenu.y + submenu.h};
+    const float edge = submenu.x >= from.x ? submenu.x : submenu.x + submenu.w;
+    const Vec2 a = from, b{edge, submenu.y}, c{edge, submenu.y + submenu.h};
     const auto side = [&](Vec2 p, Vec2 q) { return (q.x - p.x) * (to.y - p.y) - (q.y - p.y) * (to.x - p.x); };
     const float ab = side(a, b), bc = side(b, c), ca = side(c, a);
     const bool anyNegative = ab < 0.0f || bc < 0.0f || ca < 0.0f;
     const bool anyPositive = ab > 0.0f || bc > 0.0f || ca > 0.0f;
     // A pointer that stands on the edge, or has not moved, is not on its way.
-    return !(anyNegative && anyPositive) && (to.x != from.x) && ((to.x > from.x) == (near > from.x));
+    return !(anyNegative && anyPositive) && (to.x != from.x) && ((to.x > from.x) == (edge > from.x));
 }
 
 MenuResult popup_menu(Ui& ui, std::string_view key, const PopupMenuProps& props) {

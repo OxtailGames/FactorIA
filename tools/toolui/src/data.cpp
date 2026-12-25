@@ -288,8 +288,8 @@ std::optional<Problem> check_menu_items(const Json& value, const std::string& na
     if (!value.is_array()) return Problem{"'" + name + "' must be a list of menu items", hint};
     if (depth > kMaxDataMenuDepth)
         return Problem{"'" + name + "' has submenus more than " + std::to_string(kMaxDataMenuDepth) + " deep", hint};
-    static const std::vector<std::string> kKeys{"id",      "label",   "shortcut", "icon", "enabled",
-                                                "reason",  "checked", "tooltip",  "items"};
+    static const std::vector<std::string> kKeys{"id",     "label",   "shortcut", "icon", "enabled",
+                                                "reason", "checked", "tooltip",  "items"};
     std::vector<std::string> seen;
     for (const Json& item : value) {
         if (++items > kMaxDataMenuItems)

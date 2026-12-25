@@ -563,8 +563,7 @@ DropDownResult drop_down(Ui& ui, std::string_view key, const DropDownProps& prop
     });
     if (rows.empty()) widget::text_cell(ui, "empty", "toolui.noResults"_k, ColorRole::TextDim);
     ui.close();
-    if (opening && !searching && active >= 0)
-        ui.set_focus(area + "/" + menus::escaped_key(row_key(state.active)));
+    if (opening && !searching && active >= 0) ui.set_focus(area + "/" + menus::escaped_key(row_key(state.active)));
 
     if (submitted && active >= 0) {
         choose(key_of(rows[std::size_t(active)].item));
@@ -659,9 +658,7 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
     int active = -1;
     if (state.open) {
         rows = rows_for(state.query);
-        const auto can = [&](std::size_t i) {
-            return rows[i].item >= 0 && entries[std::size_t(rows[i].item)].enabled;
-        };
+        const auto can = [&](std::size_t i) { return rows[i].item >= 0 && entries[std::size_t(rows[i].item)].enabled; };
         for (std::size_t i = 0; i < rows.size(); ++i)
             if (rows[i].item >= 0 && entries[std::size_t(rows[i].item)].key == state.active) active = int(i);
         if (active < 0 || changedQuery) {
@@ -718,8 +715,7 @@ SearchBoxResult search_box(Ui& ui, std::string_view key, const SearchBoxProps& p
         ui.open(row_key(entry.key), desc);
         if (icons) widget::icon_cell(ui, "icon", entry.icon);
         widget::text_cell(ui, "name", entry.name, ColorRole::Text, 1.0f);
-        if (!entry.shortcut.empty())
-            widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);
+        if (!entry.shortcut.empty()) widget::text_cell(ui, "keys", literal_text(entry.shortcut), ColorRole::TextDim);
         ui.close();
     });
     if (rows.empty()) widget::text_cell(ui, "empty", "toolui.noResults"_k, ColorRole::TextDim);

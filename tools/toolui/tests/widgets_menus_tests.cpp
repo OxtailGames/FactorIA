@@ -30,8 +30,8 @@ struct MenuStage {
         menus::Item grid = menus::action("Show Grid", say("grid"));
         grid.key = "grid";
         grid.checked = checked;
-        menus::Item recent = menus::submenu("Recent", {menus::action("alpha", say("alpha")),
-                                                       menus::action("beta", say("beta"))});
+        menus::Item recent =
+            menus::submenu("Recent", {menus::action("alpha", say("alpha")), menus::action("beta", say("beta"))});
         recent.key = "recent";
         menus::Item tools = menus::action("Tools", say("tools"));
         tools.key = "tools";

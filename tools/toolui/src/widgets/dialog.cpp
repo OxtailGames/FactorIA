@@ -131,8 +131,7 @@ void dialog_end(Ui& ui, const DialogProps& props, DialogResult& result) {
 
 bool Dialogs::has(std::string_view id) const {
     const auto same = [&](const Request& r) { return r.id == id; };
-    return std::any_of(stack_.begin(), stack_.end(),
-                       [&](const auto& s) { return !s->closed && same(s->request); }) ||
+    return std::any_of(stack_.begin(), stack_.end(), [&](const auto& s) { return !s->closed && same(s->request); }) ||
            std::any_of(queue_.begin(), queue_.end(), same) || std::any_of(children_.begin(), children_.end(), same);
 }
 
