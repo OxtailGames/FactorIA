@@ -376,6 +376,7 @@ struct Builder {
 
         common(*spec, given, desc);
         if (spec->apply) spec->apply(given, desc);
+        desc.fromData = true;
 
         if (!spec->container) {
             ui.leaf(key, desc);

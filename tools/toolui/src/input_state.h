@@ -1,0 +1,79 @@
+// What a Ui keeps of the pointer, the keyboard, the edits and the frame loop (private to the toolkit).
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <limits>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "fa/toolui/draw_list.h"
+#include "fa/toolui/input.h"
+
+namespace fa::toolui {
+
+inline constexpr std::size_t kMaxFieldInputs = 4096;  // keys and texts a node holds for one build
+inline constexpr std::size_t kMaxQueued = 4096;       // edits and events not yet taken
+inline constexpr std::size_t kMaxCompositionBytes = 4096;
+inline constexpr std::size_t kMaxFocusHistory = 32;
+inline constexpr double kBlinkSeconds = 0.53;
+inline constexpr double kBlinkStops = 10.0;  // after this long without input the caret stays on
+
+struct OpenEdit {
+    Json before, last;
+};
+
+struct InputState {
+    InputSettings settings;
+    double now = 0.0;
+
+    // ---- The frame loop ---------------------------------------------------------------------------------------------
+    std::atomic<bool> dirty{false};  // set from any thread
+    std::function<void()> wake;
+    bool again = false;  // one more build: something happened that the last one did not show
+    bool redraw = false;
+    double wakeAt = std::numeric_limits<double>::infinity();
+    bool animating = false;
+    bool caretDrawn = true;
+    bool hasLive = false;
+    double blinkFrom = 0.0;
+    DrawSize frame;
+    std::uint64_t stringsGeneration = 0;
+
+    // ---- The pointer ------------------------------------------------------------------------------------------------
+    bool pointerKnown = false;
+    Vec2 pointer;  // pixels
+    bool captured = false;
+    std::string capture;  // the node that is held, "" when the press was on nothing
+    PointerButton button = PointerButton::Primary;
+    bool captureForeign = false, captureContext = false, dragging = false, panning = false, touch = false;
+    Vec2 pressAt, lastAt;  // pixels
+    std::string panArea;   // the scroll area a finger would move
+    double hotSince = 0.0;
+    std::string lastClick;
+    double lastClickTime = 0.0;
+    Vec2 lastClickAt;
+    bool doublePress = false;
+    std::string foreignHover;
+
+    // ---- The keyboard -----------------------------------------------------------------------------------------------
+    bool windowFocused = true;
+    bool focusVisible = false;
+    std::vector<std::string> history;  // where the keyboard was, the latest last
+    Composition composition;
+    std::uint64_t cancels = 0;
+    Rect caretRect;
+
+    // ---- What happened ----------------------------------------------------------------------------------------------
+    std::unordered_map<std::string, Response> pending;  // since the last begin()
+    std::unordered_map<std::string, Response> current;  // what the build in progress reads
+    std::map<std::string, OpenEdit, std::less<>> edits;  // open ones; sorted, so their order is always the same
+    std::vector<Edit> editQueue;
+    std::vector<UiEvent> events;
+};
+
+}  // namespace fa::toolui

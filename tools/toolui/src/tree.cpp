@@ -6,7 +6,9 @@
 #include <cmath>
 
 #include "clip.h"
+#include "clean_value.h"
 #include "fa/core/strings.h"
+#include "input_state.h"
 
 namespace fa::toolui {
 
@@ -46,23 +48,6 @@ std::size_t value_bytes(const Json& value, std::size_t budget, int depth) {
     return total;
 }
 
-// A value that can always be written as JSON: valid UTF-8, finite numbers, at most four levels.
-Json clean_value(const Json& value, int depth) {
-    if (value.is_string()) return valid_utf8(value.get<std::string>());
-    if (value.is_number_float()) return std::isfinite(value.get<double>()) ? value : Json(nullptr);
-    if (value.is_binary()) return nullptr;
-    if (!value.is_structured()) return value;
-    if (depth >= 4) return nullptr;
-    Json out = value.is_array() ? Json::array() : Json::object();
-    for (const auto& item : value.items()) {
-        if (value.is_array())
-            out.push_back(clean_value(item.value(), depth + 1));
-        else
-            out[valid_utf8(item.key())] = clean_value(item.value(), depth + 1);
-    }
-    return out;
-}
-
 std::string described(std::string_view kind, const std::string& name) {
     std::string out(kind);
     if (!name.empty()) out += " \"" + clipped(name, 64) + "\"";
@@ -91,7 +76,7 @@ std::string UiError::to_string() const {
 
 Ui::Ui(std::string windowName, const Strings& strings)
     : window_(windowName.empty() ? std::string("window") : valid_utf8(std::move(windowName))), strings_(strings),
-      cache_(2 * kMaxNodes, std::size_t(64) << 20), theme_(Theme::graphite()) {}
+      cache_(2 * kMaxNodes, std::size_t(64) << 20), theme_(Theme::graphite()), io_(std::make_shared<InputState>()) {}
 
 Ui::Entry& Ui::touch(std::string_view id) {
     auto it = retained_.find(id);
@@ -117,6 +102,7 @@ void Ui::begin(const DrawSize& frame, const Theme& theme) {
     errorCount_ = 0;
     textBytes_ = 0;
     nodesFull_ = textFull_ = false;
+    begin_input();
 
     path_.clear();
     append_key(path_, window_);
@@ -139,12 +125,15 @@ void Ui::end() {
     lay_out();
     building_ = false;
 
+    for (std::size_t i = 0; i < count_; ++i) entries_[i]->lastRect = nodes_[i].rect;
+    end_input();  // where the keyboard and the pointer are now that everything has a place
+    const bool ring = focus_visible();
     for (std::size_t i = 0; i < count_; ++i) {
         Node& n = nodes_[i];
         n.focused = n.id == focus_;
+        n.focusVisible = n.focused && ring;
         n.hot = n.id == hot_;
         n.pressed = n.id == pressed_;
-        entries_[i]->lastRect = n.rect;
     }
 
     for (auto it = retained_.begin(); it != retained_.end();) {
@@ -193,6 +182,8 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.look = desc.look;
     n.layout = desc.layout;
     n.overlay = desc.overlay;
+    n.input = desc.input;
+    n.fromData = desc.fromData;
     n.selected = desc.selected;
     n.enabled = desc.enabled;
     n.shown = desc.shown;
@@ -208,6 +199,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
             if (n.reason.empty()) n.reason = parent.reason;
         }
         n.shown = n.shown && parent.shown;
+        n.input.passThrough = n.input.passThrough || parent.input.passThrough;
         if (top.lastChild == kNoNode)
             parent.firstChild = index;
         else
@@ -216,6 +208,8 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     }
     entry.declared = entry.touched = build_;
     entry.node = index;
+    entry.fromData = desc.fromData;
+    entry.foreign = desc.input.foreign;
     entries_.push_back(&entry);
     return index;
 }
@@ -425,6 +419,14 @@ NodeIndex Ui::spacer(std::string_view key, float grow) {
     d.kind = "spacer";
     d.layout.grow = grow;
     return leaf(key, d);
+}
+
+std::string Ui::child_id(std::string_view key) const {
+    if (!building_ || stack_.empty() || stack_.back().node == kNoNode) return {};
+    std::string out(nodes_[stack_.back().node].id);
+    out += '/';
+    append_key(out, valid_utf8(std::string(key)));
+    return out;
 }
 
 const Node* Ui::find(std::string_view id) const {

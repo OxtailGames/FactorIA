@@ -1,0 +1,247 @@
+// What goes into a window of the tools' own interface and what comes out of its nodes (docs/design/TOOLUI.md, "Input"):
+// the events a host feeds it (pointer, wheel, keys, typed text, the input method's composition), what each node does
+// with them, what happened to a node since the last build, the steps of an edit and what a loop that draws on demand has
+// to do next. Plain values: the host takes them from its window and gives the time in seconds. No window and no clock.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "fa/core/json.h"
+#include "fa/core/math.h"
+#include "fa/core/types.h"
+
+namespace fa::toolui {
+
+// ---- Keys and shortcuts ----------------------------------------------------------------------------------------------
+
+// The keys the interface knows. The names are those of fa::key_name ("A", "1", "Enter", "PageUp"...), plus "Menu" (the
+// context menu key), so a host maps one to the other by name.
+enum class UiKey : std::uint8_t {
+    None,
+    A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
+    Num0, Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9,
+    Space, Enter, Escape, Tab, Backspace, Insert, Delete, Left, Right, Up, Down, PageUp, PageDown, Home, End,
+    F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
+    Minus, Equal, LeftBracket, RightBracket, Backslash, Semicolon, Apostrophe, Comma, Period, Slash, GraveAccent,
+    Menu,
+    Count
+};
+std::string_view ui_key_name(UiKey key);  // "" for None
+std::optional<UiKey> ui_key_from_name(std::string_view name);
+
+// Modifier keys as bits, the values of fa::modifier.
+namespace mods {
+inline constexpr std::uint8_t kShift = 1, kCtrl = 2, kAlt = 4, kSuper = 8;
+}
+
+// A shortcut as data: "Mod+Shift+Z". "Mod" is the platform's own modifier, Cmd on macOS and Ctrl elsewhere.
+struct Shortcut {
+    UiKey key = UiKey::None;
+    bool primary = false;      // "Mod"
+    std::uint8_t modifiers = 0;  // mods:: bits besides it
+
+    bool empty() const { return key == UiKey::None; }
+    // Exactly these modifiers are held. `mac`: "Mod" is Cmd (Super), else Ctrl.
+    bool matches(UiKey pressed, std::uint8_t held, bool mac) const;
+    friend bool operator==(const Shortcut&, const Shortcut&) = default;
+};
+// The modifiers: "Mod", "Ctrl", "Shift", "Alt" (or "Option"), "Cmd" (or "Super", "Win"), then one key; any case.
+Result<Shortcut> parse_shortcut(std::string_view text);
+// "Cmd+Shift+Z" on macOS, "Ctrl+Shift+Z" elsewhere: what a tooltip and a menu show.
+std::string shortcut_label(const Shortcut& shortcut, bool mac);
+
+// ---- Events in ---------------------------------------------------------------------------------------------------------
+
+enum class PointerButton : std::uint8_t { Primary, Secondary, Middle };
+
+enum class EventType : std::uint8_t {
+    PointerMove,
+    PointerDown,
+    PointerUp,
+    PointerLeave,   // the pointer left the window
+    PointerCancel,  // the system took the pointer away (a touch cancelled)
+    Wheel,
+    KeyDown,
+    KeyUp,
+    Text,               // typed characters
+    Composition,        // the input method's pre-edit string; an empty one ends it
+    CompositionCommit,  // the input method finished: the text is typed
+    WindowFocus,        // the window gained or lost the keyboard
+    SetValue,           // a value given to the node at a point (the registry's "set")
+};
+
+struct InputEvent {
+    EventType type = EventType::PointerMove;
+    double time = 0.0;          // seconds, from any origin, never going back
+    float x = 0.0f, y = 0.0f;   // pixels of the framebuffer
+    PointerButton button = PointerButton::Primary;
+    bool touch = false;         // a finger: there is no hover once it lifts, and dragging pans a scroll area
+    // Of a wheel: how far the view moves, positive to the right and DOWN (toward the end). With `precise` in logical
+    // units (a trackpad, fractions kept), else in notches of the wheel.
+    float dx = 0.0f, dy = 0.0f;
+    bool precise = false;
+    UiKey key = UiKey::None;
+    std::uint8_t modifiers = 0;  // mods:: bits held
+    bool repeat = false;
+    std::string text;                  // UTF-8
+    int caret = 0, selection = 0;      // of a composition, in code points
+    bool focused = true;               // of WindowFocus
+    Json value;                        // of SetValue
+
+    static InputEvent move(float x, float y, double time = 0.0);
+    static InputEvent down(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
+                           std::uint8_t modifiers = 0);
+    static InputEvent up(float x, float y, double time = 0.0, PointerButton button = PointerButton::Primary,
+                         std::uint8_t modifiers = 0);
+    static InputEvent leave(double time = 0.0);
+    static InputEvent wheel(float x, float y, float dx, float dy, bool precise = false, double time = 0.0,
+                            std::uint8_t modifiers = 0);
+    static InputEvent key_down(UiKey key, std::uint8_t modifiers = 0, double time = 0.0, bool repeat = false);
+    static InputEvent key_up(UiKey key, std::uint8_t modifiers = 0, double time = 0.0);
+    static InputEvent typed(std::string text, double time = 0.0);
+    static InputEvent composition(std::string text, int caret, int selection = 0, double time = 0.0);
+    static InputEvent commit(std::string text, double time = 0.0);
+    static InputEvent window_focus(bool focused, double time = 0.0);
+};
+
+// What became of an event.
+struct InputResult {
+    bool used = false;  // the interface took it: the host does nothing else with it
+    bool host = false;  // it is for another owner, the foreign node `owner` (the game view, a panel of another toolkit)
+    std::string owner;
+    std::string left;  // the foreign node the pointer has just left, so the host can tell it
+};
+
+// ---- What a node does, and what happened to it --------------------------------------------------------------------------
+
+// Whether Escape or a press outside closes a node (a popup, a menu, a dialog): the node gets `dismissed`.
+enum class Dismiss : std::uint8_t {
+    None,
+    Escape,   // Escape
+    Outside,  // Escape, or a press outside, which still does what it would
+    Swallow,  // Escape, or a press outside, which is used up (a menu)
+};
+// The arrows that move the focus among the focusable nodes inside a node, which Tab then takes as one stop.
+enum class FocusGroup : std::uint8_t { None, Horizontal, Vertical, Both };
+
+// What a node does with the pointer and the keyboard. A node with none of these lets the pointer through to what it is
+// inside of.
+struct Interaction {
+    bool click = false;    // hot, pressed, clicked, double clicked; Enter and Space press it
+    bool drag = false;     // a press that moves past the threshold drags
+    bool focus = false;    // the keyboard can be on it, in the order of the tree
+    bool text = false;     // takes typed text and the input method (and the focus)
+    bool arrows = false;   // takes the arrows, Home, End and the page keys itself (a slider)
+    bool tabs = false;     // takes Tab itself (an editor of several lines)
+    bool set = false;      // takes a value from the registry
+    bool context = false;  // has a context menu: the right button, Shift+F10, the menu key
+    bool foreign = false;  // another owner's rectangle: what happens inside it is the host's
+    bool hover = false;    // hot under the pointer (a tooltip) without doing anything
+    bool wheel = false;    // takes the wheel itself (a canvas that zooms)
+    bool motion = false;   // needs a build on every move of the pointer over it
+    bool passThrough = false;  // the pointer goes through it and all it holds (a tooltip)
+    bool live = false;  // its picture changes every frame (a running game view)
+    bool modal = false;    // keeps the pointer and the keyboard in while it is shown
+    bool shortcutScope = false;  // the shortcuts inside it work while the focus is inside it
+    Dismiss dismiss = Dismiss::None;
+    FocusGroup group = FocusGroup::None;
+    Shortcut shortcut;  // presses the node from the keyboard
+};
+
+// One key or piece of text that reached a node, in the order it arrived.
+struct FieldInput {
+    enum class Kind : std::uint8_t { Key, Text, Commit };
+    Kind kind = Kind::Key;
+    UiKey key = UiKey::None;
+    std::uint8_t modifiers = 0;
+    bool repeat = false;
+    std::string text;
+};
+
+// What happened to a node since the last build, and how it is now.
+struct Response {
+    bool hovered = false, pressed = false, focused = false;  // now
+    bool focusGained = false, focusLost = false;
+    int clicks = 0;  // times it was pressed: pointer, Enter, Space, its shortcut
+    bool doubleClicked = false;
+    bool context = false;    // its context menu was asked for
+    bool middle = false;     // the middle button (closing a tab)
+    bool dismissed = false;  // Escape or a press outside: stop declaring it
+    bool dragStarted = false, dragging = false, dragEnded = false, dragCancelled = false;
+    Vec2 dragTotal;          // logical units from where the press began
+    Vec2 dragDelta;          // logical units since the last build
+    Vec2 pointer;            // logical units from the node's top left, where it was on screen
+    Vec2 wheel;              // notches or logical units, as in the events, since the last build
+    bool preciseWheel = false;
+    double hoveredFor = 0.0;  // seconds the pointer has been over it
+    std::vector<FieldInput> input;
+    std::optional<Json> setValue;
+
+    bool clicked() const { return clicks > 0; }
+};
+
+// The pre-edit string of an input method, at the node that has the keyboard.
+struct Composition {
+    std::string text;
+    int caret = 0, selection = 0;  // code points
+};
+
+// What the host tells the platform's input method (fa::ime_tool_set_enabled and friends).
+struct TextInputState {
+    bool wanted = false;       // a text node has the keyboard
+    std::string id;            // that node
+    Rect caret;                // where its caret is, pixels of the framebuffer; empty until the node says
+    std::uint64_t cancels = 0;  // grows when a composition was ended from here: the host cancels it
+};
+
+// ---- Edits and events ---------------------------------------------------------------------------------------------------
+
+// The steps of one edit, so that a drag or the typing in a field is one step of the host's Undo.
+enum class EditPhase : std::uint8_t { Begin, Change, Commit, Cancel };
+std::string_view edit_phase_name(EditPhase phase);  // "begin", "change", "commit", "cancel"
+
+struct Edit {
+    std::string id;
+    EditPhase phase = EditPhase::Begin;
+    Json value;  // Begin: before the edit; Change and Commit: the value; Cancel: the value of Begin, to put back
+};
+
+// What a node of a tree that came from data did (docs/design/TOOLUI.md, "A tree from data").
+struct UiEvent {
+    std::string id;
+    // "press", "doubleClick", "middle", "context", "dismiss", "set", "begin", "change", "commit" or "cancel"
+    std::string event;
+    Json value;         // of "set" and of the steps of an edit, else null
+};
+// [{"id", "event", "value" (when it has one)}]
+Json events_json(const std::vector<UiEvent>& events);
+
+// ---- Settings and the frame loop ----------------------------------------------------------------------------------------
+
+struct InputSettings {
+#if defined(__APPLE__)
+    bool mac = true;  // "Mod" is Cmd, Ctrl+click is the context menu
+#else
+    bool mac = false;
+#endif
+    double doubleClickSeconds = 0.5;
+    float clickSlop = 4.0f;      // logical units a double click may move
+    float dragThreshold = 4.0f;  // logical units before a press becomes a drag
+    float wheelStep = 40.0f;     // logical units of one notch of the wheel
+    bool reduceMotion = false;   // no animations
+};
+
+// What a loop that draws on demand has to do (fa::FrameRequest: `draw` is work, `animate` animate, `wakeIn` wakeIn).
+struct FrameNeed {
+    bool build = false;    // describe the window again (and draw it)
+    bool draw = false;     // draw: true with build, and alone when only the caret blinks or a view is live
+    bool animate = false;  // something moves: the display's rate
+    double wakeIn = -1.0;  // seconds until the next frame is needed if nothing happens (< 0: none)
+};
+
+}  // namespace fa::toolui

@@ -1,11 +1,13 @@
 // The tree of a window of the tools' own interface (docs/design/TOOLUI.md). The code describes the whole window between
 // begin() and end(), every time it is rebuilt; what has to last (scroll offsets, what a field was holding) is kept by
-// the node's id, which no language changes. end() lays it out. No World, no GPU and no input: the input, the dirty
-// model and painting are built on the nodes this leaves (flags, rect, clip, layer and order).
+// the node's id, which no language changes. end() lays it out. Events go in through feed() and are routed on the nodes
+// of the last build; the code reads what happened to a node when it declares the window again. No World, no GPU and no
+// window: painting is built on the nodes this leaves (flags, rect, clip, layer and order).
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
@@ -18,6 +20,7 @@
 #include "fa/core/math.h"
 #include "fa/render/text_layout.h"
 #include "fa/toolui/draw_list.h"
+#include "fa/toolui/input.h"
 #include "fa/toolui/layout.h"
 #include "fa/toolui/text.h"
 #include "fa/toolui/theme.h"
@@ -100,6 +103,8 @@ struct NodeDesc {
     bool selected = false;
     Layout layout;
     std::optional<Overlay> overlay;
+    Interaction input;      // what it does with the pointer and the keyboard
+    bool fromData = false;  // what happens to it also comes out as Ui::take_events() (build_from_data sets it)
 };
 
 // A node of the last build, in the order of the declarations (a parent before its children).
@@ -114,10 +119,13 @@ struct Node {
     TextLook look;
     Layout layout;
     std::optional<Overlay> overlay;
+    Interaction input;  // passThrough is inherited from the ancestors
+    bool fromData = false;
 
     bool enabled = true;  // itself and every ancestor
     bool shown = true;    // not hidden, itself and every ancestor
     bool focused = false, hot = false, pressed = false, selected = false;
+    bool focusVisible = false;  // focused, and by the keyboard: draw the ring
 
     // Pixels of the framebuffer, whole numbers. A node outside its clip is still laid out.
     Rect rect;
@@ -147,6 +155,7 @@ struct Node {
 };
 
 struct LayoutScratch;  // layout.cpp
+struct InputState;     // input_state.h
 
 // The tree of one window. One thread.
 class Ui {
@@ -222,12 +231,64 @@ public:
     Vec2 scroll_offset(std::string_view id) const;
 
     // Which node the keyboard is on, the pointer is over and is held: set by the input handling, read in the flags.
-    void set_focus(std::string_view id) { focus_ = id; }
+    // set_focus() moves the keyboard from code: the node may be declared later in the build in progress.
+    void set_focus(std::string_view id);
     void set_hot(std::string_view id) { hot_ = id; }
     void set_pressed(std::string_view id) { pressed_ = id; }
     const std::string& focus() const { return focus_; }
     const std::string& hot() const { return hot_; }
     const std::string& pressed() const { return pressed_; }
+
+    // ---- Input (input.cpp) ----------------------------------------------------------------------------------------------
+    // Routes one event on the nodes of the last build. Not between begin() and end().
+    InputResult feed(const InputEvent& event);
+    void set_input_settings(const InputSettings& settings);
+    const InputSettings& input_settings() const;
+    // What happened to a node since the last build (read it while declaring the window), and how it is now.
+    Response response(std::string_view id) const;
+    Response response(NodeIndex node) const;
+    // The id `key` would get if it were declared now: to read the response before declaring the node.
+    std::string child_id(std::string_view key) const;
+    // The foreign node that has the keyboard, "" while the interface has it: there is always exactly one owner.
+    std::string keyboard_owner() const;
+    // The node an event at that point of the framebuffer would act on; kNoNode: none.
+    NodeIndex target_at(float x, float y) const;
+    bool focus_visible() const;
+    TextInputState text_input() const;
+    // Of the node that has the keyboard: where its caret is, pixels of the framebuffer (the input method's window).
+    void set_caret_rect(const Rect& rect);
+    Composition composition() const;  // of the node that has the keyboard; empty when there is none
+    // Scrolls the areas around a node until it can be seen. False: no such node.
+    bool scroll_into_view(std::string_view id);
+
+    // ---- When to build and draw (frame.cpp) -------------------------------------------------------------------------------
+    // What the window shows has changed: build it again. Any thread; calls the wake-up callback.
+    void invalidate();
+    // Wakes the host's loop from its wait. Set it before another thread can call invalidate().
+    void set_wake(std::function<void()> wake);
+    // What to do now; the host does it. `now` in seconds, as of the events. A frame of another size or scale, or other
+    // strings, make a build necessary; a new theme needs invalidate().
+    FrameNeed next_frame(double now, const DrawSize& frame);
+    double now() const;  // the latest time given to next_frame() or in an event
+    // From the build: build again after this long.
+    void wake_in(double seconds);
+    // A value that moves to `target` in `seconds` (at most 1), kept by `id`; the first call gives `target`. With reduced
+    // motion it is always `target`.
+    float animate(std::string_view id, float target, double seconds);
+    bool caret_visible() const;  // the blink of the caret, as of now()
+
+    // ---- Edits and events (edits.cpp) -----------------------------------------------------------------------------------
+    // A widget reports the steps of an edit, so that the host makes one Undo step of them. begin() during an edit and
+    // change() or commit() without one do nothing; an edit whose node is no longer declared is committed.
+    void edit_begin(std::string_view id, const Json& before);
+    void edit_change(std::string_view id, const Json& value);
+    void edit_commit(std::string_view id, const Json& value);
+    void edit_cancel(std::string_view id);
+    void edit_set(std::string_view id, const Json& before, const Json& value);  // one step: begin and commit
+    bool editing(std::string_view id) const;
+    std::vector<Edit> take_edits();
+    // What the nodes of a tree from data did, in the order it happened.
+    std::vector<UiEvent> take_events();
 
     // Whether nothing else fits in this build (a limit was reached).
     bool full() const { return nodesFull_; }
@@ -244,6 +305,7 @@ private:
         std::uint64_t declared = 0, touched = 0;  // build numbers
         NodeIndex node = kNoNode;
         bool keep = false;
+        bool fromData = false, foreign = false;
         Rect lastRect;
         Vec2 scroll;  // logical
         std::vector<Slot> slots;
@@ -265,6 +327,33 @@ private:
     // An error node under the open node, with an id made from `key`.
     void place_error(std::string_view key, const std::string& message);
     void lay_out();  // layout.cpp
+    // input.cpp: around a build, and the pieces of the routing.
+    void begin_input();
+    void end_input();
+    void move_focus(const std::string& id, bool byKeyboard);
+    void move_hot(const std::string& id);
+    void pointer_event(const InputEvent& event, InputResult& out);
+    void wheel_event(const InputEvent& event, InputResult& out);
+    void key_event(const InputEvent& event, InputResult& out);
+    void text_event(const InputEvent& event, InputResult& out);
+    void set_event(const InputEvent& event, InputResult& out);
+    void release(bool cancelled);
+    void deliver(const InputEvent& event, FieldInput::Kind kind);
+    NodeIndex focused_node() const;
+    void end_composition();
+    void outside_press(NodeIndex hit, bool& swallowed);
+    NodeIndex group_of(NodeIndex node) const;
+    bool cycle_focus(bool back);
+    bool group_key(NodeIndex focused, UiKey key);
+    bool run_shortcut(const InputEvent& event, NodeIndex focused);
+    bool dismiss_top();
+    NodeIndex top_at(Vec2 point) const;
+    NodeIndex target_of(NodeIndex hit) const;
+    NodeIndex top_modal() const;
+    bool allowed(NodeIndex node, NodeIndex modal) const;
+    bool can_focus(NodeIndex node, NodeIndex modal) const;
+    bool scroll_by(NodeIndex area, Vec2& logical);  // what it takes is set to 0
+    void note(const Node& node, const char* event, const Json& value = nullptr);
 
     std::string window_;
     const Strings& strings_;
@@ -290,6 +379,7 @@ private:
     std::uint64_t build_ = 0;
     int forgetAfter_ = 8;
     std::string focus_, hot_, pressed_;
+    std::shared_ptr<InputState> io_;
 };
 
 }  // namespace fa::toolui
