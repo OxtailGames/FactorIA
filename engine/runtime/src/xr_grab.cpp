@@ -255,7 +255,8 @@ bool may_take(const World& world, Entity grabber, Entity thing) {
 }
 
 // The thing is this hand's: everything that taking it changes. False = it can no longer be had.
-bool commit(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& hand) {
+// `waited`: the answer came later, so it is held by the point the hand closed on, not by where the hand is now.
+bool commit(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& hand, bool waited) {
     World& world = frame.ctx.world;
     const Entity thing = g.held;
     const bool byRay = (flags(m) & kFar) != 0;
@@ -308,7 +309,7 @@ bool commit(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& h
             g.heldRotation = inverse.to_euler_deg();
             g.heldPosition = -inverse.rotate(point * size);
         } else {
-            as_held(world, g, hand, thing);
+            if (!waited) as_held(world, g, hand, thing);
             if (byRay && g.farGrab == XrFarGrab::Pull) {
                 const Collider3D* c = std::as_const(world).get<Collider3D>(thing);
                 g.heldPosition = -Quat::from_euler_deg(g.heldRotation).rotate(c ? c->offset * size : Vec3{});
@@ -331,9 +332,10 @@ bool take(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& han
     g.held = thing;
     set_flag(m, kAsking, answer == XrOwnership::Answer::Asked);
     set_flag(m, kFar, byRay);
+    if (answer == XrOwnership::Answer::Asked) as_held(world, g, hand, thing);
     store(g, m);
     // Until the answer is here the hand only shows it: commit() is what changes the world.
-    return answer == XrOwnership::Answer::Asked || commit(frame, grabber, g, m, hand);
+    return answer == XrOwnership::Answer::Asked || commit(frame, grabber, g, m, hand, false);
 }
 
 Quat from_to(Vec3 a, Vec3 b) {
@@ -398,7 +400,7 @@ void hold(Frame& frame, Entity grabber, XRGrabber& g, Memory& m, const Hand& han
         const XrOwnership::Answer answer =
             frame.ctx.ownership ? frame.ctx.ownership->request(world, thing) : XrOwnership::Answer::Mine;
         if (answer == XrOwnership::Answer::Refused) release(frame, grabber, g, m, false);
-        if (answer != XrOwnership::Answer::Mine || !commit(frame, grabber, g, m, hand)) return;
+        if (answer != XrOwnership::Answer::Mine || !commit(frame, grabber, g, m, hand, true)) return;
     }
     if (!is_mechanism(world, thing) && !climbs(world, thing))
         frame.ignored.emplace_back(body_of(world, grabber), thing);

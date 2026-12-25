@@ -50,11 +50,13 @@ struct Room {
     Engine engine;
 
     explicit Room(const std::string& entities, const std::string& player = kPlayer,
-                  const std::vector<std::pair<std::string, std::string>>& scripts = {}, bool headset = true) {
+                  const std::vector<std::pair<std::string, std::string>>& scripts = {}, bool headset = true,
+                  const std::string& settings = "") {
         stdfs::create_directories(dir / "scripts");
         for (const auto& [name, text] : scripts) put("scripts/" + name, text);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.hands",
-              "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
+              "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60})" +
+                                 settings + "}");
         put("main.scene.json",
             R"({"format":"factoria.scene/1","entities":[)" + player + (entities.empty() ? "" : "," + entities) + "]}");
         EngineConfig c;

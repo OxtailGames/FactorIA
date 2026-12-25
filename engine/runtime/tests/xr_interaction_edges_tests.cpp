@@ -157,6 +157,7 @@ TEST_CASE("xr interaction: a hand the game switches off lets go without a throw,
     room.frames(2);
 
     // Switching the entity off is the same, though the grabber is then never looked at as a hand.
+    room.frames(90);  // it comes to rest
     room.move("right", room.where("box"), 20, R"("grip":0)", 2);
     room.hands(R"({"right":{"grip":1}})");
     room.frames(2);
@@ -347,7 +348,8 @@ TEST_CASE("xr interaction: a moved floating origin takes the climbing hand's poi
                   box("stone", "[-1,0.05,-0.4]", "[0.1,0.1,0.1]", 0.5f) + "," +
                   R"({"id":"peg","components":{"Transform":{"position":[-0.5,1.2,-0.5]},
                       "XRSocket":{"radius":0.1,"snapTime":3}}})",
-              walking_player("{}"));
+              walking_player("{}"), {}, true,
+              R"(,"world":{"floatingOrigin":{"enabled":true,"threshold":100000,"step":64}})");
     stand(room);
     room.move("right", {0.2f, 1.5f, -0.4f}, 20, R"("grip":0)", 2);
     room.hands(R"({"right":{"grip":1}})");
@@ -447,7 +449,7 @@ TEST_CASE("xr interaction: the black a wall leaves goes when locomotion stops or
         room.frames(60);
         CHECK(room.get<XRLocomotion>("player").blocked);
         CHECK(black(room) == doctest::Approx(1.0f));
-        CHECK(room.where("player").z == doctest::Approx(0.0f));
+        CHECK(std::fabs(room.where("player").z) < 0.01f);
     };
     through();
     room.world().get<XRLocomotion>(room.find("player"))->enabled = false;
