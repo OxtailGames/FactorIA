@@ -159,6 +159,7 @@ void handshake_as_match_host(Game& game, Transport& from, PeerId client, bool sp
     welcome.flag(true);
     welcome.str(engine_version());
     welcome.bits(project_data_hash(), 64);
+    welcome.varuint(0);  // the server's peer number
     send(game, from, client, welcome.data());
     BitWriter start;
     start.u8(24);

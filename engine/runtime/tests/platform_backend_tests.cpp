@@ -143,8 +143,8 @@ int v1_init(const FaPluginApi* api) {
     return api->add_function(api, &f);
 }
 
-// Version 7: a backend with the platform's lobbies. It refuses every request, which is enough to see a message go out
-// and its answer come back.
+// Version 7: a backend with the platform's lobbies. It greets and refuses everything else, which is enough to see a
+// message go out and its answer come back.
 const FaPluginApi* g_lobbies = nullptr;
 std::vector<std::string> g_lobbyOps;
 
@@ -152,10 +152,12 @@ void lobby_request(FaRequest* req, const char* method, const char* args, void*) 
     CHECK(std::string(method) == "lobby.send");
     const Json message = parse_json(args, "lobby.send").value().at("message");
     g_lobbyOps.push_back(message.value("op", std::string()));
-    const Json answer = {{"op", "error"},
-                         {"rid", message.value("rid", 0)},
-                         {"code", "notFound"},
-                         {"message", "the plugin's store has no lobby like that"}};
+    Json answer = {{"op", "ok"}, {"rid", message.value("rid", 0)}};
+    if (g_lobbyOps.back() != "hello") {
+        answer["op"] = "error";
+        answer["code"] = "notFound";
+        answer["message"] = "the plugin's store has no lobby like that";
+    }
     g_lobbies->emit(g_lobbies, "lobby", answer.dump().c_str());
     g_lobbies->resolve(req, "null");
 }
@@ -350,7 +352,7 @@ TEST_CASE("platform backend: a plugin with lobbies carries net.lobby's messages 
     register_test_plugins();
     StoreGame game(R"({"plobbies": {"path": "native/plobbies"}})", "{}");
     EngineConfig config = game.cfg();
-    config.platformBackend = "lobbystore";
+    config.platformBackend = "plobbies";  // the plugin's name
     Engine engine;
     std::string err;
     REQUIRE_MESSAGE(engine.init(config, nullptr, &err), err);

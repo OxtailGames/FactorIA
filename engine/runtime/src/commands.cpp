@@ -2624,6 +2624,7 @@ void register_builtin_commands(Engine& engine, Engine::Impl& I) {
             {"net.lobby.set_ready", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.lobby.kick", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.lobby.chat", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
+            {"net.lobby.invite", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.lobby.start", CapabilitySet{Capability::Read, Capability::State, Capability::Network}},
             {"net.lobby.info", capability_sets::reads()},
             {"net.info", capability_sets::reads()},

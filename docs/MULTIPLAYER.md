@@ -554,7 +554,7 @@ keep it in components, or rebuild it in `netHost`), reliable calls waiting for a
 `"known"`, what was outside the new host's interest. The new host stops predicting its own characters. A LAN
 advertisement is not carried over.
 
-**The way to it.** Through a [relay](NETWORKING_REALTIME.md#through-a-relay) the room and its code stay: the relay gives
+**The way to it.** Through a [relay](NETWORKING_REALTIME.md#a-relay) the room and its code stay: the relay gives
 the room only to a player the host named, about 8 s after the host is gone (at once when it left), and new players join
 by the same code. Players that had reached a server with a room by its address are dropped. With direct connections the
 next host listens on the port the old one used, at the address the old server saw it at: that works on a LAN or with
