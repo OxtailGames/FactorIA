@@ -276,7 +276,7 @@ WidgetResult scroll_area_begin(Ui& ui, std::string_view key, const ScrollAreaPro
     desc.layout.scroll = props.axis;
     desc.layout.gap = Space::X4;
     desc.layout.paddingX = Space::X8;  // the bar is drawn over the right edge
-    desc.layout.grow = 1.0f;
+    desc.layout.grow = props.layout.height == kAuto ? 1.0f : 0.0f;  // what is left, unless given a height
     if (props.focusable) {
         desc.input.focus = desc.input.arrows = desc.input.click = true;
         desc.decor.ring = true;
@@ -359,7 +359,7 @@ SplitterFrame splitter_begin(Ui& ui, std::string_view key, const SplitterProps& 
     NodeDesc root;
     root.kind = "splitter";
     root.layout.direction = props.direction;
-    root.layout.grow = 1.0f;
+    root.layout.grow = props.layout.height == kAuto ? 1.0f : 0.0f;
     widget::apply_common(root, props);
     out.node = ui.open(key, root);
 

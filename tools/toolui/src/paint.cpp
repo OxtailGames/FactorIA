@@ -1,0 +1,327 @@
+// How the nodes are drawn (fa/toolui/paint.h). Every colour and size is a role or a step of the theme.
+#include "fa/toolui/paint.h"
+
+#include <algorithm>
+#include <cmath>
+#include <string>
+
+#include "fa/render/text_layout.h"
+
+namespace fa::toolui {
+
+namespace {
+
+constexpr float kScrollInset = 2.0f;  // logical: the bar's thumb inside its track
+
+struct Painter {
+    const Ui& ui;
+    DrawList& list;
+    IconAtlas& icons;
+    render::UiGlyphAtlas& glyphs;
+    std::vector<render::UiGlyphQuad>& scratch;
+    const Theme& theme;
+    std::span<const Node> nodes;
+    float scale;
+
+    Color color(ColorRole role) const { return theme.color(role); }
+    float pixels(float logical) const { return float(px(logical, scale)); }
+    Radii radii(Radius step) const { return Radii(pixels(theme.radius(step))); }
+    float line() const { return std::max(1.0f, theme.lineWidth); }
+
+    // The node whose state a part shows: itself or the nearest one around it that is pressed, typed in or focused.
+    const Node& owner(const Node& node) const {
+        for (const Node* n = &node;; n = &nodes[n->parent]) {
+            if (n->input.click || n->input.drag || n->input.focus || n->input.text || n->input.arrows) return *n;
+            if (n->parent == kNoNode) return node;
+        }
+    }
+
+    bool hidden(const Node& node) const {
+        for (const Node* n = &node;; n = &nodes[n->parent]) {
+            if (n->decor.skin == Skin::Ghost) return true;
+            if (n->parent == kNoNode) return false;
+        }
+    }
+
+    static Rect centred(const Rect& in, float width, float height) {
+        return {in.x + std::floor((in.w - width) * 0.5f), in.y + std::floor((in.h - height) * 0.5f), width, height};
+    }
+
+    // ---- Shapes -----------------------------------------------------------------------------------------------------
+
+    void button(const Node& node, const Node& own) {
+        const Radii r = radii(Radius::Medium);
+        const bool on = node.decor.skin == Skin::Toggle && own.selected;
+        if (node.decor.skin == Skin::Primary) {
+            if (!own.enabled) {
+                list.rounded_rect(node.rect, r, color(ColorRole::Raised));
+                return;
+            }
+            const float mix = own.pressed ? 0.24f : own.hot ? 0.12f : 0.0f;
+            list.rounded_rect(node.rect, r, lerp(color(ColorRole::Play), color(ColorRole::Text), mix));
+            return;
+        }
+        if (on && own.enabled) {
+            const float mix = own.pressed ? 0.2f : own.hot ? 0.1f : 0.0f;
+            list.rounded_rect(node.rect, r, lerp(color(ColorRole::Selected), color(ColorRole::OnSelected), mix));
+            return;
+        }
+        ColorRole fill = ColorRole::Raised;
+        if (own.enabled && own.pressed)
+            fill = ColorRole::Pressed;
+        else if (own.enabled && own.hot)
+            fill = ColorRole::Hover;
+        else if (on)
+            fill = ColorRole::Pressed;
+        list.rounded_rect(node.rect, r, color(fill));
+        // A light surface and a raised one are nearly the same: a thin line keeps the button's shape.
+        if (!theme.dark) list.border(node.rect, r, color(ColorRole::Line), line());
+    }
+
+    void field(const Node& node, const Node& own) {
+        const Radii r = radii(Radius::Small);
+        list.rounded_rect(node.rect, r, color(ColorRole::Sunken));
+        ColorRole edge = ColorRole::Line;
+        float width = line();
+        if (node.decor.error) {
+            edge = ColorRole::Danger;
+        } else if (own.enabled && own.focused) {
+            edge = ColorRole::Focus;
+        } else if (own.enabled && own.hot) {
+            edge = ColorRole::LineStrong;
+        }
+        if (own.focused && own.focusVisible) width = pixels(theme.focusWidth);
+        list.border(node.rect, r, color(edge), width);
+    }
+
+    // The box of a checkbox, the circle of a radio and the track of a switch.
+    void mark(const Node& node, const Node& own) {
+        const Skin skin = node.decor.skin;
+        const bool mixed = own.value.is_string();
+        const bool on = own.selected || mixed || (own.value.is_boolean() && own.value.get<bool>());
+        const float height = pixels(theme.size(Size::Box));
+        const float width = skin == Skin::Switch ? pixels(theme.size(Size::Switch)) : height;
+        const Rect box = centred(node.rect, width, height);
+        const Radii r = skin == Skin::Check ? radii(Radius::Small) : Radii(height * 0.5f);
+        ColorRole ink = ColorRole::OnSelected;
+        if (on && own.enabled) {
+            list.rounded_rect(box, r, color(ColorRole::Selected));
+        } else {
+            list.rounded_rect(box, r, color(on ? ColorRole::Pressed : ColorRole::Sunken));
+            const ColorRole edge = !own.enabled ? ColorRole::Line
+                                   : own.hot    ? ColorRole::TextDim
+                                                : ColorRole::LineStrong;
+            list.border(box, r, color(edge), line());
+            ink = ColorRole::TextOff;
+        }
+        if (skin == Skin::Check) {
+            if (mixed) {
+                const float thick = pixels(2.0f);
+                list.rect(centred(box, box.w - 2.0f * pixels(3.0f), thick), color(ink));
+            } else if (on) {
+                const float size = box.h - 2.0f * pixels(1.0f);
+                icons.draw(list, Icon::Check, centred(box, size, size), int(size), color(ink));
+            }
+        } else if (skin == Skin::Radio) {
+            if (on) list.circle({box.x + box.w * 0.5f, box.y + box.h * 0.5f}, pixels(3.0f), color(ink));
+        } else {
+            const float radius = box.h * 0.5f - pixels(3.0f);
+            const float x = on ? box.x + box.w - box.h * 0.5f : box.x + box.h * 0.5f;
+            const ColorRole knob = !own.enabled ? ColorRole::TextOff : on ? ColorRole::OnSelected : ColorRole::TextDim;
+            list.circle({x, box.y + box.h * 0.5f}, radius, color(knob));
+        }
+    }
+
+    // A line down or across the middle of the strip that is dragged.
+    void grip(const Node& node, const Node& own) {
+        const bool held = own.enabled && (own.hot || own.pressed);
+        const bool focused = own.focused && own.focusVisible;
+        if (node.decor.skin == Skin::Grip && !held && !focused) return;
+        const float width = focused ? pixels(theme.focusWidth) : line();
+        const Color ink = color(focused ? ColorRole::Focus : held ? ColorRole::LineStrong : ColorRole::Line);
+        if (node.rect.h >= node.rect.w)
+            list.rect(centred(node.rect, width, node.rect.h), ink);
+        else
+            list.rect(centred(node.rect, node.rect.w, width), ink);
+    }
+
+    void shape(const Node& node, const Node& own) {
+        switch (node.decor.skin) {
+            case Skin::Panel: list.rect(node.rect, color(ColorRole::Surface)); break;
+            case Skin::Button:
+            case Skin::Primary:
+            case Skin::Danger:
+            case Skin::Toggle: button(node, own); break;
+            case Skin::Field: field(node, own); break;
+            case Skin::Check:
+            case Skin::Radio:
+            case Skin::Switch: mark(node, own); break;
+            case Skin::Segments: list.rounded_rect(node.rect, radii(Radius::Medium), color(ColorRole::Sunken)); break;
+            case Skin::Segment:
+                if (own.selected)
+                    list.rounded_rect(node.rect, radii(Radius::Small),
+                                      color(own.enabled ? ColorRole::Selected : ColorRole::Pressed));
+                else if (own.enabled && own.hot)
+                    list.rounded_rect(node.rect, radii(Radius::Small), color(ColorRole::Hover));
+                break;
+            case Skin::Separator: list.rect(node.rect, color(ColorRole::Line)); break;
+            case Skin::Splitter:
+            case Skin::Grip: grip(node, own); break;
+            case Skin::Mark:
+                list.circle({node.rect.x + node.rect.w * 0.5f, node.rect.y + node.rect.h * 0.5f}, node.rect.w * 0.5f,
+                            color(ColorRole::TextDim));
+                break;
+            case Skin::Header:
+            case Skin::Quiet:
+                if (own.enabled && (own.hot || own.pressed))
+                    list.rounded_rect(node.rect, radii(Radius::Small),
+                                      color(own.pressed ? ColorRole::Pressed : ColorRole::Hover));
+                break;
+            case Skin::Plain:
+            case Skin::Link:
+            case Skin::Ghost: break;
+        }
+    }
+
+    // ---- What is in it ----------------------------------------------------------------------------------------------
+
+    ColorRole ink(const Node& node, const Node& own) const {
+        if (!own.enabled || !node.enabled) return ColorRole::TextOff;
+        switch (own.decor.skin) {
+            case Skin::Primary: return ColorRole::OnPlay;
+            case Skin::Danger: return ColorRole::Danger;
+            case Skin::Toggle:
+            case Skin::Segment:
+                if (own.selected) return ColorRole::OnSelected;
+                break;
+            default: break;
+        }
+        return node.decor.ink;
+    }
+
+    void text(const Node& node, const Node& own) {
+        if (!node.textLayout) return;
+        const Decor& decor = node.decor;
+        const Vec2 at = text_origin(node, theme, scale);
+        const Color drawn = color(ink(node, own));
+        // A text with a caret slides inside its box: what leaves it is not drawn.
+        const bool clipped = node.textShift > 0.0f || decor.caret >= 0;
+        if (clipped) list.push_clip(node.rect);
+
+        std::vector<render::UiColorSpan> spans;
+        if (decor.selectTo > decor.selectFrom) {
+            for (Rect r : node.textLayout->selection(std::size_t(decor.selectFrom), std::size_t(decor.selectTo))) {
+                r.x += at.x;
+                r.y += at.y;
+                list.rect(r, color(ColorRole::Selected));
+            }
+            spans.push_back({std::size_t(decor.selectFrom), std::size_t(decor.selectTo),
+                             color(ColorRole::OnSelected).to_rgba8()});
+        }
+        scratch.clear();
+        glyphs.add(*node.textLayout, at.x, at.y, drawn.to_rgba8(), scratch, spans.empty() ? nullptr : &spans);
+        list.glyphs(std::span<const render::UiGlyphQuad>(scratch), [&](int page) { return glyphs.view(page); });
+
+        const float height = std::ceil(node.textLayout->height());
+        if (decor.skin == Skin::Link)
+            list.rect({at.x, at.y + height - line(), std::ceil(node.textLayout->width()), line()}, drawn);
+        if (decor.composeTo > decor.composeFrom) {
+            for (const Rect& r :
+                 node.textLayout->selection(std::size_t(decor.composeFrom), std::size_t(decor.composeTo)))
+                list.rect({at.x + r.x, at.y + r.y + r.h - line(), r.w, line()}, drawn);
+        }
+        if (decor.caret >= 0 && own.enabled && ui.caret_visible()) {
+            const render::UiCaret caret = node.textLayout->caret(std::size_t(decor.caret));
+            list.rect({std::floor(at.x + caret.x), at.y + caret.y, std::max(1.0f, std::floor(scale)), caret.height},
+                      color(ColorRole::Text));
+        }
+        if (clipped) list.pop_clip();
+    }
+
+    // The ring of the widget a part belongs to, drawn while the keyboard is on it.
+    void ring(const Node& node, const Node& own) {
+        if (!node.decor.ring || !own.focused || !own.focusVisible) return;
+        const Skin skin = node.decor.skin;
+        if (skin == Skin::Field || skin == Skin::Grip || skin == Skin::Splitter) return;  // their line shows it
+        const float width = pixels(theme.focusWidth);
+        Radius step = Radius::Small;
+        if (skin == Skin::Button || skin == Skin::Primary || skin == Skin::Danger || skin == Skin::Toggle)
+            step = Radius::Medium;
+        float radius = pixels(theme.radius(step));
+        if (skin == Skin::Radio || skin == Skin::Switch) radius = pixels(theme.size(Size::Box)) * 0.5f;
+        Rect box = node.rect;
+        if (skin == Skin::Check || skin == Skin::Radio || skin == Skin::Switch)
+            box = centred(node.rect, node.rect.w, pixels(theme.size(Size::Box)));
+        if (node.layout.scroll != ScrollAxis::None) {  // inside: the window may end where it does
+            list.border(box, Radii(radius), color(ColorRole::Focus), width);
+            return;
+        }
+        const Rect around{box.x - width, box.y - width, box.w + 2.0f * width, box.h + 2.0f * width};
+        const Rect clip{node.clip.x - width, node.clip.y - width, node.clip.w + 2.0f * width,
+                        node.clip.h + 2.0f * width};
+        list.pop_clip();
+        list.push_clip(clip);
+        list.border(around, Radii(radius + width), color(ColorRole::Focus), width);
+    }
+
+    void scroll_bars(const Node& node) {
+        list.push_clip(node.clip);
+        for (const bool vertical : {true, false}) {
+            Rect thumb = scroll_thumb(node, theme, scale, vertical);
+            if (thumb.w <= 0.0f || thumb.h <= 0.0f) continue;
+            const float inset = pixels(kScrollInset);
+            thumb = {thumb.x + inset, thumb.y + inset, std::max(1.0f, thumb.w - 2.0f * inset),
+                     std::max(1.0f, thumb.h - 2.0f * inset)};
+            list.rounded_rect(thumb, Radii(std::min(thumb.w, thumb.h) * 0.5f), color(ColorRole::LineStrong));
+        }
+        list.pop_clip();
+    }
+
+    void node(const Node& n) {
+        const Node& own = owner(n);
+        list.push_clip(n.clip);
+        shape(n, own);
+        if (n.decor.icon) {
+            const float size = pixels(theme.iconSize);
+            icons.draw(list, *n.decor.icon, centred(n.rect, size, size), int(size), color(ink(n, own)));
+        }
+        text(n, own);
+        ring(n, own);
+        list.pop_clip();
+    }
+};
+
+}  // namespace
+
+void paint(const Ui& ui, DrawList& list, IconAtlas& icons, render::UiGlyphAtlas& glyphs,
+           std::vector<render::UiGlyphQuad>& scratch) {
+    Painter painter{ui, list, icons, glyphs, scratch, ui.theme(), ui.nodes(), ui.scale()};
+    const std::span<const Node> nodes = ui.nodes();
+    // The bars of a scroll area are drawn over what it holds: once the order has left it.
+    std::vector<NodeIndex> scrolling;
+    const auto inside = [&](NodeIndex node, NodeIndex of) {
+        if (nodes[node].layer != nodes[of].layer) return false;
+        while (node != kNoNode && node != of) node = nodes[node].parent;
+        return node == of;
+    };
+    const auto close = [&](NodeIndex next) {
+        while (!scrolling.empty() && (next == kNoNode || !inside(next, scrolling.back()))) {
+            const Node& area = nodes[scrolling.back()];
+            list.set_layer(area.layer == 0 ? Layer::Content : Layer::Overlay);
+            painter.scroll_bars(area);
+            scrolling.pop_back();
+        }
+    };
+    for (const NodeIndex index : ui.paint_order()) {
+        const Node& node = nodes[index];
+        close(index);
+        if (painter.hidden(node)) continue;
+        list.set_layer(node.layer == 0 ? Layer::Content : Layer::Overlay);
+        painter.node(node);
+        if (node.layout.scroll != ScrollAxis::None) scrolling.push_back(index);
+    }
+    close(kNoNode);
+    list.set_layer(Layer::Content);
+}
+
+}  // namespace fa::toolui
