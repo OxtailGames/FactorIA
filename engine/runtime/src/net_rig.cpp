@@ -24,6 +24,12 @@ constexpr float kRootTwo = 1.41421356f;
 constexpr int kRigTurnSteps = 1023;  // each way of zero, in 11 bits
 constexpr std::uint32_t kRigPartsMask = (1u << kXrRigRoles) - 1;
 
+// The steps between two messages about a rig: its Networked.rate (20 a second when unset).
+std::uint64_t steps_between(int tickRate, float rate) {
+    const double steps = std::ceil(tickRate / static_cast<double>(rate > 0 ? rate : 20.0f) - 1e-6);
+    return static_cast<std::uint64_t>(std::clamp(steps, 1.0, 600.0));
+}
+
 bool same_vec(const Vec3& a, const Vec3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
 
 double between(const DVec3& a, const DVec3& b) {
@@ -246,6 +252,7 @@ void NetRig::before_step() {
             rig.fresh = false;
             if (!rig.off) xrkit::set_world_pose(world, rig.e, world.to_local(rig.at), rig.rotation);
             xr_write_rig(world, rig.e, rig.parts);
+            rig.news = true;
         }
         rig.written = *read.get<Transform>(rig.e);
         const bool remote = !rig.off;  // the physics here follows the player
@@ -290,7 +297,12 @@ void NetRig::send() {
                     peer->second.stuck = true;
             }
         }
-        if (rig.parts.present != 0) tell(netId, rig.peer, rig.parts);
+        // As its player says them, and once a second to whoever missed it.
+        if (rig.parts.present != 0 && (rig.news || s_.tick - rig.told >= static_cast<std::uint64_t>(s_.tick_rate()))) {
+            rig.news = false;
+            rig.told = s_.tick;
+            tell(netId, rig.peer, rig.parts);
+        }
     }
     // The server's own player: what the headset here says.
     const Entity origin = xr_active_origin(world);
@@ -298,8 +310,9 @@ void NetRig::send() {
     if (!n || n->netId == 0 || n->owner != static_cast<std::int32_t>(s_.server->self)) return;
     const xr::Tracking& tracking = s_.game.input.xr_tracking();
     const bool on = tracking.state != xr::SessionState::Off;
-    if (!on && !hostShown_) return;
+    if ((!on && !hostShown_) || s_.tick < hostDue_) return;
     hostShown_ = true;
+    hostDue_ = s_.tick + steps_between(s_.tick_rate(), n->rate);
     XrRigPose parts = xr_read_rig(world, origin);
     if (!on || !tracking.head.orientationValid) parts.known &= static_cast<std::uint16_t>(~1u);
     tell(n->netId, s_.server->self, parts);
@@ -376,8 +389,7 @@ void NetRig::after_step() {
         --wait_;
         return;
     }
-    const double steps = std::ceil(s_.tick_rate() / static_cast<double>(rate > 0 ? rate : 20.0f) - 1e-6);
-    wait_ = static_cast<int>(std::clamp(steps, 1.0, 600.0)) - 1;
+    wait_ = static_cast<int>(steps_between(s_.tick_rate(), rate)) - 1;
     XrRigPose parts = xr_read_rig(world, origin);
     if (!tracking.head.orientationValid) parts.known &= static_cast<std::uint16_t>(~1u);
     BitWriter out;
@@ -456,6 +468,7 @@ void NetRig::reset() {
     rigs_.clear();
     warned_.clear();
     hostShown_ = false;
+    hostDue_ = 0;
     netId_ = 0;
     epoch_ = 0;
     wait_ = 0;

@@ -56,7 +56,9 @@ private:
         XrRigPose parts;
         bool fresh = false;  // `at`, `rotation` and `parts` are to be written
         bool placeDue = false;
-        bool off = false;  // the owner's headset is off
+        bool off = false;        // the owner's headset is off
+        bool news = false;       // `parts` the others have not been told
+        std::uint64_t told = 0;  // the tick they last were
     };
     struct Sample {
         double tick = 0;
@@ -77,6 +79,7 @@ private:
     std::uint64_t epochs_ = 0;
     std::set<std::uint32_t> warned_;  // peers told once that a pose of theirs was refused
     bool hostShown_ = false;          // the server's own player has been told about
+    std::uint64_t hostDue_ = 0;       // the tick it is told about again
     // A client.
     std::uint32_t netId_ = 0;  // the rig this machine says; 0: none
     std::uint64_t epoch_ = 0;  // 0: the server has not said where it is yet

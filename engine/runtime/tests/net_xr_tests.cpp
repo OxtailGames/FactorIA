@@ -52,6 +52,32 @@ std::string rig_of(const std::string& name, bool traced = false, bool shared = f
         shared ? R"(,"Networked":{"relevance":"always"})" : "");
 }
 
+// A player's rig as a game's server spawns one, and the script that does (docs/XR_INTERACTION.md).
+const char* kVrPlayer = R"({"format":"factoria.prefab/1","entity":{"name":"VrPlayer","components":{
+  "Transform":{},"XROrigin":{},"XRLocomotion":{"move":"smooth","turn":"none","fade":0},
+  "CharacterController3D":{"radius":0.2,"height":1.7,"center":[0,0.85,0]},"Networked":{"relevance":"always"}},
+  "children":[
+    {"name":"Head","components":{"Transform":{},"Camera":{"projection":"perspective"}}},
+    {"name":"Right","components":{"Transform":{},"XRTracked":{"track":"rightHand"},"XRGrabber":{}}},
+    {"name":"Left","components":{"Transform":{},"XRTracked":{"track":"leftHand"},"XRGrabber":{}}}]}})";
+const char* kRules = R"JS(
+import { Behaviour, game, net, world } from "factoria";
+export default class Rules extends Behaviour {
+  static runsOn = "server";
+  seated = new Set();
+  onStart() {
+    for (const peer of net.peers) this.seat(peer);
+    game.on("netJoined", ({ peer }) => this.seat(peer));
+    game.on("netLeft", ({ peer }) => this.seated.delete(peer));
+  }
+  seat(peer) {
+    if (peer === 0 || this.seated.has(peer)) return;
+    this.seated.add(peer);
+    net.setOwner(world.spawnPrefab("vr_player.prefab.json", { position: [3, 0, 0] }), peer);
+  }
+}
+)JS";
+
 // The head's place in the player's room, a number a step.
 const char* kTrace = R"JS(
 import { Behaviour, world } from "factoria";
@@ -116,6 +142,8 @@ struct Machines {
                       const std::string& more = "", bool shared = false) {
         put("trace.js", kTrace);
         put("freed.js", kFreed);
+        put("vr_player.prefab.json", kVrPlayer);
+        put("rules.js", kRules);
         put("factoria.json", R"({"format":"factoria.project/1","name":"Hands","id":"com.example.nethands",
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
         // Something of the guest's that is predicted, for the server to correct.
@@ -851,6 +879,42 @@ TEST_CASE("net xr: a pose the server cannot take is put back, unless the host se
         CHECK(apart(server.where("guest"), expected) < 0.02f);
         CHECK(apart(client.where("guest"), expected) < 0.02f);
     }
+}
+
+TEST_CASE("net xr: a rig a server spawns for each player, as the docs set it up") {
+    Machines game(R"({})", false, false, R"(,{"id":"rules","components":{"Script":{"path":"rules.js"}}},
+        {"id":"floor","components":{"Transform":{"position":[0,-0.5,0]},"Collider3D":{"size":[60,1,60]}}})");
+    Node& server = *game.server;
+    Node& client = *game.client;
+    auto [a, b] = make_memory_pair();
+    REQUIRE(server.net->host(std::move(a), {}));
+    REQUIRE(client.net->join(std::move(b)));
+    const auto spawned = [](Node& node) {
+        for (const Entity e : node.world().entities_with<XROrigin>()) {
+            const std::string id = node.world().id_of(e);
+            if (id != "host" && id != "guest") return e;
+        }
+        return kNullEntity;
+    };
+    REQUIRE(game.until([&] { return spawned(client) != kNullEntity && client.net->joined(); }));
+    client.call("xr.simulate", Json::parse(R"({"hands":{"right":{"position":[0.3,1.2,-0.4]}}})"));
+    stick(client, 1);
+    game.step(60);
+    stick(client, 0);
+    game.step(30);
+    const auto hand = [&](Node& node) {
+        const Entity origin = spawned(node);
+        for (const Entity child : node.world().children(origin))
+            if (const XRTracked* t = node.world().get<XRTracked>(child); t && t->track == XrTrack::RightHand)
+                return node.world().world_position(child) - node.world().world_position(origin);
+        return Vec3{};
+    };
+    const Vec3 origin = client.world().world_position(spawned(client));
+    CHECK(origin.x == doctest::Approx(3).epsilon(0.01));
+    const Vec3 there = server.world().world_position(spawned(server));
+    CHECK(origin.z < -0.5f);
+    CHECK(apart(there, origin) < 0.02f);
+    CHECK(apart(hand(server), {0.3f, 1.2f, -0.4f}) < 0.02f);
 }
 
 TEST_CASE("net xr: a hand with a Networked of its own stays with its rig's player") {
