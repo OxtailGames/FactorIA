@@ -24,11 +24,11 @@ Json parse_schema(const char* text) {
 double rounded(float value) { return std::round(static_cast<double>(value) * 1000.0) / 1000.0; }
 
 Json info_json(const xr::Info& info) {
-    Json out = Json::object({{"installed", info.installed},
-                             {"headset", info.headset},
-                             {"state", std::string(xr::to_string(info.state))},
-                             {"tested", info.source == "browser" ? "only with a fake browser"
-                                                                 : "only with the simulated runtime"}});
+    Json out = Json::object(
+        {{"installed", info.installed},
+         {"headset", info.headset},
+         {"state", std::string(xr::to_string(info.state))},
+         {"tested", info.source == "browser" ? "only with a fake browser" : "only with the simulated runtime"}});
     if (!info.source.empty()) out["source"] = info.source;
     if (!info.manifest.empty()) out["manifest"] = info.manifest;
     if (!info.library.empty()) out["library"] = info.library;

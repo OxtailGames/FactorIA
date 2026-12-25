@@ -95,9 +95,9 @@ WebAccessRules web_access_rules(const Json& projectRaw);
 
 // export.web.xr of factoria.json: how the web player asks the browser for a headset (docs/XR.md, "In the browser").
 struct WebXrRules {
-    bool augmented = false;   // "mode": "ar", an immersive-ar session
-    std::string buttonText;   // of the page's button; empty: "Enter VR" or "Enter AR"
-    std::string buttonKey;    // the locale key that translates it
+    bool augmented = false;  // "mode": "ar", an immersive-ar session
+    std::string buttonText;  // of the page's button; empty: "Enter VR" or "Enter AR"
+    std::string buttonKey;   // the locale key that translates it
     std::string buttonColor = "#ffffff";
     std::string buttonBackground = "#000000c0";
     bool buttonCentre = false;      // "position": "center"

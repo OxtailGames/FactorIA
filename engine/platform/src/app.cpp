@@ -68,7 +68,7 @@ struct AppState {
     bool focused = true;  // pads are not polled while the window is in the background
     bool vsync = true;    // as asked for: AppDesc::vsync, then app_set_vsync
 #if defined(FA_WEB_XR)
-    double lastFrameMs = 0.0;  // when the game last ran a frame (emscripten_get_now)
+    double lastFrameMs = 0.0;   // when the game last ran a frame (emscripten_get_now)
     double lastXrMs = -1.0e12;  // and when a headset's browser last gave one
     bool lastWasXr = false;
 #endif

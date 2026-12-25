@@ -145,14 +145,14 @@ struct SessionOptions {
     std::shared_ptr<PreparedRuntime> prepared;
     // Of a browser's headset (docs/XR.md, "In the browser"); a native session reads none of it.
     struct Page {
-        bool augmented = false;                   // "immersive-ar" instead of "immersive-vr"
-        std::string buttonText = "Enter VR";      // of the page's button, already translated
-        std::string buttonColor = "#ffffff";      // its text, a CSS colour
+        bool augmented = false;                      // "immersive-ar" instead of "immersive-vr"
+        std::string buttonText = "Enter VR";         // of the page's button, already translated
+        std::string buttonColor = "#ffffff";         // its text, a CSS colour
         std::string buttonBackground = "#000000c0";  // behind it, a CSS colour
-        bool buttonCentre = false;                // in the middle of the page instead of at the bottom
-        float framebufferScale = 1.0f;            // XRWebGLLayer framebufferScaleFactor
-        float foveation = -1.0f;                  // fixed foveation 0..1; negative: the browser's own
-        bool buttonOnly = false;                  // wait for the button even inside a gesture of the player's
+        bool buttonCentre = false;                   // in the middle of the page instead of at the bottom
+        float framebufferScale = 1.0f;               // XRWebGLLayer framebufferScaleFactor
+        float foveation = -1.0f;                     // fixed foveation 0..1; negative: the browser's own
+        bool buttonOnly = false;                     // wait for the button even inside a gesture of the player's
     };
     Page page;
 };

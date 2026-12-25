@@ -37,8 +37,7 @@ Fixture fixture() {
     Fixture out;
     out.status = read.at("status");
     out.frame.assign(web::kFrameSize, 0.0);
-    for (const Json& entry : read.at("frame"))
-        out.frame.at(entry.at(0).get<std::size_t>()) = entry.at(1).get<double>();
+    for (const Json& entry : read.at("frame")) out.frame.at(entry.at(0).get<std::size_t>()) = entry.at(1).get<double>();
     return out;
 }
 

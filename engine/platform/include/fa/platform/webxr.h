@@ -23,11 +23,12 @@ namespace fa::xr::web {
 
 // ---- the numbers of one frame (platforms/web/webxr.js writes them in this order) ----------------------------------------
 inline constexpr double kFrameVersion = 1;
-inline constexpr std::size_t kMaxSources = 4;    // two hands and the pointers of a gaze-and-pinch system
-inline constexpr std::size_t kMaxButtons = 8;    // of a source's gamepad
-inline constexpr std::size_t kWebJoints = 25;    // the joints of a WebXR hand: ours without the palm
-inline constexpr std::size_t kPoseSize = 8;      // flags (1: there is one, 2: its position is emulated), x y z, qx qy qz qw
-inline constexpr std::size_t kViewSize = kPoseSize + 16 + 4;  // pose, projection matrix (column major), viewport x y w h
+inline constexpr std::size_t kMaxSources = 4;  // two hands and the pointers of a gaze-and-pinch system
+inline constexpr std::size_t kMaxButtons = 8;  // of a source's gamepad
+inline constexpr std::size_t kWebJoints = 25;  // the joints of a WebXR hand: ours without the palm
+inline constexpr std::size_t kPoseSize = 8;  // flags (1: there is one, 2: its position is emulated), x y z, qx qy qz qw
+inline constexpr std::size_t kViewSize =
+    kPoseSize + 16 + 4;  // pose, projection matrix (column major), viewport x y w h
 // handedness (0 none, 1 left, 2 right), target ray mode (RayMode), has a hand, button count, per button {value,
 // 1 pressed | 2 touched}, axis count, 4 axes, grip pose, target ray pose, per joint {pose, radius}
 inline constexpr std::size_t kSourceSize = 4 + 2 * kMaxButtons + 1 + 4 + 2 * kPoseSize + kWebJoints * (kPoseSize + 1);

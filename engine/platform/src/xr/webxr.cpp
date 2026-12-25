@@ -37,8 +37,8 @@ double finite_or(double v, double fallback) { return std::isfinite(v) ? v : fall
 float unit(double v) { return static_cast<float>(std::clamp(finite_or(v, 0.0), 0.0, 1.0)); }
 float signed_unit(double v) { return static_cast<float>(std::clamp(finite_or(v, 0.0), -1.0, 1.0)); }
 int whole(double v, int low, int high) {
-    return static_cast<int>(std::clamp(finite_or(v, static_cast<double>(low)), static_cast<double>(low),
-                                       static_cast<double>(high)));
+    return static_cast<int>(
+        std::clamp(finite_or(v, static_cast<double>(low)), static_cast<double>(low), static_cast<double>(high)));
 }
 
 Pose read_pose(const double* at) {
@@ -563,7 +563,8 @@ bool decode_frame(const double* numbers, std::size_t count, FrameData& out, bool
     bool located = views > 0;
     for (int i = 0; i < 2; ++i) {
         // A page with one view (a handheld device) has both eyes in it.
-        const double* view = numbers + kViewsAt + static_cast<std::size_t>(std::min(i, std::max(views - 1, 0))) * kViewSize;
+        const double* view =
+            numbers + kViewsAt + static_cast<std::size_t>(std::min(i, std::max(views - 1, 0))) * kViewSize;
         Eye& eye = out.eyes[static_cast<std::size_t>(i)];
         eye.pose = read_pose(view);
         eye.fov = fov_of(view + kPoseSize);

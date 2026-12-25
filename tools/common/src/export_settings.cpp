@@ -932,7 +932,8 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
         take_choice(o, base, "mode", s.mode, names_of({"vr", "ar"}));
         if (const Json* b = object_member(o, base, "button", "{\"text\": \"Enter VR\", \"position\": \"center\"}")) {
             const std::string at = base + "/button";
-            take_nonempty(*b, at, "text", s.buttonText, "Write the button's words, or remove the key for \"Enter VR\".");
+            take_nonempty(*b, at, "text", s.buttonText,
+                          "Write the button's words, or remove the key for \"Enter VR\".");
             take_nonempty(*b, at, "key", s.buttonKey,
                           "Write a key of the project's translations, or remove it to show \"text\".");
             take_nonempty(*b, at, "color", s.buttonColor, "Write a CSS colour, e.g. \"#ffffff\".");
@@ -1757,7 +1758,8 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
             sync_field(button, "background", b.buttonBackground, n.buttonBackground, d.buttonBackground);
             sync_field(button, "position", b.buttonPosition, n.buttonPosition, d.buttonPosition);
             if (button.empty()) x.erase("button");
-            const auto number = [&](const char* key, const std::optional<double>& was, const std::optional<double>& is) {
+            const auto number = [&](const char* key, const std::optional<double>& was,
+                                    const std::optional<double>& is) {
                 if (was == is) return;
                 if (is)
                     x[key] = *is;
