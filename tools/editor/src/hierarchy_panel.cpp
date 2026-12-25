@@ -196,6 +196,30 @@ void Editor::hierarchy_soft_body_menu(const std::string& parentId) {
     ImGui::EndMenu();
 }
 
+// A panel standing in the world (docs/UI_WORLD.md): ordinary widgets on a WorldCanvas.
+void Editor::hierarchy_world_panel_item(const std::string& parentId) {
+    if (ImGui::MenuItem("Create world panel")) {
+        Json spec = Json::parse(
+            R"({"name":"World panel","components":{"Transform":{"position":[0,1.4,0]},"WorldCanvas":{"size":[0.6,0.4]}},
+                "children":[
+                {"name":"Back","components":{"Panel":{"anchor":[0.5,0.5],"pivot":[0.5,0.5],"size":[600,400],"fit":false}}},
+                {"name":"Title","components":{"Text":{"space":"screen","anchor":[0.5,0.22],"pivot":[0.5,0.5],
+                    "align":"center","text":"Title","fontSize":48,"layer":210}}},
+                {"name":"Button","components":{"Button":{"anchor":[0.5,0.65],"pivot":[0.5,0.5],"size":[360,100],
+                    "text":"OK","fontSize":36}}}]})");
+        Json args = {{"entity", std::move(spec)}};  // only `entity` takes children
+        if (!parentId.empty()) args["parent"] = parentId;
+        std::string err;
+        CommandResult r = edit_command("hier:spawn:" + std::to_string(uiFrame_), "scene.spawn", args, &err);
+        if (!r.ok)
+            notify("Could not create the entity: " + err, 2);
+        else
+            select_id(r.result.value("id", std::string()));
+    }
+    ImGui::SetItemTooltip("Widgets on a rectangle of the world, that a mouse, a ray or a finger can press");
+    at_track("tree:ctx:worldpanel");
+}
+
 // The interaction kit as entities that work as they are (docs/XR_INTERACTION.md).
 void Editor::hierarchy_interaction_menu(const std::string& parentId) {
     if (!TypeRegistry::global().find("XRGrabbable")) return;  // a build or a project without XR
@@ -420,6 +444,7 @@ void Editor::draw_hierarchy_node(Entity e, const std::string& filter) {
         at_track("tree:ctx:child");
         hierarchy_soft_body_menu(id);
         hierarchy_interaction_menu(id);
+        hierarchy_world_panel_item(id);
         const std::string many = selection_.size() > 1 ? " (" + std::to_string(selection_.size()) + ")" : std::string();
         if (ImGui::MenuItem(("Duplicate" + many).c_str())) hierarchy_duplicate_selection();
         at_track("tree:ctx:duplicate");
@@ -539,6 +564,7 @@ void Editor::draw_hierarchy_panel() {
         at_track("tree:ctx:geocache");
         hierarchy_soft_body_menu("");
         hierarchy_interaction_menu("");
+        hierarchy_world_panel_item("");
         ImGui::EndPopup();
     }
     ImGui::EndChild();

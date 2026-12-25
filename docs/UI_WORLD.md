@@ -130,6 +130,14 @@ A keyboard of your own is an entity with `VirtualKeyboard` and a `WorldCanvas` (
 keys below it, keeps it where you put it and opens no other one for the fields it serves (`target`, empty = any).
 A scene without fields or keyboards pays nothing for any of this.
 
+## In the editor
+
+Right-click in the Hierarchy > **Create world panel** makes an entity with a `WorldCanvas` of 0.6 x 0.4 m and a Panel, a
+title and a button on it. A selected canvas is outlined in the Viewport (perspective view) and, in edit mode or paused,
+has a handle on its right edge (width) and one on its top edge (height). The canvas stays centred on its entity; Ctrl
+(Cmd) snaps to 5 cm, Esc cancels and the drag is one undo step. The other fields (curve, `pixelsPerMetre`, `onTop`...) are
+set in the Inspector.
+
 ## Layout checks
 
 The `overlap` and `offscreen` findings of `ui.check_layout` are measured on the surface a widget is on: the screen, or

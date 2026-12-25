@@ -434,6 +434,7 @@ void Editor::draw_viewport() {
         if (bone_tools_active()) {  // a bone tool owns the clicks: no gizmo handles meanwhile
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = bone_tools_frame(*r, imgMin, sz, hovered);
@@ -441,6 +442,7 @@ void Editor::draw_viewport() {
             voxel_tool_active()) {  // the voxel tool: the click adds, removes or paints cells of the open document
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = voxel_tool_frame(*r, imgMin, sz, hovered);
@@ -448,12 +450,14 @@ void Editor::draw_viewport() {
             level_tool_active()) {  // the Level tool: the click picks, draws or drags the brushes of the open document
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = level_tool_frame(*r, imgMin, sz, hovered);
         } else if (worldmap_tool_active()) {  // the World Map brush paints the painted map, and the terrain with it
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = worldmap_tool_frame(*r, imgMin, sz, hovered);
@@ -461,24 +465,28 @@ void Editor::draw_viewport() {
             terrain_tool_active()) {  // so does a terrain brush: the click paints, it does not drag a handle or select
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = terrain_tool_frame(*r, imgMin, sz, hovered);
         } else if (scene_paint_active()) {  // the model brush takes the clicks on its model
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = scene_paint_frame(*r, imgMin, sz, hovered);
         } else if (foliage_tool_active()) {  // and the foliage brush: the click paints instances
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = foliage_tool_frame(*r, imgMin, sz, hovered);
         } else if (tilemap_tool_active()) {  // and the tilemap tool: the click paints cells
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = tilemap_tool_frame(*r, imgMin, sz, hovered);
@@ -486,19 +494,22 @@ void Editor::draw_viewport() {
             spline_tool_active()) {  // and the spline tool: the click drags a point or a handle, Ctrl+click inserts
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = spline_tool_frame(*r, imgMin, sz, hovered);
         } else if (soft_tool_active()) {  // and the soft body tool: the click drags a point, Ctrl+click adds one
             gizmo_end_drag(false);
             joint_end_drag(false);
+            canvas_end_drag(false);
             gizmoShapes_.clear();
             gizmoHover_ = {};
             onHandle = soft_tool_frame(*r, imgMin, sz, hovered);
         } else {
             // A joint's handle wins over the gizmo's, but an anchor on the gizmo's centre square leaves it the click.
-            const bool onJoint = joints_frame(*r, imgMin, sz, hovered);
-            onHandle = gizmo_frame(*r, imgMin, sz, hovered && !onJoint) || onJoint;
+            const bool onCanvas = canvas_frame(*r, imgMin, sz, hovered);  // a canvas' size handle wins over both
+            const bool onJoint = joints_frame(*r, imgMin, sz, hovered && !onCanvas);
+            onHandle = gizmo_frame(*r, imgMin, sz, hovered && !onJoint && !onCanvas) || onJoint || onCanvas;
         }
         // A click on an entity selects it (Ctrl/Cmd toggles it, Shift adds it); a press on empty space starts a marquee, which a
         // release without a drag turns into the old "click on nothing" (clears the selection unless Ctrl or Shift is held).
@@ -534,7 +545,7 @@ void Editor::draw_viewport() {
         }
         if (hovered && gizmoHover_)
             ImGui::SetItemTooltip("Drag to %s (hold Ctrl to snap, Esc cancels)", gizmo_mode_name(gizmoMode_));
-        else if (hovered && !marquee_.active && jointHover_.empty() &&
+        else if (hovered && !marquee_.active && jointHover_.empty() && !canvasHover_ &&
                  !(onHandle && scene_paint_active()))  // (never over the brush)
             ImGui::SetItemTooltip(
                 "Click: select (point at something for the AI)\nCtrl+click: add or remove one, Shift+click: "
@@ -544,6 +555,7 @@ void Editor::draw_viewport() {
         marquee_ = Marquee{};
         gizmo_end_drag(false);
         joint_end_drag(false);
+        canvas_end_drag(false);
         gizmoShapes_.clear();
         if (vpFocused_)
             dl->AddRect(imgMin, ImVec2(imgMin.x + sz.x, imgMin.y + sz.y), IM_COL32(80, 220, 255, 255), 0, 0, 2.0f);
@@ -778,6 +790,7 @@ void Editor::draw_viewport() {
     spline_tool_draw(dl, *r, imgMin, sz);
     soft_tool_draw(dl, *r, imgMin, sz);
     gizmo_draw(dl);
+    canvas_draw(dl, *r, imgMin, sz);
     joints_draw(dl, *r, imgMin, sz);  // over the gizmo: where the two overlap, the joint's handle is the one that takes
     if (marquee_.active) {
         dl->AddRectFilled(marquee_.start, marquee_.now, IM_COL32(80, 160, 255, 40));

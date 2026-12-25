@@ -474,6 +474,11 @@ public:
     bool joints_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
     void joints_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
     void joint_end_drag(bool cancel);
+    // The selected WorldCanvas (viewport_canvas.cpp), called like the joints' pair: canvas_frame handles the two size
+    // handles and says when the pointer is on one; canvas_draw paints the outline, and the handles only in that frame.
+    bool canvas_frame(Renderer& r, ImVec2 imgMin, ImVec2 size, bool hovered);
+    void canvas_draw(ImDrawList* dl, Renderer& r, ImVec2 imgMin, ImVec2 size);
+    void canvas_end_drag(bool cancel);
     Vec2 image_size_of(const std::string& path);
 
     // ---------------------------------------------------------------- panels
@@ -1489,8 +1494,9 @@ public:
     void draw_inspector_panel();
     void draw_hierarchy_node(Entity e, const std::string& filter);
     void hierarchy_spawn(const std::string& parentId, const std::string& name, const Json& components = Json::object());
+    void hierarchy_interaction_menu(const std::string& parentId);
     void
-    hierarchy_interaction_menu(const std::string& parentId);  // "Create interaction": the kit of docs/XR_INTERACTION.md
+    hierarchy_world_panel_item(const std::string& parentId);  // "Create interaction": the kit of docs/XR_INTERACTION.md
     void hierarchy_soft_body_menu(
         const std::string& parentId);      // "Create soft body": jelly, slime, balloon and tyre with no asset
     void hierarchy_duplicate_selection();  // one copy of every selected entity (and its children), one undo step
@@ -2008,6 +2014,19 @@ public:
         UndoStack redoBefore;
         bool dirtyBefore = false;
     } jointDrag_;
+    struct CanvasDrag {
+        bool active = false, wrote = false;
+        bool recorded = false;  // the writes went to a clip (record mode)
+        bool width = true;      // the side the handle sets
+        std::string id, key;
+        Vec2 mouseStart{}, start{}, last{};  // start, last: the size before the drag and as last written
+        Vec3 pivot{}, axis{};                // the handle in the world and the direction it grows the canvas
+        float scale = 1.0f;                  // world metres per local metre along that direction
+        UndoStack redoBefore;
+        bool dirtyBefore = false;
+    } canvasDrag_;
+    int canvasHover_ = 0;              // 0 none, 1 the width handle, 2 the height handle
+    std::uint64_t canvasHandles_ = 0;  // the frame canvas_frame last ran in
     bool showOverlay_ = true;
     float dpi_ = 1.0f;
 
@@ -2826,6 +2845,7 @@ public:
     void at_section_UX(AtScript& at);  // autotest_unsaved_more.cpp: the quit dialog's halves, MCP, the start window
     void at_section_V1(AtScript& at);  // autotest_voxel.cpp: the Voxel panel's viewport tool
     void at_section_J3(AtScript& at);  // autotest_joints.cpp: the 3D joints of the viewport
+    void at_section_WC(AtScript& at);  // autotest_canvas.cpp: the size handles of a WorldCanvas
     void at_section_VH(AtScript& at);  // autotest_vehicle.cpp: the Vehicle window
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp

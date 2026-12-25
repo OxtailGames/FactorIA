@@ -338,7 +338,8 @@ and a click in the viewport scrolls the tree to the entity). Drag an entity onto
 (`scene.set_parent`: it keeps its place on screen) or onto the empty space under the tree to make it a root; a cycle is
 refused with the reason. Right-click: Create empty child, Create soft body
 (jelly, slime, balloon or tyre, also in the menu of the empty space), Create interaction (an XR player, things to
-take, sockets and levers: docs/XR_INTERACTION.md; the Scene view shows attach points and socket reach), Duplicate (the entity and its children get new ids), Copy, Cut,
+take, sockets and levers: docs/XR_INTERACTION.md; the Scene view shows attach points and socket reach), Create world
+panel (with size handles in the viewport: [UI in the world](UI_WORLD.md#in-the-editor)), Duplicate (the entity and its children get new ids), Copy, Cut,
 Paste (see "Copy, cut, paste and duplicate"), Rename, Active, Move to the top level, Delete (also the Del key). **+** and the right-click menu of the empty space create a
 top-level entity. The search box keeps the entities whose name or id contains every word typed.
 
