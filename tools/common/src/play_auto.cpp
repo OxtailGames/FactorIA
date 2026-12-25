@@ -108,6 +108,32 @@ PlayAutoCall play_auto_arguments(const Json& a, const std::string& projectDir) {
     if (opt.closeUps && !opt.screenshots)
         bad("/closeUps", "close-ups are crops of the screenshots, and screenshots is false.",
             "Leave screenshots out (it is on by default) to get the close-ups, or set closeUps to false.");
+    if (const auto it = a.find("clients"); it != a.end() && !it->is_null()) {
+        if (!it->is_number_integer() || it->get<long long>() < 1 || it->get<long long>() > net::kNetPlayMaxClients)
+            bad("/clients", std::format("must be a whole number from 1 to {}.", net::kNetPlayMaxClients),
+                "The server plays too: 1 client is a game of two.");
+        opt.net.clients = int(it->get<long long>());
+    }
+    opt.net.mode = tooling_detail::arg_string(a, "mode", false);
+    if (const auto it = a.find("net"); it != a.end() && !it->is_null()) {
+        if (!it->is_object())
+            bad("/net", "must be an object.", "For example {\"delayMs\": 60, \"jitterMs\": 10, \"loss\": 0.02}.");
+        for (const auto& [key, value] : it->items()) {
+            double* into = key == "delayMs"    ? &opt.net.delayMs
+                           : key == "jitterMs" ? &opt.net.jitterMs
+                           : key == "loss"     ? &opt.net.loss
+                                               : nullptr;
+            if (!into)
+                bad("/net/" + key,
+                    "is not a condition of the network. " +
+                        did_you_mean(key, std::vector<std::string>{"delayMs", "jitterMs", "loss"}),
+                    "net takes delayMs, jitterMs and loss.");
+            if (!value.is_number()) bad("/net/" + key, "must be a number.", "Milliseconds, or a chance from 0 to 1.");
+            *into = value.get<double>();
+        }
+    }
+    if (auto wrong = play_auto_options_error(opt); !wrong.ok())
+        throw CommandError("invalid_argument", "play.auto: " + wrong.error().message, wrong.error().hint);
     const std::string scene = tooling_detail::arg_string(a, "scene", false);
     const stdfs::path scenePath =
         scene.empty() ? stdfs::path()
@@ -220,6 +246,9 @@ void register_play_auto_commands(CommandRegistry& registry, const std::string& p
         "stuckSeconds":{"type":"number","minimum":0.5,"maximum":3600,"description":"Game seconds without the player (or whatever can move) moving and without a scene, phase, score or menu-focus change before the run is called stuck. Must not be more than seconds. Default 10, or half of seconds when the run is shorter than 20."},
         "bot":{"type":"string","enum":["auto","hook","explorer"],"default":"auto","description":"auto: scripts/autoplay.js when the project has one, else the generic explorer. hook: the file is required (error without it). explorer: ignore the file and press the declared actions in seeded patterns."},
         "screenshots":{"type":"boolean","default":true,"description":"Take a screenshot per phase, per problem and at the end (needs a GPU; without one the session says so in its notes). false: numbers only, a little faster."},
+        "clients":{"type":"integer","minimum":1,"maximum":8,"description":"Several players: the run is the server and this many client engines join it in the same process over links in memory, each with its own bot (bot.client is 1, 2...; the server is 0). The game's own net.host counts (its mode too); a game that does not host when it starts is hosted by the run. The result adds net, clients (one per player, with its timeline in <session>/client-<n>), differences and netProblems (docs/MULTIPLAYER.md, \"Playing with several\"). At most 3 in a rollback or lockstep match."},
+        "mode":{"type":"string","enum":["replicate","rollback","lockstep"],"description":"With clients: the mode the run hosts with when the game does not call net.host itself (default replicate)."},
+        "net":{"type":"object","additionalProperties":false,"description":"With clients: a bad network between them, one way per link and in each direction.","properties":{"delayMs":{"type":"number","minimum":0,"maximum":2000,"description":"Delay one way, in milliseconds."},"jitterMs":{"type":"number","minimum":0,"maximum":2000,"description":"The delay varies by up to this."},"loss":{"type":"number","minimum":0,"maximum":0.9,"description":"Chance that a message is lost, 0 to 0.9."}}},
         "closeUps":{"type":"boolean","default":false,"description":"true: next to each picture, a crop of every character on screen so an artist or art critic sees them at a readable size: the player (tag, id or name player), entities tagged enemy, character or npc, and entities with a CharacterController3D; only those whose bounds are inside the view, at most 8 per picture, nearest the screen centre first. Each crop is padded 15%, at least 64 px, drawn again at 256 px on its longest side (sharp, nearest-neighbour above 4x zoom) and saved as <picture stem>-close-<n>.png; the picture's entry (phase, problem, endCloseUps) lists closeUps [{entity, name, tags, rect [x,y,w,h] in design pixels, picture}]. The crops have a budget of their own (160 per run; the notes say when it is reached). Needs screenshots (an error with screenshots false)."}}})");
     registry.add(c, [projectDir](const Json& a) { return run_play_auto(a, projectDir); });
     // It takes no path of the caller and writes only .factoria/sessions/ (the engine's own records): {read, state}.

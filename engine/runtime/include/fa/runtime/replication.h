@@ -206,6 +206,17 @@ public:
     // Client: a point of the world it wants to hear about besides its own entities (a spectator's camera).
     void set_view(const DVec3& absolute);
 
+    // A harness that connects the players of one process itself (NetPlaySession, fa/runtime/net_play.h): while set,
+    // net.host takes `ways` (the server's end of each link) instead of opening anything, and net.join and net.discover
+    // open nothing. A match hosted then has `players`.
+    void set_harness(std::vector<std::unique_ptr<Transport>> ways, int players);
+    void end_harness();
+    bool harnessed() const;
+    // For net.host while harnessed: keeps what the game asked for and hands the links over (none the second time).
+    std::vector<std::unique_ptr<Transport>> take_harness_ways(const Json& asked);
+    int harness_players() const;
+    Json harness_asked() const;  // null when net.host was not called
+
     void register_call(std::string name, const CallSpec& spec, CallHandler handler);
     // For calls no register_call named (a script host's).
     void set_call_fallback(const CallSpec& spec, CallHandler handler);
@@ -256,6 +267,7 @@ public:
 private:
     explicit Replication(std::unique_ptr<State> state);
     friend struct ReplicationTestAccess;
+    friend class NetPlaySession;  // compares a server's world with its clients'
     std::unique_ptr<State> s_;
 };
 

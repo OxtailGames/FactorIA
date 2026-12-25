@@ -163,6 +163,26 @@ Replication* Replication::find(Engine& engine) {
 
 SessionRole Replication::role() const { return s_->role; }
 
+void Replication::set_harness(std::vector<std::unique_ptr<Transport>> ways, int players) {
+    s_->harness = std::make_unique<State::Harness>();
+    s_->harness->ways = std::move(ways);
+    s_->harness->players = players;
+}
+
+void Replication::end_harness() { s_->harness.reset(); }
+
+bool Replication::harnessed() const { return s_->harness != nullptr; }
+
+std::vector<std::unique_ptr<Transport>> Replication::take_harness_ways(const Json& asked) {
+    if (!s_->harness) return {};
+    s_->harness->asked = asked;
+    return std::exchange(s_->harness->ways, {});
+}
+
+int Replication::harness_players() const { return s_->harness ? s_->harness->players : 0; }
+
+Json Replication::harness_asked() const { return s_->harness ? s_->harness->asked : Json(); }
+
 bool Replication::State::leaving_replay() const { return leaving && prediction && prediction->replaying(); }
 
 namespace {

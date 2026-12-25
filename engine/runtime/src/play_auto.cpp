@@ -831,7 +831,8 @@ struct PlayRun::Impl {
                                     {"actions", actions},
                                     {"uiActions", uiActions},
                                     {"held", held},
-                                    {"seed", opt.seed}});
+                                    {"seed", opt.seed},
+                                    {"client", opt.client}});
             ScriptSystem::AutoplayAnswer ans = engine.scripts().autoplay_step(st);
             if (ans.failed) {
                 ++hookFailures;  // the script error is recorded (and counted by the exception-loop check); this step presses nothing
@@ -1204,6 +1205,10 @@ Result<void> play_auto_options_error(const PlayAutoOptions& opt) {
     if (opt.closeUps && !opt.screenshots)
         return make_error("/closeUps: close-ups are crops of the screenshots, and screenshots is false.",
                           "Leave screenshots out (it is on by default), or set closeUps to false.");
+    if (opt.net.clients != 0) return net::net_play_options_error(opt.net);
+    if (!opt.net.mode.empty() || opt.net.delayMs != 0 || opt.net.jitterMs != 0 || opt.net.loss != 0)
+        return make_error("/clients: mode and net are for a run with clients.",
+                          "Add \"clients\": 1 (or more), or leave mode and net out.");
     return {};
 }
 
@@ -1238,6 +1243,140 @@ struct ScratchPictures : PlayPictures {
         const auto saved = save_png(image, rel + "/" + file);
         if (!saved.ok()) error = saved.error().message;
         return saved.ok();
+    }
+};
+
+// The clients of a run with several players: their engines (NetPlaySession), one bot and one timeline each.
+struct NetRun {
+    static constexpr int kSettleSteps = 180;  // after the last input, on a clean network, before the worlds are compared
+
+    std::unique_ptr<net::NetPlaySession> session;
+    std::vector<std::unique_ptr<PlayRun>> bots;  // destroyed before the session: they hold its engines
+    std::vector<bool> playing;
+
+    static void frame(Engine& engine, PlayRun* bot, double dt, int steps) {
+        Engine::Impl& I = engine.runtime_impl();
+        const double cpu0 = process_cpu_seconds();
+        I.interpAlpha = 1.0;
+        I.run_frame(dt, steps);
+        if (bot) bot->observe(steps, (process_cpu_seconds() - cpu0) * 1000.0);
+    }
+
+    Result<void> start(Engine& server, const PlayAutoOptions& opt) {
+        net::NetPlayOptions options = opt.net;
+        options.seed = opt.seed;
+        auto made = net::NetPlaySession::start(server, options);
+        if (!made) return made.error();
+        session = std::move(made.value());
+        const double fixedDt = server.fixed_dt();
+        if (auto joined = session->connect([&] {
+                frame(server, nullptr, fixedDt, 1);
+                session->advance(fixedDt);
+            });
+            !joined)
+            return joined.error();
+        for (int i = 1; i <= session->clients(); ++i) {
+            PlayAutoOptions mine = opt;
+            mine.client = i;
+            mine.seed = opt.seed + static_cast<std::uint64_t>(i);  // the explorers do not press the same keys
+            mine.screenshots = false;
+            mine.closeUps = false;
+            mine.net = {};
+            bots.push_back(std::make_unique<PlayRun>(session->client(i), mine, nullptr));
+            session->run_as(i, [&] { bots.back()->start(); });
+            playing.push_back(true);
+        }
+        return {};
+    }
+
+    // The frames of the run: the server first, then each client, on one clock. The server's bot ends the run.
+    void play(Engine& server, PlayRun& run) {
+        const double fixedDt = server.fixed_dt();
+        for (;;) {
+            bool more = false;
+            session->run_as(0, [&] { more = run.decide(); });
+            if (!more) break;
+            const int steps = run.next_steps();
+            const double dt = std::min(fixedDt * double(steps), kMaxFrameDt);
+            session->run_as(0, [&] { frame(server, &run, dt, steps); });
+            for (std::size_t i = 0; i < bots.size(); ++i) {
+                const int who = static_cast<int>(i) + 1;
+                session->run_as(who, [&] {
+                    if (playing[i] && !bots[i]->decide()) {
+                        playing[i] = false;
+                        bots[i]->release_input();
+                    }
+                    frame(session->client(who), playing[i] ? bots[i].get() : nullptr, dt, steps);
+                });
+            }
+            session->advance(dt);
+        }
+    }
+
+    // No more input and a good network, so that the clients catch up before they are compared with the server.
+    void settle(Engine& server, PlayRun& run) {
+        run.release_input();
+        for (auto& bot : bots) bot->release_input();
+        session->clean_network();
+        const double fixedDt = server.fixed_dt();
+        for (int k = 0; k < kSettleSteps; ++k) {
+            session->run_as(0, [&] { frame(server, nullptr, fixedDt, 1); });
+            for (int who = 1; who <= session->clients(); ++who)
+                session->run_as(who, [&] { frame(session->client(who), nullptr, fixedDt, 1); });
+            session->advance(fixedDt);
+            if (k >= kSettleSteps - static_cast<int>(net::kNetPlayHistory)) session->sample();
+        }
+    }
+
+    // Writes each client's timeline under the run's session, and puts what is about the players into the summary and the
+    // server's session.
+    Result<void> finish(const std::string& relDir, const std::string& name, const std::string& replay, Json& out,
+                        PlaySession& server) {
+        Json clients = Json::array();
+        Json problems = Json::array();
+        const Json differences = session->differences();
+        const std::string desync = session->desync();
+        if (!desync.empty()) problems.push_back("desync: " + desync);
+        for (int who = 1; who <= session->clients(); ++who) {
+            const std::size_t i = static_cast<std::size_t>(who - 1);
+            const std::string folder = "client-" + std::to_string(who);
+            Json entry = session->status(who);
+            bots[i]->end_pictures();
+            const PlaySession& mine = bots[i]->close(name + "/" + folder, replay);
+            if (auto written = write_play_session(relDir + "/" + folder, mine); !written)
+                return make_error("The timeline of " + folder + " could not be written: " + written.error().message,
+                                  written.error().hint);
+            const Json summary = bots[i]->summary(name + "/" + folder, "");
+            for (const char* key : {"ended", "endedWhy", "score", "problems", "scriptErrors", "steps"})
+                if (summary.contains(key)) entry[key] = summary[key];
+            entry["logged"] = session->logged(who);
+            entry["dir"] = relDir + "/" + folder;
+            const std::string label = "client " + std::to_string(who);
+            // A desync stops the match for all of them, and is already said.
+            if (!entry.value("joined", false) && desync.empty()) problems.push_back(label + " never joined, or left");
+            for (const Json& error : mine.scriptErrors)
+                server.scriptErrors.push_back(label + ": " + error.get<std::string>());
+            std::size_t differ = 0;
+            for (const Json& d : differences)
+                if (d.value("client", 0) == who) ++differ;
+            if (differ > 0)
+                problems.push_back(label + " differs from the server in " + std::to_string(differ) +
+                                   (differ == 1 ? " value" : " values") + " (see differences)");
+            clients.push_back(std::move(entry));
+        }
+        Json net = session->describe();
+        net["server"] = session->status(0);
+        net["server"]["logged"] = session->logged(0);
+        for (const Json& p : problems) server.notes.push_back(p.get<std::string>());
+        for (const Json& n : net["notes"]) server.notes.push_back(n.get<std::string>());
+        server.autoInfo["net"] = net;
+        server.autoInfo["net"]["differences"] = differences;
+        out["net"] = std::move(net);
+        out["clients"] = std::move(clients);
+        out["differences"] = differences;
+        out["netProblems"] = std::move(problems);
+        out["scriptErrors"] = server.scriptErrors;
+        return {};
     }
 };
 
@@ -1298,15 +1437,22 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
     const std::string absDir =
         fs::path_to_utf8(fs::resolve(relDir));  // UTF-8, never the Windows code page: it goes into JSON
 
+    NetRun players;  // after `run`: destroyed before it, so the profiler goes back to what it was
     run.start();
-    while (run.decide()) {
-        const int stepsThis = run.next_steps();
-        const double fixedDt = engine.fixed_dt();
-        const double dt = std::min(fixedDt * double(stepsThis), kMaxFrameDt);
-        const double cpu0 = process_cpu_seconds();
-        I.interpAlpha = 1.0;  // the bot draws the real pose, like Engine::step
-        I.run_frame(dt, stepsThis);
-        run.observe(stepsThis, (process_cpu_seconds() - cpu0) * 1000.0);
+    if (opt.net.clients > 0) {
+        if (auto ok = players.start(engine, opt); !ok)
+            return make_error("The run with several players did not start: " + ok.error().message, ok.error().hint);
+        players.play(engine, run);
+    } else {
+        while (run.decide()) {
+            const int stepsThis = run.next_steps();
+            const double fixedDt = engine.fixed_dt();
+            const double dt = std::min(fixedDt * double(stepsThis), kMaxFrameDt);
+            const double cpu0 = process_cpu_seconds();
+            I.interpAlpha = 1.0;  // the bot draws the real pose, like Engine::step
+            I.run_frame(dt, stepsThis);
+            run.observe(stepsThis, (process_cpu_seconds() - cpu0) * 1000.0);
+        }
     }
 
     // ---- the end
@@ -1331,17 +1477,27 @@ Result<Json> play_auto(const EngineConfig& configIn, const PlayAutoOptions& opt)
         }
         run.drop_pictures(lost);
     }
-    const std::string replayCommand =
+    if (opt.net.clients > 0) players.settle(engine, run);
+    std::string replayCommand =
         std::format("factoria run --headless --frames {} --input {}/input.json --seed {}{}", run.frames_run(), relDir,
                     opt.seed, config.scene.empty() ? std::string() : " --scene " + shell_word(config.scene));
-    const PlaySession& s = run.close(name, replayCommand);
+    if (opt.net.clients > 0)  // one machine's input would not play the others: the same run again does
+        replayCommand = std::format("factoria call play.auto '{{\"clients\":{},\"seed\":{},\"seconds\":{}}}'",
+                                    opt.net.clients, opt.seed, opt.seconds);
+    PlaySession& s = run.close(name, replayCommand);
+    Json out = run.summary(name, absDir);
+    if (opt.net.clients > 0) {
+        if (auto written = players.finish(relDir, name, replayCommand, out, s); !written) return written.error();
+        players.bots.clear();
+        players.session.reset();  // before the server's engine
+    }
     engine.shutdown();
 
     if (auto w = write_play_session(relDir, s); !w.ok())
         return make_error("The session could not be written to " + absDir + ": " + w.error().message, w.error().hint);
     prune_auto_play_sessions(std::size_t(kPlayAutoKeepSessions),
                              name);  // the oldest automatic ones beyond the newest N go
-    return run.summary(name, absDir);
+    return out;
 }
 
 }  // namespace fa

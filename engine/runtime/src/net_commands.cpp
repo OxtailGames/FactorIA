@@ -362,6 +362,32 @@ Json net::host_session(Engine& engine, const Json& a) {
                                std::to_string(options.match.players - 1) + " other players of the match.",
                            "Raise maxPeers or lower players.");
 
+    if (session.harnessed()) {
+        // play.auto {clients} and net.testSession connect the players themselves: the game's options and mode count, but
+        // no socket, room or announcement is opened.
+        const bool replicate = options.match.mode == net::SessionMode::Replicate;
+        const int players = session.harness_players();
+        const Json asked =
+            Json::object({{"mode", object && a.contains("mode") ? a["mode"] : Json("replicate")},
+                          {"players", object && a.contains("players") ? a["players"] : Json(nullptr)}});
+        const bool first = session.role() == net::SessionRole::Off;
+        std::vector<std::unique_ptr<net::Transport>> ways = session.take_harness_ways(asked);
+        if (!replicate && players > kMaxPlayers)
+            failed("net.host",
+                   {"a rollback or lockstep match has at most " + std::to_string(kMaxPlayers) +
+                        " players, and this run has " + std::to_string(players),
+                    "Run it with " + std::to_string(kMaxPlayers - 1) + " clients at most."});
+        if (first && ways.empty())
+            failed("net.host", {"the links of this test session were closed with the session it had",
+                                "Start another play.auto run or test session."});
+        if (!replicate) options.match.players = players;
+        options.maxPeers = std::max(options.maxPeers, players - 1);
+        for (auto& way : ways)
+            if (const auto added = session.host(std::move(way), options); !added) failed("net.host", added.error());
+        return Json::object(
+            {{"role", "server"}, {"addresses", Json::array({"play.auto"})}, {"publicKey", std::string()}});
+    }
+
     // An address is listened on unless only a room was asked for, or a running server only starts to announce itself.
     const bool listens =
         (object && (a.contains("port") || a.contains("address"))) || (lan ? session.listen_port() == 0 : relay.empty());
@@ -446,6 +472,10 @@ Json net::host_session(Engine& engine, const Json& a) {
 
 Json net::discover_session(Engine& engine, const Json& a) {
     const double seconds = search_seconds(a);
+    if (net::Replication::of(engine).harnessed())
+        failed("net.discover",
+               {"the test session connects its players itself: there is nothing to search for",
+                "Search only while net.role is \"off\"."});
     const auto started = net::Replication::of(engine).discover(open_browser(engine), seconds);
     if (!started) failed("net.discover", started.error());
     return Json(nullptr);
@@ -475,6 +505,12 @@ Json net::join_session(Engine& engine, const Json& a) {
         key = parsed.value();
     }
     net::Replication& session = net::Replication::of(engine);
+    if (session.harnessed()) {  // the harness joins its clients itself, before their first step
+        if (session.role() != net::SessionRole::Off)
+            failed("net.join", {"a session is already running on this engine", "Call net.leave first, then join."});
+        failed("net.join", {"the test session connects its players itself, and this one left it",
+                            "Start another play.auto run or test session."});
+    }
     // Kept by the session: a client whose connection is lost connects the same way again.
     const net::TransportFactory connect = [target, key, config = udp_config(I),
                                            dialer =
