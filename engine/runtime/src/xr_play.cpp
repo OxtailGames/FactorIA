@@ -1184,8 +1184,10 @@ void Engine::Impl::xr_drop() {
 
 void Engine::Impl::xr_update_hold() {
     const xr::SessionState state = input.xr_tracking().state;
-    // Lost and Error end the session by themselves: nothing would ever give the time back.
-    scripts.set_xr_hold(project.xr.pauseUnfocused && state != xr::SessionState::Off &&
+    // Lost and Error end the session by themselves: nothing would ever give the time back. A match's clock runs on every
+    // machine: this one's headset being taken off does not stop it.
+    const bool match = netSession && netSession->match_running();
+    scripts.set_xr_hold(!match && project.xr.pauseUnfocused && state != xr::SessionState::Off &&
                         state != xr::SessionState::Focused && state != xr::SessionState::Lost &&
                         state != xr::SessionState::Error);
 }
