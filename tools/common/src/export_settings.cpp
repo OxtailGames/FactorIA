@@ -893,7 +893,58 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                               if (why.empty()) v = to_lower(v);
                               return why;
                           });
-        unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors"}));
+        if (const Json* x = object_member(o, base, "xr", "{\"mode\": \"vr\", \"button\": {\"text\": \"Enter VR\"}}"))
+            web_xr(*x, base + "/xr", s.xr);
+        unknown_keys(o, base, names_of({"allowedHosts", "fallbackUrl", "frameAncestors", "xr"}));
+    }
+
+    // One of `allowed`, or "" when it is not set.
+    void take_choice(const Json& o, const std::string& base, const char* key, std::string& out,
+                     const std::vector<std::string>& allowed) {
+        std::string hint = "Write \"" + allowed[0] + "\" (the default)";
+        for (std::size_t i = 1; i < allowed.size(); ++i) hint += " or \"" + allowed[i] + "\"";
+        hint += ".";
+        std::string v;
+        if (!take_string(o, base, key, v, hint)) return;
+        if (std::find(allowed.begin(), allowed.end(), v) == allowed.end())
+            error(base + "/" + key, "unknown value '" + v + "'", did_you_mean(v, allowed) + " " + hint);
+        else
+            out = v;
+    }
+
+    // A number in [lowest, highest].
+    void take_range(const Json& o, const std::string& base, const char* key, std::optional<double>& out, double lowest,
+                    double highest, const std::string& hint) {
+        const auto it = o.find(key);
+        if (it == o.end() || it->is_null()) return;
+        if (!it->is_number()) {
+            error(base + "/" + key, "expected a number, got " + describe_json_value(*it), hint);
+            return;
+        }
+        const double v = it->get<double>();
+        if (!(v >= lowest && v <= highest))
+            error(base + "/" + key, "value " + it->dump() + " is out of range", hint);
+        else
+            out = v;
+    }
+
+    void web_xr(const Json& o, const std::string& base, WebXrExportSettings& s) {
+        take_choice(o, base, "mode", s.mode, names_of({"vr", "ar"}));
+        if (const Json* b = object_member(o, base, "button", "{\"text\": \"Enter VR\", \"position\": \"center\"}")) {
+            const std::string at = base + "/button";
+            take_nonempty(*b, at, "text", s.buttonText, "Write the button's words, or remove the key for \"Enter VR\".");
+            take_nonempty(*b, at, "key", s.buttonKey,
+                          "Write a key of the project's translations, or remove it to show \"text\".");
+            take_nonempty(*b, at, "color", s.buttonColor, "Write a CSS colour, e.g. \"#ffffff\".");
+            take_nonempty(*b, at, "background", s.buttonBackground, "Write a CSS colour, e.g. \"#000000c0\".");
+            take_choice(*b, at, "position", s.buttonPosition, names_of({"bottom", "center"}));
+            unknown_keys(*b, at, names_of({"text", "key", "color", "background", "position"}));
+        }
+        take_range(o, base, "framebufferScale", s.framebufferScale, 0.25, 2.0,
+                   "Write a number from 0.25 to 2: 1 is the size the browser recommends, less is faster.");
+        take_range(o, base, "foveation", s.foveation, 0.0, 1.0,
+                   "Write a number from 0 (none) to 1 (the most), or remove the key to keep the browser's own.");
+        unknown_keys(o, base, names_of({"mode", "button", "framebufferScale", "foveation"}));
     }
 
     void meshes(const Json& o, const std::string& base, MeshExportSettings& s) {
@@ -1695,6 +1746,28 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "allowedHosts", before.web.allowedHosts, now.web.allowedHosts, def.web.allowedHosts);
         sync_field(o, "fallbackUrl", before.web.fallbackUrl, now.web.fallbackUrl, def.web.fallbackUrl);
         sync_field(o, "frameAncestors", before.web.frameAncestors, now.web.frameAncestors, def.web.frameAncestors);
+        if (!(before.web.xr == now.web.xr)) {
+            const WebXrExportSettings &b = before.web.xr, &n = now.web.xr, &d = def.web.xr;
+            Json& x = object_at(o, "xr");
+            sync_field(x, "mode", b.mode, n.mode, d.mode);
+            Json& button = object_at(x, "button");
+            sync_field(button, "text", b.buttonText, n.buttonText, d.buttonText);
+            sync_field(button, "key", b.buttonKey, n.buttonKey, d.buttonKey);
+            sync_field(button, "color", b.buttonColor, n.buttonColor, d.buttonColor);
+            sync_field(button, "background", b.buttonBackground, n.buttonBackground, d.buttonBackground);
+            sync_field(button, "position", b.buttonPosition, n.buttonPosition, d.buttonPosition);
+            if (button.empty()) x.erase("button");
+            const auto number = [&](const char* key, const std::optional<double>& was, const std::optional<double>& is) {
+                if (was == is) return;
+                if (is)
+                    x[key] = *is;
+                else
+                    x.erase(key);
+            };
+            number("framebufferScale", b.framebufferScale, n.framebufferScale);
+            number("foveation", b.foveation, n.foveation);
+            if (x.empty()) o.erase("xr");
+        }
         finish("web");
     }
     if (!(before.meshes == now.meshes)) {

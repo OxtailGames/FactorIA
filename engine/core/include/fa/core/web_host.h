@@ -93,6 +93,21 @@ struct WebAccessRules {
 };
 WebAccessRules web_access_rules(const Json& projectRaw);
 
+// export.web.xr of factoria.json: how the web player asks the browser for a headset (docs/XR.md, "In the browser").
+struct WebXrRules {
+    bool augmented = false;   // "mode": "ar", an immersive-ar session
+    std::string buttonText;   // of the page's button; empty: "Enter VR" or "Enter AR"
+    std::string buttonKey;    // the locale key that translates it
+    std::string buttonColor = "#ffffff";
+    std::string buttonBackground = "#000000c0";
+    bool buttonCentre = false;      // "position": "center"
+    float framebufferScale = 1.0f;  // 0.25 to 2
+    float foveation = -1.0f;        // 0 to 1; negative: the browser's own
+};
+// Never fails: what is absent or of the wrong type keeps its default, numbers are clamped. `factoria validate` and the
+// export say what is wrong with it.
+WebXrRules web_xr_rules(const Json& projectRaw);
+
 // True when the player may send the page to `url` (location.replace) or link it: "https://..." or, for the developer's own
 // computer, "http://" + a loopback host; no space, control byte, byte over 0x7e, backslash, quote or angle bracket. Anything
 // else is ignored, so a pack that was edited cannot make the page run a "javascript:" address.

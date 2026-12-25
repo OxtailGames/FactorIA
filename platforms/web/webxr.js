@@ -102,6 +102,10 @@ function faWebXr(env) {
 
     // With the browser's support known: at once inside a gesture of the player, else behind the button.
     function proceed() {
+        if (now.wait) {
+            show();
+            return;
+        }
         const gesture = nav.userActivation && nav.userActivation.isActive;
         if (gesture) enter();
         else show();
@@ -249,7 +253,7 @@ function faWebXr(env) {
         now = {
             id: r['id'], phase: 'armed', mode: r['mode'], required: r['required'] || [], optional: r['optional'] || [],
             scale: r['scale'] || 1, foveation: typeof r['foveation'] === 'number' ? r['foveation'] : -1,
-            button: r['button'], problem: '', hint: '', recentred: 0, spaces: [], space: '', session: null,
+            button: r['button'], wait: !!r['wait'], problem: '', hint: '', recentred: 0, spaces: [], space: '', session: null,
             framebuffer: 0, closing: false, closedByBrowser: false, width: 0, height: 0, profiles: ['', '']
         };
         ask();

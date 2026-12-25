@@ -2,6 +2,8 @@
 // copied into its own image, and one eye cropped into the window's image with the screen-space items over it.
 #include "renderer_impl.h"
 
+#include "fa/platform/xr.h"
+
 #include "postprocess_resolve.h"
 #include "renderer_comfort.h"
 
@@ -378,6 +380,47 @@ bool RendererDeviceAccess::copy_eye(Renderer& renderer, int eye, gpu::Image imag
         }
     }
     return true;
+}
+
+void Renderer::present_layer(const xr::PageLayer& layer) {
+    if (!initialized()) return;
+    Impl& im = *impl_;
+    if (!im.eyesDrawn || !im.gpu.is_gl() || layer.framebuffer == 0 || layer.width <= 0 || layer.height <= 0) return;
+    gpu::Swapchain sc;
+    sc.width = layer.width;
+    sc.height = layer.height;
+    sc.sampleCount = 1;
+    sc.depthFormat = gpu::PixelFormat::None;  // the layer is asked for without depth
+    sc.gl.framebuffer = layer.framebuffer;
+    PassDesc pass = PassDesc::for_swapchain(sc, im.gpu.device().environment_defaults());
+    pass.label = "xr-layer";
+    pass.colorLoad = gpu::LoadAction::Clear;
+    pass.clearColor = {0, 0, 0, 1};
+    pass.colorStore = gpu::StoreAction::Store;
+    gpu::CommandList& list = im.gpu.commands();
+    list.begin_pass(pass);
+    for (std::size_t eye = 0; eye < layer.eyes.size(); ++eye) {
+        const xr::LayerViewport& port = layer.eyes[eye];
+        if (port.width <= 0 || port.height <= 0) continue;
+        list.set_viewport_f(float(port.x), float(port.y), float(port.width), float(port.height), false);
+        list.set_pipeline(im.gpu.blit_pipeline(pass.format));
+        gpu::Bindings b;
+        b.vertexBuffers[0] = im.gpu.fullscreen_triangle();
+        b.views[VIEW_blit_tex] = im.eyeImage[eye].texView;
+        b.samplers[SMP_blit_smp] = im.gpu.sampler(SamplerKind::Linear);
+        list.set_bindings(b);
+        blit_blit_vs_params_t u{};
+        u.flip[0] = 1.0f;  // GL, as present(): the image is stored bottom row first
+        apply_uniforms(list, UB_blit_blit_vs_params, u);
+        const blit_blit_fs_params_t fu{};  // a plain copy: the eye images hold display values
+        apply_uniforms(list, UB_blit_blit_fs_params, fu);
+        list.draw(0, 3, 1);
+    }
+    list.end_pass();
+    if (im.desc.headless) {
+        im.gpu.commit_frame();
+        im.gpu.note_commit();
+    }
 }
 
 void RendererDeviceAccess::commit(Renderer& renderer) {

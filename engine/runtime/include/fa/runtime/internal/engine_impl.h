@@ -381,6 +381,7 @@ struct Engine::Impl {
     bool xrStartPending = false;    // factoria.json "xr": {"start"}: tried at the first frame, with the scene there
     bool xrOffPending = false;      // xr_start ended a session: the next frame tells the game, whatever came after
     std::string xrRequiredFailure;  // "xr": {"start": "required"} found no headset: what the player is told
+    bool xrReturnButton = false;    // the next session waits for the page's button: the player left the last one
     // Set while a replay feeds the input: whether the recording has "xr" entries (Engine::set_replay_headset).
     std::optional<bool> xrReplay;
     // The headset's images (fa/render/xr_graphics.h): the binding of the renderer that started, null where no runtime
@@ -394,7 +395,10 @@ struct Engine::Impl {
     void xr_prepare(GpuBackend backend, RendererDesc& desc);
     void xr_release_images();  // before the renderer goes
     void xr_after_runtime();   // after a frame's calls of the runtime: the GL state, the window's vsync and waits
-    Result<void> xr_start();   // a real session (xr.start and the project setting); Ok with a simulated headset on
+    // A real session (xr.start and the project setting); Ok with a simulated headset on. `waitForClick`: a browser's
+    // session waits for the page's button even inside a gesture.
+    Result<void> xr_start(bool waitForClick = false);
+    std::string xr_button_text() const;  // of a browser page's button (export.web.xr), in the game's language
     void xr_frame_begin(double dt, int fixedSteps);  // before the frame's steps: the pose and state into the input
     void xr_update_hold();                           // factoria.json "xr": {"pauseUnfocused"}
     void xr_drop();                                  // the headset is off at once, and nothing is told to the game

@@ -55,6 +55,10 @@
 #include "fa/scene/text_fit.h"
 #include "fa/scene/world.h"
 
+namespace fa::xr {
+struct PageLayer;  // fa/platform/xr.h
+}
+
 namespace fa::gpu {
 struct AdapterRequest;  // what a headset runtime asks of the device (RendererDesc::gpuAdapter)
 }
@@ -595,6 +599,9 @@ public:
     // and the screen-space items use, and capture() reads what the window shows (the left eye cropped to its shape, the
     // screen-space items over it). nullptr: back to one picture, as before.
     void set_stereo(const render::StereoView* view);
+    // A browser's headset (WebGL only): the two eyes of the last frame into the parts of the page layer's framebuffer
+    // that are theirs. After end_frame() and before present(); nothing without two eyes drawn or on another backend.
+    void present_layer(const xr::PageLayer& layer);
     bool stereo() const;
     // What eye 0 (left) or 1 (right) showed in the last stereo frame, as display values. False + `error` without one.
     bool capture_eye(int eye, Image& out, std::string* error = nullptr);

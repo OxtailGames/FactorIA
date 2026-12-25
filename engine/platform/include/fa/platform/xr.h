@@ -152,6 +152,7 @@ struct SessionOptions {
         bool buttonCentre = false;                // in the middle of the page instead of at the bottom
         float framebufferScale = 1.0f;            // XRWebGLLayer framebufferScaleFactor
         float foveation = -1.0f;                  // fixed foveation 0..1; negative: the browser's own
+        bool buttonOnly = false;                  // wait for the button even inside a gesture of the player's
     };
     Page page;
 };

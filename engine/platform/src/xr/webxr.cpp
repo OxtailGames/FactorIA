@@ -69,6 +69,8 @@ Fov fov_of(const double* m) {
     fov.right = static_cast<float>(std::atan((ox + 1.0) / sx));
     fov.up = static_cast<float>(std::atan((oy + 1.0) / sy));
     fov.down = static_cast<float>(std::atan((oy - 1.0) / sy));
+    // Numbers so large that the two sides of an angle are one are no projection either.
+    if (!(fov.left < fov.right) || !(fov.down < fov.up)) return Fov{-kQuarter, kQuarter, kQuarter, -kQuarter};
     return fov;
 }
 
@@ -374,7 +376,8 @@ public:
              {"button", Json::object({{"text", options.page.buttonText},
                                       {"color", options.page.buttonColor},
                                       {"background", options.page.buttonBackground},
-                                      {"centre", options.page.buttonCentre}})}});
+                                      {"centre", options.page.buttonCentre}})},
+             {"wait", options.page.buttonOnly}});
         page_->request(request.dump(-1, ' ', false, Json::error_handler_t::replace));
         open_ = true;
         state_ = SessionState::Off;
