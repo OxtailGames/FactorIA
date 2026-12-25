@@ -1427,8 +1427,11 @@ Json server_info(State& s) {
                                          {"bytes", total},
                                          {"fields", std::move(fields)}}));
     }
-    Json out = Json::object(
-        {{"role", "server"}, {"tick", s.tick}, {"peer", server.self}, {"peers", std::move(peers)}, {"entities", std::move(entities)}});
+    Json out = Json::object({{"role", "server"},
+                             {"tick", s.tick},
+                             {"peer", server.self},
+                             {"peers", std::move(peers)},
+                             {"entities", std::move(entities)}});
     if (server.options.migration != Migration::Off)
         out["migration"] = migration_info(server.options.migration, server.heirs, server.self);
     if (!server.away.empty()) {  // whose place is kept

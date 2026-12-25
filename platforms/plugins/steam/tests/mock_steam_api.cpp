@@ -173,7 +173,7 @@ struct World {
 World g;
 // Kept across "reset": how Steam starts (decides what SteamAPI_Init does) and where the calls of a process that exits are logged.
 std::string g_initMode, g_exitLog;
-bool g_noRemotePlay = false;  // a Steam client that hands out no ISteamRemotePlay (the accessor returns null)
+bool g_noRemotePlay = false;   // a Steam client that hands out no ISteamRemotePlay (the accessor returns null)
 bool g_noMatchmaking = false;  // and no ISteamMatchmaking
 
 void log_line(const std::string& line) {
@@ -741,7 +741,8 @@ MOCK_API bool SteamAPI_ManualDispatch_GetAPICallResult(i32, u64 call, void* buff
 
 // ISteamMatchmaking: the lobbies above, as far as the plugin uses them. As in Steam, data is written by the owner only,
 // member data by its member, and the owner is told to members only.
-MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(void* self, const char* key, const char* value, int comparison) {
+MOCK_API void SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter(void* self, const char* key, const char* value,
+                                                                         int comparison) {
     expect(self, &g_matchmaking, "ISteamMatchmaking::AddRequestLobbyListStringFilter");
     if (comparison != 0) violation("a lobby filter that is not Equal");
     g.filters[key] = value;
@@ -899,7 +900,8 @@ MOCK_API bool SteamAPI_ISteamMatchmaking_SendLobbyChatMsg(void* self, u64 id, co
     return true;
 }
 
-MOCK_API int SteamAPI_ISteamMatchmaking_GetLobbyChatEntry(void* self, u64 id, int index, u64* user, void* buffer, int size, int* type) {
+MOCK_API int SteamAPI_ISteamMatchmaking_GetLobbyChatEntry(void* self, u64 id, int index, u64* user, void* buffer,
+                                                          int size, int* type) {
     expect(self, &g_matchmaking, "ISteamMatchmaking::GetLobbyChatEntry");
     World::Lobby* lobby = find_lobby(id);
     if (!lobby || index < 0 || index >= static_cast<int>(lobby->chat.size())) return 0;

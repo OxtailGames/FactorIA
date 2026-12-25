@@ -23,7 +23,7 @@ struct SteamApi {
     void* apps = nullptr;
     void* userStats = nullptr;
     void* remoteStorage = nullptr;
-    void* remotePlay = nullptr;  // null when the library has no ISteamRemotePlay: the remotePlay service is then off
+    void* remotePlay = nullptr;   // null when the library has no ISteamRemotePlay: the remotePlay service is then off
     void* matchmaking = nullptr;  // null when the library has no ISteamMatchmaking: the lobbies service is then off
 
     void* module = nullptr;  // the library's handle (dlopen, LoadLibrary)

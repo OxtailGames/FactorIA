@@ -110,8 +110,7 @@ Estate estate_of(const State& s) {
         if (!p.hello || p.closing || p.watching || !p.resume.joinedOnce || p.resume.seconds == 0) return;
         Place place{p.id, p.team, p.resume.token, {}};
         if (!p.resume.hashed) place.hash = token_hash(p.resume.token);
-        if (p.resume.previous)
-            place.previous = p.resume.hashed ? *p.resume.previous : token_hash(*p.resume.previous);
+        if (p.resume.previous) place.previous = p.resume.hashed ? *p.resume.previous : token_hash(*p.resume.previous);
         estate.places.push_back(place);
     };
     for (const auto& [id, p] : server.peers) add(p);
@@ -303,11 +302,10 @@ void server_heirs(State& s) {
     for (const Candidate& c : found) heirs.push_back(c.heir);
     // A new order waits a second; a player who can no longer be in the list leaves it at once.
     const bool lacking = std::any_of(server.heirs.begin(), server.heirs.end(), [&](const MigrationHeir& old) {
-        return std::none_of(heirs.begin(), heirs.end(),
-                            [&](const MigrationHeir& now) { return now.peer == old.peer; });
+        return std::none_of(heirs.begin(), heirs.end(), [&](const MigrationHeir& now) { return now.peer == old.peer; });
     });
-    if (!same_heirs(heirs, server.heirs) && (lacking || heirs.size() != server.heirs.size() ||
-                                             s.tick - server.heirUs >= every * 4)) {
+    if (!same_heirs(heirs, server.heirs) &&
+        (lacking || heirs.size() != server.heirs.size() || s.tick - server.heirUs >= every * 4)) {
         server.heirs = std::move(heirs);
         server.heirUs = s.tick;
         ++server.heirList;
@@ -319,8 +317,8 @@ void server_heirs(State& s) {
             if (link.relay) link.relay->set_heirs(server.heirList, members);
     }
     for (auto& [id, peer] : server.peers)
-        peer.everything = server.options.migration == Migration::Full && !server.heirs.empty() &&
-                          server.heirs.front().peer == id;
+        peer.everything =
+            server.options.migration == Migration::Full && !server.heirs.empty() && server.heirs.front().peer == id;
     if (server.heirList == 0) return;
     const Estate estate = estate_of(s);
     for (auto& [id, peer] : server.peers) {
@@ -445,8 +443,8 @@ void client_migrate_update(State& s, std::uint64_t stepUs) {
     }
     // Direct connections: the old server has the first turn, unless it said goodbye; then each heir has one.
     const std::size_t heirs = c.heirs.heirs.size();
-    const int window = static_cast<int>(std::min<std::uint64_t>(t.elapsedUs / kHeirWindowUs, 1'000'000)) +
-                       (t.polite ? 1 : 0);
+    const int window =
+        static_cast<int>(std::min<std::uint64_t>(t.elapsedUs / kHeirWindowUs, 1'000'000)) + (t.polite ? 1 : 0);
     if (window == t.window || heirs == 0) return;
     t.window = window;
     if (window == 0) return;

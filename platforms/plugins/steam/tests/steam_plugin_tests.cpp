@@ -1373,13 +1373,12 @@ std::string other(Mock& mock, const std::string& lobby, Json what) {
 }
 
 void listen(Session& s) {
-    run(s.engine,
-        "globalThis.heard = []; globalThis.last = {};"
-        "for (const name of ['netLobby', 'netLobbyChat', 'netLobbyLeft', 'netLobbyStarted', 'netInvite'])"
-        "  game.on(name, (e) => { last[name] = e;"
-        "    heard.push(name === 'netLobby' ? 'lobby ' + e.lobby.members.length"
-        "      : name === 'netLobbyChat' ? 'chat ' + e.name + ' ' + e.text"
-        "      : name === 'netLobbyLeft' ? 'left ' + e.reason : name); }); 0");
+    run(s.engine, "globalThis.heard = []; globalThis.last = {};"
+                  "for (const name of ['netLobby', 'netLobbyChat', 'netLobbyLeft', 'netLobbyStarted', 'netInvite'])"
+                  "  game.on(name, (e) => { last[name] = e;"
+                  "    heard.push(name === 'netLobby' ? 'lobby ' + e.lobby.members.length"
+                  "      : name === 'netLobbyChat' ? 'chat ' + e.name + ' ' + e.text"
+                  "      : name === 'netLobbyLeft' ? 'left ' + e.reason : name); }); 0");
 }
 
 Json heard(Session& s) {

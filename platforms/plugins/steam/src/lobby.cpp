@@ -167,8 +167,7 @@ void set_lobby_data(u64 lobby, const std::string& key, const std::string& value)
 
 std::vector<u64> members_of(u64 lobby) {
     const SteamApi& s = steam();
-    const int count =
-        std::min(s.SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(matchmaking(), lobby), kMaxPlayers);
+    const int count = std::min(s.SteamAPI_ISteamMatchmaking_GetNumLobbyMembers(matchmaking(), lobby), kMaxPlayers);
     std::vector<u64> out;
     for (int i = 0; i < count; ++i)
         out.push_back(s.SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex(matchmaking(), lobby, i));
@@ -255,8 +254,7 @@ void show_presence() {
 
 void hide_presence() {
     for (const char* key : {"connect", "steam_player_group", "steam_player_group_size"})
-        if (!state().gamePresence.count(key))
-            steam().SteamAPI_ISteamFriends_SetRichPresence(steam().friends, key, "");
+        if (!state().gamePresence.count(key)) steam().SteamAPI_ISteamFriends_SetRichPresence(steam().friends, key, "");
 }
 
 // ----------------------------------------------------------------------------------------------- in and out, pushes --
@@ -429,8 +427,8 @@ void join(u64 lobby, const Json& name, const Json& data, std::function<void()> e
             if (r->response == 4) return refused("full", "the lobby is full");
             if (r->response == 2) return refused("notFound", "there is no such lobby");
             if (r->response != 1)
-                return refused("failed", "Steam did not let this player in (response " +
-                                             std::to_string(r->response) + ")");
+                return refused("failed",
+                               "Steam did not let this player in (response " + std::to_string(r->response) + ")");
             const char* code = nullptr;
             std::string why;
             if (lobby_data(lobby, "fa_game") != state().game || lobby_data(lobby, "fa_version") != state().version ||
@@ -569,9 +567,8 @@ void enter_op(const std::string& op, const Json& message) {
         if (name && (!name->is_string() || !good_text(name->str(), kNameBytes)))
             return bad("name has 1 to 64 bytes, without control characters");
         const Json* listed = message.find("public");
-        return create(name ? *name : Json("Lobby"),
-                      number_of(message, "maxPlayers", kDefaultPlayers, 1, kMaxPlayers), !listed || listed->boolean(),
-                      object_of(message, "data"), player, own, Json::object());
+        return create(name ? *name : Json("Lobby"), number_of(message, "maxPlayers", kDefaultPlayers, 1, kMaxPlayers),
+                      !listed || listed->boolean(), object_of(message, "data"), player, own, Json::object());
     }
     if (op == "quick") return quick(message, player, own);
     // join: by invitation, by the id of a list, or by code.
@@ -586,8 +583,7 @@ void enter_op(const std::string& op, const Json& message) {
         u64 lobby = 0;
         for (const auto& [steamLobby, handle] : st.handles)
             if (static_cast<double>(handle) == id->num()) lobby = steamLobby;
-        if (lobby == 0)
-            return refuse(st.rid, "notFound", "there is no such lobby", "Take the id from net.lobby.list.");
+        if (lobby == 0) return refuse(st.rid, "notFound", "there is no such lobby", "Take the id from net.lobby.list.");
         return join_and_answer(lobby, player, own);
     }
     const std::string code = code_of(message.string_or("code"));

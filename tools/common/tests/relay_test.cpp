@@ -1115,9 +1115,9 @@ TEST_CASE("relay: a room goes only to the players its host named, in order, once
     list.list = 9;
     other.say(list);
 
-    CHECK(refusal(first.ask(relay::Type::Create, "ABC234", 2)) == relay::Denial::CodeTaken);  // the host is here
-    w.run(9);                                                                                // and now it is not
-    CHECK(refusal(other.ask(relay::Type::Create, "ABC234", 4)) == relay::Denial::CodeTaken);  // claims to be next
+    CHECK(refusal(first.ask(relay::Type::Create, "ABC234", 2)) == relay::Denial::CodeTaken);   // the host is here
+    w.run(9);                                                                                  // and now it is not
+    CHECK(refusal(other.ask(relay::Type::Create, "ABC234", 4)) == relay::Denial::CodeTaken);   // claims to be next
     CHECK(refusal(second.ask(relay::Type::Create, "ABC234", 3)) == relay::Denial::CodeTaken);  // not its turn yet
     CHECK(first.ask(relay::Type::Create, "ABC234", 2).type == relay::Type::Welcome);
     CHECK(refusal(second.ask(relay::Type::Create, "ABC234", 3)) == relay::Denial::CodeTaken);  // taken

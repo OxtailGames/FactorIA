@@ -450,7 +450,9 @@ struct HandedRoom {
         const Json info = call(player, "net.info");
         return info.contains("migration") ? info["migration"]["heirs"] : Json();
     }
-    static bool settled(Engine& player) { return joined(player) && !call(player, "net.info").value("reconnecting", true); }
+    static bool settled(Engine& player) {
+        return joined(player) && !call(player, "net.info").value("reconnecting", true);
+    }
     static double car(Engine& player) { return eval(player, "world.find('car').transform.position.x").get<double>(); }
     void move_car(Engine& host, int x) {
         eval(host, "world.find('car').transform.position.x = " + std::to_string(x));
@@ -496,8 +498,9 @@ TEST_CASE("net sessions: a room goes to the first heir when its host dies, and t
     room.handed_over();
     room.rig.stalled.clear();
     REQUIRE(room.rig.until([&] { return call(room.server, "net.info").value("role", "") == "off"; }, 2400));
-    CHECK(eval(room.server, "heard.join(', ')").get<std::string>().find("another player of this room is its host now") !=
-          std::string::npos);
+    CHECK(
+        eval(room.server, "heard.join(', ')").get<std::string>().find("another player of this room is its host now") !=
+        std::string::npos);
     CHECK(room.rig.relay->counts().rooms == 1);
     CHECK(HandedRoom::settled(room.second));
 }

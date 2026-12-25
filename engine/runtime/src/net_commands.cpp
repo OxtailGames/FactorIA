@@ -314,8 +314,8 @@ std::shared_ptr<const net::MigrationRoad> migration_road(net::Replication& sessi
         through.server = target.relay;
         through.code = target.room;
         through.member = member;
-        road->claim = [&session, through, config, dialer = session.relay_dialer()](int maxPeers)
-            -> Result<net::ClaimedWay> {
+        road->claim = [&session, through, config,
+                       dialer = session.relay_dialer()](int maxPeers) -> Result<net::ClaimedWay> {
             const auto identity = session.identity();
             if (!identity) return identity.error();
             net::RelayOptions room = through;
@@ -330,9 +330,10 @@ std::shared_ptr<const net::MigrationRoad> migration_road(net::Replication& sessi
             way.transport = std::move(made.value());
             return way;
         };
-        road->reach = [through, config, key, dialer = session.relay_dialer()](
-                          const net::MigrationHeir&, const std::vector<crypto::Ed25519PublicKey>& heirKeys)
-            -> Result<std::unique_ptr<net::Transport>> {
+        road->reach =
+            [through, config, key, dialer = session.relay_dialer()](
+                const net::MigrationHeir&,
+                const std::vector<crypto::Ed25519PublicKey>& heirKeys) -> Result<std::unique_ptr<net::Transport>> {
             net::UdpConfig heard = config;
             if (key) heard.acceptKeys = heirKeys;  // a pinned key: that host, or one it named
             auto made = net::join_via_relay(through, key, heard, dialer);
@@ -375,8 +376,9 @@ std::shared_ptr<const net::MigrationRoad> migration_road(net::Replication& sessi
         way.port = port;
         return way;
     };
-    road->reach = [config, port](const net::MigrationHeir& heir, const std::vector<crypto::Ed25519PublicKey>&)
-        -> Result<std::unique_ptr<net::Transport>> {
+    road->reach = [config,
+                   port](const net::MigrationHeir& heir,
+                         const std::vector<crypto::Ed25519PublicKey>&) -> Result<std::unique_ptr<net::Transport>> {
         auto address = net::Address::parse(heir.address, port);
         if (!address) return address.error();
         if (!heir.key) return Error{"the next host has no key to be known by", ""};
@@ -403,9 +405,26 @@ std::unique_ptr<net::lan::Browser> open_browser(Engine& engine) {
 Json net::host_session(Engine& engine, const Json& a) {
     Engine::Impl& I = engine.runtime_impl();
     check_args_known(a,
-                     {"port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "relay", "token",
-                      "code", "lan", "reconnectSeconds", "mode", "players", "inputDelay", "maxRollback", "seed",
-                      "desync", "spectatorDelay", "dropSeconds", "migration"},
+                     {"port",
+                      "address",
+                      "radius",
+                      "maxPeers",
+                      "kilobytesPerSecond",
+                      "sendRate",
+                      "relay",
+                      "token",
+                      "code",
+                      "lan",
+                      "reconnectSeconds",
+                      "mode",
+                      "players",
+                      "inputDelay",
+                      "maxRollback",
+                      "seed",
+                      "desync",
+                      "spectatorDelay",
+                      "dropSeconds",
+                      "migration"},
                      "net.host");
     const bool object = a.is_object();
     const std::string relay = text_arg(a, "relay", "", "net.host");

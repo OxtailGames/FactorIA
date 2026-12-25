@@ -94,7 +94,7 @@ void Replication::State::teardown() {
     }
     leaving = false;
     if (role == SessionRole::Server) server_goodbye(*this, leaveReason);  // to whoever takes this server's place
-    prediction.reset();  // the history it holds is of this session
+    prediction.reset();                                                   // the history it holds is of this session
     match.reset();
     noInput.reset();
     if (role == SessionRole::Client) client_release(*this);

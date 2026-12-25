@@ -43,8 +43,8 @@ inline constexpr std::size_t kMaxAddressBytes = 256;  // of the way into a start
 // A lobby's code: the letters of a relay's room codes, none that reads like another.
 inline constexpr std::string_view kCodeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 inline constexpr std::size_t kCodeLength = 6;
-inline constexpr std::size_t kMaxInviteBytes = 128;  // of an invitation's text
-inline constexpr std::string_view kInvitePrefix = "lobby:";                 // ... of a lobby server: then its code
+inline constexpr std::size_t kMaxInviteBytes = 128;                        // of an invitation's text
+inline constexpr std::string_view kInvitePrefix = "lobby:";                // ... of a lobby server: then its code
 inline constexpr std::string_view kSteamInvitePrefix = "+connect_lobby ";  // ... of Steam: then the lobby's SteamID
 
 struct Config {

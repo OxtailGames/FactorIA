@@ -203,7 +203,8 @@ NetworkParse parse_network(const Json& section) {
         p.issue("/network/" + it.key(),
                 "unknown key " + in_quotes(it.key()) +
                     "; the keys here are \"hosts\", \"purpose\", \"lan\", \"lanPurpose\", \"lanIosMulticast\", "
-                    "\"lobbies\", \"relay\", \"prediction\", \"predictionHistoryMB\", \"webrtc\", \"iceServers\" and \"migration\"",
+                    "\"lobbies\", \"relay\", \"prediction\", \"predictionHistoryMB\", \"webrtc\", \"iceServers\" and "
+                    "\"migration\"",
                 did_you_mean(it.key(), known), true);
     }
     if (auto it = section.find("purpose"); it != section.end()) {

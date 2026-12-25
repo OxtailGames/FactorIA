@@ -124,9 +124,7 @@ public:
     void close(std::string_view text) override {
         if (!cable_->cut) inner_->close(text);
     }
-    std::vector<PeerId> peers() const override {
-        return cable_->cut ? std::vector<PeerId>{} : inner_->peers();
-    }
+    std::vector<PeerId> peers() const override { return cable_->cut ? std::vector<PeerId>{} : inner_->peers(); }
     std::optional<PeerStats> stats(PeerId peer) const override {
         return cable_->cut ? std::nullopt : inner_->stats(peer);
     }
@@ -141,10 +139,10 @@ private:
 struct Node {
     Engine engine;
     Replication* net = nullptr;
-    std::uint32_t peer = 0;  // as it joined
-    bool dead = false;       // the process is gone: not stepped, its cables cut
-    bool online = true;      // its own network
-    bool listening = false;  // it took the server's place: others can reach it
+    std::uint32_t peer = 0;                      // as it joined
+    bool dead = false;                           // the process is gone: not stepped, its cables cut
+    bool online = true;                          // its own network
+    bool listening = false;                      // it took the server's place: others can reach it
     std::vector<std::shared_ptr<Cable>> cables;  // every end that is this machine's or leads to it
     std::vector<std::shared_ptr<Cable>> own;     // the ends it reads from
     std::vector<std::string> events;
@@ -529,8 +527,8 @@ TEST_CASE("net migration: over UDP the next host listens where the one that left
         }
         return done();
     };
-    const Json hosted = call(*engines[0], "net.host",
-                             Json{{"port", 0}, {"address", "127.0.0.1"}, {"migration", "known"}});
+    const Json hosted =
+        call(*engines[0], "net.host", Json{{"port", 0}, {"address", "127.0.0.1"}, {"migration", "known"}});
     const std::string where = hosted["addresses"][0].get<std::string>();
     for (std::size_t i = 1; i < 3; ++i) {
         call(*engines[i], "net.join", Json{{"server", where}, {"serverKey", hosted["publicKey"]}});
@@ -550,4 +548,3 @@ TEST_CASE("net migration: over UDP the next host listens where the one that left
     }));
     CHECK(call(*engines[2], "net.info", Json::object()).value("peer", 0) == 2);
 }
-

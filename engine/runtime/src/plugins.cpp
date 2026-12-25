@@ -293,8 +293,8 @@ int add_backend(const FaPluginApi* api, const FaBackendDesc* d) {
     const std::string services = d->services ? d->services : "";
     std::vector<std::string> all = platform_services_all();
     all.push_back("lobbies");  // version 7: not a service of platform.*, the lobby client's
-    const std::string example = "e.g. \"services\": \"[\\\"achievements\\\",\\\"stats\\\"]\" (all of them: " +
-                                join(all, ", ") + ")";
+    const std::string example =
+        "e.g. \"services\": \"[\\\"achievements\\\",\\\"stats\\\"]\" (all of them: " + join(all, ", ") + ")";
     if (services.empty())
         return refuse(*p, "add_backend",
                       "'" + name + "' has no services: pass a JSON array of the ones it offers, " + example);

@@ -340,7 +340,7 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
         if (was.host && was.member == in_.member) code = was.code;
     }
     auto room = code.empty() ? rooms_.end() : rooms_.find(code);
-    u64 replaced = 0;  // the place it comes back to: only who made it knows the member id
+    u64 replaced = 0;     // the place it comes back to: only who made it knows the member id
     bool taking = false;  // a host of a room somebody else made, or one that had no host
     if (room != rooms_.end()) {
         if (host) {

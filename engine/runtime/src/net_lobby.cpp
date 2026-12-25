@@ -142,7 +142,8 @@ public:
     ~Client() override {
         if (transport_) transport_->close("done");  // the server frees the place at once
         // The platform outlives the game's session (a reload): its lobby is left, or the others would keep waiting.
-        if (open_ && !transport_ && !lobby_.is_null()) (void)impl().platform.lobby_send(Json{{"op", "leave"}, {"rid", 0}});
+        if (open_ && !transport_ && !lobby_.is_null())
+            (void)impl().platform.lobby_send(Json{{"op", "leave"}, {"rid", 0}});
     }
 
     Result<void> request(const std::string& op, const Json& args, Done done) override;
