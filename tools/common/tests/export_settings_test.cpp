@@ -305,6 +305,18 @@ TEST_CASE("export settings: saving with nothing changed does not touch the file"
     CHECK(stdfs::last_write_time(project_file(tmp)) == before);
 }
 
+TEST_CASE("export settings: a Quest build's targetSdk is written also when it is the engine's own default") {
+    testing::TempDir tmp;
+    testing::write_all(project_file(tmp),
+                       R"({"name": "G", "export": {"android": {"headset": "quest", "targetSdk": 34}}})");
+    auto s = load_export_settings(tmp.str());
+    REQUIRE(s.ok());
+    s->android.targetSdk = AndroidExportSettings{}.targetSdk;
+    REQUIRE(save_export_settings(tmp.str(), *s).ok());
+    const std::string text = testing::read_all(project_file(tmp));
+    CHECK(text.find("\"targetSdk\": " + std::to_string(s->android.targetSdk)) != std::string::npos);
+}
+
 TEST_CASE("export settings: save patches icon and export only, keeping the file's own layout") {
     testing::TempDir tmp;
     testing::write_all(project_file(tmp), kTemplateStyle);

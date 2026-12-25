@@ -1666,6 +1666,11 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "versionCode", b.versionCode, n.versionCode, d.versionCode);
         sync_field(o, "minSdk", b.minSdk, n.minSdk, d.minSdk);
         sync_field(o, "targetSdk", b.targetSdk, n.targetSdk, d.targetSdk);
+        // A Quest build has defaults of its own (headset_sdk()): there the engine's default is a choice to write down.
+        if (n.headset == "quest") {
+            if (b.minSdk != n.minSdk) o["minSdk"] = n.minSdk;
+            if (b.targetSdk != n.targetSdk) o["targetSdk"] = n.targetSdk;
+        }
         sync_field(o, "permissions", b.permissions, n.permissions, d.permissions);
         sync_field(o, "signingCerts", b.signingCerts, n.signingCerts, d.signingCerts);
         sync_field(o, "headset", b.headset, n.headset, d.headset);

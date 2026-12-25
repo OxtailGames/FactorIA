@@ -222,7 +222,8 @@ HeadsetSdk headset_sdk(const std::string& headset, const AndroidExportSettings& 
     HeadsetSdk sdk{s.minSdk, s.targetSdk};
     if (headset != "quest") return sdk;
     const auto written = [&](const char* pointer) {
-        return game.is_object() && game.contains(Json::json_pointer(pointer));
+        const Json::json_pointer at(pointer);
+        return game.is_object() && game.contains(at) && !game.at(at).is_null();
     };
     const bool minWritten = written("/export/android/minSdk");
     // A written minSdk above the shop's level raises the target with it: an app cannot target less than it needs.
