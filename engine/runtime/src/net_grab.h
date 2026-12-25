@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <map>
+#include <vector>
 
 #include "fa/core/math.h"
 #include "fa/core/types.h"
@@ -30,6 +31,8 @@ public:
     // player had is left to release_ownership (its onOwnerLeft); else it goes back to who had it.
     void drop_peer(std::uint32_t peer, bool leaves);
     void reset();  // another scene or another role: nothing is held through the session
+    // The server: what is out of its owner's keeping now, for whoever takes this server's place.
+    std::vector<Loan> loans() const;
     // A client: the pose and velocities of this entity are this machine's for now.
     bool mine(std::uint32_t netId) const;
 

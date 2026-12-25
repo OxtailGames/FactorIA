@@ -7,7 +7,10 @@
 #include <format>
 #include <fstream>
 #include <memory>
+#include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "fa/core/features.h"
 #include "fa/core/fs.h"
@@ -181,6 +184,20 @@ Json match_info(Node& node) {
 }
 
 float apart(const Vec3& a, const Vec3& b) { return length(a - b); }
+
+// A way in that nobody arrives through: what the next server opens (players reach it by a pair of their own).
+class Door final : public Transport {
+public:
+    std::string_view kind() const override { return "memory"; }
+    void update(u64) override {}
+    bool poll(Event&) override { return false; }
+    Result<void> send(PeerId, std::span<const u8>, const SendOptions&) override { return {}; }
+    void disconnect(PeerId, std::string_view) override {}
+    void close(std::string_view) override {}
+    std::vector<PeerId> peers() const override { return {}; }
+    std::optional<PeerStats> stats(PeerId) const override { return std::nullopt; }
+    double pressure(PeerId) const override { return 0; }
+};
 
 }  // namespace
 
@@ -453,4 +470,72 @@ TEST_CASE("net xr: a correction plays each step again with the head it had, and 
     CHECK(client.held("guestRight") == client.find("ball"));
     CHECK(server.owner("ball") == game.peer());
     CHECK(apart(server.where("ball"), client.where("ball")) < 0.05f);
+}
+
+TEST_CASE("net xr: a host that leaves while a player holds a thing does not leave it that player's for good") {
+    Machines game;
+    Node& server = *game.server;
+    Node& holder = *game.client;
+    const std::unique_ptr<Node> next = game.start();  // joins first: the one that takes the server's place
+    ServerOptions options;
+    options.migration = Migration::Known;
+    options.reconnectSeconds = 20;
+    // A pair of `to`'s own for one more player: the player's end of it.
+    const auto plug = [&options](Node& to) -> Result<std::unique_ptr<Transport>> {
+        auto [a, b] = make_memory_pair();
+        if (auto hosted = to.net->host(std::move(a), options); !hosted) return hosted.error();
+        return std::unique_ptr<Transport>(std::move(b));
+    };
+    const auto join = [&](Node& node) {
+        Node* n = &node;
+        auto road = std::make_shared<MigrationRoad>();
+        road->claim = [](int) -> Result<ClaimedWay> {
+            ClaimedWay way;
+            way.transport = std::make_unique<Door>();
+            return way;
+        };
+        road->reach = [&plug,
+                       &next](const MigrationHeir&,
+                              const std::vector<crypto::Ed25519PublicKey>&) -> Result<std::unique_ptr<Transport>> {
+            if (next->net->role() != SessionRole::Server) return make_error("nobody there");
+            return plug(*next);
+        };
+        JoinOptions how;
+        how.road = road;
+        auto way = plug(server);
+        REQUIRE(way);
+        REQUIRE(n->net->join(
+            std::move(way.value()), [] { return Result<std::unique_ptr<Transport>>(make_error("gone")); }, how));
+    };
+    const auto step = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            game.step();
+            next->engine.step(1);
+        }
+    };
+    join(*next);
+    step(30);
+    join(holder);
+    step(30);
+    REQUIRE(next->net->local_peer() == 1);
+    REQUIRE(holder.net->local_peer() == 2);
+    REQUIRE(server.net->set_owner(server.find("guest"), 2));
+    step(30);
+    Pair::put_on_headset(holder);
+    holder.move("right", kAtBall, 5, 1);
+    step(90);  // long enough for the next server to be told
+    REQUIRE(holder.held("guestRight") == holder.find("ball"));
+    REQUIRE(server.owner("ball") == 2);
+
+    server.net->leave();
+    step(300);
+    REQUIRE(next->net->role() == SessionRole::Server);
+    REQUIRE(holder.net->joined());
+    REQUIRE_FALSE(holder.net->info().value("reconnecting", false));
+
+    holder.move("right", kAtBall, 1, 0);
+    step(420);
+    CHECK(holder.held("guestRight") == kNullEntity);
+    CHECK(next->owner("ball") == 0);
+    CHECK(holder.owner("ball") == 0);
 }

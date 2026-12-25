@@ -178,7 +178,8 @@ until the answer is yes, and a refusal lets go.
   lets go (`onRelease`). With any other `secondHand` a held thing is refused to another player: two-hand steering and
   scaling are for the two hands of one player.
 - A player who leaves lets go. What was its own follows `Networked.onOwnerLeft`; what it only held goes back to whose it
-  was. A connection that is lost lets go too. On a host migration the new server asks again for what is in its hands.
+  was. A connection that is lost lets go too. On a host migration what was in a hand is its owner's again, and a hand
+  that still has it asks the new server for it.
 - A game with its own `Engine::set_xr_ownership` keeps it, and the session does not touch it.
 
 Limits: only a grabbable that is carried is shared. A lever, a door, a wheel or anything climbed stays as each machine

@@ -26,6 +26,7 @@ constexpr std::uint64_t kClaimStepUs = 4'000'000;  // a relay lets each next hei
 constexpr std::uint32_t kNetIdBlock = 1024;        // nextNetId is told rounded up to this
 constexpr std::size_t kMaxHeirAddress = 128;
 constexpr std::size_t kMaxPlaces = 1024;
+constexpr std::size_t kMaxLoans = 1024;
 
 template <std::size_t N>
 void write_bytes(BitWriter& out, const std::array<std::uint8_t, N>& bytes) {
@@ -117,6 +118,8 @@ Estate estate_of(const State& s) {
     for (const auto& [id, p] : server.peers) add(p);
     for (const auto& [id, away] : server.away) add(away.peer);
     if (estate.places.size() > kMaxPlaces) estate.places.resize(kMaxPlaces);
+    if (s.grab) estate.loans = s.grab->loans();
+    if (estate.loans.size() > kMaxLoans) estate.loans.resize(kMaxLoans);
     return estate;
 }
 
@@ -148,6 +151,11 @@ void write_list(BitWriter& out, const ServerState& server, const Estate* estate)
         write_bytes(out, place.hash);
         out.flag(place.previous.has_value());
         if (place.previous) write_bytes(out, *place.previous);
+    }
+    out.varuint(estate->loans.size());
+    for (const Loan& loan : estate->loans) {
+        out.varuint(loan.netId);
+        out.varint(loan.before);
     }
 }
 
@@ -286,6 +294,16 @@ void take_over(State& s, ClaimedWay way) {
         s.links.back().relayServer = std::move(way.relayServer);
         s.links.back().room = relay->room_code();
     }
+    // A change of server ends every loan: what was on loan is its owner's again, and a hand that still has it asks
+    // for it once more.
+    for (const Loan& loan : estate.loans) {
+        const auto found = s.server->entities.find(loan.netId);
+        const Entity e = found == s.server->entities.end() ? kNullEntity : found->second.e;
+        Networked* n = e != kNullEntity && world.alive(e) ? world.get<Networked>(e) : nullptr;
+        if (!n || n->owner == loan.before) continue;
+        n->owner = loan.before;
+        s.emit({NetEvent::Type::Owner, static_cast<std::uint32_t>(loan.before), e, loan.netId, {}});
+    }
     // What was of the host that left (0 too), and of players the new server knows nothing of: as if each had left.
     std::set<std::uint32_t> gone = {s.leftHost};
     world.each<Networked>([&](Entity, Networked& n) {
@@ -391,6 +409,13 @@ void client_heirs(State& s, BitReader& in, bool& ok) {
             read_bytes(in, place.hash);
             if (in.flag()) read_bytes(in, place.previous.emplace());
             estate.places.push_back(place);
+        }
+        const std::size_t loans = static_cast<std::size_t>(in.count(kMaxLoans));
+        for (std::size_t i = 0; i < loans && in.ok(); ++i) {
+            Loan loan;
+            loan.netId = static_cast<std::uint32_t>(bounded(0x7fffffffu));
+            loan.before = static_cast<std::int32_t>(std::clamp<std::int64_t>(in.varint(), 0, 0x3fffffff));
+            estate.loans.push_back(loan);
         }
     }
     ok = ok && in.ok();

@@ -162,6 +162,8 @@ carries the same messages (`lobby.send` in, the event `lobby` out; the Steam plu
 - **Taking over** (`take_over`): the client's remotes become the server's entities with their ids, kinds and layout
   numbers; entities it had hidden come back; networked entities it was never told of get new ids; everybody else gets
   an *away* place, the same one a reconnection uses, so the others resync by that road and no second protocol exists.
+  What a hand had on loan (`Msg::Grab`) is its owner's again: what the heirs are told lists each such thing with that
+  owner, and is up to a quarter of a second old. A hand that still holds it asks the new server.
   `Welcome` names the peer number of the host, which is how a client knows it changed (`netHost`).
 - **Telling a dead host from a dead line.** A client treats a timeout, or a server that closed without ending the
   session, as the host being gone; a polite `net.leave` says so, `end: true` does not. With direct connections the

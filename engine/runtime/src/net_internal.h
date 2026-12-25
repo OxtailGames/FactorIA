@@ -124,11 +124,17 @@ struct Place {
     TokenHash hash{};
     std::optional<TokenHash> previous;
 };
+// A thing in a player's hand or still flying from it (net_grab.h): who has it again when that ends.
+struct Loan {
+    std::uint32_t netId = 0;
+    std::int32_t before = 0;
+};
 struct Estate {
     std::uint32_t nextPeer = 1;
     std::uint32_t nextNetId = 1;  // rounded up: told again only when the server passes it
     ServerOptions options;
     std::vector<Place> places;
+    std::vector<Loan> loans;
 };
 struct HeirList {
     std::uint32_t version = 0;

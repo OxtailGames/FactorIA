@@ -521,6 +521,17 @@ void NetGrab::after_step() {
     if (s_.role == SessionRole::Client && !replaying()) client_after_step();
 }
 
+std::vector<Loan> NetGrab::loans() const {
+    const World& world = s_.world();
+    std::vector<Loan> out;
+    for (const auto& [bits, grip] : grips_) {
+        const Networked* n = world.alive(grip.e) ? world.get<Networked>(grip.e) : nullptr;
+        if (n && n->netId != 0 && grip.before != static_cast<std::int32_t>(grip.peer))
+            out.push_back({n->netId, grip.before});
+    }
+    return out;
+}
+
 void NetGrab::reset() {
     World& world = s_.world();
     for (const auto& [bits, grip] : grips_)
