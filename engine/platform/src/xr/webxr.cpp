@@ -483,11 +483,9 @@ public:
 
     Result<void> end_frame(u64) override { return {}; }  // the browser shows the frame when its callback returns
 
-    void set_room_wanted(bool on) override {
-        roomWanted_ = on;
-        if (!on) room_.reset();
-    }
-    real_room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
+    // The last room is kept while nobody wants it: the page sends it again only when it changes.
+    void set_room_wanted(bool on) override { roomWanted_ = on; }
+    real_room::RoomPtr room() const override { return roomWanted_ && open_ && running() ? room_ : nullptr; }
 
     // A browser asks as the session starts, and gives no feature it lacks or the player refused.
     Access access(Need need) override {

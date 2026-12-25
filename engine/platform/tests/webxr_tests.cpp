@@ -411,6 +411,13 @@ TEST_CASE("webxr: the planes and meshes of the page are the room, when the game 
     CHECK(session.room() == first);
     session.set_room_wanted(false);
     CHECK(!session.room());
+    // Back from a menu: the page says "" (nothing changed since it last told), and the room is still the one it told.
+    page.roomSays = "";
+    frame();
+    session.set_room_wanted(true);
+    CHECK(session.room() == first);
+    frame();
+    CHECK(session.room() == first);
     session.close();
 }
 
