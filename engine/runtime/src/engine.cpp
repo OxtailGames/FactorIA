@@ -979,13 +979,12 @@ void Engine::Impl::draw(double dt, bool settled) {
         static const std::string kNotBlocked;  // no string is built or copied per frame
         renderer->update_output(world.settings(), cfg.editorMode ? kEditorBlocked : kNotBlocked);
     }
+    if (gpu) gpu->end_frame();
     if (toCompositor) {
         xr::EyeImages eyes;
         (void)renderer->eye_images(eyes);  // without two eyes the frame still ends, and nothing is shown
         xrPlay->submit_eyes(eyes);
-    } else if (gpu) {
-        gpu->end_frame();
-    } else if (windowed && !cfg.editorMode) {
+    } else if (!gpu && windowed && !cfg.editorMode) {
         renderer->present(app_gfx_swapchain(), app_framebuffer_width(), app_framebuffer_height(), project.scaleMode);
     }
     renderStale = false;
