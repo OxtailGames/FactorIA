@@ -308,9 +308,9 @@ instances.
 | Backend | Technique | State |
 |---|---|---|
 | Metal | instanced double-wide, `[[clip_distance]]` | built and run |
-| Direct3D 11 | instanced double-wide, `SV_ClipDistance` | built, not run |
-| Direct3D 12 | instanced double-wide, `SV_ClipDistance` | built, not run |
-| Vulkan | instanced double-wide, `shaderClipDistance` | built, not run |
+| Direct3D 11 | instanced double-wide, `SV_ClipDistance` | written, never run |
+| Direct3D 12 | instanced double-wide, `SV_ClipDistance` | written, never run |
+| Vulkan | instanced double-wide, `shaderClipDistance` | written, never run |
 | OpenGL, GLES3, WebGL2 | two passes | |
 | Multiview (Vulkan) | not used: the shader compiler and the pipeline layer have no view mask | |
 
@@ -364,7 +364,7 @@ Not built or not checked:
   the headset.
 - Android has no images yet: the runtime's OpenGL ES and Vulkan paths there are not wired.
 - Only the head camera is drawn in the eyes: split screen and other cameras with a viewport are not.
-- One pass runs on Metal only here; Direct3D 11 is compiled and not run, Direct3D 12 and Vulkan have no run at all.
+- One pass has run on Metal only: it is written for Direct3D 11, Direct3D 12 and Vulkan and has never run there.
 - One pass shares the main pass only: a camera with a depth prepass (ambient occlusion, reflections, TAA, motion
   vectors, GI2D), a material that reads the picture behind it or a 2D shader that reads the scene draws two passes.
 - The design size (queries, input, the layout of screen items) stays the window's.
