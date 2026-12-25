@@ -377,3 +377,45 @@ TEST_CASE("menus: the shared model lists its actions and reads Ctrl as the main 
     CHECK(menus::menu_shortcut("nonsense+").empty());
     CHECK(fold_for_search("\xC3\x81RBOL Ni\xC3\xB1o") == "arbol nino");
 }
+
+TEST_CASE("menus: a menu button from data is the one from code, and tells what was chosen") {
+    const char* data = R"json({"kind": "menuButton", "id": "file", "name": "File", "props": {"items": [
+        {"id": "open", "label": "Open", "shortcut": "Mod+O", "icon": "search"}, "-",
+        {"id": "export", "label": {"en": "Export", "es": "Exportar"}, "items": [{"id": "game", "label": "Game"}]}]}})json";
+    check_same_as_data(
+        [](Ui& ui) {
+            MenuButtonProps props;
+            props.name = literal_text("File");
+            menu_button(ui, "file", props);
+        },
+        data);
+
+    Stage stage([&](Ui& ui) { build_from_data(ui, Json::parse(data)); });
+    stage.focus("file");
+    stage.press(UiKey::Enter);
+    stage.frame();
+    REQUIRE(stage.has("file.menu"));
+    stage.press(UiKey::End);
+    stage.press(UiKey::Right);
+    stage.frame();
+    stage.ui.take_events();
+    stage.press(UiKey::Enter);
+    stage.frame();
+    CHECK_FALSE(stage.has("file.menu"));
+    const std::vector<UiEvent> events = stage.ui.take_events();
+    bool told_choice = false;
+    for (const UiEvent& event : events)
+        if (event.event == "choose") {
+            told_choice = true;
+            CHECK(event.id == "test/file");
+            CHECK(event.value == Json("export/game"));
+        }
+    CHECK(told_choice);
+
+    Window bad;
+    bad.build([](Ui& ui) {
+        build_from_data(ui, Json::parse(R"json({"kind": "menuButton", "id": "m", "name": "M", "props":
+            {"items": [{"id": "a", "labl": "A"}]}})json"));
+    });
+    CHECK(bad.first_error().find("label") != std::string::npos);
+}

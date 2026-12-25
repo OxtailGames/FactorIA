@@ -46,9 +46,13 @@ Result<const Node*> usable(const Ui& ui, std::string_view id) {
 // A point of the node where the pointer would act on it and on nothing else.
 Result<Vec2> reach(const Ui& ui, const Node& node, bool throughParts = false) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
-    if (const NodeIndex dialog = ui.blocking_modal(index); dialog != kNoNode)
-        return cannot(ui, node.id, "the dialog '" + std::string(ui.node(dialog).id) + "' is open",
-                      "Answer it or close it first: only what is in it can be used.");
+    if (const NodeIndex over = ui.blocking_modal(index); over != kNoNode) {
+        const bool menu = ui.node(over).role == Role::Menu;
+        return cannot(ui, node.id,
+                      std::string(menu ? "the menu '" : "the dialog '") + std::string(ui.node(over).id) + "' is open",
+                      menu ? "Choose from it or close it first (Escape, or a press outside it)."
+                           : "Answer it or close it first: only what is in it can be used.");
+    }
     if (!node.enabled)
         return cannot(ui, node.id, "it is off" + (node.reason.empty() ? std::string() : ": " + node.reason),
                       "Do first what turns it on.");

@@ -9,6 +9,7 @@
 
 #include "clip.h"
 #include "fa/core/strings.h"
+#include "fa/toolui/menu_model.h"
 
 namespace fa::toolui {
 
@@ -278,6 +279,63 @@ std::optional<Problem> check_choices(const Json& value, const std::string& name)
     return std::nullopt;
 }
 
+constexpr std::size_t kMaxDataMenuItems = 2000;
+constexpr int kMaxDataMenuDepth = 8;
+
+// `items` counts those of every menu of the value.
+std::optional<Problem> check_menu_items(const Json& value, const std::string& name, int depth, std::size_t& items) {
+    const std::string hint = "Write [{\"id\": \"open\", \"label\": \"Open\", \"shortcut\": \"Mod+O\"}, \"-\"].";
+    if (!value.is_array()) return Problem{"'" + name + "' must be a list of menu items", hint};
+    if (depth > kMaxDataMenuDepth)
+        return Problem{"'" + name + "' has submenus more than " + std::to_string(kMaxDataMenuDepth) + " deep", hint};
+    static const std::vector<std::string> kKeys{"id",      "label",   "shortcut", "icon", "enabled",
+                                                "reason",  "checked", "tooltip",  "items"};
+    std::vector<std::string> seen;
+    for (const Json& item : value) {
+        if (++items > kMaxDataMenuItems)
+            return Problem{"'" + name + "' has more than " + std::to_string(kMaxDataMenuItems) + " items",
+                           "A list that long belongs in a drop-down, which searches in it."};
+        if (item.is_string() && item.get_ref<const std::string&>() == "-") continue;
+        const Json* id = item.is_object() ? member(item, "id") : nullptr;
+        if (!id || !id->is_string() || id->get_ref<const std::string&>().empty() ||
+            id->get_ref<const std::string&>().size() > kMaxKeyBytes || !member(item, "label"))
+            return Problem{"'" + name + "' has an item without a \"label\" or an \"id\" of 1 to " +
+                               std::to_string(kMaxKeyBytes) + " bytes",
+                           hint};
+        const std::string& key = id->get_ref<const std::string&>();
+        if (std::find(seen.begin(), seen.end(), key) != seen.end())
+            return Problem{"'" + name + "' has two items with the id '" + clipped(key, 64) + "' in one menu",
+                           "Give each item an id of its own."};
+        seen.push_back(key);
+        for (const auto& field : item.items()) {
+            const std::string& k = field.key();
+            if (std::find(kKeys.begin(), kKeys.end(), k) == kKeys.end())
+                return Problem{"a menu item of '" + name + "' has no key '" + clipped(k, 64) + "'. " +
+                                   did_you_mean(clipped(k, 64), kKeys),
+                               hint};
+            if (k == "label" || k == "reason" || k == "tooltip") {
+                if (auto problem = check_text(field.value(), k)) return problem;
+            } else if ((k == "enabled" || k == "checked") && !field.value().is_boolean()) {
+                return Problem{"'" + k + "' of a menu item of '" + name + "' must be true or false", hint};
+            } else if (k == "icon") {
+                const std::string written = field.value().is_string() ? field.value().get<std::string>() : "";
+                if (!icon_from_name(written))
+                    return Problem{"there is no icon '" + clipped(written, 64) + "'. " +
+                                       did_you_mean(clipped(written, 64), icon_names()),
+                                   "The icons are listed in docs/design/TOOLUI_DRAWING.md."};
+            } else if (k == "shortcut") {
+                const std::string written = field.value().is_string() ? field.value().get<std::string>() : "";
+                if (menus::menu_shortcut(written).empty())
+                    return Problem{"'" + clipped(written, 64) + "' is not a shortcut",
+                                   "Write keys joined with '+', such as \"Mod+O\" or \"F5\"."};
+            } else if (k == "items") {
+                if (auto problem = check_menu_items(field.value(), name, depth + 1, items)) return problem;
+            }
+        }
+    }
+    return std::nullopt;
+}
+
 std::string plain_number(double v) {
     std::string out = Json(v).dump();
     if (out.size() > 2 && out.compare(out.size() - 2, 2, ".0") == 0) out.resize(out.size() - 2);
@@ -318,6 +376,10 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             break;
         }
         case PropType::Choices: return check_choices(value, name);
+        case PropType::MenuItems: {
+            std::size_t items = 0;
+            return check_menu_items(value, name, 1, items);
+        }
         case PropType::Icon: {
             if (!value.is_string()) return wrong_type("the name of an icon");
             const std::string written = value.get<std::string>();
@@ -508,8 +570,8 @@ struct Builder {
 }  // namespace
 
 std::string_view prop_type_name(PropType type) {
-    constexpr std::array<std::string_view, 10> kNames{"bool", "number", "integer", "string", "text",
-                                                      "enum", "space",  "choices", "icon",   "shortcut"};
+    constexpr std::array<std::string_view, 11> kNames{"bool",  "number",  "integer", "string",   "text",     "enum",
+                                                      "space", "choices", "icon",    "shortcut", "menuItems"};
     return kNames[std::size_t(type)];
 }
 

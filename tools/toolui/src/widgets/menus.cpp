@@ -362,6 +362,58 @@ void declare_level(Ui& ui, const std::vector<Level>& levels, std::size_t depth, 
     ui.close();  // the panel
 }
 
+// The items of a tree from data (already checked), with their texts in the language of the window.
+std::vector<Item> items_from(const Ui& ui, const Json& list) {
+    std::vector<Item> out;
+    out.reserve(list.size());
+    const auto text = [&](const Json& value) {
+        return value.is_string() ? value.get<std::string>() : ui.strings().resolve(Text::localized(value));
+    };
+    for (const Json& from : list) {
+        if (from.is_string()) {
+            out.push_back(menus::separator());
+            continue;
+        }
+        Item item;
+        for (const auto& field : from.items()) {
+            const std::string& k = field.key();
+            const Json& v = field.value();
+            if (k == "id")
+                item.key = v.get<std::string>();
+            else if (k == "label")
+                item.label = text(v);
+            else if (k == "shortcut")
+                item.shortcut = v.get<std::string>();
+            else if (k == "icon")
+                item.icon = icon_from_name(v.get<std::string>());
+            else if (k == "enabled")
+                item.enabled = v.get<bool>();
+            else if (k == "checked")
+                item.checked = v.get<bool>();
+            else if (k == "reason")
+                item.reason = text(v);
+            else if (k == "tooltip")
+                item.tooltip = text(v);
+            else if (k == "items") {
+                item.kind = Item::Kind::Menu;
+                item.children = items_from(ui, v);
+            }
+        }
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+void declare_menu_button(DataNode& node) {
+    MenuButtonProps props;
+    widget::common_from_data(props, node);
+    props.name = node.name;
+    if (const auto it = node.props.find("items"); it != node.props.end()) props.items = items_from(node.ui, *it);
+    if (const std::string icon = widget::text_prop(node.props, "icon"); !icon.empty()) props.icon = icon_from_name(icon);
+    const MenuResult result = menu_button(node.ui, node.key, props);
+    if (!result.chosen.empty()) node.ui.note_choice(node.ui.child_id(node.key), result.chosen);
+}
+
 }  // namespace
 
 namespace widget {
@@ -583,6 +635,14 @@ MenuResult context_menu(Ui& ui, std::string_view key, const ContextMenuProps& pr
     return out;
 }
 
-void register_menus_kinds(KindTable&) {}
+void register_menus_kinds(KindTable& table) {
+    table.add(widget::widget_kind(
+        "menuButton", Role::Button, false,
+        {{"items", PropType::MenuItems, 0, 0, "", "",
+          "What the menu holds: items with an id and a label, \"-\" for a line, \"items\" for a submenu."},
+         {"icon", PropType::Icon, 0, 0, "", "", "An icon before the name."}},
+        "A button that opens a menu; choosing tells \"choose\" with the ids from the top one, \"file/export\".",
+        declare_menu_button));
+}
 
 }  // namespace fa::toolui

@@ -13,7 +13,8 @@ to one never edits another:
 | `basic` | label, heading, separator, button, checkbox, switch, radio group, segmented control |
 | `fields` | text field of one line |
 | `layout` | form row, section, scroll area, splitter |
-| `lists`, `menus`, `tabs`, `feedback` | none yet |
+| `menus` | menu, menu button, context menu ([what opens over the window](TOOLUI_OVERLAYS.md)) |
+| `lists`, `tabs`, `feedback` | none yet |
 
 `widgets/common.h` has `WidgetResult` and one `register_<family>_kinds` per family, which `KindTable::standard()` calls.
 
@@ -319,3 +320,12 @@ Two panes (the first child, the others) with a handle that resizes them.
 | `min` | number | `80` | The smallest first pane. |
 | `minOther` | number | `80` | The smallest second pane. |
 | `max` | number | none | The largest first pane. |
+
+### `menuButton`
+
+A button that opens a menu; choosing tells "choose" with the ids from the top one, "file/export".
+
+| Property | Type | Default | What it is |
+|---|---|---|---|
+| `items` | menuItems | none | What the menu holds: items with an id and a label, "-" for a line, "items" for a submenu. |
+| `icon` | icon | none | An icon before the name. |

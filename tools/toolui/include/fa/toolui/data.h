@@ -30,6 +30,9 @@ enum class PropType : std::uint8_t {
     Choices,
     Icon,      // the name of an icon
     Shortcut,  // as parse_shortcut reads it: "Mod+S"
+    // The items of a menu: a list of "-" (a line) or {"id", "label", "shortcut", "icon", "enabled", "reason", "checked",
+    // "tooltip", "items"}.
+    MenuItems,
 };
 std::string_view prop_type_name(PropType type);
 

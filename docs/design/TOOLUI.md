@@ -10,6 +10,7 @@ opens no window and reads no clock.
 ## Pages
 
 - [Widgets](TOOLUI_WIDGETS.md): the simple widgets, what each one reports, and how to write one.
+- [What opens over the window](TOOLUI_OVERLAYS.md): menus, drop-downs, tooltips and dialogs.
 - [Drawing, theme and icons](TOOLUI_DRAWING.md): the shapes, texts and icons a node is painted with, and the theme.
 - [Baseline numbers of the editor's window](TOOLUI_BASELINE.md): what the window costs (start, idle processor time,
   memory, size), how it is measured, and the numbers before and after draw on demand.
