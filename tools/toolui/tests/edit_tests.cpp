@@ -57,8 +57,7 @@ TEST_CASE("toolui edits: a drag is one step, a change replaces the one before it
     w.build(declare);
     w.ui.feed(InputEvent::up(50, 10));
     w.build(declare);
-    CHECK(steps(w.ui.take_edits()) ==
-          "test/volume begin 10.0; test/volume change 50.0; test/volume commit 50.0; ");
+    CHECK(steps(w.ui.take_edits()) == "test/volume begin 10.0; test/volume change 50.0; test/volume commit 50.0; ");
     CHECK(w.ui.take_edits().empty());
     CHECK(w.ui.take_events().empty());  // not a tree from data
 

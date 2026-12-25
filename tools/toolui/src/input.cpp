@@ -191,7 +191,6 @@ void Ui::begin_input() {
     io.current = std::move(io.pending);
     io.pending.clear();
     io.again = false;
-    io.redraw = false;
     io.dirty.store(false);
     io.wakeAt = std::numeric_limits<double>::infinity();
     io.animating = false;
@@ -292,29 +291,29 @@ InputResult Ui::feed(const InputEvent& event) {
     InputState& io = *io_;
     if (std::isfinite(event.time) && event.time > io.now) io.now = event.time;
     switch (event.type) {
-    case EventType::PointerMove:
-    case EventType::PointerDown:
-    case EventType::PointerUp:
-    case EventType::PointerLeave:
-    case EventType::PointerCancel: pointer_event(event, out); break;
-    case EventType::Wheel: wheel_event(event, out); break;
-    case EventType::KeyDown:
-    case EventType::KeyUp: key_event(event, out); break;
-    case EventType::Text:
-    case EventType::Composition:
-    case EventType::CompositionCommit: text_event(event, out); break;
-    case EventType::SetValue: set_event(event, out); break;
-    case EventType::WindowFocus:
-        if (!event.focused) {
-            release(true);
-            end_composition();
-            io.pointerKnown = false;
-            move_hot({});
-        }
-        if (io.windowFocused != event.focused) io.again = true;
-        io.windowFocused = event.focused;
-        io.blinkFrom = io.now;
-        break;
+        case EventType::PointerMove:
+        case EventType::PointerDown:
+        case EventType::PointerUp:
+        case EventType::PointerLeave:
+        case EventType::PointerCancel: pointer_event(event, out); break;
+        case EventType::Wheel: wheel_event(event, out); break;
+        case EventType::KeyDown:
+        case EventType::KeyUp: key_event(event, out); break;
+        case EventType::Text:
+        case EventType::Composition:
+        case EventType::CompositionCommit: text_event(event, out); break;
+        case EventType::SetValue: set_event(event, out); break;
+        case EventType::WindowFocus:
+            if (!event.focused) {
+                release(true);
+                end_composition();
+                io.pointerKnown = false;
+                move_hot({});
+            }
+            if (io.windowFocused != event.focused) io.again = true;
+            io.windowFocused = event.focused;
+            io.blinkFrom = io.now;
+            break;
     }
     return out;
 }
@@ -424,9 +423,9 @@ void Ui::pointer_event(const InputEvent& event, InputResult& out) {
         io.dragging = io.panning = io.captureForeign = io.doublePress = false;
         io.touch = event.touch;
         io.panArea.clear();
-        io.captureContext = event.button == PointerButton::Secondary ||
-                            (io.settings.mac && event.button == PointerButton::Primary &&
-                             (event.modifiers & mods::kCtrl) != 0);
+        io.captureContext =
+            event.button == PointerButton::Secondary ||
+            (io.settings.mac && event.button == PointerButton::Primary && (event.modifiers & mods::kCtrl) != 0);
         bool swallowed = false;
         outside_press(hit, swallowed);
         if (swallowed || blocked) {
@@ -876,7 +875,8 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             out.used = true;
             return;
         }
-        if (n->input.click && n->enabled && !n->input.text && held == 0 && (key == UiKey::Enter || key == UiKey::Space)) {
+        if (n->input.click && n->enabled && !n->input.text && held == 0 &&
+            (key == UiKey::Enter || key == UiKey::Space)) {
             if (!event.repeat) {  // held down it does not press again and again
                 ++io.pending[focus_].clicks;
                 note(*n, "press");
@@ -891,7 +891,9 @@ void Ui::key_event(const InputEvent& event, InputResult& out) {
             out.used = true;
             return;
         }
-        if (held == 0 && group_key(f, key)) {
+        // A text field keeps the keys that move its caret.
+        const bool caretKey = key == UiKey::Left || key == UiKey::Right || key == UiKey::Home || key == UiKey::End;
+        if (held == 0 && !(typing && caretKey) && group_key(f, key)) {
             out.used = true;
             return;
         }
@@ -993,9 +995,7 @@ Response Ui::response(std::string_view id) const {
     return out;
 }
 
-Response Ui::response(NodeIndex node) const {
-    return node < count_ ? response(nodes_[node].id) : Response{};
-}
+Response Ui::response(NodeIndex node) const { return node < count_ ? response(nodes_[node].id) : Response{}; }
 
 std::string Ui::keyboard_owner() const {
     const auto it = retained_.find(focus_);

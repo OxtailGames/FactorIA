@@ -196,7 +196,7 @@ TEST_CASE("toolui wheel: the innermost area that can move takes it, then the one
     CHECK(w.ui.scroll_offset("test/page").y == 0.0f);
     w.build(nested_scroll);
     CHECK(w.at("page/list/row0").rect.y == -20.0f);
-    w.ui.feed(InputEvent::wheel(10, 10, 0, 100, true));  // a trackpad: units as they are
+    w.ui.feed(InputEvent::wheel(10, 10, 0, 100, true));      // a trackpad: units as they are
     CHECK(w.ui.scroll_offset("test/page/list").y == 40.0f);  // its end
     CHECK(w.ui.scroll_offset("test/page").y == 0.0f);        // this gesture stops there
     w.ui.feed(InputEvent::wheel(10, 10, 0, 7.25f, true));

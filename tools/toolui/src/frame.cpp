@@ -68,11 +68,12 @@ FrameNeed Ui::next_frame(double now, const DrawSize& frame) {
     InputState& io = *io_;
     if (std::isfinite(now) && now > io.now) io.now = now;
     FrameNeed need;
-    const bool resized = frame.width != io.frame.width || frame.height != io.frame.height || frame.scale != io.frame.scale;
+    const bool resized =
+        frame.width != io.frame.width || frame.height != io.frame.height || frame.scale != io.frame.scale;
     need.animate = io.animating;
     need.build = build_ == 0 || io.dirty.load() || io.again || resized || io.animating || io.now >= io.wakeAt ||
                  strings_.generation() != io.stringsGeneration;
-    need.draw = need.build || io.redraw || io.hasLive;
+    need.draw = need.build || io.hasLive;
     if (io.hasLive) need.animate = true;
 
     double wake = io.wakeAt - io.now;

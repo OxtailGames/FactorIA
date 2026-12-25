@@ -1,12 +1,14 @@
 # The tools' own interface: panels
 
 `tools/toolui` (`fa_toolui`, namespace `fa::toolui`) is the interface of the developer tools. A window is a **tree of
-nodes** that the code, or a piece of data, describes; the toolkit lays it out in whole pixels, keeps what has to last
-and says what is on screen. Drawing, theme and icons are in [TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
+nodes** that the code, or a piece of data, describes; the toolkit lays it out in whole pixels, routes the pointer and
+the keyboard to it, keeps what has to last and says what is on screen. Drawing, theme and icons are in
+[TOOLUI_DRAWING.md](TOOLUI_DRAWING.md).
 
-What is here: the tree, the tree from data, layout, texts and a registry that only reads. What is **not** here yet:
-input (pointer, keyboard, focus order), widgets, painting of a tree, events, actions, the dirty model and undo. Those
-are built on the nodes described below.
+What is here: the tree, the tree from data, layout, texts, input and focus, draw on demand, the reports of edits and a
+registry that reads and acts. What is **not** here yet: the widgets and the painting of a tree. The host of a window
+gives the toolkit plain values (events, the time in seconds, a wake-up callback) and does what it answers: the toolkit
+opens no window and reads no clock.
 
 ## Why it is not `engine/ui`
 
@@ -63,7 +65,8 @@ The tree is rebuilt, so what has to last is kept by id:
   keep it.
 - `set_scroll(id, offset)` / `scroll_offset(id)` are a scroll area's offset in logical units; `end()` keeps it inside
   the content.
-- `set_focus`, `set_hot` and `set_pressed` mark one node each; the input handling will call them.
+- The focused, hovered and pressed nodes are kept by id too. The input handling sets them; `set_focus` moves the
+  keyboard from code (a menu that opens takes it).
 
 ### What a node says after `end()`
 
@@ -171,8 +174,113 @@ meant and, through `describe()`, gives typings and docs their source. A tool add
 | `spacer` | `grow` is 1 unless given |
 
 A wrong node (unknown kind or property, wrong type, value out of range) is **one error node in its place**, with the
-JSON pointer of what is wrong (`/children/2/props/gap`); its siblings are built as usual. Events out of such a tree
-arrive with the input handling.
+JSON pointer of what is wrong (`/children/2/props/gap`); its siblings are built as usual. What happens to such a
+node also comes out as data (see "Events").
+
+## Input
+
+The host feeds events (`InputEvent::move`, `down`, `up`, `wheel`, `key_down`, `typed`, ...) with `feed()`, between
+builds; they are routed on the nodes of the last build. What a node does with them is `NodeDesc::input` (an
+`Interaction`): a node with nothing set lets them through to what it is inside of. While declaring the next build the
+code reads what happened:
+
+```cpp
+NodeDesc desc;
+desc.role = Role::Button;
+desc.name = "file.save"_k;
+desc.input.click = desc.input.focus = true;
+desc.input.shortcut = parse_shortcut("Mod+S").value();
+const NodeIndex save = ui.leaf("save", desc);
+if (ui.response(save).clicked()) document.save();
+```
+
+`response()` says `hovered`, `pressed`, `focused` now, and since the last build: `clicks`, `doubleClicked`, `context`,
+`middle`, `dismissed`, the drag, the wheel, the keys and texts, and a value given by the registry. `child_id(key)` gives
+the id before the node is declared. After an action the window is built once more, so what it changed shows.
+
+### Pointer, wheel and touch
+
+- Only the top-most node under the pointer is hovered. A `passThrough` node (a tooltip) does not count.
+- A press holds the node until the release: it is clicked when released over it. The keyboard follows the press to the
+  nearest focusable node; a press on nothing focusable drops it, one on a node that is off leaves it.
+- A second press within 0.5 s and 4 units of a click on the same node is a double click.
+- A `drag` node drags once the pointer is 4 units from the press; it is not clicked then. Escape, a lost pointer or a
+  window that loses the keyboard cancel the drag (`dragCancelled`).
+- The context menu is asked for by the secondary button, Ctrl+click on a Mac, the menu key and Shift+F10.
+- The wheel goes to the nearest `wheel` node, else to the scroll areas from the inner one out: what one cannot take goes
+  to the next, up to an overlay. Shift turns it sideways. `precise` distances (a trackpad) keep their fractions.
+- A finger is a pointer: dragging a scroll area that has more to show moves it (unless the node drags), and there is no
+  hover once it lifts.
+
+A node with `dismiss` set gets `dismissed` and the code stops declaring it: `Escape` closes on Escape only, `Outside`
+also on a press outside (which still does what it would), `Swallow` uses that press up (a menu).
+
+### The keyboard
+
+A node is focusable with `focus`, `text` or `foreign`; `click` alone is not. Tab and Shift+Tab follow the order of the
+tree, over what is shown and on, and scroll it into view. A node with a `group` is one stop: the arrows, Home and End
+move inside it (a text field keeps Left, Right, Home and End), and Tab comes back to where it was. A node that is
+turned off keeps the keyboard if it had it.
+
+A `modal` node keeps the pointer and the keyboard in: it takes the focus when it appears (on the selected node, else the
+first), and when it goes the focus returns. The same happens when the focused node is no longer declared. `focus_visible()`
+and `Node::focusVisible` are true when the keyboard put it there: that is when the ring is drawn.
+
+A key is taken, in this order, by: an input method that is composing; a foreign owner (below); Tab (a `tabs` node keeps
+it); Escape (cancels a drag, else goes to the focused node if it has an edit open, else closes the top-most `dismiss`
+node, else goes to the focused node); the menu key; Enter or Space on a focused `click` node (held down they press
+once); an `arrows` node; the arrows of a group; a text node; the shortcuts; the focused node.
+
+A shortcut is data (`Interaction::shortcut`, `parse_shortcut("Mod+Shift+Z")`, `shortcut_label` for the menu): `Mod` is
+Cmd on a Mac and Ctrl elsewhere (`InputSettings::mac`). It presses its node. Inside a `shortcutScope` node it works only
+while the focus is inside; the deepest scope wins. A text field keeps every key except F1 to F12 and the chords with
+`Mod` that do not edit: A, C, V, X, Y, Z, the arrows, Home, End, the page keys, Backspace and Delete stay with it, as
+does every chord with Alt.
+
+### Text and the input method
+
+Typed text (`typed`) goes to the focused node, in order with its keys (`Response::input`). `composition` gives the
+pre-edit string, its caret and selection in code points; `composition()` returns it for the field to draw, and while
+there is one the keys are the input method's. `commit` types the result. Moving the focus or losing the window drops the
+composition.
+
+The host tells the platform what `text_input()` says: whether a text node has the keyboard, where its caret is (the
+widget says it with `set_caret_rect`, pixels of the framebuffer) and `cancels`, which grows when the platform's
+composition has to be cancelled.
+
+### Other owners
+
+A `foreign` node is a rectangle another owner draws (the game view, a panel of another toolkit). `feed()` answers
+`{used, host, owner, left}`: `host` with `owner` says the event is for it, `left` that the pointer has just left one.
+There is one keyboard owner, `keyboard_owner()`: the focused foreign node, else the interface. While a foreign owner has
+the keyboard only the shortcuts with `Mod` stay (not the editing ones when the owner has `text`). `used` false means the
+host may act on the event too: a press on the empty window, or a key that nothing claimed (the focused node still sees
+it).
+
+## Draw on demand
+
+An idle window is not built or drawn. Each turn of its loop the host calls `next_frame(now, size)`, which answers
+`FrameNeed{build, draw, animate, wakeIn}`: what to do now, and in how many seconds to ask again if nothing happens
+(below 0: only an event or a wake). A build is needed after an event that changed something, a new size, scale or
+language, `invalidate()`, the time set with `wake_in(seconds)`, or while an animation runs. `invalidate()` may be called
+from any thread and calls the callback of `set_wake`; a new theme needs it too. A caret blinks without a build (draw
+only, every 0.53 s, and it stays on after 10 s with no input), and a `live` node (a running game view) draws every frame.
+
+`animate(id, target, seconds)` moves a value to its target, at most one second; with `InputSettings::reduceMotion` it is
+there at once. Time comes only from `next_frame` and the events.
+
+## Edits and Undo
+
+Undo is the host's. A widget reports the steps of an edit so that a drag, or the typing in a field, is one step of it:
+`edit_begin(id, before)`, `edit_change(id, value)`, then `edit_commit(id, value)` or `edit_cancel(id)`; `edit_set` is
+one whole step (a checkbox). The host reads them with `take_edits()` as `{id, phase, value}`; a cancel carries the value
+of before. A change replaces the one not yet read, and an edit whose node is no longer declared is committed.
+
+### Events
+
+For the nodes of a tree from data, `take_events()` gives `{id, event, value}` in the order it happened: `press`,
+`doubleClick`, `middle`, `context`, `dismiss`, `set` (with the value) and the steps of an edit (`begin`, `change`,
+`commit`, `cancel`, with theirs). `events_json` writes them. A queue nobody reads keeps the last 4,096.
 
 ## The registry
 
@@ -185,4 +293,10 @@ arrive with the input handling.
 
 `value` appears when the node holds one (decimals rounded to four), `reason` when it is off; `shown` means that
 something of it can be seen. `registry_find(ui, id)` and `registry_find(ui, role, name)` look one up. Ids are the same
-in every language; names are not. It only reads: pressing and typing through it comes with the input handling.
+in every language; names are not.
+
+`actions` lists what can be done to a node that is shown and on: `press`, `menu`, `type`, `set`. They are done with
+`registry_press(ui, id, button, times)`, `registry_type(ui, id, text)` and `registry_set(ui, id, value)`, which feed the
+events a person would cause; `registry_scroll_to(ui, id)` scrolls a node into view. Build the window again after each.
+What a person cannot do is refused with what is in the way: the node is off (with its reason), hidden, out of sight,
+covered, behind a dialog, or a press there would only close an open menu.

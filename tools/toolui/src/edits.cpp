@@ -10,10 +10,10 @@ namespace fa::toolui {
 
 std::string_view edit_phase_name(EditPhase phase) {
     switch (phase) {
-    case EditPhase::Begin: return "begin";
-    case EditPhase::Change: return "change";
-    case EditPhase::Commit: return "commit";
-    case EditPhase::Cancel: return "cancel";
+        case EditPhase::Begin: return "begin";
+        case EditPhase::Change: return "change";
+        case EditPhase::Commit: return "commit";
+        case EditPhase::Cancel: return "cancel";
     }
     return "";
 }

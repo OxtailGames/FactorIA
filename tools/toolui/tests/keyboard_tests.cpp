@@ -189,6 +189,26 @@ TEST_CASE("toolui keyboard: Escape closes the top-most, one at a time") {
     CHECK(w.ui.response("test/dialog").dismissed);
 }
 
+TEST_CASE("toolui keyboard: a text field in a group keeps the keys of its caret") {
+    Window w;
+    const auto declare = [](Ui& ui) {
+        NodeDesc group;
+        group.input.group = FocusGroup::Both;
+        ui.open("group", group);
+        ui.leaf("name", field());
+        ui.leaf("next", button());
+        ui.close();
+    };
+    w.build(declare);
+    w.ui.set_focus("test/group/name");
+    w.build(declare);
+    for (const UiKey k : {UiKey::Left, UiKey::Right, UiKey::Home, UiKey::End}) CHECK(key(w, k).used);
+    CHECK(w.ui.focus() == "test/group/name");
+    CHECK(w.ui.response("test/group/name").input.size() == 4);
+    CHECK(key(w, UiKey::Down).used);
+    CHECK(w.ui.focus() == "test/group/next");
+}
+
 TEST_CASE("toolui shortcuts: data, the platform's modifier, scopes and what a field keeps") {
     CHECK(parse_shortcut("Mod+Shift+Z"));
     CHECK(parse_shortcut("ctrl+alt+delete"));
@@ -203,8 +223,7 @@ TEST_CASE("toolui shortcuts: data, the platform's modifier, scopes and what a fi
     CHECK_FALSE(redo.matches(UiKey::Z, mods::kCtrl | mods::kShift, true));
     CHECK(redo.matches(UiKey::Z, mods::kCtrl | mods::kShift, false));
     CHECK_FALSE(redo.matches(UiKey::Z, mods::kCtrl, false));
-    for (int k = 1; k < int(UiKey::Count); ++k)
-        CHECK(ui_key_from_name(ui_key_name(UiKey(k))) == UiKey(k));
+    for (int k = 1; k < int(UiKey::Count); ++k) CHECK(ui_key_from_name(ui_key_name(UiKey(k))) == UiKey(k));
 
     Window w;
     InputSettings settings;

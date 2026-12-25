@@ -113,7 +113,9 @@ InputEvent random_event(Dice& dice, double time) {
         case 4: e = InputEvent::down(x, y, time, button, held); break;
         case 5:
         case 6: e = InputEvent::up(x, y, time, button, held); break;
-        case 7: e = InputEvent::wheel(x, y, float(dice.roll(9) - 4), float(dice.roll(9) - 4), dice.one_in(2), time); break;
+        case 7:
+            e = InputEvent::wheel(x, y, float(dice.roll(9) - 4), float(dice.roll(9) - 4), dice.one_in(2), time);
+            break;
         case 8:
         case 9: e = InputEvent::key_down(kKeys[dice.roll(int(std::size(kKeys)))], held, time, dice.one_in(8)); break;
         case 10: e = InputEvent::key_up(kKeys[dice.roll(int(std::size(kKeys)))], held, time); break;
@@ -238,7 +240,8 @@ TEST_CASE("toolui: random windows and random events keep one focus and never rea
             }
         }
     }
-    MESSAGE(seen.focused << " builds with a focus, " << seen.modals << " with a dialog, " << seen.targets << " targets");
+    MESSAGE(seen.focused << " builds with a focus, " << seen.modals << " with a dialog, " << seen.targets
+                         << " targets");
     CHECK(seen.focused > 500);
     CHECK(seen.modals > 200);
     CHECK(seen.targets > 2000);

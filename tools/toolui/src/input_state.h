@@ -35,7 +35,6 @@ struct InputState {
     std::atomic<bool> dirty{false};  // set from any thread
     std::function<void()> wake;
     bool again = false;  // one more build: something happened that the last one did not show
-    bool redraw = false;
     double wakeAt = std::numeric_limits<double>::infinity();
     bool animating = false;
     bool caretDrawn = true;
@@ -69,8 +68,8 @@ struct InputState {
     Rect caretRect;
 
     // ---- What happened ----------------------------------------------------------------------------------------------
-    std::unordered_map<std::string, Response> pending;  // since the last begin()
-    std::unordered_map<std::string, Response> current;  // what the build in progress reads
+    std::unordered_map<std::string, Response> pending;   // since the last begin()
+    std::unordered_map<std::string, Response> current;   // what the build in progress reads
     std::map<std::string, OpenEdit, std::less<>> edits;  // open ones; sorted, so their order is always the same
     std::vector<Edit> editQueue;
     std::vector<UiEvent> events;

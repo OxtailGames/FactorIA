@@ -11,16 +11,25 @@ namespace fa::toolui {
 namespace {
 
 constexpr std::array<std::string_view, std::size_t(UiKey::Count)> kKeyNames{
-    "",          "A",      "B",     "C",      "D",           "E",            "F",         "G",
-    "H",         "I",      "J",     "K",      "L",           "M",            "N",         "O",
-    "P",         "Q",      "R",     "S",      "T",           "U",            "V",         "W",
-    "X",         "Y",      "Z",     "0",      "1",           "2",            "3",         "4",
-    "5",         "6",      "7",     "8",      "9",           "Space",        "Enter",     "Escape",
-    "Tab",       "Backspace", "Insert", "Delete", "Left",    "Right",        "Up",        "Down",
-    "PageUp",    "PageDown",  "Home",   "End",    "F1",      "F2",           "F3",        "F4",
-    "F5",        "F6",     "F7",    "F8",     "F9",          "F10",          "F11",       "F12",
-    "Minus",     "Equal",  "LeftBracket",     "RightBracket", "Backslash",   "Semicolon", "Apostrophe",
-    "Comma",     "Period", "Slash", "GraveAccent",            "Menu"};
+    "",          "A",         "B",           "C",
+    "D",         "E",         "F",           "G",
+    "H",         "I",         "J",           "K",
+    "L",         "M",         "N",           "O",
+    "P",         "Q",         "R",           "S",
+    "T",         "U",         "V",           "W",
+    "X",         "Y",         "Z",           "0",
+    "1",         "2",         "3",           "4",
+    "5",         "6",         "7",           "8",
+    "9",         "Space",     "Enter",       "Escape",
+    "Tab",       "Backspace", "Insert",      "Delete",
+    "Left",      "Right",     "Up",          "Down",
+    "PageUp",    "PageDown",  "Home",        "End",
+    "F1",        "F2",        "F3",          "F4",
+    "F5",        "F6",        "F7",          "F8",
+    "F9",        "F10",       "F11",         "F12",
+    "Minus",     "Equal",     "LeftBracket", "RightBracket",
+    "Backslash", "Semicolon", "Apostrophe",  "Comma",
+    "Period",    "Slash",     "GraveAccent", "Menu"};
 static_assert(kKeyNames.back() == "Menu", "a name for every key");
 
 }  // namespace
