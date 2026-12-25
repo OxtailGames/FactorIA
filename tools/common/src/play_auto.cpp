@@ -11,6 +11,7 @@
 #include "fa/core/strings.h"
 #include "fa/platform/app.h"
 #include "fa/runtime/play_auto.h"
+#include "fa/runtime/play_run.h"
 #include "fa/tooling/load_order.h"
 #include "fa/tooling/self_update.h"
 #include "headless_run.h"
