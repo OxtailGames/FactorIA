@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "fa/scene/components.h"
@@ -127,18 +128,18 @@ TEST_CASE("net codec: a reference to an entity that is not known yet is not appl
     ensure_builtin_components();
     World world;
     const Entity hero = world.create("hero", "hero");
-    const NetField target = field_of("BoneAttachment.target");
-    BoneAttachment from;
-    from.target = hero;
+    const NetField target = field_of("Joint2D.connected");
+    Joint2D from;
+    from.connected = hero;
     BitWriter w;
     REQUIRE(encode_field(w, target, &from, [](Entity) { return NetRef{7, {}}; }, DVec3{}, nullptr));
     BitReader r(w.data());
     NetValue value;
     REQUIRE(decode_value(r, target, value));
     CHECK(value.ref.netId == 7);
-    BoneAttachment to;
+    Joint2D to;
     CHECK_FALSE(apply_field(target, &to, value, [](const NetRef&, Entity&) { return false; }, DVec3{}));
-    CHECK(to.target.is_null());
+    CHECK(to.connected.is_null());
     CHECK(apply_field(
         target, &to, value,
         [hero](const NetRef& ref, Entity& out) {
@@ -146,7 +147,7 @@ TEST_CASE("net codec: a reference to an entity that is not known yet is not appl
             return ref.netId == 7;
         },
         DVec3{}));
-    CHECK(to.target == hero);
+    CHECK(to.connected == hero);
 }
 
 TEST_CASE("net codec: script values keep their type") {
@@ -203,6 +204,8 @@ TEST_CASE("net codec: a path from another machine stays inside the project") {
 TEST_CASE("net codec: a path field or a Json field with a foreign path is read but not applied") {
     for (const char* name :
          {"Sprite.texture", "Script.path", "AudioSource.clip", "MeshRenderer.mesh", "Script.props", "Animator.clips"}) {
+        // A playable has no 3D meshes.
+        if (std::string_view(name) == "MeshRenderer.mesh" && !World::type_of_or_null<MeshRenderer>()) continue;
         const NetField field = field_of(name);
         const bool json = field.field->kind == FieldKind::Json;
         const std::string bad = "/elsewhere/x.js";

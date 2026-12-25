@@ -374,6 +374,7 @@ case: music player: volume, loop, intensity and bus dropped while the device sta
 case: music player: a player that lost its entity gets its last settings again after a stall
 case: music player: a queued crossfade shows as pendingSong / pendingSection / pendingAt until it starts, and the call says its frame
 case: music player: goToSection and setIntensity say the frame they land on; the applied intensity follows at that frame
+case: music player: goToSection in a match's step leaves the world the same whether the song has loaded or not
 case: music player: crossfadeTo without a section starts the other song at its beginning, not at the component's startSection
 case: music player: a crossfade queued by the previous scene is dropped when the next scene's player takes the transport over
 case: music player: a crossfade that had started when the scene changed is adopted with its target song
