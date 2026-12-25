@@ -59,7 +59,13 @@ Result<Vec2> reach(const Ui& ui, const Node& node) {
     const NodeIndex index = NodeIndex(&node - ui.nodes().data());
     for (const auto& at : kAt) {
         const Vec2 p{std::floor(x0 + w * at[0]), std::floor(y0 + h * at[1])};
-        if (ui.target_at(p.x, p.y) == index) return p;
+        if (ui.target_at(p.x, p.y) != index) continue;
+        for (const NodeIndex open : ui.closed_by_press(ui.node_at(p.x, p.y)))
+            if (ui.node(open).input.dismiss == Dismiss::Swallow)
+                return cannot(ui, node.id,
+                              "a press there only closes '" + std::string(ui.node(open).id) + "', which is open",
+                              "Close it first (Escape, or a press outside it).");
+        return p;
     }
     const NodeIndex above = ui.node_at(std::floor(x0 + w * 0.5f), std::floor(y0 + h * 0.5f));
     return cannot(ui, node.id,

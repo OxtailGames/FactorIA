@@ -120,6 +120,24 @@ TEST_CASE("toolui actions: what a person cannot do, they refuse and say why") {
     CHECK(registry_press(w.ui, "test/dialog/ok"));
 }
 
+TEST_CASE("toolui actions: a press that would only close a menu is refused") {
+    Window w;
+    const auto declare = [](Ui& ui) {
+        ui.leaf("save", button());
+        NodeDesc menu = box(100, 40);
+        menu.overlay = Overlay{};
+        menu.overlay->rect = Rect{300, 300, 0, 0};
+        menu.input.dismiss = Dismiss::Swallow;
+        ui.open("menu", menu);
+        ui.leaf("item", button());
+        ui.close();
+    };
+    w.build(declare);
+    CHECK(why(registry_press(w.ui, "test/save")).find("only closes 'test/menu'") != std::string::npos);
+    CHECK_FALSE(w.ui.response("test/menu").dismissed);
+    CHECK(registry_press(w.ui, "test/menu/item"));
+}
+
 TEST_CASE("toolui actions: a tab is pressed beside what is on it, and not while the pointer is held") {
     Window w;
     const auto declare = [](Ui& ui) {

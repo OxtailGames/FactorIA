@@ -255,6 +255,8 @@ public:
     NodeIndex target_at(float x, float y) const;
     NodeIndex node_at(float x, float y) const;  // the top-most node painted there, whether it acts or not
     bool pointer_down() const;                  // a button is held
+    // What a press on `hit` closes (its `dismiss` is Outside or Swallow), the top-most first.
+    std::vector<NodeIndex> closed_by_press(NodeIndex hit) const;
     // The next press is a gesture of its own: no double click with the one before.
     void end_gesture();
     bool focus_visible() const;

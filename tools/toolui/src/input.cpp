@@ -334,7 +334,7 @@ void Ui::release(bool cancelled) {
 }
 
 // A press closes what is open beside it, the top-most first, until one that it lands in or under.
-void Ui::outside_press(NodeIndex hit, bool& swallowed) {
+std::vector<NodeIndex> Ui::closed_by_press(NodeIndex hit) const {
     std::vector<NodeIndex> open;
     for (std::size_t i = 0; i < count_; ++i) {
         const Node& n = nodes_[i];
@@ -343,9 +343,15 @@ void Ui::outside_press(NodeIndex hit, bool& swallowed) {
             open.push_back(NodeIndex(i));
     }
     std::sort(open.begin(), open.end(), [&](NodeIndex a, NodeIndex b) { return nodes_[a].order > nodes_[b].order; });
-    for (const NodeIndex d : open) {
-        if (hit != kNoNode && ((hit >= d && hit < nodes_[d].metrics.end) || nodes_[hit].order > nodes_[d].order))
-            break;
+    const auto kept = std::find_if(open.begin(), open.end(), [&](NodeIndex d) {
+        return hit != kNoNode && ((hit >= d && hit < nodes_[d].metrics.end) || nodes_[hit].order > nodes_[d].order);
+    });
+    open.erase(kept, open.end());
+    return open;
+}
+
+void Ui::outside_press(NodeIndex hit, bool& swallowed) {
+    for (const NodeIndex d : closed_by_press(hit)) {
         io_->pending[std::string(nodes_[d].id)].dismissed = true;
         note(nodes_[d], "dismiss");
         io_->again = true;
