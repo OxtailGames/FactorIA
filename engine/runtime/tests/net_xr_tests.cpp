@@ -103,8 +103,8 @@ struct Machines {
               "mainScene":"main.scene.json","display":{"width":64,"height":64},"physics":{"fixedHz":60}})");
         put("main.scene.json", std::format(R"({{"format":"factoria.scene/1","entities":[{},{},{},{},
               {{"id":"wall","components":{{"Transform":{{"position":[0,1,-2]}},"Networked":{{"relevance":"always"}}}}}}]}})",
-                                           rig_of("host"), rig_of("guest", traced), thing("ball", "[0.2,1,-0.3]", grabbable),
-                                           thing("rock", "[20,1,0]")));
+                                           rig_of("host"), rig_of("guest", traced),
+                                           thing("ball", "[0.2,1,-0.3]", grabbable), thing("rock", "[20,1,0]")));
         server = start();
         client = start();
     }
@@ -409,14 +409,11 @@ TEST_CASE("net xr: a correction plays each step again with the head it had, and 
     game.step(120);
     REQUIRE(client.held("guestRight") == client.find("ball"));
     const auto trace = [&] {
-        auto r = client.engine.commands().call("script.eval",
-                                               Json{{"code", "world.find('guest').behaviour.trace"}});
+        auto r = client.engine.commands().call("script.eval", Json{{"code", "world.find('guest').behaviour.trace"}});
         REQUIRE_MESSAGE(r.ok, r.error.dump());
         return r.result["value"].get<std::vector<float>>();
     };
-    const auto corrections = [&](const char* key) {
-        return match_info(client)["prediction"].value(key, 0);
-    };
+    const auto corrections = [&](const char* key) { return match_info(client)["prediction"].value(key, 0); };
     const std::size_t from = trace().size() - 1;
     const int before = corrections("corrections");
 

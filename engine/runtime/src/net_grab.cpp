@@ -207,8 +207,8 @@ void NetGrab::server_ask(Peer& peer, std::uint32_t netId, Entity e) {
                     peer.id, world.id_of(e), s_.server->options.grabReach);
         return refuse(peer, netId);
     }
-    const auto taken = std::count_if(grips_.begin(), grips_.end(),
-                                     [&](const auto& g) { return g.second.peer == peer.id; });
+    const auto taken =
+        std::count_if(grips_.begin(), grips_.end(), [&](const auto& g) { return g.second.peer == peer.id; });
     if (taken >= kMaxGrips || (!gripped && !xrkit::take_from_socket(world, e))) return refuse(peer, netId);
     Grip grip;
     grip.e = e;
@@ -267,8 +267,8 @@ bool NetGrab::on_grab(Peer& peer, BitReader& in) {
     const auto it = alive ? grips_.find(e.bits()) : grips_.end();
     if (it == grips_.end() || it->second.peer != peer.id) return true;  // late, or never granted
     Grip& grip = it->second;
-    bool good = posed && (kind == kDrop || (s_.allow(peer.grabMoves, s_.tick_rate() * kMaxGrips) &&
-                                            (!grip.posed || seq > grip.seq)));
+    bool good = posed && (kind == kDrop ||
+                          (s_.allow(peer.grabMoves, s_.tick_rate() * kMaxGrips) && (!grip.posed || seq > grip.seq)));
     if (good) {
         const Vec3 local = world.to_local(pose.position);
         if (flying || grip.flying) {  // no faster than a throw goes
@@ -495,8 +495,8 @@ void NetGrab::client_after_step() {
             if (claim.phase == Claim::Phase::Flying) {
                 const RigidBody3D* body = world.get<RigidBody3D>(claim.e);
                 const bool moves = body && body->type == BodyType::Dynamic;
-                const bool still = moves && length(body->velocity) < kAtRest &&
-                                   length(body->angularVelocity) < kAtRestSpin;
+                const bool still =
+                    moves && length(body->velocity) < kAtRest && length(body->angularVelocity) < kAtRestSpin;
                 claim.still = still ? claim.still + 1 : 0;
                 over = !moves || claim.still >= static_cast<int>(seconds(0.5)) ||
                        now_ - claim.since >= seconds(kLongestFlight / 2);

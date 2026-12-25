@@ -141,8 +141,7 @@ void write_values(State& s, Remote& r, const Sample& a, const Sample* b, double 
         // The values are local to a parent that is not here: it stays where it was until there is one.
         if (r.orphaned && !field.script() && field.type->name == "Transform") continue;
         if (inHand && !field.script() &&
-            (field.type->name == "Transform" || field.type->name == "RigidBody3D" ||
-             field.type->name == "RigidBody2D"))
+            (field.type->name == "Transform" || field.type->name == "RigidBody3D" || field.type->name == "RigidBody2D"))
             continue;
         NetValue blended;
         const NetValue* value = &a.values[i]->value;

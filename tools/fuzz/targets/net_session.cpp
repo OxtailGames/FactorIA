@@ -43,7 +43,8 @@ struct Game {
         std::ofstream(dir / "factoria.json", std::ios::binary)
             << R"({"format":"factoria.project/1","name":"Fuzz","id":"com.example.fuzz","mainScene":"scenes/a.scene.json"})";
         std::ofstream(dir / "scenes/a.scene.json", std::ios::binary)
-            << R"({"format":"factoria.scene/1","entities":[{"id":"crate","components":{"Transform":{},"Networked":{}}}]})";
+            << R"({"format":"factoria.scene/1","entities":[)"
+               R"({"id":"crate","components":{"Transform":{},"Networked":{},"XRGrabbable":{}}}]})";
         EngineConfig config;
         const std::u8string utf8 = dir.generic_u8string();
         config.projectDir.assign(utf8.begin(), utf8.end());
@@ -230,6 +231,7 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
         options.match.mode = SessionMode::Rollback;
     else
         options.migration = Migration::Full;
+    options.grabReach = 0;  // a peer that owns nothing may take the crate, so what follows a grant is reached
     JoinOptions how = match ? JoinOptions{spectator, 0, nullptr} : heir_options();
     const TransportFactory again = [] { return Result<std::unique_ptr<Transport>>(fa::Error{"nobody there", ""}); };
     const auto started = toServer ? session.host(std::move(listening), options)

@@ -47,7 +47,7 @@ enum class Msg : std::uint8_t {
     // Of a rollback or lockstep match (net_match.h), both ways.
     Match = 9,
     MatchData = 24,
-    Heirs = 25,  // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
+    Heirs = 25,        // who takes the server's place if it goes, and what they need for it (net_migrate.cpp)
     GrabRefused = 26,  // the answer to a Grab that is no; a yes is the entity's new owner
 };
 enum class Op : std::uint8_t { Layout = 1, Spawn = 2, Update = 3, Despawn = 4, Detach = 5, Gone = 6 };

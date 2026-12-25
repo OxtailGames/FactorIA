@@ -387,18 +387,15 @@ template <class At>
 Result<void> check_net_server(const Json& server, const At& where) {
     const std::string base = "/net/server";
     if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
-    static const std::vector<std::string> keys = {"port",     "address", "radius", "grabReach", "maxPeers", "kilobytesPerSecond",
-                                                  "sendRate", "scene",   "keep"};
+    static const std::vector<std::string> keys = {
+        "port", "address", "radius", "grabReach", "maxPeers", "kilobytesPerSecond", "sendRate", "scene", "keep"};
     static constexpr struct {
         const char* key;
         double min, max;
         bool whole;
-    } numbers[] = {{"port", 0, 65535, true},
-                   {"radius", 0, 1'000'000, false},
-                   {"grabReach", 0, 1'000'000, false},
-                   {"maxPeers", 1, 256, true},
-                   {"kilobytesPerSecond", 1, 100'000, true},
-                   {"sendRate", 1, 120, true}};
+    } numbers[] = {
+        {"port", 0, 65535, true},   {"radius", 0, 1'000'000, false},          {"grabReach", 0, 1'000'000, false},
+        {"maxPeers", 1, 256, true}, {"kilobytesPerSecond", 1, 100'000, true}, {"sendRate", 1, 120, true}};
     for (auto e = server.begin(); e != server.end(); ++e) {
         const std::string ptr = base + "/" + e.key();
         if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
