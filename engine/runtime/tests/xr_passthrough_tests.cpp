@@ -293,6 +293,16 @@ TEST_CASE("xr passthrough: a linear scene whose usual format has no alpha still 
     CHECK_PX(at(shot.window, 50, 5), 0x40, 0x60, 0x80, 255, 3);
 }
 
+TEST_CASE("xr passthrough: temporal antialiasing is not drawn in eyes that see the real world") {
+    const Room room("passthrough", box("card", "[0.03,1.6,-2]", "[0.8,0.8,0.01]", "#ff2010"), "{}",
+                    R"(,"PostProcess":{"temporalAAEnabled":true})");
+    Shot first, later;
+    if (!shoot(room, first, Json::object(), 8)) return;
+    REQUIRE(shoot(room, later, Json::object(), 9));
+    CHECK(differing(first.left, later.left) == 0);  // nothing moves by parts of a pixel from frame to frame
+    CHECK(brighter_than_cover(first.left) == 0);
+}
+
 TEST_CASE("xr passthrough: a RealSurface hole opens the scene onto the real world, and hides what is behind it") {
     // A portal in front of a red card, over the sky of an opaque background.
     const std::string things =

@@ -144,6 +144,8 @@ void DebugDraw::clear() {
 // programs the first time (a sokol resource creation, valid outside a pass), but only for a camera whose stack has TemporalAA that the
 // renderer draws, and on the thread that owns the GPU context (update and the frame run on it); a game without the effect never compiles them.
 int Renderer::Impl::jitter_phases(const CameraInfo& ci, bool mainFrameCamera) {
+    // M124: an eye that sees the real world has its coverage from the unresolved picture, so nothing of it is jittered.
+    if (see_through()) return 0;
     // M76-P4: the temporal upscaler jitters the frame's one camera by the sequence render() chose for the upscale ratio, whatever its stack.
     // M89: without Upscalers no frame is planned for it (temporalPhases stays 0); without PostFx3D no temporal antialiasing resolves a
     // jitter, so a sprite is never moved by half a pixel for nothing and the TAA programs are not compiled.

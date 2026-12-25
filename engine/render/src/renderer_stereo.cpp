@@ -168,6 +168,8 @@ bool Renderer::Impl::stereo_prepare(World& world) {
             if (!v.screenEffects)
                 for (const PostEffect effect : kScreenEffects) stack->mask &= ~(1u << int(effect));
             if (gameTarget.samples > 1) drop_depth_effects(*stack);
+            // Temporal antialiasing would resolve the colour over frames and leave the coverage of one jittered frame.
+            if (see_through()) stack->mask &= ~(1u << int(PostEffect::TemporalAA));
             c.postStack = std::move(stack);
         }
         // Both eyes alike, around where the head looks (an eye's lens is not centred).

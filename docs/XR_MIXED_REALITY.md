@@ -13,7 +13,7 @@ not in the binary).
 
 `XROrigin.background` is `"scene"` (the default) or `"passthrough"`. With `"passthrough"` the sky and the scene's
 background are not drawn: what no mesh, particle or other thing covers is the real world. Glass, particles, fog, bloom,
-tonemapping and antialiasing keep their coverage, so they blend with the real world as they would with a background. A
+tonemapping and multisample or FXAA antialiasing keep their coverage, so they blend with the real world as they would with a background. A
 glow (bloom, an additive particle) over empty space shows over the real world as light. A colour grade that lifts black
 veils the real world the same way, and auto exposure counts what nothing covers as black.
 
@@ -24,6 +24,9 @@ is as deep as it gets and covers the real world; over a real floor give it a `Re
 
 The eyes need a picture with an alpha. A GPU that cannot render to RGBA16F draws a linear scene in 8 bits while the
 real world shows, instead of its usual format without alpha.
+
+Eyes that see the real world are not drawn with temporal antialiasing (`PostProcess.temporalAAEnabled`): its history
+would resolve the colour but not the coverage, and edges would fringe. Use `"xr": {"msaa"}` there.
 
 A multiplicative material or particle has nothing to multiply where only the real world is: it has no effect there.
 
