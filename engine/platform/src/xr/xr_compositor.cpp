@@ -87,6 +87,9 @@ public:
             return error_;
         }
         origin_ = options.origin;
+        roomAllowed_ = options.room;
+        anchorsAllowed_ = options.anchors;
+        lightAllowed_ = options.light;
         forget_input();
         if (options.handTracking) host_->start(Sense::Hands);
         host_->start(Sense::Controllers);  // nothing until one is connected
@@ -117,7 +120,9 @@ public:
         } else if (layer == LayerState::Paused && state_ == SessionState::Focused) {
             change(SessionState::Visible);
             change(SessionState::Waiting);  // the headset shows nothing of the game
-            forget_input();                 // a pinch does not outlive the picture it was made on
+            // A pinch does not outlive the picture it was made on: the hand is seen to let go when the game goes on.
+            (void)host_->take_pinches();
+            hands_.let_go();
         }
         return out;
     }
@@ -149,7 +154,7 @@ public:
         data.posesReadTime = host_->now();
         data.shouldRender = true;
         locate(data, timing.presentation);
-        sense(data, timing.presentation);
+        sense(data, timing.trackable > 0 ? timing.trackable : timing.presentation);
         frameOpen_ = true;
         latched_ = drawable_ = false;
         images_ = {};
@@ -206,18 +211,25 @@ public:
     void set_passthrough(bool on) override { seeThrough_ = on && host_->mixed(); }
     void set_room_wanted(bool on) override {
         roomWanted_ = on;
-        if (on && open_) host_->start(Sense::Room);
+        if (on && open_ && roomAllowed_) host_->start(Sense::Room);
     }
-    real_room::RoomPtr room() const override { return roomWanted_ && open_ ? host_->room(centre_) : nullptr; }
+    real_room::RoomPtr room() const override {
+        return roomWanted_ && roomAllowed_ && open_ ? host_->room(centre_) : nullptr;
+    }
     void set_light_wanted(bool on) override {
         lightWanted_ = on;
-        if (on && open_) host_->start(Sense::Light);
+        if (on && open_ && lightAllowed_) host_->start(Sense::Light);
     }
-    Access access(Need need) override { return host_->access(need == Need::Room ? Sense::Room : Sense::Anchors); }
+    // What the project does not use ("xr": {"room", "anchors"}) is not there, as on any other headset.
+    Access access(Need need) override {
+        if (!(need == Need::Room ? roomAllowed_ : anchorsAllowed_)) return Access::Unavailable;
+        return host_->access(need == Need::Room ? Sense::Room : Sense::Anchors);
+    }
     bool anchor_request(const anchors::Request& request) override {
-        if (!open_ || !host_->anchor_platform() || host_->access(Sense::Anchors) == Access::Unavailable) return false;
+        if (!open_ || !host_->anchor_platform() || access(Need::Anchors) == Access::Unavailable) return false;
+        if (anchorAsks_.size() >= kMaxAnchorAsks) return false;
         host_->start(Sense::Anchors);
-        if (anchorAsks_.size() < kMaxAnchorAsks) anchorAsks_.push_back(request);
+        anchorAsks_.push_back(request);
         return true;
     }
     anchors::SetPtr anchors() const override { return anchors_.set(); }
@@ -246,7 +258,7 @@ public:
         if (hands == Access::Refused)
             info.inputProblem =
                 "the player did not allow hand tracking: the hands' joints are not read (look and pinch still works)";
-        info.lightEstimation = host_->access(Sense::Light) != Access::Unavailable;
+        info.lightEstimation = lightAllowed_ && host_->access(Sense::Light) != Access::Unavailable;
         return info;
     }
 
@@ -258,12 +270,13 @@ private:
         host_->sample(time, raw, held);
         hands_.push(host_->take_pinches());
         data.hands = hands_.frame(raw, held, data.head, centre_);
-        data.light = lightWanted_ ? host_->light() : real_light::Estimate{};
+        data.light = lightWanted_ && lightAllowed_ ? host_->light() : real_light::Estimate{};
 
         vision::AnchorPlatform* platform = host_->anchor_platform();
         if (!platform) return;
         const Access allowed = host_->access(Sense::Anchors);
-        if (allowed != Access::Asking && allowed != Access::NotAsked)
+        const bool answered = allowed != Access::Asking && allowed != Access::NotAsked;
+        if (answered && (allowed != Access::Granted || host_->anchors_ready()))
             for (const anchors::Request& r : std::exchange(anchorAsks_, {})) {
                 if (allowed == Access::Granted)
                     anchors_.apply(r, *platform, centre_);
@@ -271,6 +284,7 @@ private:
                     anchors_.deny(r, "the player did not allow anchors (game.xr.permission(\"anchors\"))");
             }
         for (const vision::AnchorEvent& e : host_->take_anchor_events()) anchors_.event(e, *platform, centre_);
+        anchors_.tick(time);
     }
 
     void forget_input() {
@@ -329,8 +343,9 @@ private:
     EyeImages images_;
     vision::Hands hands_;
     vision::Anchors anchors_;
-    std::vector<anchors::Request> anchorAsks_;  // until the player has answered
+    std::vector<anchors::Request> anchorAsks_;  // until the player has answered and the world is tracked
     bool roomWanted_ = false, lightWanted_ = false;
+    bool roomAllowed_ = false, anchorsAllowed_ = false, lightAllowed_ = false;  // the project's settings
     bool seeThrough_ = false;
 };
 

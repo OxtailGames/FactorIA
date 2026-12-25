@@ -118,6 +118,7 @@ void Anchors::event(const AnchorEvent& e, AnchorPlatform& platform, Vec3 centre)
             if (seen_.size() < kMaxSeen || seen_.count(e.id) != 0) seen_[e.id] = e;
             for (auto& [name, held] : held_) {
                 if (held.id != e.id) continue;
+                if (held.loading && !e.tracked) continue;  // not placed yet: it is still pending
                 place(name, e.originFromAnchor, e.tracked, centre);
                 if (held.loading && e.tracked) {
                     held.loading = false;
@@ -129,7 +130,7 @@ void Anchors::event(const AnchorEvent& e, AnchorPlatform& platform, Vec3 centre)
         case AnchorEvent::Kind::Gone: {
             seen_.erase(e.id);
             for (auto& [name, held] : held_)
-                if (held.id == e.id) place(name, Mat4::identity(), false, centre);
+                if (held.id == e.id && !held.loading) place(name, Mat4::identity(), false, centre);
             return;
         }
         case AnchorEvent::Kind::Added:
@@ -187,6 +188,21 @@ void Anchors::event(const AnchorEvent& e, AnchorPlatform& platform, Vec3 centre)
             return;
         }
         case AnchorEvent::Kind::Removed: return;  // the removal was answered when it was asked
+    }
+}
+
+void Anchors::tick(i64 time) {
+    for (auto& [name, held] : held_) {
+        if (!held.loading || held.since < 0) continue;
+        if (held.since == 0) held.since = std::max<i64>(time, 1);
+        if (time - held.since < kLoadWait) continue;
+        held.since = -1;
+        const anchors::Anchor* there = book_.find(name);
+        if (!there) continue;
+        anchors::Anchor a = *there;
+        a.state = anchors::State::NotFound;
+        book_.put(std::move(a));
+        book_.answer(name, anchors::Answer::NotFound);
     }
 }
 

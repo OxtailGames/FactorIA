@@ -102,7 +102,7 @@ public:
     std::vector<xr::vision::AnchorEvent> events;
     std::uint32_t serial = 0;
     real_light::Estimate lit{true, {0.5f, 0.5f, 0.5f}, false, {0, 1, 0}, {}};
-    bool isMixed = false;
+    bool isMixed = false, ready = true;
 
     bool mixed() const override { return isMixed; }
     xr::Access access(compositor::Sense sense) override { return answers[static_cast<std::size_t>(sense)]; }
@@ -111,6 +111,7 @@ public:
         xr::Access& a = answers[static_cast<std::size_t>(sense)];
         if (a == xr::Access::NotAsked) a = xr::Access::Asking;
     }
+    bool anchors_ready() override { return ready; }
     void sample(i64, std::array<xr::vision::RawHand, 2>& out, std::array<xr::vision::RawController, 2>&) override {
         out = hands;
     }
@@ -357,8 +358,11 @@ TEST_CASE("compositor: hands and pinches reach the frame, and a session or a pau
 TEST_CASE("compositor: the room, the light and the anchors wait for the player's answer") {
     Sensing s;
     s.host->isMixed = true;
-    REQUIRE(s.session.start());
+    xr::SessionOptions options;
+    options.room = options.anchors = options.light = true;
+    REQUIRE(s.session.start(options));
     s.session.poll();
+    CHECK(s.session.info().lightEstimation);
     CHECK(s.session.info().passthrough == "alphaBlend");
     CHECK(s.session.info().blendMode == "alphaBlend");
     // The room is behind a picture only while the game sees through: then its alpha is its coverage.
@@ -394,6 +398,10 @@ TEST_CASE("compositor: the room, the light and the anchors wait for the player's
     s.frame();
     CHECK_FALSE(s.session.anchors());  // held until the answer
     s.host->answers[2] = xr::Access::Granted;
+    s.host->ready = false;  // allowed, but the headset does not track the world yet
+    s.frame();
+    CHECK_FALSE(s.session.anchors());
+    s.host->ready = true;
     s.frame();
     REQUIRE(s.session.anchors());
     CHECK(s.session.anchors()->find("door")->state == anchors::State::Pending);
@@ -417,6 +425,26 @@ TEST_CASE("compositor: the room, the light and the anchors wait for the player's
     s.session.stop();
     s.session.poll();
     CHECK(std::find(s.host->calls.begin(), s.host->calls.end(), "forget uuid-1") != s.host->calls.end());
+}
+
+TEST_CASE("compositor: what the project does not use of the room is neither asked for nor there") {
+    Sensing s;
+    REQUIRE(s.session.start());
+    s.session.poll();
+    s.session.set_room_wanted(true);
+    s.session.set_light_wanted(true);
+    anchors::Request make;
+    make.name = "door";
+    CHECK_FALSE(s.session.anchor_request(make));
+    s.host->answers[1] = s.host->answers[2] = xr::Access::Granted;
+    CHECK_FALSE(s.frame().light.valid);
+    CHECK_FALSE(s.session.room());
+    CHECK(s.session.access(xr::Need::Room) == xr::Access::Unavailable);
+    CHECK(s.session.access(xr::Need::Anchors) == xr::Access::Unavailable);
+    CHECK_FALSE(s.session.info().lightEstimation);
+    for (const compositor::Sense sense :
+         {compositor::Sense::Room, compositor::Sense::Anchors, compositor::Sense::Light})
+        CHECK_FALSE(s.host->started[static_cast<std::size_t>(sense)]);
 }
 
 #endif

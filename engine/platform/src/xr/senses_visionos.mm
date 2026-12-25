@@ -115,7 +115,8 @@ kernel void fa_probe(texturecube<float> cube [[texture(0)]], device float4* out 
         return !broken;
     }
 
-    void read(id<MTLTexture> cube, const Quat& orientation, const std::shared_ptr<Results>& results) {
+    // `owner` keeps the cube's memory until the GPU has read it: ARKit takes it back with its anchor.
+    void read(id<MTLTexture> cube, ar_environment_probe_anchor_t owner, const std::shared_ptr<Results>& results) {
         if (cube.textureType != MTLTextureTypeCube || !ready()) return;
         {
             std::lock_guard lock(results->mutex);
@@ -136,6 +137,8 @@ kernel void fa_probe(texturecube<float> cube [[texture(0)]], device float4* out 
         [encoder endEncoding];
         const std::shared_ptr<Results> into = results;
         [commands addCompletedHandler:^(id<MTLCommandBuffer> done) {
+            const Quat orientation =
+                vision::rotation_of(matrix(ar_environment_probe_anchor_get_origin_from_anchor_transform(owner)));
             real_light::Estimate estimate;
             if (done.status == MTLCommandBufferStatusCompleted) {
                 const float* from = static_cast<const float*>(out.contents);
@@ -291,8 +294,12 @@ void load_accessory(const std::shared_ptr<Pads>& pads, GCController* controller)
                 FA_WARN("xr", "a spatial controller cannot be tracked: {}", text_of(error));
                 return;
             }
+            if (![GCController.controllers containsObject:controller]) return;  // gone while it loaded
             std::lock_guard lock(into->mutex);
             if (into->list.size() >= kMaxAccessories) return;
+            // One that was there at the start may also be told of as it connects.
+            for (const Accessory& a : into->list)
+                if (a.controller == controller) return;
             into->list.push_back({accessory, controller});
             into->changed = true;
         });
@@ -462,11 +469,16 @@ struct Senses::Impl {
             });
     }
 
-    static ar_session_t run_one(ar_data_provider_t first, ar_data_provider_t second) {
+    static ar_session_t run_one(const char* what, ar_data_provider_t first, ar_data_provider_t second) {
         ar_data_providers_t providers = ar_data_providers_create();
         if (first) ar_data_providers_add_data_provider(providers, first);
         if (second) ar_data_providers_add_data_provider(providers, second);
         ar_session_t session = ar_session_create();
+        ar_session_set_data_provider_state_change_handler(
+            session, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+            ^(ar_data_providers_t, ar_data_provider_state_t, ar_error_t error, ar_data_provider_t) {
+                if (error) FA_WARN("xr", "ARKit's {} stopped: {}", what, text_of(error));
+            });
         ar_session_run(session, providers);
         return session;
     }
@@ -477,7 +489,7 @@ struct Senses::Impl {
             hands = ar_hand_tracking_provider_create(ar_hand_tracking_configuration_create());
             left = ar_hand_anchor_create();
             right = ar_hand_anchor_create();
-            sessions[index(sense)] = run_one(hands, nil);
+            sessions[index(sense)] = run_one("hand tracking", hands, nil);
         } else if (sense == Sense::Room) {
             ar_plane_detection_provider_t planes = nil;
             ar_scene_reconstruction_provider_t meshes = nil;
@@ -523,7 +535,7 @@ struct Senses::Impl {
                         into->room.publish();
                     });
             }
-            sessions[index(sense)] = run_one(planes, meshes);
+            sessions[index(sense)] = run_one("room sensing", planes, meshes);
         } else if (sense == Sense::Light) {
             ar_environment_light_estimation_provider_t light = ar_environment_light_estimation_provider_create(
                 ar_environment_light_estimation_configuration_create());
@@ -535,16 +547,13 @@ struct Senses::Impl {
                     const auto read = ^bool(ar_environment_probe_anchor_t anchor) {
                         id<MTLTexture> cube = ar_environment_probe_anchor_get_environment_texture(anchor);
                         if (cube)  // none while the room is badly lit
-                            reader->read(cube,
-                                         vision::rotation_of(matrix(
-                                             ar_environment_probe_anchor_get_origin_from_anchor_transform(anchor))),
-                                         into);
+                            reader->read(cube, anchor, into);
                         return true;
                     };
                     ar_environment_probe_anchors_enumerate_anchors(added, read);
                     ar_environment_probe_anchors_enumerate_anchors(updated, read);
                 });
-            sessions[index(sense)] = run_one(light, nil);
+            sessions[index(sense)] = run_one("light estimation", light, nil);
         }
     }
 
@@ -576,7 +585,11 @@ struct Senses::Impl {
             ar_accessory_tracking_configuration_t configuration = ar_accessory_tracking_configuration_create();
             ar_accessory_tracking_configuration_set_accessories(configuration, all);
             ar_accessory_tracking_provider_t provider = ar_accessory_tracking_provider_create(configuration);
-            sessions[at] = run_one(provider, nil);
+            // Without a handler ARKit does not refresh the anchors that get_latest_anchors reads.
+            ar_accessory_tracking_provider_set_update_handler(
+                provider, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0),
+                ^(ar_accessory_anchors_t, ar_accessory_anchors_t, ar_accessory_anchors_t){});
+            sessions[at] = run_one("controller tracking", provider, nil);
             controllers = provider;
         }
     }
@@ -665,7 +678,7 @@ struct Senses::Impl {
                 const Mat4 origin = matrix(ar_accessory_anchor_get_origin_from_anchor_transform(anchor));
                 const auto location = [&](const char* name) {
                     return origin * matrix(ar_accessory_anchor_get_anchor_from_location_transform_with_correction(
-                                        anchor, name, ar_transform_correction_none));
+                                        anchor, name, ar_transform_correction_rendered));  // as `origin` is
                 };
                 c.originFromGrip = location(ar_accessory_location_name_grip);
                 c.originFromAim = location(ar_accessory_location_name_aim);
@@ -735,10 +748,15 @@ void Senses::attach(ar_world_tracking_provider_t world) {
 }
 
 void Senses::stop() {
+    std::vector<std::string> unread;
     {
         std::lock_guard lock(impl_->results->mutex);
         impl_->results->ended = true;
+        // Made in the last frame and never read: nobody knows of them, so they would stay in the headset.
+        for (const vision::AnchorEvent& e : impl_->results->anchors)
+            if (e.kind == vision::AnchorEvent::Kind::Added && e.ok) unread.push_back(e.id);
     }
+    for (const std::string& id : unread) remove(0, id);
     // The anchors nobody saved are being removed: give ARKit a moment before the app may close.
     dispatch_group_wait(impl_->removals, dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC));
     for (ar_session_t __strong& session : impl_->sessions) {
@@ -829,6 +847,8 @@ void Senses::add(std::uint32_t serial, const Mat4& originFromAnchor) {
     }
     simd_float4x4 at;
     std::memcpy(&at, originFromAnchor.m, sizeof(at));
+    dispatch_group_t group = impl_->removals;  // stop() waits for this one too: it may have to be removed
+    dispatch_group_enter(group);
     ar_world_tracking_provider_add_anchor(
         world, ar_world_anchor_create_with_origin_from_anchor_transform(at),
         ^(ar_world_anchor_t made, bool successful, ar_error_t error) {
@@ -845,9 +865,11 @@ void Senses::add(std::uint32_t serial, const Mat4& originFromAnchor) {
             if (!ended) {
                 push_anchor(into, std::move(event));
             } else if (successful) {  // made for a session that is over: it must not stay behind
-                ar_world_tracking_provider_remove_anchor(world, made,
-                                                         ^(ar_world_anchor_t, bool, ar_error_t){});
+                dispatch_group_enter(group);
+                ar_world_tracking_provider_remove_anchor(
+                    world, made, ^(ar_world_anchor_t, bool, ar_error_t) { dispatch_group_leave(group); });
             }
+            dispatch_group_leave(group);
         });
 }
 

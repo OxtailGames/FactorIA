@@ -48,26 +48,34 @@ void warn_left_out(const Project& p, const ProjectSettings& settings, ExportRepo
 
 // The sentences of the system's permission sheets, for what of the headset the game uses and nothing else. visionOS ends
 // an app that asks without its text, so the player asks only for what carries one (senses_visionos.mm).
-void add_headset_usage(const Project& p, const ProjectSettings::XrSettings& xr, const std::vector<std::string>& files,
-                       Json& plist) {
-    // As the runtime decides it: hands as controllers, or a XRHand in a scene or a prefab.
+void add_headset_usage(const Project& p, const ProjectSettings::XrSettings& xr, const VisionosExportSettings& settings,
+                       const std::vector<std::string>& files, Json& plist) {
+    // The joints are read for hands as controllers, for a XRHand (in a scene, or added by a script) and for a script
+    // that asks for them (game.xr.hand). A text too many asks the player nothing; a missing one leaves no joints.
     bool hands = xr.handsAsControllers;
     for (const std::string& file : files) {
         if (hands) break;
-        if (!file.ends_with(".json")) continue;
+        const bool script = file.ends_with(".js") || file.ends_with(".ts");
+        if (!script && !file.ends_with(".json")) continue;
         auto text = fs::read_text(fs::path_to_utf8(p.dir / fs::path_from_utf8(file)));
-        hands = text.ok() && text->find("\"XRHand\"") != std::string::npos;
+        if (!text.ok()) continue;
+        hands = script ? text->find("XRHand") != std::string::npos || text->find("xr.hand") != std::string::npos
+                       : text->find("\"XRHand\"") != std::string::npos;
     }
-    if (hands) plist["NSHandsTrackingUsageDescription"] = "Shows your hands in the game and lets you play with them.";
-    if (xr.room)
-        plist["NSWorldSensingUsageDescription"] =
-            "Reads the walls and furniture of your room so the game can use them.";
-    else if (xr.anchors)
-        plist["NSWorldSensingUsageDescription"] = "Keeps things of the game where you put them in your room.";
-    else if (xr.light)
-        plist["NSWorldSensingUsageDescription"] = "Reads the light of your room so the game is lit like it.";
+    const auto say = [&plist](const char* key, const std::string& own, const char* standard) {
+        plist[key] = own.empty() ? std::string(standard) : own;
+    };
+    if (hands)
+        say("NSHandsTrackingUsageDescription", settings.handsPurpose,
+            "Shows your hands in the game and lets you play with them.");
+    if (xr.room || xr.anchors || xr.light)
+        say("NSWorldSensingUsageDescription", settings.roomPurpose,
+            xr.room      ? "Reads the walls and furniture of your room so the game can use them."
+            : xr.anchors ? "Keeps things of the game where you put them in your room."
+                         : "Reads the light of your room so the game is lit like it.");
     // Spatial controllers, asked for only once one is connected.
-    plist["NSAccessoryTrackingUsageDescription"] = "Follows your spatial controllers so you can play with them.";
+    say("NSAccessoryTrackingUsageDescription", settings.controllersPurpose,
+        "Follows your spatial controllers so you can play with them.");
     plist["GCSupportedGameControllers"] = Json::array(
         {Json::object({{"ProfileName", "ExtendedGamepad"}}), Json::object({{"ProfileName", "SpatialGamepad"}})});
 }
@@ -219,7 +227,7 @@ Result<void> export_visionos(const ExportOptions& o, const Project& p, const Mob
     const NetworkPolicy lan = project_network(p.dir);
     Json plist = Json::object();
     if (lan.lan) plist["NSLocalNetworkUsageDescription"] = local_network_reason(lan);
-    if (immersive) add_headset_usage(p, xr, files, plist);
+    if (immersive) add_headset_usage(p, xr, p.settings.visionos, files, plist);
     if (!plist.empty())
         if (auto r = write_text(outRoot / kVisionosInfoPlistExtraFile, info_plist_entries(plist)); !r.ok()) return r;
     const bool multicast = lan.lan && lan.lanIosMulticast;

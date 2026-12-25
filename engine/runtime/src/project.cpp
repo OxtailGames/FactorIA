@@ -3654,6 +3654,21 @@ constexpr const char* kSchemaText =
               "enum": ["full", "mixed"],
               "default": "full",
               "description": "Immersion style of a game for the headset (xr.start not \"off\"). full: the game is all the player sees. mixed: the real room shows where the game draws no opaque surface and no screen UI; with xr.depthLayer \"off\" the picture covers the whole view and the room is never seen."
+            },
+            "handsPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "What the system's sheet says when it asks the player for their hands (NSHandsTrackingUsageDescription); without it, a sentence in English. Used when the game reads hands: xr.handsAsControllers, a XRHand or game.xr.hand."
+            },
+            "roomPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for the room (NSWorldSensingUsageDescription): asked with xr.room, xr.anchors or xr.light."
+            },
+            "controllersPurpose": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The same for spatial controllers (NSAccessoryTrackingUsageDescription): asked once one is connected."
             }
           }
         }

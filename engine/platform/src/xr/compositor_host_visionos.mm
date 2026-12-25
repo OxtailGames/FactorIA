@@ -79,6 +79,11 @@ public:
     real_room::RoomPtr room(Vec3 centre) override { return senses_.room(centre); }
     real_light::Estimate light() override { return senses_.light(); }
     vision::AnchorPlatform* anchor_platform() override { return tracking_ ? &senses_ : nullptr; }
+    bool anchors_ready() override {
+        if (!tracking_) return false;
+        const ar_data_provider_state_t state = ar_data_provider_get_state(tracking_);
+        return state == ar_data_provider_state_running || state == ar_data_provider_state_stopped;  // stopped: it says why
+    }
     std::vector<vision::AnchorEvent> take_anchor_events() override { return senses_.take_anchor_events(); }
     void haptic(Hand hand, float amplitude, float seconds, float frequency) override {
         senses_.haptic(hand, amplitude, seconds, frequency);
@@ -95,6 +100,7 @@ public:
         optimalInput_ = cp_frame_timing_get_optimal_input_time(predicted);
         timing.presentation = nanoseconds(cp_frame_timing_get_presentation_time(predicted));
         timing.optimalInput = nanoseconds(optimalInput_);
+        timing.trackable = nanoseconds(cp_frame_timing_get_trackable_anchor_time(predicted));
         return true;
     }
 

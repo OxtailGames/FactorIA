@@ -1,6 +1,7 @@
 // ARKit's hands, the system's pinches and spatial controllers as the engine's hands (xr_vision.h).
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "fa/platform/xr_hands.h"
 #include "xr/xr_vision.h"
@@ -124,10 +125,23 @@ HandJoints hand_joints(const RawHand& raw, Hand side, Vec3 centre) {
 
 void PinchQueue::push(const PinchEvent& event) {
     std::lock_guard lock(mutex_);
-    // Only the newest position of a held pinch matters.
-    if (!events_.empty() && event.phase == PinchEvent::Phase::Active && events_.back().id == event.id &&
-        events_.back().phase == PinchEvent::Phase::Active) {
-        events_.back() = event;
+    // Of a held pinch the first event matters (where it began) and the newest one: those between are not kept, but for
+    // a ray or a pose that the newest lacks.
+    const auto held = [&](const PinchEvent& e) { return e.id == event.id && e.phase == PinchEvent::Phase::Active; };
+    const std::size_t n = events_.size();
+    if (n >= 2 && event.phase == PinchEvent::Phase::Active && held(events_[n - 1]) && held(events_[n - 2])) {
+        const PinchEvent last = std::exchange(events_.back(), event);
+        PinchEvent& now = events_.back();
+        if (last.hasRay && !now.hasRay) {
+            now.hasRay = true;
+            now.rayOrigin = last.rayOrigin;
+            now.rayDirection = last.rayDirection;
+        }
+        if (last.hasPose && !now.hasPose) {
+            now.hasPose = true;
+            now.position = last.position;
+            now.orientation = last.orientation;
+        }
         return;
     }
     if (events_.size() >= kMaxEvents) {
@@ -161,6 +175,14 @@ void Hands::reset() {
     pending_.clear();
 }
 
+void Hands::let_go() {
+    pending_.clear();
+    PinchEvent cancel;
+    cancel.id = kCancelAll;
+    cancel.phase = PinchEvent::Phase::Cancelled;
+    pending_.push_back(cancel);
+}
+
 void Hands::push(const std::vector<PinchEvent>& events) {
     for (const PinchEvent& e : events) {
         if (pending_.size() >= kMaxEvents) {  // nobody read them for long: nothing of them can be trusted
@@ -187,7 +209,7 @@ void Hands::update(Slot& slot, const PinchEvent& e) {
 
 // Takes the queued events in order, up to the first that would change a hand twice in one frame: so a pinch that began
 // and ended between two frames is held for one and released on the next.
-void Hands::apply_events(const Pose& head, Vec3 centre) {
+void Hands::apply_events(const std::array<RawController, 2>& controllers, const Pose& head, Vec3 centre) {
     for (Slot& s : slots_)
         if (s.ending) s = {};
     bool changed[2] = {false, false};
@@ -219,6 +241,10 @@ void Hands::apply_events(const Pose& head, Vec3 centre) {
                 side = local.x < 0 ? 0 : 1;
                 const Slot& other = slots_[static_cast<std::size_t>(1 - side)];
                 if (slots_[static_cast<std::size_t>(side)].active && !other.active) side = 1 - side;
+                // The hand that holds a controller is not the one pinching.
+                if (controllers[static_cast<std::size_t>(side)].present &&
+                    !controllers[static_cast<std::size_t>(1 - side)].present)
+                    side = 1 - side;
             }
             Slot& free = slots_[static_cast<std::size_t>(side)];
             if (free.active) {
@@ -253,7 +279,7 @@ void Hands::apply_events(const Pose& head, Vec3 centre) {
 
 std::array<HandState, 2> Hands::frame(const std::array<RawHand, 2>& raw,
                                       const std::array<RawController, 2>& controllers, const Pose& head, Vec3 centre) {
-    apply_events(head, centre);
+    apply_events(controllers, head, centre);
     std::array<HandState, 2> out;
     for (std::size_t i = 0; i < 2; ++i) {
         const Hand side = i == 0 ? Hand::Left : Hand::Right;

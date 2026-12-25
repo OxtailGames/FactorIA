@@ -265,10 +265,16 @@ TEST_CASE("vision: only the system's pinch presses; the joints say how near it i
 TEST_CASE("vision: events pushed faster than they are read cancel every pinch") {
     vision::PinchQueue queue;
     queue.push(pinch(1, Phase::Active, 1, {0, 0, 0}));
-    queue.push(pinch(1, Phase::Active, 1, {1, 0, 0}));  // only the newest position is kept
+    queue.push(pinch(1, Phase::Active, 1, {1, 0, 0}));
+    vision::PinchEvent bare = pinch(1, Phase::Active, 1, {2, 0, 0});
+    bare.hasRay = bare.hasPose = false;
+    queue.push(bare);
     auto taken = queue.take();
-    REQUIRE(taken.size() == 1);
-    CHECK(taken[0].position.x == 1);
+    REQUIRE(taken.size() == 2);  // where it began, and the newest one with the ray and the pose it lacked
+    CHECK(taken[0].position.x == 0);
+    CHECK(taken[1].position.x == 1);
+    CHECK(taken[1].hasRay);
+    CHECK(taken[1].hasPose);
     CHECK(queue.take().empty());
 
     for (std::uint64_t i = 0; i < 2000; ++i) queue.push(pinch(i + 10, Phase::Active, 1, {}));
@@ -280,6 +286,36 @@ TEST_CASE("vision: events pushed faster than they are read cancel every pinch") 
     Frames f;
     CHECK(f.next({pinch(1, Phase::Active, 1, {})})[0].pinch == kPressed);
     CHECK(f.next({taken.front()})[0].pinch == xr::kPinchSystem);
+}
+
+TEST_CASE("vision: a pinch that began and moved between two frames drags from where it began") {
+    vision::PinchQueue queue;
+    queue.push(pinch(1, Phase::Active, 2, {0, 0, 0}));
+    queue.push(pinch(1, Phase::Active, 2, {0.1f, 0, 0}));
+    queue.push(pinch(1, Phase::Active, 2, {0.3f, 0, 0}));
+    Frames still, moved;
+    const Vec3 from = still.next({pinch(1, Phase::Active, 2, {0, 0, 0})})[1].aim.pose.position;
+    const Vec3 to = moved.next(queue.take())[1].aim.pose.position;
+    CHECK(close(to - from, Vec3{0.3f, 0, 0}));
+}
+
+TEST_CASE("vision: a pinch cut by a pause is let go when the game goes on") {
+    Frames f;
+    CHECK(f.next({pinch(1, Phase::Active, 2, {})})[1].pinch == kPressed);
+    f.hands.let_go();
+    const xr::HandState hand = f.next({})[1];
+    CHECK(hand.source == xr::HandSource::Hand);
+    CHECK(hand.pinch == xr::kPinchSystem);  // no ray: nothing is clicked
+    CHECK(f.next({})[1].source == xr::HandSource::None);
+}
+
+TEST_CASE("vision: the hand that holds a controller is not the one pinching") {
+    Frames f;
+    f.held[1].present = true;
+    vision::PinchEvent e = pinch(1, Phase::Active, 0, {0.3f, 0, -0.4f});  // on the right, hand unknown
+    const auto hands = f.next({e});
+    CHECK(hands[0].pinch == kPressed);
+    CHECK(hands[1].source == xr::HandSource::Controller);
 }
 
 TEST_CASE("vision: a plane is a piece with its normal as +Y and its outline as the polygon") {
@@ -494,6 +530,32 @@ TEST_CASE("vision: an anchor is made, saved, loaded and removed through ARKit's 
     arkit.calls.clear();
     anchors.apply(ask(Kind::Remove, "old", "uuid-9"), arkit, centre);
     CHECK(arkit.calls == std::vector<std::string>{"remove uuid-9"});
+}
+
+TEST_CASE("vision: a saved anchor that is not placed in a while is not found, and found if it is placed later") {
+    using Event = vision::AnchorEvent::Kind;
+    FakeAnchors arkit;
+    vision::Anchors anchors;
+    anchors.apply(ask(anchors::Request::Kind::Load, "door", "uuid-1"), arkit, {});
+    vision::AnchorEvent listed = answer(Event::Listed, arkit.last, "");
+    listed.ids = {"uuid-1"};
+    anchors.event(listed, arkit, {});
+    constexpr i64 kStart = 5'000'000'000;
+    anchors.tick(kStart);
+    vision::AnchorEvent untracked = answer(Event::Updated, 0, "uuid-1");
+    untracked.tracked = false;
+    anchors.event(untracked, arkit, {});
+    anchors.tick(kStart + vision::Anchors::kLoadWait - 1);
+    CHECK(anchors.set()->find("door")->state == anchors::State::Pending);
+    anchors.tick(kStart + vision::Anchors::kLoadWait);
+    CHECK(anchors.set()->find("door")->state == anchors::State::NotFound);
+    const auto said = answered(anchors, "door", anchors::Answer::NotFound);
+    CHECK(said > 0);
+    anchors.tick(kStart + 3 * vision::Anchors::kLoadWait);
+    CHECK(answered(anchors, "door", anchors::Answer::NotFound) == said);  // said once
+    anchors.event(answer(Event::Updated, 0, "uuid-1", {1, 1, -2}), arkit, {});
+    CHECK(anchors.set()->find("door")->state == anchors::State::Tracked);
+    CHECK(answered(anchors, "door", anchors::Answer::Found) > said);
 }
 
 TEST_CASE("vision: an anchor replaced or refused before ARKit answers leaves nothing behind") {

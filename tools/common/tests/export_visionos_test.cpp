@@ -177,6 +177,11 @@ TEST_CASE("export visionos: the permission texts follow what the game uses of th
     testing::write_all(stdfs::path(proj) / "scenes" / "hands.scene.json",
                        R"({"entities": [{"name": "left", "XRHand": {}}]})");
     CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+    stdfs::remove(stdfs::path(proj) / "scenes" / "hands.scene.json");
+    CHECK_FALSE(contains(plist_of(), "NSHandsTrackingUsageDescription"));
+    testing::write_all(stdfs::path(proj) / "scripts" / "joints.js",
+                       "export const palm = () => game.xr.hand('left');\n");
+    CHECK(contains(plist_of(), "NSHandsTrackingUsageDescription"));
 
     const stdfs::path file = stdfs::path(proj) / "factoria.json";
     for (const char* uses : {"room", "anchors", "light"}) {
@@ -190,6 +195,13 @@ TEST_CASE("export visionos: the permission texts follow what the game uses of th
 
     auto project = parse_json(testing::read_all(file), "factoria.json");
     REQUIRE(project.ok());
+    (*project)["export"]["visionos"] = Json::object(
+        {{"handsPurpose", "Tus manos."}, {"roomPurpose", "Tu sala."}, {"controllersPurpose", "Tus mandos."}});
+    testing::write_all(file, project->dump(2));
+    const std::string own = plist_of();
+    for (const char* text : {"Tus manos.", "Tu sala.", "Tus mandos."}) CHECK(contains(own, text));
+    CHECK_FALSE(contains(own, "Shows your hands"));
+
     (*project)["xr"] = Json::object({{"start", "auto"}, {"eyeGaze", true}, {"depth", true}});
     testing::write_all(file, project->dump(2));
     auto r = export_project(visionos_options(proj, tmp));

@@ -23,6 +23,7 @@ namespace fa::xr::compositor {
 struct Timing {
     i64 presentation = 0;  // when the frame will be seen: the time the device's pose is predicted for
     i64 optimalInput = 0;  // when the newest input is wanted: latch() waits until then
+    i64 trackable = 0;     // the time hands and controllers are predicted for; 0: `presentation`
 };
 
 struct View {
@@ -82,6 +83,8 @@ public:
     virtual real_room::RoomPtr room(Vec3 /*centre*/) { return nullptr; }
     virtual real_light::Estimate light() { return {}; }
     virtual vision::AnchorPlatform* anchor_platform() { return nullptr; }
+    // False while the device's world tracking has not begun: a request made now would be refused, so it waits.
+    virtual bool anchors_ready() { return true; }
     virtual std::vector<vision::AnchorEvent> take_anchor_events() { return {}; }
     virtual void haptic(Hand, float /*amplitude*/, float /*seconds*/, float /*frequency*/) {}
     virtual void stop_haptics(Hand) {}

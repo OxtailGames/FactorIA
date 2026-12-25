@@ -284,7 +284,7 @@ What keeps them:
 |---|---|
 | A browser (WebXR) | with its anchors module; keeping them for later runs needs its persistent anchors, which headset browsers have. Without either, the request fails with `anchorFailed` |
 | A headset with OpenXR's `XR_FB_spatial_entity`, its storage and its query (Quest) | kept by the headset, also for later runs. Elsewhere the request fails with `anchorFailed` |
-| Apple Vision Pro | ARKit's world anchors, kept by the system also for later runs; one not saved is removed when the session ends. Never run |
+| Apple Vision Pro | ARKit's world anchors, kept by the system also for later runs; one not saved is removed when the session ends (if the app is killed first, it stays in the headset and no game can reach it). ARKit does not say that an anchor belongs to another room: one it has not placed 10 s after `load` is `anchorNotFound`, and `anchorFound` follows if it places it later. Never run |
 | Simulated headset | all of the above |
 
 Only the simulated headset, a browser made in a test and an OpenXR runtime made for the tests have run this: no real

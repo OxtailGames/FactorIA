@@ -93,6 +93,7 @@ struct RawController {
 class Hands {
 public:
     void reset();
+    void let_go();  // the next frame shows the pinches that were held as cancelled
     void push(const std::vector<PinchEvent>& events);
     // `head` and everything returned is relative to `centre`; the raw values are not.
     std::array<HandState, 2> frame(const std::array<RawHand, 2>& raw, const std::array<RawController, 2>& controllers,
@@ -108,7 +109,7 @@ private:
         Quat orientation{};
         Vec3 gripOffset{};  // from the pinching fingers to the palm's grip, while joints were seen
     };
-    void apply_events(const Pose& head, Vec3 centre);
+    void apply_events(const std::array<RawController, 2>& controllers, const Pose& head, Vec3 centre);
     void update(Slot& slot, const PinchEvent& event);
 
     std::array<Slot, 2> slots_;
@@ -204,6 +205,10 @@ public:
     // The same request when it cannot be carried out (the player said no): it fails with `error`.
     void deny(const anchors::Request& request, const std::string& error);
     void event(const AnchorEvent& event, AnchorPlatform& platform, Vec3 centre);
+    // The session's clock (ns), once a frame: one loaded that the headset does not place in kLoadWait is not found, and
+    // is found all the same if it is placed later (ARKit does not say that an anchor belongs to another room).
+    void tick(i64 time);
+    static constexpr i64 kLoadWait = 10'000'000'000;
     // Removes what was never saved and forgets everything.
     void end(AnchorPlatform& platform);
     anchors::SetPtr set() const { return book_.set(); }
@@ -212,6 +217,7 @@ private:
     struct Held {
         std::string id;  // "" while ARKit has not said
         bool saved = false, loading = false;
+        i64 since = 0;  // of `loading`, on tick()'s clock; 0: not counted yet, -1: said not found
     };
     struct Flight {
         std::uint32_t serial = 0;
