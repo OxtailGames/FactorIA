@@ -741,9 +741,10 @@ void XrPlay::idle(const std::vector<HapticRequest>& requests) {
     if (!session_) return;
     poll_session();
     haptics(requests);
-    openFrame_ = session_->begin_frame();
+    const auto asked = std::chrono::steady_clock::now();
+    openFrame_ = session_->begin_frame();  // waits for the headset, paused or not
     begun_ = std::chrono::steady_clock::now();
-    waitMs_ = 0;
+    waitMs_ = std::chrono::duration<double, std::milli>(begun_ - asked).count();
     pace(static_cast<bool>(openFrame_));
     // What a paused engine draws has the poses of the frame it is sent in.
     data_ = openFrame_ ? openFrame_.data() : xr::FrameData{};
