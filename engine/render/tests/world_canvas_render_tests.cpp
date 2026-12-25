@@ -160,6 +160,41 @@ TEST_CASE("world canvas render: a curved canvas brings its sides towards the vie
     CHECK_FALSE(is_red(curved.pixel(160, 40)));
 }
 
+TEST_CASE("world canvas render: a ScrollList cuts its content in the canvas's own pixels, at any render scale") {
+    Gfx& g = gfx();
+    REQUIRE(g.ok);
+    World w;
+    eyes(w);
+    const Entity c = make(w, "canvas");
+    w.add<WorldCanvas>(c);  // 800 x 600 pixels, more than the 320 x 180 of the game
+    const Entity list = make(w, "list");
+    w.set_parent(list, c);
+    ScrollList& s = w.add<ScrollList>(list);
+    s.anchor = {0.5f, 0.5f};
+    s.size = {600, 400};  // x 100..700, y 100..500
+    s.color = Color{0, 0, 0, 0};
+    s.padding = {0, 0, 0, 0};
+    const Entity row = make(w, "row");
+    w.set_parent(row, list);
+    Panel& box = w.add<Panel>(row);
+    box.size = {600, 800};  // taller than the list, around its middle: cut above and below
+    box.anchor = {0.5f, 0.5f};
+    box.color = kRed;
+    for (const float scale : {1.0f, 0.5f}) {
+        CAPTURE(scale);
+        g.renderer.set_render_scale(scale);
+        w.get<Panel>(row)->color = scale < 1.0f ? Color{0.99f, 0, 0, 1} : kRed;  // the image is made again
+        const Image img = g.render(w);
+        const auto at = [&](float x, float y) { return img.pixel(int(x * float(img.width)), int(y * float(img.height))); };
+        CHECK(is_red(at(0.5f, 0.5f)));
+        CHECK(is_red(at(0.62f, 0.5f)));      // canvas x 640
+        CHECK(is_red(at(0.5f, 0.62f)));      // canvas y 440
+        CHECK_FALSE(is_red(at(0.5f, 0.71f)));  // canvas y 540: under the list
+        CHECK_FALSE(is_red(at(0.5f, 0.29f)));  // canvas y 60: over it
+    }
+    g.renderer.set_render_scale(1.0f);
+}
+
 TEST_CASE("world canvas render: from far away the stripes of a canvas blend through its mip levels") {
     Gfx& g = gfx();
     REQUIRE(g.ok);
