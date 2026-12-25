@@ -5,6 +5,7 @@
 #include <filesystem>
 
 #include "engine_impl.h"
+#include "net_lobby.h"
 #include "fa/audio/snapshots.h"
 #include "fa/core/image_exr.h"
 #include "fa/core/image_float.h"
@@ -1065,6 +1066,8 @@ void Engine::Impl::frame_begin(double dt, bool profiled, int fixedSteps) {
         };
         local_handlers([&] { scripts.dispatch_platform(); });
         if (netSession) netSession->receive();
+        // A platform with lobbies may bring an invitation before the game asked it for anything.
+        if (!netLobby && (!cfg.invite.empty() || platform.has_service("lobbies"))) (void)net::LobbyClient::of(*self);
         if (netLobby) netLobby->receive();
         // The Back button of this frame: input.onBack handlers, else quit.
         local_handlers([&] { scripts.dispatch_back(); });

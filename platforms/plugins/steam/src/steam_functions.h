@@ -80,6 +80,8 @@ struct CallbackMsg;  // steam_types.h
 //   ISteamUserStats_RequestCurrentStats  SDK 1.60 and older need it before stats work; newer ones sync stats at init.
 //   ISteamUtils text input            Steam's own keyboard on a Steam Deck or in Big Picture (SDK 1.53 and newer has the floating one).
 //   ISteamRemotePlay                  Remote Play Together guests (SDK 1.49 and newer); all six functions or the service is off.
+//   ISteamMatchmaking, the invite dialog, GetLaunchCommandLine  Steam's lobbies for net.lobby.* (lobby.cpp); all of them
+//                                     or the "lobbies" service is off.
 //   ISteamUser::GetAuthTicketForWebApi  the session ticket a game server verifies (SDK 1.57 and newer): without it the
 //                                     "integrity" service is not offered and microtransactions cannot be checked.
 //   SteamAPI_RestartAppIfNecessary    starts the game through Steam when it was not started by it (export.steam.appId); without
@@ -113,7 +115,33 @@ struct CallbackMsg;  // steam_types.h
     X(SteamAPI_ISteamUser_CancelAuthTicket, void, (void*, u32))                                                        \
     X(SteamAPI_RestartAppIfNecessary, bool, (u32))                                                                     \
     X(SteamAPI_ISteamApps_BIsSubscribedFromFamilySharing, bool, (void*))                                               \
-    X(SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend, bool, (void*))
+    X(SteamAPI_ISteamApps_BIsSubscribedFromFreeWeekend, bool, (void*))                                                 \
+    /* ISteamMatchmaking and what an invitation needs */                                                               \
+    X(SteamAPI_ISteamMatchmaking_RequestLobbyList, u64, (void*))                                                       \
+    X(SteamAPI_ISteamMatchmaking_AddRequestLobbyListStringFilter, void, (void*, const char*, const char*, int))        \
+    X(SteamAPI_ISteamMatchmaking_AddRequestLobbyListFilterSlotsAvailable, void, (void*, int))                          \
+    X(SteamAPI_ISteamMatchmaking_AddRequestLobbyListDistanceFilter, void, (void*, int))                                \
+    X(SteamAPI_ISteamMatchmaking_AddRequestLobbyListResultCountFilter, void, (void*, int))                             \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyByIndex, u64, (void*, int))                                                   \
+    X(SteamAPI_ISteamMatchmaking_CreateLobby, u64, (void*, int, int))                                                  \
+    X(SteamAPI_ISteamMatchmaking_JoinLobby, u64, (void*, u64))                                                         \
+    X(SteamAPI_ISteamMatchmaking_LeaveLobby, void, (void*, u64))                                                       \
+    X(SteamAPI_ISteamMatchmaking_InviteUserToLobby, bool, (void*, u64, u64))                                           \
+    X(SteamAPI_ISteamMatchmaking_GetNumLobbyMembers, int, (void*, u64))                                                \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyMemberByIndex, u64, (void*, u64, int))                                        \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyData, const char*, (void*, u64, const char*))                                 \
+    X(SteamAPI_ISteamMatchmaking_SetLobbyData, bool, (void*, u64, const char*, const char*))                           \
+    X(SteamAPI_ISteamMatchmaking_DeleteLobbyData, bool, (void*, u64, const char*))                                     \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyMemberData, const char*, (void*, u64, u64, const char*))                      \
+    X(SteamAPI_ISteamMatchmaking_SetLobbyMemberData, void, (void*, u64, const char*, const char*))                     \
+    X(SteamAPI_ISteamMatchmaking_SendLobbyChatMsg, bool, (void*, u64, const void*, int))                               \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyChatEntry, int, (void*, u64, int, u64*, void*, int, int*))                    \
+    X(SteamAPI_ISteamMatchmaking_SetLobbyType, bool, (void*, u64, int))                                                \
+    X(SteamAPI_ISteamMatchmaking_SetLobbyJoinable, bool, (void*, u64, bool))                                           \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyOwner, u64, (void*, u64))                                                     \
+    X(SteamAPI_ISteamMatchmaking_GetLobbyMemberLimit, int, (void*, u64))                                               \
+    X(SteamAPI_ISteamFriends_ActivateGameOverlayInviteDialog, void, (void*, u64))                                      \
+    X(SteamAPI_ISteamApps_GetLaunchCommandLine, int, (void*, char*, int))
 
 // The interface accessors of the SDK versions the plugin was checked against, newest first. Each interface is looked up
 // under its candidates in order; the first the library exports wins. Verified against the headers of SDK 1.58a, 1.59, 1.60,
@@ -130,7 +158,8 @@ struct CallbackMsg;  // steam_types.h
 
 // Interfaces that only some Steam clients give out (the plugin works without them; the field stays null). Same form as above.
 #define STEAM_OPTIONAL_ACCESSORS(X)                                                                                    \
-    X(remotePlay, "ISteamRemotePlay", "SteamAPI_SteamRemotePlay_v002", "SteamAPI_SteamRemotePlay_v001")
+    X(remotePlay, "ISteamRemotePlay", "SteamAPI_SteamRemotePlay_v002", "SteamAPI_SteamRemotePlay_v001")                \
+    X(matchmaking, "ISteamMatchmaking", "SteamAPI_SteamMatchmaking_v009")
 
 // The Steamworks SDK versions whose flat API this plugin was checked against (the text of the errors and warnings).
 inline constexpr const char* kCheckedSdk = "Steamworks SDK 1.58 to 1.64";

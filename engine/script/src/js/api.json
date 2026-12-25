@@ -3403,6 +3403,10 @@
        "doc": "Multiplayer, on the members who did not call net.lobby.start: the owner started the game and this engine is joining it (netJoined follows). error says why it could not try. The lobby is gone either way."
       },
       {
+       "sig": "on(event: \"netInvite\", fn: (e: { readonly invite: string; readonly from?: string }) => void): () => void",
+       "doc": "Multiplayer: a friend invited this player (the platform's lobbies, or the invitation the game was started with). net.lobby.join(e) enters; net.lobby.info().invite keeps it for a listener added later."
+      },
+      {
        "sig": "on(event: \"netRoom\", fn: (e: { readonly code: string }) => void): () => void",
        "doc": "Multiplayer, on the server: the relay gave the room its code, to show to the players who are to join."
       },
@@ -6422,8 +6426,12 @@
        "doc": "The public lobbies of this game and version that have room."
       },
       {
-       "sig": "join(codeOrId: string | number, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
-       "doc": "Enters a lobby by its code (a string) or its id (a number)."
+       "sig": "join(target: string | number | { readonly invite: string }, options?: { player?: string; memberData?: object; server?: string }): Promise<{ readonly lobby: NetLobby; readonly you: number }>",
+       "doc": "Enters a lobby by its code (a string), its id (a number) or an invitation (its text, or a netInvite event)."
+      },
+      {
+       "sig": "invite(friend?: string): Promise<{ readonly invite: string; readonly sent?: boolean }>",
+       "doc": "An invitation to this lobby: the text another player joins with. On Steam, friend (a SteamID) is sent it, and without one the overlay's invite dialog opens; sent says whether it went. A lobby server of your own has no friends list."
       },
       {
        "sig": "leave(): Promise<object>",
@@ -6454,7 +6462,7 @@
        "doc": "Turns the lobby into a game (owner only): this engine hosts, through a relay or on address and port (advertise is what the members join), and every member joins. A start that fails ends the session it opened."
       },
       {
-       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null }",
+       "sig": "info(): { readonly provider: string | null; readonly server?: string; readonly lobby: NetLobby | null; readonly you: number | null; readonly invite?: { readonly invite: string; readonly from?: string } }",
        "doc": "The lobby this game is in, at once."
       }
      ]

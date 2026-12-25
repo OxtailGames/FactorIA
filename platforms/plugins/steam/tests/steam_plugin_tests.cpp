@@ -1341,12 +1341,343 @@ TEST_CASE("steam not running: Steam is not started, the message says what to do,
     }
 }
 
+// ============================================================================================ steam lobbies =====
+// net.lobby.* on Steam's lobbies (lobby.cpp): the engine's own client, the plugin, and the mock's ISteamMatchmaking with
+// other players' lobbies and members put there by the test.
+namespace {
+
+const char* const kMe = "76561198000000001";
+const char* const kAlice = "76561198000000002";
+const char* const kBob = "76561198000000003";
+
+u32 low32(const char* steamId) { return static_cast<u32>(std::stoull(steamId)); }
+
+// The lobby of the mock this player is in, with its id; null when in none.
+Json my_lobby(Mock& mock) {
+    const Json state = mock.state();
+    for (const auto& [id, lobby] : state["lobbies"].items())
+        for (const Json& member : lobby["members"])
+            if (member == kMe) {
+                Json out = lobby;
+                out["id"] = id;
+                return out;
+            }
+    return Json();
+}
+
+// What another player does in a lobby; "" makes a new one. Answers its id.
+std::string other(Mock& mock, const std::string& lobby, Json what) {
+    what["op"] = "lobby";
+    if (!lobby.empty()) what["lobby"] = lobby;
+    return mock.call(what)["lobby"].get<std::string>();
+}
+
+void listen(Session& s) {
+    run(s.engine,
+        "globalThis.heard = []; globalThis.last = {};"
+        "for (const name of ['netLobby', 'netLobbyChat', 'netLobbyLeft', 'netLobbyStarted', 'netInvite'])"
+        "  game.on(name, (e) => { last[name] = e;"
+        "    heard.push(name === 'netLobby' ? 'lobby ' + e.lobby.members.length"
+        "      : name === 'netLobbyChat' ? 'chat ' + e.name + ' ' + e.text"
+        "      : name === 'netLobbyLeft' ? 'left ' + e.reason : name); }); 0");
+}
+
+Json heard(Session& s) {
+    pump(s.engine, 4);
+    return run(s.engine, "const out = heard.slice(); heard.length = 0; out");
+}
+
+// The answer of a lobby request that must succeed.
+Json ok(Session& s, const std::string& expression) {
+    Json done = settle(s.engine, expression, 30);
+    REQUIRE_MESSAGE(done["ok"] == true, expression << " -> " << done.dump());
+    return done["value"];
+}
+
+std::string refusal_of(Session& s, const std::string& expression) {
+    Json done = settle(s.engine, expression, 30);
+    REQUIRE_MESSAGE(done["ok"] == false, expression << " -> " << done.dump());
+    return text(done, "message");
+}
+
+bool contains(const Json& list, const std::string& entry) {
+    return std::find(list.begin(), list.end(), Json(entry)) != list.end();
+}
+
+// A lobby of Bob's for this game and version (read from one the game makes and leaves).
+std::string lobby_of_bob(Session& s, Mock& mock, const char* code, int limit = 4) {
+    ok(s, "net.lobby.create()");
+    const Json mine = my_lobby(mock);
+    const Json game = mine["data"]["fa_game"], version = mine["data"]["fa_version"];
+    ok(s, "net.lobby.leave()");
+    const std::string id = other(mock, "",
+                                 Json{{"limit", limit},
+                                      {"data",
+                                       {{"fa_game", game},
+                                        {"fa_version", version},
+                                        {"fa_public", "1"},
+                                        {"fa_code", code},
+                                        {"fa_name", "Bob's"},
+                                        {"fa_data", R"({"mode":"duel"})"},
+                                        {"fa_d_mode", R"("duel")"}}},
+                                      {"member", {{"steamId", kBob}, {"data", {{"fa_name", "Bob"}}}}}});
+    heard(s);
+    return id;
+}
+
+}  // namespace
+
+TEST_CASE("steam services: a lobby of Steam's is made, changed, talked in and left") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    CHECK(has(s.engine.commands().call("steam.status").result["interfaces"].get<std::string>(),
+              "ISteamMatchmaking v009"));
+    listen(s);
+
+    const Json made = ok(s, "net.lobby.create({name: 'Night', maxPlayers: 4, player: 'Ana', data: {mode: 'duel'}})");
+    const Json lobby = made["lobby"];
+    CHECK(lobby["name"] == "Night");
+    CHECK(lobby["maxPlayers"] == 4);
+    CHECK(lobby["public"] == true);
+    CHECK(lobby["data"]["mode"] == "duel");
+    CHECK(text(lobby, "code").size() == 6);
+    CHECK(made["you"] == low32(kMe));
+    CHECK(lobby["owner"] == low32(kMe));
+    REQUIRE(lobby["members"].size() == 1);
+    CHECK(lobby["members"][0]["name"] == "Ana");
+    Json steam = my_lobby(mock);
+    CHECK(steam["type"] == 2);
+    CHECK(steam["owner"] == kMe);
+    CHECK(steam["data"]["fa_name"] == "Night");
+    CHECK(steam["data"]["fa_d_mode"] == "\"duel\"");
+    CHECK(steam["memberData"][kMe]["fa_name"] == "Ana");
+    const std::string id = steam["id"].get<std::string>();
+    Json presence = mock.state()["presence"];
+    CHECK(presence["connect"] == "+connect_lobby " + id);
+    CHECK(presence["steam_player_group"] == id);
+    CHECK(presence["steam_player_group_size"] == "1");
+
+    // The game's own rich presence keeps the way into the lobby.
+    CHECK(settle(s.engine, "platform.presence.set('Waiting')")["ok"] == true);
+    CHECK(mock.state()["presence"]["connect"] == "+connect_lobby " + id);
+    CHECK(mock.state()["presence"]["status"] == "Waiting");
+
+    // Another player: what they say about themselves is checked, and Steam's name stands in for a name that is not one.
+    heard(s);
+    other(mock, id, Json{{"member", {{"steamId", kBob}, {"data", {{"fa_name", "a\nb"}, {"fa_data", "[1]"}}}}}});
+    CHECK(contains(heard(s), "lobby 2"));
+    Json members = run(s.engine, "last.netLobby.lobby.members");
+    CHECK(members[1]["name"] == "Bob");
+    CHECK(members[1]["data"].empty());
+    CHECK(members[1]["ready"] == false);
+    CHECK(mock.state()["presence"]["steam_player_group_size"] == "2");
+    other(mock, id, Json{{"member", {{"steamId", kBob}, {"data", {{"fa_ready", "1"}}}}}});
+    heard(s);
+    CHECK(run(s.engine, "last.netLobby.lobby.members[1].ready") == true);
+
+    ok(s, "net.lobby.chat('hi')");
+    CHECK(contains(heard(s), "chat Ana hi"));
+    other(mock, id, Json{{"chat", {{"steamId", kBob}, {"text", "hello"}}}});
+    other(mock, id, Json{{"chat", {{"steamId", kBob}, {"text", std::string(600, 'x')}}}});  // too long: dropped
+    const Json said = heard(s);
+    CHECK(said.size() == 1);
+    CHECK(contains(said, "chat Player hello"));  // the name Bob gave is not one
+
+    ok(s, "net.lobby.setData({name: 'Day', public: false, data: {level: 2}})");
+    heard(s);
+    steam = my_lobby(mock);
+    CHECK(steam["type"] == 3);
+    CHECK(steam["data"]["fa_name"] == "Day");
+    CHECK(steam["data"]["fa_d_level"].get<std::string>().rfind('2', 0) == 0);
+    CHECK_FALSE(steam["data"].contains("fa_d_mode"));
+    CHECK(run(s.engine, "last.netLobby.lobby.public") == false);
+    CHECK(run(s.engine, "last.netLobby.lobby.data.level") == 2);
+    ok(s, "net.lobby.setReady()");
+    CHECK(my_lobby(mock)["memberData"][kMe]["fa_ready"] == "1");
+
+    // Invitations: the overlay's dialog, a friend, and what is not a SteamID.
+    Json invite = ok(s, "net.lobby.invite()");
+    CHECK(invite["invite"] == "+connect_lobby " + id);
+    CHECK(invite["sent"] == true);
+    CHECK(mock.called("ActivateGameOverlayInviteDialog " + id));
+    mock.set(Json{{"overlayEnabled", false}});
+    CHECK(ok(s, "net.lobby.invite()")["sent"] == false);
+    CHECK(mock.count_calls("ActivateGameOverlayInviteDialog") == 1);
+    CHECK(ok(s, std::string("net.lobby.invite('") + kAlice + "')")["sent"] == true);
+    CHECK(mock.called("InviteUserToLobby " + id + " " + kAlice));
+    CHECK(has(refusal_of(s, "net.lobby.invite('Alice')"), "SteamID"));
+
+    // Steam has no kick: the owner says who is out, and their plugin leaves.
+    heard(s);
+    ok(s, "net.lobby.kick(" + std::to_string(low32(kBob)) + ")");
+    CHECK(contains(heard(s), "lobby 1"));
+    CHECK(my_lobby(mock)["data"]["fa_kicked"] == std::to_string(low32(kBob)));
+    CHECK(has(refusal_of(s, "net.lobby.kick(12345)"), "no such member"));
+
+    ok(s, "net.lobby.leave()");
+    CHECK(mock.called("LeaveLobby " + id));
+    presence = mock.state()["presence"];
+    CHECK(presence.value("connect", std::string()).empty());
+    CHECK(presence["status"] == "Waiting");
+
+    // The owner starts the game: the way in is written for the members, the lobby takes nobody else, the owner leaves it.
+    ok(s, "net.lobby.create()");
+    const std::string started = my_lobby(mock)["id"].get<std::string>();
+    other(mock, started, Json{{"member", {{"steamId", kBob}}}});
+    heard(s);
+    ok(s, "net.lobby.start({port: 0, address: '127.0.0.1', advertise: '127.0.0.1:9'})");
+    const Json after = mock.state()["lobbies"][started];
+    CHECK(after["joinable"] == false);
+    CHECK(has(after["data"]["fa_start"].get<std::string>(), "127.0.0.1:9"));
+    CHECK(after["members"].size() == 1);
+    CHECK_FALSE(contains(heard(s), "left disconnected"));
+    CHECK(run(s.engine, "net.lobby.info().lobby") == Json(nullptr));
+    run(s.engine, "net.leave(); 0");
+    pump(s.engine);
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: lobbies of other players are listed and joined by code, id, invitation and quick match") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    listen(s);
+    const std::string bob = lobby_of_bob(s, mock, "ABC234");
+
+    Json listed = ok(s, "net.lobby.list()")["lobbies"];
+    REQUIRE(listed.size() == 1);
+    CHECK(listed[0]["name"] == "Bob's");
+    CHECK(listed[0]["code"] == "ABC234");
+    CHECK(listed[0]["players"] == 1);
+    CHECK(listed[0]["maxPlayers"] == 4);
+    CHECK(listed[0]["data"]["mode"] == "duel");
+    CHECK(ok(s, "net.lobby.list({filter: {mode: 'duel'}})")["lobbies"].size() == 1);
+    CHECK(ok(s, "net.lobby.list({filter: {mode: 'race'}})")["lobbies"].empty());
+
+    Json joined = ok(s, "net.lobby.join('abc234', {player: 'Ana'})");
+    CHECK(joined["lobby"]["owner"] == low32(kBob));
+    CHECK(joined["you"] == low32(kMe));
+    CHECK(joined["lobby"]["members"].size() == 2);
+    CHECK(my_lobby(mock)["id"] == bob);
+    CHECK(has(refusal_of(s, "net.lobby.setData({name: 'mine'})"), "owner"));
+    ok(s, "net.lobby.leave()");
+
+    const std::string entry = std::to_string(listed[0]["id"].get<int>());
+    CHECK(ok(s, "net.lobby.join(" + entry + ")")["lobby"]["name"] == "Bob's");
+    ok(s, "net.lobby.leave()");
+    CHECK(ok(s, "net.lobby.join({invite: '+connect_lobby " + bob + "'})")["lobby"]["name"] == "Bob's");
+    ok(s, "net.lobby.leave()");
+
+    CHECK(has(refusal_of(s, "net.lobby.join('ZZZ999')"), "no such lobby"));
+    CHECK(has(refusal_of(s, "net.lobby.join({invite: 'lobby:ABC234'})"), "not an invitation of Steam"));
+    CHECK(has(refusal_of(s, "net.lobby.join('+connect_lobby 7')"), "no such lobby"));
+    other(mock, bob, Json{{"limit", 1}});
+    CHECK(has(refusal_of(s, "net.lobby.join('+connect_lobby " + bob + "')"), "full"));
+    other(mock, bob, Json{{"limit", 4}, {"data", {{"fa_kicked", std::to_string(low32(kMe))}}}});
+    CHECK(has(refusal_of(s, "net.lobby.join('ABC234')"), "put out"));
+    CHECK(my_lobby(mock).is_null());
+    other(mock, bob, Json{{"data", {{"fa_kicked", ""}, {"fa_version", "other"}}}});
+    CHECK(has(refusal_of(s, "net.lobby.join('+connect_lobby " + bob + "')"), "version"));
+    CHECK(my_lobby(mock).is_null());
+
+    // A lost answer of Steam's is an error, not a wait for ever.
+    mock.set(Json{{"failNext", 1}});
+    CHECK(has(refusal_of(s, "net.lobby.list()"), "could not complete"));
+    mock.set(Json{{"refuseNext", 1}});
+    CHECK(has(refusal_of(s, "net.lobby.create()"), "refused to start"));
+    expect_clean(s, mock);
+
+    // Quick match: into one that fits, else a new one.
+    mock.reset();
+    const std::string second = lobby_of_bob(s, mock, "QQQ234");
+    const Json quick = ok(s, "net.quickMatch({data: {mode: 'duel'}, player: 'Ana'})");
+    CHECK(quick["created"] == false);
+    CHECK(quick["lobby"]["name"] == "Bob's");
+    CHECK(my_lobby(mock)["id"] == second);
+    ok(s, "net.lobby.leave()");
+    const Json fresh = ok(s, "net.quickMatch({data: {mode: 'race'}, players: 3})");
+    CHECK(fresh["created"] == true);
+    CHECK(fresh["lobby"]["maxPlayers"] == 3);
+    CHECK(my_lobby(mock)["id"] != second);
+    ok(s, "net.lobby.leave()");
+    expect_clean(s, mock);
+}
+
+TEST_CASE("steam services: invitations arrive, and the ways a lobby ends") {
+    SteamGame& game = services_game();
+    Mock& mock = *game.mock;
+    mock.reset();
+    Session s(game);
+    listen(s);
+    const std::string bob = lobby_of_bob(s, mock, "END234");
+    const std::string way = "net.lobby.join('+connect_lobby " + bob + "')";
+
+    mock.fire("joinRequested", Json{{"lobby", bob}, {"friendId", kAlice}});
+    CHECK(contains(heard(s), "netInvite"));
+    CHECK(run(s.engine, "last.netInvite.invite") == "+connect_lobby " + bob);
+    CHECK(run(s.engine, "last.netInvite.from") == "Alice");
+    mock.fire("richJoin", Json{{"connect", "+connect_lobby " + bob}});
+    CHECK(contains(heard(s), "netInvite"));
+    mock.fire("richJoin", Json{{"connect", "-connect 10.0.0.1"}});  // the game's own connect string: not a lobby's
+    CHECK(heard(s).empty());
+    ok(s, "net.lobby.join(last.netInvite)");  // the event itself
+    CHECK(has(refusal_of(s, "net.lobby.join('+connect_lobby x')"), "not an invitation of Steam"));
+
+    // The owner starts the game: the member is taken out of the lobby with the way in.
+    heard(s);
+    other(mock, bob, Json{{"data", {{"fa_start", "{}"}}}});
+    CHECK(contains(heard(s), "netLobbyStarted"));
+    CHECK(my_lobby(mock).is_null());
+
+    other(mock, bob, Json{{"data", {{"fa_start", ""}}}});
+    ok(s, way);
+    heard(s);
+    other(mock, bob, Json{{"data", {{"fa_kicked", std::to_string(low32(kMe))}}}});
+    CHECK(contains(heard(s), "left kicked"));
+    CHECK(my_lobby(mock).is_null());
+
+    other(mock, bob, Json{{"data", {{"fa_kicked", ""}}}});
+    ok(s, way);
+    heard(s);
+    mock.fire("lobbyKicked", Json{{"lobby", bob}});
+    CHECK(contains(heard(s), "left disconnected"));
+
+    // The owner leaves: Steam hands the lobby to someone else, who is told.
+    ok(s, way);
+    heard(s);
+    other(mock, bob, Json{{"member", {{"steamId", kBob}, {"leaves", true}}}});
+    CHECK(contains(heard(s), "lobby 1"));
+    CHECK(run(s.engine, "last.netLobby.lobby.owner") == low32(kMe));
+    ok(s, "net.lobby.setData({name: 'Mine now'})");
+    ok(s, "net.lobby.leave()");
+    expect_clean(s, mock);
+}
+
+// A game started by accepting an invitation has it on its command line, as Steam gives it. Once per process.
+TEST_CASE("steam invited: the invitation the game was started with is heard") {
+    SteamGame game(Library::Current, "480");
+    game.mock->set(Json{{"launchLine", "-novid +connect_lobby 109775240000000123 -x"}});
+    Session s(game);
+    listen(s);
+    CHECK(contains(heard(s), "netInvite"));
+    CHECK(run(s.engine, "last.netInvite.invite") == "+connect_lobby 109775240000000123");
+    CHECK(run(s.engine, "net.lobby.info().invite.invite") == "+connect_lobby 109775240000000123");
+    expect_clean(s, *game.mock);
+}
+
 // ====================================================================================== steam without remote play =====
 // A Steam client that gives out no ISteamRemotePlay: everything else works, and the service is not offered.
 TEST_CASE("steam without remote play: the other services work and remotePlay is not offered") {
     SteamGame game(Library::Current, "480");
-    game.mock->set(Json{{"noRemotePlay", true}});
+    game.mock->set(Json{{"noRemotePlay", true}, {"noMatchmaking", true}});
     Session s(game);
+    // Without ISteamMatchmaking there are no lobbies either, and net.lobby says what to use instead.
+    auto refused = s.engine.scripts().eval("net.lobby.create()");
+    REQUIRE_FALSE(refused.ok());
+    CHECK(has(refused.error().message, "has no lobbies"));
     CHECK(run(s.engine, "platform.backend") == "steam");
     CHECK(run(s.engine, "platform.has('cloudSave')") == true);
     CHECK(run(s.engine, "platform.has('remotePlay')") == false);

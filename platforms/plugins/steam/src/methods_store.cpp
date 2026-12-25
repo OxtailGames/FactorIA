@@ -270,6 +270,9 @@ void presence_set(FaRequest* r, const Json& a) {
                    "meaning for Steam (docs/PLATFORM.md, \"Steam\").");
             return;
         }
+    std::set<std::string> keys;
+    for (const auto& e : entries) keys.insert(e.first);
+    lobby_presence_replaced(keys);  // a lobby's way in stays, unless the game gave its own
     resolve(r, Json::object());
 }
 

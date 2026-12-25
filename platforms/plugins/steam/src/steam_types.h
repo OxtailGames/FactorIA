@@ -27,6 +27,15 @@ enum CallbackId : int {
     kMicroTxnAuthorizationResponse = 152,
     kGetTicketForWebApiResponse = 168,
     kGameOverlayActivated = 331,
+    kGameLobbyJoinRequested = 333,
+    kGameRichPresenceJoinRequested = 337,
+    kLobbyEnter = 504,
+    kLobbyDataUpdate = 505,
+    kLobbyChatUpdate = 506,
+    kLobbyChatMsg = 507,
+    kLobbyMatchList = 510,
+    kLobbyKicked = 512,
+    kLobbyCreated = 513,
     kSteamRemotePlaySessionConnected = 5701,
     kSteamRemotePlaySessionDisconnected = 5702,
     kSteamAPICallCompleted = 703,
@@ -169,6 +178,55 @@ struct LeaderboardEntry {  // LeaderboardEntry_t
     i32 score;
     i32 detailCount;
     u64 ugc;
+};
+
+// ISteamMatchmaking's results and callbacks (isteammatchmaking.h; CSteamID is a u64), and the two ways a running game is
+// asked to join (isteamfriends.h).
+struct LobbyEnter {
+    static constexpr int kCallback = kLobbyEnter;
+    u64 lobby;
+    u32 permissions;
+    bool locked;
+    u32 response;  // EChatRoomEnterResponse, 1 success
+};
+struct LobbyDataUpdate {
+    u64 lobby;
+    u64 member;  // the lobby's own id when its data changed
+    std::uint8_t success;
+};
+struct LobbyChatUpdate {
+    u64 lobby;
+    u64 userChanged;
+    u64 makingChange;
+    u32 stateChange;
+};
+struct LobbyChatMsg {
+    u64 lobby;
+    u64 user;
+    std::uint8_t type;
+    u32 chatId;
+};
+struct LobbyMatchList {
+    static constexpr int kCallback = kLobbyMatchList;
+    u32 count;
+};
+struct LobbyKicked {
+    u64 lobby;
+    u64 admin;
+    std::uint8_t dueToDisconnect;
+};
+struct LobbyCreated {
+    static constexpr int kCallback = kLobbyCreated;
+    i32 result;
+    u64 lobby;
+};
+struct GameLobbyJoinRequested {
+    u64 lobby;
+    u64 friendId;
+};
+struct GameRichPresenceJoinRequested {
+    u64 friendId;
+    char connect[256];
 };
 
 #pragma pack(pop)

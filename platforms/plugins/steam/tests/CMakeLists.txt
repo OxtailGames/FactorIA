@@ -84,7 +84,8 @@ set(steam_scenarios
     "started_from_steam|steam started from steam*"
     "optional|steam optional*"
     "development|steam development*"
-    "without_restart|steam without restart*")
+    "without_restart|steam without restart*"
+    "invited|steam invited*")
 foreach(scenario ${steam_scenarios})
     string(REPLACE "|" ";" parts "${scenario}")
     list(GET parts 0 scenario_name)
