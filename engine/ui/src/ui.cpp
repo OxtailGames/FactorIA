@@ -919,7 +919,7 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     if (platformField_ && (focus_ != platformField_ || !w.alive(platformField_))) release_platform_keyboard(&w);
     if (textInput_) {
         const TextField* tf = focus_ ? w.get<TextField>(focus_) : nullptr;
-        const bool padOnField = tf && in.last_device() == InputDevice::Gamepad;
+        const bool padOnField = tf && in.last_device() == InputDevice::Gamepad && !keyboard_serves(w, focus_);
         // A on the field after the player closed the keyboard.
         const bool again = padOnField && in.action_pressed("ui_submit");
         if (!padOnField && !platformField_) askedField_ = kNullEntity;
@@ -966,9 +966,9 @@ void UiSystem::update(World& w, Input& in, Vec2 design, float dt, const VisualMe
     // ---- the phone's keyboard follows a TextField's focus: up when one gets it, down when it goes. Only the changes
     // count, so a script's input.showKeyboard() in between still works. A pad player gets the game's on-screen keyboard
     // instead (docs/MENUS.md), not the phone's.
-    // The phone's (or the headset's) own keyboard stays down where the engine's one serves the field.
+    // The phone's (or the headset's) own keyboard stays down where the engine's one, or the scene's, serves the field.
     const bool wantKeyboard = focus_ && w.get<TextField>(focus_) && in.last_device() != InputDevice::Gamepad &&
-                              !keyboard_.head && keyboard_.mode != UiKeyboardMode::Always;
+                              !keyboard_serves(w, focus_);
     if (wantKeyboard != keyboardRaised_) {
         keyboardRaised_ = wantKeyboard;
         in.set_keyboard_shown(wantKeyboard);

@@ -488,6 +488,8 @@ private:
     void keyboard_show(World& world, Entity keyboard, Entity field);
     void keyboard_key(World& world, Entity keyboard, Entity field, const std::string& token);
     static bool keyboard_keeps_focus(const World& world, Entity e);  // e is part of a keyboard: a press keeps the focus
+    // The engine's keyboard, or one of the scene's, types into `field` whatever the platform has: its own stays down.
+    bool keyboard_serves(const World& world, Entity field) const;
     UiKeyboardContext keyboard_;
     Entity kbFocus_;    // the TextField the keyboard was last opened (or closed) for
     Entity kbPressed_;  // the TextField held down at the last update

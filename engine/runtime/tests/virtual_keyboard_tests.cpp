@@ -304,6 +304,33 @@ TEST_CASE("virtual keyboard: hands type into a field of a modal dialog") {
     CHECK(typed(room) == "hi");
 }
 
+TEST_CASE("virtual keyboard: the device's own keyboard comes up where no keyboard of the game serves the field") {
+    // A headset: the game's keyboard by default, the headset's own with the engine's off.
+    for (const bool off : {false, true}) {
+        CAPTURE(off);
+        Room room(field_on_panel(), kPlayer, {}, true, off ? R"(,"ui":{"virtualKeyboard":"off"})" : "");
+        room.hands(R"({"right":{"position":[0.2,1.3,-0.4]},"left":{"position":[-0.2,1.3,-0.4]}})");
+        room.frames(2);
+        tap(room, "right", room.find("name"));
+        CHECK(room.engine.ui()->focused() == room.find("name"));
+        CHECK(room.engine.input().keyboard_shown() == off);
+        CHECK((the_keyboard(room.world()) == kNullEntity) == off);
+    }
+    // A platform with a keyboard of its own for pad players is not asked while the game's one serves.
+    for (const bool always : {false, true}) {
+        CAPTURE(always);
+        Flat flat(always ? "always" : "off", "", true);
+        flat.start();
+        int asked = 0;
+        flat.engine.ui()->set_text_input_handler([&asked](const TextInputRequest&) {
+            ++asked;
+            return true;
+        });
+        flat.pad("A");
+        CHECK(asked == (always ? 0 : 1));
+    }
+}
+
 TEST_CASE("virtual keyboard: a project adds a layout, a bad one falls back, and \"off\" opens none") {
     {
         Flat flat("always", "codes");

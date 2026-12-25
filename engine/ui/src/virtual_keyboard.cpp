@@ -217,6 +217,16 @@ std::string field_preview(const TextField& tf) {
 
 bool UiSystem::keyboard_keeps_focus(const World& w, Entity e) { return keyboard_of(w, e) != kNullEntity; }
 
+bool UiSystem::keyboard_serves(const World& w, Entity field) const {
+    if (keyboard_.mode == UiKeyboardMode::Always || (keyboard_.mode != UiKeyboardMode::Off && keyboard_.head))
+        return true;
+    for (Entity e : w.entities())
+        if (const VirtualKeyboard* kb = w.get<VirtualKeyboard>(e);
+            kb && !kb->automatic && w.active_in_hierarchy(e) && (kb->target.empty() || kb->target == w.id_of(field)))
+            return true;
+    return false;
+}
+
 bool ui_detail::keyboard_in_modal(const World& w, Entity e, Entity modal) {
     const Entity keyboard = keyboard_of(w, e);
     if (!keyboard) return false;
