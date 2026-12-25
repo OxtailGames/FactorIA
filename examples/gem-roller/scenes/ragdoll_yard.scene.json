@@ -1,0 +1,501 @@
+{
+  "format": "factoria.scene/1",
+  "settings": {
+    "ambientLight": [0.4, 0.42, 0.52, 1],
+    "skyColor": [0.25, 0.45, 0.85, 1],
+    "horizonColor": [0.95, 0.8, 0.7, 1]
+  },
+  "entities": [
+    {
+      "id": "camera",
+      "name": "Main Camera",
+      "components": {
+        "Transform": {
+          "position": [0, 5.5, 8.5],
+          "rotation": [-30, 0, 0]
+        },
+        "Camera": {
+          "projection": "perspective",
+          "farPlane": 100
+        },
+        "AudioListener": {}
+      }
+    },
+    {
+      "id": "sun",
+      "name": "Sun",
+      "components": {
+        "Transform": {
+          "position": [0, 20, 0],
+          "rotation": [-55, -35, 0]
+        },
+        "Light": {
+          "color": [1, 0.96, 0.88, 1],
+          "intensity": 1.2,
+          "castShadows": true
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "name": "floor",
+      "components": {
+        "Transform": {
+          "position": [0, -0.5, 0],
+          "scale": [18, 1, 12]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.47, 0.44, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "landing",
+      "name": "landing",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.75, -3.2],
+          "scale": [2, 1.5, 1.6]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "step_1",
+      "name": "step_1",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.625, -2.2],
+          "scale": [2, 1.25, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "step_2",
+      "name": "step_2",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.5, -1.8],
+          "scale": [2, 1.0, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "step_3",
+      "name": "step_3",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.375, -1.4],
+          "scale": [2, 0.75, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "step_4",
+      "name": "step_4",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.25, -1.0],
+          "scale": [2, 0.5, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "step_5",
+      "name": "step_5",
+      "components": {
+        "Transform": {
+          "position": [-5, 0.125, -0.6],
+          "scale": [2, 0.25, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.55, 0.58, 0.68, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "climber",
+      "name": "climber",
+      "tags": ["scout"],
+      "prefab": "prefabs/scout_doll.prefab.json",
+      "components": {
+        "Transform": {
+          "position": [-5, 1.5, -2.7]
+        }
+      }
+    },
+    {
+      "id": "guard_1",
+      "name": "guard_1",
+      "tags": ["scout"],
+      "prefab": "prefabs/scout_doll.prefab.json",
+      "components": {
+        "Transform": {
+          "position": [-1.5, 0, 0]
+        }
+      }
+    },
+    {
+      "id": "guard_2",
+      "name": "guard_2",
+      "tags": ["scout"],
+      "prefab": "prefabs/scout_doll.prefab.json",
+      "components": {
+        "Transform": {
+          "position": [1.2, 0, 0.8],
+          "rotation": [0, -20, 0]
+        }
+      }
+    },
+    {
+      "id": "wall_left",
+      "name": "wall_left",
+      "components": {
+        "Transform": {
+          "position": [2.6, 1.2, -3],
+          "scale": [1.2, 2.4, 0.3]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.4, 0.55, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "wall_right",
+      "name": "wall_right",
+      "components": {
+        "Transform": {
+          "position": [5.0, 1.2, -3],
+          "scale": [1.2, 2.4, 0.3]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.4, 0.55, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "door",
+      "name": "door",
+      "components": {
+        "Transform": {
+          "position": [3.8, 1.12, -2.75],
+          "scale": [1.2, 2.2, 0.12]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.85, 0.55, 0.25, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 25
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "slider",
+          "axis": [1, 0, 0],
+          "autoAnchor": true,
+          "useLimits": true,
+          "lowerLimit": 0,
+          "upperLimit": 1.3,
+          "useMotor": true,
+          "motorSpeed": 0,
+          "maxMotorTorque": 2000
+        }
+      }
+    },
+    {
+      "id": "beam",
+      "name": "beam",
+      "components": {
+        "Transform": {
+          "position": [5.2, 3.2, 0.8],
+          "scale": [1.2, 0.15, 0.15]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.4, 0.55, 1]
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "post_left",
+      "name": "post_left",
+      "components": {
+        "Transform": {
+          "position": [4.55, 1.6375, 0.8],
+          "scale": [0.12, 3.275, 0.12]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.4, 0.55, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "post_right",
+      "name": "post_right",
+      "components": {
+        "Transform": {
+          "position": [5.85, 1.6375, 0.8],
+          "scale": [0.12, 3.275, 0.12]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.42, 0.4, 0.55, 1],
+          "roughness": 0.85
+        },
+        "Collider3D": {
+          "shape": "box"
+        }
+      }
+    },
+    {
+      "id": "link_1",
+      "name": "link_1",
+      "components": {
+        "Transform": {
+          "position": [5.2, 2.95, 0.8],
+          "scale": [0.08, 0.35, 0.08]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.3, 0.32, 0.36, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 1,
+          "chainDrag": 0.2
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "ball",
+          "connected": "",
+          "anchor": [0, 0.5, 0],
+          "autoAnchor": true
+        }
+      }
+    },
+    {
+      "id": "link_2",
+      "name": "link_2",
+      "components": {
+        "Transform": {
+          "position": [5.2, 2.6, 0.8],
+          "scale": [0.08, 0.35, 0.08]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.3, 0.32, 0.36, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 1,
+          "chainDrag": 0.2
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "ball",
+          "connected": "link_1",
+          "anchor": [0, 0.5, 0],
+          "autoAnchor": true
+        }
+      }
+    },
+    {
+      "id": "link_3",
+      "name": "link_3",
+      "components": {
+        "Transform": {
+          "position": [5.2, 2.25, 0.8],
+          "scale": [0.08, 0.35, 0.08]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.3, 0.32, 0.36, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 1,
+          "chainDrag": 0.2
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "ball",
+          "connected": "link_2",
+          "anchor": [0, 0.5, 0],
+          "autoAnchor": true
+        }
+      }
+    },
+    {
+      "id": "link_4",
+      "name": "link_4",
+      "components": {
+        "Transform": {
+          "position": [5.2, 1.9, 0.8],
+          "scale": [0.08, 0.35, 0.08]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.3, 0.32, 0.36, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 1,
+          "chainDrag": 0.2
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "ball",
+          "connected": "link_3",
+          "anchor": [0, 0.5, 0],
+          "autoAnchor": true
+        }
+      }
+    },
+    {
+      "id": "weight",
+      "name": "weight",
+      "components": {
+        "Transform": {
+          "position": [5.2, 1.525, 0.8],
+          "scale": [0.4, 0.4, 0.4]
+        },
+        "MeshRenderer": {
+          "mesh": "cube",
+          "color": [0.9, 0.75, 0.2, 1],
+          "roughness": 0.85
+        },
+        "RigidBody3D": {
+          "mass": 6
+        },
+        "Collider3D": {
+          "shape": "box"
+        },
+        "Joint3D": {
+          "type": "ball",
+          "connected": "link_4",
+          "anchor": [0, 0.5, 0],
+          "autoAnchor": true,
+          "breakForce": 300
+        }
+      }
+    },
+    {
+      "id": "yard",
+      "name": "yard",
+      "components": {
+        "Script": {
+          "path": "scripts/ragdoll_yard.js"
+        }
+      }
+    },
+    {
+      "id": "help",
+      "name": "help",
+      "components": {
+        "Transform": {
+          "position": [24, 24, 0]
+        },
+        "Text": {
+          "text": "Click: shoot    Shift+click: hard shot    Right drag: drag    P: push down the stairs    F: door    R: restart",
+          "fontSize": 24,
+          "space": "screen",
+          "layer": 101
+        }
+      }
+    },
+    {
+      "id": "status",
+      "name": "status",
+      "components": {
+        "Transform": {
+          "position": [24, 60, 0]
+        },
+        "Text": {
+          "text": "",
+          "fontSize": 24,
+          "color": [1, 0.92, 0.6, 1],
+          "space": "screen",
+          "layer": 101
+        }
+      }
+    }
+  ]
+}

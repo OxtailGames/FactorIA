@@ -84,6 +84,7 @@ struct Instance {
 PrefabDiff diff_instance(World& w, Entity root, const std::string& path, const PoseRest* shared = nullptr) {
     PrefabDiffOptions opts;
     opts.useMarks = true;  // the scene was loaded by this engine: the children carry their marks
+    opts.skipSimulationState = true;
     PoseRest own;
     if (!shared) {
         own = collect_pose_rest(w);

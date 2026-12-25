@@ -2014,6 +2014,12 @@ struct AnimatorRuntime {
     // are turned on it). Without either the copy of the pose into `solvedPose` is skipped (it is empty then and a reader falls
     // back to `pose`).
     bool needsSolvedPose = false;
+    // Set while a Ragdoll poses this skeleton from its bodies or blends it back (engine/runtime/src/ragdoll.cpp): the
+    // pose is built every step, and IK3D and root motion leave the character alone.
+    bool ragdollPose = false;
+    // Set while some bones of an animated Ragdoll are physical: the pose is built every step, but IK3D and root motion go on.
+    bool ragdollPartial = false;
+    std::uint64_t ragdollSerial = 0;  // baseSerial of the palettes the Ragdoll wrote last
     // A BoneAttachment hangs from a bone of this entity (set by prepare_bone_attachments every step), or a script asked where one
     // is (boneTransform; stays set). Either way the pose is built every step, whatever rateByDistance says: simulation reads it.
     bool boneTarget = false;
@@ -2022,6 +2028,10 @@ struct AnimatorRuntime {
     // never repeats, not even after the runtime was reset or the component added again. A system that rewrites the palettes every
     // step (SpringBones) sees that another writer (a rebuilt clip pose, IK3D) replaced its palettes when the number is not the one it left.
     std::uint64_t poseSerial = 0;
+    // Poses that jumped from the one before: a clip started with no fade, or a stop. `cutPending` until the palettes of the
+    // new pose are written. Physics gives a body on a bone no velocity for such a step.
+    std::uint32_t cuts = 0;
+    bool cutPending = false;
     // The last write that was not derived (animator_apply_pose): the pose BoneConstraints and SpringBones put theirs on top of.
     // A system whose pose they start from (the eyes of a Face) looks here: a write on top of its own kept what it did.
     std::uint64_t baseSerial = 0;
@@ -2338,6 +2348,39 @@ struct BoneAttachment {
     BoneAttachmentRuntime rt;
 };
 
+// What a Ragdoll is doing: following its animation, simulated by physics, or coming back from the floor.
+enum class RagdollState : std::int32_t { Animated, Ragdoll, GettingUp };
+
+// A character that physics can take over (docs/animation/ANIMATION_RAGDOLL.md). Its bodies are its direct children with a
+// BoneAttachment, a RigidBody3D and a Collider3D (`ragdoll.create` makes them); the runtime system (engine/runtime,
+// ragdoll.cpp) lets them go, poses the model from them and brings it back.
+struct Ragdoll {
+    RagdollState state = RagdollState::Animated;
+    std::string rootBone;        // the pelvis: "" = the bone of the topmost body
+    bool selfCollision = false;  // its own bodies collide with each other
+    Json getUpClips = Json::array();
+    std::string resumeState;  // Animator.state written when getting up ends ("" = left as it is)
+    bool autoGetUp = false;
+    float settleSpeed = 0.15f;       // m/s: the pelvis is slow under this
+    float settleTime = 1.0f;         // seconds (counted in steps) it has to stay slow to be settled
+    float blendTime = 0.5f;          // seconds of the blends into and out of the get-up clip
+    Vec3 impulse{0, 0, 0};           // N*s given at the next step it is physical, then cleared
+    std::string impulseBone;         // the bone `impulse` hits ("" = all of it)
+    bool settled = false;            // runtime: physical and at rest for settleTime
+    Json progress = Json::object();  // engine state that is saved with the scene: not for writing
+    ArrayF32 fromPose;               // engine state: the pose a get-up started from (translation, rotation per node)
+    ArrayF32 anchor;                 // engine state: the entity's world matrix when the bodies were last placed
+    // Muscles, partial physics and hits (engine/runtime/src/ragdoll_muscles.cpp).
+    float power = 0.0f;                 // 0 = limp .. 1 = the joints of its physical bodies hold the animation
+    Json strengths = Json::object();    // {bone: factor} of `power` for that bone and everything below it
+    float balance = 0.0f;               // 0 .. 1: pull of a physical pelvis towards its animated place
+    Json physicalFrom = Json::array();  // bones whose subtrees are physical while animated
+    float fallImpulse = 0.0f;           // N*s: a hit this strong makes it go limp; 0 = none does
+    Json reactions = Json::object();    // engine state that is saved with the scene: hits, grabs, muscles
+    std::string warnedBones;            // runtime: the bone names already reported as unknown
+    bool holdsSeen = false;             // runtime: the holds of `reactions` were looked at once since it was made
+};
+
 // 3D inverse kinematics on the skinned model of the Animator on the same entity (docs/ANIMATION.md, "3D IK"): after the
 // animation poses the bones each fixed step, `solvers` adjust them. A solver is an object {type, ...}: "twoBone" (an arm or a leg:
 // root, mid, end, target, pole), "lookAt" (a head or an eye: bone, target, limits) or "foot" (a leg on the ground: thigh, shin,
@@ -2588,6 +2631,7 @@ struct RigidBody3D {
     float rollingFriction = 0.02f;  // rollWithMotion spheres: rolling resistance instead of sliding friction (>= 0)
     float angularDamping = 0.0f;    // rotation drag (>= 0): angularVelocity decays by 1 / (1 + dt * damping) per step
     bool lockRotation = false;      // contacts never spin the body (characters, upright crates, sliding balls)
+    float chainDrag = 1.0f;         // extra damping (1/s) of a dynamic body in a chain of 3+ jointed bodies; 0 = off
 };
 
 // Box and Sphere are the primitive shapes; Capsule is a segment along the entity's local Y plus a radius; Convex is the
@@ -2607,8 +2651,9 @@ struct Collider3D {
     float restitution = 0.0f;
     std::int32_t layer = 0;
     std::int32_t mask = -1;
-    bool navObstacle = false;  // left out of the NavMesh3D bake; blocks the cells it covers while it is there
-    bool navWalkable = false;  // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
+    bool navObstacle = false;    // left out of the NavMesh3D bake; blocks the cells it covers while it is there
+    bool navWalkable = false;    // left out of the NavMesh3D bake; its top surface is walkable wherever it is NOW
+    std::string noCollideGroup;  // colliders with the same non-empty value do not collide with each other
 };
 
 // The samples of a heightfield collider (terrain): a Collider3D with shape "heightfield" on the same entity collides with
@@ -2627,8 +2672,10 @@ struct Heightfield3D {
 
 // Joins this entity's RigidBody3D to another body (or to the world). Solved with the 3D contacts. A jointed dynamic body
 // is always a rotating rigid body (lockRotation and rollWithMotion are ignored). Bodies joined together fall asleep
-// together once the whole chain is at rest (never while a motor drives one of the joints).
-enum class JointType3D : std::int32_t { Hinge, Ball, Fixed };
+// together once the whole chain is at rest (never while a speed motor drives one of the joints).
+enum class JointType3D : std::int32_t { Hinge, Ball, Fixed, Slider, Distance, SixDof };
+// What a sixDof joint allows along or about one of its axes.
+enum class JointMotion3D : std::int32_t { Locked, Free, Limited };
 struct Joint3D {
     JointType3D type = JointType3D::Hinge;
     Entity connected;      // the other body; empty (null or "") = the world (a fixed point)
@@ -2636,17 +2683,61 @@ struct Joint3D {
     Vec3 connectedAnchor{
         0, 0, 0};            // joint point in the connected entity's local space (the world, when `connected` is empty)
     bool autoAnchor = true;  // compute connectedAnchor so that the joint holds exactly where the bodies are
-    Vec3 axis{0, 0, 1};      // hinge axis in this entity's local space
-    bool useLimits = false;  // hinge: keep the angle within [lowerLimit, upperLimit]
-    float lowerLimit = -45.0f;  // degrees, relative to the pose the joint was created in
+    Vec3 axis{0, 0, 1};      // hinge / slider axis and ball twist axis in this entity's local space
+    bool useLimits = false;  // hinge, slider, distance: keep the value within [lowerLimit, upperLimit]
+    float lowerLimit = -45.0f;  // hinge: degrees; slider: meters; distance: shortest length in meters
     float upperLimit = 45.0f;
-    bool useMotor = false;          // hinge: drive the angle at motorSpeed
-    float motorSpeed = 0.0f;        // degrees/second of this body relative to the connected one, about the axis
-    float maxMotorTorque = 10.0f;   // N*m the motor may apply
-    bool collideConnected = false;  // false: the two joined bodies do not collide with each other
-    float damping = 0.0f;           // resistance to the relative turning of the two bodies (1/s); 0 = free
-    float angle = 0.0f;             // runtime: current hinge angle in degrees (read only)
-    bool stalled = false;           // runtime: the motor cannot turn the joint (something blocks it); read only
+    float swingLimit = 180.0f;        // ball: cone half angle about `swingAxis`, degrees; 180 = free
+    float swingLimit2 = 0.0f;         // ball: cone half angle about axis x swingAxis; 0 = the same as swingLimit
+    Vec3 swingAxis{0, 0, 0};          // ball: direction swingLimit turns about; zero = chosen by the engine
+    float twistLowerLimit = -180.0f;  // ball: lowest twist about `axis`, degrees; -180 = free
+    float twistUpperLimit = 180.0f;   // ball: highest twist about `axis`, degrees; 180 = free
+    float length = 0.0f;              // distance: rest length in meters; 0 = the length when first simulated
+    bool enableSpring = false;        // distance: a spring towards `length` instead of a rigid rod
+    float springHertz = 0.0f;         // spring stiffness in cycles per second
+    float dampingRatio = 0.0f;        // 0 = bounces forever, 1 = no overshoot
+    bool useMotor = false;            // hinge, slider: drive at motorSpeed
+    float motorSpeed = 0.0f;          // hinge: degrees/second; slider: meters/second
+    float maxMotorTorque = 10.0f;     // hinge: N*m; slider: N
+    bool collideConnected = false;    // false: the two joined bodies do not collide with each other
+    float damping = 0.0f;             // resistance to the relative turning of the two bodies (1/s); 0 = free
+    ArrayF32 reference;               // the pose the joint measures from, written by the engine; [] = take it again
+    Entity referenceBody;             // `connected` when `reference` was taken
+    float angle = 0.0f;               // runtime: current hinge angle in degrees (read only)
+    float translation = 0.0f;         // runtime: slider position / distance length in meters (read only)
+    bool stalled = false;             // runtime: the motor cannot move the joint (something blocks it); read only
+    // sixDof. Its axes: Z is `axis`, X is the part of `swingAxis` across it, Y = Z x X (with the defaults, the entity's
+    // own axes). The Vec3 fields hold one value per joint axis.
+    JointMotion3D linearX = JointMotion3D::Locked;
+    JointMotion3D linearY = JointMotion3D::Locked;
+    JointMotion3D linearZ = JointMotion3D::Locked;
+    JointMotion3D angularX = JointMotion3D::Locked;
+    JointMotion3D angularY = JointMotion3D::Locked;
+    JointMotion3D angularZ = JointMotion3D::Locked;
+    Vec3 linearLower{-0.5f, -0.5f, -0.5f};  // meters, limited axes
+    Vec3 linearUpper{0.5f, 0.5f, 0.5f};
+    Vec3 angularLower{-45, -45, -45};  // degrees, limited axes
+    Vec3 angularUpper{45, 45, 45};
+    Vec3 linearMotorSpeed{0, 0, 0};      // m/s
+    Vec3 linearMotorForce{0, 0, 0};      // N; 0 = no motor on that axis
+    Vec3 angularMotorSpeed{0, 0, 0};     // degrees/second
+    Vec3 angularMotorTorque{0, 0, 0};    // N*m; 0 = no motor on that axis
+    Vec3 linearSpringHertz{0, 0, 0};     // cycles/second; 0 = no spring on that axis
+    Vec3 linearSpringDamping{1, 1, 1};   // damping ratio
+    Vec3 linearSpringRest{0, 0, 0};      // meters
+    Vec3 angularSpringHertz{0, 0, 0};    // cycles/second; 0 = no spring on that axis
+    Vec3 angularSpringDamping{1, 1, 1};  // damping ratio
+    Vec3 angularSpringRest{0, 0, 0};     // degrees
+    // ball and sixDof: the orientation motor.
+    Vec3 targetRotation{0, 0, 0};    // euler degrees, this body's rotation from the reference pose (its local axes)
+    float motorHertz = 0.0f;         // stiffness in cycles per second; 0 = no motor
+    float motorDampingRatio = 1.0f;  // 1 = reaches the target without overshooting
+    // Breaking.
+    float breakForce = 0.0f;       // N; the joint breaks over it; 0 = never
+    float breakTorque = 0.0f;      // N*m; 0 = never
+    bool broken = false;           // saved: the joint does nothing
+    Vec3 reactionForce{0, 0, 0};   // runtime: N, on this body, world axes; read only
+    Vec3 reactionTorque{0, 0, 0};  // runtime: N*m, on this body about the joint point, world axes; read only
 };
 
 // Kinematic capsule that moves and slides: walks along floors, up steps and slopes, stops at walls, pushes dynamic
@@ -2824,6 +2915,7 @@ struct SceneSettings {
     Color tint2D{1.0f, 1.0f, 1.0f, 1.0f};  // M109: multiplied into every world-space 2D visual (white = no change)
     Vec2 gravity2D{0, -980};               // world units/s^2 (pixels for 2D)
     Vec3 gravity3D{0, -9.81f, 0};          // m/s^2
+    std::int32_t ragdollBudget = 16;  // ragdolls that keep simulating; beyond it resting ones freeze (0 = no limit)
     Color fogColor{0.5f, 0.6f, 0.7f, 1.0f};
     float fogDensity = 0.0f;                      // 0 = no fog
     Color skyColor{0.45f, 0.62f, 0.85f, 1.0f};    // 3D background gradient top (used when a perspective camera clears)

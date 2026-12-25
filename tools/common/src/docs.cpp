@@ -212,6 +212,9 @@ const std::vector<DocManifestEntry>& manifest() {
         {"animation-3d-attach",
          "Animation pages: things on bones and sockets (BoneAttachment, rig.add_socket, a sword in a hand).",
          aud({kGameAi})},
+        {"animation-ragdoll",
+         "Animation pages: ragdoll.create, the bodies, joint limits and hit boxes of a skinned character.",
+         aud({kGameAi})},
         {"animation-3d-constraints",
          "Animation pages: bone constraints (BoneConstraints): twist bones, eyes and helper bones that follow other "
          "bones.",

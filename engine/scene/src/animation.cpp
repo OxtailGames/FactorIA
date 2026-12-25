@@ -273,6 +273,9 @@ std::vector<Mat4> skin_palette(const SkeletonAsset& sk, const Pose& pose, int sk
 
 namespace {
 
+// A written `time` that moves more than this is a jump of the pose, not a move (BoneAttachment velocities).
+constexpr float kSeekCut = 0.1f;
+
 void emit(World& w, const std::string& name, Entity source, Json data) {
     data["id"] = w.id_of(source);
     w.events().game.push_back(GameEvent{name, std::move(data), source});
@@ -577,10 +580,12 @@ Result<void> play_clip(World& w, Entity e, Animator& a, std::string_view clip, c
     }
     AnimSource next;
     next.clip = idx;
-    if (fade.time > 0.0f && playing >= 0 && (restart || playing != idx || blended))
+    if (fade.time > 0.0f && playing >= 0 && (restart || playing != idx || blended)) {
         fade_out_top(a, next, fade);
-    else
+    } else {
         rt.sources.clear();
+        rt.cutPending = true;
+    }
     reset_fade_rules(rt);
     rt.sources.push_back(next);
     rt.activeClip = a.clip = std::string(clip);
@@ -672,10 +677,12 @@ bool apply_blend(World& w, Entity e, Animator& a, const std::string& name, const
     if (b.def->sync) phase = anim_blend_shared_phase(b, std::size_t(b.dominant), 0.0f, next.loop);
     anim_blend_place(b, phase, next.loop);  // the dominant clip starts at its beginning, the others in step with it
     b.fresh = true;
-    if (fade.time > 0.0f && current_clip(rt) >= 0)
+    if (fade.time > 0.0f && current_clip(rt) >= 0) {
         fade_out_top(a, next, fade);
-    else
+    } else {
         rt.sources.clear();
+        rt.cutPending = true;
+    }
     reset_fade_rules(rt);
     rt.sources.push_back(std::move(next));
     show_dominant(rt.sources.back());
@@ -1713,6 +1720,8 @@ void animator_apply_pose(Animator& a, const Pose& pose, bool derived) {
     static std::atomic<std::uint64_t> counter{
         0};  // shared: a reset runtime or a re-added Animator never repeats a number
     rt.poseSerial = counter.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (rt.cutPending) ++rt.cuts;
+    rt.cutPending = false;
     if (!derived) rt.baseSerial = rt.poseSerial;
 }
 
@@ -2015,6 +2024,7 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             if (a.clip.empty()) {
                 rt.activeClip.clear();
                 rt.sources.clear();
+                rt.cutPending = true;
                 a.time = rt.lastTime = 0.0f;
             } else {
                 auto r = play_clip(w, e, a, a.clip, a.fade);
@@ -2025,6 +2035,15 @@ bool update_one(World& w, Entity e, Animator& a, float dt) {
             }
         }
         if (a.time != rt.lastTime) {  // a script seeked: no events for the jump
+            // A long one (the shorter way round a loop) is a cut for the bodies on bones too; a script that moves the
+            // time by hand every step is not.
+            float jump = std::fabs(a.time - rt.lastTime);
+            const int playing = current_clip(rt);
+            if (const float length = playing >= 0 ? clip_ref(rt, playing).duration : 0.0f; a.loop && length > 0.0f) {
+                jump = std::fmod(jump, length);
+                jump = std::min(jump, length - jump);
+            }
+            if (jump > kSeekCut) rt.cutPending = true;
             if (!rt.sources.empty() && rt.sources.back().blend.def) {
                 AnimSource& top = rt.sources.back();
                 anim_blend_seek(top.blend, a.time, a.loop);
@@ -2482,7 +2501,7 @@ bool rate_allows_pose(Animator& a, bool wanted) {
     AnimatorRuntime& rt = a.rt;
     // Something hangs from a bone (BoneAttachment) or a script asks where one is: the pose reaches the simulation, which must not
     // depend on the camera.
-    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried) {
+    if (!a.rateByDistance || rt.boneTarget || rt.boneQueried || rt.ragdollPose || rt.ragdollPartial) {
         const bool owed = rt.palettePending;
         rt.palettePending = false;
         rt.rateSkipped = 0;
@@ -2609,6 +2628,8 @@ void update_animators(World& world, float dt) {
             }
         } else {
             const bool changed = update_one(world, e, a, dt);
+            if ((a.rt.ragdollPose || a.rt.ragdollPartial) && !world.get<Ragdoll>(e))
+                a.rt.ragdollPose = a.rt.ragdollPartial = false;  // the component was removed
             // A MotionMatcher that posed the character last step writes over this one too: its pose is not built twice.
             const bool matched =
                 std::exchange(a.rt.matched, false) && !a.palette.empty() && world.get<MotionMatcher>(e) != nullptr;
@@ -2616,7 +2637,8 @@ void update_animators(World& world, float dt) {
             // SpringBones start from the solved pose, and a Face turns its eye bones on top of it (update_face_eyes)
             // (a BoneAttachment reads the solved pose too)
             a.rt.needsSolvedPose = world.get<SpringBones>(e) != nullptr || world.get<Face>(e) != nullptr ||
-                                   ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr);
+                                   ((a.rt.boneTarget || a.rt.boneQueried) && world.get<IK3D>(e) != nullptr) ||
+                                   a.rt.ragdollPose || a.rt.ragdollPartial;  // bones without a body keep this pose
             if (matched) return;
             posed.push_back(e);
             nodes += a.rt.skeleton->nodes.size();
@@ -2653,6 +2675,12 @@ Result<Animator*> animator_of(World& w, Entity e, const char* what) {
 }
 }  // namespace
 
+const AnimClip* animator_clip(const Animator& a, std::string_view name) {
+    if (!a.rt.skeleton) return nullptr;
+    const int index = find_clip_index(a.rt, name);
+    return index < 0 ? nullptr : &clip_ref(a.rt, index);
+}
+
 Result<void> animator_play(World& w, Entity e, std::string_view clip, float fade) {
     auto a = animator_of(w, e, "animator.play");
     if (!a) return a.error();
@@ -2683,6 +2711,7 @@ Result<void> animator_stop(World& w, Entity e) {
     a->rt.activeClip.clear();
     a->rt.sources.clear();
     reset_fade_rules(a->rt);
+    a->rt.cutPending = true;
     a->time = a->rt.lastTime = 0.0f;
     a->playing = false;
     stop_layers(*a);

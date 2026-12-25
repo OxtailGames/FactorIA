@@ -104,6 +104,10 @@ public:
     // increment, no allocation. A caller that writes component memory itself on behalf of an edit calls bump_revision(e).
     std::uint64_t entity_revision(Entity e) const;
     void bump_revision(Entity e);
+    // The last edit revision the world handed out: it moves when an entity is created and when any entity_revision() moves,
+    // not when one is destroyed (entity_count() does). With scene_generation() it keys a cache of something read from the
+    // whole scene, without walking it.
+    std::uint64_t revision() const;
     std::size_t entity_count() const;
     std::size_t index_bound()
         const;  // highest Entity::index ever allocated + 1 (freed indices stay counted): the size of a table indexed by Entity::index
@@ -393,6 +397,8 @@ public:
     const InterpState& interp() const { return interp_; }
     // The pose `e` has now is a jump, not a move: the next draw shows it where it is instead of blending from where it was.
     void interp_teleport(Entity e);
+    // How many times interp_teleport was called for `e`: a system that takes a velocity from two poses compares it.
+    std::uint32_t teleport_count(Entity e) const;
     // Calls visit(ctx, entity, transform) for every Transform, in place, WITHOUT counting as a write (the hierarchy cache
     // keeps what it holds): for systems that only read every pose (render interpolation).
     void walk_transforms_readonly(void* ctx, void (*visit)(void* ctx, Entity e, const Transform& t)) const;
@@ -520,8 +526,8 @@ public:
     // Called right before World::remove(e, type) (remove<T>, the commands, undo) takes a `type` component off an entity that
     // stays alive, while the component and the entity's other components are still intact: a system that took something from
     // them gives it back here (LipSync and Face, see Engine). Not called when the entity is destroyed, for a component that is
-    // not there, or for the components a clear() drops. The callback must not add or remove components. Returns an id for
-    // remove_observer.
+    // not there, or for the components a clear() drops. The callback must not add components, nor remove any of `e` or of
+    // `type` (Ragdoll takes back a joint it lent to another entity). Returns an id for remove_observer.
     int on_component_removed(const TypeInfo& type, EntityCallback cb);
     void remove_observer(int id);  // either kind of observer
 

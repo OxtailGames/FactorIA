@@ -43,3 +43,30 @@ TEST_CASE("validate: a body started inside a wall is a warning naming both, and 
     for (const ValidationIssue& w : r.warnings)
         CHECK_MESSAGE(w.message.find("connected") == std::string::npos, w.to_string());
 }
+
+TEST_CASE("validate: a Joint3D that cannot work is a warning, a usable one is not") {
+    testing::TempDir tmp;
+    REQUIRE(create_project(tmp.sub("game"), "2d-empty").ok());
+    const stdfs::path dir = tmp.path / "game";
+    auto scene = load_json_file((dir / "scenes/main.scene.json").string());
+    REQUIRE(scene.ok());
+    auto add = [&](const char* id, const char* components) {
+        (*scene)["entities"].push_back(Json::object({{"id", id}, {"components", Json::parse(components)}}));
+    };
+    add("door", R"({"Transform": {"position": [0, 3, 0]}, "Collider3D": {"size": [1, 1, 1]}, "RigidBody3D": {},
+                    "Joint3D": {"axis": [0, 1, 0]}})");
+    add("piston", R"({"Transform": {"position": [5, 3, 0]}, "Collider3D": {"size": [1, 1, 1]}, "RigidBody3D": {},
+                      "Joint3D": {"type": "slider", "axis": [0, 0, 0]}})");
+    add("lost", R"({"Transform": {"position": [10, 3, 0]}, "Joint3D": {}})");  // no body at all
+    REQUIRE(save_scene_json_file((dir / "scenes/main.scene.json").string(), *scene).ok());
+
+    const ValidationReport r = validate_project(dir.string());
+    int joints = 0;
+    for (const ValidationIssue& w : r.warnings) {
+        if (w.message.find("Joint3D") == std::string::npos) continue;
+        ++joints;
+        CHECK(w.file == "scenes/main.scene.json");
+        CHECK_MESSAGE(w.message.find("door") == std::string::npos, w.to_string());
+    }
+    CHECK(joints == 2);
+}

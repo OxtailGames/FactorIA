@@ -1,0 +1,721 @@
+{
+  "format": "factoria.prefab/1",
+  "entity": {
+    "name": "Scout Doll",
+    "components": {
+      "MeshRenderer": {
+        "mesh": "assets/models/scout.rig.glb"
+      },
+      "Animator": {
+        "clip": "idle",
+        "clips": {
+          "idle": "assets/anim/scout_idle.anim.json",
+          "get_up_front": "assets/anim/scout_get_up_front.anim.json",
+          "get_up_back": "assets/anim/scout_get_up_back.anim.json"
+        }
+      },
+      "Ragdoll": {
+        "autoGetUp": true,
+        "fallImpulse": 50.0
+      }
+    },
+    "children": [
+      {
+        "id": "e2",
+        "name": "ragdoll_root",
+        "components": {
+          "Transform": {
+            "position": [0.0, 0.93, 0.0]
+          },
+          "BoneAttachment": {
+            "bone": "root"
+          },
+          "RigidBody3D": {
+            "mass": 6.1207,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.3814, 0.0954, 0.2014],
+            "offset": [0.0, 0.1315, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          }
+        }
+      },
+      {
+        "id": "e3",
+        "name": "ragdoll_spine_1",
+        "components": {
+          "Transform": {
+            "position": [0.0, 1.085, 0.0]
+          },
+          "BoneAttachment": {
+            "bone": "spine_1"
+          },
+          "RigidBody3D": {
+            "mass": 5.1006,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.4362, 0.1003, 0.2562],
+            "offset": [0.0, 0.032, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e2",
+            "connectedAnchor": [0.0, 0.155, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 20.0,
+            "swingLimit2": 15.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -15.0,
+            "twistUpperLimit": 15.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.155, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e2"
+          }
+        }
+      },
+      {
+        "id": "e4",
+        "name": "ragdoll_spine_2",
+        "components": {
+          "Transform": {
+            "position": [0.0, 1.24, 0.0]
+          },
+          "BoneAttachment": {
+            "bone": "spine_2"
+          },
+          "RigidBody3D": {
+            "mass": 5.1006,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.4362, 0.155, 0.2562],
+            "offset": [0.0, 0.0775, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e3",
+            "connectedAnchor": [0.0, 0.155, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 20.0,
+            "swingLimit2": 15.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -15.0,
+            "twistUpperLimit": 15.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.155, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e3"
+          }
+        }
+      },
+      {
+        "id": "e5",
+        "name": "ragdoll_spine_3",
+        "components": {
+          "Transform": {
+            "position": [0.0, 1.395, 0.0]
+          },
+          "BoneAttachment": {
+            "bone": "spine_3"
+          },
+          "RigidBody3D": {
+            "mass": 6.8247,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.68, 0.184, 0.2448],
+            "offset": [0.0, 0.137, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e4",
+            "connectedAnchor": [0.0, 0.155, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 20.0,
+            "swingLimit2": 15.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -15.0,
+            "twistUpperLimit": 15.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.155, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e4"
+          }
+        }
+      },
+      {
+        "id": "e6",
+        "name": "ragdoll_neck",
+        "components": {
+          "Transform": {
+            "position": [0.0, 1.55, 0.0],
+            "rotation": [8.1301, 0.0, 0.0]
+          },
+          "BoneAttachment": {
+            "bone": "neck",
+            "rotation": [8.1301, 0.0, 0.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.5172,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.0106,
+            "height": 0.0707,
+            "offset": [0.0, 0.0354, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e5",
+            "connectedAnchor": [0.0, 0.155, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 35.0,
+            "swingLimit2": 30.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -35.0,
+            "twistUpperLimit": 35.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.155, 0.0, 0.0, 0.0709, 0.0, 0.0,
+              0.9975, 0.0, 0.0
+            ],
+            "referenceBody": "e5"
+          }
+        }
+      },
+      {
+        "name": "ragdoll_head",
+        "components": {
+          "Transform": {
+            "position": [0.0, 1.62, 0.01]
+          },
+          "BoneAttachment": {
+            "bone": "head"
+          },
+          "RigidBody3D": {
+            "mass": 2.9741,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.1262,
+            "height": 0.309,
+            "offset": [-0.0, 0.1686, 0.003],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e6",
+            "connectedAnchor": [0.0, 0.0707, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 35.0,
+            "swingLimit2": 30.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -45.0,
+            "twistUpperLimit": 45.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0707, 0.0, 0.0, -0.0709, 0.0, 0.0,
+              0.9975, 0.0, 0.0
+            ],
+            "referenceBody": "e6"
+          }
+        }
+      },
+      {
+        "id": "e8",
+        "name": "ragdoll_arm_upper_l",
+        "components": {
+          "Transform": {
+            "position": [0.34, 1.649, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "arm_upper_l",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 1.2069,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.0615,
+            "height": 0.123,
+            "offset": [-0.0275, 0.0086, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e5",
+            "connectedAnchor": [0.34, 0.254, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 80.0,
+            "swingLimit2": 80.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -60.0,
+            "twistUpperLimit": 60.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.34, 0.254, 0.0, 0.0, -0.1007, 0.2431,
+              0.8913, -0.3692, 0.0, 0.0
+            ],
+            "referenceBody": "e5"
+          }
+        }
+      },
+      {
+        "id": "e9",
+        "name": "ragdoll_arm_lower_l",
+        "components": {
+          "Transform": {
+            "position": [0.34, 1.32, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "arm_lower_l",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.6897,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.042,
+            "height": 0.28,
+            "offset": [0.0, 0.14, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "connected": "e8",
+            "connectedAnchor": [0.0, 0.329, 0.0],
+            "autoAnchor": false,
+            "axis": [1.0, 0.0, 0.0],
+            "useLimits": true,
+            "lowerLimit": 0.0,
+            "upperLimit": 145.0,
+            "reference": [
+              1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.329, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e8"
+          }
+        }
+      },
+      {
+        "name": "ragdoll_hand_l",
+        "components": {
+          "Transform": {
+            "position": [0.34, 1.04, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "hand_l",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.2586,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.1016, 0.055, 0.1058],
+            "offset": [-0.0, 0.0425, 0.0021],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e9",
+            "connectedAnchor": [0.0, 0.28, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 60.0,
+            "swingLimit2": 30.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -20.0,
+            "twistUpperLimit": 20.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e9"
+          }
+        }
+      },
+      {
+        "id": "e11",
+        "name": "ragdoll_arm_upper_r",
+        "components": {
+          "Transform": {
+            "position": [-0.34, 1.649, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "arm_upper_r",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 1.2069,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.0615,
+            "height": 0.123,
+            "offset": [0.0275, 0.0086, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e5",
+            "connectedAnchor": [-0.34, 0.254, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 80.0,
+            "swingLimit2": 80.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -60.0,
+            "twistUpperLimit": 60.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.34, 0.254, 0.0, 0.0, 0.1007, 0.2431,
+              0.8913, 0.3692, 0.0, 0.0
+            ],
+            "referenceBody": "e5"
+          }
+        }
+      },
+      {
+        "id": "e12",
+        "name": "ragdoll_arm_lower_r",
+        "components": {
+          "Transform": {
+            "position": [-0.34, 1.32, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "arm_lower_r",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.6897,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.042,
+            "height": 0.28,
+            "offset": [0.0, 0.14, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "connected": "e11",
+            "connectedAnchor": [0.0, 0.329, 0.0],
+            "autoAnchor": false,
+            "axis": [1.0, 0.0, 0.0],
+            "useLimits": true,
+            "lowerLimit": 0.0,
+            "upperLimit": 145.0,
+            "reference": [
+              1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.329, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e11"
+          }
+        }
+      },
+      {
+        "name": "ragdoll_hand_r",
+        "components": {
+          "Transform": {
+            "position": [-0.34, 1.04, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "hand_r",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.2586,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.1016, 0.055, 0.1058],
+            "offset": [-0.0, 0.0425, 0.0021],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e12",
+            "connectedAnchor": [0.0, 0.28, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 60.0,
+            "swingLimit2": 30.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -20.0,
+            "twistUpperLimit": 20.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.28, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0,
+              0.0
+            ],
+            "referenceBody": "e12"
+          }
+        }
+      },
+      {
+        "id": "e14",
+        "name": "ragdoll_thigh_l",
+        "components": {
+          "Transform": {
+            "position": [0.11, 0.882, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "thigh_l",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 4.3103,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.1121,
+            "height": 0.2982,
+            "offset": [-0.0164, -0.0337, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e2",
+            "connectedAnchor": [0.11, -0.048, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 70.0,
+            "swingLimit2": 35.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -30.0,
+            "twistUpperLimit": 30.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.11, -0.048, 0.0, 0.0, 0.0, 0.2588, 0.9659,
+              0.0, 0.0, 0.0
+            ],
+            "referenceBody": "e2"
+          }
+        }
+      },
+      {
+        "id": "e15",
+        "name": "ragdoll_shin_l",
+        "components": {
+          "Transform": {
+            "position": [0.11, 0.495, 0.0],
+            "rotation": [0.0, 180.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "shin_l",
+            "rotation": [0.0, 180.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 2.0043,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.0648,
+            "height": 0.432,
+            "offset": [0.0, 0.216, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "connected": "e14",
+            "connectedAnchor": [0.0, 0.387, 0.0],
+            "autoAnchor": false,
+            "axis": [1.0, 0.0, 0.0],
+            "useLimits": true,
+            "lowerLimit": 0.0,
+            "upperLimit": 140.0,
+            "reference": [
+              1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.387, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0,
+              0.0, 0.0
+            ],
+            "referenceBody": "e14"
+          }
+        }
+      },
+      {
+        "name": "ragdoll_foot_l",
+        "components": {
+          "Transform": {
+            "position": [0.11, 0.063, 0.0],
+            "rotation": [0.0, 90.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "foot_l",
+            "rotation": [0.0, 90.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.7112,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.1443, 0.075, 0.1386],
+            "offset": [0.0029, 0.0255, -0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e15",
+            "connectedAnchor": [0.0, 0.432, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 30.0,
+            "swingLimit2": 15.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -10.0,
+            "twistUpperLimit": 10.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.432, 0.0, 0.0, 0.0, 0.7071, 0.0,
+              0.7071, 0.0, 0.0
+            ],
+            "referenceBody": "e15"
+          }
+        }
+      },
+      {
+        "id": "e17",
+        "name": "ragdoll_thigh_r",
+        "components": {
+          "Transform": {
+            "position": [-0.11, 0.882, 0.0],
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "thigh_r",
+            "rotation": [0.0, 0.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 4.3103,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.1121,
+            "height": 0.2982,
+            "offset": [0.0164, -0.0337, -0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e2",
+            "connectedAnchor": [-0.11, -0.048, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 70.0,
+            "swingLimit2": 35.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -30.0,
+            "twistUpperLimit": 30.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, -0.11, -0.048, 0.0, 0.0, 0.0, 0.2588, 0.9659,
+              0.0, 0.0, 0.0
+            ],
+            "referenceBody": "e2"
+          }
+        }
+      },
+      {
+        "id": "e18",
+        "name": "ragdoll_shin_r",
+        "components": {
+          "Transform": {
+            "position": [-0.11, 0.495, 0.0],
+            "rotation": [0.0, 180.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "shin_r",
+            "rotation": [0.0, 180.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 2.0043,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "shape": "capsule",
+            "radius": 0.0648,
+            "height": 0.432,
+            "offset": [0.0, 0.216, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "connected": "e17",
+            "connectedAnchor": [0.0, 0.387, 0.0],
+            "autoAnchor": false,
+            "axis": [1.0, 0.0, 0.0],
+            "useLimits": true,
+            "lowerLimit": 0.0,
+            "upperLimit": 140.0,
+            "reference": [
+              1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.387, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0,
+              0.0, 0.0
+            ],
+            "referenceBody": "e17"
+          }
+        }
+      },
+      {
+        "name": "ragdoll_foot_r",
+        "components": {
+          "Transform": {
+            "position": [-0.11, 0.063, 0.0],
+            "rotation": [0.0, 90.0, 180.0]
+          },
+          "BoneAttachment": {
+            "bone": "foot_r",
+            "rotation": [0.0, 90.0, 180.0]
+          },
+          "RigidBody3D": {
+            "mass": 0.7112,
+            "chainDrag": 0.0
+          },
+          "Collider3D": {
+            "size": [0.1443, 0.075, 0.1386],
+            "offset": [0.0029, 0.0255, 0.0],
+            "noCollideGroup": "ragdoll:scout_doll"
+          },
+          "Joint3D": {
+            "type": "ball",
+            "connected": "e18",
+            "connectedAnchor": [0.0, 0.432, 0.0],
+            "autoAnchor": false,
+            "axis": [0.0, 1.0, 0.0],
+            "swingLimit": 30.0,
+            "swingLimit2": 15.0,
+            "swingAxis": [1.0, 0.0, 0.0],
+            "twistLowerLimit": -10.0,
+            "twistUpperLimit": 10.0,
+            "reference": [
+              1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.432, 0.0, 0.0, 0.0, 0.7071, 0.0,
+              0.7071, 0.0, 0.0
+            ],
+            "referenceBody": "e18"
+          }
+        }
+      }
+    ]
+  }
+}

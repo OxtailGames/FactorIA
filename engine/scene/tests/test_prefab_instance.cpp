@@ -396,3 +396,99 @@ TEST_CASE("prefab instances: PrefabDiff::list names every difference one by one,
     CHECK_FALSE(gone.listable);
     CHECK(gone.list.empty());
 }
+
+TEST_CASE("prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff") {
+    TempProject p;
+    REQUIRE(fs::write_text("prefabs/door.prefab.json",
+                           R"({"format":"factoria.prefab/1","entity":{"id":"door","components":{"Joint3D":{}},
+            "children":[{"id":"knob"}]}})")
+                .ok());
+    World w;
+    load(w, R"({"format":"factoria.scene/1","entities":[{"id":"door","prefab":"prefabs/door.prefab.json"}]})");
+    const Entity door = w.find_by_id("door");
+    const Entity knob = w.find_by_id("knob");
+    REQUIRE_FALSE(knob.is_null());
+    const float record[] = {1.0f, 2.0f};
+    w.get<Joint3D>(door)->reference.assign(record, 2);
+    w.add<Joint3D>(knob).reference.assign(record, 2);  // a component the prefab does not have
+    w.get<Joint3D>(knob)->referenceBody = door;
+
+    const Json saved = save_scene(w, [] {
+        SaveSceneOptions o;
+        o.prefabs = PrefabSave::Keep;
+        return o;
+    }())["entities"][0];
+    CHECK(saved["components"]["Joint3D"]["reference"] == Json::array({1.0, 2.0}));
+    CHECK(saved["overrides"]["knob"]["components"]["Joint3D"]["reference"] == Json::array({1.0, 2.0}));
+    CHECK(saved["overrides"]["knob"]["components"]["Joint3D"].contains("referenceBody"));
+
+    PrefabDiffOptions o;
+    o.useMarks = true;
+    o.skipSimulationState = true;
+    const PrefabDiff d = diff_entity_with_prefab(w, door, "prefabs/door.prefab.json", o);
+    REQUIRE(d.listable);
+    REQUIRE(d.list.size() == 1);  // the added component, and not the reference of the one the prefab has
+    CHECK(d.list[0].component == "Joint3D");
+    CHECK_FALSE(d.list[0].value.contains("reference"));
+    CHECK_FALSE(d.list[0].fileValue.contains("reference"));
+    CHECK_FALSE(d.list[0].fileValue.contains("referenceBody"));
+}
+
+TEST_CASE("a Joint2D inside a prefab joins the entity of its own instance") {
+    TempProject tp;
+    REQUIRE(fs::write_text("prefabs/rope.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"head",
+        "children":[{"id":"tail","components":{"Joint2D":{"connected":"head"}}}]}})")
+                .ok());
+    World w;
+    load(w, R"({"format":"factoria.scene/1","entities":[{"id":"a","prefab":"prefabs/rope.prefab.json"},
+        {"id":"b","prefab":"prefabs/rope.prefab.json"}]})");
+    for (const char* id : {"a", "b"}) {
+        const Entity root = w.find_by_id(id);
+        CHECK(w.get<Joint2D>(w.children(root).at(0))->connected == root);
+    }
+}
+
+TEST_CASE("the joints inside a prefab join the entities of their own instance") {
+    TempProject tp;
+    // "tail" is jointed to "head", a child to the root; a second instance finds both ids taken.
+    REQUIRE(fs::write_text("prefabs/rope.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"head",
+        "children":[{"id":"tail","components":{"Joint3D":{"connected":"head"}}}]}})")
+                .ok());
+    REQUIRE(fs::write_text("prefabs/pair.prefab.json", R"({"format":"factoria.prefab/1","entity":{"id":"pair",
+        "children":[{"id":"rope","prefab":"prefabs/rope.prefab.json"},
+                    {"id":"hook","components":{"Joint3D":{"connected":"rope"}}}]}})")
+                .ok());
+    const Json scene = Json::parse(R"({"format":"factoria.scene/1","entities":[
+        {"id":"a","prefab":"prefabs/rope.prefab.json"},
+        {"id":"b","prefab":"prefabs/rope.prefab.json"},
+        {"id":"c","prefab":"prefabs/pair.prefab.json"},
+        {"id":"d","prefab":"prefabs/pair.prefab.json"},
+        {"id":"e","prefab":"prefabs/rope.prefab.json",
+         "overrides":{"tail":{"components":{"Joint3D":{"connected":"a"}}}}}]})");
+    World w;
+    const LoadReport report = load_scene(w, scene, "scenes/p.scene.json");
+    REQUIRE(report.ok());
+    // The entity the joint of the descendant at `path` (child indices) of the root `id` is connected to.
+    const auto connected = [&](const char* id, std::initializer_list<int> path) {
+        Entity e = w.find_by_id(id);
+        for (const int i : path) e = w.children(e).at(std::size_t(i));
+        const Json joint = component_to_json(w, e, *TypeRegistry::global().find("Joint3D"), false, false);
+        return joint.value("connected", std::string());
+    };
+    CHECK(connected("a", {0}) == "a");
+    CHECK(connected("b", {0}) == "b");
+    CHECK(connected("e", {0}) == "a");  // an override names an entity of the scene
+    // A nested prefab: the outer file names its root, the inner one its own.
+    for (const char* id : {"c", "d"}) {
+        const Entity rope = w.children(w.find_by_id(id)).at(0);
+        CHECK(connected(id, {0, 0}) == w.id_of(rope));
+        CHECK(connected(id, {1}) == w.id_of(rope));
+    }
+    CHECK(connected("c", {1}) != connected("d", {1}));
+    // Saved and loaded again, the instances write no overrides for what the prefab file already says.
+    const std::string saved = saved_text(w);
+    CHECK(saved.find("\"connected\": \"b\"") == std::string::npos);
+    World again;
+    REQUIRE(load_scene(again, Json::parse(saved), "scenes/p.scene.json").ok());
+    CHECK(saved_text(again) == saved);
+}

@@ -168,6 +168,11 @@ public:
     }
 
 private:
+    // A field the simulation writes, left out when the diff is for the prefab file (PrefabDiffOptions).
+    bool skipped(const TypeInfo& t, const FieldInfo& f) const {
+        return opt_.skipSimulationState && t.name == "Joint3D" &&
+               (f.name == "reference" || f.name == "referenceBody" || f.name == "broken");
+    }
     PrefabDiff inexpressible() {
         PrefabDiff out;
         out.reason = reason_.empty() ? "the differences cannot be written as overrides" : reason_;
@@ -299,6 +304,8 @@ private:
             if (!bo) {  // a component the prefab does not have: written whole
                 Json full = component_to_json(cw_, p.c, *t, false, false);
                 if (opt_.poseRest) detail::apply_pose_rest_values(*opt_.poseRest, p.c, *t, false, full);
+                for (const FieldInfo& f : t->fields)
+                    if (skipped(*t, f)) full.erase(f.name);
                 Json fileFull = full;
                 std::string fileError;
                 for (const FieldInfo& f : t->fields) {
@@ -324,7 +331,7 @@ private:
             if (opt_.poseRest) detail::apply_pose_rest_values(*opt_.poseRest, p.c, *t, true, curAll);
             Json fields = Json::object();
             for (const FieldInfo& f : t->fields) {
-                if (!f.serialized) continue;
+                if (!f.serialized || skipped(*t, f)) continue;
                 const auto cv = curAll.find(f.name);
                 if (cv == curAll.end()) continue;
                 bool same;

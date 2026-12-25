@@ -4,15 +4,17 @@
 
 namespace fa::anim3d_gen_detail {
 
-Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, const PoseFn& posing) {
+Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, const PoseFn& posing, bool quat) {
     Anim3DClip clip;
     clip.duration = duration;
     clip.loop = loop;
+    clip.quat = quat;
     clip.templateName = rig.templateName;
     clip.rig = rig.skeleton->path;
     const int n = std::max(2, int(std::ceil(duration * fps - 1e-4f)));
     const std::size_t nodes = rig.skeleton->nodes.size();
     std::vector<std::vector<Vec3>> rot(nodes), tr(nodes);
+    std::vector<std::vector<Quat>> quats(nodes);
     std::vector<float> times;
     for (int i = 0; i <= n; ++i) {
         const float u = float(i) / float(n);
@@ -22,7 +24,12 @@ Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, co
         posing(u, t, pose);
         for (int node : rig.bones) {
             const std::size_t k = std::size_t(node);
-            const Quat d = normalize(rig.rest.rotation[k].conjugate() * pose.rotation[k]);
+            Quat d = normalize(rig.rest.rotation[k].conjugate() * pose.rotation[k]);
+            if (quat) {  // of q and -q, the one next to the key before, so linear keys take the short way
+                const Quat p = quats[k].empty() ? Quat{} : quats[k].back();
+                if (d.x * p.x + d.y * p.y + d.z * p.z + d.w * p.w < 0.0f) d = {-d.x, -d.y, -d.z, -d.w};
+                quats[k].push_back(d);
+            }
             rot[k].push_back(d.to_euler_deg());
             tr[k].push_back(pose.translation[k] - rig.rest.translation[k]);
         }
@@ -33,7 +40,18 @@ Anim3DClip build_clip(const Rig3D& rig, float duration, float fps, bool loop, co
         float dev = 0.0f, tdev = 0.0f;
         for (const Vec3& e : rot[k]) dev = std::max({dev, std::fabs(e.x), std::fabs(e.y), std::fabs(e.z)});
         for (const Vec3& v : tr[k]) tdev = std::max({tdev, std::fabs(v.x), std::fabs(v.y), std::fabs(v.z)});
-        if (dev > 1e-3f) {
+        if (dev > 1e-3f && quat) {
+            Anim3DTrack track;
+            track.bone = name;
+            track.channel = Anim3DChannel::Rotation;
+            for (std::size_t i = 0; i < quats[k].size(); ++i) {
+                ClipKey key;
+                key.t = times[i];
+                key.value = {quats[k][i].x, quats[k][i].y, quats[k][i].z, quats[k][i].w};
+                track.keys.push_back(key);
+            }
+            clip.tracks.push_back(std::move(track));
+        } else if (dev > 1e-3f) {
             Anim3DTrack track;
             track.bone = name;
             track.channel = Anim3DChannel::Rotation;
@@ -108,6 +126,7 @@ const std::vector<GenKind>& gen_kinds() {
         append_kinds_core(v);
         append_kinds_actions_a(v);
         append_kinds_actions_b(v);
+        append_kinds_getup(v);
         append_kinds_additive(v);
         return v;
     }();

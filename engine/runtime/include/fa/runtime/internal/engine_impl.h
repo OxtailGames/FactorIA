@@ -575,6 +575,8 @@ void register_weather_commands(Engine& engine, Engine::Impl& impl);  // weather_
 void register_water_commands(Engine& engine, Engine::Impl& impl);    // water_commands.cpp: water.sample
 void register_crowd_commands(Engine& engine,
                              Engine::Impl& impl);  // crowd_commands.cpp: crowd.spawn, .clear, .set_goal, .info
+void register_ragdoll_play_commands(Engine& engine,
+                                    Engine::Impl& impl);  // ragdoll_play_commands.cpp: ragdoll.activate, .recover
 void register_motion_debug_commands(Engine& engine,
                                     Engine::Impl& impl);  // motion_debug_command.cpp: anim3d.motion_debug
 void register_animator_commands(Engine& engine,

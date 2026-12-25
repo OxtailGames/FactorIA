@@ -399,6 +399,69 @@
         "Fixed in bc90d6e9: validate and the export already warned about fa.call of a tool command (shared check in js_scan); Gem Roller now imports scripts/scatter_gems.js from game.js and the tool, so the exported game places its gems.",
         "Seen while checking the format 2 pack (M70.4b) with an exported gem-roller player."
       ]
+    },
+    {
+      "id": "FB-0017",
+      "date": "2026-12-23",
+      "reporter": {
+        "kind": "ai"
+      },
+      "category": "animation",
+      "severity": "minor",
+      "title": "Get-up blend takes a limb under the floor",
+      "missing": "While a ragdoll blends from the pose it lies in into the get-up clip, a hand goes about 0.18 m under flat ground for a few tenths of a second (ragdoll yard, hard shot on a standing scout, gettingUp state). The page on ragdolls says it can happen.",
+      "workaround": "The test checks every body while limp or standing and only the trunk and head while getting up.",
+      "workaroundFiles": [
+        "tests/ragdoll_yard.test.js"
+      ],
+      "suggestion": "Keep the blended hands and feet above the ground under the character during a get-up (a ray per limb and two-bone IK).",
+      "share": {
+        "title": "Get-up blend takes a limb under the ground",
+        "missing": "The blend from the lying pose into a get-up clip can put a hand under flat ground for a few tenths of a second.",
+        "suggestion": "Keep hands and feet above the ground during the blend."
+      },
+      "occurrences": 1,
+      "status": "open"
+    },
+    {
+      "id": "FB-0018",
+      "date": "2026-12-23",
+      "reporter": {
+        "kind": "ai"
+      },
+      "category": "docs",
+      "severity": "minor",
+      "title": "ragdoll.create says nothing when no ground is under the character",
+      "missing": "In a project made from the 3d-empty template there is no collider under the character: ragdoll.create succeeds, ragdoll.activate lets it fall out of the world and it never gets up. Nothing warns.",
+      "workaround": "Added a box collider as the floor; the AI guide recipe now says so.",
+      "suggestion": "A warning in ragdoll.create's result when no static or kinematic collider is under the character's pelvis in the loaded scene.",
+      "share": {
+        "title": "ragdoll.create does not warn when there is no ground",
+        "missing": "With no collider under the character, ragdoll.create succeeds and an activated ragdoll falls for ever.",
+        "suggestion": "Add a warning to the result."
+      },
+      "occurrences": 1,
+      "status": "open"
+    },
+    {
+      "id": "FB-0019",
+      "date": "2026-12-23",
+      "reporter": {
+        "kind": "ai"
+      },
+      "category": "scene",
+      "severity": "nice-to-have",
+      "title": "Scene commands and ragdoll commands name the entity differently",
+      "missing": "ragdoll.create and the other ragdoll commands take `entity`, while scene.set_component and scene.get_entity take `id`: following a ragdoll recipe from memory fails once with invalid_arguments.",
+      "workaround": "Read the error and renamed the argument.",
+      "suggestion": "Accept `entity` as an alias of `id` in the scene commands.",
+      "share": {
+        "title": "Accept `entity` as an alias of `id` in scene commands",
+        "missing": "ragdoll.* commands take `entity`; scene.get_entity and scene.set_component take `id`.",
+        "suggestion": "Accept both."
+      },
+      "occurrences": 1,
+      "status": "open"
     }
   ]
 }

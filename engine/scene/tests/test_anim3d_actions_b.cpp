@@ -254,7 +254,7 @@ TEST_CASE("anim3d_gen actions B: every kind makes a clip on each template it sup
             CHECK(check_anim3d_rig(a, bk->rig).empty());
             check_continuous(a, 100.0f);
         }
-    CHECK(anim3d_generator_kinds().size() == 21);
+    CHECK(anim3d_generator_kinds().size() == 23);
 }
 
 TEST_CASE("anim3d_gen actions B: a wave raises one hand above the head and sways it the number of times asked") {

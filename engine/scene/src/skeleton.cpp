@@ -18,6 +18,7 @@
 #include "fa/core/fs.h"
 #include "fa/core/hash.h"
 #include "fa/core/log.h"
+#include "fa/scene/bone_limits.h"
 #include "fa/scene/gltf_file.h"
 #include "fa/scene/mesh_geometry.h"
 
@@ -357,10 +358,9 @@ std::size_t read_skin_vertices(SkinVertices& sv, const cgltf_accessor* const (&j
     return reduced;
 }
 
-}  // namespace
-
-Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
-                                     const ImportLimits& limits) {
+// parse_skeleton, and with `positions` the POSITION of the vertices of every entry of `skinVertices` (bone_limits.h).
+Result<SkeletonAsset> parse_file(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
+                                 const ImportLimits& limits, std::vector<std::vector<Vec3>>* positions) {
     const std::string path(pathView);
     if (auto fit = gltf_check_limits(bytes.data(), bytes.size(), path, limits); !fit) return fit.error();
     cgltf_options opts{};
@@ -554,6 +554,18 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
             sv.primitive = int(pi);
             sv.joints.resize(pos->count);
             sv.weights.resize(pos->count);
+            auto keep_positions = [&] {
+                if (!positions) return;
+                Mat4 place;  // a rigid part is moved in model space, a skinned one in the mesh's
+                if (!node.skin) cgltf_node_transform_world(&node, place.m);
+                std::vector<Vec3>& points = positions->emplace_back();
+                points.reserve(pos->count);
+                for (cgltf_size v = 0; v < pos->count; ++v) {
+                    float p[3] = {0, 0, 0};
+                    cgltf_accessor_read_float(pos, v, p, 3);
+                    points.push_back(node.skin ? Vec3{p[0], p[1], p[2]} : place.transform_point({p[0], p[1], p[2]}));
+                }
+            };
             if (!node.skin) {
                 const RigidRef ref = rigid_ref(driver);
                 sv.skin = ref.skin;
@@ -563,6 +575,7 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                     sv.weights[v] = {1.0f, 0.0f, 0.0f, 0.0f};
                 }
                 out.skinVertices.push_back(std::move(sv));
+                keep_positions();
                 continue;
             }
             if (!jnt[0] || !wgt[0]) continue;
@@ -573,9 +586,25 @@ Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std
                         "'{}': {} vertices of node '{}' follow more than {} joints; the {} heaviest of each are kept",
                         path, dropped, node.name ? node.name : "", kSkinMaxInfluences, kSkinMaxInfluences);
             out.skinVertices.push_back(std::move(sv));
+            keep_positions();
         }
     }
     return out;
+}
+
+}  // namespace
+
+Result<SkeletonAsset> parse_skeleton(const std::vector<std::uint8_t>& bytes, std::string_view pathView,
+                                     const ImportLimits& limits) {
+    return parse_file(bytes, pathView, limits, nullptr);
+}
+
+Result<std::vector<std::vector<Vec3>>> load_skin_positions(std::string_view path, const ImportLimits& limits) {
+    auto bytes = fs::read_bytes(std::string(path));
+    if (!bytes) return bytes.error();
+    std::vector<std::vector<Vec3>> positions;
+    if (auto parsed = parse_file(*bytes, path, limits, &positions); !parsed) return parsed.error();
+    return positions;
 }
 
 namespace {

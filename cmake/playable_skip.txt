@@ -307,6 +307,8 @@ file: test_physics3d_alloc.cpp
 file: test_physics3d_asleep.cpp
 # test_physics3d_integration.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_integration.cpp
+# test_physics3d_ragdoll.cpp: builds 3D physics bodies and skeletal rigs, which the playable profile leaves out
+file: test_physics3d_ragdoll.cpp
 # test_physics3d_scale.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
 file: test_physics3d_scale.cpp
 # test_physics3d_shapes.cpp: builds components the playable profile leaves out (3D, ray tracing, 3D physics, video...) and stops in World::add or a null type
@@ -601,6 +603,19 @@ file: buoyancy_tests.cpp
 file: voxel_runtime_tests.cpp
 # geo_cache_play_test.cpp: draws GeometryCache, a 3D component (Feature::Mesh3D)
 file: geo_cache_play_test.cpp
+# ragdoll_test.cpp: skeletons are Feature::Mesh3D and the bodies are dropped with 3D physics
+file: ragdoll_test.cpp
+# ragdoll_play_test.cpp: the Ragdoll component needs Feature::Mesh3D and Feature::Physics3D
+file: ragdoll_play_test.cpp
+# test_joints3d_limits.cpp: the same (3D joints and 3D physics components)
+file: test_joints3d_limits.cpp
+# test_joints3d_sixdof.cpp: the same (3D joints and 3D physics components)
+file: test_joints3d_sixdof.cpp
 # test_anim3d_additive.cpp, test_animation_script.cpp: the cases that animate a glTF model (the playable profile has no 3D models)
 case: anim additive: an aim offset turns the head and the hands to the parameters
 case: entity.animator.aim: the two parameters of an aim offset from a world point, limited and smoothed
+# test_physics.cpp, test_prefab_instance.cpp: the cases with 3D bodies, colliders and joints (Feature::Physics3D)
+case: 3d sleep: a kinematic body wakes and pushes a sleeping box when no other dynamic body is awake
+case: a half turn takes a 3D collider's offset with it
+case: prefab instances: what the simulation wrote is saved with the scene and left out of a prefab diff
+case: the joints inside a prefab join the entities of their own instance

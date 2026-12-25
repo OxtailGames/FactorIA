@@ -68,6 +68,7 @@ void apply_root_motion(World& world, Physics& physics, float dt) {
         if (!a || !world.alive(e)) continue;
         const bool pending = a->rt.rootPending;
         a->rt.rootPending = false;
+        if (a->rt.ragdollPose) continue;  // a Ragdoll places the entity: what the clip moved is dropped
         apply_one(world, physics, e, *a, pending, dt);
     }
 }

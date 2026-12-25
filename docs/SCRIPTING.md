@@ -116,7 +116,7 @@ suggestion; `factoria validate` reports the same through
 | `onDestroy()` | before the entity is removed |
 | `onCollisionEnter(other, info)` / `onCollisionExit(other)` | physics contacts; `info = { point, normal, impulse }` |
 | `onTriggerEnter(other)` / `onTriggerExit(other)` | overlaps with trigger colliders |
-| `onEvent(name, data, source)` | any `world.emit` event (also `world.on(name, fn)`) |
+| `onEvent(name, data, source)` | any `world.emit` event and the engine's own events (also `world.on(name, fn)`), e.g. `joint.broken`: a `Joint3D` passed its `breakForce` or `breakTorque`; `source` is its entity, `data = { id, connected, force, torque }` |
 
 The engine calls these by their exact names. A method that looks like a hook but
 is not one (`start()`, `update()`, `fixedUpdate()` without the `on`, or a

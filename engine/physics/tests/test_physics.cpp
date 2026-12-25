@@ -2198,6 +2198,21 @@ TEST_CASE("3d continuous collision: two spheres at 60 m/s head-on never pass thr
     }
 }
 
+TEST_CASE("3d sleep: a kinematic body wakes and pushes a sleeping box when no other dynamic body is awake") {
+    for (const float speed : {1.0f, 40.0f}) {
+        Sim s;
+        add_box3(s.world, "floor", {0, -0.5f, 0}, {100, 1, 20}, BodyType::Static, true);
+        Entity box = add_box3(s.world, "box", {0, 0.5f, 0}, {1, 1, 1}, BodyType::Dynamic, true);
+        s.run(120);
+        REQUIRE(s.physics.sleeping3d(box));
+        Entity pusher = add_box3(s.world, "pusher", {-4, 0.5f, 0}, {0.2f, 0.8f, 0.8f}, BodyType::Kinematic, true);
+        s.world.get<RigidBody3D>(pusher)->velocity = {speed, 0, 0};
+        s.run(speed > 10.0f ? 12 : 240);
+        CHECK(pos_of(s.world, box).x > 0.2f);
+        CHECK(pos_of(s.world, box).x > pos_of(s.world, pusher).x + 0.4f);  // in front of it, never passed through
+    }
+}
+
 TEST_CASE("3d continuous collision: a kinematic wall at 40 m/s pushes a resting sphere and never ends up behind it") {
     for (int i = 0; i < 200; ++i) {
         Sim s;
@@ -2724,4 +2739,17 @@ TEST_CASE("3d rigid: boxes have no rolling resistance of their own; angularDampi
     CHECK(spin_after_a_second(0.0f, 10.0f) == doctest::Approx(100.0f).epsilon(0.001));
     CHECK(spin_after_a_second(1.0f, 0.0f) == doctest::Approx(100.0f * std::exp(-1.0f)).epsilon(0.02));
     CHECK(spin_after_a_second(1.0f, 10.0f) == doctest::Approx(100.0f * std::exp(-1.0f)).epsilon(0.02));
+}
+
+TEST_CASE("a half turn takes a 3D collider's offset with it") {
+    // Turned 180 degrees about an axis the basis stays along the axes; the offset still points the other way.
+    Sim s;
+    no_gravity(s);
+    const Entity e = add_static_sphere3(s.world, "hung", {0, 10, 0}, 0.5f);
+    s.world.get<Collider3D>(e)->offset = {0, 3, 0};
+    s.world.get<Transform>(e)->rotation = {180, 0, 0};
+    s.run(1);
+    const auto below = s.physics.raycast3d(s.world, {0, 0, 0}, {0, 1, 0}, 100.0f);
+    REQUIRE(below.has_value());
+    CHECK(std::fabs(below->point.y - 6.5f) < 0.01f);
 }

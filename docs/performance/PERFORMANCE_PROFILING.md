@@ -158,6 +158,7 @@ game never queues a job. The sizes below are counts of items, the same on every 
 | --- | --- | --- |
 | 2D physics step (Box2D) | at least 1536 awake bodies or 4096 contacts | 4 pieces per task (the pool's size above 4 is not used) |
 | 3D physics, contact tests and events | 256 or more rows (bodies) in the scan | chunks of 16 rows (each row asks the broad phase for its partners) |
+| 3D physics, solver and joint positions | 1024 or more constraint solves past the second pass, or 64 or more joints to reposition, in groups that share no dynamic body (ragdolls apart from each other) | chunks of 24 or more constraints (the last may be smaller); a group is never split |
 | `nav.findPaths` / `nav.findTilePaths` | 8 or more queries in one call | 4 queries per chunk |
 | `render_sfx` (and what uses it) | 2 or more layers and at least 24000 samples (half a second at 48 kHz) | one job per layer |
 

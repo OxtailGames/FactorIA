@@ -133,6 +133,12 @@ run every engine on the main thread. A second `Engine::init` of the same engine 
     `test_physics3d_alloc.cpp` checks that the count is the same with 50 and with 300 bodies). What stays linear in the number of bodies is `sync`: `World` has no change
     stamps on a component (a mutable `get` is all a script has), so physics reads the pose, the enabled state and the
     shape of every body to see what gameplay edited; it is the 0.15 ms per 1000 bodies measured below.
+  - *3D solver* (`engine/physics/src/physics3d_groups.cpp`): the passes past the second (the first two also visit the
+    simple pairs) and the joints' position passes split their contacts and joints into groups that share no dynamic body.
+    A ragdoll or a vehicle is one group; static and kinematic bodies are only read, so any number of groups may rest on
+    the same floor. A group keeps the order and the alternating direction of the single sweep, so the bits are those of
+    the calling thread. It runs on the job threads with at least 1024 solves left (constraints x passes), or 64 joints to
+    reposition, that make two chunks or more; a single big pile is one group and stays where it was.
   - *3D physics* (`physics3d.cpp`): the pair loops are sequential, because a contact changes the bodies the next
     pair sees, and each row of a pair loop asks the broad phase (`broadphase3d.h`, "3D broad phase" below) for its
     partners. Two read-only scans run as `parallel_for` jobs when they have 256 or more rows (`kMinParallelRows`,

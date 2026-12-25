@@ -158,6 +158,29 @@ TEST_CASE("bone attachment engine: rays hit what is held, a held dynamic body is
     e.shutdown();
 }
 
+TEST_CASE("bone attachment engine: what moved while time.scale was 0 is not a velocity of a held body") {
+    if (no_mesh3d() || !player_features().has(Feature::Physics3D)) return;
+    const Project p(std::string(kCamera) + "," +
+                    hero(R"("clip":"Bend","loop":false)", held("fist", R"(,"Collider3D":{"size":[0.2,0.2,0.2]},)"
+                                                                       R"("RigidBody3D":{"type":"dynamic"})")));
+    Engine e;
+    p.start(e);
+    e.step(90);  // Bend is over: the hand rests
+    const Entity h = e.world().find("hero"), fist = e.world().find("fist");
+    e.world().get<Transform>(h)->position.x += 0.1f;
+    e.step(1);
+    CHECK(e.world().get<RigidBody3D>(fist)->velocity.x == doctest::Approx(6.0f).epsilon(0.01));
+
+    REQUIRE(e.scripts().eval("time.scale = 0; 0").ok());
+    e.step(2);
+    e.world().get<Transform>(h)->position.x += 0.2f;
+    e.step(2);
+    REQUIRE(e.scripts().eval("time.scale = 1; 0").ok());
+    e.step(1);
+    CHECK(length(e.world().get<RigidBody3D>(fist)->velocity) == 0.0f);
+    e.shutdown();
+}
+
 TEST_CASE("bone attachment engine: each instance of a prefab holds its own with no `target`; an id is an id") {
     if (no_mesh3d()) return;
     const Project p{std::string(kCamera)};

@@ -824,10 +824,13 @@ void check_offscreen_widgets(Ctx& c, const std::string& file, World& world) {
 // A dynamic 3D body that starts inside a static collider: the first step pushes it out (or it sticks), which is never what
 // the scene meant. The same check the first physics step warns about, run on the loaded scene.
 void check_start_overlaps(Ctx& c, const std::string& file, World& world) {
-    if (!world.any<RigidBody3D>()) return;
+    if (!world.any<RigidBody3D>() && !world.any<Joint3D>()) return;
     Physics physics;
     physics.init(PhysicsSettings{});
-    for (const StartOverlap& o : physics.start_overlaps3d(world)) {
+    const std::vector<StartOverlap> overlaps = physics.start_overlaps3d(world);
+    for (const std::string& problem : physics.joint_problems3d())
+        c.warn(file, "", problem, "Fix the Joint3D component; `factoria docs components` describes its fields.");
+    for (const StartOverlap& o : overlaps) {
         c.warn(file, "", o.message,
                "Move the body or the collider apart in the scene, or make the body a trigger / the collider smaller.");
     }

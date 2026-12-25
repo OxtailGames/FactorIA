@@ -329,6 +329,9 @@ std::vector<UndoCommand> outside_reference_commands(const World& w, const std::v
                 if (!target.is_null() && in.count(target.bits()) && w.alive(target)) set[f->name] = w.id_of(target);
             }
             if (set.empty()) continue;
+            // A destroyed character takes away the joint it lent to what it held (a ragdoll's hold), so a joint comes
+            // back whole: setting `connected` alone would make a default one.
+            if (type->name == "Joint3D") set = component_to_json(w, owner, *type, false, false);
             UndoCommand c;
             c.cmd = "scene.set_component";
             c.args = Json::object({{"id", w.id_of(owner)}, {"component", type->name}, {"fields", std::move(set)}});

@@ -78,9 +78,10 @@ TEST_CASE("anim3d.generators lists every kind with parameters, and the commands 
         CHECK_FALSE(g["doc"].get<std::string>().empty());
         CHECK(g["params"].size() >= 2);
     }
-    CHECK(kinds == std::set<std::string>{"walk", "run",    "trot",   "gallop",  "idle",   "swing",  "hit",
-                                         "jump", "attack", "crouch", "death",   "fall",   "wave",   "climb",
-                                         "sit",  "turn",   "push",   "breathe", "flinch", "recoil", "lean"});
+    CHECK(kinds == std::set<std::string>{"walk",        "run",     "trot",   "gallop", "idle",  "swing",
+                                         "hit",         "jump",    "attack", "crouch", "death", "fall",
+                                         "wave",        "climb",   "sit",    "turn",   "push",  "get_up_front",
+                                         "get_up_back", "breathe", "flinch", "recoil", "lean"});
     const CommandResult bad = p.call("anim3d.generators", {{"kind", "walk"}});
     REQUIRE_FALSE(bad.ok);
     for (const char* cmd :
@@ -1083,6 +1084,14 @@ TEST_CASE(
     const Json clean = check({{"path", "anim/hero_walk.anim.json"}, {"rig", kHero}});
     CHECK_MESSAGE(clean["findings"].empty(), clean.dump());
     CHECK(clean["ok"] == true);
+
+    // Nor in the get-up clips, whose hands and feet carry contacts too.
+    for (const char* kind : {"get_up_front", "get_up_back"}) {
+        const std::string out = std::string("anim/hero_") + kind + ".anim.json";
+        p.ok("anim3d.generate", {{"rig", kHero}, {"kind", kind}, {"out", out}});
+        const Json got = check({{"path", out}, {"rig", kHero}});
+        CHECK_MESSAGE(got["findings"].empty(), got.dump());
+    }
 
     // The same clip with the ground not moving under the feet: every planted foot now slides.
     Json slide = p.clip("anim/hero_walk.anim.json");

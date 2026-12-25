@@ -210,8 +210,18 @@ CharacterMoveResult Physics3D::move_character_body(World& world, Body& b, Vec3 d
 std::optional<CharacterMoveResult> Physics3D::move_character(World& world, Entity e, Vec3 delta) {
     sync(world);
     auto it = index_.find(e.bits());
-    if (it == index_.end() || !bodies_[it->second].character || !bodies_[it->second].enabled) return std::nullopt;
+    if (it == index_.end() || !bodies_[it->second].character) return std::nullopt;
     if (!std::isfinite(delta.x + delta.y + delta.z)) return std::nullopt;
+    if (bodies_[it->second].limp) {  // its ragdoll moves it: a controller may go on asking, and gets no step
+        CharacterMoveResult still;
+        still.position = world.world_position(e);
+        if (CharacterController3D* c = world.get<CharacterController3D>(e)) {
+            c->isGrounded = false;
+            c->groundNormal = still.groundNormal;
+        }
+        return still;
+    }
+    if (!bodies_[it->second].enabled) return std::nullopt;
     return move_character_body(world, bodies_[it->second], delta);
 }
 

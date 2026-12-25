@@ -19,5 +19,6 @@ void add_script_benches(std::vector<Bench>& out);     // JS -> C++ calls, compon
 void add_audio_benches(std::vector<Bench>& out);      // the software mixer, offline
 void add_jobs_benches(std::vector<Bench>& out);       // the job system: tiny jobs, parallel_for, graphs, nested waits
 void add_terrain_benches(std::vector<Bench>& out);    // noise grid fill, hydraulic and thermal erosion
+void add_ragdoll_benches(std::vector<Bench>& out);    // Engine::step with 1, 20 and 50 ragdolls, powered and limp
 
 }  // namespace fa::bench

@@ -95,9 +95,10 @@ Version marks: an entry added after 0.1.0 ends with "(Since 0.1.x)", and "(Not r
 - [Collider3D](components/physics.md#collider3d): Collision shape for 3D physics: box, sphere, capsule, convex hull, triangle mesh or heightfield (terrain).
 - [Heightfield3D](components/physics.md#heightfield3d): The grid of heights of a terrain collider: put it with a Collider3D whose shape is "heightfield" on a static entity (no RigidBody3D, or type static). _Since 0.27.0._
 - [Joint2D](components/physics.md#joint2d): A Box2D joint on this entity's body: revolute (a hinge / pendulum / wheel axle), distance (a rope or spring of fixed length), prismatic (a slider along an axis) or weld (glue two bodies together). _Since 0.2.0._
-- [Joint3D](components/physics.md#joint3d): Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a ball joint (rope link, ragdoll shoulder) or a fixed joint (welds the two bodies). _Since 0.2.0._
+- [Joint3D](components/physics.md#joint3d): Joins this entity's RigidBody3D to another body or to the world: a hinge (door, pendulum, wheel), a ball joint (rope link, ragdoll shoulder, with a swing cone and a twist range), a fixed joint (welds the two bodies), a slider (piston, drawer, lift), a distance joint (rod, rope, spring) or a sixDof joint (each of three translations and three rotations locked, free or limited). _Since 0.2.0._
 - [NavLink3D](components/physics.md#navlink3d): An off-mesh link of the NavMesh3D: a jump across a gap, a climb up a ladder, a drop off a ledge. _Since 0.3.0._
 - [NavMesh3D](components/physics.md#navmesh3d): A navigation mesh for path finding on 3D ground. _Since 0.3.0._
+- [Ragdoll](components/physics.md#ragdoll): A character physics can take over: it falls, is hit, lies and gets up again (docs/animation/ANIMATION_RAGDOLL.md). _Since 0.79.0._
 - [RigidBody2D](components/physics.md#rigidbody2d): Puts the entity under 2D physics (Box2D).
 - [RigidBody3D](components/physics.md#rigidbody3d): Simple 3D physics body for arcade games (spheres, oriented boxes, capsules and convex hulls; a triangle-mesh collider is for static level geometry only).
 - [SoftBody2D](components/physics.md#softbody2d): A soft 2D body: a closed outline of points that falls, squashes, pushes rigid bodies and is pushed by them, rests on colliders and tilemaps and collides with other soft bodies (jelly, slime, a balloon, a tyre). _Since 0.75.0._
@@ -708,6 +709,11 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`physics.raycast`](commands/physics.md#physicsraycast): Cast a ray against colliders (2D segment or 3D ray) and return the first hit.
 - [`physics.raycast_all`](commands/physics.md#physicsraycast_all): Cast a ray against colliders (2D segment or 3D ray) and return EVERY hit, nearest first. _Since 0.3.0._
 - [`physics.shape_cast`](commands/physics.md#physicsshape_cast): Sweep a circle, sphere or box from one point to another and return the first collider it touches.
+- [`ragdoll.activate`](commands/physics.md#ragdollactivate-modifies-state): Make a character with a Ragdoll go limp, with an optional shove. _Since 0.79.0._
+- [`ragdoll.grab`](commands/physics.md#ragdollgrab-modifies-state): Hold a bone of a character with a joint, to drag it, carry it or hang it. _Since 0.79.0._
+- [`ragdoll.hit`](commands/physics.md#ragdollhit-modifies-state): Hit a character with a Ragdoll: the struck part gives, then returns to the animation. _Since 0.79.0._
+- [`ragdoll.recover`](commands/physics.md#ragdollrecover-modifies-state): Get a limp character up. _Since 0.79.0._
+- [`ragdoll.release`](commands/physics.md#ragdollrelease-modifies-state): Let go of what ragdoll.grab holds. _Since 0.79.0._
 
 ### [platform](commands/platform.md)
 
@@ -868,6 +874,7 @@ Every command is a CLI call (`factoria call <name> '<json>'`), an MCP tool (dots
 - [`prefab.overrides`](commands/scene.md#prefaboverrides): List what a prefab instance of the open scene overrides: what differs from its prefab. _Since 0.30.0._
 - [`prefab.revert`](commands/scene.md#prefabrevert-modifies-state): Put the prefab's values back into an instance: one field, one component, or everything. _Since 0.30.0._
 - [`prefab.save`](commands/scene.md#prefabsave-modifies-state): Save an entity of the running world, with its children, as a prefab file.
+- [`ragdoll.create`](commands/scene.md#ragdollcreate-modifies-state): Give a character with a skeleton its ragdoll: bodies and joints on its bones. _Since 0.79.0._
 - [`scene.ascii_edit`](commands/scene.md#sceneascii_edit-modifies-state): Edit the ASCII map of a level file (a scene.import_ascii args file) with operations instead of rewriting rows, then rebuild the level. _Since 0.2.0._
 - [`scene.copy_entities`](commands/scene.md#scenecopy_entities): Write entities of the running world, with their subtrees, as one JSON text. _Since 0.30.0._
 - [`scene.destroy`](commands/scene.md#scenedestroy-modifies-state): Destroy an entity and its children.

@@ -29,6 +29,7 @@
 #include "fa/runtime/validator_client.h"
 #include "fa/runtime/validator_clock.h"
 #include "fa/runtime/plugins.h"
+#include "fa/runtime/ragdoll.h"
 #include "fa/scene/bone_constraints.h"
 #include "fa/scene/camera_mask.h"
 #include "fa/scene/camera_query.h"
@@ -1051,6 +1052,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             }
             {
                 ProfSystemScope prof(ProfSystem::Physics);
+                // A Ragdoll told to go limp (or back) lets its bodies go before they are stepped.
+                if (feature_on(player_features(), Feature::Physics3D))
+                    ragdoll_apply(world, physics, float(fixedDt * scale));
                 physics.step(world, float(fixedDt * scale));
             }
             ProfSystemScope prof(ProfSystem::Animation);
@@ -1107,6 +1111,9 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
                                 if (!hit) return std::nullopt;
                                 return GroundHit{hit->point, hit->normal};
                             });
+            // Ragdolls pose their models from their bodies, and get up (docs/animation/ANIMATION_RAGDOLL.md).
+            if (feature_on(player_features(), Feature::Physics3D))
+                ragdoll_update(world, physics, float(fixedDt * scale));
             // The eye bones of a Face turn towards its look target on top of the clip and IK3D (docs/animation/ANIMATION_FACES.md).
             if (player_features().has(Feature::Mesh3D)) update_face_eyes(world, float(fixedDt * scale));
             // Twist bones, eyes and helpers follow their source bones once the arm is solved and before anything hangs from
@@ -1117,6 +1124,8 @@ void Engine::Impl::run_frame(double dt, int fixedSteps) {
             if (player_features().has(Feature::Mesh3D)) update_spring_bones(world, float(fixedDt * scale));
             // The poses are final: what hangs from a bone moves there (docs/animation/ANIMATION_3D_ATTACH.md).
             update_bone_attachments(world);
+        } else {
+            physics.skip_step();  // what scripts move meanwhile is not a velocity of the bodies on bones
         }
         {
             // Videos follow the game clock: they stop with time.scale 0, and a play / pause / seek a script made still applies.
@@ -1891,6 +1900,17 @@ bool Engine::init(const EngineConfig& config, const GfxEnvironment* gfx, std::st
             I.world.on_component_removed(*t, [&I](Entity e) { release_lip_sync(I.world, e); }));
     if (const TypeInfo* t = World::type_of_or_null<Face>())
         I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) { release_face(I.world, e); }));
+    // A character destroyed or without its Ragdoll lets go first: a joint it lent to another body would stay.
+    if (const TypeInfo* t = World::type_of_or_null<Ragdoll>()) {
+        I.removalObservers.push_back(I.world.on_component_removed(*t, [&I](Entity e) {
+            ragdoll_let_go(I.world, e);
+            if (Animator* a = I.world.get<Animator>(e)) {
+                a->rt.ragdollPose = a->rt.ragdollPartial = false;
+                a->rt.palettePending = true;
+            }
+        }));
+        I.removalObservers.push_back(I.world.on_destroy([&I](Entity e) { ragdoll_let_go(I.world, e); }));
+    }
     I.lipSyncHooks.track = [&I](const std::string& path, std::string& error) -> std::shared_ptr<const VisemeTrack> {
         auto it = I.visemeTracks.find(path);
         if (it == I.visemeTracks.end()) {

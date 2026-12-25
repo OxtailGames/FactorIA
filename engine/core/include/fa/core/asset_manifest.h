@@ -41,6 +41,16 @@ Json manifest();
 // A number that changes whenever manifest() reads the file again (it was edited, created, deleted, or the project root changed): a caller that derives
 // something from the manifest keeps it with this number and rebuilds when it differs. Costs a stat, like manifest(), and copies nothing.
 std::uint64_t manifest_version();
+
+// While one lives, manifest_version() looks at the file once on this thread and answers the same number from then on: for
+// a pass that asks per entity (a few stats and allocations each time). Do not write the manifest inside one.
+class VersionHold {
+public:
+    VersionHold();
+    ~VersionHold();
+    VersionHold(const VersionHold&) = delete;
+    VersionHold& operator=(const VersionHold&) = delete;
+};
 // `style.palette` of the manifest (null when there is none): a list of colours, or the path of a palette image. Copies only that value,
 // not the whole manifest.
 Json style_palette();

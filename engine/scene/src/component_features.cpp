@@ -7,7 +7,7 @@
 namespace fa {
 
 namespace {
-constexpr std::array<ComponentFeature, 39> kComponentFeatures{{
+constexpr auto kComponentFeatures = std::to_array<ComponentFeature>({
     // Mesh3D: 3D meshes, lights, decals, 3D inverse kinematics, crowds, motion matching, occlusion. The Animator is not here: its keyframed 2D clips are in every
     // profile and only its glTF skeleton needs Mesh3D (animation.cpp).
     {"MeshRenderer", Feature::Mesh3D},
@@ -47,13 +47,14 @@ constexpr std::array<ComponentFeature, 39> kComponentFeatures{{
     {"Collider3D", Feature::Physics3D},
     {"Heightfield3D", Feature::Physics3D},
     {"Joint3D", Feature::Physics3D},
+    {"Ragdoll", Feature::Physics3D},
     {"CharacterController3D", Feature::Physics3D},
     {"NavMesh3D", Feature::Physics3D},
     {"NavLink3D", Feature::Physics3D},
     {"Buoyancy", Feature::Physics3D},
     // Video.
     {"Video", Feature::Video},
-}};
+});
 }  // namespace
 
 std::span<const ComponentFeature> component_features() { return kComponentFeatures; }

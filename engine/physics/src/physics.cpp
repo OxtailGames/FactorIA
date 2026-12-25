@@ -104,8 +104,13 @@ void Physics::sync(World& world) {
         }
 }
 
+void Physics::skip_step() {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->skip_step();
+}
+
 void Physics::step(World& world, float dt) {
-    if (dt <= 0.0f) return;
+    if (dt <= 0.0f) return skip_step();
     impl_->p2d.step(world, dt);
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) {
@@ -183,6 +188,21 @@ std::vector<std::string> Physics::problems3d() const {
         if (auto* p3 = impl_->p3d.get()) return p3->problems();
     return {};
 }
+std::vector<std::string> Physics::joint_problems3d() const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->joint_problems();
+    return {};
+}
+bool Physics::sleeping3d(Entity e) const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->sleeping(e);
+    return false;
+}
+void Physics::put_to_sleep3d(World& world, const std::vector<Entity>& entities) {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) p3->put_to_sleep(world, entities);
+}
+
 std::vector<StartOverlap> Physics::start_overlaps3d(World& world) {
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) {
@@ -299,6 +319,12 @@ std::vector<Physics::DebugShape> Physics::debug_shapes(const World& world) const
     if constexpr (physics3d_possible())
         if (auto* p3 = impl_->p3d.get()) p3->debug_shapes(world, out);
     return out;
+}
+
+std::optional<Physics::JointFrame3D> Physics::joint_frame3d(const World& world, Entity e) const {
+    if constexpr (physics3d_possible())
+        if (auto* p3 = impl_->p3d.get()) return p3->joint_frame(world, e);
+    return std::nullopt;
 }
 
 }  // namespace fa

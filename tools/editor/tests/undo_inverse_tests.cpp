@@ -388,7 +388,7 @@ TEST_CASE("undo inverse: structural commands have builders, the large ones stay 
     for (const char* name :
          {"scene.spawn", "scene.destroy", "scene.set_parent", "scene.paste_entities", "bones.create"})
         CHECK(has_undo_builder(name));
-    for (const char* name : {"scene.import_ascii", "scene.ascii_edit", "skin.set_weights"})
+    for (const char* name : {"scene.import_ascii", "scene.ascii_edit", "skin.set_weights", "ragdoll.create"})
         CHECK_FALSE(has_undo_builder(name));
 }
 

@@ -824,6 +824,7 @@ bool Editor::boot(const std::string& dirIn) {
             cfg.liveClock = true;
         }
         engine_ = std::make_unique<Engine>();
+        jointSynced_ = {};  // the new physics has synced nothing
         GfxEnvironment env = app_gfx_environment();
         std::string err;
         if (!engine_->init(cfg, &env, &err)) {
@@ -1667,6 +1668,9 @@ bool Editor::command_edits_scene(const std::string& name, const Json& args) cons
         return false;  // file mode: the world is not touched
     if (name == "ui.reset_layout_positions" && args.is_object() && args.value("dryRun", false))
         return false;  // only lists what it would reset
+    if (name == "ragdoll.create" && args.is_object() && args.contains("dryRun") && args["dryRun"].is_boolean() &&
+        args["dryRun"].get<bool>())
+        return false;  // only says what it would make
     return true;
 }
 

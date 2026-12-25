@@ -92,15 +92,29 @@
 //     under their bounds (GJK per triangle like a mesh; a contact on an edge or corner only counts if its normal lies
 //     between the normals of the triangles that meet there, so nothing bumps at the seams; a body under the surface of
 //     a solid cell, up to 8 m deep, is pushed up). Boxes and hulls get low-corner manifolds probed onto the surface. Rays walk the grid cell by cell (3D DDA).
-//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball or Fixed between that body and
-//     Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected one from the
-//     current pose); a hinge has an axis, optional limits (degrees, relative to the pose the joint was created in) and an
-//     optional motor (degrees/s, torque limit). A point constraint (3x3 effective-mass inverse, Baumgarte feedback; in a
-//     chain the error is removed by moving the bodies instead) plus angular rows are solved in the same sequential-impulse
-//     loop as the contacts, linearised and warm started each sub-step, so a pendulum keeps its physical period.
-//     Joint3D.angle (degrees) is written back. Bodies that are part of a joint always turn (rotating rigid bodies) and
+//   * 3D JOINTS (Joint3D on an entity with RigidBody3D + Collider3D): Hinge, Ball, Fixed, Slider, Distance or SixDof
+//     between that body and Joint3D.connected (empty = the world). Anchors are local points (autoAnchor derives the connected
+//     one from the current pose; a distance joint always uses both as given). A hinge has an axis, optional limits
+//     (degrees) and an optional motor (degrees/s, torque limit); a ball an optional swing cone (round or elliptical)
+//     and twist range; a slider moves along its axis only, with limits (m) and a motor (m/s, force limit); a distance
+//     joint is a rod, a rope (its limits) or a spring (hertz, damping ratio) between its two points. Hinge, ball and
+//     fixed use a point constraint (3x3 effective-mass inverse, Baumgarte feedback; in a chain the error is removed by
+//     moving the bodies instead) plus angular rows, slider and distance their own linear rows, all in the same
+//     sequential-impulse loop as the contacts, linearised and warm started each sub-step, so a pendulum keeps its
+//     physical period. Angles, twist, slide positions and rest lengths are measured from the REFERENCE POSE, the one
+//     the bodies had when the joint was first simulated: it is written into Joint3D.reference (relative values only),
+//     so a saved scene loads with the same limits. Joint3D.angle (degrees) and Joint3D.translation (m) are written
+//     back. Bodies that are part of a joint always turn (rotating rigid bodies) and
 //     sleep as a group (JOINT ISLANDS); collideConnected=false (default) stops the pair from colliding. Jointed bodies are processed in creation order => deterministic. A joint that cannot be built (no body,
 //     itself, a connected entity without a body) is a teaching problem like a bad mesh collider.
+//     SIXDOF: three translations and three rotations about the joint's own axes (Z = axis, X = swingAxis across it),
+//     each locked, free or limited, with an optional speed motor and spring. The locked ones are solved as one block
+//     (axis by axis a body held far from its centre of mass swung ever harder). ORIENTATION MOTOR (ball, sixDof):
+//     targetRotation, motorHertz, motorDampingRatio and maxMotorTorque make one soft 3-axis constraint; the target may
+//     change every step without rebuilding the joint. BREAKING: the reaction of a step is every impulse the joint
+//     applied in its sub-steps over dt, minus the change of the position-correction velocity (the sub-steps carry it,
+//     so a joint built at rest would read high); above breakForce / breakTorque the joint sets `broken`, stops acting
+//     and queues the game event joint.broken, in the order the joints were created.
 //   * NAVIGATION (NavMesh3D, nav.h): the STATIC 3D colliders inside the component's box (no RigidBody3D or a static one,
 //     not triggers, not Collider3D.navObstacle) are rasterised into a 2.5D grid of cellSize cells holding the walkable
 //     surfaces of each column: ground not steeper than maxSlope, with agentHeight of room above it, at least agentRadius
@@ -129,6 +143,14 @@
 //     off. Standing on a dynamic body it presses on it with mass * gravity at its feet (applyWeight), so a seesaw tips.
 //     The controller has no gravity (the script adds its own); riders on top of it (dynamic bodies) are carried by it.
 //     Other bodies see it as a kinematic capsule.
+//   * 3D BODIES ON BONES: a RigidBody3D on an entity a BoneAttachment holds is kinematic while held, with the linear and
+//     angular velocity of the pose's change since the last step (over the longer of the two steps' dt), so it pushes what
+//     it hits and a dynamic one keeps the velocity when the attachment is switched off. It is zero on the first step held
+//     and after skipped steps (skip_step), entity.teleport(), a clip change or stop with no fade, a seek of more than
+//     0.1 s, an edit of the attachment or a jump (above 50 m/s or 5400 degrees/s and not close to the speed measured a
+//     step before). A floating-origin shift is no movement. A character on such a body is carried, not turned.
+//   * 3D SELF-COLLISION GROUPS: colliders with the same non-empty Collider3D.noCollideGroup do not collide with each
+//     other (no contacts, events or triggers); queries see them. A CharacterController3D has no group.
 //   * 3D ROTATION DYNAMICS: a dynamic BOX, or a dynamic SPHERE with RigidBody3D.rollWithMotion off, without
 //     RigidBody3D.lockRotation is a rigid body. Its inertia tensor is the solid box's (diagonal in the box frame from the
 //     scaled size and mass, rotated into the world through the orientation), the solid capsule's or hull's (see above) or the solid
@@ -153,12 +175,14 @@
 //     and when a body it touched is destroyed, disabled, resized or moved (its support is gone). A rider on a moving
 //     kinematic platform never sleeps. Like 2D, scripts have no sleep API; debug_state reports `awake` per body.
 //     JOINT ISLANDS: bodies joined by Joint3D are linked like touching bodies, so a settled chain (a rope bridge) falls
-//     asleep as a whole and wakes as a whole; a joint with a motor (useMotor) keeps its bodies awake. A chain of three
+//     asleep as a whole and wakes as a whole; a joint with a speed motor (useMotor, or a sixDof motor with a speed)
+//     keeps its bodies awake, an orientation motor only until it has been at its target (or still) for 0.5 s, and a
+//     changed target wakes it. A chain of three
 //     or more jointed dynamic bodies is solved with 16 iterations per sub-step instead of 8, its point error is removed by
 //     moving the bodies (never through the velocity: Baumgarte pumped energy into a taut bridge) and the bodies lose 1 /s
-//     of their speed on top of RigidBody3D damping, so a bridge hangs still and sleeps within seconds. Joint3D.damping
-//     (1/s) adds friction to the relative turning of any hinge or ball; Joint3D.stalled reads true when a motor pushes
-//     for 0.25 s without the joint turning.
+//     of their speed on top of RigidBody3D damping (RigidBody3D.chainDrag, per body; 0 = none), so a bridge hangs still
+//     and sleeps within seconds. Joint3D.damping (1/s) adds friction to the relative turning of a hinge, ball or distance
+//     joint; Joint3D.stalled reads true when a motor pushes for 0.25 s without the joint moving.
 //     Continuous collision is solved per island (bodies linked by joints or by shapes close enough to touch within the
 //     sub-step): an impact in one island no longer stops the bodies of the others, so unrelated groups move the same
 //     with or without each other.
@@ -203,6 +227,7 @@
 //     ball stops quickly.
 #pragma once
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -309,6 +334,9 @@ public:
     void reset();  // drop all bodies (scene change)
 
     void step(World& world, float dt);
+    // A step of the simulation with no physics in it (time.scale 0; step() with dt <= 0 says it itself): what moves in the
+    // meantime is not a velocity of the bodies on bones, which have none in the next step().
+    void skip_step();
     // The world's origin moved by `offset` (World::rebase already shifted the Transforms): moves what the physics keeps in world
     // space by -offset in the same step, with no body woken or rebuilt: 3D bodies, contacts' warm start, joints to the world, the
     // broad phase tree and the navigation grids; Box2D bodies, tilemap bodies and the static ground. Velocities, forces, sleeping
@@ -348,6 +376,9 @@ public:
     // Problems found in the 3D colliders / joints / controllers (one teaching message each), e.g. a Mesh collider on a
     // dynamic body. The bodies concerned are ignored. Messages are also logged once and listed in debug_state.
     std::vector<std::string> problems3d() const;
+    // The Joint3D messages among them, after a step or start_overlaps3d: joints that are not simulated (no body, a dead
+    // `connected`) and settings that cannot work (a zero axis, swapped limits), which `factoria validate` reports.
+    std::vector<std::string> joint_problems3d() const;
     // The dynamic bodies that overlap a static collider (deeper than 1 cm) at their current pose, after syncing the
     // bodies; nothing is simulated or logged. `factoria validate` calls it for every scene; step() logs the same
     // warning once for each body on the first step it exists.
@@ -399,6 +430,11 @@ public:
     bool is_touching2d(World& world, Entity e, Vec2 direction, float tolerance = 2.0f);
     // 3D equivalent (tolerance in meters; any direction, normalized internally).
     bool is_touching3d(World& world, Entity e, Vec3 direction, float tolerance = 0.05f);
+    // Whether the entity's dynamic 3D body is asleep (at rest, costing no solver work). False for anything else.
+    bool sleeping3d(Entity e) const;
+    // Puts the awake dynamic 3D bodies among `entities` to sleep at once, with no velocity and as one group: what wakes a
+    // body that fell asleep by itself wakes them too. (The ragdoll budget, SceneSettings.ragdollBudget.)
+    void put_to_sleep3d(World& world, const std::vector<Entity>& entities);
 
     // Debug: list of bodies and shapes (for the editor / AI inspection).
     Json debug_state(const World& world) const;
@@ -417,6 +453,35 @@ public:
         std::vector<Vec3> points{};  // Polyline: the closed outline of a soft body, world units, counter-clockwise
     };
     std::vector<DebugShape> debug_shapes(const World& world) const;
+    // The frames of one Joint3D in world space, for tools that draw or edit it: the same reference pose, anchors and
+    // limits the solver uses. Lengths in meters, angles in degrees.
+    struct JointFrame3D {
+        JointType3D type = JointType3D::Hinge;
+        Vec3 anchor, connectedAnchor;  // the point on this body, and on the connected one (or in the world)
+        Vec3 axis;                     // hinge, ball: the axis as this body carries it now (unit)
+        Vec3 referenceAxis;            // the axis as the connected body carries it: a slider's rail, a cone's centre
+        Vec3 zero;                     // unit, across referenceAxis: where an angle (or twist) of 0 points
+        Vec3 swing1, swing2;           // ball: the axes of the swing rotations limited by swingLimit and by swingLimit2
+        float angle = 0.0f;            // hinge: the angle; ball: the twist
+        float translation = 0.0f;      // slider: the position along the rail; distance: the length now
+        float length = 0.0f;           // distance: the length held without limits
+        bool useLimits = false;
+        float lower = 0.0f, upper = 0.0f;  // hinge (degrees), slider and distance (meters), the smaller one first
+        float swingLimit1 = 180.0f, swingLimit2 = 180.0f;  // ball; 180 = free
+        float twistLower = -180.0f, twistUpper = 180.0f;   // ball; -180 and 180 = free
+        // sixDof: the joint's axes X, Y, Z as the connected body carries them, and for the three translations along
+        // them (0..2, meters) and the three rotations about them (3..5, degrees) what each may do and its limits, the
+        // smaller one first. `angle` is then the turn about the axis `twistAxis`.
+        std::array<Vec3, 3> axes{};
+        std::array<JointMotion3D, 6> motion{};
+        std::array<float, 6> dofLower{}, dofUpper{};
+        int twistAxis = 2;
+        std::string problem;  // "" = none; the joint_problems3d() message of the joint
+    };
+    // Nothing when the entity has no Joint3D or the build has no 3D physics. Poses are the Transforms of now; the
+    // problem is as of the last sync() or step(), so sync first after editing a scene that is not being stepped.
+    // Changes nothing.
+    std::optional<JointFrame3D> joint_frame3d(const World& world, Entity e) const;
 
     struct Impl;
 

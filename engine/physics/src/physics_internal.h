@@ -2,10 +2,14 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -32,6 +36,8 @@ constexpr Vec3 kIdentityAxes[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
 // Basis <-> world: v.x * ax0 + v.y * ax1 + v.z * ax2, and its transpose.
 inline Vec3 frame_to_world(const Vec3* ax, Vec3 v) { return ax[0] * v.x + ax[1] * v.y + ax[2] * v.z; }
 inline Vec3 world_to_frame(const Vec3* ax, Vec3 v) { return {dot(v, ax[0]), dot(v, ax[1]), dot(v, ax[2])}; }
+// The unit quaternion of an orthonormal basis (its columns).
+Quat quat_of(const Vec3* ax);
 inline bool live(const World& world, Entity e) { return world.alive(e) && !world.pending_destroy(e); }
 
 // World-space pose helpers (position, rotation about Z in degrees, scale) from World::world_matrix.
@@ -304,6 +310,30 @@ struct UnionFind {
     }
 };
 
+// Constraints sorted into groups that share no dynamic body, and the groups packed into chunks for the job threads. A
+// group's solve writes only its own dynamic bodies and constraints (nothing it runs writes a static or kinematic body),
+// so the groups give the same bits in any order and on any thread. The vectors are kept from step to step.
+struct SolveGroups {
+    static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    // One per constraint: the dynamic bodies it writes (kNone for a side no group owns; never both).
+    std::vector<std::pair<std::size_t, std::size_t>> ends;
+
+    // Groups `ends` over `bodies` bodies. false when they make less than two chunks (nothing to share between threads).
+    bool split(std::size_t bodies);
+    // fn(first, last) for every group, on the job threads: its constraints (indices into `ends`), in ascending order.
+    void run(std::string_view name, const std::function<void(const std::size_t*, const std::size_t*)>& fn) const;
+    // Is there a pool to share the work with?
+    static bool threads();
+
+private:
+    UnionFind sets_;
+    std::vector<std::size_t> groupOf_;    // by root body: its group
+    std::vector<std::size_t> itemGroup_;  // by constraint
+    std::vector<std::size_t> start_;      // the first entry of order_ of each group, and one past the last
+    std::vector<std::size_t> order_;      // the constraints, group by group
+    std::vector<std::size_t> chunks_;     // the first group of each chunk, and one past the last
+};
+
 struct Physics3DTestAccess;  // the manifold tests call collide() on hand-made bodies
 
 // The collider of a VoxelVolume's box cover (voxel_collider.cpp): one ShapeData per chunk (its own triangles and BVH) under one
@@ -338,6 +368,7 @@ public:
     void init(const PhysicsSettings& s) { settings_ = s; }
     void reset();
     void step(World& world, float dt);
+    void skip_step() { skipped_ = true; }  // see Physics::skip_step
     std::optional<RaycastHit> raycast(World& world, Vec3 origin, Vec3 dir, float maxDistance,
                                       const RaycastOptions& opt);
     std::vector<RaycastHit> raycast_all(World& world, Vec3 origin, Vec3 dir, float maxDistance,
@@ -345,6 +376,8 @@ public:
     std::optional<RaycastHit> shape_cast(World& world, const CastShape& shape, Vec3 from, Vec3 to,
                                          const RaycastOptions& opt);
     bool is_touching(World& world, Entity e, Vec3 dir, float tolerance);
+    bool sleeping(Entity e) const;
+    void put_to_sleep(World& world, const std::vector<Entity>& entities);
     std::vector<Entity> overlap_sphere(World& world, Vec3 center, float radius, std::int32_t mask);
     // Tests and benchmarks: true makes every query test every body (the answer of the queries before they used the
     // broad phase) instead of the ones the tree returns. The answers are the same either way.
@@ -363,6 +396,8 @@ public:
     std::optional<CharacterMoveResult> move_character(World& world, Entity e, Vec3 delta);
     // Why the entity's Collider3D / Joint3D / CharacterController3D cannot be used ("" = fine); see Physics::problems3d.
     std::vector<std::string> problems() const;
+    std::vector<std::string> joint_problems() const;  // the joints' part of problems(), in solve order (after sync)
+    std::optional<Physics::JointFrame3D> joint_frame(const World& world, Entity e) const;  // physics3d_joints.cpp
     // Dynamic bodies that overlap a static collider now (syncs first). With `onlyNew` the bodies not checked before.
     std::vector<StartOverlap> start_overlaps(World& world, bool onlyNew);
     // ---- navigation (nav3d.cpp): NavMesh3D components <-> baked grids
@@ -395,6 +430,7 @@ private:
         float gravityScale = 1.0f, damping = 0.0f, angDamping = 0.0f;
         float friction = 0.4f, restitution = 0.0f;
         std::int32_t layer = 0, mask = -1;
+        std::uint64_t group = 0;  // hash of Collider3D.noCollideGroup (0 = none): the same group never collides
         // Shape: Box and Sphere have their own exact code; Capsule, Convex, Mesh and Heightfield go through the convex cores
         // of shape3d.h (`general()`).
         enum class Kind { Box, Sphere, Capsule, Convex, Mesh, Heightfield } kind = Kind::Box;
@@ -415,9 +451,11 @@ private:
         bool jointed = false;       // has a Joint3D: always a rotating rigid body
         bool startChecked = false;  // the start-overlap check ran for this body
         float carry = 0.0f;         // fraction of a sub-step's move left undone because of too many impacts
-        float chainDrag = 0.0f;     // extra velocity damping (1/s) of a joint chain's body
-        int iterations = 8;         // solver iterations per sub-step for the constraints of this body
-        bool navObstacle = false;   // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
+        float chainDrag = 0.0f;     // > 0 for a body of a joint chain (three or more jointed dynamic bodies)
+        bool posed = false;      // jointed to another dynamic body: joint errors are removed by position (by_position)
+        float jointDrag = 1.0f;  // RigidBody3D.chainDrag: the extra velocity damping (1/s) of that body in a chain
+        int iterations = 8;      // solver iterations per sub-step for the constraints of this body
+        bool navObstacle = false;  // Collider3D.navObstacle: blocks NavMesh3D cells instead of being baked into them
         bool navWalkable =
             false;  // Collider3D.navWalkable: its top surface is walkable on the NavMesh3D wherever it is now
         bool character = false;  // CharacterController3D: kinematic capsule moved by move_character
@@ -435,9 +473,12 @@ private:
         bool rotated = false;
         // Rotation dynamics: a dynamic box (or rigid sphere) without lockRotation is turned by contacts. `orient` is the
         // authority between steps (the Transform is written from it; `lastEuler` is what was written, so a different Transform
-        // value means gameplay turned the body and `orient` is re-read from it). invI = inverse inertia, body frame.
+        // value means gameplay turned the body and `orient` is re-read from it). `parentAx` is the parent's world rotation
+        // `lastEuler` is relative to: when the parent turns, `orient` turns with it, without a trip through the angles.
+        // invI = inverse inertia, body frame.
         bool rotDyn = false;
         bool rotDirty = false;  // orientation changed this step: Transform.rotation must be rewritten
+        Vec3 parentAx[3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
         bool originDirty =
             false;  // the box turned about an offset collider centre: the entity origin must be rewritten
         Quat orient;
@@ -463,8 +504,21 @@ private:
             false;  // sync changed what its box in the broad phase is made from: the next step covers it again
         float sleepTime = 0.0f;
         std::uint64_t sleepGroup = 0;
+        // Only under a character with a Ragdoll: that character (the bits of its Ragdoll entity, 0 = none) and whether this
+        // is one of the ragdoll's bodies, which do not collide with the rest of their character (its capsule, what it
+        // holds) and do collide with the bodies of a copy that has the same noCollideGroup.
+        std::uint64_t doll = 0;
+        bool dollPart = false;
+        bool limp = false;  // the capsule or collider of a character gone limp: not enabled, and the character stays
         std::uint64_t seen = 0;
         int proxy = Broadphase3D::kNone;  // its leaf in Physics3D::bp_ (enabled bodies with a shape only)
+        // On a bone (BoneAttachment): the animation places it, and it takes its velocity from the poses of two steps.
+        bool held = false;
+        std::uint64_t heldStep = 0;    // the step `heldCenter`, `heldQuat` and `heldStamp` are of (0 = none)
+        std::uint64_t heldStamp = 0;   // what makes a change of pose a jump (see bone_stamp)
+        Vec3 heldCenter;               // the collider's centre at that step's pose
+        Quat heldQuat;                 // and its orientation
+        Vec3 heldRawVel, heldRawSpin;  // the last speeds measured, also the ones taken for a jump
         // What a sleeping body's neighbours depend on: when any of it changes (a platform resized, disabled, made dynamic...)
         // the body and the bodies that touched it wake up.
         struct Sig {
@@ -473,6 +527,7 @@ private:
             float mass, gravityScale, radius;
             Vec3 half, offset, ax[3];
             std::int32_t layer, mask;
+            std::uint64_t group;
             Kind kind;
             float segHalf;
             Vec3 gscale;
@@ -489,7 +544,7 @@ private:
                        rotDyn == o.rotDyn && mass == o.mass && gravityScale == o.gravityScale &&
                        std::fabs(radius - o.radius) <= 1e-5f * std::max(1.0f, radius) && near(half, o.half) &&
                        near(offset, o.offset) && ax[0] == o.ax[0] && ax[1] == o.ax[1] && ax[2] == o.ax[2] &&
-                       layer == o.layer && mask == o.mask && kind == o.kind &&
+                       layer == o.layer && mask == o.mask && group == o.group && kind == o.kind &&
                        std::fabs(segHalf - o.segHalf) <= 1e-5f * std::max(1.0f, segHalf) && near(gscale, o.gscale) &&
                        data == o.data;
             }
@@ -509,6 +564,7 @@ private:
                     {ax[0], ax[1], ax[2]},
                     layer,
                     mask,
+                    group,
                     kind,
                     segHalf,
                     gscale,
@@ -584,17 +640,29 @@ private:
     using PairList = std::vector<std::pair<PairKey, PairState>>;
     // The vectors a step reuses so a step allocates nothing. They only grow: after a scene of thousands of bodies they
     // keep that capacity until the physics world is destroyed (docs/PERFORMANCE.md, "Physics on jobs").
+    struct JointState;
+    struct JointFix {  // b = kNoBody: the joint holds to the world
+        JointState* joint;
+        std::size_t a, b;
+    };
     struct StepScratch {
         std::vector<JointLink> jlinks;
         std::unordered_set<std::uint64_t> joinTargets;  // sync: bodies another entity's Joint3D is attached to
         UnionFind chains, islands;
         std::vector<int> chainSize, carrier;
+        std::vector<float> mostInvMass, leastInvMass;  // of each jointed group, by its root
         std::vector<char> inJoint, charCarried, inScope, loaded, isMover, isSpecial, supported, hold, ready;
         std::vector<std::size_t> carriable, riders, toiBodies, movers, special, groupOf, root;
+        std::vector<std::size_t> boneBodies;  // the bodies on bones that take a velocity in this step
         std::vector<Vec3> disp;  // all zero between uses (an island zeroes its members' entries when it is done)
         std::vector<float> reach, fastest, speeds;
         std::vector<int> size, restless;
         std::vector<RigidContact> rigid, held;
+        std::vector<RigidContact*> passContacts;  // iterate: what still has iterations left, in the lists' order
+        std::vector<JointState*> passJoints;
+        SolveGroups solveGroups;
+        std::vector<JointFix> fixes;  // the joints of a position pass, with their bodies
+        std::vector<char> capped;
         std::vector<std::uint64_t> playGroups;
         std::vector<std::vector<std::size_t>> groups;  // the islands of a sub-step (the first `groupCount` are in use)
         std::vector<std::vector<RigidHit>> hitParts;
@@ -646,7 +714,12 @@ private:
     static void refresh_frame(Body& b);
     static void turn_by(Body& b, Vec3 radians);  // rotate the orientation directly (position-level correction)
     static void integrate_orient(Body& b, float seconds);
-    static Vec3 inv_inertia_mul(const Body& b, Vec3 v);
+    // World inverse inertia times v: R * diag(invI) * R^T * v. Zero for bodies contacts cannot turn. Inline, as the two
+    // pushes below: the joint solver calls them for every row of every iteration, from three source files.
+    static Vec3 inv_inertia_mul(const Body& b, Vec3 v) {
+        if (!b.rotDyn) return {};
+        return frame_to_world(b.ax, world_to_frame(b.ax, v) * b.invI);
+    }
     static Vec3 point_velocity(const Body& b, Vec3 r);
     void solve_pair(Body& a, Body& b, const Contact& c, float h, float& impact, bool carried, bool positional);
     static bool build_rigid_contact(const Body& a, const Body& b, std::size_t ia, std::size_t ib, const Contact& c,
@@ -663,6 +736,9 @@ private:
     static void correct_position(std::vector<Body>& bodies, const RigidContact& rc);
     static void solve_manifold(std::vector<Body>& bodies, RigidContact& rc, int mode, float h, const Soft& soft,
                                const Soft& softStatic);
+    // The passes `from`..`iterations` of the pass lists, group by group on the job threads; false = not worth it (the
+    // caller goes on with its sweep).
+    bool solve_in_groups(int from, int iterations, int mode, float h, const Soft& soft, const Soft& softStatic);
     static Aabb3 tight_box(const Body& b) {
         Aabb3 box;
         aabb(b, box.lo, box.hi);
@@ -809,6 +885,47 @@ private:
     ImpactMap impacts_;
 
     // ---- joints (physics3d_joints.cpp)
+    // One axis of a sixDof joint as read from the component (angles in radians).
+    // Up to six rows of one joint solved together: each a direction of the anchors' relative velocity (`lin`) or of the
+    // relative turning (`ang`). factor_rows() makes and factors J W J^T; solve() gives the impulse per row.
+    struct Rows6 {
+        Vec3 lin[6]{}, ang[6]{};
+        float lu[6][6]{};
+        bool used[6]{};  // false: the rows before it already hold this one
+        int n = 0;
+        void add(Vec3 linear, Vec3 angular) {
+            if (n < 6) lin[n] = linear, ang[n] = angular, ++n;
+        }
+        void solve(const float* rhs, float* x) const;
+    };
+    // A motor, limit or spring row solved while the joint's block (Rows6) stays as it is: `lin` and `ang` are the
+    // impulse of one unit on the row together with what the block has to push back (`c` of each of its rows), and `k` the
+    // rate that unit gives. Solved against the bare row instead, a long lever arm made the row and the block undo each
+    // other sub-step after sub-step, ever harder.
+    struct HeldRow {
+        Vec3 lin, ang;
+        float c[6]{};
+        float k = 1.0f;
+    };
+    struct Dof {
+        JointMotion3D motion = JointMotion3D::Locked;
+        float lower = 0.0f, upper = 0.0f;
+        float speed = 0.0f, maxForce = 0.0f;            // motor; maxForce 0 = none
+        float hertz = 0.0f, ratio = 0.0f, rest = 0.0f;  // spring; hertz 0 = none
+        bool operator==(const Dof&) const = default;
+    };
+    // Its row in the current sub-step and its accumulated impulses.
+    struct DofRow {
+        Vec3 dir;            // world: the direction of the row (B's joint axis, or the angular Jacobian)
+        float value = 0.0f;  // position (m) or angle (rad)
+        float rate = 1.0f;   // what a unit of angle rate is along `dir` (twist: cos(swing / 2))
+        float k = 1.0f;
+        Soft soft{};
+    };
+    struct DofImpulse {
+        float lock = 0.0f, low = 0.0f, up = 0.0f, motor = 0.0f, spring = 0.0f;
+        float total() const { return lock + low + up + motor + spring; }
+    };
     struct JointState {
         Entity e, conn;
         std::uint64_t seqA = 0, seqB = 0;  // seqB 0 = the world
@@ -830,13 +947,67 @@ private:
         float damping = 0.0f;    // Joint3D.damping (1/s)
         float stallTime = 0.0f;  // seconds the motor has been unable to turn the joint
         bool live = false;       // solved this step (an awake dynamic body is involved)
-        float angle = 0.0f;      // radians, this body relative to the connected one about the axis
+        float angle = 0.0f;      // radians: the hinge angle, or the twist of a ball
+        // Ball limits (radians; pi = free) and the distance joint's length and spring, as read from the component.
+        float swing1 = kPi, swing2 = kPi, twistLower = -kPi, twistUpper = kPi;
+        float wantedLength = 0.0f, hertz = 0.0f, ratio = 0.0f;
+        bool spring = false;
+        Vec3 sigSwingAxis;
+        // The reference pose: A's rotation in B's frame, a distance joint's rest length, and Joint3D.reference as the
+        // state holds it (`record`) and as the component was last seen holding it (`seenRecord`, `seenBody`).
+        Quat rest;
+        float restLength = 0.0f;
+        float slideScale = 1.0f, lengthScale = 1.0f;  // what the owner's scale does to a slide and to a length
+        std::vector<float> record;
+        ArrayF32 seenRecord;
+        Entity seenBody;
+        bool built = false;
+        bool stepped = false;      // solved since it was built: its anchors are the ones being simulated
+        float translation = 0.0f;  // slider position / distance length (m)
+        Vec3 swingB;               // ball: the elliptical cone's first direction, in B's frame
+        float swingImp = 0.0f, twistLowImp = 0.0f, twistUpImp = 0.0f, rodImp = 0.0f, springImp = 0.0f;
         // Per sub-step cache (prepare_joints).
         Vec3 rA, rB, pBias, kinv[3], aw, t1, t2, fixBias;
-        float k1 = 1.0f, k2 = 1.0f, kAxis = 1.0f;
+        float kAxis = 1.0f;
+        Vec3 n, s;  // slider / distance: the row's direction and B's lever arm
+        float kLin = 1.0f, lengthError = 0.0f;
+        Soft soft{};
+        Vec3 swingJ, twistU;
+        float swingGap = 0.0f, swingK = 1.0f, twistCos = 1.0f, twistK = 1.0f;
+        bool swingOn = false, twistOn = false;
         bool hasB = false;
-        std::string problem;  // why the joint is inactive ("" = none)
+        std::string problem;  // why the joint is inactive or what in it cannot work ("" = none)
         std::uint64_t seen = 0;
+        // sixDof: its three translations and three rotations, its axes in this body's frame and in the reference pose
+        // in B's frame, what the owner's scale does to each translation, and where each one is.
+        std::array<Dof, 6> dof{};
+        std::array<DofRow, 6> row{};
+        std::array<DofImpulse, 6> dofImp{};
+        Vec3 frame[3], refAxis[3];
+        Vec3 slide{1.0f, 1.0f, 1.0f}, position;
+        bool speedDriven = false;  // a speed motor of an axis is driving
+        // The orientation motor (ball, sixDof).
+        Quat target, wokeTarget;
+        float motorHertz = 0.0f, motorRatio = 0.0f;
+        bool driveOn = false;
+        Vec3 driveImp, driveError, driveKinv[3];
+        Soft driveSoft{};
+        float restTime = 0.0f;   // seconds the orientation motor has been where it can get
+        float restError = 0.0f;  // how far from its target it was when that time began
+        // sixDof: the joint axis `angle` is the twist about (Z, or the one of X and Y it turns about alone)
+        int twistAxis = 2;
+        // Breaking and the reaction: the impulses of a step, summed over its sub-steps (on A).
+        float breakForce = 0.0f, breakTorque = 0.0f;
+        bool broken = false;                            // Joint3D.broken when last seen
+        Rows6 lock;                                     // the rows held exactly (hinge, slider, fixed, sixDof locks)
+        HeldRow axisRow;                                // hinge, slider, distance: the motor and limit row
+        HeldRow held[6];                                // sixDof: the rows of the axes that are not locked
+        int lockAxis[6]{};                              // the axis (0..5) of each of its rows
+        Vec3 corrP{}, corrL{}, carriedP{}, carriedL{};  // the correction part of the impulse, now and a step ago
+        bool fresh = false;                             // built and not measured yet
+        bool measured = false;                          // solved in this step
+        float settling = 0.0f;                          // seconds of simulation left in which it does not break
+        Vec3 sumP, sumL, dampImp;
     };
     std::map<std::uint64_t, JointState> joints_;  // by owner entity bits (lookup only: never iterate it to solve)
     // "No body" in the body-index links of a step's joints and islands: the joint holds to the world.
@@ -844,12 +1015,64 @@ private:
     std::vector<JointState*> jointOrder_;  // solve order: by owner body seq, rebuilt by sync_joints
     void sync_joints(World& world, std::uint64_t stamp, const std::vector<Entity>& ents);
     void correct_joints(float h);  // position pass: move/turn the bodies so the joint anchors meet (no velocity added)
-    bool prepare_joints(float h);  // false when no joint is active
-    void solve_joints(float h, int iteration);
+    static void correct_joint(JointState& j, Body& A, Body* B, float h);  // one joint of one of its passes
+    bool prepare_joints(float h);                                         // false when no joint is active
+    void solve_joints(float h, int iteration);                            // one pass over sc_.passJoints
+    void solve_joint(JointState& j, int iteration, float h);
     void finish_joints(World& world, float dt);
+    static void drop_impulses(JointState& j);
     static void build_joint(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
-    static void push_at(Body& b, Vec3 r, Vec3 impulse);  // impulse at offset r from the centre
-    static void push_ang(Body& b, Vec3 L);               // pure angular impulse
+    static void apply_reference(JointState& j, const Body& a, const Body* b, const Joint3D& jt);
+    static void write_record(JointState& j, const Joint3D& jt);
+    // A ball's swing cone and twist rows at one pose (a row that is off keeps zeros).
+    struct BallRows {
+        float angle = 0.0f;
+        bool swingOn = false, twistOn = false;
+        Vec3 swingJ, twistU;
+        float swingGap = 0.0f, swingK = 1.0f, twistCos = 1.0f, twistK = 1.0f;
+    };
+    static BallRows ball_rows(const JointState& j, Vec3 axis, const Body& A, const Body* B);
+    static void prepare_ball(JointState& j, const Body& A, const Body* B);
+    // physics3d_sixdof.cpp: the sixDof joint, the orientation motor, the reaction of a step and breaking.
+    static void read_sixdof(JointState& j, const Joint3D& jt);
+    static void build_sixdof_frame(JointState& j, const Joint3D& jt);
+    static void prepare_sixdof(JointState& j, const Body& A, const Body* B, float h);
+    static void sixdof_angles(JointState& j, const Body& A, const Vec3* RB, DofRow* turns);
+    static void warm_sixdof(JointState& j, Body& A, Body* B);
+    void solve_sixdof(JointState& j, Body& A, Body* B, float h);
+    static void prepare_drive(JointState& j, const Body& A, const Body* B, float h);
+    static void solve_drive(JointState& j, Body& A, Body* B, float h);
+    static void factor_rows(Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB);
+    static HeldRow hold_row(const Rows6& rows, const Body& A, const Body* B, Vec3 leverA, Vec3 leverB, Vec3 lin,
+                            Vec3 ang);
+    // Applies `impulse` to a held row and writes what the block pushed back into the joint's accumulated impulses.
+    static void push_held(JointState& j, Body& A, Body* B, Vec3 leverB, const HeldRow& row, float impulse);
+    void carried_from_velocity(JointState& j, const Body& A, const Body* B);
+    static void correction_impulse(const JointState& j, const Body& A, const Body* B, float h, Vec3& P, Vec3& L);
+    void bound_joint_speeds();
+    void measure_joints(float h, bool first, bool last);  // adds the ended sub-step's impulses to the step's reaction
+    void finish_reaction(World& world, JointState& j, Joint3D& jt, float dt);
+    static Vec3 joint_velocity(const JointState& j, const Body& A, const Body* B);
+    static void push_pair(const JointState& j, Body& A, Body* B, Vec3 impulse);
+    void solve_slider(JointState& j, Body& A, Body* B, float h);
+    static void solve_block(const JointState& j, Body& A, Body* B, Vec3 leverB, const float* target, float* x);
+    static void lock_errors(JointState& j, const Body& A, const Body* B, Rows6& rows, float* off);
+    static void correct_locked(const JointState& j, Body& A, Body* B, Vec3 rA, Vec3 rB, Vec3 move, const Rows6& turns,
+                               const float* off, float h);
+    // lower <= value <= upper along n: a slider's position, a distance joint's length, a translation of a sixDof.
+    void solve_length_limits(JointState& j, Body& A, Body* B, float h, Vec3 n, const HeldRow& row, float value,
+                             float lower, float upper, float& lowImp, float& upImp);
+    void solve_distance(JointState& j, Body& A, Body* B, float h);
+    // Only a dynamic body takes an impulse: nothing of a static or kinematic one would change, and the groups that share
+    // it are solved on several threads (SolveGroups), so it is not even written.
+    static void push_at(Body& b, Vec3 r, Vec3 impulse) {  // impulse at offset r from the centre
+        if (b.type != BodyType::Dynamic) return;
+        b.vel += impulse * b.invMass;
+        b.angVel += inv_inertia_mul(b, cross(r, impulse)) * kRadToDeg;
+    }
+    static void push_ang(Body& b, Vec3 L) {  // pure angular impulse
+        if (b.type == BodyType::Dynamic) b.angVel += inv_inertia_mul(b, L) * kRadToDeg;
+    }
 
     // ---- shapes of meshes, shared by every collider of the same mesh
     std::map<std::string, std::shared_ptr<ShapeData>> shapes_;
@@ -911,6 +1134,7 @@ private:
                b.type == BodyType::Static && !b.navWalkable;
     }
     float lastDt_ = 1.0f / 60.0f;  // the last step's dt (character pushes turn a move into a speed)
+    bool skipped_ = false;         // skip_step() since the last step: the last poses of the bone bodies are too old
     CharacterMoveResult move_character_body(World& world, Body& b, Vec3 delta);
 };
 
