@@ -141,6 +141,8 @@ struct ExportOptions {
                          // windows: "msix" also writes <out>/<slug>-windows.msix, the Microsoft Store package, next to
                          // the folder (any host; export.windows.format in factoria.json); "folder" is the default.
                          // The other platforms have one format and ignore it
+    std::string headset;  // android: the headset the APK is made for ("" = export.android.headset of factoria.json;
+                          // "none", "quest", "pico" or "androidxr", fa::android_headsets()). Ignored elsewhere
     std::uint32_t scriptCheckMaxAgeMs =
         0;  // plan_export only: reuse, for this many milliseconds, the last result of the check that the scripts call only
     // commands the player has (the playable row walks the shipped files and stats them, and reads the scenes and
@@ -231,6 +233,7 @@ struct ExportReport {
     std::string mode;       // android/ios: "prebuilt" or "source" (see above); web: where the player came from;
                             // empty for desktop exports
     std::string format;     // the format that was exported (see ExportOptions::format); empty when none
+    std::string headset;    // android: the headset the app was made for ("" = phones and tablets; not in the JSON)
     std::string artifact;   // absolute path of the file that was built: <outputDir>/<slug>[-debug].apk or
                             // .aab of an Android export (release builds have no "-debug"), or the
                             // <outputDir>/<slug>-x86_64.AppImage of a linux one, or the <out>/<slug>-windows.msix
@@ -300,6 +303,7 @@ struct ExportPlan {
     std::string mode;       // android/ios: "prebuilt" or "source"; web: where the player comes from ("explicit",
                             // "package", "installed" or "build"); empty for desktop exports
     std::string format;     // the format the export would produce (see ExportOptions::format); empty when none
+    std::string headset;    // android: the headset (see ExportReport::headset)
     std::string
         artifact;  // absolute path of the file the export would build (.apk / .aab / .AppImage / .msix / the web export's .zip); else empty
     AndroidToolchain toolchain;  // android apk/aab: the JDK and SDK the build would use, and where each was found

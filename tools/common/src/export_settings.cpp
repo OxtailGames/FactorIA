@@ -73,6 +73,11 @@ int android_version_code_from(const std::string& v) {
     return int(code < 1 ? 1 : code);
 }
 
+const std::vector<std::string>& android_headsets() {
+    static const std::vector<std::string> list = {"none", "quest", "pico", "androidxr"};
+    return list;
+}
+
 int ProjectExportSettings::android_version_code() const {
     return android.versionCode > 0 ? android.versionCode : android_version_code_from(projectVersion);
 }
@@ -1005,9 +1010,17 @@ struct Reader : tooling_detail::SettingsReader<ExportSettingsParse> {
                 return std::string();
             });
         take_vulkan_player(o, base, s.vulkanPlayer);
+        std::string headset;
+        if (take_string(o, base, "headset", headset, "Use \"none\", \"quest\", \"pico\" or \"androidxr\".")) {
+            const std::vector<std::string>& allowed = android_headsets();
+            if (std::find(allowed.begin(), allowed.end(), headset) == allowed.end())
+                error(base + "/headset", "unknown headset '" + headset + "'", did_you_mean(headset, allowed));
+            else
+                s.headset = headset == "none" ? std::string() : headset;
+        }
         unknown_keys(o, base,
                      names_of({"icon", "format", "adaptiveIcon", "versionCode", "minSdk", "targetSdk", "permissions",
-                               "signing", "signingCerts", "vulkanPlayer"}));
+                               "signing", "signingCerts", "vulkanPlayer", "headset"}));
     }
 
     void ios(const Json& o, const std::string& base, IosExportSettings& s) {
@@ -1655,6 +1668,7 @@ Result<void> save_export_settings(const std::string& projectDir, const ProjectEx
         sync_field(o, "targetSdk", b.targetSdk, n.targetSdk, d.targetSdk);
         sync_field(o, "permissions", b.permissions, n.permissions, d.permissions);
         sync_field(o, "signingCerts", b.signingCerts, n.signingCerts, d.signingCerts);
+        sync_field(o, "headset", b.headset, n.headset, d.headset);
         if (!(b.signing == n.signing)) {
             Json& s = object_at(o, "signing");
             sync_field(s, "keystore", b.signing.keystore, n.signing.keystore, d.signing.keystore);

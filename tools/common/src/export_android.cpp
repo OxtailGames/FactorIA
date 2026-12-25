@@ -242,13 +242,25 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
     a.release = o.release;
     a.live = o.live;
 
+    // ---- headset ----
+    a.headset = o.headset.empty() ? s.headset : lower(o.headset);
+    if (a.headset == "none") a.headset.clear();
+    if (!a.headset.empty() &&
+        std::find(android_headsets().begin(), android_headsets().end(), a.headset) == android_headsets().end())
+        return err("export: unknown headset '" + o.headset + "'", did_you_mean(a.headset, android_headsets()));
+    const HeadsetSdk sdk = headset_sdk(a.headset, s);
+    a.minSdk = sdk.minSdk;
+    a.targetSdk = sdk.targetSdk;
+    a.compileSdk = std::max(s.targetSdk, sdk.targetSdk);
+
     // ---- format ----
     a.format = o.format.empty() ? s.format : lower(o.format);
     if (!is_export_format(a.format))
         return err("export: unknown Android format '" + (o.format.empty() ? s.format : o.format) + "'",
                    did_you_mean(a.format, export_formats()));
     if (a.format != "gradle") {
-        const std::string name = slug_of(p) + (o.release ? "" : "-debug") + (a.format == "aab" ? ".aab" : ".apk");
+        const std::string name = slug_of(p) + (a.headset.empty() ? "" : "-" + a.headset) + (o.release ? "" : "-debug") +
+                                 (a.format == "aab" ? ".aab" : ".apk");
         a.artifact = outRoot / name;
     }
 
@@ -309,6 +321,8 @@ Result<AndroidPlan> plan_android(const ExportOptions& o, const Project& p, const
     if (o.release)
         for (const AdsIssue& i : check_ads(generic(p.dir), "android"))
             warnings.push_back("factoria.json#" + i.pointer + ": " + i.message + ". " + i.hint);
+
+    if (!a.headset.empty()) check_headset(a, p, warnings);
 
     // ---- release signing ----
     if (!s.signing.keystore.empty() && !s.signing.alias.empty()) {
@@ -414,7 +428,7 @@ namespace {
 // The GL player's activity of an export with the Vulkan variant (platforms/android/.../factoria/engine/GlActivity.java).
 // Its own process: sokol_app ends the process when its activity is destroyed (exit(0) in onDestroy), and the Vulkan
 // launcher that hands over finishes itself. Not exported and without a launcher entry: only the Vulkan player starts it.
-std::string gl_activity_xml(const std::string& orient) {
+std::string gl_activity_xml(const std::string& orient, const std::string& attributes) {
     return "\n        <!-- The GL player: the Vulkan launcher above hands over to it where Vulkan cannot start (no "
            "driver, no\n"
            "             device), with the reason in the extras (gpu.fallbackFrom in its startup report). -->\n"
@@ -431,7 +445,9 @@ std::string gl_activity_xml(const std::string& orient) {
            "density\"\n"
            "            android:stateNotNeeded=\"true\"\n"
            "            android:launchMode=\"singleTask\"\n"
-           "            android:theme=\"@android:style/Theme.Black.NoTitleBar.Fullscreen\">\n"
+           "            android:theme=\"@android:style/Theme.Black.NoTitleBar.Fullscreen\"" +
+           attributes +
+           ">\n"
            "            <meta-data android:name=\"android.app.lib_name\" android:value=\"factoria_player\" />\n"
            "        </activity>";
 }
@@ -442,29 +458,37 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                             const stdfs::path& outRoot, const std::vector<std::string>& files,
                             ExportProtection& protection, ExportReport& report) {
     const AndroidExportSettings& s = p.settings.android;
-    const std::string orient = p.orientation == "portrait" ? "sensorPortrait"
-                               : p.orientation == "any"    ? "fullSensor"
-                                                           : "sensorLandscape";
+    // A headset's screen is landscape whatever the game's orientation on a phone.
+    const std::string orient = !a.headset.empty()          ? "landscape"
+                               : p.orientation == "portrait" ? "sensorPortrait"
+                               : p.orientation == "any"      ? "fullSensor"
+                                                             : "sensorLandscape";
     const int versionCode = s.versionCode > 0 ? s.versionCode : android_version_code_from(p.version);
 
     std::vector<std::string> permissions;
     for (const std::string& perm : s.permissions)
         if (perm != "android.permission.VIBRATE")  // the manifest template always has it (input.vibrate)
             permissions.push_back("<uses-permission android:name=\"" + xml_escape(perm) + "\" />");
+    bool eyeGaze = false;
+    if (!a.headset.empty()) {
+        const Json game = project_json(p);
+        eyeGaze = game.is_object() && game.value(Json::json_pointer("/xr/eyeGaze"), Json()) == Json(true);
+    }
+    const HeadsetManifest headset = headset_manifest(a.headset, eyeGaze);
+    for (const std::string& perm : headset.permissions)
+        if (std::find(s.permissions.begin(), s.permissions.end(), perm) == s.permissions.end())
+            permissions.push_back("<uses-permission android:name=\"" + perm + "\" />");
     // A game that declares network hosts (factoria.json "network", http.fetch) needs INTERNET; without them the app asks for nothing.
     // A live export needs it too: its sockets reach the computer, over USB as well (adb reverse).
     const std::string internet = "android.permission.INTERNET";
-    Json projectJson;
-    {
-        std::ifstream projectFile(os_path(p.dir / "factoria.json"), std::ios::binary);
-        projectJson = Json::parse(projectFile, nullptr, false);
-    }
+    const Json projectJson = project_json(p);
     if (std::find(s.permissions.begin(), s.permissions.end(), internet) == s.permissions.end()) {
         const NetworkParse network = parse_network(
             projectJson.is_object() && projectJson.contains(kNetworkKey) ? projectJson[kNetworkKey] : Json());
         if (a.live || (network.ok() && !network.policy.hosts.empty()))
             permissions.push_back("<uses-permission android:name=\"" + internet + "\" />");
     }
+    permissions.insert(permissions.end(), headset.features.begin(), headset.features.end());
     std::string signingProperties;
     if (!a.keystore.empty())
         signingProperties = "# Release signing (export.android.signing in factoria.json). The passwords are NOT stored "
@@ -557,7 +581,13 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         {"VERSION_CODE", std::to_string(versionCode)},
         {"SCREEN_ORIENTATION", orient},
         {"LAUNCHER_LIB", playerLibs.launcher},
-        {"GL_ACTIVITY", vulkan ? gl_activity_xml(orient) : std::string()},
+        {"GL_ACTIVITY", vulkan ? gl_activity_xml(orient, headset.activityAttributes) : std::string()},
+        {"MANIFEST_ATTRS", headset.manifestAttributes},
+        {"HEADSET_QUERIES", headset.queries},
+        {"HEADSET_APPLICATION", headset.application},
+        {"ACTIVITY_ATTRS", headset.activityAttributes},
+        {"LAUNCH_CATEGORIES", headset.launchCategories},
+        {"ABI_FILTERS", a.headset == "quest" || a.headset == "pico" ? "'arm64-v8a'" : "'arm64-v8a', 'x86_64'"},
         // Source mode: the libraries CMake builds; a GL-only export does not configure the variant at all.
         {"CMAKE_TARGETS", a.live   ? "'factoria_player_dev'"
                           : vulkan ? "'factoria_player', 'factoria_player_vulkan'"
@@ -565,8 +595,9 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         {"CMAKE_PLAYER_VULKAN", vulkan ? "ON" : "OFF"},
         {"ENGINE_ROOT", setup.prebuilt ? std::string() : generic(setup.engine)},
         {"CMAKE_VERSION", a.cmakeVersion},
-        {"MIN_SDK", std::to_string(s.minSdk)},
-        {"TARGET_SDK", std::to_string(s.targetSdk)},  // compileSdk = targetSdk
+        {"MIN_SDK", std::to_string(a.minSdk)},
+        {"TARGET_SDK", std::to_string(a.targetSdk)},
+        {"COMPILE_SDK", std::to_string(a.compileSdk)},  // = targetSdk, unless a headset's shop asks for a lower target
         {"APP_ICON_ATTRS",
          a.hasIcon
              ? "\n        android:icon=\"@mipmap/ic_launcher\"\n        android:roundIcon=\"@mipmap/ic_launcher_round\""
@@ -621,7 +652,9 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
     std::error_code ec;
     bool signatureRemoved = false;  // unused on Android: Gradle signs the APK after this
     if (setup.prebuilt)
-        for (const char* abi : kAndroidAbis)
+        for (const char* abi : kAndroidAbis) {
+            // The headsets of Meta and Pico have 64-bit ARM processors only.
+            if ((a.headset == "quest" || a.headset == "pico") && std::string_view(abi) != "arm64-v8a") continue;
             for (const std::string& lib : playerLibs.libs) {
                 const stdfs::path to = outRoot / "app" / "src" / "main" / "jniLibs" / abi / lib;
                 stdfs::create_directories(os_path(to.parent_path()), ec);
@@ -634,6 +667,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
                 if (protection.active())
                     if (auto r = protect_player_file(protection, to, "android", signatureRemoved); !r.ok()) return r;
             }
+        }
     stdfs::path assets = outRoot / "app" / "src" / "main" / "assets";
     if (protection.active()) {
         // One game.pak, stored uncompressed in the APK (noCompress "pak" in app/build.gradle): the player maps it from the
@@ -660,6 +694,7 @@ Result<void> export_android(const Project& p, const MobileSetup& setup, const An
         if (auto r = write_text(assets / "assets_index.txt", index); !r.ok()) return r;
     }
     report.format = a.format;
+    report.headset = a.headset;
     return {};
 }
 
@@ -909,14 +944,27 @@ Result<void> build_android(const ExportOptions& o, const Project& p, const Mobil
                                   "uploaded: sign it with apksigner, or set "
                                   "export.android.signing in factoria.json");
     report.artifact = generic(a.artifact);
+    if (a.headset == "quest") {
+        // Meta's store takes an APK of less than 1 GB.
+        constexpr std::uintmax_t kLimit = 1000u * 1000u * 1000u;
+        const std::uintmax_t size = stdfs::file_size(a.artifact, ec);
+        if (!ec && size > kLimit)
+            report.warnings.push_back("The APK has " + std::to_string(size / 1000000u) +
+                                      " MB and Meta's store takes less than 1 GB: ship less, or compress the textures "
+                                      "and the audio (export.textures, export.audio).");
+    }
 
     const std::string artifact = quote_path(generic(a.artifact));
     const std::string adb = adb_command(a);
     if (a.format == "apk") {
-        steps.push_back("Install the app on a phone (USB debugging on) or a running emulator: " + adb + " install -r " +
-                        artifact);
-        steps.push_back("Start it from the launcher; the log is " + adb + " logcat -s factoria");
-        if (o.release)
+        steps.push_back((a.headset.empty()
+                             ? "Install the app on a phone (USB debugging on) or a running emulator: "
+                             : "Install the app on the headset (developer mode on, docs/XR.md, \"Android headsets\"): ") +
+                        adb + " install -r " + artifact);
+        steps.push_back(std::string(a.headset.empty() ? "Start it from the launcher; the log is "
+                                                      : "Start it from the headset's app library; the log is ") +
+                        adb + " logcat -s factoria");
+        if (o.release && a.headset.empty())
             steps.push_back("Google Play takes an Android App Bundle, not an APK: factoria export --platform android "
                             "--format aab --release");
     } else {

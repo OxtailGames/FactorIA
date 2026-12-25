@@ -37,6 +37,7 @@ struct SettingsChoice {
     const char* note;   // one line about it (the combo's tooltip)
 };
 const std::vector<SettingsChoice>& android_formats();        // apk, aab, gradle
+const std::vector<SettingsChoice>& android_headsets_choices();  // "" (phones), quest, pico, androidxr
 const std::vector<SettingsChoice>& windows_formats();        // folder, msix
 const std::vector<SettingsChoice>& mac_game_categories();    // public.app-category.games and the *-games ones
 const std::vector<SettingsChoice>& linux_game_categories();  // the freedesktop Game categories, for "Add"

@@ -103,8 +103,16 @@ struct AndroidExportSettings {
     // Ship the Vulkan variant (libfactoria_player_vulkan.so, the launcher activity) with the GL player as its fallback;
     // false = only the GL player (docs/EXPORTING.md, "Android").
     bool vulkanPlayer = true;
+    // The headset the APK is made for: "" (phones and tablets, the default), "quest", "pico" or "androidxr". A headset
+    // build has the manifest and, for "quest", the SDK levels that headset's shop asks for (docs/EXPORTING.md,
+    // "Android headsets").
+    std::string headset;
     bool operator==(const AndroidExportSettings&) const = default;
 };
+
+// The values of export.android.headset and of `factoria export --headset`: "none" (phones and tablets), "quest", "pico"
+// and "androidxr".
+const std::vector<std::string>& android_headsets();
 
 // One required-reason API category of the privacy manifest (PrivacyInfo.xcprivacy) with the reason codes the app gives for
 // it, e.g. {"DiskSpace", {"E174.1"}} (the NSPrivacyAccessedAPICategory prefix is left out).

@@ -1511,6 +1511,7 @@ Json ExportReport::to_json() const {
     j["outputDir"] = outputDir;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
+    if (!headset.empty()) j["headset"] = headset;
     if (!artifact.empty()) j["artifact"] = artifact;
     if (!platform.empty()) j["platform"] = platform;
     if (playable.is_object() && !playable.empty()) j["playable"] = playable;
@@ -1606,6 +1607,7 @@ Json ExportPlan::to_json() const {
     if (!appId.empty()) j["appId"] = appId;
     if (!mode.empty()) j["mode"] = mode;
     if (!format.empty()) j["format"] = format;
+    if (!headset.empty()) j["headset"] = headset;
     if (!artifact.empty()) j["artifact"] = artifact;
     if (!toolchain.jdk.empty() || !toolchain.sdk.empty())
         j["toolchain"] = Json::object({{"jdk", toolchain.jdk},
@@ -1676,6 +1678,7 @@ static ExportPlan export_plan_of(const ExportOptions& requested, const Plan& pla
     }
     if (plan.platform == "android") {
         out.format = plan.android.format;
+        out.headset = plan.android.headset;
         out.artifact = generic(plan.android.artifact);
         if (plan.android.format != "gradle") out.toolchain = plan.android.toolchain;
         out.toolchain.problems.clear();
@@ -2026,6 +2029,7 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
       "properties":{
         "platform":{"type":"string","description":"linux, windows, macos, android, ios, web or playable (aliases win, mac, osx, html5, playable-ad, ad also work). playable: a playable ad for an ad network: ONE html page (a zip with index.html for network google or tiktok) with the game inside and the ad wrapper around it (MRAID start and pause, the network's Install call, end card, Install button, hint hand; docs/exporting/EXPORTING_PLAYABLE.md); built like web with singleFile (a threaded player is refused, the size limit is singleFileMaxMb). Its options: network, storeUrl, iosUrl, androidUrl, endCard, maxSeconds, hintHand, hintPosition, installButton. web: a folder with index.html, the web player and game.pak, plus <slug>-web.zip next to it for itch.io. Default: the machine running factoria."},
         "out":{"type":"string","x-fa-path":"write","description":"Parent folder of the export, relative to the project folder and inside it (an absolute path only from the command line). Default: build/export."},
+        "headset":{"type":"string","enum":["none","quest","pico","androidxr"],"description":"Android: the headset the app is made for (export.android.headset when absent; none = phones and tablets): its manifest, processors, SDK levels and shop checks (docs/EXPORTING.md, Android headsets). Other platforms ignore it."},
         "format":{"type":"string","enum":["apk","aab","gradle","appimage","msix","folder"],"description":"Windows: msix also writes <slug>-windows.msix next to the export folder, the Microsoft Store package (any host; identity in export.windows.msix); folder (the default unless export.windows.format says otherwise) writes only the folder. Android: apk (an installable app, the default unless export.android.format says otherwise), aab (the Google Play bundle) or gradle (only the Gradle project, nothing is built and no JDK or SDK is needed); apk and aab run Gradle and need a JDK 17+ and the Android SDK. Linux: appimage also builds <slug>-x86_64.AppImage, the whole game as one file (needs Linux x86_64 or WSL, and `setup.install` component appimage once). Other platforms ignore it."},
         "release":{"type":"boolean","description":"Android: build the release APK/AAB (signed with export.android.signing and the keystore passwords from FACTORIA_ANDROID_KEYSTORE_PASSWORD / FACTORIA_ANDROID_KEY_PASSWORD or ~/.factoria/export.json; without a keystore it is an error, see allowDebugKey). Desktop (linux, windows, macos): the game ships as ONE archive, game.pak, instead of the game/ folder, with the scripts compiled to bytecode unless export.scriptBytecode is false in factoria.json. iOS: only changes the build commands of the iOS script.","default":false},
         "live":{"type":"boolean","description":"android and ios only, never with release: export the development app, the player with the live link to this computer (project.live), so changed scripts, scenes and assets arrive in the running game (docs/LIVE_EDITS.md). Same app id as the normal debug export; Android draws with OpenGL and gets the INTERNET permission, iOS gets NSLocalNetworkUsageDescription. devices.deploy does the export, installs it and pairs it in one call.","default":false},
@@ -2064,6 +2068,11 @@ void register_export_commands(CommandRegistry& registry, const std::string& proj
             if (!dir) throw CommandError("invalid_argument", dir.error().message, dir.error().hint);
             o.outDir = dir->string();
         }
+        o.headset = tooling_detail::arg_string(args, "headset", false);
+        if (!o.headset.empty() &&
+            std::find(android_headsets().begin(), android_headsets().end(), o.headset) == android_headsets().end())
+            throw CommandError("invalid_argument", "Unknown headset '" + o.headset + "'.",
+                               did_you_mean(o.headset, android_headsets()));
         o.format = tooling_detail::arg_string(args, "format", false);
         if (!o.format.empty() &&
             std::find(all_export_formats().begin(), all_export_formats().end(), o.format) == all_export_formats().end())
