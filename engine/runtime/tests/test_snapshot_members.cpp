@@ -122,7 +122,7 @@ TEST_CASE("snapshot members: everything the engine keeps between steps is accoun
          {"left: of the scene that was loaded, and a restore stays in its scene", "sceneFromJson"},
          {"left: the ring and the named snapshots themselves, and the switches that are on only while a step is played "
           "again or while a step of a match runs",
-          "rewind resimulating inMatchStep"},
+          "rewind resimulating"},
          {"left: the player's picture settings and what measures them",
           "heldScale playerScale dynRes injectedFrameMs injectedGpuMs drawCount tickDrawCount dynSource "
           "gpuFrameScratch "
