@@ -175,10 +175,10 @@ the server does with `if (!net.isServer) return;`.
 | `game.on("netDisconnected", ({ reason }))` | a client | the session ended without `net.leave` |
 | `game.on("netReconnecting", ({ peer }))`, `netReconnected` | the server and that client | [When somebody drops](#when-somebody-drops) |
 | `game.on("netRoom", ({ code }))` | the server | its relay room has a code |
-| `game.on("netHost", ({ peer, wasLocal }))` | the new host and its clients | another player is the server now ([host migration](#host-migration)) |
+| `game.on("netHost", ({ peer, previous, wasLocal }))` | the new host and its clients | another player is the server now ([host migration](#host-migration)) |
 | method `onSpawnRemote()` | a client | a spawned copy appeared; after its `onStart`, when it has run |
 | method `onOwnerChanged(peer)` | server and clients | this entity's owner changed |
-| method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values) |
+| method `onReplicated(fields)` | a client | once a step, with the names of the script fields that changed (not their first values). Also a new host, once, at a [take-over](#host-migration) |
 
 The new values of replicated script fields are in place before that step's scripts run.
 
@@ -477,10 +477,15 @@ A lobby's owner decides where the members connect to. Join lobbies of people you
 `"lobby:ABC234"`, and you pass it on yourself. With Steam it is `"+connect_lobby <id>"`, and Steam's own dialog to
 invite friends opens too.
 
+Anybody can send the string of a relay invitation, so ask the player before joining. One that Steam brought was
+already accepted by the player, in Steam's own window.
+
 ```js
-game.on("netInvite", ({ invite, from }) => net.lobby.join({ invite }));   // ask the player first
+// confirmJoin is your own "Join?" dialog: it calls its second argument when the player says yes.
+const ask = ({ invite, from }) => confirmJoin(from, () => net.lobby.join({ invite }));
+game.on("netInvite", ask);
 const info = net.lobby.info();
-if (info.invite) net.lobby.join({ invite: info.invite.invite });          // one that arrived before anybody listened
+if (info.invite) ask(info.invite);      // one that arrived before anybody listened
 ```
 
 A game started with an invitation hears it as `netInvite` after it starts: the player reads `+connect_lobby <id>` (what
@@ -524,7 +529,7 @@ place when it leaves or dies, and the others follow it. Only in `replicate` mode
 
 ```js
 game.on("netReconnecting", () => hud.show("The host left..."));
-game.on("netHost", ({ peer, wasLocal }) => {      // peer: who is the server now
+game.on("netHost", ({ peer, previous, wasLocal }) => {   // peer: the server now; previous: the one that left
   hud.hide();
   if (wasLocal) restartTheRoundClock();           // this machine is the server: rebuild what is not replicated
 });
@@ -540,18 +545,28 @@ net.leave({ end: true });
 
 **Who.** The server keeps the list of who comes next: the lowest measured delay first, then the lowest number, at most
 8, and sends it to everybody when it changes. Nobody votes, so everybody who holds the same list agrees. On the list are
-players that joined and can be a server: not spectators, not browsers except through a relay, not somebody connected
-with `reconnectSeconds` 0. `net.info` shows it (`migration.heirs`).
+players that joined and can be a server: not spectators, not browsers except through a relay. `net.info` shows it
+(`migration.heirs`). With direct connections a player whose own network fails can take over alone while the others
+stay with the server: two games then run, and the lone one has nobody in `net.info().peers`.
 
 **What happens.** The first on the list becomes the server with the world it has: network ids, peer numbers, owners and
 teams stay, `net.localPeer` of the new host is the number it had, behaviours with `static runsOn = "server"` start
 there, and `net.isServer` turns true. The others show `netReconnecting` and join it as a reconnection: they load the
 server's scene again, keep their number and their entities, and get `netHost`. The place of each of them is kept for at
-least 30 s; the old host's entities follow `Networked.onOwnerLeft`. If the first cannot, the next one takes its turn.
+least 30 s; with `reconnectSeconds` 0 a player who drops at any other time still leaves at once. If the first cannot,
+the next one takes its turn.
 
-**What is lost.** What only the old server knew: state that is not in `Networked` components (your script variables:
-keep it in components, or rebuild it in `netHost`), reliable calls waiting for a player that was away, and, with
-`"known"`, what was outside the new host's interest. The new host stops predicting its own characters. A LAN
+**The host that left.** `netHost` carries its number in `previous` (0 for the first host). What it owned follows
+`Networked.onOwnerLeft`: `"despawn"` removes it, `"keep"` (the default) leaves it as the server's (owner 0). On a server
+that took over, nobody's hands are on the entities of owner 0: their input reads as nothing pressed, so the new host
+moves only the characters of its own number (`net.localPeer`). `this.isMine` is still true for them there, as they are
+the server's.
+
+**What is lost.** What only the old server knew: state that is not replicated (your script variables that are not in
+`Networked.fields`: keep them there, or rebuild them in `netHost`), reliable calls waiting for a player that was away,
+and, with `"known"`, what was outside the new host's interest. Replicated script fields keep their values: a behaviour
+that starts on the new server runs `onStart`, then gets the last replicated values again, and `onReplicated` names those
+`onStart` had changed. The new host stops predicting its own characters. A LAN
 advertisement is not carried over.
 
 **The way to it.** Through a [relay](NETWORKING_REALTIME.md#a-relay) the room and its code stay: the relay gives

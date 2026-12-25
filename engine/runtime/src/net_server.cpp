@@ -99,7 +99,7 @@ void release_ownership(State& s, std::uint32_t id) {
         n->owner = 0;
         if (n->onOwnerLeft == NetOwnerLeft::Despawn)
             s.world().destroy(e);
-        else
+        else if (id != 0)  // 0: the host that was peer 0 left, and the entity stays the server's
             s.emit({NetEvent::Type::Owner, 0, e, n->netId, {}});
     }
 }

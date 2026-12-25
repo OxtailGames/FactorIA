@@ -3367,8 +3367,8 @@
         "doc": "Multiplayer: the peer that lost its connection is back with the same number and has the world again. On a client the server's scene was loaded again, as for somebody who joins late, so this reaches the handlers registered by the reloaded scripts, and netJoined is not repeated there: do here too what netJoined sets up. On the server netJoined comes again for that peer, before this, only when the scene changed while it was away. Reliable calls made to it meanwhile arrive by now (at most 256 and 256 KB are kept)."
       },
       {
-       "sig": "on(event: \"netHost\", fn: (e: { readonly peer: number; readonly wasLocal: boolean }) => void): () => void",
-       "doc": "Multiplayer with host migration (network.migration): the host left and peer is the server now; wasLocal says it is this machine. On the new server it comes with its first step, after the runsOn \"server\" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected."
+       "sig": "on(event: \"netHost\", fn: (e: { readonly peer: number; readonly previous: number; readonly wasLocal: boolean }) => void): () => void",
+       "doc": "Multiplayer with host migration (network.migration): the host left and peer is the server now; previous is the peer number the host that left had, and wasLocal says the new one is this machine. What the host that left owned was released first, as for any player that leaves (Networked.onOwnerLeft); on the new server, input of the server's entities (owner 0) reads nothing. On the new server it comes with its first step, after the runsOn \"server\" behaviours have started: rebuild here what was not replicated. The others get it after netReconnected."
       },
       {
        "sig": "on(event: \"netSpawn\", fn: (e: { readonly entity: Entity; readonly owner: number }) => void): () => void",

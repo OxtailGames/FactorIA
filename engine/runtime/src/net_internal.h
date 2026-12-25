@@ -556,6 +556,7 @@ struct Replication::State {
     std::shared_ptr<const MigrationRoad> road;  // client: how to reach another server, or be one
     std::unique_ptr<Takeover> takeover;         // client: while it looks for the new one
     bool hostDue = false;                       // this machine is the server now: netHost after its first step
+    std::uint32_t leftHost = 0;                 // the peer number of the host that left, for netHost
     bool endForAll = false;                     // the server's leave ends the session: nobody follows
 
     std::uint64_t now() const { return clock ? clock() : clock_us(); }

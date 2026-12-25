@@ -550,7 +550,7 @@ void Replication::after_step() {
     s_->processing = true;
     s_->server->hits.record(s_->world(), s_->tick, s_->tick_rate());
     if (std::exchange(s_->hostDue, false))  // the first step as the server, after another one left
-        s_->emit({NetEvent::Type::Host, s_->server->self, kNullEntity, 0, {}});
+        s_->emit({NetEvent::Type::Host, s_->server->self, kNullEntity, 0, {}, {}, s_->leftHost});
     server_tick(*s_);
     s_->processing = false;
     if (s_->leaving) s_->teardown();
@@ -561,7 +561,12 @@ Input& Replication::input_for(Entity e, Input& local) {
     State& s = *s_;
     if (s.role == SessionRole::Off || (s.match && s.match->running())) return local;
     const Networked* n = networked_of(s.world(), e);
-    if (!n || n->owner <= 0) return local;
+    if (!n || n->owner < 0) return local;
+    if (n->owner == 0) {
+        // The server's. After a migration nobody's hands are on it: the new server's devices play its own number.
+        const bool tookOver = s.role == SessionRole::Server && s.server->self != 0;
+        return tookOver ? s.no_input(local) : local;
+    }
     if (s.role == SessionRole::Server) {
         if (n->owner == static_cast<std::int32_t>(s.server->self)) return local;
         const auto it = s.server->peers.find(static_cast<std::uint32_t>(n->owner));

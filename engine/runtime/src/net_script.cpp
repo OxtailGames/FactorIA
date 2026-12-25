@@ -52,8 +52,10 @@ void attach_scripts(Replication::State& s) {
                           {"id", here ? s.world().id_of(event.entity) : std::string()},
                           {"text", event.text},
                           {"data", event.data}}));
-        if (event.type == NetEvent::Type::Host)  // whether the server is this machine now
-            s.scriptEvents.back()["local"] = s.role == SessionRole::Server;
+        if (event.type == NetEvent::Type::Host) {
+            s.scriptEvents.back()["local"] = s.role == SessionRole::Server;  // whether the server is this machine now
+            s.scriptEvents.back()["previous"] = event.previous;
+        }
     });
 }
 

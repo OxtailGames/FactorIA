@@ -33,7 +33,7 @@ struct MigrateProject {
     MigrateProject() {
         dir = fs::make_temp_dir("fa_net_migrate").value();
         put("factoria.json", R"({"format": "factoria.project/1", "name": "Relevo", "id": "com.example.migrate",
-                                 "mainScene": "scenes/main.scene.json"})");
+                                 "mainScene": "scenes/main.scene.json", "input": {"actions": {"right": ["D"]}}})");
         put("scenes/main.scene.json", R"({"format": "factoria.scene/1", "entities": [
               {"id": "rules", "components": {"Script": {"path": "scripts/rules.js"}}},
               {"id": "train", "components": {"Transform": {}, "Script": {"path": "scripts/mover.js"},
@@ -45,7 +45,10 @@ import { Behaviour, game, net } from "factoria";
 export default class Rules extends Behaviour {
   onStart() {
     globalThis.heard = [];
-    game.on("netHost", ({ peer, wasLocal }) => heard.push("host " + peer + " " + wasLocal + " " + net.isServer));
+    globalThis.pings ??= [];  // a client that connects again loads the scene again
+    game.on("netHost", ({ peer, wasLocal, previous }) =>
+      heard.push("host " + peer + " " + wasLocal + " " + net.isServer + " " + previous));
+    net.on("ping", ({ n }) => pings.push(n));
   }
 }
 )JS");
@@ -59,6 +62,32 @@ export default class Mover extends Behaviour {
   }
 }
 )JS");
+        put("scripts/hero.js", R"JS(
+import { Behaviour, input } from "factoria";
+export default class Hero extends Behaviour {
+  static runsOn = "server";
+  onFixedUpdate(dt) { if (input.down("right")) this.entity.transform.position.x += 3 * dt; }
+}
+)JS");
+        put("scripts/tally.js", R"JS(
+import { Behaviour } from "factoria";
+export default class Tally extends Behaviour {
+  static runsOn = "server";
+  onStart() {
+    this.score = 0;
+    this.round = 1;
+    globalThis.restored = [];
+  }
+  onReplicated(fields) { (globalThis.restored ??= []).push(fields.join() + " " + this.score + " " + this.round); }
+}
+)JS");
+        put("prefabs/hero.prefab.json", R"({"format": "factoria.prefab/1", "entity": {"id": "hero", "components": {
+              "Transform": {}, "Script": {"path": "scripts/hero.js"}, "Networked": {"relevance": "always"}}}})");
+        put("prefabs/banner.prefab.json", R"({"format": "factoria.prefab/1", "entity": {"id": "banner", "components": {
+              "Transform": {}, "Networked": {"relevance": "always", "onOwnerLeft": "despawn"}}}})");
+        put("prefabs/tally.prefab.json", R"({"format": "factoria.prefab/1", "entity": {"id": "tally", "components": {
+              "Transform": {}, "Script": {"path": "scripts/tally.js"},
+              "Networked": {"relevance": "always", "fields": ["Script.score", "Script.round"]}}}})");
         put("prefabs/coin.prefab.json", R"({"format": "factoria.prefab/1", "entity": {"id": "coin", "components": {
               "Transform": {}, "Networked": {"relevance": "always"}}}})");
     }
@@ -213,8 +242,9 @@ struct Rig {
         node->engine.step(1);
         return *node;
     }
-    explicit Rig(int players = 3, Migration mode = Migration::Known) {
+    explicit Rig(int players = 3, Migration mode = Migration::Known, int reconnectSeconds = 20) {
         options.migration = mode;
+        options.reconnectSeconds = reconnectSeconds;
         start();
         order.push_back(nodes[0].get());
         for (int i = 0; i < players; ++i) connect();
@@ -316,11 +346,24 @@ struct Rig {
         std::vector<std::uint32_t> peers;
         for (Node* n : others) peers.push_back(n->peer);
         CHECK(successor.net->peers() == peers);  // nobody twice, nobody who is gone
-        CHECK_FALSE(successor.info().contains("away"));
+        CHECK_FALSE(successor.info().contains("reconnecting"));
     }
 };
 
 Json heirs_of(Node& node) { return node.info()["migration"]["heirs"]; }
+
+// An entity spawned by the server's script, given to `owner`; its net id.
+std::uint32_t spawn(Rig& rig, Node& server, const char* prefab, std::uint32_t owner) {
+    const std::string id =
+        server.eval(std::string("world.spawnPrefab('prefabs/") + prefab + ".prefab.json').id").get<std::string>();
+    const Entity e = server.engine.world().find_by_id(id);
+    REQUIRE(e != kNullEntity);
+    REQUIRE(server.net->set_owner(e, owner));
+    rig.step(5);
+    const std::uint32_t netId = server.engine.world().get<Networked>(e)->netId;
+    REQUIRE(netId != 0);
+    return netId;
+}
 
 }  // namespace
 
@@ -349,7 +392,7 @@ TEST_CASE("net migration: a host that leaves hands the session to the first heir
     const std::vector<Node*> others = {&rig.player(2), &rig.player(3)};
     rig.migrated(successor, others);
     CHECK(successor.net->local_peer() == 1);
-    CHECK(successor.heard() == "host 1 true true");
+    CHECK(successor.heard() == "host 1 true true 0");
     CHECK(successor.events == std::vector<std::string>{"host 1"});
     for (Node* n : others) {
         CHECK(n->net->local_peer() == n->peer);
@@ -547,4 +590,117 @@ TEST_CASE("net migration: over UDP the next host listens where the one that left
                !second.value("reconnecting", true);
     }));
     CHECK(call(*engines[2], "net.info", Json::object()).value("peer", 0) == 2);
+}
+
+TEST_CASE("net migration: the host that left takes its characters along, and nobody's hands are on what stays") {
+    Rig rig;
+    Node& server = rig.host();
+    const std::uint32_t captain = spawn(rig, server, "hero", 0);  // the host's own character
+    const std::uint32_t flag = spawn(rig, server, "banner", 0);
+    const std::uint32_t mate = spawn(rig, server, "hero", 1);
+    const std::uint32_t other = spawn(rig, server, "hero", 2);
+    rig.step(30);
+    rig.kill(server);
+    Node& successor = rig.player(1);
+    rig.migrated(successor, {&rig.player(2), &rig.player(3)});
+    CHECK(successor.heard() == "host 1 true true 0");
+    CHECK(rig.player(2).heard() == "host 1 false false 0");
+
+    successor.engine.input().set_action_override("right", true);
+    rig.step(60);
+    successor.engine.input().set_action_override("right", false);
+    rig.step(30);
+    for (Node* n : {&successor, &rig.player(2)}) {
+        INFO("peer ", n->peer);
+        const auto world = n->world();
+        CHECK(world.count(flag) == 0);  // onOwnerLeft "despawn"
+        REQUIRE(world.count(captain) == 1);
+        CHECK(world.at(captain).first == 0);  // "keep": the server's now
+        CHECK(world.at(captain).second == doctest::Approx(0));
+        CHECK(world.at(mate).second > 1);
+        CHECK(world.at(other).second == doctest::Approx(0));
+    }
+
+    // A later host has a number of its own: the same rule for what is of that number, not for the server's.
+    const std::uint32_t mine = spawn(rig, successor, "banner", 1);
+    const std::uint32_t theirs = spawn(rig, successor, "banner", 0);
+    rig.step(30);
+    rig.kill(successor);
+    Node& second = rig.player(2);
+    rig.migrated(second, {&rig.player(3)});
+    CHECK(second.heard() == "host 1 false false 0, host 2 true true 1");
+    const double held = second.world().at(mate).second;
+    second.engine.input().set_action_override("right", true);
+    rig.step(60);
+    for (Node* n : {&second, &rig.player(3)}) {
+        INFO("peer ", n->peer);
+        const auto world = n->world();
+        CHECK(world.count(mine) == 0);
+        CHECK(world.count(theirs) == 1);
+        CHECK(world.at(mate).first == 0);
+        CHECK(world.at(mate).second == doctest::Approx(held));
+        CHECK(world.at(captain).second == doctest::Approx(0));
+        CHECK(world.at(other).second > 1);
+    }
+}
+
+TEST_CASE("net migration: calls made by the new server arrive once, also across a lost connection") {
+    Rig rig(2);
+    Node& server = rig.host();
+    for (int n = 0; n < 5; ++n)  // the old server's numbering goes well past what the new one will have sent
+        server.eval("net.call('ping', { n: " + std::to_string(n) + " }, { to: 2 })");
+    rig.step(30);
+    rig.kill(server);
+    Node& successor = rig.player(1);
+    Node& other = rig.player(2);
+    rig.migrated(successor, {&other});
+    successor.eval("net.call('ping', { n: 8 }, { to: 2 })");
+    rig.step(30);
+    // The client's connection goes: what is sent now is lost on the way, and the client has to get it on coming back.
+    other.online = false;
+    for (const auto& cable : other.own) cable->cut = true;
+    successor.eval("net.call('ping', { n: 9 }, { to: 2 })");
+    rig.step(60);
+    other.online = true;
+    rig.migrated(successor, {&other});
+    CHECK(other.eval("pings.join()").get<std::string>() == "0,1,2,3,4,8,9");
+}
+
+TEST_CASE("net migration: with reconnectSeconds 0 the heirs have their secrets and a player who drops leaves at once") {
+    Rig rig(3, Migration::Known, 0);
+    Node& server = rig.host();
+    CHECK(heirs_of(server) == Json::array({1, 2, 3}));
+    rig.kill(rig.player(3));
+    rig.step(2);
+    CHECK(server.net->peers() == std::vector<std::uint32_t>{1, 2});
+    CHECK_FALSE(server.info().contains("reconnecting"));
+    CHECK(server.events == std::vector<std::string>{"left 3"});
+
+    rig.step(60);
+    rig.kill(server);
+    Node& successor = rig.player(1);
+    rig.migrated(successor, {&rig.player(2)});
+    rig.same(successor, {&rig.player(2)});
+    // The new server holds no places either.
+    rig.kill(rig.player(2));
+    rig.step(2);
+    CHECK(successor.net->peers().empty());
+    CHECK_FALSE(successor.info().contains("reconnecting"));
+}
+
+TEST_CASE("net migration: what onStart sets on the new server does not wipe the replicated fields") {
+    Rig rig(2);
+    Node& server = rig.host();
+    const std::string id = server.eval("world.spawnPrefab('prefabs/tally.prefab.json').id").get<std::string>();
+    rig.step(5);
+    server.eval("world.find('" + id + "').behaviour.score = 7");
+    rig.step(60);
+    rig.kill(server);
+    Node& successor = rig.player(1);
+    rig.migrated(successor, {&rig.player(2)});
+    // round is what onStart sets too, and was not changed.
+    CHECK(successor.eval("restored.join('; ')").get<std::string>() == "score 7 1");
+    CHECK(successor.eval("world.find('" + id + "').behaviour.score").get<int>() == 7);
+    rig.step(30);
+    CHECK(rig.player(2).eval("world.find('" + id + "').behaviour.score").get<int>() == 7);
 }

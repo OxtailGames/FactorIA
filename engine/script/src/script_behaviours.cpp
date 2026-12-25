@@ -70,6 +70,7 @@ void Impl::drop_all_behaviours() {
     for (auto& b : behaviours) b->dead = true;
     behaviours.clear();
     byEntity.clear();
+    restoreAfterStart.clear();
 }
 
 void Impl::on_entity_destroyed(Entity e) {
@@ -183,6 +184,32 @@ void Impl::start_behaviour(Behaviour& b) {
     b.started = true;
     std::string id = host->world().alive(b.entity) ? host->world().id_of(b.entity) : std::string();
     JSValue r = call_method(b.path + "#onStart", id, b.instance.get(), "onStart", {}, nullptr, &b);
+    JS_FreeValue(ctx, r);
+    if (auto held = restoreAfterStart.extract(b.entity.bits())) restore_fields(b, held.mapped());
+}
+
+void Impl::restore_fields(Behaviour& b, const Json& fields) {
+    if (b.dead || !JS_IsObject(b.instance.get())) return;
+    const auto read = [&](const std::string& name) {
+        JsVal v(ctx, JS_GetPropertyStr(ctx, b.instance.get(), name.c_str()));
+        if (!JS_IsException(v.get())) return to_json(v.get());
+        JS_FreeValue(ctx, JS_GetException(ctx));
+        return Json();
+    };
+    JsVal assign(ctx, JS_GetPropertyStr(ctx, hooks.get(), "assignField"));
+    JsVal changed(ctx, JS_NewArray(ctx));
+    std::uint32_t count = 0;
+    for (const auto& [name, value] : fields.items()) {
+        const Json before = read(name);
+        JsVal key(ctx, JS_NewStringLen(ctx, name.data(), name.size()));
+        JsVal v(ctx, from_json(value));
+        JsVal r(ctx, call("replicated field", "", assign.get(), hooks.get(), {b.instance.get(), key.get(), v.get()}));
+        if (read(name) != before)
+            JS_SetPropertyUint32(ctx, changed.get(), count++, JS_NewStringLen(ctx, name.data(), name.size()));
+    }
+    if (count == 0 || b.dead) return;
+    const std::string id = host->world().alive(b.entity) ? host->world().id_of(b.entity) : std::string();
+    JSValue r = call_method(b.path + "#onReplicated", id, b.instance.get(), "onReplicated", {changed.get()}, nullptr, &b);
     JS_FreeValue(ctx, r);
 }
 

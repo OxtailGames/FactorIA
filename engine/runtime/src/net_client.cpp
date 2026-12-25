@@ -787,7 +787,8 @@ void client_message(State& s, std::span<const std::uint8_t> data) {
             if (c.ready && !c.joined) {
                 c.joined = c.hasWorld = true;
                 s.emit({client_joined(c), c.localPeer, kNullEntity, 0, {}});
-                if (std::exchange(c.hostChanged, false)) s.emit({NetEvent::Type::Host, c.host, kNullEntity, 0, {}});
+                if (std::exchange(c.hostChanged, false))
+                    s.emit({NetEvent::Type::Host, c.host, kNullEntity, 0, {}, {}, s.leftHost});
             }
             break;
         case Msg::Heirs: client_heirs(s, in, ok); break;

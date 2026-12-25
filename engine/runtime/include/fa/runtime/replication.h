@@ -174,6 +174,7 @@ struct NetEvent {
     std::uint32_t netId = 0;
     std::string text;
     std::string data;
+    std::uint32_t previous = 0;  // Host: the peer number of the host that left
 };
 using NetListener = std::function<void(const NetEvent&)>;
 

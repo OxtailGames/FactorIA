@@ -374,6 +374,9 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     std::size_t sameHost = 0;
     for (const auto& [id, s] : sessions_)
         sameHost += id != replaced && id != starting && s.address.same_host(from) ? 1u : 0u;
+    // A room that waits for an heir holds no place of its host: its maker answers for it (but not when it asks for it).
+    for (const auto& [name, r] : rooms_)
+        sameHost += r.host == 0 && name != code && r.maker.same_host(from) ? 1u : 0u;
     if (sameHost >= std::size_t(std::max(config_.maxConnectionsPerAddress, 0))) return refuse(relay::Denial::Busy);
     const std::size_t closing = starting != 0 && sessions_.at(starting).host ? 1u : 0u;
     if (host && replaced == 0 && !taking && rooms_.size() - closing >= std::size_t(std::max(config_.maxRooms, 0)))
@@ -410,7 +413,9 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
     }
     s.code = code;
     if (host) {
+        const bool fresh = rooms_.count(code) == 0;
         Room& made = rooms_[code];
+        if (fresh) made.maker = from;
         if (replaced != 0) {
             byAddress_.erase({sessions_.at(replaced).entrance, sessions_.at(replaced).address});
             sessions_.erase(replaced);
@@ -431,6 +436,7 @@ void RelayServer::ask(std::size_t entrance, const net::Address& from) {
                 return true;
             });
             std::erase(made.heirs, in_.member);
+            made.heirList = 0;  // the new host numbers its lists by its own count
         }
         made.host = id;
         made.hostMember = in_.member;
@@ -466,7 +472,11 @@ void RelayServer::remove(u64 id) {
     const std::string code = it->second.code;
     if (it->second.host) {
         Room& left = rooms_.at(code);
-        if (left.heirs.empty()) return close_room(code);
+        // Only an heir who is in the room is worth waiting for.
+        const bool heirHere = std::any_of(left.clients.begin(), left.clients.end(), [&](u64 c) {
+            return std::find(left.heirs.begin(), left.heirs.end(), sessions_.at(c).member) != left.heirs.end();
+        });
+        if (!heirHere) return close_room(code);
         // The room waits for an heir; its clients stay in it.
         const u64 heardUs = it->second.heardUs;
         left.vacantSinceUs = now_ >= heardUs + kHostGoneUs ? heardUs + kHostGoneUs : now_;

@@ -82,12 +82,14 @@ private:
         u16 nextSlot = 1;
         u32 lists = 0;  // how many lists of clients its host was sent
         Bucket bytes;
-        // Who may take the room over (relay::Type::Heirs). A room with heirs outlives its host: `host` is 0 until one of
-        // them comes, and the room is closed when none does.
+        // Who may take the room over (relay::Type::Heirs). A room outlives its host when one of them is in it: `host` is 0
+        // until one of them asks for it, and the room is closed when none does. Meanwhile it counts as a connection of
+        // the address that made it (`maker`).
         std::vector<net::relay::Id> heirs;
         u32 heirList = 0;  // the highest number of a list the host sent
         net::relay::Id hostMember{};
         u64 vacantSinceUs = 0;
+        net::Address maker;
     };
 
     RelayServer(const RelayConfig& config, std::vector<std::unique_ptr<net::DatagramSocket>> entrances,

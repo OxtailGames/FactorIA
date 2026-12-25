@@ -1129,6 +1129,7 @@ TEST_CASE("relay: the second heir takes a room the first did not come for") {
     Raw host(w, "198.51.100.1:5000"), second(w, "198.51.100.3:5000");
     const relay::Message room = host.ask(relay::Type::Create, "ABC234", 1);
     REQUIRE(room.type == relay::Type::Welcome);
+    REQUIRE(second.ask(relay::Type::Join, "ABC234", 3).type == relay::Type::Welcome);
     relay::Message list;
     list.type = relay::Type::Heirs;
     list.session = room.session;
@@ -1145,5 +1146,74 @@ TEST_CASE("relay: the second heir takes a room the first did not come for") {
     CHECK(w.relay->counts().rooms == 1);
     CHECK(refusal(second.ask(relay::Type::Create, "ABC234", 3)) == relay::Denial::CodeTaken);
     w.run(5);
+    CHECK(second.ask(relay::Type::Create, "ABC234", 3).type == relay::Type::Welcome);
+}
+
+TEST_CASE("relay: a room whose host left waits only for a named heir who is in it, and counts against its maker") {
+    World w;
+    RelayConfig config;
+    config.maxConnectionsPerAddress = 4;
+    w.start(config);
+    Raw host(w, "198.51.100.1:5000");
+    // A room of `maker` that names `heir` and is left by its host.
+    const auto abandon = [&](Raw& maker, const std::string& code, u8 heir, bool heirHere, Raw& guest) {
+        const relay::Message room = maker.ask(relay::Type::Create, code, 1);
+        if (room.type != relay::Type::Welcome) return false;
+        if (heirHere) REQUIRE(guest.ask(relay::Type::Join, code, heir).type == relay::Type::Welcome);
+        relay::Message m;
+        m.type = relay::Type::Heirs;
+        m.session = room.session;
+        m.list = 1;
+        m.heirs = {relay::Id{}};
+        m.heirs[0].fill(heir);
+        maker.say(m);
+        m.type = relay::Type::Leave;
+        maker.say(m);
+        return true;
+    };
+
+    // Heirs who are not there: nothing stays behind, however often.
+    for (int i = 0; i < 20; ++i) REQUIRE(abandon(host, "ABC234", 9, false, host));
+    CHECK(w.relay->counts().rooms == 0);
+
+    // With the heir there the room waits, and it and the heir are each one of the maker's address's four.
+    Raw one(w, "198.51.100.2:5000"), two(w, "198.51.100.3:5000"), back(w, "198.51.100.1:5001"),
+        more(w, "198.51.100.1:5002"), last(w, "198.51.100.1:5003");
+    REQUIRE(abandon(host, "BCD234", 2, true, one));
+    REQUIRE(abandon(back, "CDE234", 3, true, two));
+    CHECK(w.relay->counts().rooms == 2);
+    CHECK(more.ask(relay::Type::Create, "DEF234", 4).type == relay::Type::Welcome);
+    CHECK(last.ask(relay::Type::Create, "EFG234", 5).type == relay::Type::Welcome);
+    Raw over(w, "198.51.100.1:5004");
+    CHECK(refusal(over.ask(relay::Type::Create, "FGH234", 6)) == relay::Denial::Busy);
+    CHECK(w.relay->counts().rooms == 4);
+}
+
+TEST_CASE("relay: who takes a room over numbers its lists of heirs from the start") {
+    World w;
+    Raw host(w, "198.51.100.1:5000"), first(w, "198.51.100.2:5000"), second(w, "198.51.100.3:5000");
+    const relay::Message room = host.ask(relay::Type::Create, "ABC234", 1);
+    REQUIRE(room.type == relay::Type::Welcome);
+    REQUIRE(first.ask(relay::Type::Join, "ABC234", 2).type == relay::Type::Welcome);
+    REQUIRE(second.ask(relay::Type::Join, "ABC234", 3).type == relay::Type::Welcome);
+    relay::Message list;
+    list.type = relay::Type::Heirs;
+    list.session = room.session;
+    list.list = 50;
+    list.heirs = {relay::Id{}};
+    list.heirs[0].fill(2);
+    host.say(list);
+    list.type = relay::Type::Leave;
+    host.say(list);
+    const relay::Message taken = first.ask(relay::Type::Create, "ABC234", 2);
+    REQUIRE(taken.type == relay::Type::Welcome);
+    list.type = relay::Type::Heirs;
+    list.session = taken.session;
+    list.list = 1;
+    list.heirs[0].fill(3);
+    first.say(list);
+    list.type = relay::Type::Leave;
+    first.say(list);
+    CHECK(w.relay->counts().rooms == 1);  // the second is named, and here
     CHECK(second.ask(relay::Type::Create, "ABC234", 3).type == relay::Type::Welcome);
 }

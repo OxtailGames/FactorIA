@@ -165,6 +165,7 @@ void take_over(State& s, ClaimedWay way) {
     World& world = s.world();
     const Estate estate = std::move(*c.heirs.estate);
     client_apply_newest(s);
+    s.leftHost = c.host;
 
     auto server = std::make_unique<ServerState>();
     server->options = estate.options;
@@ -230,6 +231,14 @@ void take_over(State& s, ClaimedWay way) {
         n.remote = false;
     });
 
+    // The behaviours that start now that this is the server must not wipe what the old one said.
+    for (const auto& [netId, r] : c.remotes) {
+        if (r.scriptsOf != r.e || r.scriptValues.empty()) continue;
+        Json fields = Json::object();
+        for (const auto& [name, value] : r.scriptValues) fields[name] = value.sent;
+        s.game.scripts.restore_after_start(r.e, std::move(fields));
+    }
+
     // The others' places, kept for them to come back to.
     const std::uint32_t seconds =
         static_cast<std::uint32_t>(std::max(estate.options.reconnectSeconds, kHeirPlaceSeconds));
@@ -272,12 +281,13 @@ void take_over(State& s, ClaimedWay way) {
         s.links.back().relayServer = std::move(way.relayServer);
         s.links.back().room = relay->room_code();
     }
-    std::set<std::uint32_t> strangers;
+    // What was of the host that left (0 too), and of players the new server knows nothing of: as if each had left.
+    std::set<std::uint32_t> gone = {s.leftHost};
     world.each<Networked>([&](Entity, Networked& n) {
         if (n.owner > 0 && !known.count(static_cast<std::uint32_t>(n.owner)))
-            strangers.insert(static_cast<std::uint32_t>(n.owner));
+            gone.insert(static_cast<std::uint32_t>(n.owner));
     });
-    for (const std::uint32_t peer : strangers) release_ownership(s, peer);
+    for (const std::uint32_t peer : gone) release_ownership(s, peer);
     s.hostDue = true;
     FA_INFO("net", "the host is gone: this machine is the server now, as peer {}", s.server->self);
 }
@@ -469,7 +479,11 @@ void client_host_answered(State& s, std::uint32_t host) {
     ClientState& c = *s.client;
     s.takeover.reset();
     if (c.resume.joinedOnce && host != c.host) {
+        if (!c.hostChanged) s.leftHost = c.host;  // the one the scripts knew of
         c.hostChanged = true;
+        // The new server numbers its calls from the start: the count of the old one's would hide them.
+        c.resume.callsSeen = 0;
+        c.resume.callsSeenDue = false;
         std::erase_if(c.heirs.heirs, [host](const MigrationHeir& h) { return h.peer == host; });
         if (c.heirs.estate) std::erase_if(c.heirs.estate->places, [host](const Place& p) { return p.peer == host; });
     }

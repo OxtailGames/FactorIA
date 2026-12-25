@@ -3057,7 +3057,7 @@
       } else if (item.type === "left") netEmit("netLeft", { peer: item.peer });
       else if (item.type === "reconnecting") netEmit("netReconnecting", { peer: item.peer });
       else if (item.type === "reconnected") netEmit("netReconnected", { peer: item.peer });
-      else if (item.type === "host") netEmit("netHost", { peer: item.peer, wasLocal: item.local === true });
+      else if (item.type === "host") netEmit("netHost", { peer: item.peer, previous: item.previous, wasLocal: item.local === true });
       else if (item.type === "spawned") {
         netEmit("netSpawn", { entity: entityOf(h), owner: item.peer });
         netHook(h, "onSpawnRemote", []);

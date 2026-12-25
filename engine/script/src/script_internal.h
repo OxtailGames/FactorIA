@@ -613,6 +613,8 @@ struct ScriptSystem::Impl {
     // Constructs the behaviour (props applied) but does NOT run onStart; sync()/start_behaviour() do that.
     void create_behaviour(Entity e, const std::string& path, const Json& props);
     void start_behaviour(Behaviour& b);
+    std::map<std::uint64_t, Json> restoreAfterStart;  // entity bits: ScriptSystem::restore_after_start
+    void restore_fields(Behaviour& b, const Json& fields);
     bool is_active(const Behaviour& b);
     bool runs_here(const Behaviour& b) const;  // `static runsOn` against this machine's part in a session
     bool update_activation(Behaviour& b);

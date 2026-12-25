@@ -74,7 +74,8 @@ void server_write_secret(const Peer& peer, BitWriter& out) {
 bool server_hold(State& s, std::uint32_t id) {
     ServerState& server = *s.server;
     const auto it = server.peers.find(id);
-    if (it == server.peers.end()) return false;
+    // With host migration every player has a secret, for the next server: holding its place is the option's alone.
+    if (it == server.peers.end() || server.options.reconnectSeconds == 0) return false;
     const Peer& peer = it->second;
     // Only one that had the world is one the game knows about.
     if (!peer.hello || peer.closing || !peer.resume.joinedOnce || peer.resume.seconds == 0) return false;

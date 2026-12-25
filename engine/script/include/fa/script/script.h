@@ -687,6 +687,10 @@ public:
     // False without a behaviour, or when the field is undefined or a function.
     bool instance_field(Entity e, std::string_view name, Json& out);
     bool set_instance_field(Entity e, std::string_view name, const Json& value);
+    // For a behaviour of `e` whose onStart has not run: `fields` ({name: value}) are assigned again right after it, so
+    // that what it sets does not wipe them (a server that took over starts behaviours on a world that already has
+    // values), and onReplicated gets the names of those it had changed. Nothing for a behaviour that has started.
+    void restore_after_start(Entity e, Json fields);
 
     // Multiplayer (fa/runtime/replication.h). What the session has for the scripts, in the order it happened:
     // {k: "call", name, args, from, entity}, {k: "event", type, peer, entity, text} and {k: "replicated", entity, fields},
