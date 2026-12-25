@@ -494,7 +494,8 @@ TEST_CASE("prediction: a scene change in the middle, and leaving, leave nothing 
 TEST_CASE("prediction: the C++ readers of input actions are the listed ones") {
     // net_match.cpp reads this machine's devices on purpose: they are what its player sends to a rollback or lockstep
     // match (there is no owner to go by).
-    // xr_interaction.cpp too: the hands that grab are the ones of the headset plugged into this machine.
+    // xr_interaction.cpp too: the hands that grab are the ones of the headset plugged into this machine, and it drives
+    // no grabber that is another machine's (network_elsewhere).
     const std::vector<std::string> listed = {"follow_camera_system.cpp", "vehicle_air.cpp", "vehicle_wheeled.cpp",
                                              "script_natives.cpp",       "net_match.cpp",   "xr_interaction.cpp"};
     std::vector<std::string> found;

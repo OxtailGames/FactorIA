@@ -3044,7 +3044,7 @@
     kick(member) { return netLobbyAsk("net.lobby.kick", "kick", { member }); },
     chat(text) { return netLobbyAsk("net.lobby.chat", "chat", { text }); },
     start(options) {
-      return netLobbyAsk("net.lobby.start", "start", netOptions(options, ["relay", "token", "code", "port", "address", "advertise", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"], "net.lobby.start"));
+      return netLobbyAsk("net.lobby.start", "start", netOptions(options, ["relay", "token", "code", "port", "address", "advertise", "radius", "grabReach", "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds"], "net.lobby.start"));
     },
     info() { return netRequest("net.lobby.info", "lobby", { method: "info" }, null); },
   };
@@ -3126,7 +3126,7 @@
         netOptions(options, ["data", "players", "player", "memberData", "server", "token"], "net.quickMatch"));
     },
     host(options) {
-      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
+      return netRequest("net.host", "host", plain(netOptions(options, ["port", "address", "radius", "grabReach", "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond", "sendRate", "reconnectSeconds", "relay", "token", "code", "lan", "mode", "players", "inputDelay", "maxRollback", "seed", "desync", "spectatorDelay", "dropSeconds", "migration"], "net.host")), null);
     },
     discover(options) {
       const o = netOptions(options, ["seconds"], "net.discover");

@@ -2,6 +2,7 @@
 #include "fa/scene/xr_interaction.h"
 
 #include "fa/scene/components.h"
+#include "fa/scene/networked.h"
 #include "fa/scene/world.h"
 
 namespace fa {
@@ -277,7 +278,9 @@ int xr_grabber_side(const World& world, Entity entity, const XRGrabber& grabber)
 Entity xr_grabber_of(const World& world, int side) {
     for (const Entity e : world.entities_with<XRGrabber>()) {
         const XRGrabber* g = world.get<XRGrabber>(e);
-        if (g->enabled && world.active_in_hierarchy(e) && xr_grabber_side(world, e, *g) == side) return e;
+        if (g->enabled && world.active_in_hierarchy(e) && !network_elsewhere(world, e) &&
+            xr_grabber_side(world, e, *g) == side)
+            return e;
     }
     return kNullEntity;
 }
@@ -286,7 +289,7 @@ Entity xr_mover(const World& world) {
     const Entity origin = xr_active_origin(world);
     if (origin != kNullEntity && world.get<XRLocomotion>(origin)) return origin;
     for (const Entity e : world.entities_with<XRLocomotion>())
-        if (world.active_in_hierarchy(e)) return e;
+        if (world.active_in_hierarchy(e) && !network_elsewhere(world, e)) return e;
     return kNullEntity;
 }
 

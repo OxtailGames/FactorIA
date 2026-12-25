@@ -392,14 +392,18 @@ template <class At>
 Result<void> check_net_server(const Json& server, const At& where) {
     const std::string base = "/net/server";
     if (!server.is_object()) return field_error(base, "an object like {\"port\": 7777, \"maxPeers\": 16}", server);
-    static const std::vector<std::string> keys = {"port",     "address", "radius", "maxPeers", "kilobytesPerSecond",
-                                                  "sendRate", "scene",   "keep"};
+    static const std::vector<std::string> keys = {"port",        "address",     "radius",   "grabReach",
+                                                  "rigMaxSpeed", "rigMaxReach", "maxPeers", "kilobytesPerSecond",
+                                                  "sendRate",    "scene",       "keep"};
     static constexpr struct {
         const char* key;
         double min, max;
         bool whole;
     } numbers[] = {{"port", 0, 65535, true},
                    {"radius", 0, 1'000'000, false},
+                   {"grabReach", 0, 1'000'000, false},
+                   {"rigMaxSpeed", 0, 1'000'000, false},
+                   {"rigMaxReach", 0, 1'000'000, false},
                    {"maxPeers", 1, 256, true},
                    {"kilobytesPerSecond", 1, 100'000, true},
                    {"sendRate", 1, 120, true}};
@@ -2164,6 +2168,9 @@ constexpr const char* kSchemaText =
             "port": {"type": "integer", "minimum": 0, "maximum": 65535, "description": "UDP port (default 7777, 0 takes a free one)."},
             "address": {"type": "string", "description": "Address to listen on (default \"*\", every address; \"127.0.0.1\" this machine only)."},
             "radius": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far from a client's entities an entity with relevance distance still travels (0: no limit, or the camera load radius of a streamed world)."},
+            "grabReach": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far (m) a grabbable may be from something a client owns for it to take it in an XR hand (default 6, 0: no limit)."},
+            "rigMaxSpeed": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "The speed (m/s) a client may move its XROrigin at, with 1.5 seconds of it saved up for a teleport (default 20, 0: no limit)."},
+            "rigMaxReach": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "How far (m) from its XROrigin a client may say its head and hands are (default 5, 0: no limit)."},
             "maxPeers": {"type": "integer", "minimum": 1, "maximum": 256, "description": "Clients at once (default 32)."},
             "kilobytesPerSecond": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "State sent to each client at most (default 64)."},
             "sendRate": {"type": "integer", "minimum": 1, "maximum": 120, "description": "State packets per second at most (default 30)."},

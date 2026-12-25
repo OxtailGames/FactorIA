@@ -14,6 +14,7 @@
 #include "fa/scene/time_of_day.h"
 #include "fa/scene/weather.h"
 #include "fa/scene/world_snapshot.h"
+#include "fa/scene/xr_interaction.h"
 #include "fa/scene/xr_origin.h"
 #include "snapshot_structs.h"
 
@@ -96,6 +97,10 @@ ComponentStates register_states() {
         .member<&EntityInfo::prefab>("prefab")
         .member<&EntityInfo::fromPrefab>("fromPrefab");
     Registration<SpriteAnimator>(s, "SpriteAnimator").member<&SpriteAnimator::eventStep>("eventStep");
+    Registration<XRSocket>(s, "XRSocket")
+        .member<&XRSocket::away>("away")
+        .member<&XRSocket::wasAt>("wasAt")
+        .member<&XRSocket::went>("went");
     Registration<Networked>(s, "Networked").member<&Networked::netId>("netId").member<&Networked::remote>("remote");
     Registration<SpriteSkin>(s, "SpriteSkin").member<&SpriteSkin::warned>("warned");
     Registration<IK2D>(s, "IK2D")
