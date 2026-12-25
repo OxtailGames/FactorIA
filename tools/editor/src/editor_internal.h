@@ -2854,6 +2854,7 @@ public:
     void at_section_D4(AtScript& at);  // autotest_dressup.cpp: the Dress-up window
     void at_section_M7(AtScript& at);  // autotest_ai_memory.cpp
     void at_section_V2(AtScript& at);  // autotest_m88_views.cpp: View > Viewport view
+    void at_section_CM(AtScript& at);  // autotest_editor_camera.cpp: the viewport's own camera
     void at_section_M8(AtScript& at);  // autotest_m88_compare.cpp: the Model panel's view modes and Model compare
     void at_section_P5(AtScript& at);  // autotest_m81_browser.cpp
     void at_section_G2(AtScript& at);  // autotest_postfx.cpp

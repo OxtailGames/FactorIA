@@ -557,6 +557,8 @@ void Editor::at_build_tools_script() {
     at_section_M7(at);
     section("V2");
     at_section_V2(at);
+    section("CM");
+    at_section_CM(at);
     section("M8");
     at_section_M8(at);
     section("T5");

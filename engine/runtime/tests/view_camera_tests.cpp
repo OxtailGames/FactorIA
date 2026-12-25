@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "fa/core/fs.h"
+#include "fa/core/image.h"
 #include "fa/runtime/engine.h"
 #include "fa/scene/components.h"
 #include "fa/scene/state_hash.h"
@@ -107,6 +108,13 @@ ViewCamera front(Vec2 centre) {
     v.halfHeight = 90.0f;
     v.farPlane = 2000.0f;
     return v;
+}
+
+// A command that has to succeed: its result.
+Json call(Engine& e, const Json& args) {
+    const CommandResult out = e.commands().call("game.screenshot", args);
+    REQUIRE_MESSAGE(out.ok, out.error.dump());
+    return out.result;
 }
 
 std::vector<int> pixel(const Image& img, int x, int y) {
@@ -269,4 +277,85 @@ TEST_CASE("view camera: a scene with no camera can still be looked at") {
     CHECK(r.r().view_camera_at({160, 90}).is_null());
     CHECK(r.r().view_world_to_screen({0, 0, 0}).x == doctest::Approx(60.0f));
     CHECK(red(pixel(r.shot_from(v), 60, 90)));
+}
+
+TEST_CASE("game.screenshot view: the picture is taken from there and nothing of the game moves") {
+    Rig r;
+    World& w = r.e.world();
+    const std::uint64_t hash = world_state_hash(w).hash;
+    const Image game = r.shot();
+    const Vec2 gameAt = r.r().world_to_screen({20, -30, 0});
+
+    // The red button at (20, -30), one world unit per pixel: from the game camera at x = 40 it is left of the centre, in a
+    // view centred on it it is in the middle.
+    const Json out = call(r.e, Json{{"path", "shots/from.png"}, {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
+    CHECK(out["width"].get<int>() == 320);
+    const auto seen = load_image((r.dir / "shots/from.png").generic_string());
+    REQUIRE(seen.ok());
+    CHECK(red(pixel(*seen, 160, 90)));
+    CHECK_FALSE(red(pixel(game, 160, 90)));
+    CHECK_FALSE(white(pixel(*seen, 20, 20)));  // the HUD is left out
+    CHECK(white(pixel(game, 20, 20)));
+
+    call(r.e, Json{{"path", "shots/hud.png"},
+                                               {"view", Json{{"center", Json::array({20, -30})},
+                                                             {"height", 180},
+                                                             {"hud", true}}}});
+    const auto withHud = load_image((r.dir / "shots/hud.png").generic_string());
+    REQUIRE(withHud.ok());
+    CHECK(white(pixel(*withHud, 20, 20)));
+
+    CHECK(world_state_hash(w).hash == hash);
+    CHECK(r.r().world_to_screen({20, -30, 0}).x == doctest::Approx(gameAt.x));
+    CHECK_FALSE(r.r().has_view());
+    CHECK(r.shot().rgba == game.rgba);  // the next picture is the game's again
+
+    // A filmstrip uses the view for every tile and leaves the game as many frames further as without it.
+    const std::uint64_t frame = r.e.frame_index();
+    const Json sheet = call(r.e, Json{{"frames", 4},
+                                {"everyFrames", 2},
+                                {"view", Json{{"center", Json::array({20, -30})}, {"height", 180}}}});
+    CHECK(sheet["tiles"].size() == 3);
+    CHECK(r.e.frame_index() == frame + 4);
+    CHECK(r.shot().rgba == game.rgba);
+}
+
+TEST_CASE("game.screenshot view: a 3D scene from another side, and the errors name the place") {
+    Rig r(kScene3D);
+    const std::uint64_t hash = world_state_hash(r.e.world()).hash;
+    call(r.e, Json{{"path", "shots/side.png"},
+                             {"view", Json{{"from", Json::array({5, 0, 0})}, {"to", Json::array({0, 0, 0})}, {"fov", 40}}}});
+    const auto side = load_image((r.dir / "shots/side.png").generic_string());
+    REQUIRE(side.ok());
+    CHECK(white(pixel(*side, 160, 90)));  // the unlit cube is in the middle
+    CHECK_FALSE(white(pixel(*side, 10, 10)));  // and the sky around it
+    // Straight down has no yaw and must still draw.
+    call(r.e, Json{{"path", "shots/top.png"},
+                             {"view", Json{{"from", Json::array({0, 5, 0})}, {"to", Json::array({0, 0, 0})}}}});
+    const auto top = load_image((r.dir / "shots/top.png").generic_string());
+    REQUIRE(top.ok());
+    CHECK(white(pixel(*top, 160, 90)));
+    CHECK(world_state_hash(r.e.world()).hash == hash);
+
+    auto refused = [&](const Json& args, const char* pointer) {
+        const CommandResult out = r.e.commands().call("game.screenshot", args);
+        CHECK_MESSAGE(!out.ok, args.dump());
+        const std::string what = out.error.dump();
+        CHECK_MESSAGE(what.find(std::string("at ") + pointer + ")") != std::string::npos, what);
+    };
+    const Json from = Json::array({0, 0, 5}), to = Json::array({0, 0, 0});
+    // The schema refuses a view that is not an object before the command sees it.
+    const CommandResult text = r.e.commands().call("game.screenshot", Json{{"view", "top"}});
+    CHECK_FALSE(text.ok);
+    CHECK(text.error.dump().find("/view: expected object") != std::string::npos);
+    refused(Json{{"view", Json{{"form", from}, {"to", to}}}}, "/view/form");
+    refused(Json{{"view", Json{{"from", from}}}}, "/view");
+    refused(Json{{"view", Json{{"from", from}, {"to", to}, {"height", 3}}}}, "/view");
+    refused(Json{{"view", Json{{"from", Json::array({1, 2})}, {"to", to}}}}, "/view/from");
+    refused(Json{{"view", Json{{"from", from}, {"to", from}}}}, "/view/to");
+    refused(Json{{"view", Json{{"from", from}, {"to", to}, {"fov", 1e300}}}}, "/view/fov");
+    refused(Json{{"view", Json{{"center", Json::array({0, 0})}, {"height", 0}}}}, "/view/height");
+    refused(Json{{"view", Json{{"from", Json::array({1e300, 0, 0})}, {"to", to}}}}, "/view/from");
+    refused(Json{{"forceTouch", true}, {"view", Json{{"from", from}, {"to", to}}}}, "/forceTouch");
+    refused(Json{{"eye", "both"}, {"view", Json{{"from", from}, {"to", to}}}}, "/view");
 }
