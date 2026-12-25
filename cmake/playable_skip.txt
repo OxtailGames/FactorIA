@@ -667,3 +667,7 @@ file: xr_web_tests.cpp
 file: xr_passthrough_tests.cpp
 # xr_room_tests.cpp: the room of a headset (RealRoom), Feature::XR
 file: xr_room_tests.cpp
+# xr_anchor_tests.cpp: the anchors of a headset (RealAnchor, xr.simulate), Feature::XR
+file: xr_anchor_tests.cpp
+# xr_permission_tests.cpp: what a headset asks the player for, Feature::XR
+file: xr_permission_tests.cpp
