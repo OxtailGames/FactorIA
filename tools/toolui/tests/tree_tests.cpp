@@ -223,3 +223,21 @@ TEST_CASE("toolui tree: values are kept as JSON that can always be written") {
     CHECK(w.at("v").value["a"].is_null());
     CHECK_NOTHROW(w.at("v").value.dump());
 }
+
+TEST_CASE("toolui tree: a text that is too long only once translated is taken out, its siblings stay linked") {
+    Window w;
+    REQUIRE(w.strings.set_language("pseudo"));
+    const std::string big(800000, 'x');
+    w.build([&](Ui& ui) {
+        ui.leaf("a", box(1, 1));
+        ui.leaf("b", box(1, 1));
+        for (const char* key : {"c", "d"}) ui.text(key, Text::localized(Json{{"en", big}}));
+        ui.leaf("e", box(1, 1));
+    });
+    std::vector<std::string> children;
+    for (NodeIndex c = w.ui.node(0).firstChild; c != kNoNode; c = w.ui.node(c).nextSibling)
+        children.emplace_back(w.ui.node(c).id);
+    CHECK(children == std::vector<std::string>{"test/a", "test/b", "test/c", "test/e"});
+    CHECK(w.ui.node(w.ui.node(0).firstChild).id == "test/a");
+    CHECK(w.ui.error_count() == 1);
+}

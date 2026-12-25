@@ -5,6 +5,7 @@
 #include <array>
 #include <cmath>
 
+#include "clip.h"
 #include "fa/core/strings.h"
 
 namespace fa::toolui {
@@ -29,15 +30,6 @@ void append_key(std::string& out, std::string_view key) {
         else
             out += c;
     }
-}
-
-// At most `bytes` bytes of valid UTF-8, cut between characters.
-std::string clipped(std::string text, std::size_t bytes) {
-    if (text.size() <= bytes) return text;
-    std::size_t cut = bytes;
-    while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
-    text.resize(cut);
-    return text;
 }
 
 // What a value costs of the text limit: its strings, and 8 bytes for anything else. Stops at `budget`.
@@ -176,12 +168,20 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     if (count_ == nodes_.size()) nodes_.emplace_back();
     ++count_;
     Node& n = nodes_[index];
+    // The strings keep their buffers, so building the same tree again does not allocate them again.
+    std::string kind = std::move(n.kind), name = std::move(n.name), text = std::move(n.text),
+                reason = std::move(n.reason);
     n = Node{};
+    n.kind = std::move(kind);
+    n.name = std::move(name);
+    n.text = std::move(text);
+    n.reason = std::move(reason);
+    n.reason.clear();
     n.id = id;
     n.kind = desc.kind;
     n.role = desc.role;
-    n.name = strings_.resolve(desc.name);
-    n.text = strings_.resolve(desc.text);
+    strings_.resolve_into(desc.name, n.name);
+    strings_.resolve_into(desc.text, n.text);
     if (n.name.empty()) n.name = n.text;
     n.value = clean_value(desc.value, 0);
     n.look = desc.look;
@@ -190,7 +190,7 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
     n.selected = desc.selected;
     n.enabled = desc.enabled;
     n.shown = desc.shown;
-    if (!desc.enabled) n.reason = strings_.resolve(desc.reason);
+    if (!desc.enabled) strings_.resolve_into(desc.reason, n.reason);
     if (!stack_.empty()) {
         Open& top = stack_.back();
         Node& parent = nodes_[top.node];
@@ -217,8 +217,9 @@ NodeIndex Ui::add_node(std::string_view id, Entry& entry, const NodeDesc& desc) 
 void Ui::add_error(std::string path, std::string pointer, std::string message, std::string hint) {
     ++errorCount_;
     if (errors_.size() >= kMaxErrors) return;
-    errors_.push_back({window_, std::move(path), std::move(pointer), clipped(std::move(message), 4 * kMaxErrorName),
-                       clipped(std::move(hint), 4 * kMaxErrorName)});
+    // Whatever it was made of, an error can be written as JSON.
+    errors_.push_back({window_, valid_utf8(std::move(path)), valid_utf8(std::move(pointer)),
+                       clipped(std::move(message), 4 * kMaxErrorName), clipped(std::move(hint), 4 * kMaxErrorName)});
 }
 
 void Ui::place_error(std::string_view key, const std::string& message) {
@@ -240,7 +241,7 @@ void Ui::place_error(std::string_view key, const std::string& message) {
     NodeDesc d;
     d.kind = "error";
     d.role = Role::Alert;
-    d.text = literal_text(clipped(valid_utf8(message), kMaxErrorName));
+    d.text = literal_text(clipped(message, kMaxErrorName));
     d.look.wrap = true;
     d.look.maxLines = 6;
     Entry& entry = touch(id);
@@ -304,6 +305,7 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
     std::size_t bytes = desc.name.source_bytes() + desc.text.source_bytes() + desc.reason.source_bytes() +
                         value_bytes(desc.value, room, 0);
     if (bytes <= room) {
+        const NodeIndex previous = stack_.back().lastChild;
         const NodeIndex index = [&] {
             Entry& entry = touch(path_);
             return add_node(retained_.find(path_)->first, entry, desc);
@@ -321,15 +323,11 @@ NodeIndex Ui::declare(std::string_view key, const NodeDesc& desc) {
         entries_.pop_back();
         Entry& entry = retained_.find(path_)->second;
         entry.declared = 0;
-        if (nodes_[parent].firstChild == index) {
+        if (previous == kNoNode)
             nodes_[parent].firstChild = kNoNode;
-            top.lastChild = kNoNode;
-        } else {
-            NodeIndex before = nodes_[parent].firstChild;
-            while (nodes_[before].nextSibling != index) before = nodes_[before].nextSibling;
-            nodes_[before].nextSibling = kNoNode;
-            top.lastChild = before;
-        }
+        else
+            nodes_[previous].nextSibling = kNoNode;
+        top.lastChild = previous;
     }
     if (textFull_) return kNoNode;
     textFull_ = true;
@@ -360,7 +358,7 @@ void Ui::error(std::string_view key, std::string message, std::string hint, std:
     ++stack_.back().children;
     std::string path(nodes_[stack_.back().node].id);
     path += '/';
-    append_key(path, clipped(valid_utf8(std::string(key)), kMaxKeyBytes));
+    append_key(path, clipped(std::string(key), kMaxKeyBytes));
     const std::string shownText = hint.empty() ? message : message + ". " + hint;
     add_error(std::move(path), std::move(pointer), std::move(message), std::move(hint));
     place_error(key, shownText);

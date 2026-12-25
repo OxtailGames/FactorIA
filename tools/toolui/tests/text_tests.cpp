@@ -65,9 +65,9 @@ TEST_CASE("toolui texts: a key no table has is marked and listed") {
 TEST_CASE("toolui texts: the pseudo-language makes each text half as long again and marks it") {
     Strings strings;
     REQUIRE(strings.set_language("pseudo"));
-    for (const std::string& key : strings.keys("en")) {
-        CHECK(strings.has(key));
-    }
+    const std::string title = strings.resolve("toolui.error.title"_k);
+    CHECK(title.front() == '[');
+    CHECK(title.size() >= std::string("Something here could not be shown").size() * 3 / 2);
     const std::string close = strings.resolve("toolui.close"_k);
     CHECK(close.front() == '[');
     CHECK(close.back() == ']');

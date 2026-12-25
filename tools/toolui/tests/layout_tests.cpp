@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -387,6 +388,190 @@ TEST_CASE("toolui layout: an overlay whose anchor is not there is hidden and sai
         CHECK(w.at("second").shown);
         CHECK(w.ui.errors().size() == 1);
     }
+}
+
+namespace {
+
+Layout growing() {
+    Layout layout;
+    layout.grow = 1;
+    return layout;
+}
+
+// A wrapping text some thousands of pixels high in a narrow window.
+void long_text(Ui& ui, std::string_view key) {
+    std::string words;
+    for (int i = 0; i < 1500; ++i) words += "word ";
+    TextLook look;
+    look.wrap = true;
+    ui.text(key, literal_text(words), look);
+}
+
+}  // namespace
+
+TEST_CASE("toolui layout: a scroll area that holds a long wrapping text scrolls") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        ui.scroll("s", growing());
+        long_text(ui, "t");
+        ui.close();
+    });
+    CHECK(w.at("s").rect.h == 600);
+    CHECK(w.at("s").contentSize.y > 1200);
+    CHECK(w.at("s/t").rect.h == w.at("s").contentSize.y);
+}
+
+TEST_CASE("toolui layout: a scroll area gives way however deep it is") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        ui.text("header", literal_text("Header"));
+        ui.row("r", growing());
+        ui.column("c", growing());
+        ui.scroll("s", growing());
+        long_text(ui, "t");
+        ui.close();
+        ui.close();
+        ui.close();
+        ui.text("footer", literal_text("Footer"));
+    });
+    const float rest = 600 - w.at("header").rect.h - w.at("footer").rect.h;
+    CHECK(w.at("r").rect.h == rest);
+    CHECK(w.at("r/c/s").rect.h == rest);
+    CHECK(w.at("r/c/s").contentSize.y > 1200);
+    CHECK(w.at("footer").rect.y + w.at("footer").rect.h == 600);
+}
+
+TEST_CASE("toolui layout: an error in a scrolled list leaves it scrolling") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        ui.scroll("s", growing());
+        for (int i = 0; i < 60; ++i) ui.leaf(std::to_string(i), box(kAuto, 20));
+        ui.error("bad", "something is wrong", "put it right");
+        ui.close();
+        ui.leaf("foot", box(kAuto, 30));
+    });
+    CHECK(w.at("s").rect.h == 570);
+    CHECK(w.at("s").contentSize.y > 1200);
+    CHECK(w.at("foot").rect.y == 570);
+}
+
+TEST_CASE("toolui layout: the lines of a wrapping row give way too") {
+    Window w;
+    w.width = 400;
+    w.build([](Ui& ui) {
+        Layout row;
+        row.wrap = true;
+        row.height = kAuto;
+        ui.row("r", row);
+        for (const char* key : {"a", "b"}) {
+            Layout area;
+            area.width = 300;
+            ui.scroll(key, area);
+            long_text(ui, "t");
+            ui.close();
+        }
+        ui.close();
+        ui.leaf("foot", box(kAuto, 100));
+    });
+    CHECK(w.at("r").rect.h == 500);
+    CHECK(w.at("r/a").rect.h + w.at("r/b").rect.h == 500);
+    CHECK(w.at("r/b").rect.y == w.at("r/a").rect.h);
+    CHECK(w.at("r/b").contentSize.y > w.at("r/b").rect.h);
+}
+
+TEST_CASE("toolui layout: an overlay shrinks to the room through a column around its scroll area") {
+    Window w;
+    w.build([](Ui& ui) {
+        Overlay where;
+        where.rect = Rect{100, 280, 50, 20};
+        ui.overlay("menu", where);
+        ui.column("c");
+        ui.scroll("s");
+        for (int i = 0; i < 100; ++i) ui.leaf(std::to_string(i), box(80, 20));
+        ui.close();
+        ui.close();
+        ui.close();
+    });
+    CHECK(w.at("menu").rect.y == 300);
+    CHECK(w.at("menu").rect.h == 300);
+    CHECK(w.at("menu/c/s").rect.h == 300);
+}
+
+TEST_CASE("toolui layout: an anchor is found in a window whose name has a slash") {
+    Strings strings;
+    Ui ui{"a/b", strings};
+    ui.begin({800, 600, 1.0f}, Theme::graphite());
+    ui.leaf("x", box(10, 10));
+    Overlay where;
+    where.anchor = "x";
+    ui.overlay("o", where, sized(20, 20));
+    ui.close();
+    ui.end();
+    CHECK(ui.errors().empty());
+    const Node* overlay = ui.find("a%2Fb/o");
+    REQUIRE(overlay != nullptr);
+    CHECK(overlay->rect.y == 10);
+}
+
+TEST_CASE("toolui layout: a wrapping column with a height of its own is as wide as its columns") {
+    Window w;
+    w.build([](Ui& ui) {
+        ui.row("r");
+        Layout column;
+        column.wrap = true;
+        column.height = 100;
+        ui.column("c", column);
+        for (int i = 0; i < 6; ++i) ui.leaf(std::to_string(i), box(40, 40));
+        ui.close();
+        ui.leaf("next", box(10, 10));
+        ui.close();
+    });
+    CHECK(w.at("r/c").rect.w == 120);
+    CHECK(w.at("r/next").rect.x == 120);
+}
+
+TEST_CASE("toolui layout: at its own preferred width a text is one line, whole") {
+    static constexpr const char* kPieces[] = {"a",  "i",    "W",   "m",    " ",       "il", "fi", "AV",
+                                              "To", "r.",   "123", "7:45", "é",       "ñ",  "—",  "…",
+                                              "Ω",  "word", "(",   ")",    "Guardar", "%",  "_",  "ll"};
+    std::mt19937 rng(20260801u);
+    std::vector<std::string> texts;
+    for (int i = 0; i < 300; ++i) {
+        std::string text = "x";
+        for (int n = int(rng() % 12u); n >= 0; --n) text += kPieces[rng() % std::size(kPieces)];
+        texts.push_back(text + "x");
+    }
+    Window w;
+    w.width = 8000;
+    w.height = 8000;
+    int bad = 0;
+    std::string first;
+    for (const float scale : {0.75f, 1.0f, 1.1f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f}) {
+        w.scale = scale;
+        w.build([&](Ui& ui) {
+            Layout own;
+            own.alignSelf = Align::Start;
+            for (std::size_t i = 0; i < texts.size(); ++i) {
+                TextLook look;
+                look.font = FontStep(i % 5);
+                look.bold = i % 3 == 0;
+                look.tabular = i % 4 == 0;
+                look.wrap = i % 2 == 0;
+                look.align = i % 7 == 0 ? render::UiTextAlign::End : render::UiTextAlign::Start;
+                ui.text(std::to_string(i), literal_text(texts[i]), look, own);
+            }
+        });
+        for (std::size_t i = 0; i < texts.size(); ++i) {
+            const Node& n = w.at(std::to_string(i));
+            REQUIRE(n.textLayout);
+            if (n.textLayout->lines().size() == 1 && !n.textLayout->elided()) continue;
+            if (bad++ == 0) first = "'" + texts[i] + "' at scale " + std::to_string(scale);
+        }
+    }
+    CHECK_MESSAGE(bad == 0, first << " (" << bad << " in all)");
 }
 
 TEST_CASE("toolui layout: what 5,000 nodes cost") {

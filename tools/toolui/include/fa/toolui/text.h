@@ -86,6 +86,8 @@ public:
 
     // The text to show: valid UTF-8. A key no table has comes out as ?key? (marked, in a debug build) or as the key.
     std::string resolve(const Text& text) const;
+    // The same into `out`, which keeps its buffer when the text is a literal or empty.
+    void resolve_into(const Text& text, std::string& out) const;
     bool has(std::string_view key) const;                        // the English table has it
     std::vector<std::string> keys(std::string_view code) const;  // sorted
     // The English keys the language `code` has no text for.

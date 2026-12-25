@@ -141,9 +141,12 @@ struct Node {
         int contentWidth = 0, contentHeight = 0;  // of the content and the padding, before the sizes asked for
         bool heightByWidth = false;               // its height depends on the width it gets (wrapping)
         int memoWidth = -1, memoHeight = 0;
-        NodeIndex end = 0;  // one past the last node of its subtree
+        int leastWidth = -1, leastHeight = 0;  // the same for its smallest height
+        NodeIndex end = 0;                     // one past the last node of its subtree
     } metrics;
 };
+
+struct LayoutScratch;  // layout.cpp
 
 // The tree of one window. One thread.
 class Ui {
@@ -276,6 +279,7 @@ private:
     std::size_t count_ = 0;
     std::vector<Entry*> entries_;  // the retained entry of each node
     std::vector<NodeIndex> paint_;
+    std::shared_ptr<LayoutScratch> scratch_;  // layout's working memory, kept between builds
     std::vector<Open> stack_;
     std::unordered_map<std::string, Entry, Hash, std::equal_to<>> retained_;
     std::string path_;  // reused

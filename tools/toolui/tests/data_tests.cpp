@@ -207,3 +207,59 @@ TEST_CASE("toolui data: a hostile tree meets the limits") {
         CHECK(w.ui.error_count() == 500);
     }
 }
+
+TEST_CASE("toolui data: a kind may give a common property another type") {
+    KindTable kinds = KindTable::core();
+    KindSpec chip;
+    chip.name = "chip";
+    chip.props = {{"selected", PropType::String, 0, 0, "", "", "Which one is chosen."}};
+    chip.apply = [](const Props& props, NodeDesc& desc) {
+        if (props.contains("selected")) desc.value = props["selected"];
+    };
+    kinds.add(chip);
+    Window w;
+    const Json data = tree(R"({"kind": "chip", "id": "c", "props": {"selected": "left", "width": 40}})");
+    CHECK_NOTHROW(w.build([&](Ui& ui) { build_from_data(ui, data, kinds); }));
+    CHECK(w.ui.errors().empty());
+    CHECK(w.at("c").value == "left");
+    CHECK_FALSE(w.at("c").selected);
+    // A spacer has a `grow` of its own: what is given still counts.
+    w.build([&](Ui& ui) {
+        build_from_data(ui, tree(R"({"kind": "row", "id": "r", "children": [
+            {"kind": "spacer", "id": "a", "props": {"grow": 3}}, {"kind": "spacer", "id": "b"}]})"));
+    });
+    CHECK(w.at("r/a").rect.w == 600);
+    CHECK(w.at("r/b").rect.w == 200);
+}
+
+TEST_CASE("toolui data: every error of a hostile tree is valid UTF-8 and points at the whole key") {
+    // One byte and then two-byte letters, so that a cut at an even count of bytes falls inside a letter.
+    std::string accents = "x";
+    for (int i = 0; i < 100; ++i) accents += "é";
+    const std::string broken = std::string("\xC3\x28\xFF") + accents;
+    Json children = Json::array();
+    children.push_back({{"kind", accents}, {"id", "a"}});
+    children.push_back({{"kind", "text"}, {"id", "b"}, {accents, 1}});
+    children.push_back({{"kind", "text"}, {"id", "c"}, {"props", {{accents + "/~", 1}}}});
+    children.push_back({{"kind", "text"}, {"id", "d"}, {"props", {{"font", accents}}}});
+    children.push_back({{"kind", broken}, {"id", broken.substr(0, 100)}});
+    children.push_back({{"kind", "text"}, {"id", "e"}, {"props", {{broken, 1}}}});
+    children.push_back({{"kind", "text"}, {"id", "f"}, {broken, 1}});
+    children.push_back({{"kind", "text"}, {"id", "f"}, {"name", broken}});
+    children.push_back({{"kind", "text"}, {"id", "f"}, {"name", broken}});
+    Window w;
+    w.build([&](Ui& ui) {
+        build_from_data(ui, Json{{"kind", "column"}, {"id", "root"}, {"children", children}});
+        ui.error(broken, broken, broken, broken);
+    });
+    REQUIRE(w.ui.errors().size() >= 9);
+    for (const UiError& error : w.ui.errors()) {
+        CAPTURE(error.pointer);
+        const Json out = {{"window", error.window},   {"path", error.path}, {"pointer", error.pointer},
+                          {"message", error.message}, {"hint", error.hint}, {"text", error.to_string()}};
+        CHECK_NOTHROW(out.dump());
+    }
+    CHECK_NOTHROW(registry_json(w.ui).dump());
+    CHECK(w.ui.errors()[1].pointer == "/children/1/" + accents);
+    CHECK(w.ui.errors()[2].pointer == "/children/2/props/" + accents + "~1~0");
+}

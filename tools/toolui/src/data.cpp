@@ -7,6 +7,7 @@
 #include <cmath>
 #include <optional>
 
+#include "clip.h"
 #include "fa/core/strings.h"
 
 namespace fa::toolui {
@@ -185,9 +186,7 @@ void apply_text(const Props& props, NodeDesc& desc) {
     look.align = kAligns[std::size_t(choice(props, "textAlign", "start|center|end", 0))];
 }
 
-void apply_spacer(const Props& props, NodeDesc& desc) {
-    if (!member(props, "grow")) desc.layout.grow = 1.0f;
-}
+void apply_spacer(const Props& props, NodeDesc& desc) { desc.layout.grow = number(props, "grow", 1.0f); }
 
 KindSpec kind(std::string name, Role role, bool container, std::vector<PropSpec> props, std::string doc,
               void (*apply)(const Props&, NodeDesc&)) {
@@ -261,8 +260,8 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
             if (!value.is_string()) return wrong_type("a string");
             const std::string& written = value.get_ref<const std::string&>();
             if (!choice_index(spec.choices, written))
-                return Problem{"'" + name + "' cannot be '" + written.substr(0, 64) + "'. " +
-                                   did_you_mean(written.substr(0, 64), choice_list(spec.choices)),
+                return Problem{"'" + name + "' cannot be '" + clipped(written, 64) + "'. " +
+                                   did_you_mean(clipped(written, 64), choice_list(spec.choices)),
                                std::string(spec.doc)};
             break;
         }
@@ -292,7 +291,7 @@ std::optional<Problem> check_value(const PropSpec& spec, const Json& value) {
 
 std::string pointer_of(std::string_view key) {
     std::string out;
-    for (const char c : key.substr(0, 64)) {
+    for (const char c : key) {
         if (c == '~')
             out += "~0";
         else if (c == '/')
@@ -329,14 +328,14 @@ struct Builder {
         static const std::vector<std::string> kKeys{"kind", "id", "name", "props", "children"};
         for (const auto& item : node.items())
             if (std::find(kKeys.begin(), kKeys.end(), item.key()) == kKeys.end())
-                return fail("a node has no key '" + item.key().substr(0, 64) + "'. " +
-                                did_you_mean(item.key().substr(0, 64), kKeys),
+                return fail("a node has no key '" + clipped(item.key(), 64) + "'. " +
+                                did_you_mean(clipped(item.key(), 64), kKeys),
                             "Properties go inside \"props\".", "/" + pointer_of(item.key()));
 
         const Json* kindName = member(node, "kind");
         if (!kindName || !kindName->is_string())
             return fail("a node needs a \"kind\"", did_you_mean("", kinds.names()), "/kind");
-        const std::string written = kindName->get_ref<const std::string&>().substr(0, 64);
+        const std::string written = clipped(kindName->get_ref<const std::string&>(), 64);
         const KindSpec* spec = kinds.find(written);
         if (!spec)
             return fail("there is no kind of node '" + written + "'", did_you_mean(written, kinds.names()), "/kind");
@@ -358,7 +357,7 @@ struct Builder {
         for (const auto& item : given.items()) {
             const PropSpec* property = find_prop(*spec, item.key());
             if (!property) {
-                const std::string name = item.key().substr(0, 64);
+                const std::string name = clipped(item.key(), 64);
                 return fail("the kind '" + spec->name + "' has no property '" + name + "'. " +
                                 did_you_mean(name, prop_names(*spec)),
                             "The properties of each kind are in docs/design/TOOLUI.md.",
@@ -375,7 +374,7 @@ struct Builder {
             return fail(std::string("\"children\" must be a list, got ") + children->type_name(),
                         "Write \"children\": [ ... ].", "/children");
 
-        common(given, desc);
+        common(*spec, given, desc);
         if (spec->apply) spec->apply(given, desc);
 
         if (!spec->container) {
@@ -406,22 +405,30 @@ struct Builder {
         return out;
     }
 
-    static void common(const Props& props, NodeDesc& desc) {
+    // The properties every kind has. One that the kind redefines is the kind's own: only its `apply` reads it.
+    static void common(const KindSpec& spec, const Props& given, NodeDesc& desc) {
+        static const Props kNone = Json::object();
+        const auto from = [&](std::string_view name) -> const Props& {
+            const bool own =
+                std::any_of(spec.props.begin(), spec.props.end(), [&](const PropSpec& p) { return p.name == name; });
+            return own ? kNone : given;
+        };
         Layout& layout = desc.layout;
-        layout.width = number(props, "width", kAuto);
-        layout.height = number(props, "height", kAuto);
-        layout.minWidth = number(props, "minWidth", kAuto);
-        layout.minHeight = number(props, "minHeight", kAuto);
-        layout.maxWidth = number(props, "maxWidth", kAuto);
-        layout.maxHeight = number(props, "maxHeight", kAuto);
-        layout.grow = number(props, "grow", 0.0f);
-        layout.shrink = number(props, "shrink", 1.0f);
+        layout.width = number(from("width"), "width", kAuto);
+        layout.height = number(from("height"), "height", kAuto);
+        layout.minWidth = number(from("minWidth"), "minWidth", kAuto);
+        layout.minHeight = number(from("minHeight"), "minHeight", kAuto);
+        layout.maxWidth = number(from("maxWidth"), "maxWidth", kAuto);
+        layout.maxHeight = number(from("maxHeight"), "maxHeight", kAuto);
+        layout.grow = number(from("grow"), "grow", 0.0f);
+        layout.shrink = number(from("shrink"), "shrink", 1.0f);
         constexpr std::array<Align, 5> kAligns{Align::Auto, Align::Start, Align::Center, Align::End, Align::Stretch};
-        layout.alignSelf = kAligns[std::size_t(choice(props, "alignSelf", "auto|start|center|end|stretch", 0))];
-        desc.enabled = flag(props, "enabled", true);
-        if (const Json* reason = member(props, "reason")) desc.reason = text_of(*reason);
-        desc.shown = flag(props, "shown", true);
-        desc.selected = flag(props, "selected", false);
+        layout.alignSelf =
+            kAligns[std::size_t(choice(from("alignSelf"), "alignSelf", "auto|start|center|end|stretch", 0))];
+        desc.enabled = flag(from("enabled"), "enabled", true);
+        if (const Json* reason = member(from("reason"), "reason")) desc.reason = text_of(*reason);
+        desc.shown = flag(from("shown"), "shown", true);
+        desc.selected = flag(from("selected"), "selected", false);
     }
 };
 

@@ -4,12 +4,37 @@
 // rounding, so no row or column drifts by a pixel.
 #include <algorithm>
 #include <cmath>
+#include <span>
 
 #include "fa/toolui/tree.h"
 
 namespace fa::toolui {
 
+// Working memory kept from build to build, so that rows and columns do not allocate at every one.
+struct LayoutScratch {
+    // One item of a row or column along it.
+    struct Item {
+        NodeIndex node = 0;
+        int base = 0, min = 0, max = 1 << 20;
+        int grow = 0, shrink = 0;  // hundredths
+        int size = 0;              // the result
+        bool first = false;        // it starts a line
+        int cross = 0;             // of the first item of a line: the size of the line across
+    };
+    struct Claim {
+        std::size_t index;
+        double cap, weight;
+        double reach;  // how soon it gets to its limit
+    };
+    std::vector<Item> items;  // a stack: the lines of the containers being worked on
+    std::vector<Claim> claims;
+    std::vector<NodeIndex> overlays;
+};
+
 namespace {
+
+using Item = LayoutScratch::Item;
+using Claim = LayoutScratch::Claim;
 
 constexpr int kMaxPx = 1 << 20;  // of a size; positions saturate at a few times it
 
@@ -38,17 +63,9 @@ int weight_of(float factor) {
     return int(std::lround(std::min(factor, 1000.0f) * 100.0f));
 }
 
-// One item of a row or column along it.
-struct Item {
-    NodeIndex node = 0;
-    int base = 0, min = 0, max = kMaxPx;
-    int grow = 0, shrink = 0;  // hundredths
-    int size = 0;              // the result
-};
-
 // Gives the items `avail` pixels between them: the free ones go to the growing items by weight, the missing ones come out
 // of the shrinking items by weight times size, none past its maximum or under its minimum. Exact to the pixel.
-void share(std::vector<Item>& items, long long avail) {
+void share(std::span<Item> items, long long avail, std::vector<Claim>& claims) {
     long long total = 0;
     for (Item& item : items) {
         item.size = item.base;
@@ -57,12 +74,7 @@ void share(std::vector<Item>& items, long long avail) {
     const long long free = avail - total;
     if (free == 0 || items.empty()) return;
     const bool growing = free > 0;
-    struct Claim {
-        std::size_t index;
-        double cap, weight;
-        double reach;  // how soon it gets to its limit
-    };
-    std::vector<Claim> claims;
+    claims.clear();
     double weights = 0.0;
     for (std::size_t i = 0; i < items.size(); ++i) {
         const Item& item = items[i];
@@ -75,7 +87,9 @@ void share(std::vector<Item>& items, long long avail) {
     if (claims.empty()) return;
     double left = double(growing ? free : -free);
     // The items that reach their limit first are given it; the others share what is left.
-    std::stable_sort(claims.begin(), claims.end(), [](const Claim& a, const Claim& b) { return a.reach < b.reach; });
+    std::sort(claims.begin(), claims.end(), [](const Claim& a, const Claim& b) {
+        return a.reach < b.reach || (!(b.reach < a.reach) && a.index < b.index);
+    });
     std::size_t first = 0;
     for (; first < claims.size(); ++first) {
         const Claim& c = claims[first];
@@ -104,6 +118,7 @@ struct Pass {
     float scale;
     render::UiTextCache& cache;
     const render::UiFont& font;
+    LayoutScratch& scratch;
 
     int step(const std::optional<Space>& space) const { return space ? px(theme.space(*space), scale) : 0; }
     int pad_x(const Node& n) const { return step(n.layout.paddingX); }
@@ -118,6 +133,12 @@ struct Pass {
     bool has_flow(NodeIndex i) const {
         for (NodeIndex c = nodes[i].firstChild; c != kNoNode; c = nodes[c].nextSibling)
             if (in_flow(nodes[c])) return true;
+        return false;
+    }
+
+    bool scrolls_within_sideways(NodeIndex i) const {
+        for (NodeIndex k = i; k < nodes[i].metrics.end; ++k)
+            if (nodes[k].shown && scrolls_sideways(nodes[k])) return true;
         return false;
     }
 
@@ -146,7 +167,8 @@ struct Pass {
         return cache.layout(n.text, text_style(n), box);
     }
 
-    static int ceil_px(float v) { return saturate_px(static_cast<long long>(std::ceil(v - 1.0f / 64.0f))); }
+    // Never under the size: a text given less than it takes would wrap or be cut.
+    static int ceil_px(float v) { return saturate_px(static_cast<long long>(std::ceil(v))); }
 
     // ---- Measure, from the last node to the first ---------------------------------------------------------------------
     void measure() {
@@ -202,6 +224,11 @@ struct Pass {
             minHeight = height;
             byWidth = n.look.wrap;
         }
+        // With a height of its own a wrapping column knows where it breaks: it is as wide as all its columns.
+        if (!row && n.layout.wrap && flowing > 0) {
+            const int columns = columns_width(n);
+            if (columns >= 0) width = minWidth = columns;
+        }
         const int padX = 2 * pad_x(n), padY = 2 * pad_y(n);
         width += padX;
         minWidth += padX;
@@ -231,6 +258,31 @@ struct Pass {
         m.heightByWidth = byWidth && asked_px(n.layout.height, scale) < 0;
     }
 
+    // -1 when neither its height nor a maximum says how tall it is.
+    int columns_width(const Node& n) const {
+        const int fixed = asked_px(n.layout.height, scale), most = asked_px(n.layout.maxHeight, scale);
+        int tall = fixed >= 0 && most >= 0 ? std::min(fixed, most) : std::max(fixed, most);
+        if (tall < 0) return -1;
+        tall = std::max(tall, asked_px(n.layout.minHeight, scale));
+        const long long room = std::max(0, tall - 2 * pad_y(n));
+        long long before = 0, used = 0;
+        int widest = 0;
+        bool first = true;
+        for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes[c].nextSibling) {
+            if (!in_flow(nodes[c])) continue;
+            const Node::Metrics& m = nodes[c].metrics;
+            if (!first && used + gap(n) + m.prefHeight > room) {
+                before += static_cast<long long>(widest) + gap(n);
+                widest = 0;
+                first = true;
+            }
+            used = first ? m.prefHeight : used + gap(n) + m.prefHeight;
+            widest = std::max(widest, m.prefWidth);
+            first = false;
+        }
+        return saturate_px(before + widest);
+    }
+
     // ---- Sizes that depend on the width -------------------------------------------------------------------------------
     int cross_width(const Node& parent, const Node& child, int available) const {
         const Node::Metrics& m = child.metrics;
@@ -253,7 +305,7 @@ struct Pass {
             item.max = m.maxWidth;
         } else {
             item.base = height_at(c, cross_width(parent, child, cross));
-            item.min = child.layout.minHeight >= 0 ? m.explicitMinHeight : m.heightByWidth ? item.base : m.minHeight;
+            item.min = min_height_at(c, cross_width(parent, child, cross));
             item.max = m.maxHeight;
         }
         item.min = std::min(item.min, item.base);
@@ -261,25 +313,31 @@ struct Pass {
         return item;
     }
 
-    // The lines of a wrapping row or column (one line when it does not wrap).
-    std::vector<std::vector<Item>> lines_of(NodeIndex i, int main, int cross) {
+    // Pushes the items of the flow of `i` on the scratch stack, in lines: one unless it wraps. The caller pops them.
+    void push_lines(NodeIndex i, int main, int cross) {
         const Node& n = nodes[i];
         const bool row = n.layout.direction == Direction::Row;
-        std::vector<std::vector<Item>> lines(1);
+        const std::size_t from = scratch.items.size();
         long long used = 0;
         for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes[c].nextSibling) {
             if (!in_flow(nodes[c])) continue;
-            const Item item = item_of(n, c, row, cross);
-            const long long need = item.base + (lines.back().empty() ? 0 : gap(n));
-            if (n.layout.wrap && !lines.back().empty() && used + need > main) {
-                lines.emplace_back();
-                used = item.base;
-            } else {
-                used += need;
-            }
-            lines.back().push_back(item);
+            Item item = item_of(n, c, row, cross);  // uses the stack above, and leaves it as it was
+            item.first = scratch.items.size() == from || (n.layout.wrap && used + gap(n) + item.base > main);
+            used = item.first ? item.base : used + gap(n) + item.base;
+            scratch.items.push_back(item);
         }
-        return lines;
+    }
+
+    // The items are read by index, and copied before anything that may push more: the stack moves when it grows.
+    std::size_t line_end(std::size_t from, std::size_t to) const {
+        std::size_t end = from + 1;
+        while (end < to && !scratch.items[end].first) ++end;
+        return end;
+    }
+
+    void share_line(const Node& n, std::size_t from, std::size_t to, long long avail) {
+        share(std::span<Item>(scratch.items).subspan(from, to - from),
+              avail - static_cast<long long>(gap(n)) * (static_cast<long long>(to - from) - 1), scratch.claims);
     }
 
     // The height of a node `width` pixels wide.
@@ -289,42 +347,97 @@ struct Pass {
         if (!m.heightByWidth) return m.prefHeight;
         if (m.memoWidth == width) return m.memoHeight;
         const int inner = std::max(0, width - 2 * pad_x(n));
-        const int height = std::clamp(saturate_px(static_cast<long long>(content_height(i, inner)) + 2 * pad_y(n)),
-                                      m.explicitMinHeight, m.maxHeight);
+        const int height =
+            std::clamp(saturate_px(static_cast<long long>(content_height(i, inner, false)) + 2 * pad_y(n)),
+                       m.explicitMinHeight, m.maxHeight);
         m.memoWidth = width;
         m.memoHeight = height;
         return height;
     }
 
-    // The height of what a node holds, its content `width` pixels wide (without the padding).
-    int content_height(NodeIndex i, int width) {
+    // The smallest height of a node `width` pixels wide: a scroll area gives up all it holds, and what holds others
+    // gives up what they do. Kept by node and width, so a build works it out once.
+    int min_height_at(NodeIndex i, int width) {
+        Node& n = nodes[i];
+        Node::Metrics& m = n.metrics;
+        if (n.layout.minHeight >= 0) return m.explicitMinHeight;
+        if (!m.heightByWidth) return m.minHeight;
+        if (scrolls_down(n)) return 0;
+        if (m.leastWidth == width) return m.leastHeight;
+        int least = height_at(i, width);
+        if (has_flow(i)) {
+            const int inner = std::max(0, width - 2 * pad_x(n));
+            const long long held = static_cast<long long>(content_height(i, inner, true)) + 2 * pad_y(n);
+            least = std::min(least, saturate_px(held));
+        }
+        m.leastWidth = width;
+        m.leastHeight = least;
+        return least;
+    }
+
+    // The height of what a node holds, its content `width` pixels wide (without the padding); with `least`, everything
+    // in it at its smallest.
+    int content_height(NodeIndex i, int width, bool least) {
         const Node& n = nodes[i];
         if (!has_flow(i)) {
             if (n.text.empty()) return 0;
             if (!n.look.wrap || width <= 0) return std::max(0, n.metrics.contentHeight - 2 * pad_y(n));
             return ceil_px(lay_text(n, width, true)->height());
         }
+        const auto of = [&](NodeIndex c, int w) { return least ? min_height_at(c, w) : height_at(c, w); };
         long long total = 0;
         if (n.layout.direction == Direction::Column) {
             int shown = 0;
             for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes[c].nextSibling) {
                 if (!in_flow(nodes[c])) continue;
-                total += height_at(c, cross_width(n, nodes[c], width));
+                const int height = of(c, cross_width(n, nodes[c], width));
+                // At its smallest a wrapping column is one column for each child: as tall as the tallest.
+                total = least && n.layout.wrap ? std::max<long long>(total, height) : total + height;
                 ++shown;
             }
-            total += static_cast<long long>(gap(n)) * std::max(0, shown - 1);
+            if (!(least && n.layout.wrap)) total += static_cast<long long>(gap(n)) * std::max(0, shown - 1);
         } else {
-            bool first = true;
-            for (std::vector<Item>& line : lines_of(i, width, 0)) {
-                if (line.empty()) continue;
-                share(line, static_cast<long long>(width) - static_cast<long long>(gap(n)) * (int(line.size()) - 1));
+            const std::size_t from = scratch.items.size();
+            push_lines(i, width, 0);
+            const std::size_t to = scratch.items.size();
+            for (std::size_t a = from; a < to;) {
+                const std::size_t b = line_end(a, to);
+                share_line(n, a, b, width);
                 int tallest = 0;
-                for (const Item& item : line) tallest = std::max(tallest, height_at(item.node, item.size));
-                total += tallest + (first ? 0 : gap(n));
-                first = false;
+                for (std::size_t k = a; k < b; ++k) {
+                    const Item item = scratch.items[k];
+                    tallest = std::max(tallest, of(item.node, item.size));
+                }
+                total += tallest + (a == from ? 0 : gap(n));
+                a = b;
             }
+            scratch.items.resize(from);
         }
         return saturate_px(total);
+    }
+
+    // The lines of a wrapping row that has less height than they take give it up like the items of a column.
+    void squeeze_lines(const Node& n, std::size_t from, std::size_t to, int avail) {
+        long long taken = -static_cast<long long>(gap(n));
+        for (std::size_t a = from; a < to; a = line_end(a, to)) taken += scratch.items[a].cross + gap(n);
+        if (taken <= avail) return;
+        for (std::size_t a = from; a < to;) {
+            const std::size_t b = line_end(a, to);
+            Item line;
+            line.base = line.max = scratch.items[a].cross;
+            line.shrink = 100;
+            for (std::size_t k = a; k < b; ++k) {
+                const Item item = scratch.items[k];
+                line.min = std::max(line.min, min_height_at(item.node, item.size));
+            }
+            line.min = std::min(line.min, line.base);
+            scratch.items.push_back(line);
+            a = b;
+        }
+        share_line(n, to, scratch.items.size(), avail);
+        std::size_t at = to;
+        for (std::size_t a = from; a < to; a = line_end(a, to)) scratch.items[a].cross = scratch.items[at++].size;
+        scratch.items.resize(to);
     }
 
     // ---- Arrange ------------------------------------------------------------------------------------------------------
@@ -348,7 +461,7 @@ struct Pass {
         if (n.layout.scroll != ScrollAxis::None) {
             const bool sideways = scrolls_sideways(n), down = scrolls_down(n);
             if (sideways) width = std::max(width, n.metrics.contentWidth - 2 * pad_x(n));
-            if (down) height = std::max(height, content_height(i, width));
+            if (down) height = std::max(height, content_height(i, width, false));
             const int allWidth = sideways ? width + 2 * pad_x(n) : rw;
             const int allHeight = down ? height + 2 * pad_y(n) : rh;
             n.contentSize = {float(allWidth), float(allHeight)};
@@ -364,38 +477,51 @@ struct Pass {
             n.layout.scroll == ScrollAxis::Both || n.layout.scroll == (row ? ScrollAxis::X : ScrollAxis::Y);
         int mainAvail = row ? width : height;
         const int crossAvail = row ? height : width;
-        std::vector<std::vector<Item>> lines = lines_of(i, scrollsMain && !row ? kMaxPx : mainAvail, width);
+        const std::size_t from = scratch.items.size();
+        push_lines(i, scrollsMain && !row ? kMaxPx : mainAvail, width);
+        const std::size_t to = scratch.items.size();
         // A scroll area that scrolls along its items holds them all: it grows with them, never shrinks them.
         if (scrollsMain) {
-            for (const std::vector<Item>& line : lines) {
-                long long sum = static_cast<long long>(gap(n)) * std::max(0, int(line.size()) - 1);
-                for (const Item& item : line) sum += item.base;
+            for (std::size_t a = from; a < to;) {
+                const std::size_t b = line_end(a, to);
+                long long sum = static_cast<long long>(gap(n)) * (static_cast<long long>(b - a) - 1);
+                for (std::size_t k = a; k < b; ++k) sum += scratch.items[k].base;
                 mainAvail = std::max(mainAvail, saturate_px(sum));
+                a = b;
             }
         }
-        const Rect childClip = intersect(n.clip, n.rect);
-        long long crossAt = 0;
-        for (std::vector<Item>& line : lines) {
-            if (line.empty()) continue;
-            const int items = int(line.size());
-            share(line, static_cast<long long>(mainAvail) - static_cast<long long>(gap(n)) * (items - 1));
+        // The sizes along each line, then the size of each line across.
+        for (std::size_t a = from; a < to;) {
+            const std::size_t b = line_end(a, to);
+            share_line(n, a, b, mainAvail);
             int lineCross = crossAvail;
             if (n.layout.wrap) {
                 lineCross = 0;
-                for (const Item& item : line) {
+                for (std::size_t k = a; k < b; ++k) {
+                    const Item item = scratch.items[k];
                     const Node& child = nodes[item.node];
                     lineCross = std::max(lineCross, row ? height_at(item.node, item.size) : child.metrics.prefWidth);
                 }
             }
+            scratch.items[a].cross = lineCross;
+            a = b;
+        }
+        if (row && n.layout.wrap) squeeze_lines(n, from, to, crossAvail);
+        const Rect childClip = intersect(n.clip, n.rect);
+        long long crossAt = 0;
+        for (std::size_t a = from; a < to;) {
+            const std::size_t b = line_end(a, to);
+            const int items = int(b - a);
+            const int lineCross = scratch.items[a].cross;
             long long used = static_cast<long long>(gap(n)) * (items - 1);
-            for (const Item& item : line) used += item.size;
+            for (std::size_t k = a; k < b; ++k) used += scratch.items[k].size;
             const long long extra = std::max<long long>(0, mainAvail - used);
             long long at = 0;
             if (n.layout.justify == Justify::Center) at = extra / 2;
             if (n.layout.justify == Justify::End) at = extra;
             const bool between = n.layout.justify == Justify::SpaceBetween && items > 1;
             for (int k = 0; k < items; ++k) {
-                const Item& item = line[std::size_t(k)];
+                const Item item = scratch.items[a + std::size_t(k)];
                 Node& child = nodes[item.node];
                 const Align align = align_of(n, child);
                 int across;
@@ -420,7 +546,9 @@ struct Pass {
                 at += item.size + gap(n);
             }
             crossAt += lineCross + gap(n);
+            a = b;
         }
+        scratch.items.resize(from);
     }
 
     static Rect intersect(const Rect& a, const Rect& b) {
@@ -453,7 +581,8 @@ bool Node::visible() const {
 }
 
 void Ui::lay_out() {
-    Pass pass{nodes_.data(), count_, theme_, scale_, cache_, font_};
+    if (!scratch_) scratch_ = std::make_shared<LayoutScratch>();
+    Pass pass{nodes_.data(), count_, theme_, scale_, cache_, font_, *scratch_};
     pass.measure();
 
     const float windowWidth = float(frame_.width), windowHeight = float(frame_.height);
@@ -461,7 +590,8 @@ void Ui::lay_out() {
     nodes_[0].rect = all;
     nodes_[0].clip = all;
 
-    std::vector<NodeIndex> overlays;
+    std::vector<NodeIndex>& overlays = scratch_->overlays;
+    overlays.clear();
     std::uint32_t order = 0;
     // Places a subtree (the content, or one overlay), leaving the overlays inside it for later.
     const auto place = [&](NodeIndex from) {
@@ -503,7 +633,7 @@ void Ui::lay_out() {
             anchor = {sane(anchor.x), sane(anchor.y), std::max(0.0f, sane(anchor.w)), std::max(0.0f, sane(anchor.h))};
         } else if (!where.anchor.empty()) {
             const Node* target = find(where.anchor);
-            if (!target) target = find(window_ + "/" + where.anchor);
+            if (!target) target = find(std::string(nodes_[0].id) + "/" + where.anchor);
             // Not placed yet: itself, something inside it or an overlay that comes after it.
             if (!target || !target->shown || target->order == kNotPainted) {
                 add_error(std::string(n.id), {},
@@ -521,12 +651,6 @@ void Ui::lay_out() {
         int width = m.prefWidth;
         if (where.matchWidth) width = std::clamp(std::max(width, int(anchor.w)), m.explicitMinWidth, m.maxWidth);
         width = std::min(width, screenWidth);
-        // What can shrink to the room there is: a scroll area, itself or among its children.
-        bool shrinksDown = scrolls_down(n), shrinksSideways = scrolls_sideways(n);
-        for (NodeIndex c = n.firstChild; c != kNoNode; c = nodes_[c].nextSibling) {
-            shrinksDown = shrinksDown || scrolls_down(nodes_[c]);
-            shrinksSideways = shrinksSideways || scrolls_sideways(nodes_[c]);
-        }
         int height = std::min(pass.height_at(i, width), screenHeight);
         const int ax = int(anchor.x), ay = int(anchor.y), aw = int(anchor.w), ah = int(anchor.h);
         const auto along = [&](int start, int length, int size) {
@@ -541,7 +665,9 @@ void Ui::lay_out() {
             if (side == Side::Below && height > below && above > below) side = Side::Above;
             if (side == Side::Above && height > above && below > above) side = Side::Below;
             const int room = side == Side::Below ? below : above;
-            if (shrinksDown && room > 0) height = std::min(height, room);
+            // It gives up what a scroll area inside it can, however deep, and never goes under its smallest.
+            if (room > 0)
+                height = std::max(std::min(height, room), std::min(pass.min_height_at(i, width), screenHeight));
             x = along(ax, aw, width);
             y = side == Side::Below ? ay + ah + gapPx : ay - gapPx - height;
         } else if (side == Side::Right || side == Side::Left) {
@@ -549,7 +675,10 @@ void Ui::lay_out() {
             if (side == Side::Right && width > right && left > right) side = Side::Left;
             if (side == Side::Left && width > left && right > left) side = Side::Right;
             const int room = side == Side::Right ? right : left;
-            if (shrinksSideways && room > 0) width = std::min(width, room);
+            if (room > 0 && pass.scrolls_within_sideways(i)) {
+                const int least = n.layout.minWidth >= 0 ? m.explicitMinWidth : m.minWidth;
+                width = std::max(std::min(width, room), std::min(least, screenWidth));
+            }
             height = std::min(pass.height_at(i, width), screenHeight);
             x = side == Side::Right ? ax + aw + gapPx : ax - gapPx - width;
             y = along(ay, ah, height);

@@ -140,6 +140,15 @@ std::string Strings::resolve(const Text& text) const {
     return pseudo ? pseudo_localize(out) : out;
 }
 
+void Strings::resolve_into(const Text& text, std::string& out) const {
+    if (text.kind() == Text::Kind::None)
+        out.clear();
+    else if (text.kind() == Text::Kind::Literal && is_valid_utf8(text.value()))
+        out = text.value();
+    else
+        out = resolve(text);
+}
+
 bool Strings::has(std::string_view key) const {
     const auto en = tables_.find("en");
     return en != tables_.end() && en->second.entries.count(std::string(key)) != 0;

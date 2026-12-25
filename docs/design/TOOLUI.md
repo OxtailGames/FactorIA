@@ -76,8 +76,9 @@ text at the width it got; and the links to parent, first child and next sibling.
 ### Errors
 
 A wrong tree never asserts. Each problem is in `ui.errors()` as `{window, path, pointer, message, hint}` and is shown
-where it happened, as a node with role `alert`; `ui.error(key, message, hint)` puts one there by hand. The first 100
-are listed and shown; `error_count()` counts them all.
+where it happened, as a node with role `alert`; `ui.error(key, message, hint)` puts one there by hand. What is found
+with no place for a node is only listed: an anchor without a place, `close()` calls that do not match. At most the
+first 100 are listed, and `error_count()` counts them all.
 
 | Limit | Value |
 |-------|-------|
@@ -104,11 +105,13 @@ The rules that matter:
 
 - **A size you ask for is kept.** What gives way when there is not room is what takes its size from its content: a text
   is cut with an ellipsis (down to about two characters; a wrapping one to about four), a scroll area shrinks to
-  nothing along its axis. Give `minWidth` / `minHeight` to let a sized node shrink, down to that. What still does not
+  nothing along its axis, however deep in rows and columns it is. Give `minWidth` / `minHeight` to let a sized node shrink, down to that. What still does not
   fit is clipped.
 - The result is whole pixels of the device. Space is shared with cumulative rounding, so neighbours touch exactly at
   1.25x and 1.5x.
 - A node that is not `shown` takes no room.
+- A wrapping column is as wide as all its columns when its own `height` or `maxHeight` says where it breaks; without
+  one it is measured as a single column.
 - A text is one line, cut with an ellipsis (`TextLook::elide`); with `TextLook::wrap` it takes several and the node
   grows down. Translations are longer than the English: let one thing in each row give way.
 
@@ -120,10 +123,10 @@ scroll area declares every row; a list that only declares the rows on screen com
 ### Overlays
 
 `ui.overlay(key, {anchor, rect, side, align, offset, matchWidth}, layout)` is drawn above everything, outside the flow.
-It stands `below`, `above`, `right` or `left` of its anchor (a node's id, a rectangle in pixels, else the parent), or in
-its `center`; it flips to the other side when there is more room there, slides to stay in the window, and a scroll area
-in it shrinks to the room. An anchor id must have a place already: a node of the content or of an overlay declared
-before. Otherwise the overlay is hidden and said in `errors()`.
+It stands `below`, `above`, `right` or `left` of its anchor (a node's id, a rectangle in pixels, else the parent), or
+in its `center`; it flips to the other side when there is more room there, slides to stay in the window, and a scroll
+area in it, however deep, shrinks to the room. An anchor id must have a place already: a node of the content or of an
+overlay declared before. Otherwise the overlay is hidden and said in `errors()`.
 
 ## Texts
 

@@ -41,8 +41,10 @@ using Props = Json;
 struct KindSpec {
     std::string name;  // "row"
     Role role = Role::None;
-    bool container = false;       // it may have "children"
-    std::vector<PropSpec> props;  // besides common_props()
+    bool container = false;  // it may have "children"
+    // Besides common_props(). One of the same name takes a common property over: the builder then leaves it alone and
+    // `apply` is the one that reads it.
+    std::vector<PropSpec> props;
     std::string doc;
     // Fills the description from the props (already checked against the table) and from the node's name.
     void (*apply)(const Props& props, NodeDesc& desc) = nullptr;
