@@ -154,7 +154,7 @@ struct Node {
     float x(const std::string& id) { return world().get<Transform>(world().find_by_id(id))->position.x; }
     Json eval(const std::string& code) {
         auto r = engine.commands().call("script.eval", Json::object({{"code", code}}));
-        INFO(r.error.dump());
+        INFO(code << " -> " << r.error.dump());
         REQUIRE(r.ok);
         return r.result["value"];
     }
@@ -510,13 +510,13 @@ TEST_CASE("net sync test: a world with changes its file lacks is refused, and th
     CHECK(out["ok"].get<bool>());
     CHECK(node.eval("time.scale").get<double>() == doctest::Approx(0.5));
     CHECK(node.eval("input.bindings('fire')") == Json::array({"F"}));
-    node.eval("world.spawn('mine')");
+    node.eval("world.spawn({ id: 'mine' })");
     auto r = node.engine.commands().call("net.sync_test", Json::object({{"steps", 10}}));
     CHECK_FALSE(r.ok);
     CHECK(r.error.dump().find("scene.save") != std::string::npos);
     CHECK(node.world().find_by_id("mine") != kNullEntity);
     // Saved, the file holds it: the test runs and leaves it there.
-    REQUIRE(node.engine.commands().call("scene.save", Json::object()).ok);
+    REQUIRE(node.engine.commands().call("scene.save", Json::object({{"includeSpawned", true}})).ok);
     CHECK(sync_test(node, {{"steps", 10}})["ok"].get<bool>());
     CHECK(node.world().find_by_id("mine") != kNullEntity);
 }
@@ -528,7 +528,7 @@ import { input, world } from "factoria";
 const started = Rules.prototype.onStart;
 Rules.prototype.onStart = function () {
   started.call(this);
-  input.onBack(() => { world.spawn("menu"); return true; });
+  input.onBack(() => { world.spawn({ id: "menu" }); return true; });
 };
 )JS");
     rig.otherMachine = [](Node& node) { node.eval("time.scale = 0.25"); };
@@ -1184,18 +1184,18 @@ void other_machine(Node& node) {
         INFO(command << ": " << r.error.dump());
         REQUIRE(r.ok);
     }
-    node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn('old' + i); if (i % 2) e.destroy(); } time.scale = 0");
+    node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } time.scale = 0");
 }
 
 const char* kDifferRules = R"JS(
-import { Behaviour, game, i18n, music, screen, time, ui, world } from "factoria";
+import { Behaviour, game, i18n, screen, time, ui, world } from "factoria";
 export default class Rules extends Behaviour {
   clicks = 0;
   steps = 0;
   onStart() { ui.on("click", (e) => { if (e.id === "add") this.clicks++; }); }
   onFixedUpdate() {
     // A song that is not playing (here: none at all) leaves the stinger out and the step goes on.
-    music.playStinger({ clip: "sfx/none.wav" });
+    world.find("song").music.playStinger({ clip: "sfx/none.wav" });
     this.steps++;
     // What a step reads of the screen and the system, written where the state hash sees it.
     const a = game.accessibility;
@@ -1226,8 +1226,10 @@ void differing_scene(const Project& project) {
       {"id":"box","components":{"Transform":{"position":[3,40,0],"rotation":[0,0,20]},"RigidBody2D":{},
         "Collider2D":{"size":[14,14]}}},
       {"id":"crowd","components":{"Transform":{},"Crowd":{"count":800,
-        "spawnArea":{"min":[-20,0,-20],"max":[20,0,20]},"bounds":40,"goals":[[10,0,10]],"seed":2}}}]})");
+        "spawnArea":{"min":[-20,0,-20],"max":[20,0,20]},"bounds":{"min":[-40,-5,-40],"max":[40,5,40]},"goals":[[10,0,10]],"seed":2}}}]})");
     project.write("scripts/rules.js", kDifferRules);
+    project.write("locales/en.json", R"({"add":"Add"})");
+    project.write("locales/es.json", R"({"add":"Sumar"})");
 }
 
 // A press and a release on the button where `node` draws it.
@@ -1282,7 +1284,7 @@ TEST_CASE("net match: the push duel plays the same on two machines that differ")
         rig.otherConfig = other_window;
         rig.otherMachine = [](Node& node) {
             node.engine.set_text_scale(1.5f);
-            node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn('old' + i); if (i % 2) e.destroy(); } "
+            node.eval("for (let i = 0; i < 9; ++i) { const e = world.spawn({ id: 'old' + i }); if (i % 2) e.destroy(); } "
                       "time.scale = 0");
         };
         Node& client = rig.connect(link_of(60, 0.05), 5);

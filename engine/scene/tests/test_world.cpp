@@ -898,10 +898,8 @@ TEST_CASE("world: the portable state hash takes every NaN for the same one") {
     StateHashOptions options;
     World a, b;
     options.portable = &a;
-    a.create("e");
-    b.create("e");
-    a.add<Transform>(a.find_by_id("e")).position.x = std::numeric_limits<float>::quiet_NaN();
-    b.add<Transform>(b.find_by_id("e")).position.x = -std::numeric_limits<float>::quiet_NaN();
+    a.add<Transform>(a.create("e", "e")).position.x = std::numeric_limits<float>::quiet_NaN();
+    b.add<Transform>(b.create("e", "e")).position.x = -std::numeric_limits<float>::quiet_NaN();
     const std::uint64_t one = world_state_hash(a, options).hash;
     options.portable = &b;
     CHECK(world_state_hash(b, options).hash == one);
