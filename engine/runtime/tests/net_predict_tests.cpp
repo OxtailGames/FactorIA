@@ -533,7 +533,7 @@ TEST_CASE("prediction: a predicted bullet is the server's, and one the server ne
     rig.step(90);
     CHECK(client.eval(count) == 1);  // the same one, not one of each
     CHECK(client.stat("provisional") == 0);
-    const float bx = client.eval("world.findAll('bullet')[0].position.x");
+    const double bx = client.eval("world.findAll('bullet')[0].position.x");
     rig.step(30);
     CHECK(client.eval("world.findAll('bullet')[0].position.x") > bx);
 
