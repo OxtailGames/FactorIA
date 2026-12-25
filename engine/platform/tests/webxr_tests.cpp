@@ -461,3 +461,32 @@ TEST_CASE("webxr: anchors go to the page inside a frame and come back checked") 
     session.close();
     CHECK(!session.anchors());
 }
+
+TEST_CASE("webxr: what the player gave is what the running session enabled") {
+    Installed installed;
+    FakePage& page = *installed.page;
+    Session session;
+    SessionOptions options;
+    REQUIRE(session.start(options).ok());
+    CHECK(session.access(Need::Room) == Access::Unavailable);  // a game without the setting never asks
+    CHECK(session.access(Need::Anchors) == Access::Unavailable);
+    session.close();
+
+    options.room = true;
+    options.anchors = true;
+    REQUIRE(session.start(options).ok());
+    CHECK(session.access(Need::Room) == Access::Asking);  // the browser asks when the player enters
+    page.said["phase"] = "running";
+    page.said["features"] = {"local-floor", "plane-detection"};
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Granted);
+    CHECK(session.access(Need::Anchors) == Access::Unavailable);
+    page.said["features"] = {"anchors"};
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Unavailable);
+    CHECK(session.access(Need::Anchors) == Access::Granted);
+    page.said.erase("features");  // a browser that does not say: what was asked for is taken as there
+    session.poll();
+    CHECK(session.access(Need::Room) == Access::Granted);
+    session.close();
+}

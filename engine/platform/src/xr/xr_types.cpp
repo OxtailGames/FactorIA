@@ -122,10 +122,39 @@ bool operator==(const HandState& a, const HandState& b) {
            a.joints == b.joints;
 }
 
+namespace {
+
+constexpr std::string_view kNeeds[] = {"room", "anchors"};
+constexpr std::string_view kAccesses[] = {"notAsked", "asking", "granted", "refused", "unavailable"};
+
+}  // namespace
+
+std::string_view to_string(Need need) { return kNeeds[static_cast<std::size_t>(need)]; }
+std::string_view to_string(Access access) { return kAccesses[static_cast<std::size_t>(access)]; }
+
+bool need_from_string(std::string_view text, Need& out) {
+    for (std::size_t i = 0; i < std::size(kNeeds); ++i)
+        if (text == kNeeds[i]) {
+            out = static_cast<Need>(i);
+            return true;
+        }
+    return false;
+}
+
+bool access_from_string(std::string_view text, Access& out) {
+    for (std::size_t i = 0; i < std::size(kAccesses); ++i)
+        if (text == kAccesses[i]) {
+            out = static_cast<Access>(i);
+            return true;
+        }
+    return false;
+}
+
 bool operator==(const Tracking& a, const Tracking& b) {
     return a.state == b.state && a.floorOrigin == b.floorOrigin && a.closedByRuntime == b.closedByRuntime &&
            same(a.head, b.head) && a.boundsWidth == b.boundsWidth && a.boundsDepth == b.boundsDepth &&
-           a.recentred == b.recentred && a.hands[0] == b.hands[0] && a.hands[1] == b.hands[1] && same(a.gaze, b.gaze);
+           a.recentred == b.recentred && a.access == b.access && a.hands[0] == b.hands[0] && a.hands[1] == b.hands[1] &&
+           same(a.gaze, b.gaze);
 }
 
 }  // namespace fa::xr

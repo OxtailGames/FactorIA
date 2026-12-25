@@ -499,8 +499,14 @@ struct HeadsetManifest {
     std::string activityAttributes;        // on each activity
     std::string launchCategories;          // in the launcher's intent filter
 };
-// `headset` is "quest", "pico" or "androidxr"; `eyeGaze` is xr.eyeGaze of factoria.json. "" answers nothing.
-HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze);
+// What of factoria.json's `xr` changes the manifest: each is a setting the game turns on.
+struct HeadsetUses {
+    bool eyeGaze = false;  // xr.eyeGaze
+    bool room = false;     // xr.room: the player's room is read
+    bool anchors = false;  // xr.anchors: anchors are kept
+};
+// `headset` is "quest", "pico" or "androidxr". "" answers nothing.
+HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& uses);
 
 struct HeadsetSdk {
     int minSdk = 0, targetSdk = 0;

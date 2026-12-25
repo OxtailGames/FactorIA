@@ -208,6 +208,10 @@ Json xr_tracking_to_json(const xr::Tracking& t, const xr::Tracking& before) {
                                                     {"tracked", t.head.tracked}})},
                              {"room", short_array({t.boundsWidth, t.boundsDepth})},
                              {"recentred", t.recentred}});
+    for (std::size_t n = 0; n < t.access.size(); ++n)
+        if (t.access[n] != xr::Access::NotAsked)
+            out["access"][std::string(xr::to_string(static_cast<xr::Need>(n)))] =
+                std::string(xr::to_string(t.access[n]));
     // The hands that are not as they were. Never the gaze: where a player looks is personal data.
     for (std::size_t h = 0; h < t.hands.size(); ++h)
         if (!(t.hands[h] == before.hands[h]))
@@ -263,6 +267,18 @@ bool xr_tracking_from_json(const Json& json, xr::Tracking& out, std::string& err
             return false;
         }
         t.recentred = static_cast<u32>(v);
+    }
+    if (auto access = json.find("access"); access != json.end()) {
+        bool known = access->is_object();
+        for (auto it = access->begin(); known && it != access->end(); ++it) {
+            xr::Need need{};
+            known = xr::need_from_string(it.key(), need) && it->is_string() &&
+                    xr::access_from_string(it->get<std::string>(), t.access[static_cast<std::size_t>(need)]);
+        }
+        if (!known) {
+            error = "'xr.access' must be {\"room\", \"anchors\"}, each asking, granted, refused or unavailable";
+            return false;
+        }
     }
     if (auto hands = json.find("hands"); hands != json.end()) {
         if (!hands->is_object()) {

@@ -1118,6 +1118,7 @@ TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
         frames(10);
         CHECK(!session.room());
         CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 1);
+        CHECK(session.access(xr::Need::Room) == xr::Access::Refused);
         CHECK(session.state() == xr::SessionState::Focused);
         session.close();
     }
@@ -1127,6 +1128,8 @@ TEST_CASE("xr session: the room as XR_EXT_plane_detection reports it") {
         session.set_room_wanted(true);
         frames(3);
         CHECK(fake.runtime.calls("xrCreatePlaneDetectorEXT") == 0);
+        CHECK(session.access(xr::Need::Room) == xr::Access::Unavailable);
+        CHECK(session.access(xr::Need::Anchors) == xr::Access::Unavailable);
         session.close();
     }
     SUBCASE("what a runtime claims is checked before anything is made of it") {

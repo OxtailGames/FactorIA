@@ -173,7 +173,7 @@ Json project_json(const Project& p) {
     return Json::parse(file, nullptr, false);
 }
 
-HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze) {
+HeadsetManifest headset_manifest(const std::string& headset, const HeadsetUses& uses) {
     HeadsetManifest m;
     if (headset.empty()) return m;
     // OpenXR: the broker's permission, and the permission of the hand joints (XR_EXT_aosp_hand_tracking_permission).
@@ -190,7 +190,10 @@ HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze) {
         // Passthrough (XROrigin.background, RealSurface): without it the headset shows black behind the game.
         m.features.push_back(feature("com.oculus.feature.PASSTHROUGH", false));
         m.permissions.push_back("com.oculus.permission.HAND_TRACKING");
-        if (eyeGaze) {
+        // Asked for while the game runs (game.xr.permission): the room's, and the anchors' granted at install.
+        if (uses.room) m.permissions.push_back("com.oculus.permission.USE_SCENE");
+        if (uses.anchors) m.permissions.push_back("com.oculus.permission.USE_ANCHOR_API");
+        if (uses.eyeGaze) {
             m.features.push_back(feature("oculus.software.eye_tracking", false));
             m.permissions.push_back("com.oculus.permission.EYE_TRACKING");
         }
@@ -207,7 +210,8 @@ HeadsetManifest headset_manifest(const std::string& headset, bool eyeGaze) {
         m.features.push_back(feature("android.hardware.xr.input.controller", false));
         m.features.push_back(feature("android.hardware.xr.input.hand_tracking", false));
         m.permissions.push_back("android.permission.HAND_TRACKING");
-        if (eyeGaze) {
+        if (uses.room || uses.anchors) m.permissions.push_back("android.permission.SCENE_UNDERSTANDING_COARSE");
+        if (uses.eyeGaze) {
             m.features.push_back(feature("android.hardware.xr.input.eye_tracking", false));
             m.permissions.push_back("android.permission.EYE_TRACKING_FINE");
         }

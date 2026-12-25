@@ -245,6 +245,9 @@ public:
     // which is when a system asks the player for the permission; room() is null until it answers, and where it cannot.
     void set_room_wanted(bool on);
     room::RoomPtr room() const;
+    // Where the player's permission stands for the room or the anchors. Where the headset asks while the app runs
+    // (Android), the first call asks them. Unavailable: this headset or browser does not have it.
+    Access access(Need need);
     // Asks the headset for an anchor (fa/platform/anchors.h), in the tracking origin's space. False when this headset
     // or browser keeps none (or SessionOptions::anchors is off); anchors() then stays null.
     bool anchor_request(const anchors::Request& request);

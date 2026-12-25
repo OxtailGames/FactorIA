@@ -1902,12 +1902,15 @@ void ScriptSystem::dispatch_xr() {
     if (!I.initialized || events.empty()) return;
     for (const XrEvent& e : events) {
         Json data = Json::object();
-        if (!e.recentred)
+        const char* name = e.permission ? "app.xrPermission" : e.recentred ? "app.xrRecentred" : "app.xrState";
+        if (e.permission)
+            data = Json::object(
+                {{"feature", std::string(xr::to_string(e.need))}, {"state", std::string(xr::to_string(e.access))}});
+        else if (!e.recentred)
             data = Json::object({{"state", std::string(xr::to_string(e.state))},
                                  {"previous", std::string(xr::to_string(e.previous))},
                                  {"closed", e.closedByRuntime}});
-        I.host->world().events().game.push_back(
-            GameEvent{e.recentred ? "app.xrRecentred" : "app.xrState", std::move(data), kNullEntity});
+        I.host->world().events().game.push_back(GameEvent{name, std::move(data), kNullEntity});
     }
     dispatch_events();
 }

@@ -4074,6 +4074,12 @@ NATIVE(xrAnchorRequest) {
     return JS_TRUE;
 }
 
+NATIVE(xrPermission) {  // (xr::Need) where the player's permission stands, as this step knows it
+    SETUP;
+    const auto need = static_cast<std::size_t>(std::clamp(arg_num(ctx, argc, argv, 0, 0), 0.0, 1.0));
+    return I->from_json(std::string(xr::to_string(I->host->input().xr_tracking().access[need])));
+}
+
 NATIVE(xrPose) {  // (0 head, 1 gaze)
     SETUP;
     const xr::Tracking& t = I->host->input().xr_tracking();
@@ -7021,6 +7027,7 @@ const Reg kRegs[] = {
     R(xrRoom, 0),
     R(xrAnchors, 0),
     R(xrAnchorRequest, 9),
+    R(xrPermission, 1),
     R(xrPose, 1),
     R(xrHand, 1),
     R(xrGrabber, 1),

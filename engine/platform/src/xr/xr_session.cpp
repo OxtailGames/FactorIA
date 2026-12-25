@@ -367,6 +367,8 @@ public:
         data.displayPeriod = frame_.predictedDisplayPeriod;
         data.shouldRender = frame_.shouldRender != 0;
         if (!locate(data)) return false;  // the session went away
+        // The detector is made only once the player allows it, and asked for only once the game wants the room.
+        planes_.want(roomWanted_ && access(Need::Room) == Access::Granted);
         planes_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
         anchors_.update(*rt_, session_, origin_, frame_.predictedDisplayTime);
         serial = serial_;
@@ -397,7 +399,16 @@ public:
     }
 
     void set_passthrough(bool on) override { seeThrough_ = on; }
-    void set_room_wanted(bool on) override { planes_.want(on); }
+    void set_room_wanted(bool on) override { roomWanted_ = on; }
+    Access access(Need need) override {
+        if (need == Need::Room ? !planes_.supported() : !anchors_.supported()) return Access::Unavailable;
+        if (need == Need::Room && planes_.refused()) return Access::Refused;
+#if defined(__ANDROID__)
+        return headset_access(need);
+#else
+        return Access::Granted;  // a desktop runtime asks the player itself, and refuses the calls if they say no
+#endif
+    }
     room::RoomPtr room() const override { return planes_.room(); }
     bool anchor_request(const anchors::Request& request) override { return anchors_.request(request); }
     anchors::SetPtr anchors() const override { return anchors_.set(); }
@@ -728,6 +739,7 @@ private:
     SessionPassthrough passthrough_;
     SessionPlanes planes_;
     SessionAnchors anchors_;
+    bool roomWanted_ = false;
     bool seeThrough_ = false;  // of the frame being drawn
 };
 
@@ -808,15 +820,15 @@ void Session::set_passthrough(bool on) {
     if (backend_) backend_->set_passthrough(on);
 }
 
+Access Session::access(Need need) { return backend_ ? backend_->access(need) : Access::Unavailable; }
+
 void Session::set_room_wanted(bool on) {
     if (backend_) backend_->set_room_wanted(on);
 }
 
 room::RoomPtr Session::room() const { return backend_ ? backend_->room() : nullptr; }
 
-bool Session::anchor_request(const anchors::Request& request) {
-    return backend_ && backend_->anchor_request(request);
-}
+bool Session::anchor_request(const anchors::Request& request) { return backend_ && backend_->anchor_request(request); }
 
 anchors::SetPtr Session::anchors() const { return backend_ ? backend_->anchors() : nullptr; }
 

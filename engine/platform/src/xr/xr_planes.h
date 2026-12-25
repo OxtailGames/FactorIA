@@ -23,8 +23,9 @@ public:
     void update(const Runtime& rt, openxr::XrSession session, openxr::XrSpace base, openxr::XrTime time);
     // Null until the first answer, and while nobody wants it.
     const room::RoomPtr& room() const { return room_; }
+    bool supported() const { return supported_; }
     bool refused() const { return refused_; }  // the player, or the system, said no
-    void destroy(const Runtime& rt);          // before xrDestroySession
+    void destroy(const Runtime& rt);           // before xrDestroySession
 
 private:
     void read(const Runtime& rt, openxr::XrSpace base, openxr::XrTime time);

@@ -137,7 +137,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "eyeGaze (the eyes are followed: factoria.json asks and the headset, or the simulated one, grants it)}, and a "
          "real session {handTracking, eyeGazeProblem, inputProblem, refreshRate and refreshRates (Hz, when the "
          "runtime tells them), performanceProblem (what of factoria.json's refreshRate, cpuLevel and gpuLevel the "
-         "headset did not take)}. Example: xr.info "
+         "headset did not take)}, and permissions {room, anchors} once the game uses them. Example: xr.info "
          "{}" FA_COMMAND_DETAILS
          "Without a session it opens the runtime, asks and closes it again (some runtimes start their own software "
          "when opened). `spaces` and `bounds` (the play area, metres) need a session. Discovery reads "
@@ -246,7 +246,8 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
          "rotation, "
          "size, polygon, mesh}]}, {set: [pieces], remove: [ids]} to change it, or \"none\". anchors: the headset "
          "corrects the game's anchors: {move: {name: {position, rotation}}, lose: [names], find: [names], "
-         "missing: [names it cannot load]} (game.xr.anchors). The pose takes effect "
+         "missing: [names it cannot load]} (game.xr.anchors). permissions {room, anchors}: what the player "
+         "answers: granted (the start), refused, asking or unavailable. The pose takes effect "
          "at the next frame. A scene whose XROrigin.space is \"local\" starts at 0, 0, 0 with no floor. It "
          "answers what xr.info answers. Stop it with xr.stop. Refused while a real session runs.",
          parse_schema(R"({"type":"object","properties":{
@@ -255,6 +256,7 @@ void register_xr_commands(Engine& engine, Engine::Impl& I) {
             "lookAt":{"type":"array","items":{"type":"number"},"description":"A point to look at, from the origin."},
             "room":{"description":"The real room: \"livingRoom\", \"office\", \"hall\", a .json file, \"none\", {pieces}, {set, remove}; {width, depth} is the play area."},
             "anchors":{"type":"object","description":"{move: {name: {position, rotation}}, lose, find, missing: [names]}."},
+            "permissions":{"type":"object","description":"{room, anchors}: granted (the start), refused, asking or unavailable."},
             "floor":{"type":"boolean","description":"false: the runtime has no floor."},
             "eyeDistance":{"type":"number","description":"Metres between the eyes."},
             "realWorld":{"type":"string","description":"pattern, a colour, the path of a picture or none."},

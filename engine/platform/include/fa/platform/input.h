@@ -219,6 +219,9 @@ struct XrEvent {
     xr::SessionState state = xr::SessionState::Off;
     xr::SessionState previous = xr::SessionState::Off;
     bool closedByRuntime = false;  // ended from the headset's menu
+    bool permission = false;       // else: what the player allows changed
+    xr::Need need{};
+    xr::Access access{};
 };
 
 // A pad that came or went: what game.on("gamepadConnected" / "gamepadDisconnected") hands to scripts.

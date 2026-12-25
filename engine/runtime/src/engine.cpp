@@ -1155,8 +1155,7 @@ void Engine::Impl::simulate_step() {
             if (headsetOn) xr_apply_head(world, input.xr_tracking());
             xr_apply_tracked(world, input.xr_tracking());  // also once after a session ended: what it lost is lost
             // The player's room as entities, before the physics sync gives them bodies.
-            if (player_features().has(Feature::XR))
-            {
+            if (player_features().has(Feature::XR)) {
                 update_room_entities(world, input.xr_room(), input.xr_tracking(), roomMeshes);
                 update_anchor_entities(world, input.xr_anchors(), input.xr_tracking());
             }

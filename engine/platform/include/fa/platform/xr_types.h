@@ -115,6 +115,16 @@ struct HandState {
 };
 bool operator==(const HandState& a, const HandState& b);
 
+// What of the player's room a game needs their permission for, and where that stands (docs/XR_MIXED_REALITY.md,
+// "Permissions"). NotAsked: the game has not used it, so the player was asked nothing.
+enum class Need : u8 { Room, Anchors };
+inline constexpr std::size_t kNeedCount = 2;
+enum class Access : u8 { NotAsked, Asking, Granted, Refused, Unavailable };
+std::string_view to_string(Need need);      // "room", "anchors"
+std::string_view to_string(Access access);  // "notAsked", "asking", "granted", "refused", "unavailable"
+bool need_from_string(std::string_view text, Need& out);
+bool access_from_string(std::string_view text, Access& out);
+
 // What one frame of the game knows of the headset. It is an input like a key or a stick: fa::Input holds it
 // (Input::xr_tracking), the recorder writes it into a replay, and a snapshot of the game keeps it. Simulation reads
 // this and nothing else of the headset, so a replay runs the same with no headset at all.
@@ -126,6 +136,7 @@ struct Tracking {
     float boundsWidth = 0;         // the room the player marked, metres (0: the runtime has none)
     float boundsDepth = 0;
     u32 recentred = 0;                          // times the player (or xr.recenter) recentred since the headset started
+    std::array<Access, kNeedCount> access{};    // by Need
     std::array<HandState, kHandCount> hands{};  // left, right
     Pose
         gaze;  // where the eyes look (factoria.json "xr": {"eyeGaze"}): from the head along -Z. Never saved in a replay

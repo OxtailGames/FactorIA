@@ -285,7 +285,8 @@ function faWebXr(env) {
             'space': s.space || '', 'spaces': s.spaces || [], 'recentred': s.recentred || 0,
             'profiles': s.profiles || ['', ''], 'width': s.width || 0, 'height': s.height || 0,
             'fbWidth': layer ? layer.framebufferWidth : 0, 'fbHeight': layer ? layer.framebufferHeight : 0,
-            'boundsWidth': width, 'boundsDepth': depth
+            'boundsWidth': width, 'boundsDepth': depth,
+            'features': s.session && s.session.enabledFeatures ? Array.from(s.session.enabledFeatures) : []
         });
     }
 

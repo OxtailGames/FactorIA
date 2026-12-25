@@ -67,11 +67,11 @@ struct AnchorGame {
     }
 };
 
-#define ANCHOR_INIT(engine, game)                                    \
-    Engine engine;                                                   \
-    do {                                                             \
-        std::string err;                                             \
-        REQUIRE_MESSAGE(engine.init(game.config(), nullptr, &err), err); \
+#define ANCHOR_INIT(engine, game)                                                                                      \
+    Engine engine;                                                                                                     \
+    do {                                                                                                               \
+        std::string err;                                                                                               \
+        REQUIRE_MESSAGE(engine.init(game.config(), nullptr, &err), err);                                               \
     } while (false)
 
 Json call(Engine& e, const char* command, const Json& args = Json::object()) {
@@ -90,13 +90,9 @@ Json js(Engine& e, const std::string& code) {
     return r.value();
 }
 
-std::string heard(Engine& e) {
-    return js(e, "globalThis.heard.splice(0).sort().join(', ')").get<std::string>();
-}
+std::string heard(Engine& e) { return js(e, "globalThis.heard.splice(0).sort().join(', ')").get<std::string>(); }
 
-std::string state_of(Engine& e) {
-    return e.world().get<RealAnchor>(e.world().find("poster"))->state;
-}
+std::string state_of(Engine& e) { return e.world().get<RealAnchor>(e.world().find("poster"))->state; }
 
 Vec3 poster(Engine& e) { return e.world().world_position(e.world().find("poster")); }
 
@@ -107,12 +103,12 @@ void headset(Engine& e, const Json& anchors = Json()) {
     frames(e, 3);
 }
 
-#define CHECK_AT(v, ex, ey, ez)                 \
-    do {                                        \
-        const Vec3 got = (v);                   \
-        CHECK(got.x == doctest::Approx(ex).epsilon(0.001)); \
-        CHECK(got.y == doctest::Approx(ey).epsilon(0.001)); \
-        CHECK(got.z == doctest::Approx(ez).epsilon(0.001)); \
+#define CHECK_AT(v, ex, ey, ez)                                                                                        \
+    do {                                                                                                               \
+        const Vec3 got = (v);                                                                                          \
+        CHECK(got.x == doctest::Approx(ex).epsilon(0.001));                                                            \
+        CHECK(got.y == doctest::Approx(ey).epsilon(0.001));                                                            \
+        CHECK(got.z == doctest::Approx(ez).epsilon(0.001));                                                            \
     } while (false)
 
 }  // namespace

@@ -312,7 +312,8 @@ void SessionAnchors::handle(const Runtime& rt, XrSession session, const XrEventD
         Entry* e = current(flight.name, flight.serial);
         if (!e) return;
         if (!succeeded(event.result))
-            say(e->name, rt.failure("xrSetSpaceComponentStatusFB", event.result).message, flight.step == Step::Locatable);
+            say(e->name, rt.failure("xrSetSpaceComponentStatusFB", event.result).message,
+                flight.step == Step::Locatable);
         else if (flight.step == Step::Locatable)
             e->locatable = true;
         else if (flight.step == Step::Storable)

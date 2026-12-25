@@ -2172,6 +2172,21 @@ TEST_CASE("android export: each headset's manifest says what OpenXR and its make
         CHECK(h.manifest.find("<uses-permission android:name=\"com.oculus.permission.EYE_TRACKING\" />") !=
               std::string::npos);
     }
+    SUBCASE("quest with the player's room and anchors") {
+        const HeadsetExport h = export_headset_game("quest", R"("xr": {"start": "auto", "room": true})");
+        CHECK(h.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_SCENE\" />") !=
+              std::string::npos);
+        CHECK(h.manifest.find("USE_ANCHOR_API") == std::string::npos);
+        const HeadsetExport kept = export_headset_game("quest", R"("xr": {"start": "auto", "anchors": true})");
+        CHECK(kept.manifest.find("<uses-permission android:name=\"com.oculus.permission.USE_ANCHOR_API\" />") !=
+              std::string::npos);
+        CHECK(kept.manifest.find("USE_SCENE") == std::string::npos);
+        const HeadsetExport xr = export_headset_game("androidxr", R"("xr": {"start": "auto", "anchors": true})");
+        CHECK(xr.manifest.find("<uses-permission android:name=\"android.permission.SCENE_UNDERSTANDING_COARSE\" />") !=
+              std::string::npos);
+        const HeadsetExport pico = export_headset_game("pico", R"("xr": {"start": "auto", "room": true})");
+        CHECK(pico.manifest.find("SCENE") == std::string::npos);
+    }
     SUBCASE("pico") {
         const std::vector<std::string> pico = {
             "<uses-feature android:name=\"android.hardware.vr.headtracking\" android:version=\"1\" "

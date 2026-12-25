@@ -137,8 +137,7 @@ void SessionPlanes::read(const Runtime& rt, XrSpace base, XrTime time) {
     }
     found.resize(std::min<std::size_t>(found.size(), list.planeLocationCountOutput));
 
-    constexpr XrFlags64 kLocated =
-        XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
+    constexpr XrFlags64 kLocated = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
     std::vector<room::Piece> pieces;
     for (const XrPlaneDetectorLocationEXT& at : found) {
         if ((at.locationFlags & kLocated) != kLocated || pieces.size() >= room::kMaxPieces) continue;

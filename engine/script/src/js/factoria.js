@@ -2810,7 +2810,7 @@
     get generation() { return N.sceneGeneration(); },
   };
 
-  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved", "anchorFound", "anchorLost", "anchorSaved", "anchorNotFound", "anchorFailed", "anchorRemoved"];
+  const APP_EVENTS = ["suspend", "resume", "focus", "blur", "dayChanged", "quit", "gamepadConnected", "gamepadDisconnected", "originShifted", "tampered", "restored", "xrState", "xrRecentred", "roomAdded", "roomChanged", "roomRemoved", "anchorFound", "anchorLost", "anchorSaved", "anchorNotFound", "anchorFailed", "anchorRemoved", "xrPermission"];
   const graphicsResult = (r) => {
     if (!r.ok) throw new Error(r.error);
     return r.value;
@@ -3021,6 +3021,15 @@
   const xrApi = Object.freeze({
     get state() { return N.xrState(); },
     anchors: anchorsApi,
+    permission(feature) {
+      const needs = ["room", "anchors"];
+      const need = needs.indexOf(feature);
+      if (need < 0) {
+        const sug = closest(String(feature), needs);
+        throw new Error(`game.xr.permission(feature): there is no feature ${inspect(feature)}${sug ? ` (did you mean "${sug}"?)` : ""}; it takes "room" and "anchors"`);
+      }
+      return N.xrPermission(need);
+    },
     room() {
       const pieces = N.xrRoom();
       return pieces === null ? null : pieces.map((p) => xrPiece(p));
@@ -3208,6 +3217,8 @@
         return addListener("app.tampered", (data) => fn(Object.freeze({ kind: data.kind, detail: data.detail })), null);
       if (event === "gamepadConnected" || event === "gamepadDisconnected")
         return addListener("app." + event, (data) => fn(Object.freeze({ slot: data.slot, id: data.id, name: data.name, type: data.type })), null);
+      if (event === "xrPermission")
+        return addListener("app.xrPermission", (data) => fn(Object.freeze({ feature: data.feature, state: data.state })), null);
       if (event === "xrState")
         return addListener("app.xrState", (data) => fn(Object.freeze({ state: data.state, previous: data.previous, closed: data.closed })), null);
       return addListener("app." + event, () => (event === "dayChanged" ? fn(game.today()) : fn()), null);

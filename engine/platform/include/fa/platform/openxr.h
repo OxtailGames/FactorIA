@@ -805,8 +805,7 @@ inline constexpr XrStructureType XR_TYPE_SPACE_QUERY_RESULTS_FB = static_cast<Xr
 inline constexpr XrStructureType XR_TYPE_SPACE_UUID_FILTER_INFO_FB = static_cast<XrStructureType>(1000156054);
 inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_RESULTS_AVAILABLE_FB =
     static_cast<XrStructureType>(1000156103);
-inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB =
-    static_cast<XrStructureType>(1000156104);
+inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_QUERY_COMPLETE_FB = static_cast<XrStructureType>(1000156104);
 inline constexpr XrStructureType XR_TYPE_SPACE_SAVE_INFO_FB = static_cast<XrStructureType>(1000158000);
 inline constexpr XrStructureType XR_TYPE_SPACE_ERASE_INFO_FB = static_cast<XrStructureType>(1000158001);
 inline constexpr XrStructureType XR_TYPE_EVENT_DATA_SPACE_SAVE_COMPLETE_FB = static_cast<XrStructureType>(1000158106);

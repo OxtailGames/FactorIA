@@ -49,9 +49,7 @@ const Anchor* Set::find(std::string_view name) const {
 std::vector<Change> changes(const SetPtr& previous, const SetPtr& next) {
     std::vector<Change> out;
     if (previous == next) return out;
-    const auto say = [&out](Change::Kind kind, const Anchor& a) {
-        out.push_back({kind, a.name, a.saved, a.error});
-    };
+    const auto say = [&out](Change::Kind kind, const Anchor& a) { out.push_back({kind, a.name, a.saved, a.error}); };
     if (next) {
         for (const Anchor& now : next->anchors) {
             const Anchor* was = previous ? previous->find(now.name) : nullptr;

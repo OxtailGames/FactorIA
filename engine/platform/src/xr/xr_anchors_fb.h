@@ -26,6 +26,7 @@ public:
     // An event of the runtime; one of no interest here is left alone.
     void handle(const Runtime& rt, openxr::XrSession session, const openxr::XrEventDataBuffer& buffer);
     anchors::SetPtr set() const { return book_.set(); }
+    bool supported() const { return supported_; }
     void destroy(const Runtime& rt);  // before xrDestroySession
 
 private:

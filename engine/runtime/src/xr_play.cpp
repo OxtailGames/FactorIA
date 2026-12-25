@@ -118,10 +118,9 @@ void simulate_anchors(const Json& a, anchors::Simulated& sim) {
             const anchors::Anchor now = *sim.set()->find(name);
             const Vec3 position =
                 to.contains("position") ? vector(to["position"], "anchors.move.position", kFar) : now.position;
-            const Quat orientation =
-                to.contains("rotation")
-                    ? Quat::from_euler_deg(vector(to["rotation"], "anchors.move.rotation", 36000))
-                    : now.orientation;
+            const Quat orientation = to.contains("rotation")
+                                         ? Quat::from_euler_deg(vector(to["rotation"], "anchors.move.rotation", 36000))
+                                         : now.orientation;
             sim.move(name, position, orientation);
         }
     }
@@ -359,6 +358,7 @@ struct XrPlay::Simulated {
     float refreshRate = 90;
     std::string state = "focused";
     std::string realWorld = "pattern";  // what stands for the room where the headset sees through; "none": it cannot
+    std::array<xr::Access, xr::kNeedCount> access{xr::Access::Granted, xr::Access::Granted};  // what the player said
     bool controls = true;
     std::vector<Key> path;  // the first key is where the path started
     u64 pathStart = 0;
@@ -400,7 +400,7 @@ Result<void> XrPlay::start(const xr::SessionOptions& options, bool ownsWindow) {
 void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
     known_keys(a,
                {"position", "rotation", "lookAt", "room", "floor", "eyeDistance", "fov", "size", "refreshRate", "state",
-                "path", "controls", "hands", "gaze", "realWorld", "anchors"},
+                "path", "controls", "hands", "gaze", "realWorld", "anchors", "permissions"},
                "xr.simulate");
     Simulated next;
     if (simulated_) {
@@ -435,6 +435,20 @@ void XrPlay::simulate(const Json& a, u64 step, bool localSpace) {
         next.room = xr_simulated_room(*it, next.room);
     }
     if (auto it = a.find("anchors"); it != a.end()) simulate_anchors(*it, next.anchors);
+    if (auto it = a.find("permissions"); it != a.end()) {
+        const char* example = "{\"permissions\": {\"room\": \"refused\"}}; each is granted (the start), refused, "
+                              "asking or unavailable.";
+        if (!it->is_object()) refuse("'permissions' must be {\"room\", \"anchors\"}", example);
+        known_keys(*it, {"room", "anchors"}, "'permissions'");
+        for (const auto& [key, value] : it->items()) {
+            xr::Need need{};
+            xr::Access access{};
+            if (!xr::need_from_string(key, need) || !value.is_string() ||
+                !xr::access_from_string(value.get<std::string>(), access) || access == xr::Access::NotAsked)
+                refuse("'permissions." + key + "' must be granted, refused, asking or unavailable", example);
+            next.access[static_cast<std::size_t>(need)] = access;
+        }
+    }
     if (auto it = a.find("eyeDistance"); it != a.end()) next.eyeDistance = number(*it, "eyeDistance", 0, 1);
     if (auto it = a.find("fov"); it != a.end()) {
         if (!it->is_object()) refuse("'fov' must be {\"left\", \"right\", \"up\", \"down\"} degrees", "Each is 45.");
@@ -551,7 +565,14 @@ void XrPlay::set_see_through(bool on) {
 }
 
 void XrPlay::set_room_wanted(bool on) {
+    wantedRoom_ = wantedRoom_ || on;
     if (session_) session_->set_room_wanted(on);
+}
+
+xr::Access XrPlay::access(xr::Need need) {
+    if (!(need == xr::Need::Room ? wantedRoom_ : wantedAnchors_)) return xr::Access::NotAsked;
+    if (simulated_) return simulated_->access[static_cast<std::size_t>(need)];
+    return session_ ? session_->access(need) : xr::Access::NotAsked;
 }
 
 void XrPlay::stop() {
@@ -780,8 +801,11 @@ void XrPlay::frame_begin(Input& input, u64 step, double dt) {
         off.closedByRuntime = t.closedByRuntime;
         t = off;
     }
+    if (t.state != xr::SessionState::Off && t.state != xr::SessionState::Lost && t.state != xr::SessionState::Error)
+        for (std::size_t n = 0; n < t.access.size(); ++n) t.access[n] = access(static_cast<xr::Need>(n));
     tracking_ = t;
     input.on_xr_tracking(t);
+    pass_anchors();
     feed_room(input, t.state);
     feed_anchors(input, t.state);
     // A lost or broken session never comes back: it ends, now that the game has heard of it.
@@ -813,12 +837,17 @@ void XrPlay::haptics(const std::vector<HapticRequest>& requests) {
 }
 
 room::RoomPtr XrPlay::source_room() const {
-    if (simulated_) return simulated_->room;
+    if (simulated_)
+        return simulated_->access[static_cast<std::size_t>(xr::Need::Room)] == xr::Access::Granted ? simulated_->room
+                                                                                                   : nullptr;
     return session_ ? session_->room() : nullptr;
 }
 
 anchors::SetPtr XrPlay::source_anchors() const {
-    if (simulated_) return simulated_->anchors.set();
+    if (simulated_)
+        return simulated_->access[static_cast<std::size_t>(xr::Need::Anchors)] == xr::Access::Granted
+                   ? simulated_->anchors.set()
+                   : refusedAnchors_.set();
     if (!session_) return nullptr;
     const anchors::SetPtr set = session_->anchors();
     return set ? set : refusedAnchors_.set();
@@ -832,16 +861,36 @@ void XrPlay::anchor_requests(const std::vector<anchors::Request>& requests) {
             r.position = forth.rotate(r.position) + centre_;
             r.orientation = normalize(forth * r.orientation);
         }
-        if (simulated_) {
+        constexpr std::size_t kMaxHeld = 256;
+        if (heldAnchors_.size() < kMaxHeld) heldAnchors_.push_back(r);
+    }
+    wantedAnchors_ = wantedAnchors_ || !requests.empty();
+    pass_anchors();
+}
+
+void XrPlay::pass_anchors() {
+    if (heldAnchors_.empty()) return;
+    const xr::Access allowed = access(xr::Need::Anchors);
+    if (allowed == xr::Access::Asking) return;  // kept until the player answers
+    for (const anchors::Request& r : std::exchange(heldAnchors_, {})) {
+        if (allowed == xr::Access::Granted && simulated_) {
             simulated_->anchors.apply(r);
-        } else if (session_ && !session_->anchor_request(r)) {
-            if (r.kind == anchors::Request::Kind::Remove)
-                refusedAnchors_.erase(r.name);
-            else
-                refusedAnchors_.put({r.name, anchors::State::Failed, {}, {}, {},
-                                     "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, "
-                                     "\"Anchors\": the project setting \"xr\": {\"anchors\": true})"});
+            continue;
         }
+        const bool refused = allowed == xr::Access::Refused;
+        if (!refused && !simulated_ && (!session_ || session_->anchor_request(r))) continue;
+        if (r.kind == anchors::Request::Kind::Remove)
+            refusedAnchors_.erase(r.name);
+        else
+            refusedAnchors_.put(
+                {r.name,
+                 anchors::State::Failed,
+                 {},
+                 {},
+                 {},
+                 refused ? "the player did not allow anchors (game.xr.permission(\"anchors\"))"
+                         : "this headset or browser keeps no anchors here (docs/XR_MIXED_REALITY.md, \"Anchors\": "
+                           "the project setting \"xr\": {\"anchors\": true})"});
     }
 }
 
@@ -920,6 +969,10 @@ Json XrPlay::describe() const {
     if (const room::RoomPtr room = source_room()) out["room"] = Json::object({{"pieces", room->pieces.size()}});
     if (const anchors::SetPtr set = source_anchors(); set && !set->anchors.empty())
         out["anchors"] = set->anchors.size();
+    for (std::size_t n = 0; n < tracking_.access.size(); ++n)
+        if (tracking_.access[n] != xr::Access::NotAsked)
+            out["permissions"][std::string(xr::to_string(static_cast<xr::Need>(n)))] =
+                std::string(xr::to_string(tracking_.access[n]));
     Json real = Json::object({{"available", can_see_through()}, {"on", seeingThrough_}});
     if (simulated_) {
         real["method"] = can_see_through() ? "simulated" : "";

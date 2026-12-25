@@ -735,8 +735,8 @@ Result<ProjectSettings> load_project(std::string_view projectDir) {
     if (auto it = j.find("xr"); it != j.end() && !it->is_null()) {
         if (!it->is_object()) return field_error("/xr", "an object like {\"start\": \"auto\"}", *it);
         const std::vector<std::string> keys = {
-            "start", "pauseUnfocused", "handsAsControllers", "eyeGaze",  "stereo",  "room",    "anchors",
-            "msaa",  "renderScale",    "refreshRate",        "cpuLevel", "gpuLevel"};
+            "start",   "pauseUnfocused", "handsAsControllers", "eyeGaze",     "stereo",   "room",
+            "anchors", "msaa",           "renderScale",        "refreshRate", "cpuLevel", "gpuLevel"};
         for (auto e = it->begin(); e != it->end(); ++e)
             if (std::find(keys.begin(), keys.end(), e.key()) == keys.end())
                 return make_error(

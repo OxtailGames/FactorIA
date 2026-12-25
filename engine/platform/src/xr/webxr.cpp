@@ -209,6 +209,7 @@ struct Status {
     std::string problem, hint;
     std::string blendMode, space;
     std::vector<std::string> spaces;
+    std::vector<std::string> features;  // what the session was given; empty: the browser does not say
     i64 recentred = 0;
     std::array<std::string, kHandCount> profiles;
     int width = 0, height = 0;      // of one eye
@@ -257,6 +258,9 @@ Status read_status(const std::string& json) {
     if (const auto it = j.find("spaces"); it != j.end() && it->is_array())
         for (const Json& name : *it)
             if (name.is_string() && s.spaces.size() < 8) s.spaces.push_back(name.get<std::string>());
+    if (const auto it = j.find("features"); it != j.end() && it->is_array())
+        for (const Json& name : *it)
+            if (name.is_string() && s.features.size() < 32) s.features.push_back(name.get<std::string>());
     s.recentred = static_cast<i64>(std::clamp(number_of(j, "recentred"), 0.0, 1.0e9));
     if (const auto it = j.find("profiles"); it != j.end() && it->is_array())
         for (std::size_t h = 0; h < s.profiles.size() && h < it->size(); ++h)
@@ -373,6 +377,7 @@ public:
         }
         if (options.anchors) optional.push_back("anchors");
         keepsAnchors_ = options.anchors;
+        asksRoom_ = options.room;
         asks_.clear();
         anchors_.reset();
         room_.reset();
@@ -484,6 +489,18 @@ public:
     }
     room::RoomPtr room() const override { return open_ && running() ? room_ : nullptr; }
 
+    // A browser asks as the session starts, and gives no feature it lacks or the player refused.
+    Access access(Need need) override {
+        if (!open_ || !(need == Need::Room ? asksRoom_ : keepsAnchors_)) return Access::Unavailable;
+        if (!running()) return Access::Asking;
+        const auto has = [this](const char* feature) {
+            return std::find(status_.features.begin(), status_.features.end(), feature) != status_.features.end();
+        };
+        const bool given = status_.features.empty() ||
+                           (need == Need::Room ? has("plane-detection") || has("mesh-detection") : has("anchors"));
+        return given ? Access::Granted : Access::Unavailable;
+    }
+
     // Kept until the next frame: a browser makes an anchor only inside one.
     bool anchor_request(const anchors::Request& request) override {
         constexpr std::size_t kMaxAsks = 256;
@@ -543,6 +560,7 @@ private:
     bool roomWanted_ = false;
     room::RoomPtr room_;
     bool keepsAnchors_ = false;
+    bool asksRoom_ = false;
     std::vector<anchors::Request> asks_;
     anchors::SetPtr anchors_;
 

@@ -1015,6 +1015,9 @@ void Input::on_xr_tracking(const xr::Tracking& tracking) {
     if (tracking.state != xr_.state) push({false, tracking.state, xr_.state, tracking.closedByRuntime});
     if (tracking.recentred > xr_.recentred && xr_.state != xr::SessionState::Off)
         push({true, tracking.state, tracking.state, false});
+    for (std::size_t n = 0; n < tracking.access.size(); ++n)
+        if (tracking.access[n] != xr_.access[n] && tracking.access[n] != xr::Access::NotAsked)
+            push({false, tracking.state, tracking.state, false, true, static_cast<xr::Need>(n), tracking.access[n]});
     bool released = false, used = false;
     for (std::size_t hand = 0; hand < tracking.hands.size(); ++hand) {
         const xr::ControllerState& before = xr_.hands[hand].controls;

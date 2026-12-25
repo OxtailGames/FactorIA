@@ -112,7 +112,7 @@ room too:
 
 ```js
 game.on("roomAdded", (piece) => {
-    if (piece.label === "table") game.world.spawnPrefab("prefabs/chessboard.prefab.json", { position: piece.position });
+    if (piece.label === "table") world.spawnPrefab("prefabs/chessboard.prefab.json", { position: piece.position });
 });
 ```
 
@@ -129,7 +129,7 @@ furniture are. A scene save and a save game hold none of it, the engine writes n
 messages, and a leaderboard's replay proof is refused for a run that holds a room (submit with `{ proof: "limits" }`), so it is
 never sent.
 
-### Testing without a headset
+### A room for the tests
 
 `xr.simulate {"room": ...}` is the simulated headset's room: `"livingRoom"`, `"office"` or `"hall"` (made by hand),
 `"none"`, the path of a `.json` file of the project, `{"pieces": [...]}`, or a change of the current one:
@@ -181,7 +181,7 @@ dynamic moves it as physics says, so give a static or kinematic one, or a child.
 
 The command `xr.anchor {"do": "create"|"save"|"load"|"remove"|"list"}` does the same from outside a script.
 
-The save data holds, under the storage key `xr.anchors`, each saved name and what the headset calls that anchor. A new
+The save data holds, under the storage key "xr.anchors", each saved name and what the headset calls that anchor. A new
 session starts with no anchors: the game loads the ones it wants. Calling `create`, `save` or `load` with no headset
 session is an error.
 
@@ -206,10 +206,58 @@ In a test the simulated headset keeps them: it places what it saved at the same 
 `move` corrects an anchor (in the headset's space), `lose` and `find` take and give back its tracking, and `missing`
 names what it cannot load (the player is somewhere else).
 
+## Permissions
+
+The room and the anchors are the player's to give. A game asks for each when it first uses it, not before: the room when
+an enabled `RealRoom` first wants it, anchors at the first `create`, `load`, `save` or `remove`. The system's and the
+browser's dialogs take no text of the game's, so a game says why in its own UI, in the player's language, and uses the
+feature after:
+
+```js
+import { Behaviour, game, i18n, ui } from "factoria";
+export default class AskForRoom extends Behaviour {
+    onStart() {
+        ui.caption(i18n.t("permission.room"), 6);  // "We put the game on your table, so we look for it."
+        this.after(6, () => this.world.find("player").add("RealRoom"));
+        game.on("xrPermission", ({ feature, state }) => {
+            if (state === "refused" || state === "unavailable") this.playWithoutTheRoom();
+        });
+    }
+    playWithoutTheRoom() {}
+}
+```
+
+`game.xr.permission("room")` (or `"anchors"`) says where it stands, and `game.on("xrPermission")` says each change:
+
+| `state` | Meaning |
+|---|---|
+| `"notAsked"` | the game has not used the feature, or there is no session |
+| `"asking"` | the player is being asked; anchor requests wait for the answer |
+| `"granted"` | it works |
+| `"refused"` | the player or the system said no |
+| `"unavailable"` | this headset or browser does not have it |
+
+Refused or unavailable, the feature is off and nothing else happens: `game.xr.room()` is null and no entity of the room
+exists, and a request about anchors answers `anchorFailed` with the reason in `error`. A permission given later, in the
+system's settings, turns the feature on. `xr.info` lists the states under `permissions`.
+
+| Where | How the player is asked |
+|---|---|
+| Quest | a dialog for the room (`com.oculus.permission.USE_SCENE`); anchors are granted at install |
+| Android XR | a dialog (`android.permission.SCENE_UNDERSTANDING_COARSE`) for both |
+| A headset browser | when the session starts, for what the `xr` settings of `factoria.json` turn on; a "no" is `"unavailable"` |
+| Desktop OpenXR | the runtime asks by itself, if it asks at all |
+| Simulated headset | `xr.simulate {"permissions": {"room": "refused", "anchors": "asking"}}`; `"granted"` at the start |
+
+An Android headset gives no answer to the engine when its dialog closes: `"refused"` is reported when the system says it
+has a refusal on record, or after a minute without a yes. An export declares these permissions when `factoria.json` has
+`"xr": {"room": true}` or `{"anchors": true}`; without the setting the app cannot ask. None of the dialogs has been seen
+on a headset.
+
 ## What recordings and saves contain
 
 A recording of a game with anchors holds their names and poses at each change, and plays with no headset; a rewind puts
-back that moment's. A save holds only the names and what the headset calls them (the simulated headset's names include
+back that moment's. It holds what the player answered to the permissions too. A save holds only the names and what the headset calls them (the simulated headset's names include
 the place). None of it goes into logs, reports or network messages by the engine's own doing.
 
 The room is above, "Recordings, replays and rewind". The picture of the real world never reaches the game: the headset or the browser composes it after the game's frame, so

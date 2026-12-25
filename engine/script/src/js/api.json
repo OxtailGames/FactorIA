@@ -3330,6 +3330,74 @@
     },
     {
      "kind": "interface",
+     "name": "XrAnchor",
+     "members": [
+      {
+       "sig": "readonly name: string",
+       "doc": "The name the game gave it."
+      },
+      {
+       "sig": "readonly state: \"pending\" | \"tracked\" | \"lost\" | \"notFound\" | \"failed\"",
+       "doc": "Where it stands: \"tracked\" the headset sees where it is, \"lost\" it does not for now (the pose stays the last one)."
+      },
+      {
+       "sig": "readonly position: { x: number; y: number; z: number }",
+       "doc": "In the world, metres."
+      },
+      {
+       "sig": "readonly rotation: { x: number; y: number; z: number }",
+       "doc": "In the world, degrees."
+      },
+      {
+       "sig": "readonly saved: boolean",
+       "doc": "The headset keeps it for later runs."
+      },
+      {
+       "sig": "readonly error: string | null",
+       "doc": "Why it failed, or null."
+      },
+      {
+       "sig": "readonly entity: Entity | null",
+       "doc": "The first entity whose RealAnchor names it, or null."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
+     "name": "XrAnchorsAPI",
+     "members": [
+      {
+       "sig": "create(name: string, pose: { position: Vec3Like; rotation?: Vec3Like }): void",
+       "doc": "Keeps a place of the real room under a name (1 to 64 bytes), given in the world; an anchor of that name moves there. anchorFound or anchorFailed follows. It takes factoria.json \"xr\": {\"anchors\": true} and a headset session (xr.simulate {} in a test). docs/XR_MIXED_REALITY.md, \"Anchors\". Example: game.xr.anchors.create(\"poster\", { position: [0, 1.5, -2] });"
+      },
+      {
+       "sig": "save(name: string): void",
+       "doc": "Keeps a tracked anchor for later runs: anchorSaved or anchorFailed follows."
+      },
+      {
+       "sig": "load(name: string): boolean",
+       "doc": "Asks for an anchor an earlier run saved; false when the save data holds none of that name. anchorFound or anchorNotFound follows."
+      },
+      {
+       "sig": "remove(name: string): void",
+       "doc": "The headset and the save data forget it: anchorRemoved follows."
+      },
+      {
+       "sig": "get(name: string): XrAnchor | null",
+       "doc": "The anchor as this step knows it, or null."
+      },
+      {
+       "sig": "list(): XrAnchor[]",
+       "doc": "Every anchor of this session."
+      },
+      {
+       "sig": "saved(): string[]",
+       "doc": "The names the save data holds."
+      }
+     ]
+    },
+    {
+     "kind": "interface",
      "name": "XrPose",
      "members": [
       {
@@ -3479,6 +3547,14 @@
        "doc": "The pieces of the player's real room (floor, walls, a table) as this step knows them, or null when nothing is known of it (no headset, or one that does not know the room). Place things on them after game.on(\"roomAdded\") or at the start of a scene. docs/XR_MIXED_REALITY.md, \"The room\". Example: const table = game.xr.room()?.find((p) => p.label === \"table\");"
       },
       {
+       "sig": "readonly anchors: XrAnchorsAPI",
+       "doc": "Places of the real room the headset keeps track of, by name (docs/XR_MIXED_REALITY.md, \"Anchors\")."
+      },
+      {
+       "sig": "permission(feature: \"room\" | \"anchors\"): \"notAsked\" | \"asking\" | \"granted\" | \"refused\" | \"unavailable\"",
+       "doc": "What the player answered about the room or the anchors; \"notAsked\" until the game uses it. game.on(\"xrPermission\") says each change. docs/XR_MIXED_REALITY.md, \"Permissions\". Example: if (game.xr.permission(\"room\") === \"refused\") playWithoutTheRoom();"
+      },
+      {
        "sig": "readonly head: XrPose | null",
        "doc": "The player's head; null without a headset."
       },
@@ -3623,6 +3699,14 @@
       {
        "sig": "on(event: \"roomAdded\" | \"roomChanged\" | \"roomRemoved\", fn: (piece: { readonly id: string; readonly label: string; readonly entity: Entity | null }) => void): () => void",
        "doc": "Listens for a piece of the player's real room being found, changing or going away. entity is the one RealRoom made for it (null without a RealRoom, and in roomRemoved). A scene that starts when the room is already known gets no roomAdded: read game.xr.room() too. Listeners end with the scene, like world.on. Example: game.on(\"roomAdded\", (piece) => { if (piece.label === \"table\" && piece.entity) spawnOn(piece.entity); });"
+      },
+      {
+       "sig": "on(event: \"anchorFound\" | \"anchorLost\" | \"anchorSaved\" | \"anchorNotFound\" | \"anchorFailed\" | \"anchorRemoved\", fn: (anchor: { readonly name: string; readonly entity: Entity | null; readonly error: string | null }) => void): () => void",
+       "doc": "Listens for what happens to an anchor of game.xr.anchors: found or seen again, lost, saved, not found when loading, failed (error says why) or removed. Listeners end with the scene, like world.on. Example: game.on(\"anchorFound\", (a) => game.xr.anchors.save(a.name));"
+      },
+      {
+       "sig": "on(event: \"xrPermission\", fn: (event: { readonly feature: \"room\" | \"anchors\"; readonly state: \"asking\" | \"granted\" | \"refused\" | \"unavailable\" }) => void): () => void",
+       "doc": "Listens for the player's answer about the room or the anchors (docs/XR_MIXED_REALITY.md, \"Permissions\"). Refused or unavailable, the feature is off and nothing else happens. Example: game.on(\"xrPermission\", (p) => { if (p.state === \"refused\") playWithoutTheRoom(); });"
       },
       {
        "sig": "on(event: \"restored\", fn: (event: { readonly step: number; readonly time: number; readonly name?: string }) => void): () => void",

@@ -92,6 +92,8 @@ private:
     // The room of this frame, recentred, into `input` (xr_room.cpp).
     void feed_room(Input& input, xr::SessionState state);
     room::RoomPtr source_room() const;  // what the headset, real or simulated, says of it
+    xr::Access access(xr::Need need);   // NotAsked until the game uses it
+    void pass_anchors();                // what the game asked goes on once the player has answered
     void feed_anchors(Input& input, xr::SessionState state);
     anchors::SetPtr source_anchors() const;
     struct Simulated;
@@ -130,6 +132,8 @@ private:
     anchors::SetPtr anchorSource_, anchorShown_;  // as last seen, and recentred
     u32 anchorRecentred_ = 0;
     anchors::Book refusedAnchors_;  // what a headset that keeps no anchors answers
+    std::vector<anchors::Request> heldAnchors_;
+    bool wantedRoom_ = false, wantedAnchors_ = false;  // the game has used it in this session
 };
 
 // What `xr.simulate {"room": value}` makes of the room `current` (xr_room.cpp): "none" or null, a preset, a file of the
