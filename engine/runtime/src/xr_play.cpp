@@ -1464,10 +1464,15 @@ Result<void> Engine::Impl::xr_start(bool waitForClick) {
 }
 
 std::optional<render::XrApi> Engine::Impl::xr_images_for(GpuBackend backend) const {
-    if (xr::web::page()) return std::nullopt;  // a browser's headset is drawn into its own framebuffer
+#if defined(__EMSCRIPTEN__)
+    (void)backend;
+    return std::nullopt;  // a browser's headset is drawn into its own framebuffer
+#else
+    if (xr::web::page()) return std::nullopt;  // the same, in the tests' page
     if (cfg.xrImagesApi) return cfg.xrImagesApi;
     if (!windowed || cfg.editorMode) return std::nullopt;
     return render::xr_api_of(backend);
+#endif
 }
 
 xr::SessionOptions Engine::Impl::xr_session_options() const {

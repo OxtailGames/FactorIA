@@ -35,18 +35,6 @@ struct PreparedRuntime {
 
 namespace {
 
-// Deterministic caps on what one call reads: far above what a runtime sends.
-constexpr int kMaxEventsPerPoll = 128;
-constexpr std::size_t kMaxStateChanges = 64;  // kept for a game that does not poll
-constexpr std::uint32_t kMaxListed = 64;      // view configurations, views, blend modes, reference spaces
-
-class HeadlessBinding final : public GraphicsBinding {
-public:
-    std::string_view extension() const override { return XR_MND_HEADLESS_EXTENSION_NAME; }
-    Result<void> requirements(Runtime&, XrSystemId) override { return {}; }
-    const void* session_binding() override { return nullptr; }
-};
-
 // One runtime instance per process: whoever opens one holds `opening`, and a live session is listed here for probe().
 struct Registry {
     std::mutex opening;
@@ -60,6 +48,20 @@ Registry& registry() {
     static Registry* r = new Registry;  // never destroyed: a session of static life may end after it
     return *r;
 }
+
+// A browser has no OpenXR runtime: the web player leaves this backend out (WebXR is webxr.cpp).
+#if !defined(__EMSCRIPTEN__)
+// Deterministic caps on what one call reads: far above what a runtime sends.
+constexpr int kMaxEventsPerPoll = 128;
+constexpr std::size_t kMaxStateChanges = 64;  // kept for a game that does not poll
+constexpr std::uint32_t kMaxListed = 64;      // view configurations, views, blend modes, reference spaces
+
+class HeadlessBinding final : public GraphicsBinding {
+public:
+    std::string_view extension() const override { return XR_MND_HEADLESS_EXTENSION_NAME; }
+    Result<void> requirements(Runtime&, XrSystemId) override { return {}; }
+    const void* session_binding() override { return nullptr; }
+};
 
 std::filesystem::path manifest_to_use(const std::filesystem::path& given) {
     if (!given.empty()) return given;
@@ -773,9 +775,17 @@ private:
     bool depthHands_ = true;
     bool seeThrough_ = false;  // of the frame being drawn
 };
+#endif  // !__EMSCRIPTEN__
 
 }  // namespace
 
+#if defined(__EMSCRIPTEN__)
+std::shared_ptr<GraphicsBinding> headless_binding() { return nullptr; }
+
+Result<std::shared_ptr<PreparedRuntime>> prepare(const SessionOptions&) {
+    return Error{"a browser has no headset runtime to prepare", "start a session: it asks the page's WebXR"};
+}
+#else
 std::shared_ptr<GraphicsBinding> headless_binding() { return std::make_shared<HeadlessBinding>(); }
 
 Result<std::shared_ptr<PreparedRuntime>> prepare(const SessionOptions& options) {
@@ -795,6 +805,7 @@ Result<std::shared_ptr<PreparedRuntime>> prepare(const SessionOptions& options) 
     if (Result<void> r = options.graphics->requirements(*prepared->runtime, system->id); !r) return r.error();
     return prepared;
 }
+#endif
 
 // ---------------------------------------------------------------------------
 // Frame and Session

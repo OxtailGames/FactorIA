@@ -923,6 +923,10 @@ Result<void> xr_same_adapter(bool deviceLuidValid, XrLuid device, XrLuid headset
                  kAdapterHint};
 }
 
+#if defined(__EMSCRIPTEN__)
+std::shared_ptr<XrGraphics> make_xr_graphics(XrApi) { return nullptr; }
+#else
 std::shared_ptr<XrGraphics> make_xr_graphics(XrApi api) { return std::make_shared<Graphics>(api); }
+#endif
 
 }  // namespace fa::render
